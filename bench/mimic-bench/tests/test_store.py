@@ -61,6 +61,7 @@ from mimic_bench.design import (  # noqa: E402
 from mimic_bench.reduction import reducer_set_identity  # noqa: E402
 from mimic_bench.runfile import (  # noqa: E402
     build_calibration_run_file,
+    dump_calibration_run_file,
     dump_run_file,
     parse_template,
 )
@@ -207,8 +208,8 @@ class TestRunKey(StoreCase):
             self.assertEqual(
                 fields["executable_sha256"], sha256((self.root / "mimic").read_bytes())
             )
-            # The run file with the placeholder directory, hashed whole.
-            text = dump_run_file(planned.document).encode()
+            # The run file with the placeholder directory, hashed whole as the store writes it.
+            text = dump_calibration_run_file(planned.document).encode()
             self.assertEqual(fields["run_file_sha256"], sha256(text))
             self.assertIn(OUTPUT_PLACEHOLDER.encode(), text)
             # The parameter vector is every template parameter as the run file writes it.
@@ -300,21 +301,41 @@ class TestRunFiles(StoreCase):
         # The inert coordinate is in the design, never in a run file.
         self.assertIn("InertControl", design.columns)
 
-    def test_the_stored_run_file_with_the_placeholder_hashes_to_the_key(self):
-        """The bytes of runs/<key>/run.yaml, with the output directory's value replaced by the
-        placeholder as text, are what run_file_sha256 hashed; the file has no YAML alias."""
-        self.assertEqual(self.command()[0], 0)
-        for key in self.keys():
-            text = (self.store / "runs" / key / "run.yaml").read_text()
+    def check_stored_run_files(self, store: Path) -> None:
+        """Each runs/<key>/run.yaml is the alias-free dump of its document, and that document with
+        the output directory's value set to the placeholder dumps to what run_file_sha256 hashed.
+        The substitution is made on the loaded value, so a path YAML must quote is no matter."""
+        keys = sorted(p.name for p in (store / "runs").iterdir())
+        self.assertEqual(len(keys), 2)
+        for key in keys:
+            text = (store / "runs" / key / "run.yaml").read_text()
             self.assertNotIn("&id", text)
             self.assertNotIn("*id", text)
-            directory = str((self.store / "output" / key).resolve())
-            line = f"  output_directory: {directory}\n"
-            self.assertEqual(text.count(line), 1)
-            hashed = text.replace(line, f"  output_directory: {OUTPUT_PLACEHOLDER}\n")
-            record = self.record(key)
-            self.assertEqual(sha256(hashed.encode()), record["key_fields"]["run_file_sha256"])
+            document = yaml.load(text, Loader=yaml.BaseLoader)
+            self.assertEqual(dump_calibration_run_file(document), text)
+            directory = document["output"]["output_directory"]
+            self.assertEqual(directory, str((store / "output" / key).resolve()))
+            document["output"]["output_directory"] = OUTPUT_PLACEHOLDER
+            hashed = dump_calibration_run_file(document).encode()
+            record = json.loads((store / "runs" / key / "record.json").read_text())
+            self.assertEqual(sha256(hashed), record["key_fields"]["run_file_sha256"])
             self.assertEqual(run_key(record["key_fields"]), key)
+
+    def test_the_stored_run_file_with_the_placeholder_hashes_to_the_key(self):
+        """The bytes of runs/<key>/run.yaml, with the output directory's value replaced by the
+        placeholder, are what run_file_sha256 hashed; the file has no YAML alias."""
+        self.assertEqual(self.command()[0], 0)
+        self.check_stored_run_files(self.store)
+
+    def test_a_store_path_yaml_must_quote_still_hashes_to_the_key(self):
+        raw = yaml.safe_load(self.spec_path.read_text())
+        store = self.base / "store: #quoted"
+        raw["store"] = str(store)
+        status, out, err = self.command(spec=self.write_spec(raw, "quoted.yaml"))
+        self.assertEqual(status, 0, out + err)
+        text = next((store / "runs").iterdir()).joinpath("run.yaml").read_text()
+        self.assertIn("output_directory: '", text)
+        self.check_stored_run_files(store)
 
 
 class TestStoreRules(StoreCase):
@@ -699,6 +720,107 @@ class TestStoreRobustness(StoreCase):
         self.assertFalse((self.store / "designs" / "a").exists())
         self.assertEqual(self.runs_logged(), 0)
 
+    def test_a_set_name_differing_only_in_case_from_a_stored_set_is_refused(self):
+        """``Test`` beside a stored ``test`` would share designs/test.csv on a case-insensitive
+        filesystem, so it is refused with exit 1 before any run."""
+        raw = yaml.safe_load(self.spec_path.read_text())
+        raw["design"]["sets"].append({"name": "Test", "size": 2})
+        spec = self.write_spec(raw, "cases.yaml")
+        self.assertEqual(self.command(spec=spec)[0], 0)
+        status, _, err = self.command(spec=spec, set_name="Test")
+        self.assertEqual(status, 1, err)
+        self.assertIn("differs only in case from the stored set 'test'", err)
+        self.assertEqual(
+            sorted(p.name for p in (self.store / "designs").iterdir()), ["test.csv", "test.json"]
+        )
+        self.assertEqual(self.runs_logged(), 2)
+
+    def test_a_non_ascii_digit_in_a_stored_substeps_cell_exits_1_naming_file_and_column(self):
+        self.assertEqual(self.command()[0], 0)
+        path = self.store / "designs" / "test.csv"
+        lines = path.read_text().splitlines(keepends=True)
+        column = lines[0].rstrip("\n").split(",").index("SubSteps")
+        cells = lines[1].split(",")
+        cells[column] = "1\u00b2"
+        lines[1] = ",".join(cells)
+        path.write_text("".join(lines))
+        status, _, err = self.command()
+        self.assertEqual(status, 1, err)
+        self.assertIn(f"{path}:2: SubSteps", err)
+        self.assertEqual(self.runs_logged(), 2)
+
+    def test_a_halted_runner_leaves_kept_output_and_its_record_untouched(self):
+        """A halt (a signal or a fatal check) before a key is reduced from kept output fails the
+        key as not run: no reduction, no deletion, no record change."""
+        self.assertEqual(self.command("--keep", "2")[0], 0)
+        before = {
+            key: (
+                (self.store / "runs" / key / "record.json").read_bytes(),
+                sorted(p.name for p in (self.store / "output" / key).iterdir()),
+            )
+            for key in self.keys()
+        }
+        original = store_module.StoreCommand.process
+
+        def halted(command, planned):
+            command.runner.halt("halted for the test", kill=False)
+            return original(command, planned)
+
+        raw = yaml.safe_load(self.spec_path.read_text())
+        raw["statistics"][1]["name"] = "sfrd_renamed"
+        renamed = self.write_spec(raw, "renamed.yaml")
+        with mock.patch.object(store_module.StoreCommand, "process", halted):
+            status, out, _ = self.command(spec=renamed)
+        self.assertEqual(status, 2, out)
+        self.assertIn("not run: halted for the test", out)
+        for key, (record, files) in before.items():
+            self.assertEqual((self.store / "runs" / key / "record.json").read_bytes(), record)
+            self.assertEqual(sorted(p.name for p in (self.store / "output" / key).iterdir()), files)
+            self.assertEqual(len(list((self.store / "runs" / key / "reductions").iterdir())), 1)
+        self.assertEqual(self.runs_logged(), 2)
+
+    def test_a_lock_whose_content_cannot_be_written_is_removed(self):
+        """A failure writing the lock's content, or wrapping its descriptor, removes the lock it
+        created and closes the descriptor before the error is raised."""
+        self.store.mkdir(parents=True)
+        real_fdopen = os.fdopen
+        opened = []
+
+        class Unwritable:
+            def __init__(self, handle):
+                self.handle = handle
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc_info):
+                self.handle.close()
+
+            def write(self, text):
+                raise OSError(28, "No space left on device")
+
+        def unwritable(descriptor, *args, **kwargs):
+            opened.append(descriptor)
+            return Unwritable(real_fdopen(descriptor, *args, **kwargs))
+
+        def unwrappable(descriptor, *args, **kwargs):
+            opened.append(descriptor)
+            raise OSError(24, "Too many open files")
+
+        for fdopen in (unwritable, unwrappable):
+            with self.subTest(fdopen=fdopen.__name__):
+                opened.clear()
+                with mock.patch.object(store_module.os, "fdopen", fdopen):
+                    with self.assertRaises(OSError):
+                        StoreLock(self.store).__enter__()
+                self.assertFalse((self.store / ".lock").exists())
+                (descriptor,) = opened
+                with self.assertRaises(OSError):
+                    os.fstat(descriptor)
+        with StoreLock(self.store):
+            self.assertTrue((self.store / ".lock").exists())
+        self.assertFalse((self.store / ".lock").exists())
+
     def test_a_column_collision_exits_1_through_the_command(self):
         raw = yaml.safe_load(self.spec_path.read_text())
         raw["inert_control"]["name"] = "row_id"
@@ -881,6 +1003,8 @@ class TestSobolDesign(unittest.TestCase):
             "row_id,a,keep\nr,nan,0\n",
             "row_id,a,keep\nr,1.0,0\nr,1.0,0\n",
             "row_id,SubSteps,keep\nr,1.5,0\n",
+            "row_id,SubSteps,keep\nr,\u00b2,0\n",
+            "row_id,SubSteps,keep\nr,\u0661\u0662,0\n",
         ):
             with self.subTest(text=text):
                 path.write_text(text)

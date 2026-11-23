@@ -230,19 +230,33 @@ class StoreLock:
                 "command is using it. If that process is gone (a crash or SIGKILL leaves a stale "
                 "lock, which the instrument never removes), remove the lock by hand"
             ) from None
-        with os.fdopen(descriptor, "w") as handle:
-            handle.write(content)
+        # The lock is ours from here: a failure writing its content must not leave it behind.
+        try:
+            handle = os.fdopen(descriptor, "w")
+        except BaseException:
+            os.close(descriptor)
+            self._remove()
+            raise
+        try:
+            with handle:
+                handle.write(content)
+        except BaseException:
+            self._remove()
+            raise
         self._held = True
         return self
+
+    def _remove(self) -> None:
+        try:
+            self.path.unlink()
+        except FileNotFoundError:
+            pass
 
     def __exit__(self, *exc_info: Any) -> None:
         """Remove the lock file this command created."""
         if self._held:
             self._held = False
-            try:
-                self.path.unlink()
-            except FileNotFoundError:
-                pass
+            self._remove()
 
 
 # Inputs checked before and after a command.
@@ -652,8 +666,9 @@ def store_design(
 
     Raises:
         SobolDesignError: If the set's name is not a single safe path component (empty, holding a
-            path separator, ``.`` or ``..``, or starting with ``.``), the set is unknown, or the
-            stored design differs from the rebuilt one.
+            path separator, ``.`` or ``..``, or starting with ``.``), differs only in case from a
+            stored set's (a case-insensitive filesystem, such as macOS's default, would give both
+            one file), the set is unknown, or the stored design differs from the rebuilt one.
     """
     separators = {"/", os.sep, *([os.altsep] if os.altsep else [])}
     if (
@@ -668,6 +683,18 @@ def store_design(
         )
     rebuilt = sobol_design(spec, set_name)
     directory = spec.store / DESIGNS
+    if directory.is_dir():
+        for path in sorted(directory.iterdir()):
+            if (
+                path.suffix in (".csv", ".json")
+                and path.stem != set_name
+                and path.stem.casefold() == set_name.casefold()
+            ):
+                raise SobolDesignError(
+                    f"{path}: design set name {set_name!r} differs only in case from the stored "
+                    f"set {path.stem!r}; a case-insensitive filesystem would give both one file, "
+                    "so it is refused"
+                )
     csv_path = directory / f"{set_name}.csv"
     json_path = directory / f"{set_name}.json"
     design = rebuilt
@@ -826,7 +853,10 @@ class StoreCommand:
 
     def _reduce_kept(self, planned: PlannedRun, record: dict) -> Outcome:
         """Reduce a kept output under a new reducer set, with no new run; then keep the output
-        only when a row of this command marks the key keep."""
+        only when a row of this command marks the key keep. A halted runner (a signal or a fatal
+        check) leaves the kept output and its record untouched."""
+        if self.runner.reason is not None:
+            return Outcome(planned.key, "failed", [f"{planned.key}: not run: {self.runner.reason}"])
         _add_rows(record, planned.rows)
         output = self.store / OUTPUT / planned.key
         error = self._reduce(planned, output, record)
@@ -1002,8 +1032,8 @@ def run_command(
     """Run the ``run`` command: make every row of a design set a verified, reduced stored run.
 
     SIGINT and SIGTERM, handled while this runs in the main thread (installed before the store
-    lock is taken, and the previous handlers restored after it is released), halt the runner and kill the running Mimic process groups; the command
-    then records what it has and exits 2.
+    lock is taken, and the previous handlers restored after it is released), halt the runner and
+    kill the running Mimic process groups; the command then records what it has and exits 2.
 
     Args:
         spec_path: The calibration spec.

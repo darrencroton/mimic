@@ -473,10 +473,11 @@ def parse_sobol_design(path: Path) -> SobolDesign:
         The design.
 
     Raises:
-        SobolDesignError: If the file cannot be read or parsed as CSV, is empty, its header does not start with
-            ``row_id`` and end with ``keep`` or repeats a column, a row's width differs from the
-            header's, a row id is empty or repeated, ``SubSteps`` is not an integer, another value
-            is not a finite number, or ``keep`` is not 0 or 1.
+        SobolDesignError: If the file cannot be read or parsed as CSV, is empty, its header does
+            not start with ``row_id`` and end with ``keep`` or repeats a column, a row's width
+            differs from the header's, a row id is empty or repeated, ``SubSteps`` is not an
+            integer written in ASCII digits, another value is not a finite number, or ``keep`` is
+            not 0 or 1.
     """
     path = Path(path)
     try:
@@ -520,9 +521,13 @@ def parse_sobol_design(path: Path) -> SobolDesign:
 
 
 def _parse_cell(column: str, cell: str, where: str) -> float | int:
-    """Parse one design cell: an integer for ``SubSteps``, a finite float otherwise."""
+    """Parse one design cell: an integer for ``SubSteps``, a finite float otherwise.
+
+    ``SubSteps`` must be ASCII digits: ``str.isdigit`` alone accepts characters such as ``²``
+    that ``int`` then refuses with a bare ``ValueError``.
+    """
     if column == SUBSTEPS_COLUMN:
-        if not cell.isdigit():
+        if not (cell.isascii() and cell.isdigit()):
             raise SobolDesignError(f"{where}: {column} {cell!r} is not a positive integer")
         return int(cell)
     try:
