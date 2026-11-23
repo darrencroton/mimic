@@ -1,5 +1,6 @@
 """The observations reader, its conversions and the binned-median reducer, with their controls."""
 
+import ast
 import copy
 import math
 import sys
@@ -20,6 +21,55 @@ from mimic_observations import (  # noqa: E402
     convert_log_mass,
     read_table,
 )
+
+MOVED_FIGURES = {
+    "sage16_smf": "models/sage16/plots/figures/stellar_mass_function.py",
+    "sage26_smf": "models/sage26/plots/figures/stellar_mass_function.py",
+    "sham_smf": "models/sham/plots/figures/stellar_mass_function.py",
+    "sage16_smd": "models/sage16/plots/figures/stellar_mass_density_evolution.py",
+    "sage26_smd": "models/sage26/plots/figures/stellar_mass_density_evolution.py",
+}
+"""The figures that read their table through ``read_table``, by short name."""
+
+
+def figure_source(relative_path):
+    """Return the text of a figure module in the worktree."""
+    return (REPO_ROOT / relative_path).read_text()
+
+
+def _is_numeric_constant(node):
+    """True for an int or float literal, signed or unsigned (a bool is not numeric)."""
+    if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.USub | ast.UAdd):
+        node = node.operand
+    return (
+        isinstance(node, ast.Constant)
+        and isinstance(node.value, int | float)
+        and not isinstance(node.value, bool)
+    )
+
+
+def nested_numeric_tables(source):
+    """Return the line numbers of nested numeric literal tables in Python source.
+
+    A table is a list or tuple literal of three or more elements that are all list or tuple
+    literals of numeric constants (each row holding at least one element).
+    """
+
+    def is_row(node):
+        return (
+            isinstance(node, ast.List | ast.Tuple)
+            and len(node.elts) > 0
+            and all(_is_numeric_constant(element) for element in node.elts)
+        )
+
+    return [
+        node.lineno
+        for node in ast.walk(ast.parse(source))
+        if isinstance(node, ast.List | ast.Tuple)
+        and len(node.elts) >= 3
+        and all(is_row(element) for element in node.elts)
+    ]
+
 
 GOOD_CSV = """# a test table
 # second comment line
@@ -543,6 +593,47 @@ class TestShippedTables(unittest.TestCase):
         self.assertEqual([bins.count(b) for b in order], [37, 29, 24, 16, 13, 6, 6])
         self.assertFalse((columns["log10_phi"] == -99).any())
         self.assertEqual(meta["table_h"], 0.7)
+
+
+class TestFigureModules(unittest.TestCase):
+    """The moved figures embed no table: each reads it through ``read_table``. Nothing renders."""
+
+    def assert_no_embedded_table(self, name):
+        """Fail when the figure module holds a nested numeric literal table."""
+        path = MOVED_FIGURES[name]
+        lines = nested_numeric_tables(figure_source(path))
+        self.assertEqual(lines, [], f"{path} embeds a numeric table at line(s) {lines}")
+
+    def test_checker_flags_three_rows_and_not_two(self):
+        """Known-bad: a literal of three rows is flagged; two rows, or rows holding a name, are
+        not; a signed number counts as a number."""
+        three = "t = [[1, 2.5], (-3, +4), [5.0, 6]]"
+        two = "t = [[1, 2.5], (-3, 4)]"
+        three_with_a_name = "t = [[1, 2.5], (-3, 4), [5.0, x]]"
+        self.assertEqual(nested_numeric_tables(three), [1])
+        self.assertEqual(nested_numeric_tables(two), [])
+        self.assertEqual(nested_numeric_tables(three_with_a_name), [])
+        self.assertEqual(nested_numeric_tables("t = [1, 2, 3, 4]"), [])
+
+    def test_sage16_stellar_mass_function_embeds_no_table(self):
+        """sage16's stellar mass function reads Baldry through ``read_table``."""
+        self.assert_no_embedded_table("sage16_smf")
+
+    def test_sage26_stellar_mass_function_embeds_no_table(self):
+        """sage26's stellar mass function reads Baldry through ``read_table``."""
+        self.assert_no_embedded_table("sage26_smf")
+
+    def test_sham_stellar_mass_function_embeds_no_table(self):
+        """The sham stellar mass function reads Baldry through ``read_table``."""
+        self.assert_no_embedded_table("sham_smf")
+
+    def test_sage16_stellar_mass_density_evolution_embeds_no_table(self):
+        """sage16's stellar mass density evolution reads the compilation through ``read_table``."""
+        self.assert_no_embedded_table("sage16_smd")
+
+    def test_sage26_stellar_mass_density_evolution_embeds_no_table(self):
+        """sage26's stellar mass density evolution reads the compilation through ``read_table``."""
+        self.assert_no_embedded_table("sage26_smd")
 
 
 if __name__ == "__main__":

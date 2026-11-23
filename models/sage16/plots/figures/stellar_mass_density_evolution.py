@@ -6,6 +6,9 @@ SAGE Stellar Mass Density Evolution Plot
 This module generates a plot of the stellar mass density evolution from SAGE galaxy data.
 """
 
+import sys
+from pathlib import Path
+
 import numpy as np
 from figures import AXIS_LABEL_SIZE, get_redshift_label, setup_legend
 from matplotlib.ticker import MultipleLocator
@@ -16,6 +19,13 @@ from output_utils import (
     save_and_close_figure,
     setup_figure,
 )
+
+# The observational tables live in the repository's observations/ directory, four levels above
+# models/<model>/plots/figures/. Finding it from this file's path means a model package outside
+# the repository (ModelPath) does not find it: the import then fails.
+sys.path.insert(0, str(Path(__file__).resolve().parents[4] / "observations"))
+
+from mimic_observations import convert_log_density, read_table  # noqa: E402
 
 
 def plot(snapshots, params, output_dir="plots", output_format=".png", verbose=False):
@@ -69,110 +79,18 @@ def plot(snapshots, params, output_dir="plots", output_format=".png", verbose=Fa
 
     # Observational data from various sources
     # SMD observations from Marchesini+ 2009, h=0.7
-    # Values are (minz, maxz, rho, -err, +err)
-
-    # Dickinson 2003
-    dickinson2003 = np.array(
-        [
-            (0.6, 1.4, 8.26, 0.08, 0.08),
-            (1.4, 2.0, 7.86, 0.22, 0.33),
-            (2.0, 2.5, 7.58, 0.29, 0.54),
-            (2.5, 3.0, 7.52, 0.51, 0.48),
-        ],
-        dtype=np.float32,
-    )
-
-    # Drory 2005
-    drory2005 = np.array(
-        [
-            (0.25, 0.75, 8.3, 0.15, 0.15),
-            (0.75, 1.25, 8.16, 0.15, 0.15),
-            (1.25, 1.75, 8.0, 0.16, 0.16),
-            (1.75, 2.25, 7.85, 0.2, 0.2),
-            (2.25, 3.0, 7.75, 0.2, 0.2),
-            (3.0, 4.0, 7.58, 0.2, 0.2),
-        ],
-        dtype=np.float32,
-    )
-
-    # Perez-Gonzalez (2008)
-    pg2008 = np.array(
-        [
-            (0.2, 0.4, 8.41, 0.06, 0.06),
-            (0.4, 0.6, 8.37, 0.04, 0.04),
-            (0.6, 0.8, 8.32, 0.05, 0.05),
-            (0.8, 1.0, 8.24, 0.05, 0.05),
-            (1.0, 1.3, 8.15, 0.05, 0.05),
-            (1.3, 1.6, 7.95, 0.07, 0.07),
-            (1.6, 2.0, 7.82, 0.07, 0.07),
-            (2.0, 2.5, 7.67, 0.08, 0.08),
-            (2.5, 3.0, 7.56, 0.18, 0.18),
-            (3.0, 3.5, 7.43, 0.14, 0.14),
-            (3.5, 4.0, 7.29, 0.13, 0.13),
-        ],
-        dtype=np.float32,
-    )
-
-    # Glazebrook 2004
-    glazebrook2004 = np.array(
-        [
-            (0.8, 1.1, 7.98, 0.14, 0.1),
-            (1.1, 1.3, 7.62, 0.14, 0.11),
-            (1.3, 1.6, 7.9, 0.14, 0.14),
-            (1.6, 2.0, 7.49, 0.14, 0.12),
-        ],
-        dtype=np.float32,
-    )
-
-    # Fontana 2006
-    fontana2006 = np.array(
-        [
-            (0.4, 0.6, 8.26, 0.03, 0.03),
-            (0.6, 0.8, 8.17, 0.02, 0.02),
-            (0.8, 1.0, 8.09, 0.03, 0.03),
-            (1.0, 1.3, 7.98, 0.02, 0.02),
-            (1.3, 1.6, 7.87, 0.05, 0.05),
-            (1.6, 2.0, 7.74, 0.04, 0.04),
-            (2.0, 3.0, 7.48, 0.04, 0.04),
-            (3.0, 4.0, 7.07, 0.15, 0.11),
-        ],
-        dtype=np.float32,
-    )
-
-    # Rudnick 2006
-    rudnick2006 = np.array(
-        [
-            (0.0, 1.0, 8.17, 0.27, 0.05),
-            (1.0, 1.6, 7.99, 0.32, 0.05),
-            (1.6, 2.4, 7.88, 0.34, 0.09),
-            (2.4, 3.2, 7.71, 0.43, 0.08),
-        ],
-        dtype=np.float32,
-    )
-
-    # Elsner 2008
-    elsner2008 = np.array(
-        [
-            (0.25, 0.75, 8.37, 0.03, 0.03),
-            (0.75, 1.25, 8.17, 0.02, 0.02),
-            (1.25, 1.75, 8.02, 0.03, 0.03),
-            (1.75, 2.25, 7.9, 0.04, 0.04),
-            (2.25, 3.0, 7.73, 0.04, 0.04),
-            (3.0, 4.0, 7.39, 0.05, 0.05),
-        ],
-        dtype=np.float32,
-    )
-
-    # Combine all observations
-    obs = [
-        dickinson2003,
-        drory2005,
-        pg2008,
-        glazebrook2004,
-        fontana2006,
-        rudnick2006,
-        elsner2008,
-    ]
+    # Columns: (z_min, z_max, log10_rho, err_minus, err_plus), one block of rows per survey
+    smd_table, _ = read_table("smd_marchesini2009_compilation")
+    surveys = smd_table["survey"]
+    obs = []
+    for survey in dict.fromkeys(surveys.tolist()):  # surveys in the table's order
+        rows = surveys == survey
+        obs.append(
+            {
+                name: smd_table[name][rows].astype(np.float32)
+                for name in ("z_min", "z_max", "log10_rho", "err_minus", "err_plus")
+            }
+        )
 
     # Calculate stellar mass density for each snapshot BEFORE creating figure
     smd = []
@@ -231,26 +149,18 @@ def plot(snapshots, params, output_dir="plots", output_format=".png", verbose=Fa
     # NOW create the figure (only after all validation passed)
     fig, ax = setup_figure()
 
-    # Plot all observations
-    for o in obs:
-        xval = ((o[:, 1] - o[:, 0]) / 2.0) + o[:, 0]
-        if whichimf == 0:
+    # Plot all observations. The figure applies no h conversion to this table, so h_power is 0
+    # and h the literal 1.0: the observations never depend on hubble_h.
+    # Only WhichIMF 0 and 1 have a conversion; any other value draws no observations.
+    imf_shift_dex = {0: np.log10(1.6), 1: np.log10(1.6 / 1.8)}.get(whichimf)
+    if imf_shift_dex is not None:
+        for o in obs:
+            xval = ((o["z_max"] - o["z_min"]) / 2.0) + o["z_min"]
             ax.errorbar(
                 xval,
-                np.log10(10 ** o[:, 2] * 1.6),
-                xerr=(xval - o[:, 0], o[:, 1] - xval),
-                yerr=(o[:, 3], o[:, 4]),
-                alpha=0.3,
-                lw=1.0,
-                marker="o",
-                ls="none",
-            )
-        elif whichimf == 1:
-            ax.errorbar(
-                xval,
-                np.log10(10 ** o[:, 2] * 1.6 / 1.8),
-                xerr=(xval - o[:, 0], o[:, 1] - xval),
-                yerr=(o[:, 3], o[:, 4]),
+                convert_log_density(o["log10_rho"], 0, 1.0, imf_shift_dex=imf_shift_dex),
+                xerr=(xval - o["z_min"], o["z_max"] - xval),
+                yerr=(o["err_minus"], o["err_plus"]),
                 alpha=0.3,
                 lw=1.0,
                 marker="o",

@@ -10,6 +10,9 @@ The passive and star-forming curves split galaxies at a specific star formation 
 10^SSFR_CUT yr^-1; they are drawn only when StarFormationRate is available.
 """
 
+import sys
+from pathlib import Path
+
 import numpy as np
 from figures import AXIS_LABEL_SIZE, get_mass_function_labels, get_stellar_mass_label, setup_legend
 from matplotlib.ticker import MultipleLocator
@@ -22,6 +25,13 @@ from output_utils import (
     setup_figure,
     validate_filtered_data,
 )
+
+# The observational tables live in the repository's observations/ directory, four levels above
+# models/<model>/plots/figures/. Finding it from this file's path means a model package outside
+# the repository (ModelPath) does not find it: the import then fails.
+sys.path.insert(0, str(Path(__file__).resolve().parents[4] / "observations"))
+
+from mimic_observations import convert_density, convert_log_mass, read_table  # noqa: E402
 
 # Physical limits for stellar mass functions
 STELLAR_MASS_MAX = 13.0  # log10(Msun) - maximum stellar mass
@@ -149,69 +159,16 @@ def plot(
     # mass function. Columns: log10(M*) (Salpeter IMF; shifted -0.26 dex to
     # Chabrier below), phi, phi uncertainty — h-dependence removed by the
     # hubble_h conversions that follow.
-    baldry = np.array(
-        [
-            [7.05, 1.3531e-01, 6.0741e-02],
-            [7.15, 1.3474e-01, 6.0109e-02],
-            [7.25, 2.0971e-01, 7.7965e-02],
-            [7.35, 1.7161e-01, 3.1841e-02],
-            [7.45, 2.1648e-01, 5.7832e-02],
-            [7.55, 2.1645e-01, 3.9988e-02],
-            [7.65, 2.0837e-01, 4.8713e-02],
-            [7.75, 2.0402e-01, 7.0061e-02],
-            [7.85, 1.5536e-01, 3.9182e-02],
-            [7.95, 1.5232e-01, 2.6824e-02],
-            [8.05, 1.5067e-01, 4.8824e-02],
-            [8.15, 1.3032e-01, 2.1892e-02],
-            [8.25, 1.2545e-01, 3.5526e-02],
-            [8.35, 9.8472e-02, 2.7181e-02],
-            [8.45, 8.7194e-02, 2.8345e-02],
-            [8.55, 7.0758e-02, 2.0808e-02],
-            [8.65, 5.8190e-02, 1.3359e-02],
-            [8.75, 5.6057e-02, 1.3512e-02],
-            [8.85, 5.1380e-02, 1.2815e-02],
-            [8.95, 4.4206e-02, 9.6866e-03],
-            [9.05, 4.1149e-02, 1.0169e-02],
-            [9.15, 3.4959e-02, 6.7898e-03],
-            [9.25, 3.3111e-02, 8.3704e-03],
-            [9.35, 3.0138e-02, 4.7741e-03],
-            [9.45, 2.6692e-02, 5.5029e-03],
-            [9.55, 2.4656e-02, 4.4359e-03],
-            [9.65, 2.2885e-02, 3.7915e-03],
-            [9.75, 2.1849e-02, 3.9812e-03],
-            [9.85, 2.0383e-02, 3.2930e-03],
-            [9.95, 1.9929e-02, 2.9370e-03],
-            [10.05, 1.8865e-02, 2.4624e-03],
-            [10.15, 1.8136e-02, 2.5208e-03],
-            [10.25, 1.7657e-02, 2.4217e-03],
-            [10.35, 1.6616e-02, 2.2784e-03],
-            [10.45, 1.6114e-02, 2.1783e-03],
-            [10.55, 1.4366e-02, 1.8819e-03],
-            [10.65, 1.2588e-02, 1.8249e-03],
-            [10.75, 1.1372e-02, 1.4436e-03],
-            [10.85, 9.1213e-03, 1.5816e-03],
-            [10.95, 6.1125e-03, 9.6735e-04],
-            [11.05, 4.3923e-03, 9.6254e-04],
-            [11.15, 2.5463e-03, 5.0038e-04],
-            [11.25, 1.4298e-03, 4.2816e-04],
-            [11.35, 6.4867e-04, 1.6439e-04],
-            [11.45, 2.8294e-04, 9.9799e-05],
-            [11.55, 1.0617e-04, 4.9085e-05],
-            [11.65, 3.2702e-05, 2.4546e-05],
-            [11.75, 1.2571e-05, 1.2571e-05],
-            [11.85, 8.4589e-06, 8.4589e-06],
-            [11.95, 7.4764e-06, 7.4764e-06],
-        ],
-        dtype=np.float32,
+    baldry_table, _ = read_table("baldry2008_smf")
+    baldry_log_mass, baldry_phi, baldry_sigma = (
+        baldry_table[name].astype(np.float32) for name in ("log10_mass", "phi", "sigma_phi")
     )
 
-    # Convert Baldry data to appropriate units and IMF
-    baldry_xval = np.log10(10 ** baldry[:, 0] / hubble_h / hubble_h)
-    if whichimf == 1:  # Chabrier IMF
-        baldry_xval = baldry_xval - 0.26  # Convert from Salpeter to Chabrier
-
-    baldry_yvalU = (baldry[:, 1] + baldry[:, 2]) * hubble_h * hubble_h * hubble_h
-    baldry_yvalL = (baldry[:, 1] - baldry[:, 2]) * hubble_h * hubble_h * hubble_h
+    # Convert Baldry data to appropriate units and IMF (an invalid hubble_h raises ValueError)
+    imf_shift_dex = -0.26 if whichimf == 1 else 0.0  # Salpeter to Chabrier
+    baldry_xval = convert_log_mass(baldry_log_mass, -2, hubble_h, imf_shift_dex=imf_shift_dex)
+    baldry_yvalU = convert_density(baldry_phi + baldry_sigma, 3, hubble_h)
+    baldry_yvalL = convert_density(baldry_phi - baldry_sigma, 3, hubble_h)
 
     # Plot observational data with uncertainty band
     ax.fill_between(baldry_xval, baldry_yvalU, baldry_yvalL, facecolor="purple", alpha=0.25)
