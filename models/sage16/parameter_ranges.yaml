@@ -1,0 +1,109 @@
+# Mimic sage16 Parameter Ranges
+#
+# The range and sampling scale of each sage16 run-file parameter that the calibration bench
+# (bench/mimic-bench) reads, and whether the bench searches it. Defaults are the run file's
+# values under modules.parameters and are not repeated here.
+#
+# Each entry carries, in this order: name (a modules.parameters key), description (what the
+# parameter does), range ([low, high], containing the run file's value), scale (log or linear),
+# searched (true to vary it; false to hold it at the run file's value) and reason.
+
+parameters:
+
+  - name: GlobalBaryonFraction
+    description: Cosmic baryon fraction (Planck 2018)
+    range: [0.10, 0.20]
+    scale: linear
+    searched: false
+    reason: a property of the cosmology, not of the galaxy physics; held at the run file's value
+
+  - name: SfrEfficiency
+    description: Star formation efficiency
+    range: [0.01, 0.25]
+    scale: log
+    searched: true
+    reason: design choice exercised by the n02 and n03 probes (campaign calibration, D4 item 4)
+
+  - name: StarFormingDiskFactor
+    description: Number of disc scale radii to form stars over
+    range: [0.6, 10.0]
+    scale: log
+    searched: true
+    reason: design choice exercised by the n02 and n03 probes (campaign calibration, D4 item 4)
+
+  - name: FeedbackReheatingEpsilon
+    description: Reheating efficiency
+    range: [0.6, 10.0]
+    scale: log
+    searched: true
+    reason: design choice exercised by the n02 and n03 probes (campaign calibration, D4 item 4)
+
+  - name: FeedbackEjectionEfficiency
+    description: Ejection efficiency
+    range: [0.06, 1.5]
+    scale: log
+    searched: true
+    reason: design choice exercised by the n02 and n03 probes (campaign calibration, D4 item 4)
+
+  - name: ReIncorporationFactor
+    description: Reincorporation timescale factor
+    range: [0.03, 0.75]
+    scale: log
+    searched: true
+    reason: design choice exercised by the n02 and n03 probes (campaign calibration, D4 item 4)
+
+  - name: RadioModeEfficiency
+    description: Radio-mode AGN feedback efficiency
+    range: [0.016, 0.4]
+    scale: log
+    searched: true
+    reason: design choice exercised by the n02 and n03 probes (campaign calibration, D4 item 4)
+
+  - name: BlackHoleGrowthRate
+    description: BH growth efficiency during mergers
+    range: [0.003, 0.075]
+    scale: log
+    searched: true
+    reason: design choice exercised by the n02 and n03 probes (campaign calibration, D4 item 4)
+
+  - name: QuasarModeEfficiency
+    description: Quasar-mode AGN feedback efficiency
+    range: [0.001, 0.025]
+    scale: log
+    searched: true
+    reason: design choice exercised by the n02 and n03 probes (campaign calibration, D4 item 4)
+
+  - name: RecycleFraction
+    description: Instantaneous recycling fraction
+    range: [0.2, 0.6]
+    scale: linear
+    searched: true
+    reason: design choice exercised by the n02 and n03 probes (campaign calibration, D4 item 4)
+
+  - name: Yield
+    description: Metal yield per unit stellar mass
+    range: [0.01, 0.05]
+    scale: linear
+    searched: true
+    reason: design choice exercised by the n02 and n03 probes (campaign calibration, D4 item 4)
+
+  - name: FracZleaveDisk
+    description: Fraction of metals leaving disk
+    range: [0.0, 0.6]
+    scale: linear
+    searched: true
+    reason: design choice exercised by the n02 and n03 probes (campaign calibration, D4 item 4)
+
+  - name: ThresholdMajorMerger
+    description: Mass ratio threshold for major mergers
+    range: [0.1, 0.5]
+    scale: linear
+    searched: true
+    reason: design choice exercised by the n02 and n03 probes (campaign calibration, D4 item 4)
+
+  - name: ThresholdSatDisruption
+    description: Mvir-to-baryonic mass ratio threshold for sat merger/disruption
+    range: [0.25, 4.0]
+    scale: log
+    searched: true
+    reason: design choice exercised by the n02 and n03 probes (campaign calibration, D4 item 4)

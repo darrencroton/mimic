@@ -1,0 +1,1128 @@
+"""The run store: one verified, reduced Mimic run per physical run key, reused across commands.
+
+The store lives at a calibration spec's ``store`` path. The ``run`` command
+(:func:`run_command`) builds a design set (:func:`mimic_bench.design.sobol_design`), turns each row
+into a run file, groups the rows by run key and makes sure each key has a verified run reduced
+under the spec's reducer set, running Mimic only where the store does not already hold one.
+
+Run key. A physical run's key (:func:`run_key`) is the SHA-256 of a canonical JSON of the model,
+simulation, first and last tree file, ``SubSteps``, the run file's parameter vector (every
+``modules.parameters`` value as the run file writes it, a searched one as ``repr`` of its float),
+the SHA-256 of the whole run file's bytes with ``output.output_directory`` set to
+:data:`OUTPUT_PLACEHOLDER` (so the module pipeline, the snapshot list and every other key are
+covered) and the executable's SHA-256. The inert control is not in it (it reaches no run file).
+Adding a snapshot to any statistic changes ``output.snapshot_list`` and so re-keys every run: new
+output is needed for it.
+
+Layout::
+
+    <store>/.lock                        held by one command at a time (host, PID, start time)
+    <store>/manifest.sha256              every file under runs/ and designs/ (manifest.py's format)
+    <store>/designs/<set>.csv            the design rows (mimic_bench.design's columns)
+    <store>/designs/<set>.json           its provenance: seed, set index, size, scipy and numpy
+    <store>/runs/<key>/run.yaml          the run file of the latest attempt
+    <store>/runs/<key>/mimic.log         its stdout and stderr
+    <store>/runs/<key>/record.json       the key's fields, every attempt, the rows mapped to it,
+                                         the reductions present (see RECORD_VERSION)
+    <store>/runs/<key>/reductions/<reducer-set id>.json   NaN written as null
+    <store>/output/<key>/                raw output while it is reduced; deleted after each run
+                                         or reduction unless a row of that command for the key
+                                         says keep
+
+In ``record.json``, ``status`` (the latest attempt's) is authoritative: only ``verified`` means a
+verified run reduced under the reducer sets listed in ``reductions``. The top-level ``verified``
+(copied from the latest attempt, as are ``wall_time_s``, ``exit_status``, ``failures``,
+``git_commit``, ``version``, ``hubble_h`` and ``box_size``) means only that the checks of
+:func:`verify_stored_run` passed; a run can pass them and still be ``failed`` (its reduction
+failed, its executable's commit or version differed, or an input changed during it).
+``output_kept`` says whether ``output/<key>/`` was kept.
+
+Rules, for each key a command needs:
+
+* a verified record with the requested reducer set is reused, never re-run;
+* a verified record without it, whose raw output was kept, is reduced from the kept output under
+  the new reducer set's own identity, with no new run;
+* a verified record without it and with no kept output is re-run as a new attempt under the same
+  key (``record.json`` keeps every attempt);
+* a record whose latest attempt did not verify is reported and re-run, once per command; a failed
+  re-run is recorded as ``failed`` and the command exits 2;
+* a key with no record is run; a leftover ``output/<key>/`` or a ``runs/<key>/`` without a record,
+  from an interrupted run, is removed before the key runs, never trusted.
+
+Each key is run at most once per command, by one worker, so two workers never write the same
+``output/<key>/``. A finished run is verified by :func:`verify_stored_run` (every check
+:func:`mimic_bench.capture.verify_run` makes, plus every declared snapshot's group), then reduced
+(:func:`mimic_bench.reduction.reduce_run`); a :class:`~mimic_bench.reducers.ReductionError` makes
+it a failed run. The git commit and version a run records in ``metadata/version_info.json`` must
+equal those of every other run of the same executable SHA-256 in the store; a difference stops the
+command (exit 2).
+
+Before a command the box's tree files are checked (as :func:`mimic_bench.capture.tree_files` and
+:func:`~mimic_bench.capture.tree_state` do) and the executable, the template,
+``simulation_info.yaml`` and Mimic's two helpers are hashed; after each run and after the command
+they are checked again, and any change stops the command (exit 2), so an executable swapped
+mid-command cannot mislabel runs.
+
+The manifest is written (temp file and rename) after each run and at the end of each command. It
+is not verified when a command starts: a crash can leave it one run behind.
+
+A command holds ``<store>/.lock``, created with ``O_EXCL``, and removes it when it ends, interrupted
+or not. An existing lock refuses the command (:class:`StoreLockedError`); a stale lock, left only
+by a crash or SIGKILL, is never removed by the instrument.
+
+Usage:
+    status = run_command(spec_path, repo_root, "design", workers=8, timeout_s=900.0, keep=None)
+"""
+
+from __future__ import annotations
+
+import copy
+import datetime
+import hashlib
+import json
+import os
+import shutil
+import signal
+import socket
+import subprocess
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from dataclasses import dataclass, field, replace
+from pathlib import Path
+from typing import Any, Callable, Mapping, Sequence
+
+import h5py
+import numpy as np
+import scipy
+import yaml
+from mimic_bench.calibration_spec import CalibrationSpec, load_calibration_spec
+from mimic_bench.capture import (
+    EXECUTABLE,
+    CaptureRunner,
+    ExpectedRun,
+    Verification,
+    tree_files,
+    tree_state,
+    verify_run,
+)
+from mimic_bench.design import (
+    SUBSTEPS_COLUMN,
+    SobolDesign,
+    SobolDesignError,
+    parse_sobol_design,
+    same_design,
+    sobol_design,
+    sobol_design_text,
+    sobol_seed,
+    with_keep,
+)
+from mimic_bench.manifest import MANIFEST
+from mimic_bench.provenance import sha256_bytes
+from mimic_bench.reducers import ReductionError
+from mimic_bench.reduction import read_run_info, reduce_run, reducer_set_identity, reduction_json
+from mimic_bench.runfile import (
+    FIRST_FILE_PATH,
+    LAST_FILE_PATH,
+    OUTPUT_FILENAME_PATH,
+    PARAMETERS_PATH,
+    SUBSTEPS_PATH,
+    build_calibration_run_file,
+    calibration_snapshots,
+    check_calibration_template,
+    dump_calibration_run_file,
+    get_path,
+    parse_template,
+)
+from mimic_bench.statistics import MimicHelpers, load_mimic_helpers
+
+RUN_TIMEOUT_S = 900.0
+"""Default seconds one run may take: sized for eight tree files at SubSteps 50 under contention."""
+
+OUTPUT_PLACEHOLDER = "STORE_OUTPUT_DIRECTORY"
+"""The ``output.output_directory`` value the run key hashes in place of the real one."""
+
+LOCK_NAME = ".lock"
+RUNS = "runs"
+OUTPUT = "output"
+DESIGNS = "designs"
+RECORD = "record.json"
+REDUCTIONS = "reductions"
+RECORD_VERSION = 1
+"""The ``record.json`` layout version."""
+
+VERIFIED = "verified"
+UNVERIFIED = "unverified"
+FAILED = "failed"
+INTERRUPTED = "interrupted"
+"""An attempt's ``status``: ``verified`` (and reduced), ``unverified`` (a first failure),
+``failed`` (a failure after an earlier unverified attempt, a reduction error, a commit or version
+mismatch, or inputs changed during the run) or ``interrupted``."""
+
+EXIT_OK = 0
+EXIT_ERROR = 2
+
+
+class StoreLockedError(ValueError):
+    """The store is locked by another command (or by a crashed one, whose lock is stale)."""
+
+
+class StoreError(RuntimeError):
+    """A command that cannot start or must stop: a failed check of the trees, executable,
+    template, simulation metadata or helpers, or an unusable argument. Exit status 2."""
+
+
+def _utc_now() -> str:
+    """The current UTC time in ISO 8601."""
+    return datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")
+
+
+def _canonical(document: Any) -> str:
+    """Canonical JSON: sorted keys, no whitespace, no NaN."""
+    return json.dumps(document, sort_keys=True, separators=(",", ":"), allow_nan=False)
+
+
+def _write_atomic(path: Path, data: bytes) -> None:
+    """Write ``data`` to ``path`` through a hidden temporary file in the same directory and a
+    rename, so a reader (or a crash) never sees a partial file."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.parent / f".{path.name}.{os.getpid()}.{threading.get_ident()}.tmp"
+    temporary.write_bytes(data)
+    os.replace(temporary, path)
+
+
+def _write_json(path: Path, document: Any) -> None:
+    """Write a JSON document atomically, indented, NaN refused."""
+    _write_atomic(path, (json.dumps(document, indent=2, allow_nan=False) + "\n").encode("utf-8"))
+
+
+# The lock.
+
+
+class StoreLock:
+    """``<store>/.lock``, created with ``O_EXCL``; a context manager that removes it on exit.
+
+    The file holds the host, PID and start time. An existing file refuses the lock: it is either
+    another command's or a stale one left by a crash or SIGKILL, which only a person may remove.
+    """
+
+    def __init__(self, store: Path) -> None:
+        """A lock on ``store``, not yet taken."""
+        self.path = Path(store) / LOCK_NAME
+        self._held = False
+
+    def __enter__(self) -> StoreLock:
+        """Take the lock.
+
+        Raises:
+            StoreLockedError: If the lock file exists; the message names it and its contents.
+        """
+        content = f"host: {socket.gethostname()}\npid: {os.getpid()}\nstarted_utc: {_utc_now()}\n"
+        try:
+            descriptor = os.open(self.path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644)
+        except FileExistsError:
+            try:
+                held = self.path.read_text().strip()
+            except OSError as exc:
+                held = f"(unreadable: {exc.strerror})"
+            raise StoreLockedError(
+                f"{self.path}: the store is locked ({held.replace(chr(10), ', ')}); another "
+                "command is using it. If that process is gone (a crash or SIGKILL leaves a stale "
+                "lock, which the instrument never removes), remove the lock by hand"
+            ) from None
+        # The lock is ours from here: a failure writing its content must not leave it behind.
+        try:
+            handle = os.fdopen(descriptor, "w")
+        except BaseException:
+            os.close(descriptor)
+            self._remove()
+            raise
+        try:
+            with handle:
+                handle.write(content)
+        except BaseException:
+            self._remove()
+            raise
+        self._held = True
+        return self
+
+    def _remove(self) -> None:
+        try:
+            self.path.unlink()
+        except FileNotFoundError:
+            pass
+
+    def __exit__(self, *exc_info: Any) -> None:
+        """Remove the lock file this command created."""
+        if self._held:
+            self._held = False
+            self._remove()
+
+
+# Inputs checked before and after a command.
+
+
+@dataclass(frozen=True)
+class StoreInputs:
+    """What a command checks before its first run and re-checks after each run and at the end.
+
+    Attributes:
+        mimic_root: The Mimic checkout (the spec's ``repo_root``), absolute.
+        template: The run-file template as read with ``BaseLoader``.
+        helpers: Mimic's reader and unit conversion.
+        files: Per role (``executable``, ``template``, ``simulation_info``,
+            ``helper:<name>``), the path read and its SHA-256.
+        tree_directory: The directory the runs read their tree files from.
+        trees: The tree directory and files as :func:`mimic_bench.capture.tree_state` found them.
+    """
+
+    mimic_root: Path
+    template: dict
+    helpers: MimicHelpers
+    files: Mapping[str, Mapping[str, str]]
+    tree_directory: Path
+    trees: Mapping[str, Any]
+
+    @property
+    def executable_sha256(self) -> str:
+        """The executable's SHA-256, as hashed before the first run."""
+        return self.files["executable"]["sha256"]
+
+
+def _read(path: Path, what: str) -> bytes:
+    """A file's bytes, or :class:`StoreError` naming it."""
+    try:
+        return Path(path).read_bytes()
+    except OSError as exc:
+        raise StoreError(f"{path}: cannot read {what} ({exc.strerror})") from exc
+
+
+def prepare_inputs(spec: CalibrationSpec) -> StoreInputs:
+    """Read, hash and check every Mimic input of a command, before any run and writing nothing.
+
+    Raises:
+        StoreError: If the executable is missing, a file cannot be read, the simulation's
+            ``input`` block is unreadable, or a tree file of the box is absent.
+        RunFileError: If the template cannot carry the spec's runs.
+        CaptureError: If the run's ``tree_type`` is one whose tree files the bench does not check.
+        StatisticError: If Mimic's helpers cannot be imported.
+    """
+    mimic_root = Path(spec.repo_root).resolve()
+    executable = mimic_root / EXECUTABLE
+    if not (executable.is_file() and os.access(executable, os.X_OK)):
+        raise StoreError(f"{executable}: no Mimic executable (build Mimic first)")
+    template_bytes = _read(spec.template, "the run-file template")
+    template = parse_template(template_bytes, spec.template)
+    check_calibration_template(template, spec)
+    info_path = mimic_root / "simulations" / spec.simulation / "simulation_info.yaml"
+    info_bytes = _read(info_path, "the simulation's metadata")
+    try:
+        info_input = yaml.load(info_bytes.decode("utf-8"), Loader=yaml.BaseLoader)["input"]
+        if not isinstance(info_input, dict):
+            raise TypeError("input is not a mapping")
+    except (UnicodeDecodeError, yaml.YAMLError, KeyError, TypeError) as exc:
+        raise StoreError(f"{info_path}: cannot read the simulation's input block ({exc})") from exc
+    run_input = dict(template.get("input") or {})
+    run_input.update(first_file=str(spec.box.first_file), last_file=str(spec.box.last_file))
+    tree_directory, names = tree_files(mimic_root, {**info_input, **run_input})
+    trees = tree_state(tree_directory, names)
+    missing = [name for name, found in trees["files"].items() if found is None]
+    if missing:
+        raise StoreError(
+            f"{tree_directory / missing[0]}: {len(missing)} of the {len(names)} tree files of the "
+            f"box (files {spec.box.first_file}-{spec.box.last_file}) are absent"
+        )
+    helpers = load_mimic_helpers(mimic_root)
+    files = {
+        "executable": {
+            "path": str(executable),
+            "sha256": sha256_bytes(_read(executable, "the executable")),
+        },
+        "template": {
+            "path": str(Path(spec.template).resolve()),
+            "sha256": sha256_bytes(template_bytes),
+        },
+        "simulation_info": {"path": str(info_path), "sha256": sha256_bytes(info_bytes)},
+    }
+    for name, path in helpers.paths.items():
+        files[f"helper:{name}"] = {"path": str(path), "sha256": helpers.sha256[name]}
+    return StoreInputs(mimic_root, template, helpers, files, tree_directory, trees)
+
+
+def changed_store_inputs(inputs: StoreInputs) -> list[str]:
+    """The inputs that differ from what :func:`prepare_inputs` found, as
+    :func:`mimic_bench.capture.changed_inputs` judges them: each hashed file whose SHA-256 differs
+    or that cannot be read (the executable at the launched path, through a symlink), and the tree
+    directory or each tree file whose resolved directory, size or modification time differs."""
+    changed = []
+    for recorded in inputs.files.values():
+        path = Path(recorded["path"])
+        try:
+            same = sha256_bytes(path.read_bytes()) == recorded["sha256"]
+        except OSError:
+            same = False
+        if not same:
+            changed.append(str(path))
+    now = tree_state(inputs.tree_directory, list(inputs.trees["files"]))
+    if now["directory"] != inputs.trees["directory"]:
+        changed.append(str(inputs.tree_directory))
+    changed.extend(
+        str(inputs.tree_directory / name)
+        for name, found in inputs.trees["files"].items()
+        if now["files"][name] != found
+    )
+    return changed
+
+
+# Keys and run files.
+
+
+@dataclass(frozen=True)
+class PlannedRun:
+    """One physical run a command needs: a key and the design rows that map to it.
+
+    Attributes:
+        key: The run key (:func:`run_key`).
+        fields: The fields the key hashes.
+        document: The run file with ``output.output_directory`` set to :data:`OUTPUT_PLACEHOLDER`.
+        rows: ``(set, row id)`` of every row of this command that maps to the key.
+        keep: True when any of those rows has ``keep`` 1.
+    """
+
+    key: str
+    fields: dict[str, Any]
+    document: dict
+    rows: tuple[tuple[str, str], ...]
+    keep: bool
+
+
+def key_fields(document: Mapping[str, Any], executable_sha256: str) -> dict[str, Any]:
+    """The fields a run key hashes, from a run file whose output directory is the placeholder.
+
+    Raises:
+        StoreError: If ``output.output_directory`` is not :data:`OUTPUT_PLACEHOLDER`.
+    """
+    if get_path(document, ("output", "output_directory")) != OUTPUT_PLACEHOLDER:
+        raise StoreError("a run key is computed from the run file with the placeholder directory")
+    parameters = get_path(document, PARAMETERS_PATH)
+    return {
+        "model": get_path(document, ("model", "name")),
+        "simulation": get_path(document, ("simulation", "name")),
+        "first_file": int(get_path(document, FIRST_FILE_PATH)),
+        "last_file": int(get_path(document, LAST_FILE_PATH)),
+        "substeps": int(get_path(document, SUBSTEPS_PATH)),
+        "parameters": {str(name): value for name, value in parameters.items()},
+        "run_file_sha256": sha256_bytes(dump_calibration_run_file(document).encode("utf-8")),
+        "executable_sha256": executable_sha256,
+    }
+
+
+def run_key(fields: Mapping[str, Any]) -> str:
+    """The run key: the SHA-256 of the canonical JSON of :func:`key_fields`."""
+    return sha256_bytes(_canonical(dict(fields)).encode("utf-8"))
+
+
+def row_parameters(spec: CalibrationSpec, row: Any) -> dict[str, float]:
+    """A design row's value of each searched parameter, by name."""
+    return {
+        parameter.name: float(row.value(parameter.name)) for parameter in spec.parameters.searched
+    }
+
+
+def plan_runs(
+    spec: CalibrationSpec, template: Mapping[str, Any], design: SobolDesign, executable_sha256: str
+) -> list[PlannedRun]:
+    """Group a design's rows by run key, in the order each key first appears."""
+    grouped: dict[str, PlannedRun] = {}
+    for row in design.rows:
+        document = build_calibration_run_file(
+            template,
+            spec,
+            row_parameters(spec, row),
+            int(row.value(SUBSTEPS_COLUMN)),
+            OUTPUT_PLACEHOLDER,
+        )
+        fields = key_fields(document, executable_sha256)
+        key = run_key(fields)
+        entry = (design.set_name, row.row_id)
+        if key in grouped:
+            planned = grouped[key]
+            grouped[key] = replace(
+                planned, rows=(*planned.rows, entry), keep=planned.keep or bool(row.keep)
+            )
+        else:
+            grouped[key] = PlannedRun(key, fields, document, (entry,), bool(row.keep))
+    return list(grouped.values())
+
+
+# Verification.
+
+
+def verify_stored_run(
+    output_directory: Path,
+    exit_status: int | None,
+    document: Mapping[str, Any],
+    run_bytes: bytes,
+    template: Mapping[str, Any],
+) -> Verification:
+    """Verify a finished run with every check :func:`mimic_bench.capture.verify_run` makes, and
+    every declared snapshot.
+
+    ``capture.verify_run`` checks the exit status, the parameter MD5 Mimic recorded against the
+    run file's bytes, ``RunProperties/Parameters`` (the template's names in order, each value the
+    run file's), ``ModelName`` and ``SimulationName`` against the run file's ``model.name`` and
+    ``simulation.name`` (so an executable built for another model or simulation fails),
+    ``FirstFile``, ``LastFile`` and ``SubSteps`` against the run file's, and the first declared
+    snapshot's group; each other snapshot of ``output.snapshot_list`` must have its group too.
+
+    Args:
+        output_directory: The run's output directory.
+        exit_status: Its exit status, or None when it did not finish.
+        document: The run file as written.
+        run_bytes: The run file's bytes.
+        template: The template, whose ``modules.parameters`` names (in order) Mimic must record.
+
+    Returns:
+        The verification, with every failed check listed.
+    """
+    snapshots = [int(s) for s in get_path(document, ("output", "snapshot_list"))]
+    run_parameters = get_path(document, PARAMETERS_PATH)
+    names = tuple(get_path(template, PARAMETERS_PATH))
+    expected = ExpectedRun(
+        parameter_names=names,
+        parameter_values={name: run_parameters[name] for name in names},
+        model=get_path(document, ("model", "name")),
+        simulation=get_path(document, ("simulation", "name")),
+        first_file=int(get_path(document, FIRST_FILE_PATH)),
+        last_file=int(get_path(document, LAST_FILE_PATH)),
+        substeps=int(get_path(document, SUBSTEPS_PATH)),
+        snapshot=snapshots[0],
+        output_filename=get_path(document, OUTPUT_FILENAME_PATH),
+        run_file_md5=hashlib.md5(run_bytes, usedforsecurity=False).hexdigest(),
+    )
+    verification = verify_run(Path(output_directory), exit_status, expected)
+    failures = list(verification.failures)
+    master = Path(output_directory) / f"{expected.output_filename}.hdf5"
+    try:
+        with h5py.File(master, "r") as handle:
+            failures.extend(
+                f"snapshot {snapshot} is not in {master.name}"
+                for snapshot in snapshots[1:]
+                if f"Snap{snapshot:03d}" not in handle
+            )
+    except OSError:
+        pass  # verify_run has already recorded that the master file cannot be read
+    return replace(verification, verified=not failures, failures=tuple(failures))
+
+
+# Records.
+
+
+def read_record(store: Path, key: str) -> dict | None:
+    """A key's ``record.json``, or None when it is absent or unreadable (a partial run)."""
+    path = Path(store) / RUNS / key / RECORD
+    try:
+        record = json.loads(path.read_text())
+    except (OSError, ValueError):
+        return None
+    if not isinstance(record, dict) or record.get("key") != key:
+        return None
+    return record
+
+
+def latest_status(record: Mapping[str, Any] | None) -> str | None:
+    """The status of a record's latest attempt, or None when it has none."""
+    attempts = (record or {}).get("attempts") or []
+    return attempts[-1].get("status") if attempts else None
+
+
+def _new_record(planned: PlannedRun) -> dict[str, Any]:
+    """An empty record for a key."""
+    return {
+        "record_version": RECORD_VERSION,
+        "key": planned.key,
+        "key_fields": planned.fields,
+        "rows": [],
+        "attempts": [],
+        "status": None,
+        "output_kept": False,
+        "reductions": {},
+        "reduction_failures": {},
+    }
+
+
+def _add_rows(record: dict[str, Any], rows: Sequence[tuple[str, str]]) -> bool:
+    """Add ``(set, row id)`` pairs to a record; return whether any was new."""
+    present = {tuple(row) for row in record["rows"]}
+    new = [list(row) for row in rows if tuple(row) not in present]
+    record["rows"] = sorted([*record["rows"], *new])
+    return bool(new)
+
+
+def _summarise(record: dict[str, Any]) -> None:
+    """Copy the latest attempt's outcome to the record's top level."""
+    attempt = record["attempts"][-1]
+    record["status"] = attempt["status"]
+    for name in (
+        "wall_time_s",
+        "exit_status",
+        "verified",
+        "failures",
+        "git_commit",
+        "version",
+        "hubble_h",
+        "box_size",
+    ):
+        record[name] = attempt.get(name)
+
+
+def write_record(store: Path, record: dict[str, Any]) -> None:
+    """Write a key's ``record.json`` atomically."""
+    _write_json(Path(store) / RUNS / record["key"] / RECORD, record)
+
+
+# The manifest.
+
+
+class StoreManifest:
+    """The store's one flat manifest of every file under ``runs/`` and ``designs/``.
+
+    Lines are ``<sha256>  <path relative to the store>``, sorted by path, as
+    :mod:`mimic_bench.manifest` writes them. The file is written through a temporary file and a
+    rename. A file whose size and modification time are unchanged since this writer last hashed
+    it keeps its previous line. Hidden files (the temporary files of atomic writes) are not
+    listed.
+    """
+
+    def __init__(self, store: Path) -> None:
+        """A writer for ``store``'s manifest, with nothing hashed yet."""
+        self.store = Path(store)
+        self._lock = threading.Lock()
+        self._seen: dict[str, tuple[int, int, str]] = {}
+
+    def write(self) -> Path:
+        """Write ``<store>/manifest.sha256`` now; return its path."""
+        with self._lock:
+            lines = []
+            for top in (RUNS, DESIGNS):
+                directory = self.store / top
+                if not directory.is_dir():
+                    continue
+                for path in sorted(directory.rglob("*")):
+                    relative = path.relative_to(self.store)
+                    if any(part.startswith(".") for part in relative.parts):
+                        continue
+                    try:
+                        status = path.stat()
+                    except FileNotFoundError:
+                        continue
+                    if not path.is_file():
+                        continue
+                    name = relative.as_posix()
+                    known = self._seen.get(name)
+                    if known and known[:2] == (status.st_size, status.st_mtime_ns):
+                        digest = known[2]
+                    else:
+                        try:
+                            data = path.read_bytes()
+                        except FileNotFoundError:  # removed since the walk (a partial run)
+                            continue
+                        digest = sha256_bytes(data)
+                        self._seen[name] = (status.st_size, status.st_mtime_ns, digest)
+                    lines.append((name, digest))
+            text = "".join(f"{digest}  {name}\n" for name, digest in sorted(lines))
+            path = self.store / MANIFEST
+            _write_atomic(path, text.encode("utf-8"))
+            return path
+
+
+# The design in the store.
+
+
+def design_provenance(spec: CalibrationSpec, set_name: str) -> dict[str, Any]:
+    """A design set's provenance: seed, set index, size, and the scipy and numpy that built it."""
+    index = [entry.name for entry in spec.design.sets].index(set_name)
+    return {
+        "set": set_name,
+        "seed": sobol_seed(spec, set_name),
+        "design_seed": spec.design.seed,
+        "set_index": index,
+        "size": spec.design.sets[index].size,
+        "scipy": scipy.__version__,
+        "numpy": np.__version__,
+    }
+
+
+def store_design(
+    spec: CalibrationSpec, set_name: str, keep: int | None, report: Callable[[str], None]
+) -> SobolDesign:
+    """Build a set's design and bring ``<store>/designs/<set>.csv`` and ``.json`` up to date.
+
+    A stored design must equal the rebuilt one exactly in every column but ``keep``; then ``keep``
+    is the stored one, or, with ``keep`` given, 1 on the first ``keep`` rows only, and the CSV is
+    rewritten when that changes it. The provenance file records the seed, set index, size and the
+    scipy and numpy versions that built the stored design; a later command run with other
+    versions, whose rebuilt design is still equal, is recorded in it and not refused.
+
+    Raises:
+        SobolDesignError: If the set's name is not a single safe path component (empty, holding a
+            path separator, ``.`` or ``..``, or starting with ``.``), differs only in case from a
+            stored set's (a case-insensitive filesystem, such as macOS's default, would give both
+            one file), the set is unknown, or the stored design differs from the rebuilt one.
+    """
+    separators = {"/", os.sep, *([os.altsep] if os.altsep else [])}
+    if (
+        not set_name
+        or set_name.startswith(".")
+        or any(separator in set_name for separator in separators)
+        or "\0" in set_name
+    ):
+        raise SobolDesignError(
+            f"{spec.source}: design set name {set_name!r} cannot name a file in "
+            f"{spec.store / DESIGNS} (it must be one path component, not starting with '.')"
+        )
+    rebuilt = sobol_design(spec, set_name)
+    directory = spec.store / DESIGNS
+    if directory.is_dir():
+        for path in sorted(directory.iterdir()):
+            if (
+                path.suffix in (".csv", ".json")
+                and path.stem != set_name
+                and path.stem.casefold() == set_name.casefold()
+            ):
+                raise SobolDesignError(
+                    f"{path}: design set name {set_name!r} differs only in case from the stored "
+                    f"set {path.stem!r}; a case-insensitive filesystem would give both one file, "
+                    "so it is refused"
+                )
+    csv_path = directory / f"{set_name}.csv"
+    json_path = directory / f"{set_name}.json"
+    design = rebuilt
+    if csv_path.exists():
+        stored = parse_sobol_design(csv_path)
+        if not same_design(stored, rebuilt):
+            raise SobolDesignError(
+                f"{csv_path}: the stored design differs from the one the spec builds for set "
+                f"{set_name!r}; the store holds runs of another design (a changed spec, seed or "
+                "library), so it is refused"
+            )
+        design = stored
+    if keep is not None:
+        design = with_keep(design, keep)
+    text = sobol_design_text(design).encode("utf-8")
+    if not csv_path.exists() or csv_path.read_bytes() != text:
+        _write_atomic(csv_path, text)
+    provenance = design_provenance(spec, set_name)
+    if json_path.exists():
+        try:
+            recorded = json.loads(json_path.read_text())
+        except (OSError, ValueError) as exc:
+            raise SobolDesignError(f"{json_path}: unreadable design provenance ({exc})") from exc
+        current = {"scipy": provenance["scipy"], "numpy": provenance["numpy"]}
+        built = {"scipy": recorded.get("scipy"), "numpy": recorded.get("numpy")}
+        if current != built:
+            later = recorded.setdefault("rebuilt_with", [])
+            if not any({k: e.get(k) for k in current} == current for e in later):
+                later.append({**current, "utc": _utc_now()})
+                _write_json(json_path, recorded)
+            report(
+                f"design {set_name}: rebuilt with scipy {current['scipy']}, numpy "
+                f"{current['numpy']} (built with scipy {built['scipy']}, numpy {built['numpy']}); "
+                "the rebuilt design is equal, recorded"
+            )
+    else:
+        _write_json(json_path, provenance)
+    return design
+
+
+# One command.
+
+
+@dataclass
+class Outcome:
+    """What a command did with one key.
+
+    Attributes:
+        key: The run key.
+        action: ``reused``, ``reduced`` (from kept output), ``run`` or ``failed``.
+        messages: What to report.
+    """
+
+    key: str
+    action: str
+    messages: list[str] = field(default_factory=list)
+
+
+class StoreCommand:
+    """One ``run`` command over a locked store: plan, run, verify, reduce and record each key."""
+
+    def __init__(
+        self,
+        spec: CalibrationSpec,
+        inputs: StoreInputs,
+        identity: str,
+        timeout_s: float,
+        runner: CaptureRunner,
+        manifest: StoreManifest,
+    ) -> None:
+        """A command ready to run planned keys."""
+        self.spec = spec
+        self.inputs = inputs
+        self.identity = identity
+        self.timeout_s = timeout_s
+        self.runner = runner
+        self.manifest = manifest
+        self.store = spec.store
+        self._lock = threading.Lock()
+        self.fatal: list[str] = []
+        self._builds: dict[str, tuple[Any, Any, str]] = {}
+        for record in self._records():
+            fields = record.get("key_fields") or {}
+            for attempt in record.get("attempts") or []:
+                if attempt.get("status") == VERIFIED:
+                    self._builds.setdefault(
+                        fields.get("executable_sha256"),
+                        (attempt.get("git_commit"), attempt.get("version"), record["key"]),
+                    )
+
+    def _records(self) -> list[dict]:
+        """Every readable record in the store."""
+        runs = self.store / RUNS
+        if not runs.is_dir():
+            return []
+        found = (read_record(self.store, path.name) for path in sorted(runs.iterdir()))
+        return [record for record in found if record is not None]
+
+    def _halt(self, message: str) -> None:
+        """Record a reason the command must exit 2 and start no more runs."""
+        with self._lock:
+            self.fatal.append(message)
+        self.runner.halt(message, kill=False)
+
+    def process(self, planned: PlannedRun) -> Outcome:
+        """Bring one key to a verified run reduced under the command's reducer set."""
+        record = read_record(self.store, planned.key)
+        status = latest_status(record)
+        output = self.store / OUTPUT / planned.key
+        if record is not None and status == VERIFIED:
+            if (
+                self.identity in record.get("reductions", {})
+                and self._reduction_path(planned.key).is_file()
+            ):
+                outcome = Outcome(planned.key, "reused")
+                changed = _add_rows(record, planned.rows)
+                if planned.keep and not record.get("output_kept"):
+                    outcome.messages.append(
+                        f"{planned.key}: --keep has no effect, the run was already reduced and "
+                        "its raw output deleted"
+                    )
+                if changed:
+                    write_record(self.store, record)
+                return outcome
+            if record.get("output_kept") and output.is_dir():
+                return self._reduce_kept(planned, record)
+            return self._run(planned, record, "re-run: no kept output for the new reducer set")
+        if record is not None and status is not None:
+            failures = "; ".join(record["attempts"][-1].get("failures") or []) or status
+            return self._run(planned, record, f"previous attempt {status} ({failures}), re-run")
+        return self._run(planned, None, None)
+
+    def _reduction_path(self, key: str) -> Path:
+        return self.store / RUNS / key / REDUCTIONS / f"{self.identity}.json"
+
+    def _reduce(self, planned: PlannedRun, output: Path, record: dict) -> str | None:
+        """Reduce a run's output under the command's reducer set; return an error or None."""
+        try:
+            master = output / f"{get_path(planned.document, OUTPUT_FILENAME_PATH)}.hdf5"
+            reduction = reduce_run(self.spec, output, read_run_info(master))
+            if reduction.identity != self.identity:
+                raise ReductionError(
+                    f"reducer-set identity {reduction.identity} differs from the command's "
+                    f"{self.identity} (a code file changed during the command)"
+                )
+        except ReductionError as exc:
+            record["reduction_failures"][self.identity] = str(exc)
+            return str(exc)
+        _write_atomic(self._reduction_path(planned.key), reduction_json(reduction).encode("utf-8"))
+        record["reductions"][self.identity] = {
+            "written_utc": _utc_now(),
+            "volume": reduction.definition["volume"],
+        }
+        record["reduction_failures"].pop(self.identity, None)
+        return None
+
+    def _reduce_kept(self, planned: PlannedRun, record: dict) -> Outcome:
+        """Reduce a kept output under a new reducer set, with no new run; then keep the output
+        only when a row of this command marks the key keep. A halted runner (a signal or a fatal
+        check) leaves the kept output and its record untouched."""
+        if self.runner.reason is not None:
+            return Outcome(planned.key, "failed", [f"{planned.key}: not run: {self.runner.reason}"])
+        _add_rows(record, planned.rows)
+        output = self.store / OUTPUT / planned.key
+        error = self._reduce(planned, output, record)
+        record["output_kept"] = planned.keep
+        if not planned.keep:
+            shutil.rmtree(output)
+        write_record(self.store, record)
+        self.manifest.write()
+        if error:
+            return Outcome(planned.key, "failed", [f"{planned.key}: reduction failed: {error}"])
+        return Outcome(planned.key, "reduced")
+
+    def _run(self, planned: PlannedRun, record: dict | None, reason: str | None) -> Outcome:
+        """Run Mimic for a key as a new attempt, then verify, check, reduce and record it."""
+        key = planned.key
+        messages = [f"{key}: {reason}"] if reason else []
+        if self.runner.reason is not None:
+            return Outcome(key, "failed", [*messages, f"{key}: not run: {self.runner.reason}"])
+        run_directory = self.store / RUNS / key
+        output = self.store / OUTPUT / key
+        if record is None:
+            if run_directory.exists():  # a partial run from an interrupted command
+                shutil.rmtree(run_directory)
+            record = _new_record(planned)
+        if output.exists():  # never trusted: a leftover or superseded output
+            shutil.rmtree(output)
+        run_directory.mkdir(parents=True, exist_ok=True)
+        previous = latest_status(record)
+        # The key's document with only the output directory changed, written by the same
+        # alias-free dumper, so the stored bytes with the placeholder hash to run_file_sha256.
+        document = copy.deepcopy(planned.document)
+        document["output"]["output_directory"] = str(output.resolve())
+        run_bytes = dump_calibration_run_file(document).encode("utf-8")
+        run_file = run_directory / "run.yaml"
+        _write_atomic(run_file, run_bytes)
+        attempt: dict[str, Any] = {"started_utc": _utc_now()}
+        started = time.monotonic()
+        exit_status = None
+        failures: list[str] = []
+        with (run_directory / "mimic.log").open("wb") as log:
+            process = self.runner.start(
+                [f"./{EXECUTABLE}", "-q", str(run_file.resolve())],
+                cwd=self.inputs.mimic_root,
+                stdin=subprocess.DEVNULL,
+                stdout=log,
+                stderr=subprocess.STDOUT,
+            )
+            if process is None:
+                return Outcome(key, "failed", [*messages, f"{key}: not run: {self.runner.reason}"])
+            try:
+                exit_status = process.wait(timeout=self.timeout_s)
+            except subprocess.TimeoutExpired:
+                try:
+                    os.killpg(process.pid, signal.SIGKILL)
+                except OSError:  # the group has already gone
+                    pass
+                process.wait()
+                failures.append(f"timed out after {self.timeout_s} s")
+            finally:
+                self.runner.finished(process)
+        attempt["wall_time_s"] = round(time.monotonic() - started, 3)
+        attempt["exit_status"] = exit_status
+        if self.runner.interrupted and exit_status != 0:
+            attempt.update(status=INTERRUPTED, verified=False, failures=[INTERRUPTED])
+            return self._finish(
+                record, planned, attempt, output, keep_output=False, messages=messages
+            )
+        verification = verify_stored_run(
+            output, exit_status, document, run_bytes, self.inputs.template
+        )
+        failures.extend(verification.failures)
+        attempt.update(
+            verified=verification.verified and not failures,
+            git_commit=verification.commit,
+            version=verification.version,
+            hubble_h=verification.hubble_h,
+            box_size=verification.box_size,
+        )
+        if attempt["verified"]:
+            status = VERIFIED
+        elif previous in (UNVERIFIED, FAILED):  # the re-run of an unverified key failed too
+            status = FAILED
+        else:
+            status = UNVERIFIED
+        changed = changed_store_inputs(self.inputs)
+        if changed:
+            message = f"{', '.join(changed)} changed during the command"
+            failures.append(message)
+            self._halt(message)
+            status = FAILED
+        if attempt["verified"] and not changed:
+            mismatch = self._check_build(planned, verification)
+            if mismatch:
+                failures.append(mismatch)
+                status = FAILED
+        if status == VERIFIED:
+            error = self._reduce(planned, output, record)
+            if error:
+                failures.append(f"reduction failed: {error}")
+                status = FAILED
+        attempt["status"] = status
+        attempt["failures"] = failures
+        # Kept only when a row of this command marks the key keep, and only an output Mimic's
+        # own checks verified, even if its reduction or a later check then failed.
+        keep_output = planned.keep and bool(attempt["verified"])
+        return self._finish(record, planned, attempt, output, keep_output, messages)
+
+    def _check_build(self, planned: PlannedRun, verification: Verification) -> str | None:
+        """Compare a run's commit and version with the store's other runs of its executable."""
+        executable = planned.fields["executable_sha256"]
+        reported = (verification.commit, verification.version)
+        with self._lock:
+            known = self._builds.get(executable)
+            if known is None:
+                self._builds[executable] = (*reported, planned.key)
+                return None
+        if known[:2] == reported:
+            return None
+        message = (
+            f"run {planned.key} recorded git commit {reported[0]!r} and version {reported[1]!r}, "
+            f"but run {known[2]} of the same executable (SHA-256 {executable}) recorded "
+            f"{known[0]!r} and {known[1]!r}"
+        )
+        self._halt(message)
+        return message
+
+    def _finish(
+        self,
+        record: dict,
+        planned: PlannedRun,
+        attempt: dict,
+        output: Path,
+        keep_output: bool,
+        messages: list[str],
+    ) -> Outcome:
+        """Record an attempt, delete or keep the raw output, and write the manifest."""
+        _add_rows(record, planned.rows)
+        record["attempts"].append(attempt)
+        _summarise(record)
+        record["output_kept"] = keep_output
+        if not keep_output and output.exists():
+            shutil.rmtree(output)
+        write_record(self.store, record)
+        self.manifest.write()
+        if attempt["status"] == VERIFIED:
+            return Outcome(planned.key, "run", messages)
+        failures = "; ".join(attempt.get("failures") or [])
+        return Outcome(
+            planned.key, "failed", [*messages, f"{planned.key}: {attempt['status']}: {failures}"]
+        )
+
+
+def _check_arguments(workers: int, timeout_s: float, keep: int | None) -> None:
+    """Refuse an unusable worker count, timeout or keep count (exit 2, a usage mistake)."""
+    if isinstance(workers, bool) or not isinstance(workers, int) or workers < 1:
+        raise StoreError(f"--workers: must be a positive integer, found {workers!r}")
+    if not timeout_s > 0:
+        raise StoreError(f"--timeout-s: must be positive, found {timeout_s!r}")
+    if keep is not None and keep < 0:
+        raise StoreError(f"--keep: must be zero or more, found {keep!r}")
+
+
+def run_command(
+    spec_path: Path,
+    repo_root: Path,
+    set_name: str,
+    *,
+    workers: int = 8,
+    timeout_s: float = RUN_TIMEOUT_S,
+    keep: int | None = None,
+    report: Callable[[str], None] = print,
+) -> int:
+    """Run the ``run`` command: make every row of a design set a verified, reduced stored run.
+
+    SIGINT and SIGTERM, handled while this runs in the main thread (installed before the store
+    lock is taken, and the previous handlers restored after it is released), halt the runner and
+    kill the running Mimic process groups; the command then records what it has and exits 2.
+
+    Args:
+        spec_path: The calibration spec.
+        repo_root: The Mimic checkout the spec is loaded against and whose ``./mimic`` runs.
+        set_name: The design set to run.
+        workers: Runs at once.
+        timeout_s: Seconds one run may take.
+        keep: Mark the first ``keep`` rows of the set ``keep`` (raw output kept after reduction);
+            None leaves the stored marks.
+        report: Where progress lines and the final counts go.
+
+    Returns:
+        0 when every row of the set has a verified run reduced under the spec's reducer set; 2
+        otherwise (a failed run or reduction, an input changed during the command, a commit or
+        version mismatch, an interruption).
+
+    Raises:
+        CalibrationSpecError, MetadataError: If the spec or its metadata is refused.
+        SobolDesignError: If the set is unknown or the stored design differs from the rebuilt one.
+        StoreLockedError: If the store is locked.
+        StoreError, RunFileError, CaptureError, StatisticError: If a check before the first run
+            fails or an argument is unusable.
+    """
+    _check_arguments(workers, timeout_s, keep)
+    spec = load_calibration_spec(Path(spec_path), Path(repo_root))
+    store = spec.store
+    store.mkdir(parents=True, exist_ok=True)
+    runner = CaptureRunner()
+    previous: dict[int, Any] = {}
+    # The handlers are installed before the lock is taken and restored after it is released, so
+    # no signal arrives while the lock is held without them (which would leave a stale lock).
+    if threading.current_thread() is threading.main_thread():
+        for signum in (signal.SIGINT, signal.SIGTERM):
+            previous[signum] = signal.signal(signum, lambda *_: runner.halt(INTERRUPTED, kill=True))
+    try:
+        with StoreLock(store):
+            return _run_locked(spec, set_name, workers, timeout_s, keep, runner, report)
+    finally:
+        for signum, handler in previous.items():
+            signal.signal(signum, handler)
+
+
+def _run_locked(
+    spec: CalibrationSpec,
+    set_name: str,
+    workers: int,
+    timeout_s: float,
+    keep: int | None,
+    runner: CaptureRunner,
+    report: Callable[[str], None],
+) -> int:
+    """The body of :func:`run_command`, with the store locked."""
+    inputs = prepare_inputs(spec)
+    manifest = StoreManifest(spec.store)
+    design = store_design(spec, set_name, keep, report)
+    identity = reducer_set_identity(spec, inputs.helpers)
+    planned = plan_runs(spec, inputs.template, design, inputs.executable_sha256)
+    command = StoreCommand(spec, inputs, identity, timeout_s, runner, manifest)
+    report(
+        f"store {spec.store}: set {set_name}, {len(design.rows)} rows, {len(planned)} runs, "
+        f"reducer set {identity[:12]}, snapshots {calibration_snapshots(spec)}"
+    )
+    outcomes: list[Outcome] = []
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        futures = {pool.submit(command.process, entry): entry for entry in planned}
+        for future in as_completed(futures):
+            entry = futures[future]
+            try:
+                outcome = future.result()
+            except Exception as exc:  # recorded as that key's failure; the command goes on
+                outcome = Outcome(entry.key, "failed", [f"{entry.key}: error: {exc!r}"])
+            for message in outcome.messages:
+                report(message)
+            outcomes.append(outcome)
+    changed = changed_store_inputs(inputs)
+    if changed:
+        command.fatal.append(f"{', '.join(changed)} changed during the command")
+    manifest.write()
+    counts = {
+        action: sum(1 for outcome in outcomes if outcome.action == action)
+        for action in ("reused", "reduced", "run", "failed")
+    }
+    for message in dict.fromkeys(command.fatal):
+        report(f"error: {message}")
+    if runner.interrupted:
+        report("error: interrupted")
+    report(
+        f"reused {counts['reused']}, reduced from kept output {counts['reduced']}, "
+        f"run {counts['run']}, failed {counts['failed']}"
+    )
+    ok = counts["failed"] == 0 and not command.fatal and not runner.interrupted
+    return EXIT_OK if ok else EXIT_ERROR

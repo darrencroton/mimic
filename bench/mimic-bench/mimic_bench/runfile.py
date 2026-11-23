@@ -19,6 +19,12 @@ parameter, the output directory, file name or format, or the tree-file range, :d
 the output must be HDF5, ``SubSteps`` an integer, and ``model.name`` and ``simulation.name`` the
 spec's, after the overrides. A problem raises :class:`RunFileError`.
 
+A calibration spec (:mod:`mimic_bench.calibration_spec`) has its own builder beside these, which
+leaves them unchanged: :func:`check_calibration_template` and :func:`build_calibration_run_file`
+parse the template the same way and write only :data:`CALIBRATION_OWNED_PATHS` and the searched
+parameters (the box's tree files, ``SubSteps`` from the design row and the sorted union of the
+statistics' snapshots); the inert control is never written.
+
 Usage:
     template = parse_template(template_bytes, template_path)
     check_template(template, spec)
@@ -32,6 +38,7 @@ from pathlib import Path
 from typing import Any, Mapping, Sequence
 
 import yaml
+from mimic_bench.calibration_spec import CalibrationSpec
 from mimic_bench.spec import Spec
 
 PARAMETERS_PATH = ("modules", "parameters")
@@ -269,4 +276,164 @@ def dump_run_file(document: Mapping[str, Any]) -> str:
     """Emit a run-file document as YAML text, keeping key order and every scalar's text."""
     return yaml.dump(
         dict(document), Dumper=_TextDumper, sort_keys=False, default_flow_style=False, width=4096
+    )
+
+
+# Calibration run files. The functions below take a calibration spec
+# (:class:`mimic_bench.calibration_spec.CalibrationSpec`) and leave everything above, which takes
+# the history-matching spec, exactly as it is.
+
+SNAPSHOT_LIST_PATH = ("output", "snapshot_list")
+INPUT_PATH = ("input",)
+
+CALIBRATION_OWNED_PATHS = (
+    OUTPUT_DIRECTORY_PATH,
+    OUTPUT_FILENAME_PATH,
+    OUTPUT_FORMAT_PATH,
+    FIRST_FILE_PATH,
+    LAST_FILE_PATH,
+    SUBSTEPS_PATH,
+    SNAPSHOT_LIST_PATH,
+)
+"""Run-file keys a calibration run file writes or verifies, besides the searched parameters: the
+output directory (written), file name (kept, and read back to find the master file) and format
+(must be HDF5); the box's first and last tree file, ``SubSteps`` from the design row and the
+snapshot list, the sorted union of the statistics' snapshots (written)."""
+
+
+def calibration_snapshots(spec: CalibrationSpec) -> list[int]:
+    """The sorted union of every statistic's snapshots, which a calibration run file writes."""
+    return sorted({snapshot for statistic in spec.statistics for snapshot in statistic.snapshots})
+
+
+def check_calibration_template(template: Mapping[str, Any], spec: CalibrationSpec) -> None:
+    """Check, before any run, that a template can carry a calibration spec's runs.
+
+    Args:
+        template: The template as read by :func:`parse_template`.
+        spec: The loaded calibration spec.
+
+    Raises:
+        RunFileError: If ``modules.parameters`` is not a mapping or lacks a searched parameter,
+            the output directory, file name, format, ``SubSteps`` or snapshot list is missing,
+            the output format is not HDF5, an ``input`` key is not a mapping, or ``model.name``
+            or ``simulation.name`` is not the spec's.
+    """
+    parameters = get_path(template, PARAMETERS_PATH)
+    if not isinstance(parameters, dict):
+        raise RunFileError(f"{'.'.join(PARAMETERS_PATH)}: expected a mapping in the template")
+    for parameter in spec.parameters.searched:
+        if parameter.name not in parameters:
+            raise RunFileError(
+                f"{'.'.join(PARAMETERS_PATH)}.{parameter.name}: searched parameter is not in the "
+                "template"
+            )
+    for path in (OUTPUT_DIRECTORY_PATH, OUTPUT_FILENAME_PATH, SUBSTEPS_PATH, SNAPSHOT_LIST_PATH):
+        get_path(template, path)
+    output_format = get_path(template, OUTPUT_FORMAT_PATH)
+    if output_format != SUPPORTED_OUTPUT_FORMAT:
+        raise RunFileError(
+            f"{'.'.join(OUTPUT_FORMAT_PATH)}: only {SUPPORTED_OUTPUT_FORMAT!r} output is "
+            f"supported, found {output_format!r}"
+        )
+    if "input" in template and not isinstance(template["input"], dict):
+        raise RunFileError("input: expected a mapping in the template")
+    for path, wanted in ((MODEL_PATH, spec.model), (SIMULATION_PATH, spec.simulation)):
+        found = get_path(template, path)
+        if found != wanted:
+            raise RunFileError(
+                f"{'.'.join(path)}: the run file names {found!r}, the spec {wanted!r}"
+            )
+
+
+def _with_input_block(document: dict) -> dict:
+    """Return ``document`` with an ``input`` mapping, created after ``simulation`` when absent."""
+    if "input" in document:
+        if not isinstance(document["input"], dict):
+            raise RunFileError("input: expected a mapping in the template")
+        return document
+    rebuilt: dict = {}
+    for key, value in document.items():
+        rebuilt[key] = value
+        if key == SIMULATION_PATH[0]:
+            rebuilt["input"] = {}
+    rebuilt.setdefault("input", {})
+    return rebuilt
+
+
+def build_calibration_run_file(
+    template: Mapping[str, Any],
+    spec: CalibrationSpec,
+    parameter_values: Mapping[str, float],
+    substeps: int,
+    output_directory: str,
+) -> dict:
+    """Build a calibration run file's document for one design row.
+
+    The template is copied and only :data:`CALIBRATION_OWNED_PATHS` and the searched parameters
+    change: ``output.output_directory`` is ``output_directory`` as given (the caller passes an
+    absolute path, or the store's fixed placeholder when hashing); ``input.first_file`` and
+    ``input.last_file`` are the spec's box (the ``input`` mapping and its keys are created when
+    the template lacks them, after ``simulation``); ``SubSteps`` is ``substeps``;
+    ``output.snapshot_list`` is :func:`calibration_snapshots`; each searched parameter is written
+    with ``repr``. The output file name and format are kept as the template has them (checked by
+    :func:`check_calibration_template`). The inert control is never written: it is not a
+    parameter, and ``parameter_values`` must hold exactly the searched parameters.
+
+    Args:
+        template: The template as read by :func:`parse_template`; it is not modified.
+        spec: The loaded calibration spec.
+        parameter_values: The row's value of each searched parameter, by name.
+        substeps: The row's ``SubSteps``.
+        output_directory: The text written to ``output.output_directory``.
+
+    Returns:
+        The run file as nested dicts and lists of strings, in the template's key order.
+
+    Raises:
+        RunFileError: If ``parameter_values`` names other than the searched parameters, or a key
+            path the template must carry is missing.
+    """
+    searched = [parameter.name for parameter in spec.parameters.searched]
+    if sorted(parameter_values) != sorted(searched):
+        raise RunFileError(
+            f"design row names parameters {sorted(parameter_values)}, the spec searches "
+            f"{sorted(searched)}"
+        )
+    if isinstance(substeps, bool) or not isinstance(substeps, int) or substeps < 1:
+        raise RunFileError(f"SubSteps: {substeps!r} is not a positive integer")
+    document = _with_input_block(copy.deepcopy(dict(template)))
+    document["input"]["first_file"] = str(spec.box.first_file)
+    document["input"]["last_file"] = str(spec.box.last_file)
+    _set_path(document, OUTPUT_DIRECTORY_PATH, str(output_directory))
+    _set_path(document, SUBSTEPS_PATH, str(substeps))
+    _set_path(document, SNAPSHOT_LIST_PATH, [str(s) for s in calibration_snapshots(spec)])
+    for name in searched:
+        _set_path(document, (*PARAMETERS_PATH, name), repr(float(parameter_values[name])))
+    return document
+
+
+class _AliasFreeTextDumper(_TextDumper):
+    """:class:`_TextDumper` that never writes a YAML anchor or alias.
+
+    ``BaseDumper`` aliases any object it meets twice, a ``str`` included, so a document whose
+    two mappings share one key object (as a JSON round trip makes them) would be written with
+    ``&id001`` and ``*id001``. A calibration run file's bytes are hashed into its run key, so
+    they must depend only on the values, never on object identity.
+    """
+
+    def ignore_aliases(self, data: Any) -> bool:
+        """Write every value in full: never an anchor or alias."""
+        return True
+
+
+def dump_calibration_run_file(document: Mapping[str, Any]) -> str:
+    """Emit a calibration run file as YAML text, as :func:`dump_run_file` does but with no
+    anchors or aliases, so equal documents always give equal bytes."""
+    return yaml.dump(
+        dict(document),
+        Dumper=_AliasFreeTextDumper,
+        sort_keys=False,
+        default_flow_style=False,
+        width=4096,
     )

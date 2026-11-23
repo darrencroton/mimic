@@ -1,0 +1,367 @@
+"""Parameter ranges in package metadata: the reader's records and each of its refusals.
+
+A fixture package and run-file template are written to a temporary directory for the control and
+the refusals; one test reads the real sage16 package against its Millennium run file.
+"""
+
+import os
+import re
+import sys
+import unittest
+from pathlib import Path
+
+import yaml
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+from common import REPO_ROOT, tmp_path  # noqa: E402
+from mimic_bench.metadata import (  # noqa: E402
+    RANGES_FILENAME,
+    MetadataError,
+    ParameterRange,
+    read_parameter_ranges,
+)
+
+TEMPLATE_TEXT = """\
+model:
+  name: fixture
+modules:
+  parameters:
+    Alpha: 0.05
+    Beta: 3.0
+    Gamma: 0.0
+    Delta: 2
+    Switch: 2
+    Label: some text
+    Flag: true
+"""
+"""A fixture run-file template: four numeric parameters, a switch and two non-numbers."""
+
+GOOD_ENTRIES = [
+    {
+        "name": "Alpha",
+        "description": "An efficiency",
+        "range": "[0.01, 0.25]",
+        "scale": "log",
+        "searched": "true",
+        "reason": "searched in the fixture",
+    },
+    {
+        "name": "Beta",
+        "description": "A factor held fixed",
+        "range": "[0.6, 10.0]",
+        "scale": "log",
+        "searched": "false",
+        "reason": "held in the fixture",
+    },
+    {
+        "name": "Gamma",
+        "description": "A fraction whose default is the lower bound",
+        "range": "[0.0, 0.6]",
+        "scale": "linear",
+        "searched": "true",
+        "reason": "the default equals a bound",
+    },
+    {
+        "name": "Delta",
+        "description": "An integer-valued default",
+        "range": "[1, 4]",
+        "scale": "linear",
+        "searched": "true",
+        "reason": "integers read as numbers",
+    },
+]
+"""The known-good entries, each value written as its YAML text."""
+
+EXPECTED_RECORDS = [
+    ParameterRange(
+        name="Alpha",
+        description="An efficiency",
+        default=0.05,
+        range=(0.01, 0.25),
+        scale="log",
+        searched=True,
+        reason="searched in the fixture",
+    ),
+    ParameterRange(
+        name="Beta",
+        description="A factor held fixed",
+        default=3.0,
+        range=(0.6, 10.0),
+        scale="log",
+        searched=False,
+        reason="held in the fixture",
+    ),
+    ParameterRange(
+        name="Gamma",
+        description="A fraction whose default is the lower bound",
+        default=0.0,
+        range=(0.0, 0.6),
+        scale="linear",
+        searched=True,
+        reason="the default equals a bound",
+    ),
+    ParameterRange(
+        name="Delta",
+        description="An integer-valued default",
+        default=2.0,
+        range=(1.0, 4.0),
+        scale="linear",
+        searched=True,
+        reason="integers read as numbers",
+    ),
+]
+"""The records :data:`GOOD_ENTRIES` must give, written out by hand in file order."""
+
+REASON_SEARCHED = (
+    "design choice exercised by the n02 and n03 probes (campaign calibration, D4 item 4)"
+)
+
+SAGE16_EXPECTED = [
+    ("GlobalBaryonFraction", (0.10, 0.20), "linear", False),
+    ("SfrEfficiency", (0.01, 0.25), "log", True),
+    ("StarFormingDiskFactor", (0.6, 10.0), "log", True),
+    ("FeedbackReheatingEpsilon", (0.6, 10.0), "log", True),
+    ("FeedbackEjectionEfficiency", (0.06, 1.5), "log", True),
+    ("ReIncorporationFactor", (0.03, 0.75), "log", True),
+    ("RadioModeEfficiency", (0.016, 0.4), "log", True),
+    ("BlackHoleGrowthRate", (0.003, 0.075), "log", True),
+    ("QuasarModeEfficiency", (0.001, 0.025), "log", True),
+    ("RecycleFraction", (0.2, 0.6), "linear", True),
+    ("Yield", (0.01, 0.05), "linear", True),
+    ("FracZleaveDisk", (0.0, 0.6), "linear", True),
+    ("ThresholdMajorMerger", (0.1, 0.5), "linear", True),
+    ("ThresholdSatDisruption", (0.25, 4.0), "log", True),
+]
+"""The sage16 entries as the slice contract lists them: name, range, scale, searched."""
+
+
+def ranges_text(entries: list[dict], header: str = "parameters:\n") -> str:
+    """The YAML text of a ranges file holding ``entries``, each key in its dict's order."""
+    lines = [header.rstrip("\n")]
+    for entry in entries:
+        for position, (key, value) in enumerate(entry.items()):
+            lines.append(f"  {'- ' if position == 0 else '  '}{key}: {value}")
+    return "\n".join(lines) + "\n"
+
+
+def with_change(index: int, **changes) -> list[dict]:
+    """A copy of :data:`GOOD_ENTRIES` with entry ``index``'s values replaced by ``changes``."""
+    entries = [dict(entry) for entry in GOOD_ENTRIES]
+    entries[index].update(changes)
+    return entries
+
+
+class TestReadParameterRanges(unittest.TestCase):
+    """The reader returns the declared records and refuses each malformed declaration."""
+
+    def write_package(self, ranges: str | None, template: str = TEMPLATE_TEXT) -> tuple[Path, Path]:
+        """Write a fixture package (with ``ranges`` unless None) and template; their paths."""
+        root = tmp_path(self)
+        package = root / "package"
+        package.mkdir()
+        if ranges is not None:
+            (package / RANGES_FILENAME).write_text(ranges)
+        template_path = root / "template.yaml"
+        template_path.write_text(template)
+        return package, template_path
+
+    def assert_refused(self, ranges: str | None, *fragments: str, template: str = TEMPLATE_TEXT):
+        """Assert the fixture is refused with a message naming the file and each fragment."""
+        package, template_path = self.write_package(ranges, template)
+        with self.assertRaises(MetadataError) as caught:
+            read_parameter_ranges(package, template_path)
+        message = str(caught.exception)
+        self.assertTrue(
+            message.startswith(str(package / RANGES_FILENAME)), f"file not named: {message}"
+        )
+        for fragment in fragments:
+            self.assertIn(fragment, message)
+        return message
+
+    # Known-good control.
+
+    def test_known_good_fixture_gives_the_written_out_records(self):
+        """Every field comes back as written, defaults from the template, in file order."""
+        package, template_path = self.write_package(ranges_text(GOOD_ENTRIES))
+        records = read_parameter_ranges(package, template_path)
+        self.assertEqual(records, EXPECTED_RECORDS)
+        self.assertTrue(all(isinstance(record.default, float) for record in records))
+
+    def test_metadata_error_is_a_value_error(self):
+        """A refused input is a ``ValueError``, as every bench refusal is."""
+        self.assertTrue(issubclass(MetadataError, ValueError))
+
+    # The file and its top level.
+
+    def test_missing_file_is_refused(self):
+        """A package without the ranges file is refused, naming the path it looked for."""
+        self.assert_refused(None, "cannot read parameter ranges")
+
+    def test_top_level_key_other_than_parameters_is_refused(self):
+        """A second top-level key is refused."""
+        text = ranges_text(GOOD_ENTRIES) + "defaults:\n  Alpha: 0.05\n"
+        self.assert_refused(text, "unknown top-level key(s) defaults")
+
+    def test_repeated_yaml_key_is_refused(self):
+        """The strict loader's repeated-key refusal surfaces as a ``MetadataError``."""
+        text = ranges_text(GOOD_ENTRIES).replace(
+            "    scale: log\n", "    scale: log\n    scale: linear\n", 1
+        )
+        self.assert_refused(text, "not valid YAML", "repeated")
+
+    # An entry's keys.
+
+    def test_entry_with_a_missing_key_is_refused(self):
+        """An entry without ``reason`` is refused."""
+        entries = [dict(entry) for entry in GOOD_ENTRIES]
+        del entries[1]["reason"]
+        self.assert_refused(ranges_text(entries), "parameters[1]", "missing key(s) reason")
+
+    def test_entry_with_an_extra_key_is_refused(self):
+        """An entry with a ``default`` key is refused: defaults are the run file's."""
+        entries = with_change(2, default="0.0")
+        self.assert_refused(ranges_text(entries), "parameters[2]", "unknown key(s) default")
+
+    def test_entry_with_keys_out_of_order_is_refused(self):
+        """An entry whose keys are all present but out of order is refused."""
+        entry = GOOD_ENTRIES[0]
+        reordered = {key: entry[key] for key in ("description", "name", *list(entry)[2:])}
+        entries = [reordered, *GOOD_ENTRIES[1:]]
+        self.assert_refused(ranges_text(entries), "parameters[0]", "keys out of order")
+
+    # The name against the template.
+
+    def test_name_absent_from_the_template_is_refused(self):
+        """A name the template does not carry under ``modules.parameters`` is refused."""
+        entries = with_change(3, name="Epsilon")
+        self.assert_refused(
+            ranges_text(entries), "parameters[3] (Epsilon).name", "modules.parameters.Epsilon"
+        )
+
+    def test_template_value_that_is_not_a_number_is_refused(self):
+        """A template value of text, or a boolean, is not a number."""
+        for name in ("Label", "Flag"):
+            with self.subTest(name=name):
+                entries = with_change(1, name=name)
+                self.assert_refused(
+                    ranges_text(entries), f"parameters[1] ({name}).name", "not a number"
+                )
+
+    # The range and scale.
+
+    def test_range_that_is_not_two_numbers_is_refused(self):
+        """Three bounds, one bound, text, a boolean bound, a non-finite bound, or no list."""
+        for text in ("[0.01, 0.1, 0.25]", "[0.01]", "[low, 0.25]", "[true, 0.25]", "[0.01, .inf]"):
+            with self.subTest(range=text):
+                entries = with_change(0, range=text)
+                self.assert_refused(
+                    ranges_text(entries), "parameters[0] (Alpha).range", "two finite numbers"
+                )
+        entries = with_change(0, range="0.01")
+        self.assert_refused(ranges_text(entries), "parameters[0] (Alpha).range")
+
+    def test_scale_other_than_log_or_linear_is_refused(self):
+        """A scale of ``ln`` is refused."""
+        entries = with_change(1, scale="ln")
+        self.assert_refused(ranges_text(entries), "parameters[1] (Beta).scale", "'ln'")
+
+    def test_low_not_below_high_is_refused(self):
+        """Equal bounds and reversed bounds are both refused."""
+        for text in ("[0.3, 0.3]", "[0.6, 0.0]"):
+            with self.subTest(range=text):
+                entries = with_change(2, range=text)
+                self.assert_refused(
+                    ranges_text(entries), "parameters[2] (Gamma).range", "must be below high"
+                )
+
+    def test_log_scale_with_low_not_positive_is_refused(self):
+        """A log scale with a zero or negative lower bound is refused."""
+        for text in ("[0.0, 0.6]", "[-0.1, 0.6]"):
+            with self.subTest(range=text):
+                entries = with_change(2, scale="log", range=text)
+                self.assert_refused(
+                    ranges_text(entries), "parameters[2] (Gamma).range", "log scale needs low > 0"
+                )
+
+    def test_default_outside_the_range_is_refused(self):
+        """Alpha's default 0.05 lies outside [0.06, 0.25] and outside [0.01, 0.04]."""
+        for text in ("[0.06, 0.25]", "[0.01, 0.04]"):
+            with self.subTest(range=text):
+                entries = with_change(0, range=text)
+                self.assert_refused(
+                    ranges_text(entries), "parameters[0] (Alpha).range", "template default 0.05"
+                )
+
+    def test_default_equal_to_either_bound_is_accepted(self):
+        """The range is closed: Alpha's 0.05 as the lower bound and as the upper bound."""
+        for text, expected in (("[0.05, 0.25]", (0.05, 0.25)), ("[0.01, 0.05]", (0.01, 0.05))):
+            with self.subTest(range=text):
+                package, template_path = self.write_package(ranges_text(with_change(0, range=text)))
+                self.assertEqual(read_parameter_ranges(package, template_path)[0].range, expected)
+
+    # The flags and text.
+
+    def test_searched_that_is_not_a_boolean_is_refused(self):
+        """``yes`` (a string under the core schema) and ``1`` are not booleans."""
+        for text in ("yes", "1"):
+            with self.subTest(searched=text):
+                entries = with_change(0, searched=text)
+                self.assert_refused(
+                    ranges_text(entries), "parameters[0] (Alpha).searched", "true or false"
+                )
+
+    def test_empty_reason_or_description_is_refused(self):
+        """An empty (or blank) ``reason`` or ``description`` is refused."""
+        for key in ("reason", "description"):
+            for text in ('""', '"   "'):
+                with self.subTest(key=key, text=text):
+                    entries = with_change(1, **{key: text})
+                    self.assert_refused(
+                        ranges_text(entries), f"parameters[1] (Beta).{key}", "non-empty text"
+                    )
+
+    def test_same_name_twice_is_refused(self):
+        """A second entry for Alpha is refused, naming both positions."""
+        entries = [*GOOD_ENTRIES, dict(GOOD_ENTRIES[0])]
+        self.assert_refused(
+            ranges_text(entries), "parameters[4] (Alpha).name", "repeats parameters[0]"
+        )
+
+
+class TestSage16ParameterRanges(unittest.TestCase):
+    """The real sage16 package read against its Millennium run file."""
+
+    def test_sage16_package_declares_the_fourteen_entries(self):
+        """14 entries as listed, 13 searched, GlobalBaryonFraction held, defaults the run file's."""
+        template_path = REPO_ROOT / "models" / "sage16" / "input" / "sage16_millennium.yaml"
+        records = read_parameter_ranges(REPO_ROOT / "models" / "sage16", template_path)
+
+        self.assertEqual(len(records), 14)
+        self.assertEqual(sum(record.searched for record in records), 13)
+        held = [record.name for record in records if not record.searched]
+        self.assertEqual(held, ["GlobalBaryonFraction"])
+        self.assertEqual([(r.name, r.range, r.scale, r.searched) for r in records], SAGE16_EXPECTED)
+        for record in records:
+            if record.searched:
+                self.assertEqual(record.reason, REASON_SEARCHED)
+        self.assertEqual(
+            records[0].reason,
+            "a property of the cosmology, not of the galaxy physics; "
+            "held at the run file's value",
+        )
+
+        # Defaults read independently of the reader, with PyYAML's safe loader; descriptions
+        # are the run file's comment beside each parameter, word for word.
+        text = template_path.read_text()
+        run_file = yaml.safe_load(text)["modules"]["parameters"]
+        comments = dict(re.findall(r"^ {4}(\w+): *\S+ +# *(.*?) *$", text, flags=re.MULTILINE))
+        for record in records:
+            with self.subTest(name=record.name):
+                self.assertEqual(record.default, run_file[record.name])
+                self.assertEqual(record.description, comments[record.name])
+
+
+if __name__ == "__main__":
+    unittest.main()

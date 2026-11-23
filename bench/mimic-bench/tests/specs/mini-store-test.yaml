@@ -1,0 +1,94 @@
+# Test calibration spec: sage16 on mini-Millennium tree files 0-7, with two statistics.
+#
+# Read by bench/mimic-bench/tests/test_store.py: the tests without Mimic load it against a fake
+# Mimic root and the tests with Mimic against the repository, each with its store replaced by a
+# temporary directory. Run by hand (mimic-bench.py run --spec <this file> --set test) it fills the
+# store declared at the bottom, in the campaign workspace, never under a checkout.
+#
+# The statistics' snapshots, 63 and 58, 48, 41, 37, 32, 27, include 58, 48 and 41, which the
+# template's own snapshot_list does not write; the run file's snapshot list is their sorted union.
+# Snapshot redshifts are 1/a - 1 from simulations/mini-millennium/mini-millennium.a_list, the same
+# scale factors as Millennium's.
+
+model: sage16
+simulation: mini-millennium
+template: models/sage16/input/sage16_mini-millennium.yaml
+
+# All eight mini-Millennium tree files: the whole 62.5 Mpc/h box.
+box:
+  first_file: 0
+  last_file: 7
+
+# A short range, so the runs differ in SubSteps and stay quick.
+substeps:
+  range: [10, 20]
+  scale: log
+
+parameters:
+  from_metadata: true
+  overrides: []
+
+inert_control:
+  name: InertControl
+  range: [0.1, 10]
+  scale: log
+
+switches:
+  AGNrecipe: 2
+
+statistics:
+  - name: smf_z0
+    kind: mass_function
+    property: StellarMass
+    snapshots: [63]
+    bins:
+      edges: [7.0, 7.1, 7.2, 7.3, 7.4, 7.5, 7.6, 7.7, 7.8, 7.9, 8.0, 8.1, 8.2, 8.3, 8.4, 8.5, 8.6,
+              8.7, 8.8, 8.9, 9.0, 9.1, 9.2, 9.3, 9.4, 9.5, 9.6, 9.7, 9.8, 9.9, 10.0, 10.1, 10.2,
+              10.3, 10.4, 10.5, 10.6, 10.7, 10.8, 10.9, 11.0, 11.1, 11.2, 11.3, 11.4, 11.5, 11.6,
+              11.7, 11.8, 11.9, 12.0]
+    observation:
+      table: baldry2008_smf
+      x: log10_mass
+      y: phi
+      err: sigma_phi
+      comparison_window: [0.0, 0.2]
+      conversion:
+        x: {function: convert_log_mass, h_power: -2, table_h: 1, imf_shift_dex: -0.26}
+        y: {function: convert_density, h_power: 3, table_h: 1}
+        err: {function: convert_density, h_power: 3, table_h: 1}
+      witnesses:
+        # 10.05 - 2 log10(0.73) - 0.26
+        - {row: 30, column: log10_mass, expected: 10.06335427975909}
+        # 1.8865e-02 x 0.73^3
+        - {row: 30, column: phi, expected: 0.007338805704999999}
+        # 2.4624e-03 x 0.73^3
+        - {row: 30, column: sigma_phi, expected: 0.0009579154607999999}
+
+  - name: sfrd
+    kind: density
+    property: StarFormationRate
+    snapshots: [63, 58, 48, 41, 37, 32, 27]
+    observation:
+      table: driver2018_csfrd
+      y: log10_sfrd
+      comparison_window: [0.0, 5.0]
+      matches:
+        - {snapshot: 63, rows: [0], window: [0.0, 0.08]}
+        - {snapshot: 58, rows: [1]}
+        - {snapshot: 48, rows: [6]}
+        - {snapshot: 41, rows: [9]}
+        - {snapshot: 37, rows: [11]}
+        - {snapshot: 32, rows: [13]}
+        - {snapshot: 27, rows: [15]}
+      conversion:
+        y:
+          function: none
+          note: "table h power not stated; Driver's cMpc^-3 at h = 0.7 compared without conversion"
+
+design:
+  seed: 20261124
+  sets:
+    - {name: test, size: 2}
+
+# In the campaign workspace, never under a checkout; the tests replace it with a temporary path.
+store: /Volumes/Scratch/calibration-campaign/workspace/n06-store-capture/store-mini
