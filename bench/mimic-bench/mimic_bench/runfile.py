@@ -411,3 +411,29 @@ def build_calibration_run_file(
     for name in searched:
         _set_path(document, (*PARAMETERS_PATH, name), repr(float(parameter_values[name])))
     return document
+
+
+class _AliasFreeTextDumper(_TextDumper):
+    """:class:`_TextDumper` that never writes a YAML anchor or alias.
+
+    ``BaseDumper`` aliases any object it meets twice, a ``str`` included, so a document whose
+    two mappings share one key object (as a JSON round trip makes them) would be written with
+    ``&id001`` and ``*id001``. A calibration run file's bytes are hashed into its run key, so
+    they must depend only on the values, never on object identity.
+    """
+
+    def ignore_aliases(self, data: Any) -> bool:
+        """Write every value in full: never an anchor or alias."""
+        return True
+
+
+def dump_calibration_run_file(document: Mapping[str, Any]) -> str:
+    """Emit a calibration run file as YAML text, as :func:`dump_run_file` does but with no
+    anchors or aliases, so equal documents always give equal bytes."""
+    return yaml.dump(
+        dict(document),
+        Dumper=_AliasFreeTextDumper,
+        sort_keys=False,
+        default_flow_style=False,
+        width=4096,
+    )

@@ -284,13 +284,37 @@ class SobolDesign:
     rows: tuple[SobolRow, ...]
 
 
+RESERVED_COLUMNS = (
+    SOBOL_ID_COLUMN,
+    KEEP_COLUMN,
+    SUBSTEPS_COLUMN,
+    SUBSTEPS_UNIT_COLUMN,
+    SUBSTEPS_DRAWN_COLUMN,
+)
+"""Column names the design writes itself, which no parameter or inert coordinate may take."""
+
+
 def sobol_columns(spec: CalibrationSpec) -> list[str]:
     """The calibration design's CSV header for a spec.
 
     ``row_id``; ``u_<name>`` and ``<name>`` for each searched parameter in metadata order;
     ``u_SubSteps_drawn``, ``u_SubSteps`` and ``SubSteps`` when SubSteps is a range (only
     ``SubSteps`` when it is fixed); ``u_<inert>`` and ``<inert>``; ``keep``.
+
+    Raises:
+        SobolDesignError: If a searched parameter or the inert coordinate is named as one of
+            :data:`RESERVED_COLUMNS`, or two columns would have the same name (for example an
+            inert ``u_X`` beside a searched ``X``), so no design is written that
+            :func:`parse_sobol_design` would refuse.
     """
+    names = [parameter.name for parameter in spec.parameters.searched]
+    names.append(spec.inert_control.name)
+    reserved = [name for name in names if name in RESERVED_COLUMNS]
+    if reserved:
+        raise SobolDesignError(
+            f"{spec.source}: {reserved} would name a column the design writes itself "
+            f"({', '.join(RESERVED_COLUMNS)})"
+        )
     columns = [SOBOL_ID_COLUMN]
     for parameter in spec.parameters.searched:
         columns += [f"u_{parameter.name}", parameter.name]
@@ -300,6 +324,12 @@ def sobol_columns(spec: CalibrationSpec) -> list[str]:
         columns.append(SUBSTEPS_COLUMN)
     inert = spec.inert_control.name
     columns += [f"u_{inert}", inert, KEEP_COLUMN]
+    repeated = sorted({column for column in columns if columns.count(column) > 1})
+    if repeated:
+        raise SobolDesignError(
+            f"{spec.source}: the design would have column(s) {repeated} twice; rename the inert "
+            "coordinate"
+        )
     return columns
 
 
@@ -347,11 +377,13 @@ def sobol_design(spec: CalibrationSpec, set_name: str) -> SobolDesign:
         The design set, deterministic in the spec and the set's name.
 
     Raises:
-        SobolDesignError: If the set is not one of the spec's.
+        SobolDesignError: If the set is not one of the spec's, or a column name collides
+            (:func:`sobol_columns`).
     """
     from scipy.stats import qmc
 
     index = _set_index(spec, set_name)
+    columns = tuple(sobol_columns(spec))
     size = spec.design.sets[index].size
     searched = spec.parameters.searched
     substeps = spec.substeps
@@ -390,7 +422,7 @@ def sobol_design(spec: CalibrationSpec, set_name: str) -> SobolDesign:
             (inert.name, _from_unit(unit, inert.range, inert.scale)),
         ]
         rows.append(SobolRow(f"{set_name}-{number:04d}", tuple(cells), 0))
-    return SobolDesign(set_name, tuple(sobol_columns(spec)), tuple(rows))
+    return SobolDesign(set_name, columns, tuple(rows))
 
 
 def with_keep(design: SobolDesign, keep: int) -> SobolDesign:
@@ -441,7 +473,7 @@ def parse_sobol_design(path: Path) -> SobolDesign:
         The design.
 
     Raises:
-        SobolDesignError: If the file cannot be read, is empty, its header does not start with
+        SobolDesignError: If the file cannot be read or parsed as CSV, is empty, its header does not start with
             ``row_id`` and end with ``keep`` or repeats a column, a row's width differs from the
             header's, a row id is empty or repeated, ``SubSteps`` is not an integer, another value
             is not a finite number, or ``keep`` is not 0 or 1.
@@ -451,7 +483,10 @@ def parse_sobol_design(path: Path) -> SobolDesign:
         text = path.read_bytes().decode("utf-8")
     except (OSError, UnicodeDecodeError) as exc:
         raise SobolDesignError(f"{path}: cannot read the design ({exc})") from exc
-    table = list(csv.reader(io.StringIO(text)))
+    try:
+        table = list(csv.reader(io.StringIO(text)))
+    except csv.Error as exc:
+        raise SobolDesignError(f"{path}: not a readable CSV ({exc})") from exc
     if not table:
         raise SobolDesignError(f"{path}: empty")
     header = table[0]

@@ -300,6 +300,22 @@ class TestRunFiles(StoreCase):
         # The inert coordinate is in the design, never in a run file.
         self.assertIn("InertControl", design.columns)
 
+    def test_the_stored_run_file_with_the_placeholder_hashes_to_the_key(self):
+        """The bytes of runs/<key>/run.yaml, with the output directory's value replaced by the
+        placeholder as text, are what run_file_sha256 hashed; the file has no YAML alias."""
+        self.assertEqual(self.command()[0], 0)
+        for key in self.keys():
+            text = (self.store / "runs" / key / "run.yaml").read_text()
+            self.assertNotIn("&id", text)
+            self.assertNotIn("*id", text)
+            directory = str((self.store / "output" / key).resolve())
+            line = f"  output_directory: {directory}\n"
+            self.assertEqual(text.count(line), 1)
+            hashed = text.replace(line, f"  output_directory: {OUTPUT_PLACEHOLDER}\n")
+            record = self.record(key)
+            self.assertEqual(sha256(hashed.encode()), record["key_fields"]["run_file_sha256"])
+            self.assertEqual(run_key(record["key_fields"]), key)
+
 
 class TestStoreRules(StoreCase):
     """Layout, reuse, re-runs, deletion and keep."""
@@ -411,6 +427,30 @@ class TestStoreRules(StoreCase):
             record = self.record(key)
             self.assertEqual(len(record["attempts"]), 1)
             self.assertEqual(len(record["reductions"]), 2)
+            # The stored keep marks still say keep, so the output stays.
+            self.assertTrue(record["output_kept"])
+            self.assertTrue((self.store / "output" / key).is_dir())
+
+    def test_kept_output_reduced_under_a_command_not_marking_keep_is_then_deleted(self):
+        """Raw output is deleted after each reduction unless a row of that command says keep:
+        --keep 0 unmarks both rows, so the reduce-from-kept output is deleted afterwards."""
+        self.assertEqual(self.command("--keep", "2")[0], 0)
+        raw = yaml.safe_load(self.spec_path.read_text())
+        raw["statistics"][1]["name"] = "sfrd_renamed"
+        status, out, _ = self.command("--keep", "0", spec=self.write_spec(raw, "renamed.yaml"))
+        self.assertEqual(status, 0, out)
+        self.assertIn("reused 0, reduced from kept output 2, run 0, failed 0", out)
+        for key in self.keys():
+            record = self.record(key)
+            self.assertEqual(len(record["reductions"]), 2)
+            self.assertFalse(record["output_kept"])
+            self.assertFalse((self.store / "output" / key).exists())
+        # Neither key has kept output now, so a third reducer set re-runs both.
+        raw["statistics"][1]["name"] = "sfrd_third"
+        status, out, _ = self.command(spec=self.write_spec(raw, "third.yaml"))
+        self.assertEqual(status, 0, out)
+        self.assertIn("run 2", out)
+        self.assertEqual(self.runs_logged(), 4)
 
     def test_keep_marks_the_first_rows_and_keeps_only_their_output(self):
         status, out, _ = self.command("--keep", "1")
@@ -497,6 +537,22 @@ class TestStoreRules(StoreCase):
             self.assertTrue(record["attempts"][-1]["verified"])
             self.assertEqual(len(record["reduction_failures"]), 1)
             self.assertEqual(record["reductions"], {})
+            self.assertFalse(record["output_kept"])
+            self.assertFalse((self.store / "output" / key).exists())
+
+    def test_a_verified_run_whose_reduction_failed_keeps_its_output_when_its_row_says_keep(self):
+        self.mode("bad_unit")
+        status, _, _ = self.command("--keep", "1")
+        self.assertEqual(status, 2)
+        design = parse_sobol_design(self.store / "designs" / "test.csv")
+        keep_of = {row.row_id: row.keep for row in design.rows}
+        for planned in self.planned():
+            ((_, row_id),) = planned.rows
+            record = self.record(planned.key)
+            self.assertEqual(record["status"], "failed")
+            kept = bool(keep_of[row_id])
+            self.assertEqual(record["output_kept"], kept)
+            self.assertEqual((self.store / "output" / planned.key / "model.hdf5").is_file(), kept)
 
     def test_a_leftover_output_and_a_partial_run_directory_are_replaced(self):
         keys = [p.key for p in self.planned()]
@@ -625,6 +681,71 @@ class TestStoreChecks(StoreCase):
         status, _, err = self.command()
         self.assertEqual((status, "parameter_ranges.yaml" in err), (1, True))
         self.assertEqual(self.runs_logged(), 0)
+
+
+class TestStoreRobustness(StoreCase):
+    """Set names, a column collision through the command, the manifest under a concurrent
+    removal, and the signal handlers around the lock."""
+
+    def test_a_set_name_that_is_not_one_safe_path_component_is_refused(self):
+        for name in ("../escape", "a/b", ".hidden", "..", "."):
+            with self.subTest(name=name):
+                raw = yaml.safe_load(self.spec_path.read_text())
+                raw["design"]["sets"] = [{"name": name, "size": 2}]
+                status, _, err = self.command(spec=self.write_spec(raw, "sets.yaml"), set_name=name)
+                self.assertEqual(status, 1, err)
+                self.assertIn("one path component", err)
+        self.assertFalse((self.store / "escape.csv").exists())
+        self.assertFalse((self.store / "designs" / "a").exists())
+        self.assertEqual(self.runs_logged(), 0)
+
+    def test_a_column_collision_exits_1_through_the_command(self):
+        raw = yaml.safe_load(self.spec_path.read_text())
+        raw["inert_control"]["name"] = "row_id"
+        status, _, err = self.command(spec=self.write_spec(raw, "collide.yaml"))
+        self.assertEqual(status, 1)
+        self.assertIn("row_id", err)
+        self.assertFalse((self.store / "designs" / "test.csv").exists())
+
+    def test_the_manifest_skips_a_file_removed_while_it_is_written(self):
+        self.assertEqual(self.command()[0], 0)
+        key = self.keys()[0]
+        gone = self.store / "runs" / key / "mimic.log"
+        original = Path.read_bytes
+
+        def read_bytes(path):
+            if path == gone:
+                raise FileNotFoundError(str(path))
+            return original(path)
+
+        manifest = store_module.StoreManifest(self.store)
+        with mock.patch.object(Path, "read_bytes", read_bytes):
+            manifest.write()
+        listed = (self.store / "manifest.sha256").read_text()
+        self.assertNotIn(f"runs/{key}/mimic.log", listed)
+        self.assertIn(f"runs/{key}/record.json", listed)
+
+    def test_the_signal_handlers_are_installed_before_the_lock_and_restored_after_it(self):
+        seen = []
+        real = store_module.StoreLock
+
+        class RecordingLock(real):
+            def __enter__(self):
+                seen.append(("enter", signal.getsignal(signal.SIGINT)))
+                return super().__enter__()
+
+            def __exit__(self, *exc_info):
+                super().__exit__(*exc_info)
+                seen.append(("exit", signal.getsignal(signal.SIGINT)))
+
+        before = signal.getsignal(signal.SIGINT)
+        with mock.patch.object(store_module, "StoreLock", RecordingLock):
+            self.assertEqual(self.command()[0], 0)
+        self.assertEqual([event for event, _ in seen], ["enter", "exit"])
+        for _, handler in seen:
+            self.assertIsNot(handler, before)
+            self.assertTrue(callable(handler))
+        self.assertIs(signal.getsignal(signal.SIGINT), before)
 
 
 class TestNaN(StoreCase):
@@ -765,6 +886,33 @@ class TestSobolDesign(unittest.TestCase):
                 path.write_text(text)
                 with self.assertRaises(SobolDesignError):
                     parse_sobol_design(path)
+
+    def test_a_csv_the_reader_cannot_parse_is_refused_naming_the_file(self):
+        path = tmp_path(self) / "x.csv"
+        path.write_text("row_id,a,keep\nr," + "1" * 200_000 + ",0\n")  # beyond csv's field limit
+        with self.assertRaises(SobolDesignError) as caught:
+            parse_sobol_design(path)
+        self.assertIn(str(path), str(caught.exception))
+
+    def test_a_column_name_collision_is_refused(self):
+        """An inert coordinate named as a column the design writes, or as another column."""
+        for name, substeps in (
+            ("keep", None),
+            ("row_id", None),
+            ("SubSteps", None),
+            ("u_SubSteps_drawn", None),
+            ("u_SubSteps", {"fixed": 12}),
+            ("u_SfrEfficiency", None),
+        ):
+            with self.subTest(inert=name):
+                changes = {"inert_control": {"name": name, "range": [0.1, 10], "scale": "log"}}
+                if substeps:
+                    changes["substeps"] = substeps
+                spec = self.load(**changes)
+                with self.assertRaises(SobolDesignError):
+                    sobol_design(spec, "test")
+                with self.assertRaises(SobolDesignError):
+                    sobol_columns(spec)
 
     def test_an_unknown_set_is_refused(self):
         with self.assertRaises(SobolDesignError):

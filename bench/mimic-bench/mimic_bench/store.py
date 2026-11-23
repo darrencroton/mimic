@@ -25,8 +25,17 @@ Layout::
     <store>/runs/<key>/record.json       the key's fields, every attempt, the rows mapped to it,
                                          the reductions present (see RECORD_VERSION)
     <store>/runs/<key>/reductions/<reducer-set id>.json   NaN written as null
-    <store>/output/<key>/                raw output while it is reduced; kept only for a run whose
-                                         design row says keep, deleted otherwise
+    <store>/output/<key>/                raw output while it is reduced; deleted after each run
+                                         or reduction unless a row of that command for the key
+                                         says keep
+
+In ``record.json``, ``status`` (the latest attempt's) is authoritative: only ``verified`` means a
+verified run reduced under the reducer sets listed in ``reductions``. The top-level ``verified``
+(copied from the latest attempt, as are ``wall_time_s``, ``exit_status``, ``failures``,
+``git_commit``, ``version``, ``hubble_h`` and ``box_size``) means only that the checks of
+:func:`verify_stored_run` passed; a run can pass them and still be ``failed`` (its reduction
+failed, its executable's commit or version differed, or an input changed during it).
+``output_kept`` says whether ``output/<key>/`` was kept.
 
 Rules, for each key a command needs:
 
@@ -67,6 +76,7 @@ Usage:
 
 from __future__ import annotations
 
+import copy
 import datetime
 import hashlib
 import json
@@ -120,7 +130,7 @@ from mimic_bench.runfile import (
     build_calibration_run_file,
     calibration_snapshots,
     check_calibration_template,
-    dump_run_file,
+    dump_calibration_run_file,
     get_path,
     parse_template,
 )
@@ -388,7 +398,7 @@ def key_fields(document: Mapping[str, Any], executable_sha256: str) -> dict[str,
         "last_file": int(get_path(document, LAST_FILE_PATH)),
         "substeps": int(get_path(document, SUBSTEPS_PATH)),
         "parameters": {str(name): value for name, value in parameters.items()},
-        "run_file_sha256": sha256_bytes(dump_run_file(document).encode("utf-8")),
+        "run_file_sha256": sha256_bytes(dump_calibration_run_file(document).encode("utf-8")),
         "executable_sha256": executable_sha256,
     }
 
@@ -599,7 +609,11 @@ class StoreManifest:
                     if known and known[:2] == (status.st_size, status.st_mtime_ns):
                         digest = known[2]
                     else:
-                        digest = sha256_bytes(path.read_bytes())
+                        try:
+                            data = path.read_bytes()
+                        except FileNotFoundError:  # removed since the walk (a partial run)
+                            continue
+                        digest = sha256_bytes(data)
                         self._seen[name] = (status.st_size, status.st_mtime_ns, digest)
                     lines.append((name, digest))
             text = "".join(f"{digest}  {name}\n" for name, digest in sorted(lines))
@@ -637,8 +651,21 @@ def store_design(
     versions, whose rebuilt design is still equal, is recorded in it and not refused.
 
     Raises:
-        SobolDesignError: If the set is unknown, or the stored design differs from the rebuilt one.
+        SobolDesignError: If the set's name is not a single safe path component (empty, holding a
+            path separator, ``.`` or ``..``, or starting with ``.``), the set is unknown, or the
+            stored design differs from the rebuilt one.
     """
+    separators = {"/", os.sep, *([os.altsep] if os.altsep else [])}
+    if (
+        not set_name
+        or set_name.startswith(".")
+        or any(separator in set_name for separator in separators)
+        or "\0" in set_name
+    ):
+        raise SobolDesignError(
+            f"{spec.source}: design set name {set_name!r} cannot name a file in "
+            f"{spec.store / DESIGNS} (it must be one path component, not starting with '.')"
+        )
     rebuilt = sobol_design(spec, set_name)
     directory = spec.store / DESIGNS
     csv_path = directory / f"{set_name}.csv"
@@ -798,9 +825,14 @@ class StoreCommand:
         return None
 
     def _reduce_kept(self, planned: PlannedRun, record: dict) -> Outcome:
-        """Reduce a kept output under a new reducer set, with no new run."""
+        """Reduce a kept output under a new reducer set, with no new run; then keep the output
+        only when a row of this command marks the key keep."""
         _add_rows(record, planned.rows)
-        error = self._reduce(planned, self.store / OUTPUT / planned.key, record)
+        output = self.store / OUTPUT / planned.key
+        error = self._reduce(planned, output, record)
+        record["output_kept"] = planned.keep
+        if not planned.keep:
+            shutil.rmtree(output)
         write_record(self.store, record)
         self.manifest.write()
         if error:
@@ -823,9 +855,11 @@ class StoreCommand:
             shutil.rmtree(output)
         run_directory.mkdir(parents=True, exist_ok=True)
         previous = latest_status(record)
-        document = json.loads(json.dumps(planned.document))
+        # The key's document with only the output directory changed, written by the same
+        # alias-free dumper, so the stored bytes with the placeholder hash to run_file_sha256.
+        document = copy.deepcopy(planned.document)
         document["output"]["output_directory"] = str(output.resolve())
-        run_bytes = dump_run_file(document).encode("utf-8")
+        run_bytes = dump_calibration_run_file(document).encode("utf-8")
         run_file = run_directory / "run.yaml"
         _write_atomic(run_file, run_bytes)
         attempt: dict[str, Any] = {"started_utc": _utc_now()}
@@ -895,7 +929,9 @@ class StoreCommand:
                 status = FAILED
         attempt["status"] = status
         attempt["failures"] = failures
-        keep_output = status == VERIFIED and (planned.keep or bool(record.get("output_kept")))
+        # Kept only when a row of this command marks the key keep, and only an output Mimic's
+        # own checks verified, even if its reduction or a later check then failed.
+        keep_output = planned.keep and bool(attempt["verified"])
         return self._finish(record, planned, attempt, output, keep_output, messages)
 
     def _check_build(self, planned: PlannedRun, verification: Verification) -> str | None:
@@ -930,12 +966,9 @@ class StoreCommand:
         _add_rows(record, planned.rows)
         record["attempts"].append(attempt)
         _summarise(record)
-        if keep_output:
-            record["output_kept"] = True
-        else:
-            record["output_kept"] = False
-            if output.exists():
-                shutil.rmtree(output)
+        record["output_kept"] = keep_output
+        if not keep_output and output.exists():
+            shutil.rmtree(output)
         write_record(self.store, record)
         self.manifest.write()
         if attempt["status"] == VERIFIED:
@@ -968,8 +1001,8 @@ def run_command(
 ) -> int:
     """Run the ``run`` command: make every row of a design set a verified, reduced stored run.
 
-    SIGINT and SIGTERM, handled while this runs in the main thread (the previous handlers are
-    restored afterwards), halt the runner and kill the running Mimic process groups; the command
+    SIGINT and SIGTERM, handled while this runs in the main thread (installed before the store
+    lock is taken, and the previous handlers restored after it is released), halt the runner and kill the running Mimic process groups; the command
     then records what it has and exits 2.
 
     Args:
@@ -1000,17 +1033,17 @@ def run_command(
     store.mkdir(parents=True, exist_ok=True)
     runner = CaptureRunner()
     previous: dict[int, Any] = {}
-    with StoreLock(store):
-        if threading.current_thread() is threading.main_thread():
-            for signum in (signal.SIGINT, signal.SIGTERM):
-                previous[signum] = signal.signal(
-                    signum, lambda *_: runner.halt(INTERRUPTED, kill=True)
-                )
-        try:
+    # The handlers are installed before the lock is taken and restored after it is released, so
+    # no signal arrives while the lock is held without them (which would leave a stale lock).
+    if threading.current_thread() is threading.main_thread():
+        for signum in (signal.SIGINT, signal.SIGTERM):
+            previous[signum] = signal.signal(signum, lambda *_: runner.halt(INTERRUPTED, kill=True))
+    try:
+        with StoreLock(store):
             return _run_locked(spec, set_name, workers, timeout_s, keep, runner, report)
-        finally:
-            for signum, handler in previous.items():
-                signal.signal(signum, handler)
+    finally:
+        for signum, handler in previous.items():
+            signal.signal(signum, handler)
 
 
 def _run_locked(
