@@ -1,0 +1,12 @@
+quantity: "galaxy stellar mass function: log10 stellar mass, phi and phi uncertainty"
+paper: "Baldry, Glazebrook & Driver 2008, MNRAS 388, 945"
+source: "models/sage16/plots/figures/stellar_mass_function.py at d181c887, the baldry array and its comment (the figure's h conversions are at lines 209-214)"
+redshift: "z ~ 0.1"
+columns:
+  - {name: log10_mass, kind: number, units: not stated, h_power: -2, log: true}
+  - {name: phi, kind: number, units: not stated, h_power: 3, log: false}
+  - {name: sigma_phi, kind: number, units: not stated, h_power: 3, log: false}
+table_h: 1
+imf: Salpeter
+errors: not stated
+checked: "not checked: the paper was not consulted"

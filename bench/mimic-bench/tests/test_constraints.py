@@ -1,22 +1,22 @@
 """The constraint table: loading, conversion to the comparison space, and its transcription."""
 
-import ast
 import math
 import os
 import sys
 import unittest
-from pathlib import Path
 
 import numpy as np
 import yaml
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(
+    0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "observations")
+)
 
 from common import (  # noqa: E402
     assert_approx,
     load_constraint_table,
-    mimic_root,
     raw_spec,
     shipped_spec,
     tmp_path,
@@ -28,8 +28,7 @@ from mimic_bench.constraints import (  # noqa: E402
 )
 from mimic_bench.provenance import read_spec_inputs  # noqa: E402
 from mimic_bench.spec import ConversionSpec  # noqa: E402
-
-FIGURE = Path("models/sage16/plots/figures/stellar_mass_function.py")
+from mimic_observations import read_table  # noqa: E402
 
 TABLE = None
 """The shipped constraint table, loaded once per module by :func:`setUpModule`."""
@@ -115,20 +114,13 @@ class TestShippedTable(unittest.TestCase):
                 with self.assertRaisesRegex(ConstraintError, "hubble_h"):
                     convert_constraint(TABLE, shipped_spec().constraint.conversion, h)
 
-    def test_csv_equals_the_figure_source_at_float32_precision(self):
-        """The CSV's 50 rows equal the figure's ``baldry`` array literal as float32."""
-        source = (mimic_root() / FIGURE).read_text()
-        literal = None
-        for node in ast.walk(ast.parse(source)):
-            if (
-                isinstance(node, ast.Assign)
-                and any(isinstance(t, ast.Name) and t.id == "baldry" for t in node.targets)
-                and isinstance(node.value, ast.Call)
-            ):
-                literal = ast.literal_eval(node.value.args[0])
-                break
-        self.assertIsNotNone(literal, f"no `baldry` array literal found in {FIGURE}")
-        expected = np.array(literal, dtype=np.float32)
+    def test_csv_equals_the_observations_table_at_float32_precision(self):
+        """The bench CSV's 50 rows equal observations/baldry2008_smf.csv, read through
+        ``read_table``, as float32."""
+        columns, _ = read_table("baldry2008_smf")
+        expected = np.column_stack(
+            [columns["log10_mass"], columns["phi"], columns["sigma_phi"]]
+        ).astype(np.float32)
         self.assertEqual(expected.shape, (50, 3))
         transcribed = np.column_stack([TABLE.log10_mass, TABLE.phi, TABLE.sigma_phi]).astype(
             np.float32
