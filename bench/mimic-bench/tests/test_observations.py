@@ -430,5 +430,120 @@ class TestBinnedMedian(unittest.TestCase):
         self.reduce(n_boot=np.int32(2))
 
 
+NS = "not stated"
+
+
+class TestShippedTables(unittest.TestCase):
+    """Each shipped table loads through ``read_table`` with no override and has its stated shape.
+
+    Loading with the default directory runs the reader's refusals (sidecar key order, column
+    entries, the ``checked`` prefix) on the shipped sidecar.
+    """
+
+    def check_table(self, stem, expected_columns, n_rows):
+        """Load ``stem``; require its columns (name, kind, units, h_power, log) and row count."""
+        columns, meta = read_table(stem)
+        got = [(e["name"], e["kind"], e["units"], e["h_power"], e["log"]) for e in meta["columns"]]
+        self.assertEqual(got, expected_columns)
+        self.assertEqual(list(columns), [c[0] for c in expected_columns])
+        for name, array in columns.items():
+            self.assertEqual(len(array), n_rows, name)
+        self.assertTrue(meta["checked"].startswith("not checked: "))
+        return columns, meta
+
+    def test_baldry2008_smf(self):
+        columns, meta = self.check_table(
+            "baldry2008_smf",
+            [
+                ("log10_mass", "number", NS, -2, True),
+                ("phi", "number", NS, 3, False),
+                ("sigma_phi", "number", NS, 3, False),
+            ],
+            50,
+        )
+        self.assertEqual(meta["table_h"], 1)
+        self.assertEqual(meta["imf"], "Salpeter")
+
+    def test_smd_marchesini2009_compilation(self):
+        columns, meta = self.check_table(
+            "smd_marchesini2009_compilation",
+            [
+                ("survey", "label", "none", 0, False),
+                ("z_min", "number", "none", 0, False),
+                ("z_max", "number", "none", 0, False),
+                ("log10_rho", "number", NS, 0, True),
+                ("err_minus", "number", NS, NS, NS),
+                ("err_plus", "number", NS, NS, NS),
+            ],
+            43,
+        )
+        surveys = columns["survey"].tolist()
+        order = list(dict.fromkeys(surveys))
+        self.assertEqual(
+            order,
+            [
+                "dickinson2003",
+                "drory2005",
+                "pg2008",
+                "glazebrook2004",
+                "fontana2006",
+                "rudnick2006",
+                "elsner2008",
+            ],
+        )
+        self.assertEqual([surveys.count(s) for s in order], [4, 6, 11, 4, 8, 4, 6])
+        self.assertEqual(meta["table_h"], 0.7)
+
+    def test_driver2018_csfrd(self):
+        _, meta = self.check_table(
+            "driver2018_csfrd",
+            [
+                ("age_gyr", "number", "Gyr", 0, False),
+                ("z_min", "number", "none", 0, False),
+                ("z_max", "number", "none", 0, False),
+                ("log10_sfrd", "number", "Msun/yr/cMpc^3", NS, True),
+                ("edd_bias", "number", NS, NS, NS),
+                ("err_sum_1", "number", NS, NS, NS),
+                ("err_sum_2", "number", NS, NS, NS),
+                ("err_sum_3", "number", NS, NS, NS),
+            ],
+            19,
+        )
+        self.assertEqual(meta["table_h"], 0.7)
+
+    def test_bhbm_scott13_davis19_sahu19(self):
+        _, meta = self.check_table(
+            "bhbm_scott13_davis19_sahu19",
+            [
+                ("log10_msph", "number", "Msun", NS, True),
+                ("log10_mbh", "number", "Msun", NS, True),
+                ("err_msph", "number", NS, NS, NS),
+                ("err_mbh", "number", NS, NS, NS),
+            ],
+            157,
+        )
+        self.assertEqual(meta["table_h"], NS)
+
+    def test_muzzin2013_smf(self):
+        columns, meta = self.check_table(
+            "muzzin2013_smf",
+            [
+                ("z_low", "number", "none", 0, False),
+                ("z_up", "number", "none", 0, False),
+                ("log10_mass", "number", NS, NS, NS),
+                ("err_log10_mass", "number", NS, NS, NS),
+                ("log10_phi", "number", "number / Mpc^3 / dex", NS, True),
+                ("err_up_log10_phi", "number", NS, NS, NS),
+                ("err_low_log10_phi", "number", NS, NS, NS),
+            ],
+            131,
+        )
+        bins = list(zip(columns["z_low"].tolist(), columns["z_up"].tolist(), strict=True))
+        order = list(dict.fromkeys(bins))
+        self.assertEqual([bins.count(b) for b in order], [37, 29, 24, 16, 13, 6, 6])
+        self.assertFalse((columns["log10_phi"] == -99).any())
+        self.assertEqual(meta["table_h"], 0.7)
+
+
 if __name__ == "__main__":
     unittest.main()

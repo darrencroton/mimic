@@ -1,0 +1,17 @@
+quantity: "cosmic star formation rate density (log10), by redshift bin"
+paper: "Driver et al. 2018, MNRAS 475, 2891, table 4"
+source: "SAGEswarm 89ff292 (MIT licence) data/Driver_SFRD.dat"
+redshift: "0.02 to 5.0, per row (z_min, z_max)"
+columns:
+  - {name: age_gyr, kind: number, units: Gyr, h_power: 0, log: false}
+  - {name: z_min, kind: number, units: none, h_power: 0, log: false}
+  - {name: z_max, kind: number, units: none, h_power: 0, log: false}
+  - {name: log10_sfrd, kind: number, units: Msun/yr/cMpc^3, h_power: not stated, log: true}
+  - {name: edd_bias, kind: number, units: not stated, h_power: not stated, log: not stated}
+  - {name: err_sum_1, kind: number, units: not stated, h_power: not stated, log: not stated}
+  - {name: err_sum_2, kind: number, units: not stated, h_power: not stated, log: not stated}
+  - {name: err_sum_3, kind: number, units: not stated, h_power: not stated, log: not stated}
+table_h: 0.7
+imf: not stated
+errors: "three summable error components on log10_sfrd, as the header states; the meaning of each component is not stated"
+checked: "not checked: the paper was not consulted"
