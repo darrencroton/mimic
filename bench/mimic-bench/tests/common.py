@@ -16,12 +16,15 @@ import what they need from here. It holds what a shared fixture module would:
   except one decorated with :func:`renders_figures`.
 * :func:`assert_approx` compares numbers to a relative and an absolute tolerance, whichever is
   larger.
+* :func:`write_synthetic_output` writes a Mimic HDF5 output (master file, ``RunProperties`` and
+  ``metadata/output_schema.json``) in the layout Mimic's ``hdf5_reader`` reads.
 * :func:`tmp_path` and :func:`module_tmp_path` give a temporary directory removed at the end of
   the test, the class or the module.
 """
 
 import copy
 import functools
+import json
 import os
 import shutil
 import sys
@@ -30,6 +33,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+import h5py
 import numpy as np
 import yaml
 
@@ -222,3 +226,62 @@ def assert_approx(actual, expected, *, rel_tol=None, abs_tol=None) -> None:
             f"tolerance {tolerance[index] if tolerance.ndim else tolerance}; "
             f"{int(bad.sum())} of {bad.size} elements differ)"
         )
+
+
+def write_synthetic_output(
+    directory: Path,
+    snapshots: dict[int, np.ndarray],
+    units: dict[str, str],
+    run_properties: dict,
+    *,
+    output_filename: str = "model",
+    file_groups: int = 2,
+) -> Path:
+    """Write a synthetic Mimic HDF5 output under ``directory``; return its master file.
+
+    The layout is the master-file one Mimic writes and ``hdf5_reader.read_hdf5_snapshot`` reads:
+    ``<output_filename>.hdf5`` holding a ``RunProperties`` group with ``run_properties`` as its
+    attributes (a ``str`` written as fixed-length bytes, as Mimic writes strings) and, per
+    snapshot, ``SnapNNN/FileNNN/Galaxies``, the snapshot's galaxies split in order over
+    ``file_groups`` file groups (the reader concatenates them). ``metadata/output_schema.json``
+    (schema version 1) lists every field of the first snapshot's dtype with its unit label from
+    ``units`` (``"none"`` when absent), NumPy type and offset.
+
+    Args:
+        directory: The output directory, created if absent.
+        snapshots: Per snapshot number, a structured array of its galaxies; every array has the
+            same dtype.
+        units: The schema unit label of each field.
+        run_properties: The ``RunProperties`` attributes, for example ``Hubble_h``, ``BoxSize``,
+            ``FirstFile`` and ``LastFile``.
+        output_filename: The master file's stem.
+        file_groups: How many ``FileNNN`` groups each snapshot is split over.
+    """
+    directory = Path(directory)
+    (directory / "metadata").mkdir(parents=True, exist_ok=True)
+    dtype = next(iter(snapshots.values())).dtype
+    fields = [
+        {
+            "name": name,
+            "units": units.get(name, "none"),
+            "numpy_type": dtype.fields[name][0].name,
+            "offset": int(dtype.fields[name][1]),
+        }
+        for name in dtype.names
+    ]
+    schema = {
+        "schema_version": 1,
+        "record": {"binary_record_size": int(dtype.itemsize), "byte_order": "native"},
+        "fields": fields,
+    }
+    (directory / "metadata" / "output_schema.json").write_text(json.dumps(schema, indent=2))
+    master = directory / f"{output_filename}.hdf5"
+    with h5py.File(master, "w") as handle:
+        properties = handle.create_group("RunProperties")
+        for name, value in run_properties.items():
+            properties.attrs[name] = np.bytes_(value) if isinstance(value, str) else value
+        for snapshot, galaxies in sorted(snapshots.items()):
+            group = handle.create_group(f"Snap{snapshot:03d}")
+            for number, part in enumerate(np.array_split(galaxies, file_groups)):
+                group.create_group(f"File{number:03d}").create_dataset("Galaxies", data=part)
+    return master
