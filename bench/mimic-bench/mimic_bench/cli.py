@@ -14,11 +14,19 @@ Stages:
     analyse         Fit the candidate emulators to a capture, judge them on its holdout and
                     write the verdict and tables: ``analyse --spec <spec> --capture <dir>
                     --out <dir>``; exits 0, 1 or 2 for a verdict of pass, fail or error.
+    run             Make every row of a calibration spec's design set a verified run reduced
+                    under the spec's reducer set, in the spec's run store, running ``./mimic``
+                    only for what the store lacks: ``run --spec <calibration spec> --set <name>
+                    [--workers 8] [--timeout-s 900] [--keep N]`` (:mod:`mimic_bench.store`).
 
 Exit status is 0 on success, 1 when a stage's verdict is a fail (stages that give one) and 2
 on an error: an invalid spec, design or constraint table, an unreadable or altered file, a
 usage mistake, an interrupted capture, or any unexpected exception (``error: internal error:``
-and the traceback on stderr).
+and the traceback on stderr). ``run`` exits 0 when every row has a verified, reduced run; 1 for
+a refused input (an invalid calibration spec or parameter metadata, a stored design that differs
+from the rebuilt one or an unknown set, a locked store); 2 otherwise (a failed run or reduction,
+a failed check of the trees, executable, template, simulation metadata or helpers before or
+during the command, a commit or version mismatch, an interruption).
 """
 
 from __future__ import annotations
@@ -31,6 +39,7 @@ from typing import Sequence
 
 from mimic_bench import __version__
 from mimic_bench.analyse import AnalyseError, run_analyse
+from mimic_bench.calibration_spec import CalibrationSpecError
 from mimic_bench.capture import (
     CaptureError,
     format_selection,
@@ -38,12 +47,14 @@ from mimic_bench.capture import (
     select_from_capture,
 )
 from mimic_bench.constraints import ConstraintError
-from mimic_bench.design import DesignError, build_design, write_design
+from mimic_bench.design import DesignError, SobolDesignError, build_design, write_design
 from mimic_bench.manifest import ManifestError
+from mimic_bench.metadata import MetadataError
 from mimic_bench.provenance import read_spec_inputs
 from mimic_bench.runfile import RunFileError
 from mimic_bench.spec import SpecError, load_spec
 from mimic_bench.statistics import StatisticError
+from mimic_bench.store import RUN_TIMEOUT_S, StoreError, StoreLockedError, run_command
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 """The Mimic repository this package lives in (``bench/mimic-bench/mimic_bench/cli.py`` is three
@@ -107,6 +118,30 @@ def _run_analyse(args: argparse.Namespace) -> int:
     return run_analyse(args.spec, args.capture, args.out)
 
 
+REFUSED_INPUT_ERRORS = (CalibrationSpecError, MetadataError, SobolDesignError, StoreLockedError)
+"""Errors the ``run`` stage reports as ``error: <message>`` and exit status 1: an input the user
+can fix (only ``run`` raises them)."""
+
+
+def _run_run(args: argparse.Namespace) -> int:
+    """Run the ``run`` stage: fill the calibration store for one design set."""
+    try:
+        return run_command(
+            args.spec,
+            REPO_ROOT,
+            args.set,
+            workers=args.workers,
+            timeout_s=args.timeout_s,
+            keep=args.keep,
+        )
+    except REFUSED_INPUT_ERRORS as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return EXIT_FAIL
+    except StoreError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return EXIT_ERROR
+
+
 def build_parser() -> argparse.ArgumentParser:
     """Build the argument parser, with one sub-command per stage."""
     parser = argparse.ArgumentParser(prog="mimic-bench.py", description=__doc__.split("\n")[0])
@@ -149,6 +184,24 @@ def build_parser() -> argparse.ArgumentParser:
         "--out", type=Path, required=True, help="analysis directory (must not exist)"
     )
     analyse.set_defaults(handler=_run_analyse)
+    run = stages.add_parser(
+        "run", help="run, verify and reduce a calibration design set into the run store"
+    )
+    run.add_argument("--spec", type=Path, required=True, help="calibration spec (YAML)")
+    run.add_argument("--set", required=True, help="the spec's design set to run")
+    run.add_argument("--workers", type=int, default=8, help="runs at once (default 8)")
+    run.add_argument(
+        "--timeout-s",
+        type=float,
+        default=RUN_TIMEOUT_S,
+        help=f"seconds one run may take (default {RUN_TIMEOUT_S:g})",
+    )
+    run.add_argument(
+        "--keep",
+        type=int,
+        help="keep the raw output of the set's first N rows (default: as the stored design says)",
+    )
+    run.set_defaults(handler=_run_run)
     return parser
 
 

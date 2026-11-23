@@ -9,7 +9,9 @@ import what they need from here. It holds what a shared fixture module would:
   its parsed YAML.
 * :func:`require_mimic_executable` skips a test, naming the reason, when ``./mimic`` is not built
   or the simulation's tree files are absent; :func:`fake_mimic_root` builds a stand-in Mimic root
-  for the tests that must run without them.
+  for the tests that must run without them, optionally carrying a calibration spec's files
+  (:func:`add_calibration_files`); :func:`fake_calibration_mimic_script` is a ``./mimic`` for it
+  that writes a synthetic verified output (:func:`run_fake_mimic`).
 * :func:`load_template` and :func:`load_constraint_table` read a run-file template or a constraint
   table from a path, as the package parses them from bytes.
 * :class:`BenchTestCase` switches the ``analyse`` stage's figure rendering off for every test
@@ -24,6 +26,7 @@ import what they need from here. It holds what a shared fixture module would:
 
 import copy
 import functools
+import hashlib
 import json
 import os
 import shutil
@@ -102,12 +105,19 @@ def require_mimic_executable() -> Path:
     return REPO_ROOT
 
 
-def fake_mimic_root(directory: Path, script: str, template_extra: str = "") -> Path:
+def fake_mimic_root(
+    directory: Path, script: str, template_extra: str = "", *, calibration_spec: Path | None = None
+) -> Path:
     """A stand-in Mimic root under ``directory``, with ``script`` as ``./mimic``.
 
     It holds copies of the files ``prepare`` reads (the shipped spec's template, with
     ``template_extra`` appended, the simulation's ``simulation_info.yaml`` and Mimic's helper
     modules) and an empty file for each tree file of the simulation's range.
+
+    With ``calibration_spec`` (a calibration spec file), it also holds what that spec is loaded
+    and run against (:func:`add_calibration_files`): its template, its model's
+    ``parameter_ranges.yaml``, its simulation's ``simulation_info.yaml`` and scale-factor list,
+    its statistics' observation tables, and an empty tree file for each file of its box.
     """
     spec = shipped_spec()
     root = directory / "root"
@@ -123,10 +133,177 @@ def fake_mimic_root(directory: Path, script: str, template_extra: str = "") -> P
     trees.mkdir(parents=True)
     for name in names:
         (trees / name).write_bytes(b"")
+    if calibration_spec is not None:
+        add_calibration_files(root, Path(calibration_spec))
     executable = root / "mimic"
     executable.write_text(script)
     executable.chmod(0o755)
     return root
+
+
+def add_calibration_files(root: Path, spec_path: Path) -> None:
+    """Copy into ``root`` the repository files a calibration spec is loaded and run against.
+
+    The spec's template, ``models/<model>/parameter_ranges.yaml``,
+    ``simulations/<sim>/simulation_info.yaml`` and the scale-factor list it names, and each
+    statistic's observation table (CSV and sidecar) are copied from this repository; an empty
+    file is written for each tree file of the spec's box (``tree_files`` of the simulation's
+    ``input`` block with the box's first and last file).
+    """
+    raw = yaml.safe_load(Path(spec_path).read_text())
+    simulation_info = f"simulations/{raw['simulation']}/simulation_info.yaml"
+    info = yaml.load((REPO_ROOT / simulation_info).read_text(), Loader=yaml.BaseLoader)["input"]
+    relatives = [
+        raw["template"],
+        f"models/{raw['model']}/parameter_ranges.yaml",
+        simulation_info,
+        info["snapshot_list_file"],
+    ]
+    for statistic in raw["statistics"]:
+        table = statistic["observation"]["table"]
+        relatives += [f"observations/{table}.csv", f"observations/{table}.yaml"]
+    for relative in relatives:
+        (root / relative).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(REPO_ROOT / relative, root / relative)
+    box = {"first_file": str(raw["box"]["first_file"]), "last_file": str(raw["box"]["last_file"])}
+    trees, names = tree_files(root, {**info, **box})
+    trees.mkdir(parents=True, exist_ok=True)
+    for name in names:
+        (trees / name).write_bytes(b"")
+
+
+FAKE_MIMIC_MODE = "fake_mimic_mode"
+"""A file in the fake Mimic root whose text selects how :func:`run_fake_mimic` misbehaves."""
+
+FAKE_MIMIC_RUNS = "fake_mimic_runs.log"
+"""A file in the fake Mimic root to which :func:`run_fake_mimic` appends one line per run."""
+
+FAKE_VERSION = "v0-fake"
+FAKE_COMMIT = "0" * 40
+"""The version and commit the fake Mimic records unless its mode says otherwise."""
+
+FAKE_UNITS = {
+    "Type": "none",
+    "StellarMass": "1e10 Msun/h",
+    "BulgeMass": "1e10 Msun/h",
+    "BlackHoleMass": "1e10 Msun/h",
+    "StarFormationRate": "Msun/yr",
+}
+"""The fake output's schema unit labels, as Mimic's sage16 output labels them."""
+
+
+def fake_calibration_mimic_script() -> str:
+    """A ``./mimic`` for a fake root: a Python script that calls :func:`run_fake_mimic`."""
+    tests = Path(__file__).resolve().parent
+    return (
+        f"#!{sys.executable}\n"
+        "import sys\n"
+        f"sys.path.insert(0, {str(tests)!r})\n"
+        "from common import run_fake_mimic\n"
+        "sys.exit(run_fake_mimic(sys.argv[1:]))\n"
+    )
+
+
+def _fake_galaxies(seed: int, scale: float, count: int = 400) -> np.ndarray:
+    """Synthetic galaxies: masses in 1e10 Msun/h (a tenth of them zero), rates in Msun/yr.
+
+    Stellar masses are log-uniform up to about 10^11.6 h-free Msun, so the highest bins of a
+    median out to 10^12 are empty (their medians NaN).
+    """
+    rng = np.random.default_rng(seed)
+    dtype = [(name, "i4" if name == "Type" else "f4") for name in FAKE_UNITS]
+    galaxies = np.zeros(count, dtype=dtype)
+    galaxies["Type"] = rng.integers(0, 3, count)
+    stellar = 10.0 ** rng.uniform(-3.0, 1.2, count) * scale
+    stellar[rng.random(count) < 0.1] = 0.0
+    galaxies["StellarMass"] = stellar
+    galaxies["BulgeMass"] = stellar * rng.uniform(0.0, 1.0, count)
+    galaxies["BlackHoleMass"] = galaxies["BulgeMass"] * 10.0 ** rng.uniform(-4.0, -2.0, count)
+    galaxies["StarFormationRate"] = rng.uniform(0.0, 5.0, count) * scale
+    return galaxies
+
+
+def run_fake_mimic(arguments: list[str]) -> int:
+    """Act as ``./mimic -q <run file>`` in a fake root (the working directory): write an output.
+
+    The output is what a verified Mimic run writes, in Mimic's layout
+    (:func:`write_synthetic_output`): a master file with ``RunProperties`` (``ModelName``,
+    ``SimulationName``, ``FirstFile``, ``LastFile``, ``SubSteps`` from the run file, ``BoxSize``
+    and ``Hubble_h`` from the simulation's metadata) and its ``Parameters`` table (every
+    ``modules.parameters`` entry as the run file writes it), one ``SnapNNN`` group per snapshot of
+    ``output.snapshot_list``, ``metadata/output_schema.json`` with :data:`FAKE_UNITS`, and
+    ``metadata/version_info.json`` with the run file's MD5. The galaxies depend on the run file's
+    parameters, so different runs reduce to different statistics. One line per run is appended to
+    :data:`FAKE_MIMIC_RUNS`.
+
+    The text of :data:`FAKE_MIMIC_MODE`, when present, selects a fault: ``exit1`` (exit 1, no
+    output), ``unverified`` (a wrong parameter MD5), ``bad_unit`` (an unsupported unit label, so
+    the reduction is refused), ``commit=<text>`` (that git commit recorded), ``touch_tree``
+    (append a byte to the first tree file of the box) or ``sleep`` (sleep 60 s first).
+    """
+    run_file = Path(arguments[-1])
+    data = run_file.read_bytes()
+    document = yaml.load(data.decode("utf-8"), Loader=yaml.BaseLoader)
+    root = Path.cwd()
+    mode_path = root / FAKE_MIMIC_MODE
+    mode = mode_path.read_text().strip() if mode_path.exists() else ""
+    with (root / FAKE_MIMIC_RUNS).open("a") as log:
+        log.write(f"{run_file}\n")
+    print(f"fake mimic: {run_file} (mode {mode or 'none'})")
+    if mode == "sleep":
+        import time
+
+        time.sleep(60)
+    if mode == "exit1":
+        return 1
+    simulation = document["simulation"]["name"]
+    info = yaml.safe_load((root / "simulations" / simulation / "simulation_info.yaml").read_text())
+    if mode == "touch_tree":
+        trees, names = tree_files(root, {**info["input"], **document["input"]})
+        with (trees / names[0]).open("ab") as tree:
+            tree.write(b"x")
+    parameters = document["modules"]["parameters"]
+    digest = hashlib.md5(json.dumps(parameters, sort_keys=True).encode(), usedforsecurity=False)
+    seed = int(digest.hexdigest()[:8], 16)
+    scale = 1.0 + (seed % 1000) / 1000.0
+    snapshots = [int(snapshot) for snapshot in document["output"]["snapshot_list"]]
+    arrays = {snapshot: _fake_galaxies(seed + snapshot, scale) for snapshot in snapshots}
+    units = dict(FAKE_UNITS)
+    if mode == "bad_unit":
+        units["StellarMass"] = "furlongs"
+    output = Path(document["output"]["output_directory"])
+    master = write_synthetic_output(
+        output,
+        arrays,
+        units,
+        {
+            "ModelName": document["model"]["name"],
+            "SimulationName": simulation,
+            "FirstFile": np.int32(document["input"]["first_file"]),
+            "LastFile": np.int32(document["input"]["last_file"]),
+            "SubSteps": np.int32(document["SubSteps"]),
+            "BoxSize": float(info["simulation"]["box_size"]["value"]),
+            "Hubble_h": float(info["simulation"]["cosmology"]["hubble_h"]),
+        },
+        output_filename=document["output"]["output_filename"],
+    )
+    table = np.array(
+        [(name.encode(), str(value).encode()) for name, value in parameters.items()],
+        dtype=[("param_name", "S64"), ("value", "S64")],
+    )
+    with h5py.File(master, "a") as handle:
+        handle["RunProperties"].create_dataset("Parameters", data=table)
+    checksum = hashlib.md5(data, usedforsecurity=False).hexdigest()
+    if mode == "unverified":
+        checksum = "f" * 32
+    commit = mode.partition("=")[2] if mode.startswith("commit=") else FAKE_COMMIT
+    version_info = {
+        "version": FAKE_VERSION,
+        "git_commit": commit,
+        "parameters": {"file_path": str(run_file), "parameter_md5_checksum": checksum},
+    }
+    (output / "metadata" / "version_info.json").write_text(json.dumps(version_info, indent=2))
+    return 0
 
 
 def load_template(path: Path) -> dict:

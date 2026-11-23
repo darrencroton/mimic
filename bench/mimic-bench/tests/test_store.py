@@ -1,0 +1,941 @@
+"""The run store and the ``run`` command: keys, layout, reuse, re-runs, keep, checks and exits.
+
+Without Mimic, every test runs against a fake Mimic root (:func:`common.fake_mimic_root` carrying
+the test calibration spec ``tests/specs/mini-store-test.yaml``: its template, the package's
+parameter ranges, the simulation's metadata and scale-factor list, the observation tables and an
+empty tree file for each file of the box), whose ``./mimic`` (:func:`common.run_fake_mimic`)
+writes a synthetic output that verifies, one line per run in a log the tests count. A mode file
+makes it misbehave (exit 1, a wrong parameter MD5, an unsupported unit label, another commit, a
+touched tree file, a sleep), so each rule of :mod:`mimic_bench.store` is shown.
+
+With Mimic, :class:`TestStoreWithMimic` fills a two-run store on mini-Millennium with this
+repository's ``./mimic`` and runs the command again to show both runs reused. It skips, with the
+reason, when ``./mimic`` or the tree files are absent, or when a probe run shows the executable
+was built for another model or simulation.
+"""
+
+import contextlib
+import hashlib
+import io
+import json
+import math
+import os
+import signal
+import subprocess
+import sys
+import threading
+import time
+import unittest
+import warnings
+from pathlib import Path
+from unittest import mock
+
+import h5py
+import numpy as np
+import yaml
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+import mimic_bench.cli as cli  # noqa: E402
+import mimic_bench.store as store_module  # noqa: E402
+from common import (  # noqa: E402
+    FAKE_COMMIT,
+    FAKE_MIMIC_MODE,
+    FAKE_MIMIC_RUNS,
+    class_tmp_path,
+    fake_calibration_mimic_script,
+    fake_mimic_root,
+    require_mimic_executable,
+    tmp_path,
+)
+from mimic_bench.calibration_spec import load_calibration_spec  # noqa: E402
+from mimic_bench.design import (  # noqa: E402
+    SobolDesignError,
+    parse_sobol_design,
+    same_design,
+    sobol_columns,
+    sobol_design,
+    sobol_design_text,
+)
+from mimic_bench.reduction import reducer_set_identity  # noqa: E402
+from mimic_bench.runfile import (  # noqa: E402
+    build_calibration_run_file,
+    dump_run_file,
+    parse_template,
+)
+from mimic_bench.statistics import load_mimic_helpers  # noqa: E402
+from mimic_bench.store import (  # noqa: E402
+    OUTPUT_PLACEHOLDER,
+    StoreLock,
+    StoreLockedError,
+    key_fields,
+    plan_runs,
+    run_key,
+    verify_stored_run,
+)
+
+MINI_SPEC = Path(__file__).resolve().parent / "specs" / "mini-store-test.yaml"
+"""The test calibration spec: sage16 on mini-Millennium files 0-7, ``smf_z0`` and ``sfrd``."""
+
+UNION = [27, 32, 37, 41, 48, 58, 63]
+"""The sorted union of the test spec's snapshots: smf_z0 [63] and sfrd [63, 58, 48, 41, 37, 32,
+27]. The template writes [63, 37, 32, 27, 23, 20, 18, 16], so 58, 48 and 41 are not in it."""
+
+KEY_FIELDS = {
+    "model",
+    "simulation",
+    "first_file",
+    "last_file",
+    "substeps",
+    "parameters",
+    "run_file_sha256",
+    "executable_sha256",
+}
+"""The fields a run key hashes, as the contract lists them."""
+
+BHBM = {
+    "name": "bhbm_z0",
+    "kind": "binned_median",
+    "x_property": "BulgeMass",
+    "y_property": "BlackHoleMass",
+    "snapshots": [63],
+    "bins": {
+        "edges": [9.0, 9.25, 9.5, 9.75, 10.0, 10.25, 10.5, 10.75, 11.0, 11.25, 11.5, 11.75, 12.0]
+    },
+    "min_count": 5,
+    "observation": {
+        "table": "bhbm_scott13_davis19_sahu19",
+        "x": "log10_msph",
+        "y": "log10_mbh",
+        "comparison_window": [0.0, 0.1],
+        "conversion": {
+            "x": {"function": "none", "note": "table h power not stated"},
+            "y": {"function": "none", "note": "table h power not stated"},
+        },
+    },
+}
+"""A binned median at snapshot 63 (no new snapshot), whose sparse bins give NaN medians."""
+
+
+def raw_mini_spec() -> dict:
+    """A fresh mutable copy of the test spec."""
+    return yaml.safe_load(MINI_SPEC.read_text())
+
+
+def sha256(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+class StoreCase(unittest.TestCase):
+    """A fake Mimic root carrying the test spec, a spec copy whose store is temporary, and
+    helpers to run the command and read the store."""
+
+    extra_statistics: list = []
+
+    def setUp(self):
+        self.base = tmp_path(self)
+        raw = raw_mini_spec()
+        raw["statistics"] += self.extra_statistics
+        raw["store"] = str(self.base / "store")
+        self.spec_path = self.write_spec(raw)
+        self.root = fake_mimic_root(
+            self.base, fake_calibration_mimic_script(), calibration_spec=self.spec_path
+        )
+        self.store = self.base / "store"
+
+    def write_spec(self, raw: dict, name: str = "spec.yaml") -> Path:
+        path = self.base / name
+        path.write_text(yaml.safe_dump(raw, sort_keys=False))
+        return path
+
+    def spec(self, path: Path | None = None):
+        return load_calibration_spec(path or self.spec_path, self.root)
+
+    def command(self, *extra: str, spec: Path | None = None, set_name: str = "test"):
+        """Run ``mimic-bench.py run`` against the fake root; return (status, stdout, stderr)."""
+        arguments = ["run", "--spec", str(spec or self.spec_path), "--set", set_name]
+        arguments += ["--workers", "2", "--timeout-s", "60", *extra]
+        out, err = io.StringIO(), io.StringIO()
+        with mock.patch.object(cli, "REPO_ROOT", self.root):
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                status = cli.main(arguments)
+        return status, out.getvalue(), err.getvalue()
+
+    def mode(self, text: str) -> None:
+        path = self.root / FAKE_MIMIC_MODE
+        if text:
+            path.write_text(text)
+        elif path.exists():
+            path.unlink()
+
+    def runs_logged(self) -> int:
+        path = self.root / FAKE_MIMIC_RUNS
+        return len(path.read_text().splitlines()) if path.exists() else 0
+
+    def keys(self) -> list[str]:
+        runs = self.store / "runs"
+        return sorted(p.name for p in runs.iterdir()) if runs.is_dir() else []
+
+    def record(self, key: str) -> dict:
+        return json.loads((self.store / "runs" / key / "record.json").read_text())
+
+    def planned(self, spec=None):
+        """The command's plan for set ``test``, computed as the command computes it."""
+        spec = spec or self.spec()
+        template = parse_template(spec.template.read_bytes(), spec.template)
+        executable = sha256((self.root / "mimic").read_bytes())
+        return plan_runs(spec, template, sobol_design(spec, "test"), executable)
+
+
+class TestRunKey(StoreCase):
+    """The run key's fields, its stability, and what changes it."""
+
+    def test_the_key_hashes_exactly_the_contract_fields_and_is_stable(self):
+        """Two plans agree; each key is the SHA-256 of the canonical JSON of its fields."""
+        first, second = self.planned(), self.planned()
+        self.assertEqual([p.key for p in first], [p.key for p in second])
+        self.assertEqual(len({p.key for p in first}), 2)
+        spec = self.spec()
+        for planned in first:
+            fields = planned.fields
+            self.assertEqual(set(fields), KEY_FIELDS)
+            self.assertEqual(
+                (fields["model"], fields["simulation"], fields["first_file"], fields["last_file"]),
+                ("sage16", "mini-millennium", 0, 7),
+            )
+            self.assertEqual(
+                fields["executable_sha256"], sha256((self.root / "mimic").read_bytes())
+            )
+            # The run file with the placeholder directory, hashed whole.
+            text = dump_run_file(planned.document).encode()
+            self.assertEqual(fields["run_file_sha256"], sha256(text))
+            self.assertIn(OUTPUT_PLACEHOLDER.encode(), text)
+            # The parameter vector is every template parameter as the run file writes it.
+            template = parse_template(spec.template.read_bytes(), spec.template)
+            self.assertEqual(list(fields["parameters"]), list(template["modules"]["parameters"]))
+            for parameter in spec.parameters.searched:
+                value = fields["parameters"][parameter.name]
+                self.assertEqual(value, repr(float(value)))
+            self.assertEqual(fields["parameters"]["AGNrecipe"], "2")
+            # Worked out here: canonical JSON (sorted keys, no spaces), SHA-256.
+            canonical = json.dumps(fields, sort_keys=True, separators=(",", ":"))
+            self.assertEqual(planned.key, sha256(canonical.encode()))
+            self.assertEqual(run_key(fields), planned.key)
+            self.assertNotIn("InertControl", canonical)
+
+    def test_the_inert_coordinate_does_not_change_the_key(self):
+        """A row whose inert value differs maps to the same key."""
+        spec = self.spec()
+        template = parse_template(spec.template.read_bytes(), spec.template)
+        row = sobol_design(spec, "test").rows[0]
+        values = {p.name: float(row.value(p.name)) for p in spec.parameters.searched}
+        document = build_calibration_run_file(
+            template, spec, values, row.value("SubSteps"), OUTPUT_PLACEHOLDER
+        )
+        key = run_key(key_fields(document, "e" * 64))
+        self.assertEqual(key, run_key(key_fields(document, "e" * 64)))
+        self.assertNotEqual(key, run_key(key_fields(document, "f" * 64)))
+        self.assertNotIn("InertControl", dump_run_file(document))
+
+    def test_a_changed_byte_outside_the_owned_paths_changes_every_key(self):
+        """An owned path (output directory, snapshot list, SubSteps) in the template leaves the
+        keys alone; one module line and one held parameter's text each change them all."""
+        before = [p.key for p in self.planned()]
+        template = self.root / "models/sage16/input/sage16_mini-millennium.yaml"
+        original = template.read_text()
+        owned = original.replace(
+            "output_directory: output/sage16-mini-millennium", "output_directory: elsewhere"
+        ).replace("SubSteps: 10", "SubSteps: 30")
+        owned = owned.replace(
+            "snapshot_list: [63, 37, 32, 27, 23, 20, 18, 16]", "snapshot_list: [63]"
+        )
+        self.assertNotEqual(owned, original)
+        template.write_text(owned)
+        self.assertEqual([p.key for p in self.planned()], before)
+        for old, new in (
+            ("- sage_satellite_stripping:       process_by_galaxy\n", ""),
+            ("GlobalBaryonFraction: 0.17", "GlobalBaryonFraction: 0.170"),
+        ):
+            with self.subTest(change=old.strip()):
+                self.assertIn(old, original)
+                template.write_text(original.replace(old, new))
+                after = [p.key for p in self.planned()]
+                self.assertEqual(len(set(after) & set(before)), 0)
+        template.write_text(original)
+
+
+class TestRunFiles(StoreCase):
+    """What a stored run file carries."""
+
+    def test_the_run_file_carries_the_snapshot_union_box_substeps_and_values(self):
+        """snapshot_list is the sorted union, the input block is created with the box's files,
+        SubSteps and each searched value are the row's, and the inert coordinate is absent."""
+        status, out, _ = self.command()
+        self.assertEqual(status, 0, out)
+        spec = self.spec()
+        design = parse_sobol_design(self.store / "designs" / "test.csv")
+        by_key = {p.key: p for p in self.planned()}
+        self.assertEqual(sorted(by_key), self.keys())
+        rows = {row.row_id: row for row in design.rows}
+        for key in self.keys():
+            text = (self.store / "runs" / key / "run.yaml").read_text()
+            document = yaml.load(text, Loader=yaml.BaseLoader)
+            self.assertEqual([int(s) for s in document["output"]["snapshot_list"]], UNION)
+            self.assertEqual(document["input"], {"first_file": "0", "last_file": "7"})
+            self.assertEqual(list(document)[:4], ["model", "simulation", "input", "output"])
+            self.assertEqual(
+                document["output"]["output_directory"], str((self.store / "output" / key).resolve())
+            )
+            self.assertNotIn("InertControl", text)
+            ((row_set, row_id),) = by_key[key].rows
+            row = rows[row_id]
+            self.assertEqual(document["SubSteps"], str(row.value("SubSteps")))
+            for parameter in spec.parameters.searched:
+                self.assertEqual(
+                    float(document["modules"]["parameters"][parameter.name]),
+                    row.value(parameter.name),
+                )
+            self.assertEqual(document["modules"]["parameters"]["GlobalBaryonFraction"], "0.17")
+        # The inert coordinate is in the design, never in a run file.
+        self.assertIn("InertControl", design.columns)
+
+
+class TestStoreRules(StoreCase):
+    """Layout, reuse, re-runs, deletion and keep."""
+
+    def test_a_first_command_runs_records_reduces_and_deletes_raw_output(self):
+        status, out, err = self.command()
+        self.assertEqual(status, 0, out + err)
+        self.assertIn("reused 0, reduced from kept output 0, run 2, failed 0", out)
+        self.assertEqual(self.runs_logged(), 2)
+        spec = self.spec()
+        identity = reducer_set_identity(spec, load_mimic_helpers(self.root))
+        for key in self.keys():
+            directory = self.store / "runs" / key
+            self.assertEqual(
+                sorted(p.name for p in directory.iterdir()),
+                ["mimic.log", "record.json", "reductions", "run.yaml"],
+            )
+            record = self.record(key)
+            self.assertEqual(record["key"], key)
+            self.assertEqual(set(record["key_fields"]), KEY_FIELDS)
+            self.assertEqual(run_key(record["key_fields"]), key)
+            self.assertEqual(record["status"], "verified")
+            self.assertEqual(len(record["attempts"]), 1)
+            self.assertEqual(record["exit_status"], 0)
+            self.assertTrue(record["verified"])
+            self.assertEqual((record["hubble_h"], record["box_size"]), (0.73, 62.5))
+            self.assertEqual(record["git_commit"], FAKE_COMMIT)
+            self.assertEqual(list(record["reductions"]), [identity])
+            # The volume of all 8 of 8 files: 62.5^3 / 0.73^3 = 244140.625 / 0.389017 Mpc^3.
+            volume = record["reductions"][identity]["volume"]
+            self.assertAlmostEqual(volume["value"], 244140.625 / 0.389017, places=6)
+            self.assertEqual((volume["n_files"], volume["total_files"]), (8, 8))
+            self.assertEqual(len(record["rows"]), 1)
+            self.assertEqual(record["rows"][0][0], "test")
+            reduction = json.loads((directory / "reductions" / f"{identity}.json").read_text())
+            self.assertEqual(reduction["identity"], identity)
+            self.assertEqual(list(reduction["statistics"]), ["smf_z0", "sfrd"])
+            self.assertFalse((self.store / "output" / key).exists())
+        provenance = json.loads((self.store / "designs" / "test.json").read_text())
+        self.assertEqual(
+            {k: provenance[k] for k in ("seed", "set_index", "size")},
+            {"seed": 20261124, "set_index": 0, "size": 2},
+        )
+        self.assertIn("scipy", provenance)
+        self.assertIn("numpy", provenance)
+        self.assertFalse((self.store / ".lock").exists())
+
+    def test_the_manifest_lists_every_file_under_runs_and_designs(self):
+        """One flat manifest in manifest.py's line format, each digest the file's SHA-256."""
+        self.assertEqual(self.command()[0], 0)
+        lines = (self.store / "manifest.sha256").read_text().splitlines()
+        listed = {}
+        for line in lines:
+            digest, _, relative = line.partition("  ")
+            listed[relative] = digest
+        expected = sorted(
+            p.relative_to(self.store).as_posix()
+            for top in ("runs", "designs")
+            for p in (self.store / top).rglob("*")
+            if p.is_file()
+        )
+        self.assertEqual(sorted(listed), expected)
+        self.assertEqual([line.partition("  ")[2] for line in lines], expected)
+        for relative, digest in listed.items():
+            self.assertEqual(digest, sha256((self.store / relative).read_bytes()))
+
+    def test_a_second_command_reuses_every_run(self):
+        self.assertEqual(self.command()[0], 0)
+        records = {key: self.record(key) for key in self.keys()}
+        status, out, _ = self.command()
+        self.assertEqual(status, 0)
+        self.assertIn("reused 2, reduced from kept output 0, run 0, failed 0", out)
+        self.assertEqual(self.runs_logged(), 2)
+        self.assertEqual({key: self.record(key) for key in self.keys()}, records)
+
+    def test_a_changed_reducer_set_reruns_under_the_same_key(self):
+        """Renaming a statistic changes the reducer set, not the snapshots: same keys, a new
+        attempt each (no kept output), both reductions present."""
+        self.assertEqual(self.command()[0], 0)
+        keys = self.keys()
+        raw = yaml.safe_load(self.spec_path.read_text())
+        raw["statistics"][1]["name"] = "sfrd_renamed"
+        renamed = self.write_spec(raw, "renamed.yaml")
+        status, out, _ = self.command(spec=renamed)
+        self.assertEqual(status, 0, out)
+        self.assertIn("reused 0, reduced from kept output 0, run 2, failed 0", out)
+        self.assertIn("re-run: no kept output for the new reducer set", out)
+        self.assertEqual(self.keys(), keys)
+        self.assertEqual(self.runs_logged(), 4)
+        for key in keys:
+            record = self.record(key)
+            self.assertEqual([a["status"] for a in record["attempts"]], ["verified", "verified"])
+            self.assertEqual(len(record["reductions"]), 2)
+            self.assertEqual(len(list((self.store / "runs" / key / "reductions").iterdir())), 2)
+
+    def test_kept_output_is_reduced_for_a_new_reducer_set_without_a_run(self):
+        status, out, _ = self.command("--keep", "2")
+        self.assertEqual(status, 0, out)
+        for key in self.keys():
+            self.assertTrue((self.store / "output" / key / "model.hdf5").is_file())
+            self.assertTrue(self.record(key)["output_kept"])
+        raw = yaml.safe_load(self.spec_path.read_text())
+        raw["statistics"][1]["name"] = "sfrd_renamed"
+        status, out, _ = self.command(spec=self.write_spec(raw, "renamed.yaml"))
+        self.assertEqual(status, 0, out)
+        self.assertIn("reused 0, reduced from kept output 2, run 0, failed 0", out)
+        self.assertEqual(self.runs_logged(), 2)
+        for key in self.keys():
+            record = self.record(key)
+            self.assertEqual(len(record["attempts"]), 1)
+            self.assertEqual(len(record["reductions"]), 2)
+
+    def test_keep_marks_the_first_rows_and_keeps_only_their_output(self):
+        status, out, _ = self.command("--keep", "1")
+        self.assertEqual(status, 0, out)
+        design = parse_sobol_design(self.store / "designs" / "test.csv")
+        self.assertEqual([row.keep for row in design.rows], [1, 0])
+        keep_of = {row.row_id: row.keep for row in design.rows}
+        for planned in self.planned():
+            ((_, row_id),) = planned.rows
+            kept = (self.store / "output" / planned.key).exists()
+            self.assertEqual(kept, bool(keep_of[row_id]), row_id)
+            self.assertEqual(self.record(planned.key)["output_kept"], kept)
+        # Without --keep, the stored marks stand.
+        self.assertEqual(self.command()[0], 0)
+        design = parse_sobol_design(self.store / "designs" / "test.csv")
+        self.assertEqual([row.keep for row in design.rows], [1, 0])
+
+    def test_keep_on_a_run_already_reduced_and_deleted_has_no_effect_and_is_reported(self):
+        self.assertEqual(self.command()[0], 0)
+        status, out, _ = self.command("--keep", "2")
+        self.assertEqual(status, 0)
+        self.assertEqual(out.count("--keep has no effect"), 2)
+        self.assertEqual(self.runs_logged(), 2)
+        for key in self.keys():
+            self.assertFalse((self.store / "output" / key).exists())
+
+    def test_an_unverified_run_is_reported_rerun_once_then_failed(self):
+        self.mode("unverified")
+        status, out, _ = self.command()
+        self.assertEqual(status, 2)
+        self.assertIn("failed 2", out)
+        self.assertIn("parameter_md5_checksum", out)
+        for key in self.keys():
+            record = self.record(key)
+            self.assertEqual(record["status"], "unverified")
+            self.assertFalse((self.store / "output" / key).exists())
+            self.assertEqual(record["reductions"], {})
+        # The next command reports each unverified key and re-runs it once; it fails again.
+        status, out, _ = self.command()
+        self.assertEqual(status, 2)
+        self.assertEqual(self.runs_logged(), 4)
+        self.assertEqual(out.count("previous attempt unverified"), 2)
+        for key in self.keys():
+            self.assertEqual(
+                [a["status"] for a in self.record(key)["attempts"]], ["unverified", "failed"]
+            )
+        # Once Mimic behaves, the re-run verifies and the record keeps every attempt.
+        self.mode("")
+        status, out, _ = self.command()
+        self.assertEqual(status, 0, out)
+        for key in self.keys():
+            self.assertEqual(
+                [a["status"] for a in self.record(key)["attempts"]],
+                ["unverified", "failed", "verified"],
+            )
+
+    def test_a_run_that_exits_1_is_a_failed_command(self):
+        self.mode("exit1")
+        status, out, _ = self.command()
+        self.assertEqual(status, 2)
+        self.assertIn("run 0, failed 2", out)
+        self.assertIn("exit status 1", out)
+
+    def test_a_run_past_its_timeout_is_killed_and_failed(self):
+        self.mode("sleep")
+        started = time.monotonic()
+        status, out, _ = self.command("--timeout-s", "1")
+        self.assertLess(time.monotonic() - started, 30)
+        self.assertEqual(status, 2)
+        self.assertEqual(out.count("timed out after 1.0 s"), 2)
+        for key in self.keys():
+            self.assertEqual(self.record(key)["status"], "unverified")
+            self.assertFalse((self.store / "output" / key).exists())
+
+    def test_a_reduction_error_is_recorded_as_a_failed_run_and_exits_2(self):
+        self.mode("bad_unit")
+        status, out, _ = self.command()
+        self.assertEqual(status, 2)
+        self.assertIn("furlongs", out)
+        for key in self.keys():
+            record = self.record(key)
+            self.assertEqual(record["status"], "failed")
+            # The run verified; its output could not be reduced, so the run is failed.
+            self.assertTrue(record["attempts"][-1]["verified"])
+            self.assertEqual(len(record["reduction_failures"]), 1)
+            self.assertEqual(record["reductions"], {})
+
+    def test_a_leftover_output_and_a_partial_run_directory_are_replaced(self):
+        keys = [p.key for p in self.planned()]
+        partial = self.store / "runs" / keys[0]
+        partial.mkdir(parents=True)
+        (partial / "junk").write_text("from an interrupted run")
+        leftover = self.store / "output" / keys[1]
+        leftover.mkdir(parents=True)
+        (leftover / "junk").write_text("from an interrupted run")
+        status, out, _ = self.command()
+        self.assertEqual(status, 0, out)
+        self.assertFalse((partial / "junk").exists())
+        self.assertFalse(leftover.exists())
+        self.assertEqual(self.runs_logged(), 2)
+
+
+class TestStoreChecks(StoreCase):
+    """The checks before and during a command, the lock, and the design's refusal."""
+
+    def test_a_tree_file_changed_during_the_command_stops_it(self):
+        self.mode("touch_tree")
+        status, out, _ = self.command("--workers", "1")
+        self.assertEqual(status, 2)
+        self.assertIn("trees_063.0", out)
+        self.assertIn("changed during the command", out)
+        self.assertEqual(self.runs_logged(), 1)  # no run starts after the change
+        statuses = [self.record(key)["status"] for key in self.keys()]
+        self.assertEqual(statuses, ["failed"])
+
+    def test_an_absent_tree_file_of_the_box_refuses_the_command_before_any_run(self):
+        (self.root / "simulations/mini-millennium/snapshots/trees_063.5").unlink()
+        status, _, err = self.command()
+        self.assertEqual(status, 2)
+        self.assertIn("trees_063.5", err)
+        self.assertEqual(self.runs_logged(), 0)
+
+    def test_a_commit_differing_for_the_same_executable_stops_the_command(self):
+        raw = yaml.safe_load(self.spec_path.read_text())
+        raw["design"]["sets"].append({"name": "other", "size": 2})
+        spec = self.write_spec(raw, "two-sets.yaml")
+        self.assertEqual(self.command(spec=spec)[0], 0)
+        self.mode("commit=" + "1" * 40)
+        status, out, _ = self.command(spec=spec, set_name="other")
+        self.assertEqual(status, 2)
+        self.assertIn("recorded git commit '" + "1" * 40, out)
+        self.assertIn(FAKE_COMMIT, out)
+
+    def test_the_lock_refuses_a_second_command_and_is_never_removed_by_it(self):
+        self.store.mkdir(parents=True)
+        with StoreLock(self.store) as lock:
+            held = lock.path.read_text()
+            status, _, err = self.command()
+            self.assertEqual(status, 1)
+            self.assertIn(str(self.store / ".lock"), err)
+            self.assertIn(f"pid: {os.getpid()}", err)
+            self.assertIn("remove the lock by hand", err)
+            self.assertEqual(lock.path.read_text(), held)
+        self.assertFalse((self.store / ".lock").exists())
+        self.assertEqual(self.runs_logged(), 0)
+        with self.assertRaises(StoreLockedError):
+            (self.store / ".lock").write_text("host: elsewhere\npid: 1\n")
+            StoreLock(self.store).__enter__()
+        self.assertTrue((self.store / ".lock").exists())
+
+    def test_the_lock_is_removed_when_the_command_is_interrupted(self):
+        def interrupted(*args, **kwargs):
+            raise KeyboardInterrupt
+
+        with mock.patch.object(store_module, "_run_locked", interrupted):
+            with self.assertRaises(KeyboardInterrupt):
+                self.command()
+        self.assertFalse((self.store / ".lock").exists())
+
+    def test_sigint_stops_the_command_kills_its_runs_and_releases_the_lock(self):
+        self.mode("sleep")
+
+        def interrupt():
+            deadline = time.monotonic() + 30
+            while self.runs_logged() < 2 and time.monotonic() < deadline:
+                time.sleep(0.05)
+            time.sleep(0.2)
+            os.kill(os.getpid(), signal.SIGINT)
+
+        threading.Thread(target=interrupt, daemon=True).start()
+        started = time.monotonic()
+        status, out, _ = self.command()
+        self.assertLess(time.monotonic() - started, 40)
+        self.assertEqual(status, 2)
+        self.assertIn("error: interrupted", out)
+        self.assertFalse((self.store / ".lock").exists())
+        for key in self.keys():
+            self.assertEqual(self.record(key)["status"], "interrupted")
+        self.assertIs(signal.getsignal(signal.SIGINT), signal.default_int_handler)
+
+    def test_a_stored_design_that_differs_is_refused_with_exit_1(self):
+        self.assertEqual(self.command()[0], 0)
+        path = self.store / "designs" / "test.csv"
+        lines = path.read_text().splitlines(keepends=True)
+        cells = lines[1].split(",")
+        cells[1] = repr(float(cells[1]) + 1e-12)
+        lines[1] = ",".join(cells)
+        path.write_text("".join(lines))
+        status, _, err = self.command()
+        self.assertEqual(status, 1)
+        self.assertIn("differs from the one the spec builds", err)
+        self.assertEqual(self.runs_logged(), 2)
+
+    def test_a_changed_seed_is_refused_by_the_stored_design(self):
+        self.assertEqual(self.command()[0], 0)
+        raw = yaml.safe_load(self.spec_path.read_text())
+        raw["design"]["seed"] += 1
+        status, _, err = self.command(spec=self.write_spec(raw, "reseeded.yaml"))
+        self.assertEqual(status, 1)
+        self.assertIn("differs", err)
+
+    def test_refused_inputs_exit_1(self):
+        """A spec refused by the loader, refused parameter metadata and an unknown set."""
+        raw = yaml.safe_load(self.spec_path.read_text())
+        raw["unknown"] = 1
+        status, _, err = self.command(spec=self.write_spec(raw, "bad.yaml"))
+        self.assertEqual((status, "unknown" in err), (1, True))
+        status, _, err = self.command(set_name="nonexistent")
+        self.assertEqual((status, "nonexistent" in err), (1, True))
+        ranges = self.root / "models" / "sage16" / "parameter_ranges.yaml"
+        ranges.write_text(ranges.read_text().replace("scale: log", "scale: cubic", 1))
+        status, _, err = self.command()
+        self.assertEqual((status, "parameter_ranges.yaml" in err), (1, True))
+        self.assertEqual(self.runs_logged(), 0)
+
+
+class TestNaN(StoreCase):
+    """A reduction's NaN is written as JSON ``null``."""
+
+    extra_statistics = [BHBM]
+
+    def test_nan_medians_are_written_as_null(self):
+        status, out, _ = self.command()
+        self.assertEqual(status, 0, out)
+        for key in self.keys():
+            (path,) = (self.store / "runs" / key / "reductions").iterdir()
+            text = path.read_text()
+            self.assertNotIn("NaN", text)
+            medians = json.loads(text)["statistics"]["bhbm_z0"]["median"]
+            self.assertIn(None, medians)
+            counts = json.loads(text)["statistics"]["bhbm_z0"]["count"]
+            # A bin below min_count (5) has a null median; at or above it, a number.
+            for median, count in zip(medians, counts, strict=True):
+                self.assertEqual(median is None, count < 5, (median, count))
+
+
+class TestSobolDesign(unittest.TestCase):
+    """The calibration design: deterministic, laid out as stated, the inert coordinate kept."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.base = class_tmp_path(cls)
+        cls.root = fake_mimic_root(
+            cls.base, fake_calibration_mimic_script(), calibration_spec=MINI_SPEC
+        )
+
+    def load(self, **changes) -> object:
+        raw = raw_mini_spec()
+        raw.update(changes)
+        path = tmp_path(self) / "spec.yaml"
+        path.write_text(yaml.safe_dump(raw, sort_keys=False))
+        return load_calibration_spec(path, self.root)
+
+    def test_the_design_is_deterministic_and_raises_no_warning(self):
+        spec = self.load(
+            design={"seed": 5, "sets": [{"name": "a", "size": 5}, {"name": "b", "size": 3}]}
+        )
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            first, second = sobol_design(spec, "a"), sobol_design(spec, "a")
+        self.assertEqual(first, second)
+        self.assertEqual(sobol_design_text(first), sobol_design_text(second))
+        self.assertEqual(len(first.rows), 5)
+        self.assertNotEqual(first.rows[0].cells, sobol_design(spec, "b").rows[0].cells)
+        self.assertEqual([row.row_id for row in first.rows], [f"a-{i:04d}" for i in range(5)])
+        self.assertEqual({row.keep for row in first.rows}, {0})
+
+    def test_the_points_are_the_first_rows_of_a_base_2_draw_seeded_by_seed_plus_index(self):
+        """Worked independently: scipy's Sobol, seed 5 + 1 for the second set, random_base2(2)
+        for 3 rows (2^2 = 4 >= 3), the first 3 kept."""
+        from scipy.stats import qmc
+
+        spec = self.load(
+            design={"seed": 5, "sets": [{"name": "a", "size": 5}, {"name": "b", "size": 3}]}
+        )
+        design = sobol_design(spec, "b")
+        dimensions = len(spec.parameters.searched) + 2
+        expected = qmc.Sobol(d=dimensions, scramble=True, rng=6).random_base2(2)[:3]
+        for row, point in zip(design.rows, expected, strict=True):
+            units = [row.value(f"u_{p.name}") for p in spec.parameters.searched]
+            units += [row.value("u_SubSteps_drawn"), row.value("u_InertControl")]
+            self.assertEqual(units, [float(u) for u in point])
+
+    def test_columns_values_and_the_substeps_rounding(self):
+        spec = self.load()
+        design = sobol_design(spec, "test")
+        searched = [p.name for p in spec.parameters.searched]
+        expected = ["row_id"]
+        for name in searched:
+            expected += [f"u_{name}", name]
+        expected += [
+            "u_SubSteps_drawn",
+            "u_SubSteps",
+            "SubSteps",
+            "u_InertControl",
+            "InertControl",
+            "keep",
+        ]
+        self.assertEqual(list(design.columns), expected)
+        self.assertEqual(sobol_columns(spec), expected)
+        for row in design.rows:
+            for parameter in spec.parameters.searched:
+                low, high = parameter.range
+                unit = row.value(f"u_{parameter.name}")
+                if parameter.scale == "log":
+                    value = 10 ** (math.log10(low) + unit * (math.log10(high) - math.log10(low)))
+                else:
+                    value = low + unit * (high - low)
+                self.assertAlmostEqual(row.value(parameter.name), value, delta=abs(value) * 1e-12)
+            # SubSteps in [10, 20], log: the drawn value rounded; u_SubSteps is the integer's.
+            drawn = 10 ** (1 + row.value("u_SubSteps_drawn") * math.log10(2))
+            substeps = row.value("SubSteps")
+            self.assertIsInstance(substeps, int)
+            self.assertEqual(substeps, math.floor(drawn + 0.5))
+            self.assertAlmostEqual(
+                row.value("u_SubSteps"), math.log10(substeps / 10) / math.log10(2)
+            )
+            inert = 10 ** (-1 + 2 * row.value("u_InertControl"))
+            self.assertAlmostEqual(row.value("InertControl"), inert, delta=inert * 1e-12)
+
+    def test_a_fixed_substeps_has_only_its_constant_column(self):
+        spec = self.load(substeps={"fixed": 12})
+        design = sobol_design(spec, "test")
+        self.assertNotIn("u_SubSteps", design.columns)
+        self.assertNotIn("u_SubSteps_drawn", design.columns)
+        self.assertEqual({row.value("SubSteps") for row in design.rows}, {12})
+
+    def test_the_csv_reads_back_equal_and_a_changed_value_differs(self):
+        spec = self.load()
+        design = sobol_design(spec, "test")
+        path = tmp_path(self) / "test.csv"
+        path.write_text(sobol_design_text(design))
+        parsed = parse_sobol_design(path)
+        self.assertEqual(parsed, design)
+        self.assertTrue(same_design(parsed, design))
+        text = path.read_text()
+        cell = text.splitlines()[1].split(",")[2]
+        path.write_text(text.replace(cell, repr(float(cell) * (1 + 1e-15)), 1))
+        self.assertFalse(same_design(parse_sobol_design(path), design))
+
+    def test_malformed_csvs_are_refused(self):
+        path = tmp_path(self) / "x.csv"
+        for text in (
+            "",
+            "id,a,keep\n",
+            "row_id,a,keep\nr,1.0,2\n",
+            "row_id,a,keep\nr,nan,0\n",
+            "row_id,a,keep\nr,1.0,0\nr,1.0,0\n",
+            "row_id,SubSteps,keep\nr,1.5,0\n",
+        ):
+            with self.subTest(text=text):
+                path.write_text(text)
+                with self.assertRaises(SobolDesignError):
+                    parse_sobol_design(path)
+
+    def test_an_unknown_set_is_refused(self):
+        with self.assertRaises(SobolDesignError):
+            sobol_design(self.load(), "nonexistent")
+
+
+class TestVerification(StoreCase):
+    """``verify_stored_run`` makes every check ``capture.verify_run`` makes, and every snapshot."""
+
+    def run_fake(self, document: dict) -> tuple[Path, bytes]:
+        output = self.base / "verify-output"
+        document["output"]["output_directory"] = str(output)
+        data = dump_run_file(document).encode()
+        run_file = self.base / "verify.yaml"
+        run_file.write_bytes(data)
+        subprocess.run(
+            [str(self.root / "mimic"), "-q", str(run_file)],
+            cwd=self.root,
+            check=True,
+            capture_output=True,
+        )
+        return output, data
+
+    def document(self) -> tuple[dict, dict]:
+        spec = self.spec()
+        template = parse_template(spec.template.read_bytes(), spec.template)
+        return self.planned(spec)[0].document, template
+
+    def test_a_good_run_verifies_and_each_fault_is_named(self):
+        document, template = self.document()
+        output, data = self.run_fake(json.loads(json.dumps(document)))
+        # Verify against the run file as written (its real output directory, not the placeholder).
+        written = yaml.load(data.decode(), Loader=yaml.BaseLoader)
+        good = verify_stored_run(output, 0, written, data, template)
+        self.assertTrue(good.verified, good.failures)
+        self.assertEqual((good.hubble_h, good.box_size, good.commit), (0.73, 62.5, FAKE_COMMIT))
+        cases = {
+            "exit status 3": (3, written, data),
+            "parameter_md5_checksum": (0, written, data + b"\n"),
+        }
+        for fragment, (status, doc, raw) in cases.items():
+            with self.subTest(fault=fragment):
+                failures = verify_stored_run(output, status, doc, raw, template).failures
+                self.assertTrue(any(fragment in f for f in failures), failures)
+        # A run file naming another model, files, SubSteps or parameter value than Mimic recorded.
+        for path, value, fragment in (
+            (("model", "name"), "sage26", "ModelName"),
+            (("simulation", "name"), "millennium", "SimulationName"),
+            (("input", "first_file"), "1", "FirstFile"),
+            (("input", "last_file"), "6", "LastFile"),
+            (("SubSteps",), "99", "SubSteps"),
+            (("modules", "parameters", "Yield"), "0.03", "parameter Yield"),
+        ):
+            with self.subTest(fault=fragment):
+                doc = json.loads(json.dumps(written))
+                node = doc
+                for part in path[:-1]:
+                    node = node[part]
+                node[path[-1]] = value
+                failures = verify_stored_run(output, 0, doc, data, template).failures
+                self.assertTrue(any(fragment in f for f in failures), failures)
+        # Parameters recorded under another template order or name set.
+        reordered = dict(template)
+        reordered["modules"] = dict(template["modules"])
+        reordered["modules"]["parameters"] = dict(
+            reversed(list(template["modules"]["parameters"].items()))
+        )
+        failures = verify_stored_run(output, 0, written, data, reordered).failures
+        self.assertTrue(any("RunProperties/Parameters names" in f for f in failures), failures)
+
+    def test_every_declared_snapshot_must_be_written(self):
+        document, template = self.document()
+        output, data = self.run_fake(json.loads(json.dumps(document)))
+        written = yaml.load(data.decode(), Loader=yaml.BaseLoader)
+        with h5py.File(output / "model.hdf5", "a") as handle:
+            del handle["Snap048"]
+        result = verify_stored_run(output, 0, written, data, template)
+        self.assertFalse(result.verified)
+        self.assertEqual(result.failures, ("snapshot 48 is not in model.hdf5",))
+        with h5py.File(output / "model.hdf5", "a") as handle:
+            del handle["Snap027"]
+        failures = verify_stored_run(output, 0, written, data, template).failures
+        self.assertIn("snapshot 27 is not in model.hdf5", failures)  # the first, by verify_run
+
+
+class TestStoreWithMimic(unittest.TestCase):
+    """A two-run store on mini-Millennium with this repository's ``./mimic``, then full reuse."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.root = require_mimic_executable()
+        cls.base = class_tmp_path(cls)
+        cls._probe()
+
+    @classmethod
+    def _probe(cls):
+        """Run the template once on one tree file; skip when the executable was built for
+        another model or simulation."""
+        spec = load_calibration_spec(MINI_SPEC, cls.root)
+        template = yaml.load(spec.template.read_text(), Loader=yaml.BaseLoader)
+        output = cls.base / "probe"
+        template["output"]["output_directory"] = str(output)
+        template["output"]["snapshot_list"] = ["63"]
+        template["input"] = {"first_file": "0", "last_file": "0"}
+        run_file = cls.base / "probe.yaml"
+        run_file.write_text(dump_run_file(template))
+        result = subprocess.run(
+            ["./mimic", "-q", str(run_file)],
+            cwd=cls.root,
+            capture_output=True,
+            text=True,
+            timeout=600,
+            check=False,
+        )
+        log = result.stdout + result.stderr
+        if result.returncode != 0:
+            if "this executable was built" in log:
+                raise unittest.SkipTest(
+                    f"./mimic was built for another model or simulation: {log.strip()[-300:]}"
+                )
+            raise AssertionError(f"the probe run failed (exit {result.returncode}): {log[-2000:]}")
+        with h5py.File(output / "model.hdf5", "r") as handle:
+            attributes = handle["RunProperties"].attrs
+            # Mimic writes each string attribute as a one-element array of bytes.
+            found = tuple(
+                np.asarray(attributes[name]).reshape(-1)[0].decode()
+                for name in ("ModelName", "SimulationName")
+            )
+        if found != ("sage16", "mini-millennium"):
+            raise unittest.SkipTest(f"./mimic was built for {found}, not sage16/mini-millennium")
+
+    def test_a_two_run_store_verifies_reduces_and_is_reused(self):
+        raw = raw_mini_spec()
+        store = self.base / "store"
+        raw["store"] = str(store)
+        spec_path = self.base / "spec.yaml"
+        spec_path.write_text(yaml.safe_dump(raw, sort_keys=False))
+        arguments = ["run", "--spec", str(spec_path), "--set", "test", "--workers", "2"]
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            status = cli.main(arguments)
+        self.assertEqual(status, 0, out.getvalue())
+        self.assertIn("reused 0, reduced from kept output 0, run 2, failed 0", out.getvalue())
+        keys = sorted(p.name for p in (store / "runs").iterdir())
+        self.assertEqual(len(keys), 2)
+        spec = load_calibration_spec(spec_path, self.root)
+        identity = reducer_set_identity(spec, load_mimic_helpers(self.root))
+        design = parse_sobol_design(store / "designs" / "test.csv")
+        for key in keys:
+            record = json.loads((store / "runs" / key / "record.json").read_text())
+            self.assertEqual(record["status"], "verified", record)
+            self.assertEqual((record["hubble_h"], record["box_size"]), (0.73, 62.5))
+            self.assertIsNotNone(record["git_commit"])
+            self.assertIn(record["rows"][0][1], [row.row_id for row in design.rows])
+            reduction = json.loads(
+                (store / "runs" / key / "reductions" / f"{identity}.json").read_text()
+            )
+            self.assertEqual(reduction["run"]["first_file"], 0)
+            self.assertEqual(reduction["run"]["last_file"], 7)
+            self.assertGreater(sum(reduction["statistics"]["smf_z0"]["counts"]), 0)
+            self.assertEqual(len(reduction["statistics"]["sfrd"]["density"]), 7)
+            self.assertTrue(all(d > 0 for d in reduction["statistics"]["sfrd"]["density"]))
+            run_text = (store / "runs" / key / "run.yaml").read_text()
+            self.assertNotIn("InertControl", run_text)
+            self.assertFalse((store / "output" / key).exists())
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            status = cli.main(arguments)
+        self.assertEqual(status, 0, out.getvalue())
+        self.assertIn("reused 2, reduced from kept output 0, run 0, failed 0", out.getvalue())
+
+
+if __name__ == "__main__":
+    unittest.main()
