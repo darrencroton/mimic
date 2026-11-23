@@ -1,0 +1,199 @@
+# Calibration spec: sage16 on Millennium tree files 0-7, against five observational tables.
+#
+# Read by mimic_bench.calibration_spec.load_calibration_spec, which checks every entry against
+# the repository: the template, models/sage16/parameter_ranges.yaml, the simulation's metadata
+# (simulations/millennium/simulation_info.yaml and the scale-factor list it names) and the tables
+# under observations/. Scalars follow YAML 1.2 (only true/false are booleans).
+#
+# Snapshot redshifts are 1/a - 1 from simulations/millennium/millennium.a_list (line n is
+# snapshot n - 1): 63 is z = 0, 58 is z = 0.116, 48 is z = 0.509, 41 is z = 0.989, 37 is
+# z = 1.386, 32 is z = 2.070 and 27 is z = 3.060.
+
+# --- What is run -------------------------------------------------------------------------
+model: sage16
+simulation: millennium
+template: models/sage16/input/sage16_millennium.yaml
+
+# Tree files 0-7 of Millennium's 512: a volume of 500^3 x 8 / 512 = 1,953,125 (Mpc/h)^3.
+box:
+  first_file: 0
+  last_file: 7
+
+# SubSteps is a design coordinate, sampled uniformly in log10 between 10 and 50.
+substeps:
+  range: [10, 50]
+  scale: log
+
+# --- What is varied ----------------------------------------------------------------------
+# The searched parameters, their ranges and scales are models/sage16/parameter_ranges.yaml's;
+# the parameters it does not search are held at the template's values.
+parameters:
+  from_metadata: true
+  overrides: []
+
+# A design coordinate that is never written to a run file, so any response the emulator finds
+# to it measures the emulator, not the model.
+inert_control:
+  name: InertControl
+  range: [0.1, 10]
+  scale: log
+
+# Template parameters held fixed that parameter_ranges.yaml does not list; each value must equal
+# the template's.
+switches:
+  AGNrecipe: 2
+
+# --- What each run is reduced to, and compared with ------------------------------------------
+# Bin edges are in each table's own coordinates; conversions bring the table to the
+# simulation's h (0.73) and the model's IMF. Every converted column carries a witness: one cell
+# whose converted value the loader recomputes and checks.
+statistics:
+  - name: smf_z0
+    kind: mass_function
+    property: StellarMass
+    snapshots: [63]
+    bins:
+      edges: [7.0, 7.1, 7.2, 7.3, 7.4, 7.5, 7.6, 7.7, 7.8, 7.9, 8.0, 8.1, 8.2, 8.3, 8.4, 8.5, 8.6,
+              8.7, 8.8, 8.9, 9.0, 9.1, 9.2, 9.3, 9.4, 9.5, 9.6, 9.7, 9.8, 9.9, 10.0, 10.1, 10.2,
+              10.3, 10.4, 10.5, 10.6, 10.7, 10.8, 10.9, 11.0, 11.1, 11.2, 11.3, 11.4, 11.5, 11.6,
+              11.7, 11.8, 11.9, 12.0]
+    observation:
+      table: baldry2008_smf
+      x: log10_mass
+      y: phi
+      err: sigma_phi
+      comparison_window: [0.0, 0.2]
+      conversion:
+        # log10(M / (Msun h^-2)), Salpeter: to h-free Msun and the model's IMF (-0.26 dex).
+        x: {function: convert_log_mass, h_power: -2, table_h: 1, imf_shift_dex: -0.26}
+        # Number per (Mpc/h)^3 per dex: times h^3.
+        y: {function: convert_density, h_power: 3, table_h: 1}
+        err: {function: convert_density, h_power: 3, table_h: 1}
+      # The row with log10_mass 10.05 (CSV line 34; 0-based data row 30).
+      witnesses:
+        # 10.05 - 2 log10(0.73) - 0.26
+        - {row: 30, column: log10_mass, expected: 10.06335427975909}
+        # 1.8865e-02 x 0.73^3
+        - {row: 30, column: phi, expected: 0.007338805704999999}
+        # 2.4624e-03 x 0.73^3
+        - {row: 30, column: sigma_phi, expected: 0.0009579154607999999}
+
+  - name: bhbm_z0
+    kind: binned_median
+    x_property: BulgeMass
+    y_property: BlackHoleMass
+    snapshots: [63]
+    bins:
+      # log10 Msun, the table's coordinates.
+      edges: [9.00, 9.25, 9.50, 9.75, 10.00, 10.25, 10.50, 10.75, 11.00, 11.25, 11.50, 11.75, 12.00]
+    min_count: 5
+    observation:
+      table: bhbm_scott13_davis19_sahu19
+      x: log10_msph
+      y: log10_mbh
+      comparison_window: [0.0, 0.1]
+      conversion:
+        x: {function: none, note: "table h power not stated (D4 item 3)"}
+        y: {function: none, note: "table h power not stated (D4 item 3)"}
+
+  - name: sfrd
+    kind: density
+    property: StarFormationRate
+    snapshots: [63, 58, 48, 41, 37, 32, 27]
+    observation:
+      table: driver2018_csfrd
+      y: log10_sfrd
+      comparison_window: [0.0, 5.0]
+      # Each snapshot to the Driver row whose [z_min, z_max] holds its redshift. No row holds
+      # z = 0, so snapshot 63 is matched to row 0 (0.02-0.08) under its own window [0.0, 0.08].
+      matches:
+        - {snapshot: 63, rows: [0], window: [0.0, 0.08]}
+        - {snapshot: 58, rows: [1]}
+        - {snapshot: 48, rows: [6]}
+        - {snapshot: 41, rows: [9]}
+        - {snapshot: 37, rows: [11]}
+        - {snapshot: 32, rows: [13]}
+        - {snapshot: 27, rows: [15]}
+      conversion:
+        y:
+          function: none
+          note: "table h power not stated; Driver's cMpc^-3 at h = 0.7 compared without conversion"
+
+  - name: smf_z1p25
+    kind: mass_function
+    property: StellarMass
+    snapshots: [37]
+    bins:
+      # The midpoints of the table's 24 centres at 1.0 < z < 1.5 (sorted ascending), with the
+      # outer edges mirrored from the nearest centre.
+      edges: [9.4795, 9.5785, 9.6770, 9.7750, 9.8735, 9.9720, 10.0705, 10.1690, 10.2675, 10.3660,
+              10.4640, 10.5625, 10.6610, 10.7595, 10.8580, 10.9560, 11.0545, 11.1530, 11.2515,
+              11.3500, 11.4485, 11.5470, 11.6450, 11.7435, 11.8425]
+    observation:
+      table: muzzin2013_smf
+      label_column: z_low
+      label: 1.0
+      x: log10_mass
+      y: log10_phi
+      err_high: err_up_log10_phi
+      err_low: err_low_log10_phi
+      comparison_window: [1.0, 1.5]
+      conversion:
+        x: {function: none, note: "mass units and h power not stated"}
+        y: {function: none, note: "mass units and h power not stated"}
+        err_high: {function: none, note: "mass units and h power not stated"}
+        err_low: {function: none, note: "mass units and h power not stated"}
+
+  - name: smf_z2p25
+    kind: mass_function
+    property: StellarMass
+    snapshots: [32]
+    bins:
+      # The midpoints of the table's 13 centres at 2.0 < z < 2.5 (sorted ascending), with the
+      # outer edges mirrored from the nearest centre.
+      edges: [10.5425, 10.6355, 10.7285, 10.8215, 10.9145, 11.0080, 11.1015, 11.1945, 11.2875,
+              11.3805, 11.4735, 11.5665, 11.6595, 11.7525]
+    observation:
+      table: muzzin2013_smf
+      label_column: z_low
+      label: 2.0
+      x: log10_mass
+      y: log10_phi
+      err_high: err_up_log10_phi
+      err_low: err_low_log10_phi
+      comparison_window: [2.0, 2.5]
+      conversion:
+        x: {function: none, note: "mass units and h power not stated"}
+        y: {function: none, note: "mass units and h power not stated"}
+        err_high: {function: none, note: "mass units and h power not stated"}
+        err_low: {function: none, note: "mass units and h power not stated"}
+
+  - name: smd
+    kind: density
+    property: StellarMass
+    snapshots: [63, 48, 41, 37, 32, 27]
+    observation:
+      table: smd_marchesini2009_compilation
+      y: log10_rho
+      comparison_window: [0.0, 4.0]
+      # Each snapshot to every row (of every survey) whose [z_min, z_max] holds its redshift, so
+      # no survey is chosen over another.
+      matches:
+        - {snapshot: 63, rows: [33]}
+        - {snapshot: 48, rows: [4, 11, 25, 33, 37]}
+        - {snapshot: 41, rows: [0, 5, 13, 21, 27, 33, 38]}
+        - {snapshot: 37, rows: [0, 6, 15, 23, 29, 34, 39]}
+        - {snapshot: 32, rows: [2, 7, 17, 31, 35, 40]}
+        - {snapshot: 27, rows: [9, 19, 32, 36, 42]}
+      conversion:
+        y: {function: none, note: "h power not stated; the figure applies none"}
+
+# --- The design and the store --------------------------------------------------------------
+design:
+  seed: 20261124
+  sets:
+    - {name: design, size: 1280}
+    - {name: validation, size: 256}
+
+# Declared here; populated by the run command.
+store: /Volumes/Scratch/calibration-campaign/workspace/store/sage16-millennium-0-7
