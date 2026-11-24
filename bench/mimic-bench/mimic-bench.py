@@ -51,6 +51,22 @@ Stages:
                   Markdown table per statistic beside it (.md), and print the inert inputs
                   sensitivity --spec <calibration spec> --emulator <id> [--substeps N] [--n 4096]
                               [--draws 100] [--seed 0]
+  region          Compute the non-implausible region of a fit definition on a stored emulator:
+                  re-read its training data (refused unless its identity is the recorded one),
+                  evaluate the implausibility of every usable masked column (supported by the
+                  emulator, with a training run's finite noise variance) on a scrambled Sobol
+                  sample of the searched parameters, SubSteps conditioned at one value and the
+                  inert coordinate at --inert; write, holding the store lock,
+                  <store>/regions/<fit id>-<emulator id>-ss<SubSteps>-<settings hash>/region.json
+                  and region.npz, and print the volume fraction with its 95% interval, the
+                  declared, emulated and usable columns, the non-implausible ranges, the shipped
+                  point's verdict, the best attainable point of an empty region and, with
+                  --previous, the relative volume change. With --propose-wave it stores the
+                  proposed sets NAME (--runs rows) and NAME-holdout (--holdout rows), drawn from
+                  the non-implausible sample, for run --set and emulate --validate
+                  region --spec <calibration spec> --fit <fit definition> --emulator <id>
+                         [--n 131072] [--seed 0] [--substeps N] [--inert 0.5]
+                         [--previous <region.json>] [--propose-wave NAME --runs N --holdout N]
 
 Options:
   --spec=<file>     Campaign spec (YAML), for example bench/mimic-bench/specs/sage16-smf.yaml
@@ -77,15 +93,24 @@ Options:
   --restarts=<n>    Optimiser restarts per column beyond the first [default: 1] (emulate --train)
   --seed=<n>        Seed of the optimiser restarts, 0 to 2**32 - 1 [default: 0]; a negative seed
                     is a usage mistake (exit 2), one above 2**32 - 1 a refused input (exit 1)
-                    (emulate --train); the seed of the samples and draws (sensitivity), with the
-                    same range and exits
+                    (emulate --train); the seed of the samples and draws (sensitivity), and of
+                    the region's sample and the wave's draws (region), with the same range and
+                    exits
   --substeps=<n>    The SubSteps value the analysis conditions on [default: the template's
                     SubSteps]; it must lie in the spec's substeps range, and is refused for an
                     emulator without a SubSteps input (the spec's substeps fixed or absent), whose
-                    fixed value is used and names the file (sensitivity)
+                    fixed value is used and names the file (sensitivity, region)
   --n=<n>           Base sample of the main Saltelli design, a power of two [default: 4096]
-                    (sensitivity)
+                    (sensitivity); the region's sample size, a power of two [default: 131072]
+                    (region)
   --draws=<n>       Posterior draws of each column, at least 2 [default: 100] (sensitivity)
+  --inert=<u>       The inert coordinate's unit value, in [0, 1] [default: 0.5] (region)
+  --previous=<file> The previous wave's region.json, of the same fit definition and SubSteps
+                    (region)
+  --propose-wave=<name>  Store the proposed sets <name> and <name>-holdout drawn from the
+                    non-implausible sample; needs --runs and --holdout (region)
+  --runs=<n>        Training rows of the proposed wave, at least 1 (region)
+  --holdout=<n>     Hold-out rows of the proposed wave, at least 1 (region)
   --version         Show the version
   --help            Show this help message
 
@@ -129,6 +154,19 @@ For sensitivity:
      locked store
   2  anything else: a usage mistake (a negative seed, --draws below 2, --n or --substeps below 1
      among them), an internal error
+For region:
+  0  the region is written (an empty region included), and the wave stored when asked
+  1  a refused input: an invalid calibration spec, parameter metadata or fit definition, a refused
+     extension file, a store that does not exist, an unknown or altered emulator, an emulator
+     whose recorded reducer set differs from the spec's current one or whose inputs are not the
+     spec's, training data whose identity is not the emulator's recorded one, no usable masked
+     column, --substeps refused as for sensitivity, --n not a power of two, a seed above
+     2**32 - 1, --inert outside [0, 1], a --previous region that is unreadable or of another fit
+     definition or SubSteps, --propose-wave, --runs and --holdout not given together, a wave from
+     an empty region or one with fewer non-implausible points than requested (the region is
+     written), a refused wave set name, a locked store
+  2  anything else: a usage mistake (a negative seed, --n, --runs, --holdout or --substeps below
+     1 among them), an internal error
 """
 
 import sys

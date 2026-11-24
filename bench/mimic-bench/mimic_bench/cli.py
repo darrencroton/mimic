@@ -49,6 +49,22 @@ Stages:
                     must lie in the spec's ``substeps`` range; it is refused when the emulator has
                     no SubSteps input (the spec's ``substeps`` fixed or absent), whose fixed value
                     is then used.
+    region          Compute the non-implausible region of a fit definition on a stored emulator
+                    and, optionally, propose the next wave of runs inside it:
+                    ``region --spec <calibration spec> --fit <fit definition> --emulator <id>
+                    [--n 131072] [--seed 0] [--substeps N] [--inert 0.5] [--previous <region.json>]
+                    [--propose-wave NAME --runs N --holdout N]`` (:mod:`mimic_bench.region`). It
+                    re-reads the emulator's training data (refused unless its identity is the
+                    recorded one), evaluates the implausibility of every usable masked column on a
+                    scrambled Sobol sample of the searched parameters (SubSteps conditioned at the
+                    template's value or ``--substeps``, the inert coordinate at ``--inert``),
+                    writes ``<store>/regions/<fit id>-<emulator id>-ss<SubSteps>-<settings
+                    hash>/region.json`` and ``region.npz``, and prints the volume fraction with
+                    its interval, the denominators, the non-implausible ranges, the shipped
+                    point's verdict and, with ``--previous``, the relative volume change. With
+                    ``--propose-wave`` it stores the proposed sets ``NAME`` (``--runs`` rows) and
+                    ``NAME-holdout`` (``--holdout`` rows) drawn from the non-implausible sample,
+                    for ``run --set`` and ``emulate --validate``.
 
 Exit status is 0 on success, 1 when a stage's verdict is a fail (stages that give one) and 2
 on an error: an invalid spec, design or constraint table, an unreadable or altered file, a
@@ -79,7 +95,18 @@ recorded reducer set differs from the spec's current one or whose inputs are not
 ``--substeps`` outside the spec's range or given for an emulator without a SubSteps input, no
 template ``SubSteps`` to default to, ``--n`` not a power of two, a seed above 2**32 - 1, a locked
 store); 2 otherwise (a usage mistake, a negative seed, ``--draws`` below 2 or ``--n`` or
-``--substeps`` below 1 among them, an unexpected exception).
+``--substeps`` below 1 among them, an unexpected exception). ``region`` exits 0 when the region is
+written (and the wave stored when asked), an empty region included; 1 for a refused input (an
+invalid calibration spec, parameter metadata or fit definition, a refused extension file, a store
+that does not exist, an unknown or altered emulator, an emulator whose recorded reducer set
+differs from the spec's current one or whose inputs are not the spec's, training data whose
+identity is not the emulator's recorded one, no usable masked column, ``--substeps`` refused as for
+``sensitivity``, ``--n`` not a power of two, a seed above 2**32 - 1, ``--inert`` outside [0, 1], a
+``--previous`` region that is unreadable or of another fit definition or SubSteps, wave options
+outside their form, a wave from an empty region or one with fewer non-implausible points than
+requested (the region is written), a refused wave set name, a locked store); 2 otherwise (a usage
+mistake, a negative seed or ``--n``, ``--runs``, ``--holdout`` or ``--substeps`` below 1 among
+them, an unexpected exception).
 """
 
 from __future__ import annotations
@@ -108,6 +135,7 @@ from mimic_bench.manifest import ManifestError
 from mimic_bench.metadata import MetadataError
 from mimic_bench.multi_emulator import EmulatorError, emulate_command
 from mimic_bench.provenance import read_spec_inputs
+from mimic_bench.region import DEFAULT_INERT, DEFAULT_N, RegionError, region_command
 from mimic_bench.runfile import RunFileError
 from mimic_bench.sensitivity import (
     SensitivityError,
@@ -193,9 +221,10 @@ REFUSED_INPUT_ERRORS = (
     FitDefinitionError,
     ValidationError,
     SensitivityError,
+    RegionError,
 )
-"""Errors the ``run``, ``emulate`` and ``sensitivity`` stages report as ``error: <message>`` and
-exit status 1: an input the user can fix (only those stages raise them; an
+"""Errors the ``run``, ``emulate``, ``sensitivity`` and ``region`` stages report as ``error:
+<message>`` and exit status 1: an input the user can fix (only those stages raise them; an
 :class:`~mimic_bench.extensions.ExtensionError` is a refused extension file or a component breaking
 its contract, raised as a spec is loaded or a column transform is called; a
 :class:`~mimic_bench.training.TrainingError` or
@@ -203,7 +232,8 @@ its contract, raised as a spec is loaded or a column transform is called; a
 made as asked; a :class:`~mimic_bench.fit_definition.FitDefinitionError` or
 :class:`~mimic_bench.validation.ValidationError` is a fit definition or a validation that cannot
 be made as asked; a :class:`~mimic_bench.sensitivity.SensitivityError` is a sensitivity analysis
-that cannot be made as asked)."""
+that cannot be made as asked; a :class:`~mimic_bench.region.RegionError` is a region or wave that
+cannot be made as asked)."""
 
 
 def _run_run(args: argparse.Namespace) -> int:
@@ -312,6 +342,41 @@ def _run_sensitivity(args: argparse.Namespace) -> int:
             n=args.n,
             draws=args.draws,
             seed=args.seed,
+        )
+    except REFUSED_INPUT_ERRORS as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return EXIT_FAIL
+
+
+def region_form_error(args: argparse.Namespace) -> str | None:
+    """Why the ``region`` wave options are outside their form (a refused input), or None: none of
+    ``--propose-wave``, ``--runs`` and ``--holdout``, or all three."""
+    given = [args.propose_wave is not None, args.runs is not None, args.holdout is not None]
+    if any(given) and not all(given):
+        return "--propose-wave NAME, --runs N and --holdout N go together (all three or none)"
+    return None
+
+
+def _run_region(args: argparse.Namespace) -> int:
+    """Run the ``region`` stage: compute and write the region, and propose a wave when asked."""
+    problem = region_form_error(args)
+    if problem is not None:
+        print(f"error: region: {problem}", file=sys.stderr)
+        return EXIT_FAIL
+    try:
+        return region_command(
+            args.spec,
+            REPO_ROOT,
+            args.fit,
+            args.emulator,
+            n=args.n,
+            seed=args.seed,
+            substeps=args.substeps,
+            inert=args.inert,
+            previous=args.previous,
+            wave=args.propose_wave,
+            runs=args.runs,
+            holdout=args.holdout,
         )
     except REFUSED_INPUT_ERRORS as exc:
         print(f"error: {exc}", file=sys.stderr)
@@ -471,6 +536,54 @@ def build_parser() -> argparse.ArgumentParser:
         "usage mistake, one above 2**32 - 1 a refused input)",
     )
     sensitivity.set_defaults(handler=_run_sensitivity)
+    region = stages.add_parser(
+        "region",
+        help="the non-implausible region of a fit definition on a stored emulator, and the next "
+        "wave inside it",
+    )
+    region.add_argument("--spec", type=Path, required=True, help="calibration spec (YAML)")
+    region.add_argument("--fit", type=Path, required=True, help="fit definition (YAML)")
+    region.add_argument("--emulator", required=True, help="the id of a stored emulator")
+    region.add_argument(
+        "--n",
+        type=_count(1),
+        default=DEFAULT_N,
+        help=f"sample size, a power of two (default {DEFAULT_N})",
+    )
+    region.add_argument(
+        "--seed",
+        type=_count(0),
+        default=0,
+        help="seed of the sample and the wave, 0 to 2**32 - 1 (default 0; a negative seed is a "
+        "usage mistake, one above 2**32 - 1 a refused input)",
+    )
+    region.add_argument(
+        "--substeps",
+        type=_count(1),
+        help="the SubSteps value to condition on (default the template's; only for an emulator "
+        "with a SubSteps input, within the spec's range)",
+    )
+    region.add_argument(
+        "--inert",
+        type=float,
+        default=DEFAULT_INERT,
+        help=f"the inert coordinate's unit value, in [0, 1] (default {DEFAULT_INERT:g})",
+    )
+    region.add_argument(
+        "--previous",
+        type=Path,
+        help="the previous wave's region.json (same fit definition and SubSteps), to report the "
+        "relative volume change",
+    )
+    region.add_argument(
+        "--propose-wave",
+        metavar="NAME",
+        help="store the proposed sets NAME and NAME-holdout drawn from the non-implausible "
+        "sample (needs --runs and --holdout)",
+    )
+    region.add_argument("--runs", type=_count(1), help="training rows of the wave")
+    region.add_argument("--holdout", type=_count(1), help="hold-out rows of the wave")
+    region.set_defaults(handler=_run_region)
     return parser
 
 
