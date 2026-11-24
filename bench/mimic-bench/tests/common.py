@@ -25,6 +25,8 @@ import what they need from here. It holds what a shared fixture module would:
 * :func:`write_store_design` and :func:`write_store_run` write a calibration run store by hand (a
   design set's CSV; a run's ``record.json`` and its reduction under a reducer-set identity), for
   the tests that read a store without running anything.
+* :func:`save_fixture_emulator` fits an emulator of a spec's inputs to analytic functions of them
+  and saves it in the spec's store, for the tests that need a stored emulator with known inputs.
 """
 
 import copy
@@ -525,3 +527,60 @@ def write_store_run(
         "statistics": statistics,
     }
     (directory / "reductions" / f"{identity}.json").write_text(json.dumps(reduction, indent=2))
+
+
+def save_fixture_emulator(
+    spec,
+    functions: dict,
+    *,
+    points: int = 32,
+    seed: int = 0,
+    noise_sd: float = 0.01,
+    reducer_identity: str | None = None,
+) -> str:
+    """Fit an emulator of ``spec``'s inputs to analytic functions and save it in its store.
+
+    The training inputs are ``points`` scrambled Sobol points (``seed``) over the unit cube of
+    :func:`mimic_bench.training.input_names` (the store need hold no run); column ``(statistic,
+    label)`` of ``functions`` is its function of a mapping from input name to the points' values,
+    plus Gaussian noise of standard deviation ``noise_sd`` (declared as V). The emulator records
+    ``reducer_identity`` (the spec's current reducer-set identity when None) and no training
+    runs. Returns its id.
+    """
+    from mimic_bench.component_contracts import TargetColumn
+    from mimic_bench.multi_emulator import FitSettings, fit_emulator, save_emulator
+    from mimic_bench.reduction import reducer_set_identity
+    from mimic_bench.statistics import load_mimic_helpers
+    from mimic_bench.training import TrainingData, input_names
+    from scipy.stats import qmc
+
+    inputs = input_names(spec)
+    X = qmc.Sobol(len(inputs), scramble=True, rng=seed).random(points)
+    values = dict(zip(inputs, X.T, strict=True))
+    rng = np.random.default_rng(seed)
+    names = list(functions)
+    Y = np.column_stack(
+        [functions[name](values) + rng.normal(0.0, noise_sd, points) for name in names]
+    )
+    if reducer_identity is None:
+        reducer_identity = reducer_set_identity(spec, load_mimic_helpers(spec.repo_root))
+    data = TrainingData(
+        sets=("fixture",),
+        inputs=inputs,
+        X=X,
+        Y=Y,
+        V=np.full(Y.shape, noise_sd**2),
+        columns=tuple(
+            TargetColumn(label, statistic, statistic, None, None) for statistic, label in names
+        ),
+        runs=(),
+        excluded=(),
+        supported=(True,) * len(names),
+        unsupported=(),
+        floored=(0,) * len(names),
+        reducer_set_identity=reducer_identity,
+        code={},
+        identity="1" * 64,
+    )
+    Path(spec.store).mkdir(parents=True, exist_ok=True)
+    return save_emulator(fit_emulator(data, FitSettings(restarts=1, seed=seed)), spec.store)

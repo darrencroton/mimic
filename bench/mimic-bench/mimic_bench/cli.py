@@ -36,6 +36,18 @@ Stages:
                     and ``--emulator`` is given; ``--emulator`` needs ``--validate``;
                     ``--validate`` and ``--fit`` go together; ``--restarts``, ``--seed`` and
                     ``--workers`` only go with ``--train``.
+    sensitivity     Analyse a stored emulator's sensitivity to its inputs:
+                    ``sensitivity --spec <calibration spec> --emulator <id> [--substeps N]
+                    [--n 4096] [--draws 100] [--seed 0]`` (:mod:`mimic_bench.sensitivity`). Per
+                    supported column, the first-order and total Sobol indices of the emulator
+                    mean, the main-effect curves, the classification of each input and each
+                    index's spread over posterior draws of the latent function; it writes
+                    ``<store>/emulators/<id>/sensitivity-ss<SubSteps>-<settings hash>.json`` and a
+                    Markdown table per statistic beside it, holding the store lock, and prints
+                    the inert inputs. ``--substeps`` defaults to the template's ``SubSteps`` and
+                    must lie in the spec's ``substeps`` range; it is refused when the emulator has
+                    no SubSteps input (the spec's ``substeps`` fixed or absent), whose fixed value
+                    is then used.
 
 Exit status is 0 on success, 1 when a stage's verdict is a fail (stages that give one) and 2
 on an error: an invalid spec, design or constraint table, an unreadable or altered file, a
@@ -59,7 +71,14 @@ the validation starts); 2 otherwise (a usage mistake, a negative seed among them
 SIGTERM while waiting for a store lock another command took during the fit, so the fitted emulator
 is not saved, SIGINT or SIGTERM during the save, which finishes, so the emulator is saved, an
 unexpected exception). When the validation of a newly fitted emulator is refused, the emulator is
-saved: the message names its id for ``--emulator``.
+saved: the message names its id for ``--emulator``. ``sensitivity`` exits 0 when the analysis is
+written; 1 for a refused input (an invalid calibration spec or parameter metadata, a refused
+extension file, a store that does not exist, an unknown or altered emulator, an emulator whose
+recorded reducer set differs from the spec's current one or whose inputs are not the spec's,
+``--substeps`` outside the spec's range or given for an emulator without a SubSteps input, no
+template ``SubSteps`` to default to, ``--n`` not a power of two, a seed above 2**32 - 1, a locked
+store); 2 otherwise (a usage mistake, a negative seed, ``--draws`` below 2 or ``--n`` or
+``--substeps`` below 1 among them, an unexpected exception).
 """
 
 from __future__ import annotations
@@ -89,6 +108,11 @@ from mimic_bench.metadata import MetadataError
 from mimic_bench.multi_emulator import EmulatorError, emulate_command
 from mimic_bench.provenance import read_spec_inputs
 from mimic_bench.runfile import RunFileError
+from mimic_bench.sensitivity import (
+    SensitivityError,
+    SensitivitySettings,
+    sensitivity_command,
+)
 from mimic_bench.spec import SpecError, load_spec
 from mimic_bench.statistics import StatisticError
 from mimic_bench.store import RUN_TIMEOUT_S, StoreError, StoreLockedError, run_command
@@ -167,16 +191,18 @@ REFUSED_INPUT_ERRORS = (
     EmulatorError,
     FitDefinitionError,
     ValidationError,
+    SensitivityError,
 )
-"""Errors the ``run`` and ``emulate`` stages report as ``error: <message>`` and exit status 1: an
-input the user can fix (only those stages raise them; an
+"""Errors the ``run``, ``emulate`` and ``sensitivity`` stages report as ``error: <message>`` and
+exit status 1: an input the user can fix (only those stages raise them; an
 :class:`~mimic_bench.extensions.ExtensionError` is a refused extension file or a component breaking
 its contract, raised as a spec is loaded or a column transform is called; a
 :class:`~mimic_bench.training.TrainingError` or
 :class:`~mimic_bench.multi_emulator.EmulatorError` is training data or an emulator that cannot be
 made as asked; a :class:`~mimic_bench.fit_definition.FitDefinitionError` or
 :class:`~mimic_bench.validation.ValidationError` is a fit definition or a validation that cannot
-be made as asked)."""
+be made as asked; a :class:`~mimic_bench.sensitivity.SensitivityError` is a sensitivity analysis
+that cannot be made as asked)."""
 
 
 def _run_run(args: argparse.Namespace) -> int:
@@ -271,6 +297,23 @@ def _run_emulate(args: argparse.Namespace) -> int:
             f"{saved[0]}",
             file=sys.stderr,
         )
+        return EXIT_FAIL
+
+
+def _run_sensitivity(args: argparse.Namespace) -> int:
+    """Run the ``sensitivity`` stage: analyse a stored emulator and write the result."""
+    try:
+        return sensitivity_command(
+            args.spec,
+            REPO_ROOT,
+            args.emulator,
+            substeps=args.substeps,
+            n=args.n,
+            draws=args.draws,
+            seed=args.seed,
+        )
+    except REFUSED_INPUT_ERRORS as exc:
+        print(f"error: {exc}", file=sys.stderr)
         return EXIT_FAIL
 
 
@@ -392,6 +435,39 @@ def build_parser() -> argparse.ArgumentParser:
         help="processes fitting columns (default 1; --train only)",
     )
     emulate.set_defaults(handler=_run_emulate)
+    sensitivity = stages.add_parser(
+        "sensitivity",
+        help="Sobol indices, main effects and their posterior spread of a stored emulator",
+    )
+    sensitivity.add_argument("--spec", type=Path, required=True, help="calibration spec (YAML)")
+    sensitivity.add_argument("--emulator", required=True, help="the id of a stored emulator")
+    sensitivity.add_argument(
+        "--substeps",
+        type=_count(1),
+        help="the SubSteps value to condition on (default the template's; only for an emulator "
+        "with a SubSteps input, within the spec's range)",
+    )
+    sensitivity.add_argument(
+        "--n",
+        type=_count(1),
+        default=SensitivitySettings.n,
+        help="base sample of the main Saltelli design, a power of two (default "
+        f"{SensitivitySettings.n})",
+    )
+    sensitivity.add_argument(
+        "--draws",
+        type=_count(2),
+        default=SensitivitySettings.draws,
+        help=f"posterior draws of each column (default {SensitivitySettings.draws})",
+    )
+    sensitivity.add_argument(
+        "--seed",
+        type=_count(0),
+        default=SensitivitySettings.seed,
+        help="seed of the samples and draws, 0 to 2**32 - 1 (default 0; a negative seed is a "
+        "usage mistake, one above 2**32 - 1 a refused input)",
+    )
+    sensitivity.set_defaults(handler=_run_sensitivity)
     return parser
 
 
