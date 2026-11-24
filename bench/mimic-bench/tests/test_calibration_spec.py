@@ -1019,6 +1019,28 @@ class TestHeldSubstepsRunFilesAndDesign(unittest.TestCase):
             build_calibration_run_file(bad, self.spec, self.values(row), None, "/out")
 
 
+class TestHeldBack(LoaderCase):
+    """The optional common key held_back: false by default, a boolean, and never seen by a kind."""
+
+    def test_known_good_default_and_true(self):
+        raw = good_spec()
+        raw["statistics"][1]["held_back"] = True
+        raw["statistics"][2]["held_back"] = False
+        spec = self.load(raw)
+        self.assertEqual([s.held_back for s in spec.statistics], [False, True, False, False])
+        # The kind's definition is unchanged: held_back is the loader's, not the kind's.
+        self.assertEqual(
+            spec.statistics[1].definition, self.load(good_spec()).statistics[1].definition
+        )
+
+    def test_known_bad_a_non_boolean_is_refused(self):
+        for value in ("true", 1, None):
+            with self.subTest(value=value):
+                raw = good_spec()
+                raw["statistics"][0]["held_back"] = value
+                self.assert_refused(raw, "statistics[0].held_back", "must be true or false")
+
+
 class TestSage16Spec(LoaderCase):
     """The shipped sage16 spec, and the D4 item 6(c) defects each refused by the loader."""
 

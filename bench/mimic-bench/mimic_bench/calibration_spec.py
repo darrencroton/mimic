@@ -21,7 +21,7 @@ and ``extensions``::
     inert_control: {name, range: [<low>, <high>], scale}
     switches: {<modules.parameters key>: <the template's value>, ...}
     extensions: [<extension file, relative to the repository root>, ...]
-    statistics: [{name, kind, target?, <the kind's own keys>}, ...]
+    statistics: [{name, kind, target?, held_back?, <the kind's own keys>}, ...]
     design: {seed: <int >= 0>, sets: [{name, size}, ...]}
     store: <path, absolute or relative to the spec file>
 
@@ -46,14 +46,19 @@ Statistics and targets are components. Each load builds its own registry
 (:func:`mimic_bench.extensions.load_extension_file`; a refused file raises
 :class:`~mimic_bench.extensions.ExtensionError` naming the spec, ``extensions[i]`` and the file).
 The loader reads a statistic's common keys (:data:`COMMON_STATISTIC_KEYS`:
-``name``, unique; ``kind``, a registered statistic kind; ``target``, optional) and hands every
-other key to the kind's ``parse``, which validates them through a context whose refusals name the
-spec file and dotted key; the kind's answers are checked against its contract
+``name``, unique; ``kind``, a registered statistic kind; ``target``, optional; ``held_back``,
+optional, ``true`` or ``false``, false by default) and hands every other key to the kind's
+``parse``, which validates them through a context whose refusals name the spec file and dotted
+key; the kind's answers are checked against its contract
 (:class:`~mimic_bench.extensions.StatisticKind`). The ``target`` block's ``kind`` names a
 registered target kind (the registry's default kind when omitted), which parses the rest of the
 block, driven by the statistic's :class:`~mimic_bench.extensions.TargetNeeds`. A statistic without
 a target is reduced with its edges declared in model coordinates. A statistic's columns must have
-distinct labels (:func:`mimic_bench.component_contracts.target_columns`).
+distinct labels (:func:`mimic_bench.component_contracts.target_columns`). A ``held_back`` statistic
+is reduced, emulated and analysed like any other, but kept out of every fit: a fit definition
+(:mod:`mimic_bench.fit_definition`) refuses it, so it stays an independent check of a calibration.
+A target kind's ``parse`` resolves a target function the spec's registry holds through its
+context's ``target_function`` (:class:`~mimic_bench.component_contracts.TargetParseContext`).
 
 Everything the loader computes comes from the repository's own metadata, never from constants
 here: the volume from ``simulations/<sim>/simulation_info.yaml`` (``BoxSize^3 x n_files /
@@ -96,6 +101,7 @@ import yaml
 from mimic_bench.component_contracts import CoordinateContext, target_columns
 from mimic_bench.extensions import (
     STATISTIC_KIND,
+    TARGET_FUNCTION,
     TARGET_KIND,
     ExtensionError,
     Registry,
@@ -140,7 +146,7 @@ HELD_BY_RANGES = "held by the parameter ranges"
 HELD_NOT_RANGED = "not in the parameter ranges (the spec has no switches)"
 """Why a :class:`HeldValue` is held."""
 
-COMMON_STATISTIC_KEYS = ("name", "kind", "target")
+COMMON_STATISTIC_KEYS = ("name", "kind", "target", "held_back")
 """The keys of a ``statistics`` entry the loader reads itself; a statistic kind's ``parse`` sees
 every other key. The loader owns this list (it is not hashed into the reducer-set identity), so a
 common key added later never re-keys a stored reduction."""
@@ -288,6 +294,7 @@ class Statistic:
         needs: The kind's :class:`~mimic_bench.extensions.TargetNeeds`.
         target_kind: The registered target kind's name, or None for a statistic without a target.
         target: The target kind's parsed target, or None.
+        held_back: True when the statistic is kept out of every fit (the spec's ``held_back``).
     """
 
     name: str
@@ -299,6 +306,7 @@ class Statistic:
     needs: TargetNeeds
     target_kind: str | None
     target: Any
+    held_back: bool = False
 
 
 @dataclass(frozen=True)
@@ -987,8 +995,10 @@ class _TargetContext(_EntryContext):
         snapshots: tuple[int, ...],
         redshifts: tuple[float, ...],
         declared_edges: tuple[float, ...] | None,
+        registry: Registry,
     ) -> None:
         super().__init__(source, f"{statistic.path}.target", statistic.kind, simulation)
+        self._registry = registry
         self.statistic_path = statistic.path
         self.repo_root = repo_root
         self.hubble_h = simulation.hubble_h
@@ -1000,6 +1010,17 @@ class _TargetContext(_EntryContext):
     def refuse_edges(self, index: int | None, message: str) -> NoReturn:
         key = self._edges_key if index is None else f"{self._edges_key}[{index}]"
         raise CalibrationSpecError(f"{self.source}: {key}: {message}")
+
+    def target_function(self, value: Any, key: str) -> tuple[str, Callable[..., Any]]:
+        name = self.text(value, key)
+        names = self._registry.names(TARGET_FUNCTION)
+        if name not in names:
+            self.refuse(
+                key,
+                f"no target function {name!r} is registered for this spec (registered: "
+                f"{', '.join(names) or 'none'}); an extension file the spec lists registers one",
+            )
+        return name, self._registry.target_function(name)
 
 
 def _snapshots(
@@ -1195,10 +1216,13 @@ def _parse_statistic(
     definition = _component(where, "parse()", lambda: kind.parse(entry, context))
     snapshots, edges, needs = _kind_answers(kind, definition, simulation, where)
     redshifts = tuple(1.0 / simulation.scale_factors[s] - 1.0 for s in snapshots)
+    held_back = raw.get("held_back", False)
+    if not isinstance(held_back, bool):
+        raise _Refusal(f"{path}.held_back: must be true or false, found {held_back!r}")
     target_kind, target = None, None
     if "target" in raw:
         target_context = _TargetContext(
-            source, context, simulation, repo_root, snapshots, redshifts, edges
+            source, context, simulation, repo_root, snapshots, redshifts, edges, registry
         )
         target_kind, target = _parse_target(
             raw["target"], context, registry, needs, definition, target_context
@@ -1213,6 +1237,7 @@ def _parse_statistic(
         needs=needs,
         target_kind=target_kind,
         target=target,
+        held_back=held_back,
     )
     try:
         target_columns(statistic)

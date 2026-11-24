@@ -16,9 +16,11 @@ The kinds and their keys, all required:
   per bin.
 * ``binned_median``: ``x_property`` and ``y_property``, exactly one of ``snapshots``, ``bins:
   {edges}`` in log10 of x, ``min_count`` (at least 1). Its result: the ``median`` of log10 y per
-  bin of log10 x over the galaxies with both positive (NaN below ``min_count``), the ``count`` per
-  bin, the galaxies ``dropped`` per bin (y zero) and ``dropped_no_x`` (x zero). Columns: one per
-  bin; values log10; a table target holds one row per object, which it bins itself.
+  bin of log10 x over the galaxies with both positive and the 16th and 84th percentiles ``p16``
+  and ``p84`` of the same values in the same log10 space (each NaN below ``min_count``), the
+  ``count`` per bin, the galaxies ``dropped`` per bin (y zero) and ``dropped_no_x`` (x zero).
+  Columns: one per bin; values log10; a table target holds one row per object, which it bins
+  itself.
 * ``density``: ``property``, one or more ``snapshots``. Its result: per snapshot, the sum of every
   galaxy's value (zeros included) over the comoving h-free volume, and the galaxies summed.
   Columns: one per snapshot; values log10 density; a table target holds the rows its per-snapshot
@@ -222,6 +224,8 @@ class BinnedMedian(_Kind):
             "edges": np.asarray(ctx.edges),
             "min_count": definition.min_count,
             "median": median.median,
+            "p16": median.p16,
+            "p84": median.p84,
             "count": median.count,
             "dropped": median.dropped,
             "dropped_no_x": median.dropped_no_x,

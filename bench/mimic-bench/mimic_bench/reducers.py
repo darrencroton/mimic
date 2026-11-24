@@ -21,8 +21,9 @@ Galaxy selection, the same for every kind: every galaxy of the snapshot is passe
 satellite and orphan alike. :func:`mass_function` counts the galaxies with a positive mass and
 reports how many had zero mass; :func:`density` sums every galaxy's value, zeros included;
 :func:`binned_median` uses the galaxies with both properties positive (a zero becomes NaN through
-:func:`log10_or_nan`) and reports how many it dropped, per bin of x when x is positive and in one
-total when it is not. A negative or non-finite value is refused by every kind
+:func:`log10_or_nan`), gives the median and the 16th and 84th percentiles of log y of exactly that
+set per bin, and reports how many it dropped, per bin of x when x is positive and in one total
+when it is not. A negative or non-finite value is refused by every kind
 (:class:`ReductionError`).
 
 Bins are ``[e_i, e_{i+1})``, the last closed on the right, as ``mimic_observations.binned_median``
@@ -69,20 +70,30 @@ class ReductionError(ValueError):
     """Galaxy values or a run output that cannot be reduced as the statistic declares."""
 
 
+PERCENTILES = (16.0, 84.0)
+"""The percentiles of log y :func:`binned_median` gives beside the median: the bounds of the
+central 68% of a bin's values, the scatter a noise model reads."""
+
+
 class MedianResult(NamedTuple):
-    """A binned median and the galaxies it dropped.
+    """A binned median, its scatter and the galaxies it dropped.
 
     Attributes:
         median: The median of y per bin (NaN where ``count < min_count``).
         count: The galaxies per bin with both properties positive.
         dropped: Per bin of x, the galaxies with x positive and y zero.
         dropped_no_x: The galaxies with x zero (whatever their y), in no bin.
+        p16: The 16th percentile of y per bin, of the same values as the median and in the same
+            space (NaN where ``count < min_count``).
+        p84: The 84th percentile of y per bin, likewise.
     """
 
     median: np.ndarray
     count: np.ndarray
     dropped: np.ndarray
     dropped_no_x: int
+    p16: np.ndarray
+    p84: np.ndarray
 
 
 def _checked(values: np.ndarray, what: str) -> np.ndarray:
@@ -178,13 +189,20 @@ def mass_function(
 def binned_median(
     log_x: np.ndarray, log_y: np.ndarray, edges: np.ndarray, min_count: int
 ) -> MedianResult:
-    """The median of log y in bins of log x, through ``mimic_observations.binned_median``.
+    """The median of log y in bins of log x, through ``mimic_observations.binned_median``, with
+    the 16th and 84th percentiles of log y.
 
     The arrays are :func:`log10_or_nan` of h-free values, so NaN marks a zero. The observations
     reader drops each pair with a NaN; this function counts what it drops: per bin of x when x is
     valid (y zero), and in one total when x is NaN (x zero). A drop whose x is outside the edges
     is in no bin, as a kept galaxy there would be. The reader is called with its minimum
     ``n_boot`` of :data:`MEDIAN_N_BOOT` and the fixed :data:`MEDIAN_SEED`; its scatter is ignored.
+
+    The reader gives no percentiles, so they are computed here (``numpy.percentile``, its default
+    linear interpolation, at :data:`PERCENTILES`) on exactly the per-bin set the median uses: the
+    pairs with neither value NaN, binned as the reader bins (``[e_i, e_{i+1})``, the last closed),
+    and NaN where the bin's count is below ``min_count``. Each bin's set is checked to hold the
+    reader's count, so the two can never describe different galaxies.
 
     Args:
         log_x: log10 of the binned property per galaxy (NaN where it is zero).
@@ -197,7 +215,8 @@ def binned_median(
 
     Raises:
         ReductionError: For an infinite value (a zero not passed through :func:`log10_or_nan`),
-            arrays of different shapes, bad edges or a bad ``min_count``.
+            arrays of different shapes, bad edges or a bad ``min_count``; or, as an internal
+            fault, a bin whose percentile set does not hold the reader's count.
     """
     x = np.asarray(log_x, dtype=np.float64)
     y = np.asarray(log_y, dtype=np.float64)
@@ -216,11 +235,34 @@ def binned_median(
         )
     except ValueError as exc:
         raise ReductionError(f"binned_median: {exc}") from exc
+    p16, p84 = _percentiles(x, y, bins, count, min_count)
     no_x = np.isnan(x)
     y_dropped = ~no_x & np.isnan(y)
     index = _bin_index(x[y_dropped], bins)
     dropped = np.bincount(index[index >= 0], minlength=bins.size - 1).astype(np.int64)
-    return MedianResult(median, count, dropped, int(np.count_nonzero(no_x)))
+    return MedianResult(median, count, dropped, int(np.count_nonzero(no_x)), p16, p84)
+
+
+def _percentiles(
+    x: np.ndarray, y: np.ndarray, bins: np.ndarray, count: np.ndarray, min_count: int
+) -> tuple[np.ndarray, np.ndarray]:
+    """The :data:`PERCENTILES` of y per bin over the pairs with neither value NaN (NaN below
+    ``min_count``), each bin's set checked against the reader's ``count``."""
+    kept = ~(np.isnan(x) | np.isnan(y))
+    index = _bin_index(x[kept], bins)
+    values = y[kept]
+    low = np.full(bins.size - 1, np.nan)
+    high = np.full(bins.size - 1, np.nan)
+    for i in range(bins.size - 1):
+        in_bin = values[index == i]
+        if in_bin.size != int(count[i]):
+            raise ReductionError(
+                f"binned_median: bin {i} holds {in_bin.size} pairs for its percentiles but "
+                f"{int(count[i])} for its median (an internal fault)"
+            )
+        if in_bin.size >= min_count:
+            low[i], high[i] = np.percentile(in_bin, PERCENTILES)
+    return low, high
 
 
 def density(values: np.ndarray, volume_phys: float) -> float:

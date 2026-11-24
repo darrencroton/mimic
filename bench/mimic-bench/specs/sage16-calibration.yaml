@@ -128,6 +128,8 @@ statistics:
         err_sum_3: {function: none, note: "h power not stated, as for y", scale: log10}
 
   - name: smf_z1p25
+    # Held back (D4 item 7): kept out of every fit, an independent check of a calibration.
+    held_back: true
     kind: mass_function
     property: StellarMass
     snapshots: [37]
@@ -153,6 +155,8 @@ statistics:
         err_low: {function: none, note: "mass units and h power not stated", scale: log10}
 
   - name: smf_z2p25
+    # Held back (D4 item 7): kept out of every fit, an independent check of a calibration.
+    held_back: true
     kind: mass_function
     property: StellarMass
     snapshots: [32]
@@ -177,6 +181,8 @@ statistics:
         err_low: {function: none, note: "mass units and h power not stated", scale: log10}
 
   - name: smd
+    # Held back (D4 item 7): kept out of every fit, an independent check of a calibration.
+    held_back: true
     kind: density
     property: StellarMass
     snapshots: [63, 48, 41, 37, 32, 27]

@@ -1,0 +1,42 @@
+# Fit definition: the core fit of specs/sage16-calibration.yaml. PROVISIONAL: the fit definition
+# a calibration against real observations uses is recorded before that calibration, and the mask
+# is pinned when the definition is frozen; this file is the starting point, not that record.
+#
+# Read by mimic_bench.fit_definition.load_fit_definition against the spec, which checks every
+# statistic (it must have a target and not be held back), every masked column (its target value
+# and sigma must be finite) and every error model (its requirements and scales against the
+# statistic's target). Scalars follow YAML 1.2 (only true/false are booleans).
+name: sage16-fit-core
+
+statistics:
+  # The z = 0 stellar mass function at 9.0 <= log10 M < 11.0 in the table's coordinates (the bins
+  # with declared centres 9.05 to 10.95), with the table's linear sigma_phi as a symmetric log
+  # error, sigma / (phi ln 10).
+  - name: smf_z0
+    weight: 1
+    sigma_disc: 0
+    error_model: {kind: table_linear, column: sigma_phi}
+    mask:
+      centres: [9.05, 9.15, 9.25, 9.35, 9.45, 9.55, 9.65, 9.75, 9.85, 9.95, 10.05, 10.15, 10.25,
+                10.35, 10.45, 10.55, 10.65, 10.75, 10.85, 10.95]
+
+  # The black hole-bulge mass relation: the bins within 9.0-11.0 whose table count is at least 5
+  # (min_count). The table's counts per bin are 1 ([9.0, 9.25), so left out), 7, 10, 26, 29, 20,
+  # 16 and 11; the error of each median is its bootstrap standard error.
+  - name: bhbm_z0
+    weight: 1
+    sigma_disc: 0
+    error_model: {kind: bootstrap_median, n_boot: 1000, seed: 1}
+    mask:
+      centres: [9.375, 9.625, 9.875, 10.125, 10.375, 10.625, 10.875]
+
+  # The cosmic star formation rate density at all seven snapshots, with the table's three
+  # summable log errors added linearly.
+  - name: sfrd
+    weight: 1
+    sigma_disc: 0
+    error_model: {kind: table_sum, columns: [err_sum_1, err_sum_2, err_sum_3]}
+    mask:
+      snapshots: [63, 58, 48, 41, 37, 32, 27]
+
+implausibility_cut: 3

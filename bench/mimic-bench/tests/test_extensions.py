@@ -41,7 +41,12 @@ from common import (  # noqa: E402
 )
 from mimic_bench.builtin_components import register_builtins  # noqa: E402
 from mimic_bench.calibration_spec import CalibrationSpecError, load_calibration_spec  # noqa: E402
-from mimic_bench.component_contracts import TargetColumn, target_columns  # noqa: E402
+from mimic_bench.component_contracts import (  # noqa: E402
+    ErrorModelUse,
+    TargetColumn,
+    target_columns,
+)
+from mimic_bench.error_models import AssumedModel  # noqa: E402
 from mimic_bench.extensions import (  # noqa: E402
     COLUMN_TRANSFORM,
     STATISTIC_KIND,
@@ -178,12 +183,14 @@ class TestRegistry(unittest.TestCase):
         return registry
 
     def test_builtins_are_registered_in_order_with_their_module(self):
-        """Known-good: the three kinds and the table target, each recording its module."""
+        """Known-good: the three kinds and the table and analytic targets, each recording its
+        module."""
         registry = self.registry()
         self.assertEqual(
             registry.names(STATISTIC_KIND), ("mass_function", "binned_median", "density")
         )
-        self.assertEqual(registry.names(TARGET_KIND), ("table",))
+        self.assertEqual(registry.names(TARGET_KIND), ("table", "analytic"))
+        self.assertEqual(registry.entry(TARGET_KIND, "analytic").source, "mimic_bench.target_kinds")
         self.assertEqual(
             registry.entry(STATISTIC_KIND, "density").source, "mimic_bench.statistic_kinds"
         )
@@ -1037,8 +1044,10 @@ class TestTargets(FixtureCase):
 
     def test_an_unknown_target_kind_is_refused(self):
         raw = fixture_spec_raw()
-        raw["statistics"][0]["target"]["kind"] = "analytic"
-        self.assert_spec_refused(raw, "statistics[0].target.kind: must be one of table")
+        raw["statistics"][0]["target"]["kind"] = "no_such_kind"
+        self.assert_spec_refused(
+            raw, "statistics[0].target.kind: must be one of table, analytic, found 'no_such_kind'"
+        )
 
     def test_scale_is_required_on_a_none_value_and_refused_on_x(self):
         raw = fixture_spec_raw()
@@ -1087,12 +1096,23 @@ class TestTargets(FixtureCase):
         self.assertEqual(sfrd.columns, ("err_sum_1", "err_sum_2", "err_sum_3"))
         self.assertTrue(all(c.scale == "log10" for c in sfrd.conversions))
 
-    def test_observed_is_a_placeholder(self):
+    def test_observed_gives_one_column_per_target_column(self):
+        """The placeholder's successor: the table target's observed, with an assumed error model,
+        gives one observed column per target column of the fixture's mf, in order (the values are
+        checked in test_target_kinds, test_error_models and test_fit_definition)."""
         spec = self.load(fixture_spec_raw())
+        statistic = spec.statistics[0]
         table = spec.registry.target_kind("table")
-        with self.assertRaises(NotImplementedError) as caught:
-            table.observed(spec.statistics[0].target, (), None)
-        self.assertIn("slice 3", str(caught.exception))
+        model = AssumedModel(
+            0.1, "a test", None, {"assumed": True, "sigma": 0.1, "label": "a test"}
+        )
+        use = ErrorModelUse(
+            "assumed", "mimic_bench.error_models", spec.registry.error_model("assumed"), model
+        )
+        columns = target_columns(statistic)
+        observed = table.observed(statistic.target, columns, use)
+        self.assertEqual(tuple(entry.column for entry in observed.columns), columns)
+        self.assertEqual([entry.sigma for entry in observed.columns], [0.1] * len(columns))
 
     def test_a_table_target_refuses_object_rows_for_snapshot_columns(self):
         """The table target is driven by the needs: snapshots with objects cannot be served."""

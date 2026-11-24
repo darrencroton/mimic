@@ -269,6 +269,17 @@ class TestReduceRun(ReductionCase):
         self.assertEqual(median["unit_labels"], {"x": "1e10 Msun/h", "y": "1e10 Msun"})
         self.assertEqual(median["units"], {"edges": "log10(Msun)", "median": "log10(Msun)"})
 
+    def test_binned_median_percentiles(self):
+        """Bin [9, 10): y 6.0, 6.5, 7.0 (the median's own set: x 9.4's zero y is not in it), so
+        numpy's linear 16th and 84th percentiles are 6.0 + 0.32 x 0.5 = 6.16 and 6.5 + 0.68 x 0.5
+        = 6.84; bin [10, 11] holds one galaxy, below min_count 2, so both are NaN. The values pass
+        through float32 storage, hence the 1e-5 tolerance."""
+        median = self.stats["median"]
+        assert_approx(median["p16"][0], 6.16, rel_tol=1e-5)
+        assert_approx(median["p84"][0], 6.84, rel_tol=1e-5)
+        self.assertTrue(math.isnan(median["p16"][1]))
+        self.assertTrue(math.isnan(median["p84"][1]))
+
     def test_rate_density_per_snapshot(self):
         """Sums 7, 4 and 2 Msun/yr over V_phys, in spec snapshot order 4, 3, 2."""
         dens = self.stats["dens"]

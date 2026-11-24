@@ -1,8 +1,12 @@
-"""The built-in target kinds: ``table``, a statistic compared with an observation table.
+"""The built-in target kinds: ``table``, a statistic compared with an observation table, and
+``analytic``, a statistic compared with a registered function's prediction.
 
 A target kind (:class:`mimic_bench.component_contracts.TargetKind`) is registered by
 :func:`register`, which :mod:`mimic_bench.builtin_components` calls for every spec load. ``table``
 is the default target kind: a ``target`` block without ``kind`` is a table.
+
+The ``table`` target
+--------------------
 
 The ``table`` target reads ``observations/<table>.csv`` and its sidecar with
 ``mimic_observations.read_table`` and is driven by the statistic's
@@ -51,23 +55,75 @@ Each conversion is checked in two layers, in this order:
 the sidecar does not state one; a witness of a ``none`` column, or a second witness of one column,
 is refused.
 
+What it provides and observes. A table target holding one row per column provides
+``table_rows``; one holding one row per object provides ``table_objects`` (a statistic whose rows
+are objects gives its definition ``min_count``, which the target reads when it is parsed). Its
+``observed`` gives, per target column:
+
+* one row per column: the converted ``y`` cell of the column's row (the row whose coordinate equals
+  the bin's declared centre to :data:`BIN_TOLERANCE`, or the rows of the snapshot's match). A
+  column matched to several rows has no single value: NaN, with a note;
+* one row per object: the median of the converted ``y`` of the objects whose converted ``x`` falls
+  in the bin of the model-space edges (``mimic_observations.binned_median``, as the model side
+  bins), NaN where the bin holds fewer than ``min_count``.
+
+A ``linear`` value goes to a ``log10`` output space by log10, a non-positive value giving NaN
+(counted, and reported in :attr:`~mimic_bench.component_contracts.Observed.notes`); a value whose
+scale is the output space's is left as it is; a ``log10`` value with a ``linear`` output space is
+refused (:class:`~mimic_bench.component_contracts.ObservedError`). The provenance names the kind,
+the table and every key of the target block as parsed, and each column's rows.
+
+The ``analytic`` target
+-----------------------
+
+``{kind: analytic, function, params, label, note}``, all required: ``function`` names a target
+function registered in the spec's registry (by an extension file's ``register``; an unregistered
+name is refused); ``params`` maps each of its keyword parameters (an identifier other than
+``centres``, ``snapshots`` and ``redshifts``) to a finite number, a string or a boolean; ``label``
+names the result (a fitting formula, a theoretical prediction) and ``note`` says where it comes
+from, each one line. The function is called as ``function(centres, snapshots, redshifts,
+**params)`` (:class:`~mimic_bench.component_contracts.TargetFunction`) with the statistic's
+model-space column centres, or None for snapshot columns, its snapshots and their redshifts, and
+returns one value per column in the statistic's output space. A statistic with an analytic target
+declares its edges in model coordinates: ``model_coordinate`` is the identity. ``analytic``
+provides no capability, so only an error model requiring none (an assumed error, its declared
+tolerance) can serve it. Its provenance is the function, its params, the label and the note.
+
 Usage:
     register(registry)  # through mimic_bench.builtin_components
 """
 
 from __future__ import annotations
 
+import dataclasses
+import hashlib
+import keyword
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any, Callable, Mapping
 
 import numpy as np
 import yaml
 from mimic_bench.calibration_spec import _observations
-from mimic_bench.component_contracts import CoordinateContext, TargetParseContext
-from mimic_bench.extensions import Registry, TargetNeeds
-from mimic_bench.reducers import ReductionError
+from mimic_bench.component_contracts import (
+    TABLE_OBJECTS,
+    TABLE_ROWS,
+    CoordinateContext,
+    ErrorModelUse,
+    Observed,
+    ObservedColumn,
+    ObservedError,
+    TableCells,
+    TableColumn,
+    TableObjects,
+    TableRows,
+    TableRowsColumn,
+    TargetColumn,
+    TargetParseContext,
+)
+from mimic_bench.extensions import TARGET_FUNCTION, ExtensionError, Registry, TargetNeeds
+from mimic_bench.reducers import MEDIAN_N_BOOT, MEDIAN_SEED, ReductionError, _bin_index
 
 ROLES = ("x", "y", "err", "err_low", "err_high")
 """The target keys that name a table column the statistic is compared with."""
@@ -102,6 +158,12 @@ LABEL_TOLERANCE = 1e-9
 
 REDSHIFT_COLUMNS = ("z_min", "z_max")
 """The columns holding a row's own redshift interval, which a snapshot match reads."""
+
+ANALYTIC_KEYS = ("function", "params", "label", "note")
+"""The keys of an ``analytic`` target block beside ``kind``, all required."""
+
+RESERVED_PARAMETERS = ("centres", "snapshots", "redshifts")
+"""The arguments every target function receives, so no declared parameter may take their names."""
 
 
 @dataclass(frozen=True)
@@ -182,6 +244,12 @@ class TableTarget:
             column, in spec order.
         witnesses: One witness per converted column, in spec order.
         columns: The further columns ``columns:`` declares, in spec order.
+        needs: The statistic's needs, which decide what the target provides and observes.
+        hubble_h: The simulation's ``hubble_h``, at which the columns are converted.
+        declared_edges: The statistic's declared bin edges, or None.
+        min_count: For a table of objects, the statistic definition's ``min_count``; else None.
+        cells: Every column a role or ``columns:`` names, as read (one float per data row).
+        files: ``(path, sha256)`` of the table's CSV and sidecar, as read.
     """
 
     table: str
@@ -198,6 +266,39 @@ class TableTarget:
     conversions: tuple[Conversion, ...]
     witnesses: tuple[Witness, ...]
     columns: tuple[str, ...]
+    needs: TargetNeeds
+    hubble_h: float
+    declared_edges: tuple[float, ...] | None
+    min_count: int | None
+    cells: Mapping[str, np.ndarray] = field(compare=False, repr=False)
+    files: tuple[tuple[str, str], ...]
+
+    @property
+    def table_columns(self) -> dict[str, TableColumn]:
+        """Each column a role or ``columns:`` names, with its role and scale."""
+        return {c.column: TableColumn(c.column, c.role, c.scale) for c in self.conversions}
+
+    @property
+    def components(self) -> tuple[tuple[str, str], ...]:
+        """None: a table target calls no other registered component."""
+        return ()
+
+    def describe(self) -> dict[str, Any]:
+        """The target block as parsed, as canonical JSON-able data."""
+        return {
+            "table": self.table,
+            "roles": {role: getattr(self, role) for role in ROLES},
+            "label_column": self.label_column,
+            "label": self.label,
+            "comparison_window": list(self.comparison_window),
+            "matches": [
+                {"snapshot": m.snapshot, "rows": list(m.rows), "window": _listed(m.window)}
+                for m in self.matches
+            ],
+            "conversions": [dataclasses.asdict(c) for c in self.conversions],
+            "witnesses": [dataclasses.asdict(w) for w in self.witnesses],
+            "columns": list(self.columns),
+        }
 
     def conversion(self, role: str) -> Conversion:
         """The conversion of the column with ``role``.
@@ -211,6 +312,11 @@ class TableTarget:
         raise KeyError(role)
 
 
+def _listed(pair: tuple[float, float] | None) -> list[float] | None:
+    """A pair as a list, or None."""
+    return None if pair is None else list(pair)
+
+
 def _contains(window: tuple[float, float], value: float) -> bool:
     """True when the closed interval ``window`` holds ``value``."""
     return window[0] <= value <= window[1]
@@ -221,13 +327,22 @@ def _is_number(value: Any) -> bool:
     return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
 
 
-def _read_table(stem: str, repo_root: Path, ctx: TargetParseContext) -> tuple[dict, dict]:
-    """Read one observation table with ``mimic_observations.read_table``."""
+def _read_table(
+    stem: str, repo_root: Path, ctx: TargetParseContext
+) -> tuple[dict, dict, tuple[tuple[str, str], ...]]:
+    """Read one observation table with ``mimic_observations.read_table``; with it, the SHA-256 of
+    its CSV and sidecar, each named relative to the repository root."""
     directory = Path(repo_root) / "observations"
     try:
-        return _observations().read_table(stem, directory=directory)
+        columns, meta = _observations().read_table(stem, directory=directory)
+        files = tuple(
+            (f"observations/{stem}{suffix}", hashlib.sha256(path.read_bytes()).hexdigest())
+            for suffix in (".csv", ".yaml")
+            for path in (directory / f"{stem}{suffix}",)
+        )
     except (OSError, ValueError, yaml.YAMLError) as exc:
         ctx.refuse("table", f"cannot read table {stem!r} from {directory} ({exc})")
+    return columns, meta, files
 
 
 def _column(ctx: TargetParseContext, columns: dict, meta: dict, name: Any, key: str, table: str):
@@ -483,12 +598,61 @@ def _check_bins_against_centres(ctx: TargetParseContext, centres: np.ndarray) ->
             )
 
 
+def _min_count(needs: TargetNeeds, definition: Any) -> int | None:
+    """The definition's ``min_count`` for a table of objects (the ``table_objects`` contract)."""
+    if needs.rows != "objects":
+        return None
+    min_count = getattr(definition, "min_count", None)
+    if isinstance(min_count, bool) or not isinstance(min_count, int) or min_count < 1:
+        raise ExtensionError(
+            "a statistic whose table rows are objects must give its definition min_count, an "
+            f"integer of at least 1 (the table_objects contract), found {min_count!r}"
+        )
+    return min_count
+
+
+def _read_only(values: np.ndarray) -> np.ndarray:
+    """A read-only float64 copy of ``values``."""
+    array = np.array(values, dtype=np.float64)
+    array.setflags(write=False)
+    return array
+
+
+def _to_output(values: np.ndarray, scale: str, output: str) -> tuple[np.ndarray, np.ndarray]:
+    """``values`` (of ``scale``) in the output space, and where a non-positive linear value became
+    NaN.
+
+    Raises:
+        ObservedError: For a log10 value with a linear output space.
+    """
+    values = np.asarray(values, dtype=np.float64)
+    non_positive = np.zeros(values.shape, dtype=bool)
+    if scale == output:
+        return values.copy(), non_positive
+    if scale == "log10":
+        raise ObservedError(
+            "the table's values are log10 but the statistic's output space is linear; a log10 "
+            "value is not mapped to a linear output space"
+        )
+    non_positive = np.isfinite(values) & (values <= 0)
+    result = np.full(values.shape, np.nan)
+    positive = np.isfinite(values) & (values > 0)
+    result[positive] = np.log10(values[positive])
+    return result, non_positive
+
+
+def _non_positive_note(count: int) -> tuple[str, ...]:
+    """The statistic-level report of non-positive linear values, if any."""
+    if not count:
+        return ()
+    return (f"{count} non-positive linear value(s) gave NaN in the log10 output space",)
+
+
 class Table:
     """The ``table`` target kind (see the module docstring)."""
 
     name = "table"
     default = True
-    provides = frozenset({"table_rows", "table_objects"})
 
     def parse(
         self,
@@ -510,7 +674,8 @@ class Table:
         optional += ["matches"] if by_snapshot else []
         ctx.check_keys(entry, ("table", *roles, "comparison_window", "conversion"), optional)
         table = ctx.text(entry["table"], "table")
-        columns, meta = _read_table(table, ctx.repo_root, ctx)
+        min_count = _min_count(needs, definition)
+        columns, meta, files = _read_table(table, ctx.repo_root, ctx)
 
         named = {
             role: _column(ctx, columns, meta, entry[role], role, table)
@@ -572,6 +737,12 @@ class Table:
             conversions=tuple(conversions),
             witnesses=witnesses,
             columns=tuple(further),
+            needs=needs,
+            hubble_h=ctx.hubble_h,
+            declared_edges=ctx.declared_edges,
+            min_count=min_count,
+            cells={c.column: _read_only(columns[c.column]) for c in conversions},
+            files=files,
         )
 
     def model_coordinate(
@@ -594,18 +765,339 @@ class Table:
             )
         return tuple(float(edge) for edge in _apply(conversion, edges, ctx.hubble_h))
 
-    def observed(self, target: TableTarget, target_columns: Any, error_model: Any) -> Any:
-        """Not yet: the table target's observed values arrive with the error models (n07 slice
-        3)."""
-        raise NotImplementedError(
-            "the table target's observed values are not implemented yet (n07 slice 3 adds them)"
+    def provides(self, target: TableTarget) -> frozenset[str]:
+        """``table_objects`` for a table of objects, ``table_rows`` for one row per column."""
+        return frozenset({TABLE_OBJECTS if target.needs.rows == "objects" else TABLE_ROWS})
+
+    def observed(
+        self,
+        target: TableTarget,
+        target_columns: tuple[TargetColumn, ...],
+        error_model: ErrorModelUse,
+    ) -> Observed:
+        """Per target column: the table's value, its sigma and the provenance (see the module
+        docstring).
+
+        Raises:
+            ObservedError: For a log10 value with a linear output space.
+            ExtensionError: If the error model requires a capability this target does not provide,
+                or the columns are not the statistic's bins (for a table of objects).
+        """
+        columns = tuple(target_columns)
+        missing = error_model.requires - self.provides(target)
+        if missing:
+            raise ExtensionError(
+                f"error model {error_model.name!r} requires {sorted(missing)}, which this table "
+                f"target does not provide"
+            )
+        if target.needs.rows == "objects":
+            return self._observe_objects(target, columns, error_model)
+        return self._observe_rows(target, columns, error_model)
+
+    def _converted(self, target: TableTarget, conversion: Conversion) -> np.ndarray:
+        """Every cell of a declared column through its conversion (``none`` leaves it)."""
+        cells = np.asarray(target.cells[conversion.column], dtype=np.float64)
+        if conversion.function == "none":
+            return cells.copy()
+        return np.asarray(_apply(conversion, cells, target.hubble_h), dtype=np.float64)
+
+    def _rows_of(self, target: TableTarget, column: TargetColumn) -> tuple[tuple[int, ...], Any]:
+        """The rows matched to one column, and the match's window (snapshot columns only)."""
+        if target.needs.layout == "snapshots":
+            match = next(m for m in target.matches if m.snapshot == column.snapshot)
+            return match.rows, match.window
+        x = target.cells[target.x]
+        rows = tuple(r for r in target.rows if abs(x[r] - column.centre) <= BIN_TOLERANCE)
+        return rows, None
+
+    def _observe_rows(
+        self, target: TableTarget, columns: tuple[TargetColumn, ...], error_model: ErrorModelUse
+    ) -> Observed:
+        """One row per column: each column's value from its row."""
+        output = target.needs.value_scale
+        value_conversion = target.conversion("y")
+        converted = {c.column: (c, self._converted(target, c)) for c in target.conversions}
+        matched = [self._rows_of(target, column) for column in columns]
+        values = np.full(len(columns), np.nan)
+        notes: list[str | None] = [None] * len(columns)
+        for index, (rows, _) in enumerate(matched):
+            if len(rows) == 1:
+                values[index] = converted[target.y][1][rows[0]]
+            else:
+                notes[index] = (
+                    f"matched to {len(rows)} table rows {list(rows)}; a table target gives one "
+                    "value per column only from one row"
+                )
+        values, non_positive = _to_output(values, value_conversion.scale, output)
+        for index in np.flatnonzero(non_positive):
+            notes[index] = "its linear table value is not positive, so it has no log10"
+        data: dict[str, Any] = {}
+        if TABLE_ROWS in error_model.requires:
+            data[TABLE_ROWS] = TableRows(
+                table=target.table,
+                columns=tuple(
+                    TableRowsColumn(
+                        label=column.label,
+                        rows=rows,
+                        value=_cells(converted[target.y], rows),
+                        cells={name: _cells(pair, rows) for name, pair in converted.items()},
+                    )
+                    for column, (rows, _) in zip(columns, matched, strict=True)
+                ),
+            )
+        sigma = error_model.sigma(data, columns)
+        base = {"target_kind": self.name, "target": target.describe()}
+        result = tuple(
+            ObservedColumn(
+                column=column,
+                value=float(values[index]),
+                sigma=float(sigma[index]),
+                provenance={
+                    **base,
+                    "rows": list(rows),
+                    "window": _listed(window),
+                    "error_model": error_model.provenance,
+                },
+                note=notes[index],
+            )
+            for index, (column, (rows, window)) in enumerate(zip(columns, matched, strict=True))
+        )
+        return Observed(result, _non_positive_note(int(np.count_nonzero(non_positive))))
+
+    def _observe_objects(
+        self, target: TableTarget, columns: tuple[TargetColumn, ...], error_model: ErrorModelUse
+    ) -> Observed:
+        """One row per object: each bin's median of the objects in it."""
+        edges = target.declared_edges
+        if len(columns) != len(edges) - 1:
+            raise ExtensionError(
+                f"a table of objects observes the statistic's {len(edges) - 1} bins, all of "
+                f"them in order; it was given {len(columns)} columns"
+            )
+        model_edges = self.model_coordinate(target, edges, CoordinateContext(target.hubble_h))
+        rows = np.asarray(target.rows, dtype=np.int64)
+        x = self._converted(target, target.conversion(COORDINATE_ROLE))[rows]
+        y_conversion = target.conversion("y")
+        y = self._converted(target, y_conversion)[rows]
+        y_out, non_positive = _to_output(y, y_conversion.scale, target.needs.value_scale)
+        try:
+            _, median, _, count = _observations().binned_median(
+                x, y_out, np.asarray(model_edges), target.min_count, MEDIAN_N_BOOT, MEDIAN_SEED
+            )
+        except ValueError as exc:
+            raise ObservedError(f"table {target.table!r}: {exc}") from exc
+        kept = np.isfinite(x) & np.isfinite(y_out)
+        bins = np.full(rows.size, -1)
+        bins[kept] = _bin_index(x[kept], np.asarray(model_edges))
+        data: dict[str, Any] = {}
+        if TABLE_OBJECTS in error_model.requires:
+            data[TABLE_OBJECTS] = TableObjects(
+                table=target.table,
+                rows=target.rows,
+                x=_read_only(x),
+                y=_read_only(y),
+                x_scale=None,
+                y_scale=y_conversion.scale,
+                declared_edges=tuple(edges),
+                model_edges=tuple(model_edges),
+                min_count=target.min_count,
+            )
+        sigma = error_model.sigma(data, columns)
+        base = {
+            "target_kind": self.name,
+            "target": target.describe(),
+            "min_count": target.min_count,
+        }
+        result = []
+        for index, column in enumerate(columns):
+            note = None
+            if count[index] < target.min_count:
+                note = (
+                    f"the bin holds {int(count[index])} table object(s), fewer than min_count "
+                    f"{target.min_count}"
+                )
+            result.append(
+                ObservedColumn(
+                    column=column,
+                    value=float(median[index]),
+                    sigma=float(sigma[index]),
+                    provenance={
+                        **base,
+                        "rows": rows[bins == index].tolist(),
+                        "error_model": error_model.provenance,
+                    },
+                    note=note,
+                )
+            )
+        return Observed(tuple(result), _non_positive_note(int(np.count_nonzero(non_positive))))
+
+    def __repr__(self) -> str:
+        return f"<target kind {self.name}>"
+
+
+def _cells(pair: tuple[Conversion, np.ndarray], rows: tuple[int, ...]) -> TableCells:
+    """One declared column's converted cells at ``rows``."""
+    conversion, values = pair
+    return TableCells(
+        column=conversion.column,
+        role=conversion.role,
+        scale=conversion.scale,
+        values=tuple(float(values[row]) for row in rows),
+    )
+
+
+@dataclass(frozen=True)
+class AnalyticTarget:
+    """A statistic's ``analytic`` target.
+
+    Attributes:
+        function: The registered target function's name.
+        params: Its declared parameters, ``(name, value)`` in spec order.
+        label: What the result is (a fitting formula, a theoretical prediction).
+        note: Where it comes from.
+        layout: The statistic's layout (``bins`` or ``snapshots``).
+        snapshots: The statistic's snapshots, in spec order.
+        redshifts: Their redshifts.
+        callable: The target function itself.
+    """
+
+    function: str
+    params: tuple[tuple[str, Any], ...]
+    label: str
+    note: str
+    layout: str
+    snapshots: tuple[int, ...]
+    redshifts: tuple[float, ...]
+    callable: Callable[..., Any] = field(compare=False, repr=False)
+
+    @property
+    def table_columns(self) -> dict[str, TableColumn]:
+        """None: an analytic target reads no table."""
+        return {}
+
+    @property
+    def files(self) -> tuple[tuple[str, str], ...]:
+        """None: an analytic target reads no file."""
+        return ()
+
+    @property
+    def components(self) -> tuple[tuple[str, str], ...]:
+        """Its target function."""
+        return ((TARGET_FUNCTION, self.function),)
+
+
+def _is_parameter_value(value: Any) -> bool:
+    """True for a finite number, a string or a boolean."""
+    if isinstance(value, (bool, str)):
+        return True
+    return isinstance(value, (int, float)) and math.isfinite(value)
+
+
+class Analytic:
+    """The ``analytic`` target kind (see the module docstring)."""
+
+    name = "analytic"
+    default = False
+
+    def parse(
+        self,
+        entry: Mapping[str, Any],
+        needs: TargetNeeds,
+        definition: Any,
+        ctx: TargetParseContext,
+    ) -> AnalyticTarget:
+        """Validate an ``analytic`` target block (its keys but ``kind``)."""
+        ctx.check_keys(entry, ANALYTIC_KEYS)
+        function, callable_ = ctx.target_function(entry["function"], "function")
+        params = []
+        for name, value in ctx.mapping(entry["params"], "params").items():
+            key = f"params.{name}"
+            if not isinstance(name, str) or not name.isidentifier() or keyword.iskeyword(name):
+                ctx.refuse(key, "a parameter name must be a Python identifier")
+            if name in RESERVED_PARAMETERS:
+                ctx.refuse(key, f"{name!r} is an argument every target function receives")
+            if not _is_parameter_value(value):
+                ctx.refuse(key, f"must be a finite number, a string or a boolean, found {value!r}")
+            params.append((name, value))
+        return AnalyticTarget(
+            function=function,
+            params=tuple(params),
+            label=ctx.one_line(entry["label"], "label"),
+            note=ctx.one_line(entry["note"], "note"),
+            layout=needs.layout,
+            snapshots=tuple(ctx.statistic_snapshots),
+            redshifts=tuple(ctx.statistic_redshifts),
+            callable=callable_,
+        )
+
+    def provides(self, target: AnalyticTarget) -> frozenset[str]:
+        """None: an analytic target hands an error model no data."""
+        return frozenset()
+
+    def model_coordinate(
+        self, target: AnalyticTarget, values: tuple[float, ...], ctx: CoordinateContext
+    ) -> tuple[float, ...]:
+        """The identity: an analytic target's edges are declared in model coordinates."""
+        return tuple(float(value) for value in values)
+
+    def observed(
+        self,
+        target: AnalyticTarget,
+        target_columns: tuple[TargetColumn, ...],
+        error_model: ErrorModelUse,
+    ) -> Observed:
+        """Per target column: the function's value, its sigma and the provenance.
+
+        Raises:
+            ExtensionError: If the function does not give one number per column.
+        """
+        columns = tuple(target_columns)
+        centres = None
+        if target.layout == "bins":
+            centres = np.array([column.centre for column in columns], dtype=np.float64)
+        params = dict(target.params)
+        answer = target.callable(centres, target.snapshots, target.redshifts, **params)
+        try:
+            values = np.asarray(answer, dtype=np.float64)
+        except (TypeError, ValueError):
+            values = None
+        if values is None or values.shape != (len(columns),):
+            raise ExtensionError(
+                f"target function {target.function!r} gave {answer!r}; it must give one number "
+                f"per column ({len(columns)})"
+            )
+        sigma = error_model.sigma({}, columns)
+        provenance = {
+            "target_kind": self.name,
+            "function": target.function,
+            "params": params,
+            "label": target.label,
+            "note": target.note,
+            "error_model": error_model.provenance,
+        }
+        return Observed(
+            tuple(
+                ObservedColumn(
+                    column=column,
+                    value=float(values[index]),
+                    sigma=float(sigma[index]),
+                    provenance=provenance,
+                    note=(
+                        None
+                        if math.isfinite(values[index])
+                        else f"the target function gave {float(values[index])!r}"
+                    ),
+                )
+                for index, column in enumerate(columns)
+            ),
+            (),
         )
 
     def __repr__(self) -> str:
         return f"<target kind {self.name}>"
 
 
-TARGET_KINDS = (Table(),)
+TARGET_KINDS = (Table(), Analytic())
 """The built-in target kinds, in the order they are registered."""
 
 

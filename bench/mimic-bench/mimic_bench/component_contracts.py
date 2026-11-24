@@ -3,9 +3,9 @@
 :mod:`mimic_bench.extensions` holds the registry, the extension loader and the reduction-side
 contracts (statistic kinds), and is hashed into the reducer-set identity. This module holds the
 contracts of the components that compare a statistic with a target and turn its reductions into
-training columns: target kinds and target columns here, and error models, the capability data a
-target hands an error model, target functions and column transforms as they are added beside them.
-It is not hashed into the reducer-set identity, so a change here, or in a component written against
+training columns: target kinds, target columns, error models, the capability data a target hands
+an error model and target functions here, and column transforms as they are added beside them. It
+is not hashed into the reducer-set identity, so a change here, or in a component written against
 it, never invalidates a stored reduction; such components live in their own extension files (the
 file-split rule of :mod:`mimic_bench.extensions`).
 
@@ -20,8 +20,9 @@ but cannot be compared with anything. A target kind (:class:`TargetKind`) has th
 
 * ``name``: the kind's name, the value of a target's ``kind`` key;
 * ``default``: a boolean; True for at most one registered target kind;
-* ``provides``: the set of capability names it can hand an error model (for example
-  ``table_rows``, ``table_objects``);
+* ``provides(target) -> frozenset[str]``: the capabilities (:data:`CAPABILITIES`) this parsed
+  target can hand an error model; an error model whose ``requires`` it does not hold is refused
+  for it;
 * ``parse(entry, needs, definition, ctx) -> target``: validate the target block (every key but
   ``kind``) and return the parsed target, a frozen value. ``needs`` is the statistic kind's
   :class:`~mimic_bench.extensions.TargetNeeds`, which a target reads instead of the statistic
@@ -33,11 +34,71 @@ but cannot be compared with anything. A target kind (:class:`TargetKind`) has th
   :class:`CoordinateContext`. The result enters the reducer-set identity (as the statistic's
   model-space edges), so a change to this method shows in the identity although target-kind code
   is not hashed;
-* ``observed(target, target_columns, error_model)``: per :class:`TargetColumn`, the target value
-  in the statistic's output space, its sigma from the error model and the provenance.
+* ``observed(target, target_columns, error_model) -> Observed``: per :class:`TargetColumn` (in
+  the order given), the target value in the statistic's output space
+  (:attr:`~mimic_bench.extensions.TargetNeeds.value_scale`), its sigma from the error model and the
+  provenance (:class:`Observed`). ``error_model`` is an :class:`ErrorModelUse`; the kind builds
+  the capability data its ``requires`` names (each one the kind ``provides`` for the target) and
+  calls ``error_model.sigma(data, target_columns)``. A value or sigma it cannot give is NaN, with
+  a note saying why (:attr:`ObservedColumn.note`); an input it cannot serve at all is refused by
+  raising :class:`ObservedError`. It must be pure, as every component method.
 
-Target columns
---------------
+A parsed target (what ``parse`` returns) is a frozen value with three attributes the core reads
+(:class:`ParsedTarget`): ``table_columns``, ``files`` and ``components``.
+
+Error models
+------------
+
+An error model (:class:`ErrorModel`) gives each column of a statistic its sigma, from what a target
+hands it. It is registered under a unique name (a fit definition's ``error_model.kind``) and has
+these attributes (:data:`mimic_bench.extensions.ERROR_MODEL_ATTRIBUTES`):
+
+* ``name``: its name;
+* ``requires``: the capabilities (a frozenset of :data:`CAPABILITIES`) it needs a target to
+  provide; empty for one that reads no table;
+* ``scales``: the ``(table scale, output scale)`` pairs it supports, a frozenset. The table scale
+  is the scale of the table cells it reads (``linear`` or ``log10``, the scale of their declared
+  conversion), or None for a model that reads none; the output scale is the statistic's
+  :attr:`~mimic_bench.extensions.TargetNeeds.value_scale`;
+* ``parse(entry, target, ctx) -> model``: validate the fit definition's ``error_model`` block (every
+  key but ``kind``) for one statistic's parsed target and return the parsed model, a frozen value
+  with the attributes of :class:`ParsedErrorModel` (``table_scale``, ``provenance``). ``ctx`` is an
+  :class:`ErrorModelParseContext`: its ``refuse`` raises the fit-definition loader's error naming
+  the file and dotted key, and its ``column`` resolves a table column the target declares (a
+  column the target does not declare is refused, naming both);
+* ``sigma(model, data, target_columns) -> numpy array``: one sigma per target column, in the
+  statistic's output space; ``data`` maps each capability of ``requires`` to its data
+  (:class:`TableRows` for ``table_rows``, :class:`TableObjects` for ``table_objects``). A sigma it
+  cannot give (a sparse bin, a missing table error) is NaN.
+
+Compatibility is decided by the core from these attributes only, never from a name: an error model
+whose ``requires`` the target does not ``provide`` is refused, and so is one whose parsed
+``table_scale`` paired with the statistic's output scale is not in its ``scales``; each refusal
+names both components.
+
+The capability data
+-------------------
+
+``table_rows`` (:data:`TABLE_ROWS`): for a table holding one row per column, :class:`TableRows`:
+per target column, the matched row indices and each declared table column's converted cells
+(:class:`TableCells`: the value ``y``, the coordinate ``x``, ``err``, ``err_low``, ``err_high`` and
+every further column the target declares, each converted by its role's declared conversion, with
+its scale). ``table_objects`` (:data:`TABLE_OBJECTS`): for a table holding one row per object,
+:class:`TableObjects`: the converted per-object x and y arrays with their scales, the declared and
+model-space bin edges and ``min_count``, the fewest objects a bin needs (a statistic kind whose
+:class:`~mimic_bench.extensions.TargetNeeds` has ``rows: objects`` gives its definition a
+``min_count`` attribute, which a table target reads).
+
+Target functions
+----------------
+
+A target function (:class:`TargetFunction`) is a callable registered under a name
+(:meth:`mimic_bench.extensions.Registry.register_target_function`), which an analytic target names.
+It is called as ``function(centres, snapshots, redshifts, **params)``: ``centres`` the statistic's
+model-space column centres (a float64 array, one per bin) or None for snapshot columns,
+``snapshots`` and ``redshifts`` the statistic's snapshots and their redshifts (tuples, in spec
+order), and ``params`` the target's declared parameters. It returns one target value per column in
+the statistic's output space, and must be pure.
 
 A statistic's columns are named by one function, :func:`target_columns`, and nowhere else: the
 target side and the column transforms both receive its output, so their labels agree.
@@ -49,14 +110,33 @@ Usage:
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+import json
+from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Mapping, NoReturn, Protocol
+from typing import Any, Callable, Mapping, NoReturn, Protocol, Sequence
 
+import numpy as np
 from mimic_bench.extensions import ExtensionError, ParseContext, TargetNeeds
 
 LABEL_FORMAT = "%.6g"
 """How each declared edge is written in a bin column's label."""
+
+TABLE_ROWS = "table_rows"
+"""The capability of a table holding one row per column: :class:`TableRows`."""
+
+TABLE_OBJECTS = "table_objects"
+"""The capability of a table holding one row per object: :class:`TableObjects`."""
+
+CAPABILITIES = (TABLE_ROWS, TABLE_OBJECTS)
+"""The capability names a target kind may provide and an error model may require."""
+
+TABLE_SCALES = ("linear", "log10")
+"""The scales of a table's value or error cells (a coordinate cell has none)."""
+
+
+class ObservedError(ValueError):
+    """An input a target kind's ``observed`` cannot serve; the fit-definition loader reports it as
+    a refusal naming the file and the statistic."""
 
 
 @dataclass(frozen=True)
@@ -96,13 +176,53 @@ class TargetParseContext(ParseContext, Protocol):
         """Refuse the statistic's declared edges (edge ``index``, or all of them when None),
         under the key the statistic kind read them from."""
 
+    def target_function(self, value: Any, key: str) -> tuple[str, Callable[..., Any]]:
+        """The name and callable of the target function ``value`` names, refused under ``key``
+        unless the spec's registry holds it."""
+
+
+@dataclass(frozen=True)
+class TableColumn:
+    """A table column a parsed target declares, as an error model resolves it.
+
+    Attributes:
+        name: The table column.
+        role: The role naming it (``x``, ``y``, ``err``, ``err_low``, ``err_high``), or
+            ``columns.<name>`` for a further column.
+        scale: ``linear`` or ``log10`` for a value or error column; None for the coordinate.
+    """
+
+    name: str
+    role: str
+    scale: str | None
+
+
+class ParsedTarget(Protocol):
+    """What the core reads of a parsed target (a target kind's ``parse`` result).
+
+    Attributes:
+        table_columns: Each table column the target declares (by a role or as a further column)
+            to its :class:`TableColumn`; empty for a target that reads no table.
+        files: ``(path, sha256)`` of each file the target read, the path relative to the
+            repository root, the digest of the bytes read; empty for a target that reads none.
+        components: ``(component type, name)`` of each registered component the target calls
+            beyond its own kind (an analytic target's target function), so the fit-definition
+            identity can hash the file that registered it.
+    """
+
+    table_columns: Mapping[str, TableColumn]
+    files: tuple[tuple[str, str], ...]
+    components: tuple[tuple[str, str], ...]
+
 
 class TargetKind(Protocol):
     """A target kind: the contract in the module docstring, attribute by attribute."""
 
     name: str
     default: bool
-    provides: frozenset[str]
+
+    def provides(self, target: Any) -> frozenset[str]:
+        """The capabilities this parsed target can hand an error model."""
 
     def parse(
         self,
@@ -118,7 +238,9 @@ class TargetKind(Protocol):
     ) -> tuple[float, ...]:
         """Declared coordinates in model space."""
 
-    def observed(self, target: Any, target_columns: tuple[TargetColumn, ...], error_model: Any):
+    def observed(
+        self, target: Any, target_columns: tuple[TargetColumn, ...], error_model: ErrorModelUse
+    ) -> Observed:
         """Per target column: the target value, its sigma and the provenance."""
 
 
@@ -194,3 +316,261 @@ def target_columns(statistic: Any) -> tuple[TargetColumn, ...]:
     if repeated:
         raise ExtensionError(f"statistic {name!r}: column label(s) {repeated} are not unique")
     return columns
+
+
+@dataclass(frozen=True)
+class TableCells:
+    """One declared table column's converted cells for one target column.
+
+    Attributes:
+        column: The table column.
+        role: The role naming it, as :attr:`TableColumn.role`.
+        scale: Its scale, as :attr:`TableColumn.scale`.
+        values: The converted cell of each matched row, in row order (NaN for an empty cell).
+    """
+
+    column: str
+    role: str
+    scale: str | None
+    values: tuple[float, ...]
+
+
+@dataclass(frozen=True)
+class TableRowsColumn:
+    """The rows of a one-row-per-column table matched to one target column.
+
+    Attributes:
+        label: The target column's label.
+        rows: The 0-based data rows matched to it (one, unless a snapshot match names several).
+        value: The value column's (``y``) cells.
+        cells: Every declared table column's cells, by table column.
+    """
+
+    label: str
+    rows: tuple[int, ...]
+    value: TableCells
+    cells: Mapping[str, TableCells]
+
+
+@dataclass(frozen=True)
+class TableRows:
+    """The ``table_rows`` capability data.
+
+    Attributes:
+        table: The table's stem.
+        columns: One entry per target column, in the order of the target columns given.
+    """
+
+    table: str
+    columns: tuple[TableRowsColumn, ...]
+
+
+@dataclass(frozen=True)
+class TableObjects:
+    """The ``table_objects`` capability data.
+
+    Attributes:
+        table: The table's stem.
+        rows: The 0-based data rows of the objects, in table order.
+        x: The converted coordinate of each object (read-only float64), in model coordinates.
+        y: The converted value of each object (read-only float64).
+        x_scale: None: the coordinate has no scale.
+        y_scale: ``linear`` or ``log10``: the scale of :attr:`y`.
+        declared_edges: The statistic's bin edges as declared.
+        model_edges: The same edges in model coordinates (the bins :attr:`x` falls in).
+        min_count: The fewest objects a bin needs (the statistic definition's ``min_count``).
+    """
+
+    table: str
+    rows: tuple[int, ...]
+    x: np.ndarray = field(compare=False)
+    y: np.ndarray = field(compare=False)
+    x_scale: str | None
+    y_scale: str
+    declared_edges: tuple[float, ...]
+    model_edges: tuple[float, ...]
+    min_count: int
+
+
+class TargetFunction(Protocol):
+    """A target function: the contract in the module docstring."""
+
+    def __call__(
+        self,
+        centres: np.ndarray | None,
+        snapshots: tuple[int, ...],
+        redshifts: tuple[float, ...],
+        **params: Any,
+    ) -> Sequence[float]:
+        """One target value per column, in the statistic's output space."""
+
+
+class ParsedErrorModel(Protocol):
+    """What the core reads of a parsed error model (an error model's ``parse`` result).
+
+    Attributes:
+        table_scale: The scale of the table cells its ``sigma`` reads, or None when it reads none.
+        provenance: How its sigma is made, as canonical JSON-able data (mappings with string keys,
+            lists, strings, finite numbers, booleans, None): its parameters, the columns it
+            reads, and, for an assumed error, ``assumed: true`` with its label.
+    """
+
+    table_scale: str | None
+    provenance: Mapping[str, Any]
+
+
+class ErrorModelParseContext(Protocol):
+    """What an error model's ``parse`` receives. Every ``key`` is relative to the ``error_model``
+    block; a refusal names the fit-definition file and the full dotted key.
+
+    Attributes:
+        path: The dotted key of the block, for example ``statistics[0].error_model``.
+        statistic: The statistic's name.
+        output_scale: The statistic's output scale (its ``TargetNeeds.value_scale``).
+    """
+
+    path: str
+    statistic: str
+    output_scale: str
+
+    def refuse(self, key: str, message: str) -> NoReturn:
+        """Raise the loader's error naming the file and ``path.key``."""
+
+    def check_keys(
+        self, entry: Mapping[str, Any], required: Sequence[str], optional: Sequence[str] = ()
+    ) -> None:
+        """Refuse a key of ``entry`` that is neither required nor optional, then a missing one."""
+
+    def number(self, value: Any, key: str) -> float:
+        """``value`` if it is a finite number (not a boolean)."""
+
+    def integer(self, value: Any, key: str, *, minimum: int) -> int:
+        """``value`` if it is an integer of at least ``minimum``."""
+
+    def sequence(self, value: Any, key: str) -> list:
+        """``value`` if it is a non-empty list."""
+
+    def one_line(self, value: Any, key: str) -> str:
+        """``value`` if it is a non-empty, single-line string."""
+
+    def column(self, value: Any, key: str) -> TableColumn:
+        """The table column ``value`` names, refused under ``key`` unless the target declares it
+        (naming the column and the target's declared columns)."""
+
+    def role(self, role: str) -> TableColumn | None:
+        """The table column the target names with ``role``, or None."""
+
+
+class ErrorModel(Protocol):
+    """An error model: the contract in the module docstring, attribute by attribute."""
+
+    name: str
+    requires: frozenset[str]
+    scales: frozenset[tuple[str | None, str]]
+
+    def parse(self, entry: Mapping[str, Any], target: Any, ctx: ErrorModelParseContext) -> Any:
+        """The parsed model, a :class:`ParsedErrorModel`."""
+
+    def sigma(
+        self, model: Any, data: Mapping[str, Any], target_columns: tuple[TargetColumn, ...]
+    ) -> np.ndarray:
+        """One sigma per target column, in the statistic's output space."""
+
+
+@dataclass(frozen=True)
+class ErrorModelUse:
+    """An error model parsed for one statistic of a fit definition: what a target kind's
+    ``observed`` receives.
+
+    Attributes:
+        name: The error model's registered name.
+        source: The file that registered it (a built-in module's name or an extension file).
+        component: The registered :class:`ErrorModel`.
+        model: Its parsed model (a :class:`ParsedErrorModel`).
+    """
+
+    name: str
+    source: str
+    component: Any = field(compare=False, repr=False)
+    model: Any
+
+    @property
+    def requires(self) -> frozenset[str]:
+        """The capabilities the error model needs."""
+        return frozenset(self.component.requires)
+
+    @property
+    def provenance(self) -> dict[str, Any]:
+        """The error model's name and its parsed model's provenance (a ``name`` key in the
+        parsed provenance gives way to the registered name)."""
+        return {**dict(self.model.provenance), "name": self.name}
+
+    def sigma(
+        self, data: Mapping[str, Any], target_columns: tuple[TargetColumn, ...]
+    ) -> np.ndarray:
+        """The error model's sigma per target column, checked against its contract.
+
+        Raises:
+            ExtensionError: Naming the model and its source, if ``data`` does not hold exactly the
+                capabilities it requires, or the answer is not one number per column.
+        """
+        if set(data) != set(self.requires):
+            raise ExtensionError(
+                f"error model {self.name!r} ({self.source}) requires {sorted(self.requires)} but "
+                f"was handed {sorted(data)}"
+            )
+        result = self.component.sigma(self.model, data, tuple(target_columns))
+        try:
+            sigma = np.asarray(result, dtype=np.float64)
+        except (TypeError, ValueError):
+            sigma = None
+        if sigma is None or sigma.shape != (len(target_columns),):
+            raise ExtensionError(
+                f"error model {self.name!r} ({self.source}): sigma() gave {result!r}; it must give "
+                f"one number per target column ({len(target_columns)})"
+            )
+        return sigma
+
+
+@dataclass(frozen=True)
+class ObservedColumn:
+    """One target column's observed value.
+
+    Attributes:
+        column: The target column.
+        value: The target value in the statistic's output space (NaN when there is none).
+        sigma: Its sigma from the error model, in the same space (NaN when there is none).
+        provenance: Where both come from, canonical JSON-able data: the target's provenance (its
+            kind; the table and this column's rows, or the function, params and label) and the
+            error model's.
+        note: Why the value or sigma is NaN, or None.
+    """
+
+    column: TargetColumn
+    value: float
+    sigma: float
+    provenance: Mapping[str, Any]
+    note: str | None
+
+
+@dataclass(frozen=True)
+class Observed:
+    """What a target kind's ``observed`` returns.
+
+    Attributes:
+        columns: One :class:`ObservedColumn` per target column, in the order given.
+        notes: Statistic-level reports, for example how many non-positive linear values became
+            NaN in a log10 output space.
+    """
+
+    columns: tuple[ObservedColumn, ...]
+    notes: tuple[str, ...]
+
+
+def canonical_json(value: Any) -> str:
+    """``value`` as canonical JSON: sorted keys, no spaces, NaN and infinity refused.
+
+    Raises:
+        ValueError: If ``value`` is not JSON-able or holds a non-finite number.
+    """
+    return json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False)
