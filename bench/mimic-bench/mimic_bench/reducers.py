@@ -19,7 +19,9 @@ converted. The reductions store these unit texts beside their arrays.
 
 Galaxy selection, the same for every kind: every galaxy of the snapshot is passed in, central,
 satellite and orphan alike. :func:`mass_function` counts the galaxies with a positive mass and
-reports how many had zero mass; :func:`density` sums every galaxy's value, zeros included;
+reports how many had zero mass; :func:`density` sums every galaxy's value, zeros included, and
+:func:`sums` gives that raw sum with the sum of the squares (the Poisson variance of a sum of
+galaxy contributions, free of the volume);
 :func:`binned_median` uses the galaxies with both properties positive (a zero becomes NaN through
 :func:`log10_or_nan`), gives the median and the 16th and 84th percentiles of log y of exactly that
 set per bin, and reports how many it dropped, per bin of x when x is positive and in one total
@@ -34,6 +36,7 @@ Usage:
     counts, phi, n_zero = mass_function(masses_msun, model_edges, volume)
     result = binned_median(log10_or_nan(x), log10_or_nan(y), model_edges, min_count=5)
     rho = density(rates_msun_per_yr, volume)
+    total, total_sq = sums(rates_msun_per_yr)
 """
 
 from __future__ import annotations
@@ -280,3 +283,23 @@ def density(values: np.ndarray, volume_phys: float) -> float:
     """
     array = _checked(values, "density: values")
     return float(np.sum(array) / _checked_volume(volume_phys))
+
+
+def sums(values: np.ndarray) -> tuple[float, float]:
+    """The sum of every galaxy's value, zeros included, and the sum of their squares.
+
+    Both are h-free and free of the volume: ``sum(x_i)`` in the values' units (Msun or Msun/yr)
+    and ``sum(x_i^2)`` in those units squared. Their ratio ``sum(x_i^2) / sum(x_i)^2`` is the
+    relative Poisson variance of the sum of galaxy contributions, which the volume cancels from.
+
+    Args:
+        values: Linear h-free values of every galaxy of the snapshot.
+
+    Returns:
+        ``(sum(values), sum(values**2))``, both 0.0 for no galaxies.
+
+    Raises:
+        ReductionError: For a negative or non-finite value.
+    """
+    array = _checked(values, "sums: values")
+    return float(np.sum(array)), float(np.sum(array * array))

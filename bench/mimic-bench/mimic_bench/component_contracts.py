@@ -4,10 +4,10 @@
 contracts (statistic kinds), and is hashed into the reducer-set identity. This module holds the
 contracts of the components that compare a statistic with a target and turn its reductions into
 training columns: target kinds, target columns, error models, the capability data a target hands
-an error model and target functions here, and column transforms as they are added beside them. It
-is not hashed into the reducer-set identity, so a change here, or in a component written against
-it, never invalidates a stored reduction; such components live in their own extension files (the
-file-split rule of :mod:`mimic_bench.extensions`).
+an error model, target functions and column transforms. It is not hashed into the reducer-set
+identity, so a change here, or in a component written against it, never invalidates a stored
+reduction; such components live in their own extension files (the file-split rule of
+:mod:`mimic_bench.extensions`).
 
 The target-kind contract
 ------------------------
@@ -107,6 +107,36 @@ the statistic's output space, and must be pure.
 
 A statistic's columns are named by one function, :func:`target_columns`, and nowhere else: the
 target side and the column transforms both receive its output, so their labels agree.
+
+Column transforms
+-----------------
+
+A column transform (:class:`ColumnTransform`) turns one run's stored reduction of a statistic into
+the statistic's training columns: one value and one noise variance per column, in the statistic's
+output space (:attr:`~mimic_bench.extensions.TargetNeeds.value_scale`). It is registered under the
+name of the statistic kind it serves
+(:meth:`mimic_bench.extensions.Registry.register_column_transform`), one per kind (the registry
+refuses a second), and has one attribute
+(:data:`mimic_bench.extensions.COLUMN_TRANSFORM_ATTRIBUTES`):
+
+* ``columns(definition, reduction, target_columns) -> Sequence[Column]``: ``definition`` is the
+  statistic's parsed definition (its kind's ``parse``); ``reduction`` is the mapping the kind's
+  ``reduce`` returned for one run, as the store holds it (read back from JSON, so arrays are lists
+  and a NaN is None: :func:`stored_floats` reads such a list); ``target_columns`` is
+  :func:`target_columns` of the statistic. It returns one :class:`Column` per target column, in
+  the same order, each the target column with only ``y`` and ``variance`` attached
+  (:func:`column_of`): the core refuses an answer whose columns differ from the target columns in
+  number, order, label, statistic, group, centre or snapshot. ``y`` is the run's value, NaN where
+  the run has none (an empty bin, a zero sum); ``variance`` is its noise variance in output units
+  squared, which must be finite and non-negative wherever ``y`` is finite (the core refuses
+  otherwise) and is ignored where ``y`` is NaN. The core floors every variance at its own floor
+  (``mimic_bench.training.VARIANCE_FLOOR``) and counts what it floored, so a transform gives the
+  formula's value (zero included). It must be pure.
+
+A statistic whose kind has no column transform cannot be emulated: training refuses it, naming the
+statistic. Transforms are not hashed into the reducer-set identity (a change to a variance formula
+never forces a new Mimic run); they are hashed into the training identity
+(``mimic_bench.training``) instead, so an emulator records which formulas made its data.
 
 Usage:
     columns = target_columns(spec.statistics[0])
@@ -282,6 +312,58 @@ class Column(TargetColumn):
 
     y: float
     variance: float
+
+
+def column_of(target_column: TargetColumn, y: float, variance: float) -> Column:
+    """``target_column`` with a run's value ``y`` and noise variance ``variance`` attached: what a
+    column transform returns per target column."""
+    return Column(
+        label=target_column.label,
+        statistic=target_column.statistic,
+        group=target_column.group,
+        centre=target_column.centre,
+        snapshot=target_column.snapshot,
+        y=float(y),
+        variance=float(variance),
+    )
+
+
+def stored_floats(values: Any, count: int | None = None) -> np.ndarray:
+    """A stored reduction's list of numbers as a float64 array, each None (a NaN the store wrote
+    as JSON null) as NaN.
+
+    Args:
+        values: A list of numbers or None (or a number, read as one element).
+        count: The length it must have, or None for any.
+
+    Raises:
+        ValueError: If ``values`` is not numbers and None, or its length is not ``count``.
+    """
+    items = values if isinstance(values, (list, tuple, np.ndarray)) else [values]
+    numbers = []
+    for item in items:
+        if item is None:
+            numbers.append(np.nan)
+        elif isinstance(item, (bool, np.bool_)) or not isinstance(item, (int, float, np.number)):
+            raise ValueError(f"a stored value {item!r} is not a number or null")
+        else:
+            numbers.append(float(item))
+    array = np.asarray(numbers, dtype=np.float64)
+    if count is not None and array.size != count:
+        raise ValueError(f"{array.size} stored values for {count} columns")
+    return array
+
+
+class ColumnTransform(Protocol):
+    """A column transform: the contract in the module docstring."""
+
+    def columns(
+        self,
+        definition: Any,
+        reduction: Mapping[str, Any],
+        target_columns: tuple[TargetColumn, ...],
+    ) -> Sequence[Column]:
+        """One :class:`Column` per target column, in order: the run's value and noise variance."""
 
 
 def target_columns(statistic: Any) -> tuple[TargetColumn, ...]:

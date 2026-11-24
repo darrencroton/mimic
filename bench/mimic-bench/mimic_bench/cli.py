@@ -21,6 +21,11 @@ Stages:
                     (:mod:`mimic_bench.store`). It first prints the run-file keys the spec holds
                     at the template's values. A key that failed before is reported and skipped
                     unless ``--retry-failed`` re-runs it as a new attempt.
+    emulate         Fit the multi-output emulator to the store's verified runs of the named
+                    design sets, reduced under the spec's reducer set, and save it in the store:
+                    ``emulate --spec <calibration spec> --train <set>[,<set>] [--restarts 1]
+                    [--seed 0] [--workers 1]`` (:mod:`mimic_bench.multi_emulator`). It prints the
+                    emulator id and the supported and unsupported columns.
 
 Exit status is 0 on success, 1 when a stage's verdict is a fail (stages that give one) and 2
 on an error: an invalid spec, design or constraint table, an unreadable or altered file, a
@@ -31,7 +36,11 @@ metadata, a refused extension file, a design set name that is not one safe path 
 stored design that differs from the rebuilt one or an unknown set, a locked store); 2 otherwise (a
 failed run or reduction, a failed key skipped without ``--retry-failed``, a failed check of the
 trees, executable, template, simulation metadata or helpers before or during the command, a commit
-or version mismatch, an interruption).
+or version mismatch, an interruption). ``emulate`` exits 0 when the emulator is fitted and saved; 1
+for a refused input (an invalid calibration spec or parameter metadata, a refused extension file or
+column transform, an unknown or unstored design set or a stored design that differs from the
+spec's, a statistic without a column transform, no usable run or no supported column, a locked
+store); 2 otherwise (a usage mistake, an unexpected exception).
 """
 
 from __future__ import annotations
@@ -40,7 +49,7 @@ import argparse
 import sys
 import traceback
 from pathlib import Path
-from typing import Sequence
+from typing import Callable, Sequence
 
 from mimic_bench import __version__
 from mimic_bench.analyse import AnalyseError, run_analyse
@@ -56,11 +65,13 @@ from mimic_bench.design import DesignError, SobolDesignError, build_design, writ
 from mimic_bench.extensions import ExtensionError
 from mimic_bench.manifest import ManifestError
 from mimic_bench.metadata import MetadataError
+from mimic_bench.multi_emulator import EmulatorError, emulate_command
 from mimic_bench.provenance import read_spec_inputs
 from mimic_bench.runfile import RunFileError
 from mimic_bench.spec import SpecError, load_spec
 from mimic_bench.statistics import StatisticError
 from mimic_bench.store import RUN_TIMEOUT_S, StoreError, StoreLockedError, run_command
+from mimic_bench.training import TrainingError
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 """The Mimic repository this package lives in (``bench/mimic-bench/mimic_bench/cli.py`` is three
@@ -130,10 +141,16 @@ REFUSED_INPUT_ERRORS = (
     MetadataError,
     SobolDesignError,
     StoreLockedError,
+    TrainingError,
+    EmulatorError,
 )
-"""Errors the ``run`` stage reports as ``error: <message>`` and exit status 1: an input the user
-can fix (only ``run`` raises them; an :class:`~mimic_bench.extensions.ExtensionError` is a refused
-extension file or a component breaking its contract, raised as a spec is loaded)."""
+"""Errors the ``run`` and ``emulate`` stages report as ``error: <message>`` and exit status 1: an
+input the user can fix (only those stages raise them; an
+:class:`~mimic_bench.extensions.ExtensionError` is a refused extension file or a component breaking
+its contract, raised as a spec is loaded or a column transform is called; a
+:class:`~mimic_bench.training.TrainingError` or
+:class:`~mimic_bench.multi_emulator.EmulatorError` is training data or an emulator that cannot be
+made as asked)."""
 
 
 def _run_run(args: argparse.Namespace) -> int:
@@ -154,6 +171,38 @@ def _run_run(args: argparse.Namespace) -> int:
     except StoreError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return EXIT_ERROR
+
+
+def _run_emulate(args: argparse.Namespace) -> int:
+    """Run the ``emulate`` stage: fit and save the emulator of the named design sets."""
+    sets = [name.strip() for name in args.train.split(",")]
+    try:
+        return emulate_command(
+            args.spec,
+            REPO_ROOT,
+            sets,
+            restarts=args.restarts,
+            seed=args.seed,
+            workers=args.workers,
+        )
+    except REFUSED_INPUT_ERRORS as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return EXIT_FAIL
+
+
+def _count(minimum: int) -> Callable[[str], int]:
+    """An argparse type: an integer of at least ``minimum`` (a usage mistake otherwise)."""
+
+    def parse(text: str) -> int:
+        try:
+            value = int(text)
+        except ValueError:
+            value = None
+        if value is None or value < minimum:
+            raise argparse.ArgumentTypeError(f"must be an integer of at least {minimum}")
+        return value
+
+    return parse
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -224,6 +273,26 @@ def build_parser() -> argparse.ArgumentParser:
         "reported, skipped and counted, and run exits 2",
     )
     run.set_defaults(handler=_run_run)
+    emulate = stages.add_parser(
+        "emulate", help="fit and save the multi-output emulator of a store's design sets"
+    )
+    emulate.add_argument("--spec", type=Path, required=True, help="calibration spec (YAML)")
+    emulate.add_argument(
+        "--train", required=True, help="comma-separated design sets to train on, e.g. 'design'"
+    )
+    emulate.add_argument(
+        "--restarts",
+        type=_count(0),
+        default=1,
+        help="optimiser restarts per column beyond the first (default 1)",
+    )
+    emulate.add_argument(
+        "--seed", type=_count(0), default=0, help="seed of the restarts (default 0)"
+    )
+    emulate.add_argument(
+        "--workers", type=_count(1), default=1, help="processes fitting columns (default 1)"
+    )
+    emulate.set_defaults(handler=_run_emulate)
     return parser
 
 

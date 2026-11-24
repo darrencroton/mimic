@@ -16,10 +16,10 @@ from __future__ import annotations
 
 from types import ModuleType
 
-from mimic_bench import error_models, statistic_kinds, target_kinds
+from mimic_bench import error_models, statistic_columns, statistic_kinds, target_kinds
 from mimic_bench.extensions import Registry
 
-MODULES: tuple[ModuleType, ...] = (statistic_kinds, target_kinds, error_models)
+MODULES: tuple[ModuleType, ...] = (statistic_kinds, target_kinds, error_models, statistic_columns)
 """The built-in component modules, in registration order."""
 
 

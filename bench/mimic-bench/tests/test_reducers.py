@@ -27,6 +27,7 @@ from mimic_bench.reducers import (  # noqa: E402
     log10_or_nan,
     mass_function,
     physical_volume,
+    sums,
 )
 
 H = 0.73
@@ -224,6 +225,28 @@ class TestDensity(unittest.TestCase):
         for bad in (-1.0, math.nan, math.inf):
             with self.subTest(bad=bad), self.assertRaises(ReductionError):
                 density(np.array([1.0, bad]), 1.0)
+
+
+class TestSums(unittest.TestCase):
+    """The raw sum of every galaxy's value and the sum of the squares, free of the volume."""
+
+    def test_known_good_sum_and_sum_of_squares(self):
+        """1 + 2 + 0 + 3 = 6 and 1 + 4 + 0 + 9 = 14; no galaxies give 0 and 0."""
+        self.assertEqual(sums(np.array([1.0, 2.0, 0.0, 3.0])), (6.0, 14.0))
+        self.assertEqual(sums(np.array([])), (0.0, 0.0))
+
+    def test_known_bad_square_of_sum_differs(self):
+        """The square of the sum (36) is not the sum of the squares (14), and the volume does not
+        enter: the density over a volume of 2 is 3, the raw sum still 6."""
+        total, total_sq = sums(np.array([1.0, 2.0, 0.0, 3.0]))
+        self.assertNotEqual(total_sq, total**2)
+        self.assertNotEqual(total, density(np.array([1.0, 2.0, 0.0, 3.0]), 2.0))
+
+    def test_known_bad_negative_or_non_finite_value_is_refused(self):
+        """A negative, NaN or infinite value is refused, as by the density."""
+        for bad in (-1.0, math.nan, math.inf):
+            with self.subTest(bad=bad), self.assertRaises(ReductionError):
+                sums(np.array([1.0, bad]))
 
 
 if __name__ == "__main__":

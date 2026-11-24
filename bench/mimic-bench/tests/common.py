@@ -22,6 +22,9 @@ import what they need from here. It holds what a shared fixture module would:
   ``metadata/output_schema.json``) in the layout Mimic's ``hdf5_reader`` reads.
 * :func:`tmp_path` and :func:`module_tmp_path` give a temporary directory removed at the end of
   the test, the class or the module.
+* :func:`write_store_design` and :func:`write_store_run` write a calibration run store by hand (a
+  design set's CSV; a run's ``record.json`` and its reduction under a reducer-set identity), for
+  the tests that read a store without running anything.
 """
 
 import copy
@@ -470,3 +473,55 @@ def write_synthetic_output(
             for number, part in enumerate(np.array_split(galaxies, file_groups)):
                 group.create_group(f"File{number:03d}").create_dataset("Galaxies", data=part)
     return master
+
+
+def write_store_design(store: Path, spec, set_name: str) -> list:
+    """Write ``<store>/designs/<set>.csv``, the design the spec builds for ``set_name``, as the
+    ``run`` command stores it; return its rows."""
+    from mimic_bench.design import sobol_design, sobol_design_text
+
+    design = sobol_design(spec, set_name)
+    path = Path(store) / "designs" / f"{set_name}.csv"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(sobol_design_text(design))
+    return list(design.rows)
+
+
+def write_store_run(
+    store: Path,
+    key: str,
+    rows: list,
+    statistics: dict,
+    identity: str,
+    *,
+    status: str = "verified",
+    failed_reduction: str | None = None,
+) -> None:
+    """Write one stored run by hand: ``<store>/runs/<key>/record.json`` listing ``rows`` (``(set,
+    row id)`` pairs) with one attempt of ``status`` (and ``failed_reduction``), and its reduction
+    under ``identity`` holding ``statistics`` (per statistic name, its stored mapping, NaN written
+    as None), as the store writes them (a record version 2 layout, trimmed to what readers use).
+    """
+    directory = Path(store) / "runs" / key
+    (directory / "reductions").mkdir(parents=True, exist_ok=True)
+    attempt = {"status": status, "failed_reduction": failed_reduction}
+    record = {
+        "record_version": 2,
+        "key": key,
+        "key_fields": {},
+        "rows": sorted([list(row) for row in rows]),
+        "attempts": [attempt],
+        "status": status,
+        "output_kept": False,
+        "reductions": {identity: {"written_utc": "2026-11-24T00:00:00+00:00"}},
+        "reduction_failures": {},
+    }
+    (directory / "record.json").write_text(json.dumps(record, indent=2))
+    reduction = {
+        "identity": identity,
+        "definition": {},
+        "code": {},
+        "run": {},
+        "statistics": statistics,
+    }
+    (directory / "reductions" / f"{identity}.json").write_text(json.dumps(reduction, indent=2))

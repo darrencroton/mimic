@@ -22,9 +22,10 @@ The kinds and their keys, all required:
   Columns: one per bin; values log10; a table target holds one row per object, which it bins
   itself.
 * ``density``: ``property``, one or more ``snapshots``. Its result: per snapshot, the sum of every
-  galaxy's value (zeros included) over the comoving h-free volume, and the galaxies summed.
-  Columns: one per snapshot; values log10 density; a table target holds the rows its per-snapshot
-  ``matches`` name.
+  galaxy's value (zeros included) over the comoving h-free volume, the galaxies summed, and the
+  raw h-free ``sum`` of their values with the ``sum_sq`` of their squares (free of the volume, so
+  a noise model's ratio ``sum_sq / sum^2`` needs no volume). Columns: one per snapshot; values
+  log10 density; a table target holds the rows its per-snapshot ``matches`` name.
 
 Every kind reads its properties converted by the core (masses in Msun, rates in Msun/yr) and lists
 no raw unit label, so a property with any other label is refused before it reaches the kind.
@@ -47,6 +48,7 @@ from mimic_bench.reducers import (
     density,
     log10_or_nan,
     mass_function,
+    sums,
 )
 
 STATISTIC_KEYS = {
@@ -268,7 +270,8 @@ class Density(_Kind):
         ctx: ReduceContext,
     ) -> dict[str, Any]:
         rows = [fields[snapshot][definition.property] for snapshot in definition.snapshots]
-        units = {row.units for row in rows}
+        units = {row.units for row in rows}.pop()
+        totals = np.array([sums(row.values) for row in rows], dtype=np.float64).reshape(-1, 2)
         return {
             "kind": self.name,
             "snapshots": list(definition.snapshots),
@@ -276,7 +279,9 @@ class Density(_Kind):
             "unit_label": rows[0].unit_label,
             "n_galaxies": np.array([row.values.size for row in rows], dtype=np.int64),
             "density": np.array([density(row.values, ctx.volume) for row in rows]),
-            "units": {"density": DENSITY_UNITS[units.pop()]},
+            "sum": totals[:, 0],
+            "sum_sq": totals[:, 1],
+            "units": {"density": DENSITY_UNITS[units], "sum": units, "sum_sq": f"({units})^2"},
         }
 
     def output_space(self, definition: DensityDefinition) -> str:

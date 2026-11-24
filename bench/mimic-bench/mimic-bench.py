@@ -22,6 +22,11 @@ Stages:
                   the spec holds at the template's values
                   run --spec <calibration spec> --set <name> [--workers 8] [--timeout-s 900]
                       [--keep N] [--retry-failed]
+  emulate         Fit the multi-output emulator to the store's verified runs of the named design
+                  sets, reduced under the spec's reducer set, save it under <store>/emulators/<id>/
+                  and print its id and the supported and unsupported columns
+                  emulate --spec <calibration spec> --train <set>[,<set>] [--restarts 1] [--seed 0]
+                          [--workers 1]
 
 Options:
   --spec=<file>     Campaign spec (YAML), for example bench/mimic-bench/specs/sage16-smf.yaml
@@ -39,6 +44,10 @@ Options:
                     failed reduction under this command's reducer set; a reduction failed only
                     under another reducer set, with kept output, is re-reduced, not skipped);
                     without it such a key is reported, skipped and counted, and run exits 2 (run)
+  --train=<names>   Comma-separated design sets the emulator is trained on (emulate)
+  --restarts=<n>    Optimiser restarts per column beyond the first [default: 1] (emulate)
+  --seed=<n>        Seed of the optimiser restarts [default: 0] (emulate)
+  --workers=<n>     For emulate, processes fitting columns at once [default: 1]
   --version         Show the version
   --help            Show this help message
 
@@ -47,10 +56,17 @@ spec, design or constraint table, an unreadable or altered file, a usage mistake
 capture, or an unexpected exception). For run:
   0  every row of the set has a verified run reduced under the spec's reducer set
   1  a refused input, which stops the command before any run: an invalid calibration spec or
-     parameter metadata, a set name outside the pattern above, an unknown set, a stored design
-     that differs from the rebuilt one, a locked store
+     parameter metadata, a refused extension file, a set name outside the pattern above, an
+     unknown set, a stored design that differs from the rebuilt one, a locked store
   2  anything else: a failed run or reduction, a failed key skipped without --retry-failed, a
      changed input, a commit or version mismatch, an interruption, an internal error
+For emulate:
+  0  the emulator is fitted and saved
+  1  a refused input: an invalid calibration spec or parameter metadata, a refused extension file
+     or column transform, a set name outside the pattern above, an unknown set or one the store
+     holds no design for, a stored design that differs from the rebuilt one, a statistic whose
+     kind has no column transform, no usable run, no supported column, a locked store
+  2  anything else: a usage mistake, an internal error
 """
 
 import sys

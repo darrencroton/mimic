@@ -294,17 +294,40 @@ class TestReduceRun(ReductionCase):
         self.assertEqual(dens["snapshots"], [4, 3, 2])
         assert_approx(dens["density"], np.array([7.0, 4.0, 2.0]) / VOLUME_PHYS)
         self.assertEqual(dens["n_galaxies"].tolist(), [6, 2, 4])
-        self.assertEqual(dens["units"], {"density": "Msun yr^-1 Mpc^-3 (comoving, h-free)"})
+        self.assertEqual(
+            dens["units"],
+            {
+                "density": "Msun yr^-1 Mpc^-3 (comoving, h-free)",
+                "sum": "Msun/yr",
+                "sum_sq": "(Msun/yr)^2",
+            },
+        )
         # The wrong snapshot's catalogue (3 for 4) gives 4 / V_phys, not 7 / V_phys.
         self.assertNotAlmostEqual(dens["density"][0], 4.0 / VOLUME_PHYS)
+
+    def test_rate_density_raw_sums(self):
+        """The raw h-free sums beside the density, free of the volume: snapshot 4 sums 1 + 2 + 0
+        + 3 + 0.5 + 0.5 = 7 with squares 1 + 4 + 0 + 9 + 0.25 + 0.25 = 14.5; snapshot 3 sums 4 + 0
+        = 4 with squares 16; snapshot 2 sums 0.25 + 0.25 + 0.5 + 1 = 2 with squares 0.0625 +
+        0.0625 + 0.25 + 1 = 1.375 (each exact in float32). Known-bad: dividing by the volume, as
+        the density does, would give 7 / V_phys instead of 7."""
+        dens = self.stats["dens"]
+        self.assertEqual(dens["sum"].tolist(), [7.0, 4.0, 2.0])
+        self.assertEqual(dens["sum_sq"].tolist(), [14.5, 16.0, 1.375])
+        self.assertNotAlmostEqual(dens["sum"][0], 7.0 / VOLUME_PHYS)
 
     def test_mass_density_converts_h(self):
         """Every galaxy's MassField, 1e10 Msun/h times 1e10 / 0.73, summed with its zero."""
         expected = sum(10**m for m in (9.05, 9.105, 9.15, 9.25, 8.5)) / VOLUME_PHYS
         assert_approx(self.stats["mdens"]["density"], [expected])
         self.assertEqual(
-            self.stats["mdens"]["units"], {"density": "Msun Mpc^-3 (comoving, h-free)"}
+            self.stats["mdens"]["units"],
+            {"density": "Msun Mpc^-3 (comoving, h-free)", "sum": "Msun", "sum_sq": "(Msun)^2"},
         )
+        # The raw sums in h-free Msun: the same masses, not divided by the volume, and squared.
+        masses = [10**m for m in (9.05, 9.105, 9.15, 9.25, 8.5)]
+        assert_approx(self.stats["mdens"]["sum"], [sum(masses)])
+        assert_approx(self.stats["mdens"]["sum_sq"], [sum(m * m for m in masses)])
 
     def test_stored_edges_and_volume_are_the_identity_definition(self):
         """The edges binned and the volume divided by are those the identity records."""
