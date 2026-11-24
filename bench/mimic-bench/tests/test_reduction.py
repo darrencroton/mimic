@@ -267,7 +267,15 @@ class TestReduceRun(ReductionCase):
         self.assertEqual(median["dropped_no_x"], 1)
         # YField is in 1e10 Msun (no h); converting it with h would shift the median by 0.137.
         self.assertEqual(median["unit_labels"], {"x": "1e10 Msun/h", "y": "1e10 Msun"})
-        self.assertEqual(median["units"], {"edges": "log10(Msun)", "median": "log10(Msun)"})
+        self.assertEqual(
+            median["units"],
+            {
+                "edges": "log10(Msun)",
+                "median": "log10(Msun)",
+                "p16": "log10(Msun)",
+                "p84": "log10(Msun)",
+            },
+        )
 
     def test_binned_median_percentiles(self):
         """Bin [9, 10): y 6.0, 6.5, 7.0 (the median's own set: x 9.4's zero y is not in it), so

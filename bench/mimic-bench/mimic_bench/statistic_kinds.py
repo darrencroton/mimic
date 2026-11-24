@@ -2,10 +2,10 @@
 
 Each is a statistic kind (:class:`mimic_bench.extensions.StatisticKind`) registered by
 :func:`register`, which :mod:`mimic_bench.builtin_components` calls for every spec load. Each
-validates its own keys of a ``statistics`` entry (the core reads ``name``, ``kind`` and
-``target``) and reduces through the pure reducers of :mod:`mimic_bench.reducers`, whose units it
-records beside its values. This file is hashed into the reducer-set identity: any edit to it,
-docstrings included, re-keys every stored reduction.
+validates its own keys of a ``statistics`` entry (the core reads the common keys, the loader's
+:data:`mimic_bench.calibration_spec.COMMON_STATISTIC_KEYS`) and reduces through the pure reducers
+of :mod:`mimic_bench.reducers`, whose units it records beside its values. This file is hashed into
+the reducer-set identity: any edit to it, docstrings included, re-keys every stored reduction.
 
 The kinds and their keys, all required:
 
@@ -54,8 +54,9 @@ STATISTIC_KEYS = {
     "binned_median": ("snapshots", "x_property", "y_property", "bins", "min_count"),
     "density": ("snapshots", "property"),
 }
-"""For each kind, its keys of a ``statistics`` entry beside the common ``name``, ``kind`` and
-``target``, all required; any other key is refused."""
+"""For each kind, its keys of a ``statistics`` entry beside the loader's common keys
+(:data:`mimic_bench.calibration_spec.COMMON_STATISTIC_KEYS`), all required; any other key is
+refused."""
 
 
 @dataclass(frozen=True)
@@ -229,7 +230,12 @@ class BinnedMedian(_Kind):
             "count": median.count,
             "dropped": median.dropped,
             "dropped_no_x": median.dropped_no_x,
-            "units": {"edges": f"log10({x.units})", "median": f"log10({y.units})"},
+            "units": {
+                "edges": f"log10({x.units})",
+                "median": f"log10({y.units})",
+                "p16": f"log10({y.units})",
+                "p84": f"log10({y.units})",
+            },
         }
 
     def output_space(self, definition: BinnedMedianDefinition) -> str:

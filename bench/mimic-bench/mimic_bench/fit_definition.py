@@ -15,16 +15,19 @@ statistic counts. It is a YAML mapping with three keys, all required::
 
 ``mask`` names the columns used (:func:`mimic_bench.component_contracts.target_columns`): by
 label (a bin's ``"[lo, hi)"`` of its declared edges, a snapshot's ``"snapNNN"``), by declared bin
-centre (matched to :data:`CENTRE_TOLERANCE`; bins only) or by snapshot (snapshot columns only).
-Every named column must exist, and none may be named twice.
+centre (matched to :data:`CENTRE_TOLERANCE`, which must match exactly one bin; bins only) or by
+snapshot (snapshot columns only). Every named column must exist, and none may be named twice.
 
 The loader resolves the error model through the spec's registry and decides compatibility from
 the components' attributes alone: the statistic's target must ``provide`` every capability the
-model ``requires``, and the model's parsed ``table_scale`` with the statistic's output scale must
-be one of its ``scales``; each refusal names both. It then calls the target kind's ``observed``
-for every column of the statistic, and refuses a masked column whose target value is NaN (a
-non-positive linear table value in a log10 output space, say) or whose sigma is not finite or is
-negative (a sparse bootstrap bin, a missing table error), naming the column and why.
+model ``requires``, and the table scale (the one scale of the table columns the model resolved by
+name through its context's ``column``, which must equal its parsed ``table_scale``) with the
+statistic's output scale must be one of its ``scales``; each refusal names both. The parsed
+target's ``table_columns``, ``files`` and ``components`` are checked against their contract
+first. It then calls the target kind's ``observed`` for every column of the statistic, and refuses
+a masked column whose target value is NaN (a non-positive linear table value in a log10 output
+space, say) or whose sigma is not finite or is negative (a sparse bootstrap bin, a missing table
+error), naming the column and why.
 
 The identity (:attr:`FitDefinition.identity`) is the SHA-256 of the canonical JSON of the loaded
 definition, each masked column's observed value, sigma and provenance (which holds the target
@@ -49,6 +52,7 @@ from __future__ import annotations
 
 import hashlib
 import math
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Mapping, NoReturn, Sequence
@@ -76,7 +80,7 @@ from mimic_bench.component_contracts import (
     canonical_json,
     target_columns,
 )
-from mimic_bench.extensions import ERROR_MODEL, TARGET_KIND, ExtensionError
+from mimic_bench.extensions import COMPONENT_TYPES, ERROR_MODEL, TARGET_KIND, ExtensionError
 from mimic_bench.spec import SpecError, _CoreSchemaLoader
 
 TOP_LEVEL_KEYS = ("name", "statistics", "implausibility_cut")
@@ -210,13 +214,16 @@ class _ErrorModelContext:
     """The :class:`~mimic_bench.component_contracts.ErrorModelParseContext` an error model's
     ``parse`` receives; every refusal names the fit-definition file and the dotted key."""
 
-    def __init__(self, source: Path, path: str, statistic: Statistic) -> None:
+    def __init__(
+        self, source: Path, path: str, statistic: Statistic, columns: Mapping[str, TableColumn]
+    ) -> None:
         self.source = source
         self.path = path
         self.statistic = statistic.name
         self.output_scale = statistic.needs.value_scale
-        self._target = statistic.target
-        self._columns: Mapping[str, TableColumn] = _table_columns(statistic)
+        self._columns = columns
+        self.resolved: list[TableColumn] = []
+        """Every table column the model resolved by name (its error columns), in order."""
 
     def refuse(self, key: str, message: str) -> NoReturn:
         raise FitDefinitionError(f"{self.source}: {_join(self.path, key)}: {message}")
@@ -257,21 +264,63 @@ class _ErrorModelContext:
                 f"(declared: {declared}); an error model reads only the columns its roles or "
                 "columns: name",
             )
+        self.resolved.append(self._columns[name])
         return self._columns[name]
 
     def role(self, role: str) -> TableColumn | None:
         return next((c for c in self._columns.values() if c.role == role), None)
 
 
-def _table_columns(statistic: Statistic) -> Mapping[str, TableColumn]:
-    """The table columns a parsed target declares (its ``table_columns``)."""
-    columns = getattr(statistic.target, "table_columns", None)
+def _parsed_target(
+    statistic: Statistic, spec: CalibrationSpec, source: Path, path: str
+) -> Mapping[str, TableColumn]:
+    """Check a statistic's parsed target against the ParsedTarget contract; its table columns.
+
+    Raises:
+        ExtensionError: Naming the fit file, ``path`` and the target kind with the file that
+            registered it, if ``table_columns``, ``files`` or ``components`` is malformed: a
+            mapping to :class:`~mimic_bench.component_contracts.TableColumn`; a tuple of
+            ``(path, sha256)`` pairs of strings, the digest 64 lowercase hex digits; a tuple of
+            ``(component type, name)`` pairs naming components the spec's registry holds.
+    """
+    registry = spec.registry
+    origin = registry.entry(TARGET_KIND, statistic.target_kind).source
+    where = f"{source}: {path}: target kind {statistic.target_kind!r} ({origin})"
+    target = statistic.target
+    columns = getattr(target, "table_columns", None)
     if not isinstance(columns, Mapping) or not all(
         isinstance(column, TableColumn) for column in columns.values()
     ):
         raise ExtensionError(
-            f"statistic {statistic.name!r}: its parsed target's table_columns is {columns!r}, not "
-            "a mapping to TableColumn (the ParsedTarget contract)"
+            f"{where}: the parsed target's table_columns is {columns!r}, not a mapping to "
+            "TableColumn (the ParsedTarget contract)"
+        )
+    files = getattr(target, "files", None)
+    if not isinstance(files, tuple) or not all(
+        isinstance(entry, tuple)
+        and len(entry) == 2
+        and isinstance(entry[0], str)
+        and entry[0]
+        and isinstance(entry[1], str)
+        and re.fullmatch(r"[0-9a-f]{64}", entry[1])
+        for entry in files
+    ):
+        raise ExtensionError(
+            f"{where}: the parsed target's files is {files!r}, not a tuple of (path, sha256) "
+            "pairs (the ParsedTarget contract)"
+        )
+    components = getattr(target, "components", None)
+    if not isinstance(components, tuple) or not all(
+        isinstance(entry, tuple)
+        and len(entry) == 2
+        and entry[0] in COMPONENT_TYPES
+        and isinstance(entry[1], str)
+        and registry.has(entry[0], entry[1])
+        for entry in components
+    ):
+        raise ExtensionError(
+            f"{where}: the parsed target's components is {components!r}, not a tuple of "
+            "(component type, name) pairs the spec's registry holds (the ParsedTarget contract)"
         )
     return columns
 
@@ -312,7 +361,12 @@ def _find_statistic(raw: Any, path: str, spec: CalibrationSpec) -> Statistic:
 
 
 def _parse_error_model(
-    raw: Any, path: str, statistic: Statistic, spec: CalibrationSpec, source: Path
+    raw: Any,
+    path: str,
+    statistic: Statistic,
+    spec: CalibrationSpec,
+    source: Path,
+    columns: Mapping[str, TableColumn],
 ) -> ErrorModelUse:
     """Resolve, check and parse a statistic's error model (see the module docstring)."""
     raw = _mapping(raw, path)
@@ -342,7 +396,7 @@ def _parse_error_model(
             f"{', '.join(sorted(provides)) or 'none'})"
         )
     where_model = f"{source}: {path}: error model {name!r} ({model_source})"
-    context = _ErrorModelContext(source, path, statistic)
+    context = _ErrorModelContext(source, path, statistic, columns)
     body = {key: value for key, value in raw.items() if key != "kind"}
     model = _component(
         where_model, "parse()", lambda: component.parse(body, statistic.target, context)
@@ -358,7 +412,20 @@ def _parse_error_model(
         ) from None
     if table_scale == "absent":
         raise ExtensionError(f"{where_model}: parse() gave a model without a table_scale")
-    pair = (table_scale, statistic.needs.value_scale)
+    resolved = ", ".join(f"{c.name} ({c.scale})" for c in context.resolved) or "none"
+    scales = {column.scale for column in context.resolved}
+    if len(scales) > 1:
+        raise ExtensionError(
+            f"{where_model}: parse() resolved table columns of several scales ({resolved}); "
+            "the columns one error model reads share one scale"
+        )
+    derived = next(iter(scales)) if scales else None
+    if table_scale != derived:
+        raise ExtensionError(
+            f"{where_model}: parse() reports the table scale {table_scale!r}, but the table "
+            f"columns it resolved by name through its context ({resolved}) give {derived!r}"
+        )
+    pair = (derived, statistic.needs.value_scale)
     if pair not in component.scales:
         supported = ", ".join(f"({t}, {o})" for t, o in sorted(component.scales, key=str))
         raise _Refusal(
@@ -398,6 +465,12 @@ def _parse_mask(raw: Any, path: str, columns: tuple[TargetColumn, ...]) -> tuple
                 raise _Refusal(
                     f"{at}: no bin has the declared centre {centre!r} (to {CENTRE_TOLERANCE:g}; "
                     f"centres: {centres})"
+                )
+            if len(near) > 1:
+                labels = " and ".join(repr(c.label) for c in near)
+                raise _Refusal(
+                    f"{at}: the centre {centre!r} matches the declared centres of {labels} (to "
+                    f"{CENTRE_TOLERANCE:g}); name one column by its label"
                 )
             column = near[0]
         else:
@@ -487,7 +560,10 @@ def _parse_statistic(
     sigma_disc = _number(raw["sigma_disc"], f"{path}.sigma_disc")
     if sigma_disc < 0:
         raise _Refusal(f"{path}.sigma_disc: must not be negative, found {sigma_disc!r}")
-    use = _parse_error_model(raw["error_model"], f"{path}.error_model", statistic, spec, source)
+    columns_of_target = _parsed_target(statistic, spec, source, path)
+    use = _parse_error_model(
+        raw["error_model"], f"{path}.error_model", statistic, spec, source, columns_of_target
+    )
     columns = target_columns(statistic)
     mask = _parse_mask(raw["mask"], f"{path}.mask", columns)
     observed, notes = _observe(statistic, use, columns, mask, path, spec, source)
@@ -509,9 +585,9 @@ def _identity_document(
     code = {label: _sha256(path) for label, path in CODE_FILES.items()}
     for fit in statistics:
         statistic = next(s for s in spec.statistics if s.name == fit.name)
-        files.update(dict(getattr(statistic.target, "files", ())))
+        files.update(dict(statistic.target.files))
         used = [(TARGET_KIND, statistic.target_kind), (ERROR_MODEL, fit.error_model.name)]
-        used += list(getattr(statistic.target, "components", ()))
+        used += list(statistic.target.components)
         for type_, component in used:
             origin = registry.entry(type_, component).source
             if origin in extension_hashes:

@@ -64,17 +64,22 @@ these attributes (:data:`mimic_bench.extensions.ERROR_MODEL_ATTRIBUTES`):
   key but ``kind``) for one statistic's parsed target and return the parsed model, a frozen value
   with the attributes of :class:`ParsedErrorModel` (``table_scale``, ``provenance``). ``ctx`` is an
   :class:`ErrorModelParseContext`: its ``refuse`` raises the fit-definition loader's error naming
-  the file and dotted key, and its ``column`` resolves a table column the target declares (a
-  column the target does not declare is refused, naming both);
+  the file and dotted key, and its ``column`` (by name) and ``role`` (by role) resolve a table
+  column the target declares (a column the target does not declare is refused, naming both). A
+  model resolves by ``column`` every table column it makes its sigma from (its error columns; a
+  median's value column), and only those (``role`` is a lookup, not recorded): the core records
+  their scales, and refuses a model whose ``table_scale`` is not their one scale (or None when it
+  resolved none);
 * ``sigma(model, data, target_columns) -> numpy array``: one sigma per target column, in the
   statistic's output space; ``data`` maps each capability of ``requires`` to its data
   (:class:`TableRows` for ``table_rows``, :class:`TableObjects` for ``table_objects``). A sigma it
-  cannot give (a sparse bin, a missing table error) is NaN.
+  cannot give (a sparse bin, a missing table error) is NaN; an input it must not use (a negative
+  error magnitude) is refused by raising :class:`ObservedError`.
 
 Compatibility is decided by the core from these attributes only, never from a name: an error model
-whose ``requires`` the target does not ``provide`` is refused, and so is one whose parsed
-``table_scale`` paired with the statistic's output scale is not in its ``scales``; each refusal
-names both components.
+whose ``requires`` the target does not ``provide`` is refused, and so is one whose table scale (the
+one scale of the columns it resolved, which must equal its parsed ``table_scale``) paired with the
+statistic's output scale is not in its ``scales``; each refusal names both components.
 
 The capability data
 -------------------
@@ -135,8 +140,9 @@ TABLE_SCALES = ("linear", "log10")
 
 
 class ObservedError(ValueError):
-    """An input a target kind's ``observed`` cannot serve; the fit-definition loader reports it as
-    a refusal naming the file and the statistic."""
+    """An input a target kind's ``observed``, or an error model's ``sigma`` it calls, cannot serve
+    (a log10 value for a linear output space, a negative error magnitude); the fit-definition
+    loader reports it as a refusal naming the file and the statistic."""
 
 
 @dataclass(frozen=True)
@@ -341,7 +347,8 @@ class TableRowsColumn:
 
     Attributes:
         label: The target column's label.
-        rows: The 0-based data rows matched to it (one, unless a snapshot match names several).
+        rows: The 0-based data rows matched to it: one, or none or several, which leave the column
+            without a value (a bin's row is the one whose coordinate falls in its declared edges).
         value: The value column's (``y``) cells.
         cells: Every declared table column's cells, by table column.
     """
@@ -455,10 +462,11 @@ class ErrorModelParseContext(Protocol):
 
     def column(self, value: Any, key: str) -> TableColumn:
         """The table column ``value`` names, refused under ``key`` unless the target declares it
-        (naming the column and the target's declared columns)."""
+        (naming the column and the target's declared columns); recorded as a column the model
+        makes its sigma from, whose scale is its table scale."""
 
     def role(self, role: str) -> TableColumn | None:
-        """The table column the target names with ``role``, or None."""
+        """The table column the target names with ``role``, or None (a lookup, not recorded)."""
 
 
 class ErrorModel(Protocol):

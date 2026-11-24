@@ -32,7 +32,12 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from common import REPO_ROOT, assert_approx, tmp_path  # noqa: E402
 from mimic_bench.calibration_spec import CalibrationSpecError, load_calibration_spec  # noqa: E402
-from mimic_bench.component_contracts import CoordinateContext  # noqa: E402
+from mimic_bench.component_contracts import (  # noqa: E402
+    CoordinateContext,
+    ErrorModelUse,
+    target_columns,
+)
+from mimic_bench.error_models import AssumedModel  # noqa: E402
 from mimic_bench.extensions import ExtensionError  # noqa: E402
 from mimic_bench.fit_definition import FitDefinitionError, load_fit_definition  # noqa: E402
 from mimic_bench.reduction import reducer_set_definition  # noqa: E402
@@ -464,6 +469,27 @@ class TestTableOutputSpace(TargetCase):
             "log10 value is not mapped to a linear output space",
         )
 
+    def test_known_good_unevenly_spaced_centres_each_find_their_row(self):
+        """fixmulti's z_low = 1.0 sample has centres 10.0, 10.098, 10.197 (gaps 0.098 and 0.099),
+        so the declared edges [9.951, 10.049, 10.1475, 10.2465] are their midpoints and mirrored
+        ends, and the bin centres (10.0, 10.09825, 10.19700) are not all table centres: the middle
+        bin's centre is 0.00025 from its row's 10.098. Each bin's row is the one whose coordinate
+        falls in its [lo, hi): rows 2, 1, 0 (the table lists descending mass), log10_phi -2.6,
+        -2.8, -3.0. (Matching a row by coordinate == bin centre gave NaN for the middle bin.)"""
+        fit = self.fit(
+            fixture_spec_raw(),
+            fit_raw(
+                fit_statistic(
+                    "multi",
+                    ASSUMED,
+                    {"columns": ["[9.951, 10.049)", "[10.049, 10.1475)", "[10.1475, 10.2465)"]},
+                )
+            ),
+        )
+        observed = fit.observed("multi")
+        self.assertEqual([e.value for e in observed], [-2.6, -2.8, -3.0])
+        self.assertEqual([e.provenance["rows"] for e in observed], [[2], [1], [0]])
+
     def test_known_good_a_table_of_objects_gives_each_bins_median(self):
         """fixobjects, min_count 3: bin [9, 10) holds y 6.0, 6.2, 6.4, 7.0, median (6.2 + 6.4) /
         2 = 6.3 from rows 0-3; bin [10, 11] holds two objects, so no value, with a note."""
@@ -492,6 +518,41 @@ class TestTableOutputSpace(TargetCase):
             "statistics[0].mask",
         )
         self.assertIn("holds 2 table object(s), fewer than min_count 3", message)
+
+
+class TestShippedTargets(unittest.TestCase):
+    """The table target's values on the shipped spec, every statistic, with an assumed error."""
+
+    def test_every_one_per_column_bin_finds_its_row(self):
+        """smf_z0 (50 bins), smf_z1p25 (24, unevenly spaced centres), smf_z2p25 (13) and sfrd (7
+        snapshots) have a finite value in every column. Expected NaN: bhbm_z0's [9, 9.25) holds 1
+        object, below min_count 5; smd's snapshots 48-27 each match several rows (one value per
+        column comes only from one row), so only snapshot 63 (row 33) has a value."""
+        spec = load_calibration_spec(
+            REPO_ROOT / "bench" / "mimic-bench" / "specs" / "sage16-calibration.yaml", REPO_ROOT
+        )
+        model = AssumedModel(0.1, "a test", None, {"assumed": True, "sigma": 0.1, "label": "t"})
+        use = ErrorModelUse(
+            "assumed", "mimic_bench.error_models", spec.registry.error_model("assumed"), model
+        )
+        nan = {}
+        for statistic in spec.statistics:
+            kind = spec.registry.target_kind(statistic.target_kind)
+            observed = kind.observed(statistic.target, target_columns(statistic), use)
+            nan[statistic.name] = [
+                e.column.label for e in observed.columns if not math.isfinite(e.value)
+            ]
+        self.assertEqual(
+            nan,
+            {
+                "smf_z0": [],
+                "bhbm_z0": ["[9, 9.25)"],
+                "sfrd": [],
+                "smf_z1p25": [],
+                "smf_z2p25": [],
+                "smd": ["snap048", "snap041", "snap037", "snap032", "snap027"],
+            },
+        )
 
 
 if __name__ == "__main__":

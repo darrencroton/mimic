@@ -21,14 +21,23 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from common import BENCH_DIR, REPO_ROOT, assert_approx, tmp_path  # noqa: E402
 from mimic_bench.calibration_spec import load_calibration_spec  # noqa: E402
+from mimic_bench.extensions import ExtensionError  # noqa: E402
 from mimic_bench.fit_definition import (  # noqa: E402
     CENTRE_TOLERANCE,
     FitDefinitionError,
     load_fit_definition,
 )
 from test_calibration_spec import none_conversion, sidecar  # noqa: E402
+from test_extensions import fraction_statistic  # noqa: E402
 from test_reduction import fixture_spec_raw  # noqa: E402
-from test_target_kinds import TargetCase, fit_raw, fit_statistic  # noqa: E402
+from test_target_kinds import (  # noqa: E402
+    ASSUMED,
+    TargetCase,
+    analytic_spec_raw,
+    analytic_target,
+    fit_raw,
+    fit_statistic,
+)
 
 H3 = 0.73**3
 """h^3 = 0.389017: the fixture mf's phi and sigma_phi are converted by it."""
@@ -339,6 +348,100 @@ class TestRefusals(FitCase):
         )
         fit = self.fit(raw, fit_raw(fit_statistic("mf", model, {"centres": [9.25]})))
         self.assertEqual([e.sigma for e in fit.observed("mf")], [0.1])
+
+
+class TestAmbiguousCentre(TargetCase):
+    def test_known_bad_a_centre_matching_two_bins_is_refused(self):
+        """Edges [0, 1e-6, 2e-6, 3e-6] (an analytic target, so declared in model coordinates)
+        have centres 5e-7, 1.5e-6 and 2.5e-6; the mask centre 1e-6 is within 1e-6 of the first
+        two, so it names no single bin and is refused, naming both columns."""
+        raw = analytic_spec_raw()
+        raw["statistics"].append(
+            {
+                "name": "tiny",
+                "kind": "mass_function",
+                "property": "MassField",
+                "snapshots": [4],
+                "bins": {"edges": [0.0, 1e-6, 2e-6, 3e-6]},
+                "target": analytic_target(),
+            }
+        )
+        self.assert_fit_refused(
+            raw,
+            fit_raw(fit_statistic("tiny", ASSUMED, {"centres": [1e-6]})),
+            "statistics[0].mask.centres[0]",
+            "matches the declared centres of '[0, 1e-06)' and '[1e-06, 2e-06)'",
+        )
+        fit = self.fit(raw, fit_raw(fit_statistic("tiny", ASSUMED, {"centres": [2.5e-6]})))
+        self.assertEqual(fit.statistic("tiny").mask, ("[2e-06, 3e-06)",))
+
+
+BAD_TARGET_SOURCE = """\
+from dataclasses import dataclass, field
+
+
+@dataclass(frozen=True)
+class Parsed:
+    table_columns: dict = field(default_factory=dict)
+    files: object = ()
+    components: object = ()
+
+
+class BadTarget:
+    name = "bad_target"
+    default = False
+
+    def provides(self, target):
+        return frozenset()
+
+    def parse(self, entry, needs, definition, ctx):
+        return Parsed(files=FILES, components=COMPONENTS)
+
+    def model_coordinate(self, target, values, ctx):
+        return tuple(values)
+
+    def observed(self, target, target_columns, error_model):
+        raise AssertionError("never reached")
+
+
+def register(registry):
+    registry.register_target_kind(BadTarget())
+"""
+"""A test target kind whose parsed target's ``files`` and ``components`` the test sets."""
+
+
+class TestMalformedParsedTarget(TargetCase):
+    def test_known_bad_files_and_components_shapes_are_refused(self):
+        """files not (path, sha256) pairs, and components naming an unregistered component or
+        an unknown type, are each refused as an ExtensionError naming the target kind's file."""
+        good_hash = "0" * 64
+        cases = [
+            ("'observations/x.csv'", "()", "files is 'observations/x.csv'"),
+            ("(('observations/x.csv', 'abc'),)", "()", "not a tuple of (path, sha256) pairs"),
+            ("()", "(('target function', 'absent'),)", "components is (('target function'"),
+            ("()", "(('widget', 'constant_fraction'),)", "the spec's registry holds"),
+            (f"(('observations/x.csv', '{good_hash}'),)", "[]", "components is []"),
+        ]
+        for files, components, fragment in cases:
+            with self.subTest(files=files, components=components):
+                source = BAD_TARGET_SOURCE.replace("FILES", files).replace("COMPONENTS", components)
+                raw = analytic_spec_raw()
+                raw["extensions"].append(self.write_extension("ext/bad_target.py", source))
+                raw["statistics"][5] = fraction_statistic(target={"kind": "bad_target"})
+                spec = self.load(raw)
+                path = self.write(
+                    fit_raw(fit_statistic("frac", ASSUMED, {"snapshots": [4]})), "fit.yaml"
+                )
+                with self.assertRaises(ExtensionError) as caught:
+                    load_fit_definition(path, spec)
+                message = str(caught.exception)
+                self.assertTrue(
+                    message.startswith(
+                        f"{path}: statistics[0]: target kind 'bad_target' (ext/bad_target.py): "
+                    ),
+                    message,
+                )
+                self.assertIn(fragment, message)
 
 
 class TestShippedDefinitions(unittest.TestCase):

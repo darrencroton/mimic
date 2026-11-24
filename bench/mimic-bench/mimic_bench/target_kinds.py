@@ -60,9 +60,11 @@ What it provides and observes. A table target holding one row per column provide
 are objects gives its definition ``min_count``, which the target reads when it is parsed). Its
 ``observed`` gives, per target column:
 
-* one row per column: the converted ``y`` cell of the column's row (the row whose coordinate equals
-  the bin's declared centre to :data:`BIN_TOLERANCE`, or the rows of the snapshot's match). A
-  column matched to several rows has no single value: NaN, with a note;
+* one row per column: the converted ``y`` cell of the column's row: for a bin, the row (of the rows
+  the statistic uses) whose coordinate, in the declared coordinates, falls in the bin's declared
+  edges ``[lo, hi)`` (the last bin closed, as the reducers bin), which the edge check at parse
+  makes exactly one; for a snapshot, the rows of its match. A column matched to no row or to
+  several has no single value: NaN, with a note;
 * one row per object: the median of the converted ``y`` of the objects whose converted ``x`` falls
   in the bin of the model-space edges (``mimic_observations.binned_median``, as the model side
   bins), NaN where the bin holds fewer than ``min_count``.
@@ -806,8 +808,14 @@ class Table:
         if target.needs.layout == "snapshots":
             match = next(m for m in target.matches if m.snapshot == column.snapshot)
             return match.rows, match.window
+        edges = target.declared_edges
+        index = _bin_of(edges, column)
+        low, high = edges[index], edges[index + 1]
+        last = index == len(edges) - 2
         x = target.cells[target.x]
-        rows = tuple(r for r in target.rows if abs(x[r] - column.centre) <= BIN_TOLERANCE)
+        rows = tuple(
+            r for r in target.rows if low <= x[r] and (x[r] <= high if last else x[r] < high)
+        )
         return rows, None
 
     def _observe_rows(
@@ -826,7 +834,7 @@ class Table:
             else:
                 notes[index] = (
                     f"matched to {len(rows)} table rows {list(rows)}; a table target gives one "
-                    "value per column only from one row"
+                    "value per column only from exactly one row"
                 )
         values, non_positive = _to_output(values, value_conversion.scale, output)
         for index in np.flatnonzero(non_positive):
@@ -933,6 +941,19 @@ class Table:
 
     def __repr__(self) -> str:
         return f"<target kind {self.name}>"
+
+
+def _bin_of(edges: tuple[float, ...], column: TargetColumn) -> int:
+    """The index of the declared bin whose centre is the column's (as
+    :func:`~mimic_bench.component_contracts.target_columns` computes it).
+
+    Raises:
+        ExtensionError: If no bin has that centre (the column is not one of the statistic's).
+    """
+    for index in range(len(edges) - 1):
+        if 0.5 * (edges[index] + edges[index + 1]) == column.centre:
+            return index
+    raise ExtensionError(f"column {column.label!r} is not a bin of the statistic's declared edges")
 
 
 def _cells(pair: tuple[Conversion, np.ndarray], rows: tuple[int, ...]) -> TableCells:

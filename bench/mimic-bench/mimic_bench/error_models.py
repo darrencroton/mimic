@@ -17,8 +17,9 @@ The models and their keys, all required:
 * ``table_log`` ``{column}``: requires ``table_rows``; a ``log10`` table error, used as the table
   gives it, for a ``log10`` output space;
 * ``table_log_asymmetric`` ``{low, high}``: requires ``table_rows``; a pair of ``log10`` table
-  errors (normally the columns of ``err_low`` and ``err_high``), of which the larger, per column,
-  is used, as its provenance records;
+  errors (normally the columns of ``err_low`` and ``err_high``), positive magnitudes (a negative
+  cell is refused, naming its column and row), of which the larger, per column, is used, as its
+  provenance records;
 * ``table_sum`` ``{columns: [...]}``: requires ``table_rows``; components of a ``log10`` error that
   the source table's header states are summable, added linearly (their plain sum), for a ``log10``
   output space;
@@ -54,6 +55,7 @@ from mimic_bench.component_contracts import (
     TABLE_ROWS,
     TABLE_SCALES,
     ErrorModelParseContext,
+    ObservedError,
     TableColumn,
     TableObjects,
     TableRows,
@@ -172,8 +174,10 @@ class TableLinear(_TableColumnModel):
         """As the one-column models, and, for a log10 output space, the value column must be
         linear: sigma / (value ln 10) divides by the linear value."""
         model = super().parse(entry, target, ctx)
-        value = ctx.role("y")
-        if ctx.output_scale == LOG10 and (value is None or value.scale != LINEAR):
+        if ctx.output_scale != LOG10:
+            return model
+        value = ctx.role("y")  # the value the log error divides by (a lookup, not the scale)
+        if value is None or value.scale != LINEAR:
             found = "none" if value is None else f"{value.name} ({value.scale})"
             ctx.refuse(
                 "column",
@@ -248,6 +252,22 @@ class TableLogAsymmetric:
         data: Mapping[str, Any],
         target_columns: tuple[TargetColumn, ...],
     ) -> np.ndarray:
+        """The larger of low and high per column.
+
+        Raises:
+            ObservedError: If a low or high cell is negative (errors are positive magnitudes),
+                naming the table column and row.
+        """
+        rows: TableRows = data[TABLE_ROWS]
+        for column in model.columns:
+            for entry in rows.columns:
+                cells = entry.cells[column]
+                for row, value in zip(entry.rows, cells.values, strict=True):
+                    if value < 0:
+                        raise ObservedError(
+                            f"table {rows.table!r} column {column!r} row {row} holds the negative "
+                            f"error {value!r}; an asymmetric pair's errors are positive magnitudes"
+                        )
         low, high = (_row_values(data, column) for column in model.columns)
         return np.maximum(low, high)  # NaN when either side is missing
 
@@ -312,6 +332,7 @@ class BootstrapMedian:
         value = ctx.role("y")
         if value is None:
             ctx.refuse("", "the target names no value column (role y) for a median")
+        value = ctx.column(value.name, "")  # the column its sigma is made from: the table scale
         return BootstrapModel(
             n_boot=n_boot,
             seed=seed,

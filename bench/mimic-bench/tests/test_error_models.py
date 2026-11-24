@@ -52,8 +52,21 @@ MORE_TABLES = {
         ),
         "log10_msph,log10_mbh\n9.1,6.0\n9.3,6.0\n9.5,6.0\n",
     ),
+    # An asymmetric pair whose low error is negative in row 1 (a signed offset, not a magnitude).
+    "fixasym": (
+        sidecar(
+            [
+                ("log10_mass", "number", "not stated", "true"),
+                ("log10_phi", "number", "not stated", "true"),
+                ("err_up", "number", "not stated", "true"),
+                ("err_low", "number", "not stated", "true"),
+            ]
+        ),
+        "log10_mass,log10_phi,err_up,err_low\n9.05,-2.0,0.2,0.1\n9.15,-2.2,0.1,-0.3\n"
+        "9.25,-2.5,0.2,0.2\n",
+    ),
 }
-"""Two tables beyond test_target_kinds'."""
+"""Three tables beyond test_target_kinds'."""
 
 ALL_BINS = {"centres": [9.05, 9.15, 9.25]}
 """The mask of the fixture mass function's three bins."""
@@ -247,6 +260,30 @@ class TestTableLogAsymmetric(ErrorModelCase):
                     f"statistics[0].{key}",
                     fragment,
                 )
+
+    def test_known_bad_a_negative_error_cell_is_refused(self):
+        """fixasym's err_low is -0.3 in row 1: refused at load, naming the column and the row,
+        even with row 1's bin left out of the mask (every matched cell is checked)."""
+        raw = mf_on(
+            "fixasym",
+            "log10_phi",
+            "log10",
+            err_low=("err_low", "log10"),
+            err_high=("err_up", "log10"),
+        )
+        self.assert_fit_refused(
+            raw,
+            fit_raw(
+                fit_statistic(
+                    "mf",
+                    {"kind": "table_log_asymmetric", "low": "err_low", "high": "err_up"},
+                    {"centres": [9.05]},
+                )
+            ),
+            "statistics[0]: target kind 'table'",
+            "column 'err_low' row 1 holds the negative error -0.3",
+            "positive magnitudes",
+        )
 
 
 class TestTableSum(ErrorModelCase):
@@ -443,6 +480,45 @@ class TestOutsideErrorModel(ErrorModelCase):
             "error model 'snapshot_scaled' (ext/scaled.py) does not support the table scale None",
             "output scale linear",
         )
+
+    def test_known_bad_a_misreported_table_scale_is_refused(self):
+        """A model that resolves fixlog's log10 err_log by name but reports the table scale
+        'linear' is refused, naming both scales: the core derives the scale from what the model
+        resolved, not from what it says."""
+        source = (
+            "from dataclasses import dataclass\n"
+            "import numpy as np\n"
+            "@dataclass(frozen=True)\n"
+            "class Model:\n"
+            "    table_scale: str\n"
+            "    provenance: dict\n"
+            "class Misreported:\n"
+            "    name = 'misreported'\n"
+            "    requires = frozenset({'table_rows'})\n"
+            "    scales = frozenset({('linear', 'log10'), ('log10', 'log10')})\n"
+            "    def parse(self, entry, target, ctx):\n"
+            "        ctx.check_keys(entry, ('column',))\n"
+            "        ctx.column(entry['column'], 'column')\n"
+            "        return Model('linear', {})\n"
+            "    def sigma(self, model, data, target_columns):\n"
+            "        return np.full(len(target_columns), 0.1)\n"
+            "def register(registry):\n"
+            "    registry.register_error_model(Misreported())\n"
+        )
+        raw = fixlog_spec()
+        raw["extensions"] = [self.write_extension("ext/misreported.py", source)]
+        spec = self.load(raw)
+        path = self.write(
+            fit_raw(fit_statistic("mf", {"kind": "misreported", "column": "err_log"}, ALL_BINS)),
+            "fit.yaml",
+        )
+        with self.assertRaises(ExtensionError) as caught:
+            load_fit_definition(path, spec)
+        message = str(caught.exception)
+        self.assertTrue(message.startswith(f"{path}: statistics[0].error_model: "), message)
+        self.assertIn("error model 'misreported' (ext/misreported.py)", message)
+        self.assertIn("reports the table scale 'linear'", message)
+        self.assertIn("(err_log (log10)) give 'log10'", message)
 
     def test_known_bad_a_sigma_of_the_wrong_length_is_a_broken_component(self):
         """A sigma with one value for two columns is refused as the component's fault."""
