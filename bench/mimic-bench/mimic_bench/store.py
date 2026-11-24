@@ -1327,9 +1327,11 @@ class StoreCommand:
         runner: CaptureRunner,
         manifest: StoreManifest,
         retry_failed: bool = False,
+        reuse_failures: bool = False,
     ) -> None:
         """A command ready to run planned keys; ``retry_failed`` re-runs a key that failed for it
-        (:meth:`failed_here`) instead of skipping it."""
+        (:meth:`failed_here`) instead of skipping it; ``reuse_failures`` also skips, as failed with
+        its stored reason, a key whose latest attempt is ``unverified`` (never re-run)."""
         self.spec = spec
         self.inputs = inputs
         self.identity = identity
@@ -1337,6 +1339,7 @@ class StoreCommand:
         self.runner = runner
         self.manifest = manifest
         self.retry_failed = retry_failed
+        self.reuse_failures = reuse_failures
         self.store = spec.store
         self._lock = threading.Lock()
         self.fatal: list[str] = []
@@ -1412,6 +1415,14 @@ class StoreCommand:
             if changed:
                 write_record(self.store, record)
             return outcome
+        if self.reuse_failures and status == UNVERIFIED:
+            # Reused as a failure: re-running it could change its outcome, and with it whatever
+            # the caller derived from that outcome (the benchmark's swarm).
+            return Outcome(
+                planned.key,
+                "skipped",
+                [f"{planned.key}: {status} ({failures}); reused as a failure, not re-run"],
+            )
         if self.failed_here(record):
             # The latest attempt's own failures: its run's, or its reduction's when that alone
             # failed (recorded there as "reduction failed: ..."), never an older attempt's.
@@ -1766,12 +1777,15 @@ class SetRun:
         rows: Each design row's id with its run key, in the design's order.
         keys: Each key's :class:`KeyOutcome`.
         interrupted: Whether SIGINT or SIGTERM halted the command.
+        errors: The command's fatal errors (an input changed during it, a commit or version
+            mismatch), each reported as ``error: ...``.
     """
 
     status: int
     rows: tuple[tuple[str, str], ...]
     keys: Mapping[str, KeyOutcome]
     interrupted: bool = False
+    errors: tuple[str, ...] = ()
 
 
 _KEY_OUTCOMES = {
@@ -1792,6 +1806,7 @@ def run_set(
     timeout_s: float = RUN_TIMEOUT_S,
     keep: int | None = None,
     retry_failed: bool = False,
+    reuse_failures: bool = False,
     report: Callable[[str], None] = print,
 ) -> SetRun:
     """The ``run`` command on an already loaded spec, in-process: what :func:`run_command` does
@@ -1801,6 +1816,11 @@ def run_set(
 
     The store lock is taken here and released before returning (it is not re-entrant: the caller
     must not hold it). Signals are handled as :func:`run_command` describes.
+
+    With ``reuse_failures`` every key whose latest attempt failed (``unverified``, or ``failed``
+    for this command: :meth:`StoreCommand.failed_here`) is reused as a failure with its stored
+    reason and never re-run, so a caller that reruns sees the same outcome (the default is the
+    ``run`` command's behaviour: an ``unverified`` key is re-run).
 
     Raises:
         As :func:`run_command`, but for the spec's loading.
@@ -1818,8 +1838,16 @@ def run_set(
             previous[signum] = signal.signal(signum, lambda *_: runner.halt(INTERRUPTED, kill=True))
     try:
         with StoreLock(store):
-            status, design, planned, outcomes = _run_locked(
-                spec, set_name, workers, timeout_s, keep, retry_failed, runner, report
+            status, design, planned, outcomes, errors = _run_locked(
+                spec,
+                set_name,
+                workers,
+                timeout_s,
+                keep,
+                retry_failed,
+                runner,
+                report,
+                reuse_failures,
             )
     finally:
         for signum, handler in previous.items():
@@ -1831,7 +1859,7 @@ def run_set(
         mapped = _KEY_OUTCOMES[outcome.action]
         reason = ("; ".join(outcome.messages) or outcome.action) if mapped == KEY_FAILED else None
         keys[outcome.key] = KeyOutcome(mapped, reason)
-    return SetRun(status, rows, keys, runner.interrupted)
+    return SetRun(status, rows, keys, runner.interrupted, errors)
 
 
 def _run_locked(
@@ -1843,10 +1871,11 @@ def _run_locked(
     retry_failed: bool,
     runner: CaptureRunner,
     report: Callable[[str], None],
-) -> tuple[int, SobolDesign, list[PlannedRun], list[Outcome]]:
+    reuse_failures: bool = False,
+) -> tuple[int, SobolDesign, list[PlannedRun], list[Outcome], tuple[str, ...]]:
     """The body of :func:`run_set`, with the store locked: the exit status, the design, the
-    planned runs and each key's outcome. A spec set is rebuilt and a proposed set resolved
-    (:func:`stored_design`) by :func:`store_design`."""
+    planned runs, each key's outcome and the fatal errors. A spec set is rebuilt and a proposed
+    set resolved (:func:`stored_design`) by :func:`store_design`."""
     report_held_fixed(spec, report)
     inputs = prepare_inputs(spec, spec.store / INPUTS_HASH_CACHE)
     manifest = StoreManifest(spec.store)
@@ -1855,7 +1884,9 @@ def _run_locked(
     planned = plan_runs(
         spec, inputs.template, design, inputs.executable_sha256, inputs.inputs_sha256
     )
-    command = StoreCommand(spec, inputs, identity, timeout_s, runner, manifest, retry_failed)
+    command = StoreCommand(
+        spec, inputs, identity, timeout_s, runner, manifest, retry_failed, reuse_failures
+    )
     report(
         f"store {spec.store}: set {set_name}, {len(design.rows)} rows, {len(planned)} runs, "
         f"reducer set {identity[:12]}, inputs {inputs.inputs_sha256[:12]}, "
@@ -1894,4 +1925,5 @@ def _run_locked(
         and not command.fatal
         and not runner.interrupted
     )
-    return EXIT_OK if ok else EXIT_ERROR, design, planned, outcomes
+    errors = tuple(dict.fromkeys(command.fatal))
+    return EXIT_OK if ok else EXIT_ERROR, design, planned, outcomes, errors

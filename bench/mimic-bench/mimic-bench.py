@@ -98,7 +98,8 @@ Stages:
                   break its score down per statistic, judge the swarms' agreement (best scores
                   within margin + fraction x the lowest; each constrained parameter's best
                   values within its 68% interval width), and write, holding the store lock,
-                  <store>/benchmarks/<fit id>-<settings hash>/benchmark.json
+                  <store>/benchmarks/<fit id>-<settings hash>/benchmark.json (the settings hash
+                  also covers the executable, the trees and the reducer set, which fix the keys)
                   benchmark --spec <calibration spec> --fit <fit definition> --emulator <id>
                             --region <region directory> [--seeds 1,2,3] [--size N]
                             [--generations 12] [--workers 8] [--score-margin 2]
@@ -246,10 +247,15 @@ For benchmark:
      definition or emulator or other searched parameters, a posterior whose recorded region or
      draws file is not the one on disk, an unknown or altered emulator, posterior levels without
      0.68 or 0.9, --seeds not three distinct seeds or one above 9999999999, --generations above 99,
-     a threshold out of range, a locked store
+     a threshold out of range, a locked store, a store refusal before any set is stored
   2  anything else: a run failed or had no reduction (benchmark.json is still written, the run
-     listed with its reason), an interruption (nothing is written), a usage mistake (a negative
-     seed, --size, --generations or --workers below 1 among them), an internal error
+     listed with its reason; a failed run is reused as a failure on a rerun, never re-run); a
+     swarm stopped after a set is stored (the store locked by another command between its steps,
+     a stored generation set that differs from the one recomputed now because the swarm's inputs
+     changed, another refusal, or a fatal error of the run command; the seed, generation and
+     reason are named) or an interruption (in both benchmark.json is not written, and the sets
+     and runs stored remain and are reused); a usage mistake (a negative seed, --size,
+     --generations or --workers below 1 among them); an internal error
 """
 
 import sys

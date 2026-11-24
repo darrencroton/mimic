@@ -14,7 +14,9 @@ rule: a column whose run value is NaN takes the value its transform's ``floored_
 log10 of 1 / (volume x bin width)), with that answer's variance; when the transform has no such
 capability or gives NaN too, the column has *no value*: it contributes ``+inf`` to the score and
 an ``I`` of ``+inf`` to the consistency test, and the run is labelled with the column. So a point
-that empties a fitted bin never beats one that fills it.
+that empties a fitted column without a floored value never beats one that fills it. An empty
+mass-function bin scores as a one-galaxy bin: it never beats a filled bin whose value lies nearer
+the target, but it can beat a fuller bin when the target is at or below the one-galaxy level.
 
 The score (:func:`score`)::
 
@@ -59,7 +61,20 @@ re-resolves it under its own lock through the digest-checking resolver
 (:func:`mimic_bench.store.stored_design`). The runs' columns are then read holding the lock once
 more and scored with it released. A run that fails, or has no reduction, scores ``+inf``, is
 listed with its key and reason (the store's record of its latest attempt), and the swarm
-continues. Runs are reused when their keys are stored.
+continues. Runs are reused when their keys are stored, a failed one included (the PM's plan
+decision D2): a key whose latest attempt failed (``unverified``, or ``failed`` for the reducer set)
+is reused as a failure with its stored reason and never re-run
+(:func:`~mimic_bench.store.run_set` with ``reuse_failures``), so a rerun reproduces the swarm,
+its sets and ``benchmark.json`` exactly; ``mimic-bench.py run --set <set> --retry-failed`` re-runs
+such a key outside the benchmark.
+
+A swarm that cannot go on stops the benchmark (:class:`BenchmarkStopped`, exit 2, naming the seed,
+the generation and why, ``benchmark.json`` not written; the sets and runs stored so far remain and
+are reused): a refusal of the store, the run command or a reader after its first set is stored (a
+store locked by another command between the steps; a stored generation set that differs from the
+one recomputed now, because the swarm's inputs changed since it was stored), or a fatal error of
+the run command (an input changed during it, a commit or version mismatch). A refusal before any
+set is stored is the refusal itself (exit 1).
 
 Agreement (:func:`agreement`, D4 item 6(e)): the best scores of the swarms agree when their spread
 (largest minus smallest) is at most ``score_margin + score_fraction x`` the lowest (2 and 0.05 by
@@ -81,14 +96,18 @@ parameters :func:`mimic_bench.posterior.classify` flags constrained (degenerate 
 posterior's draws re-summarised at the posterior's levels with the thresholds given. It writes
 ``<store>/benchmarks/<fit id>-<settings hash>/benchmark.json`` holding the store lock, the settings
 hash the first 12 hex digits of the SHA-256 of the canonical JSON of the region and posterior
-files' SHA-256, the emulator, the seeds, size, generations and thresholds (:func:`settings_hash`).
+files' SHA-256, the emulator, the seeds, size, generations and thresholds, and what fixes the run
+keys: the executable's SHA-256, ``inputs_sha256`` (the tree files and scale factors) and the
+reducer-set identity (:func:`settings_hash`), so a rebuilt Mimic or changed trees write a new
+directory rather than replacing a ``benchmark.json`` of other runs.
 ``benchmarks/`` is outside the store's manifest (which covers ``runs/`` and ``designs/``): the file
 records the SHA-256 of the spec, fit-definition, region, posterior and draws files. Its content is
 deterministic in its inputs (no wall time, no worker count, no per-invocation outcome), so a rerun
 rewrites the same bytes and a SHA-256 citing it stays valid. It holds the best run's key, unit
 coordinates and parameter values (the held-back comparison is the ``check`` command's), every
 identity, setting and seed, every swarm's history and failures. It exits 0 when every run
-succeeded and 2, its output still written, when any run failed.
+succeeded and 2, its output still written, when any run failed; 2, ``benchmark.json`` not written,
+when a swarm stops or is interrupted.
 
 Usage:
     status = benchmark_command(spec_path, repo_root, fit_path, emulator_id, region_dir)
@@ -107,7 +126,7 @@ import numpy as np
 import scipy
 from mimic_bench.calibration_spec import CalibrationSpec, load_calibration_spec
 from mimic_bench.component_contracts import Column, ObservedColumn, canonical_json, target_columns
-from mimic_bench.design import SUBSTEPS_COLUMN, SobolDesign, proposed_design
+from mimic_bench.design import SUBSTEPS_COLUMN, SobolDesign, SobolDesignError, proposed_design
 from mimic_bench.fit_definition import FitDefinition, FitStatistic, load_fit_definition
 from mimic_bench.multi_emulator import load_emulator
 from mimic_bench.posterior import (
@@ -124,10 +143,15 @@ from mimic_bench.reduction import reducer_set_identity
 from mimic_bench.region import REGION_JSON, read_region
 from mimic_bench.statistics import StatisticError, load_mimic_helpers
 from mimic_bench.store import (
+    DESIGNS,
+    EXIT_OK,
+    INPUTS_HASH_CACHE,
     KEY_FAILED,
     RUN_TIMEOUT_S,
+    StoreError,
     StoreLock,
     _write_atomic,
+    prepare_inputs,
     read_record,
     run_set,
     store_proposed_set,
@@ -191,7 +215,30 @@ class BenchmarkError(ValueError):
 
 
 class BenchmarkInterrupted(RuntimeError):
-    """SIGINT or SIGTERM halted a swarm's runs: the benchmark stops (exit 2) and writes nothing."""
+    """SIGINT or SIGTERM halted a swarm's runs: the benchmark stops (exit 2) and
+    ``benchmark.json`` is not written; the sets stored and runs made so far remain in the store
+    and are reused by a rerun."""
+
+
+class BenchmarkStopped(RuntimeError):
+    """A swarm stopped at a generation (exit 2 once a set is stored): a refusal of the store, the
+    run command or a reader (a store locked by another command between the steps, a stored
+    generation set that differs from the one recomputed now, a training refusal) or a fatal error
+    of the run command (an input changed, a commit or version mismatch). ``benchmark.json`` is
+    not written; the sets stored and runs made so far remain and are reused.
+
+    Attributes:
+        stored: How many sets the swarm that stopped had stored (0 when it stopped at its first
+            generation's set, or after the swarms).
+    """
+
+    def __init__(self, message: str, stored: int = 0) -> None:
+        super().__init__(message)
+        self.stored = stored
+
+
+def _stopped(seed: int, generation: int, why: str, stored: int) -> BenchmarkStopped:
+    return BenchmarkStopped(f"swarm seed {seed} stopped at generation {generation}: {why}", stored)
 
 
 def default_size(dimension: int) -> int:
@@ -988,10 +1035,9 @@ def run_swarm(
     Raises:
         BenchmarkError: If a setting is refused.
         BenchmarkInterrupted: If SIGINT or SIGTERM halted a generation's runs.
-        SobolDesignError: If a generation's set is refused by the store (another set under its
-            name).
-        StoreLockedError: If the store is locked.
-        ExtensionError: If a column transform breaks its contract.
+        BenchmarkStopped: If a generation cannot go on (see the module docstring): a store,
+            run-command or reader refusal (its cause chained, :attr:`BenchmarkStopped.stored`
+            the sets stored before it) or a fatal error of the run command.
         ValueError: If ``store`` is not the spec's store (a caller's fault).
     """
     if Path(store) != Path(spec.store):
@@ -1025,6 +1071,21 @@ def run_swarm(
     def objective(X: np.ndarray) -> list[float]:
         generation = len(sets) + 1
         name = swarm_set_name(hash12, seed, generation)
+        try:
+            return evaluate(X, generation, name)
+        except SobolDesignError as exc:
+            if len(sets) < generation and (store / DESIGNS / f"{name}.json").exists():
+                why = (
+                    f"the stored set {name} differs from the one recomputed now: the swarm's "
+                    f"inputs changed since that set was stored ({exc})"
+                )
+            else:
+                why = f"{type(exc).__name__}: {exc}"
+            raise _stopped(seed, generation, why, len(sets)) from exc
+        except (ValueError, StoreError) as exc:
+            raise _stopped(seed, generation, f"{type(exc).__name__}: {exc}", len(sets)) from exc
+
+    def evaluate(X: np.ndarray, generation: int, name: str) -> list[float]:
         design = proposed_design(
             spec, name, [[*point, *drawn] for point in X.tolist()], inert_seeds[generation - 1]
         )
@@ -1041,9 +1102,17 @@ def run_swarm(
         }
         store_proposed_set(spec, name, design, provenance, report)
         sets.append(name)
-        outcome = run_set(spec, name, workers=workers, timeout_s=timeout_s, report=report)
+        outcome = run_set(
+            spec, name, workers=workers, timeout_s=timeout_s, reuse_failures=True, report=report
+        )
         if outcome.interrupted:
             raise BenchmarkInterrupted(f"swarm seed {seed}: interrupted at set {name}")
+        failed_keys = any(entry.outcome == KEY_FAILED for entry in outcome.keys.values())
+        if outcome.errors or (outcome.status != EXIT_OK and not failed_keys):
+            why = "; ".join(outcome.errors) or f"exit status {outcome.status}"
+            raise _stopped(
+                seed, generation, f"the run command of set {name} stopped: {why}", len(sets)
+            )
         read: dict[str, RunColumns | str] = {}
         with StoreLock(store):
             for _, key in outcome.rows:
@@ -1267,9 +1336,13 @@ def settings_hash(
     size: int,
     generations: int,
     thresholds: Mapping[str, float],
+    keys: Mapping[str, str],
 ) -> str:
-    """The first 12 hex digits of the SHA-256 of the canonical JSON of the benchmark's settings."""
+    """The first 12 hex digits of the SHA-256 of the canonical JSON of the benchmark's settings
+    and of what fixes its run keys (``keys``: the executable's SHA-256, ``inputs_sha256`` and the
+    reducer-set identity), so a rebuilt Mimic or changed tree files give a new directory."""
     document = {
+        "keys": dict(keys),
         "region_sha256": region_sha256,
         "posterior_sha256": posterior_sha256,
         "emulator": emulator,
@@ -1436,8 +1509,11 @@ def benchmark_command(
         RegionError: If ``region.json`` is not a region record.
         EmulatorError: If the emulator is unknown or fails verification.
         PosteriorError: If the posterior's levels lack the 68% or 90% interval.
-        StoreLockedError: If the store is locked.
-        BenchmarkInterrupted: If SIGINT or SIGTERM halted a run (nothing is written).
+        StoreLockedError: If the store is locked before any set is stored.
+        BenchmarkStopped: If a swarm stops after a set is stored, or a step after the swarms is
+            refused (exit 2; ``benchmark.json`` is not written).
+        BenchmarkInterrupted: If SIGINT or SIGTERM halted a run (``benchmark.json`` is not
+            written; the sets and runs stored remain and are reused).
     """
     seeds = check_seeds(seeds)
     check_swarm_settings(0, 1 if size is None else size, generations)
@@ -1450,6 +1526,13 @@ def benchmark_command(
     with StoreLock(store):
         region, posterior = load_region_inputs(Path(region_dir), spec, fit, emulator_id)
         load_emulator(store, emulator_id)
+        inputs = prepare_inputs(spec, store / INPUTS_HASH_CACHE)
+    identity = reducer_set_identity(spec, inputs.helpers)
+    keys = {
+        "executable_sha256": inputs.executable_sha256,
+        "inputs_sha256": inputs.inputs_sha256,
+        "reducer_set_identity": identity,
+    }
     parameters = spec.parameters.searched
     size = default_size(len(parameters)) if size is None else size
     summary = summarise(
@@ -1463,9 +1546,10 @@ def benchmark_command(
         "size": size,
         "generations": generations,
         **thresholds,
+        "run_keys_from": keys,
     }
     digest = settings_hash(
-        region.sha256, posterior.sha256, emulator_id, seeds, size, generations, thresholds
+        region.sha256, posterior.sha256, emulator_id, seeds, size, generations, thresholds, keys
     )
     settings["settings_sha256_12"] = digest
     directory = benchmark_directory(store, fit.identity, digest)
@@ -1474,24 +1558,71 @@ def benchmark_command(
         f"{region.path.parent.name}: seeds {list(seeds)}, size {size}, generations "
         f"{generations}, SubSteps {region.substeps}"
     )
-    swarms = [
-        run_swarm(
+    swarms: list[SwarmRun] = []
+    for seed in seeds:
+        try:
+            swarms.append(
+                run_swarm(
+                    spec,
+                    store,
+                    fit,
+                    region,
+                    posterior,
+                    seed,
+                    size,
+                    generations,
+                    workers=workers,
+                    timeout_s=timeout_s,
+                    report=report,
+                )
+            )
+        except BenchmarkStopped as exc:
+            if not swarms and exc.stored == 0 and exc.__cause__ is not None:
+                # Nothing stored yet: the refusal itself (exit 1), not a stopped swarm.
+                raise exc.__cause__ from None
+            raise
+    try:
+        _finish(
             spec,
-            store,
             fit,
+            emulator_id,
             region,
             posterior,
-            seed,
-            size,
-            generations,
-            workers=workers,
-            timeout_s=timeout_s,
-            report=report,
+            identity,
+            settings,
+            swarms,
+            summary,
+            classes,
+            thresholds,
+            directory,
+            report,
         )
-        for seed in seeds
-    ]
+    except (ValueError, StoreError) as exc:
+        raise BenchmarkStopped(
+            f"the benchmark stopped after its swarms ran: {type(exc).__name__}: {exc}"
+        ) from exc
+    failed = [point for swarm in swarms for point in swarm.failed]
+    return 0 if not failed else 2
+
+
+def _finish(
+    spec,
+    fit,
+    emulator_id,
+    region,
+    posterior,
+    identity,
+    settings,
+    swarms,
+    summary,
+    classes,
+    thresholds,
+    directory,
+    report,
+) -> Path:
+    """Judge the swarms' best point and write ``benchmark.json`` (see the module docstring)."""
+    store = spec.store
     best = min((swarm.best for swarm in swarms), key=lambda point: point.score)
-    identity = reducer_set_identity(spec, load_mimic_helpers(spec.repo_root))
     best_score = best_consistency = None
     columns = None
     if math.isfinite(best.score):
@@ -1530,7 +1661,7 @@ def benchmark_command(
         _write_atomic(path, data)
     failed = [point for swarm in swarms for point in swarm.failed]
     _report(report, swarms, best, best_score, best_consistency, agreed, failed, path)
-    return 0 if not failed else 2
+    return path
 
 
 def _report(report, swarms, best, best_score, best_consistency, agreed, failed, path) -> None:

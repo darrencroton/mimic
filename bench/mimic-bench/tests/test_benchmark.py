@@ -15,6 +15,7 @@ The command runs on a fake Mimic root (:func:`common.fake_mimic_root`) carrying 
 """
 
 import contextlib
+import dataclasses
 import io
 import json
 import math
@@ -32,6 +33,7 @@ import yaml
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
+import mimic_bench.benchmark as benchmark_module  # noqa: E402
 import mimic_bench.cli as cli  # noqa: E402
 from common import (  # noqa: E402
     FAKE_MIMIC_MODE,
@@ -40,6 +42,7 @@ from common import (  # noqa: E402
     fake_mimic_root,
     save_fixture_emulator,
     tmp_path,
+    write_proposed_design,
     write_store_design,
     write_store_run,
 )
@@ -644,6 +647,124 @@ class TestBenchmarkCommand(BenchmarkCase):
         self.assertIn("failed: run", out)
         self.assertIsNone(document["best"]["score_breakdown"])
         self.assertFalse(document["agreement"]["scores_agree"])
+
+    def test_known_bad_a_rerun_after_failures_reuses_them_and_reproduces_the_benchmark(self):
+        """PM decision D2: the fake Mimic fails only seed 1's second batch (its fault set for that
+        one run command); with the fault cleared, a rerun runs nothing (an unverified key is
+        reused as a failure, never re-run), stores no new set, rewrites the same bytes and exits 2
+        again with the same failures listed."""
+        real = benchmark_module.run_set
+        calls = []
+
+        def faulty(spec, name, **keywords):
+            calls.append(name)
+            mode = self.root / FAKE_MIMIC_MODE
+            if len(calls) == 2:
+                mode.write_text("exit1")
+            try:
+                return real(spec, name, **keywords)
+            finally:
+                if mode.exists():
+                    mode.unlink()
+
+        with mock.patch.object(benchmark_module, "run_set", faulty):
+            status, out, err = self.main(*self.QUICK)
+        self.assertEqual(status, 2, err + out)
+        [path] = self.benchmark_files()
+        document = json.loads(path.read_text())
+        failed = document["failed_runs"]["runs"]
+        self.assertEqual(len(failed), 3)
+        self.assertEqual({entry["set"] for entry in failed}, {calls[1]})
+        for entry in failed:
+            self.assertTrue(entry["reason"].startswith("unverified: exit status 1"), entry)
+        before = (self.runs_logged(), self.designs(), path.read_bytes())
+        status, out, err = self.main(*self.QUICK)
+        self.assertEqual(status, 2, err + out)
+        self.assertEqual((self.runs_logged(), self.designs(), path.read_bytes()), before)
+        self.assertIn("reused as a failure, not re-run", out)
+
+    def test_known_bad_a_differing_stored_generation_set_stops_with_exit_2(self):
+        """A set already stored under seed 1's second generation name with other points (as if
+        the swarm's inputs had changed since): the first generation is stored and run, then the
+        benchmark stops, exit 2, naming the seed, the generation and why; no benchmark.json."""
+        with StoreLock(self.store):
+            region, posterior = load_region_inputs(self.region, self.spec, self.fit, self.emulator)
+        h = swarm_hash(self.fit.identity, region.sha256, posterior.sha256, 3, 2, region.bounds)
+        name = swarm_set_name(h, 1, 2)
+        dimension = len(self.spec.parameters.searched) + 1
+        write_proposed_design(self.spec, name, [[0.5] * dimension] * 3, 0)
+        status, out, err = self.main(*self.QUICK)
+        self.assertEqual(status, 2, err + out)
+        self.assertIn("swarm seed 1 stopped at generation 2", err)
+        self.assertIn("the swarm's inputs changed since that set was stored", err)
+        self.assertIn(swarm_set_name(h, 1, 1), self.set_names())
+        self.assertEqual(self.benchmark_files(), [])
+
+    def test_known_bad_a_lock_taken_between_steps_exits_2_and_before_any_set_exits_1(self):
+        """Another command's lock taken after seed 1's first set is run: the swarm stops when it
+        next takes the lock, exit 2, naming seed 1 generation 1. The same lock held before the
+        benchmark starts is a refusal before any set is stored: exit 1, nothing stored."""
+        lock = self.store / ".lock"
+        real = benchmark_module.run_set
+
+        def then_locked(spec, name, **keywords):
+            result = real(spec, name, **keywords)
+            lock.write_text("host: other\n")
+            return result
+
+        with mock.patch.object(benchmark_module, "run_set", then_locked):
+            status, out, err = self.main(*self.QUICK)
+        self.assertEqual(status, 2, err + out)
+        self.assertIn("swarm seed 1 stopped at generation 1: StoreLockedError", err)
+        self.assertEqual(self.benchmark_files(), [])
+        self.assertEqual(len(self.set_names()), 1)
+        lock.unlink()
+        for path in (self.store / "designs").iterdir():
+            path.unlink()
+        lock.write_text("host: other\n")
+        status, _, err = self.main(*self.QUICK)
+        self.assertEqual(status, 1, err)
+        self.assertIn("the store is locked", err)
+        self.assertEqual(self.designs(), {})
+        lock.unlink()
+
+    def test_known_bad_a_fatal_run_command_error_without_failed_keys_exits_2(self):
+        """The run command reports a fatal error (an input changed, say) with every key verified:
+        the benchmark stops, exit 2, with the run command's message."""
+        real = benchmark_module.run_set
+
+        def fatal(spec, name, **keywords):
+            result = real(spec, name, **keywords)
+            return dataclasses.replace(result, status=2, errors=("simulated input change",))
+
+        with mock.patch.object(benchmark_module, "run_set", fatal):
+            status, out, err = self.main(*self.QUICK)
+        self.assertEqual(status, 2, err + out)
+        self.assertIn("swarm seed 1 stopped at generation 1", err)
+        self.assertIn("simulated input change", err)
+        self.assertEqual(self.benchmark_files(), [])
+
+    def test_a_rebuilt_executable_writes_a_new_benchmark_directory(self):
+        """The settings hash covers the executable's SHA-256 (and the trees and reducer set): a
+        changed ./mimic gives other run keys and a new directory, the first benchmark.json left
+        as it was."""
+        status, _, err = self.main("--size", "2", "--generations", "1")
+        self.assertEqual(status, 0, err)
+        [first] = self.benchmark_files()
+        first_bytes = first.read_bytes()
+        executable = self.root / "mimic"
+        executable.write_text(executable.read_text() + "# rebuilt\n")
+        status, _, err = self.main("--size", "2", "--generations", "1")
+        self.assertEqual(status, 0, err)
+        files = self.benchmark_files()
+        self.assertEqual(len(files), 2)
+        self.assertEqual(first.read_bytes(), first_bytes)
+        [second] = [path for path in files if path != first]
+        keys = json.loads(second.read_text())["settings"]["run_keys_from"]
+        self.assertEqual(keys["executable_sha256"], sha256_bytes(executable.read_bytes()))
+        old = json.loads(first_bytes)["settings"]["run_keys_from"]
+        self.assertNotEqual(keys["executable_sha256"], old["executable_sha256"])
+        self.assertEqual(keys["inputs_sha256"], old["inputs_sha256"])
 
     def test_an_empty_region_searches_the_whole_box(self):
         region = write_region_directory(

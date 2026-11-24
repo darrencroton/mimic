@@ -20,6 +20,7 @@ from mimic_bench.swarm import (  # noqa: E402
     ACCELERATION,
     INERTIA,
     SwarmError,
+    _reflect,
     minimise,
 )
 
@@ -135,6 +136,16 @@ class TestBounds(unittest.TestCase):
         self.assertTrue(np.all(everything >= low) and np.all(everything <= high))
         np.testing.assert_allclose(result.best.point, high, atol=1e-3)
         np.testing.assert_array_equal(everything[:, 2], 0.4)
+
+    def test_known_good_one_reflection_step(self):
+        """One step past each bound: x = 1.1 above high 1 reflects to 2 x 1 - 1.1 = 0.9, x = -0.2
+        below low 0 to 2 x 0 + 0.2 = 0.2, each velocity component reversed; a point inside is left
+        as it is (a plain clip would give 1.0 and 0.0 and keep the velocities)."""
+        X = np.array([[1.1, -0.2, 0.5]])
+        V = np.array([[0.3, -0.4, 0.1]])
+        _reflect(X, V, np.zeros(3), np.ones(3))
+        np.testing.assert_allclose(X, [[0.9, 0.2, 0.5]], rtol=0, atol=1e-15)
+        np.testing.assert_array_equal(V, [[-0.3, 0.4, 0.1]])
 
     def test_starts_outside_the_box_are_clipped(self):
         result = minimise(sphere, [(0.0, 0.5)] * D, 2, 0, [[0.9] * D, [-1.0] * D], 0)

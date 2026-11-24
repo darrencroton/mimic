@@ -56,7 +56,7 @@ class SwarmError(ValueError):
     """Swarm arguments that cannot be used: bounds that are not a finite box, a size or a number
     of generations that is not a usable integer, starts of the wrong shape or not finite, a seed
     that is not a non-negative integer, or an objective that gives the wrong number of scores. A
-    refused input (exit 1)."""
+    refusal of this library function (the benchmark checks its own settings first)."""
 
 
 @dataclass(frozen=True)

@@ -141,9 +141,13 @@ fit definition, a refused extension file, a store that does not exist, a region 
 or emulator or other searched parameters, a posterior whose recorded region or draws file is not
 the one on disk, an unknown or altered emulator, posterior levels without 0.68 or 0.9, ``--seeds``
 not three distinct seeds or one above 9999999999, ``--generations`` above 99, a threshold out of
-range, a locked store); 2 otherwise (a run that failed or had no reduction, with
-``benchmark.json`` still written and the run listed, an interruption, with nothing written, a usage
-mistake, an unexpected exception).
+range, a locked store, a store refusal before any set is stored); 2 otherwise (a run that failed or
+had no reduction, with ``benchmark.json`` still written and the run listed; a swarm stopped after a
+set is stored, by a store locked between its steps, a stored generation set that differs from the
+one recomputed now (the swarm's inputs changed since it was stored) or another refusal, or by a
+fatal error of the run command, with the seed, generation and reason named; an interruption; in
+those three ``benchmark.json`` is not written, and the sets and runs stored remain and are reused;
+a usage mistake; an unexpected exception).
 """
 
 from __future__ import annotations
@@ -167,6 +171,7 @@ from mimic_bench.benchmark import (
     MAX_GENERATIONS,
     BenchmarkError,
     BenchmarkInterrupted,
+    BenchmarkStopped,
     benchmark_command,
 )
 from mimic_bench.calibration_spec import CalibrationSpecError
@@ -492,7 +497,7 @@ def _run_benchmark(args: argparse.Namespace) -> int:
     except REFUSED_INPUT_ERRORS as exc:
         print(f"error: {exc}", file=sys.stderr)
         return EXIT_FAIL
-    except (BenchmarkInterrupted, StoreError) as exc:
+    except (BenchmarkInterrupted, BenchmarkStopped, StoreError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return EXIT_ERROR
 
