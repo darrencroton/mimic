@@ -24,7 +24,8 @@ of the points passed.
 Storage. :func:`save_emulator` writes ``<store>/emulators/<id>/``: one ``model-NNNN.joblib`` per
 fitted column (``joblib.dump`` of the fitted regressor) and ``emulator.json``, which records the
 inputs, the columns, the supported list, the unsupported columns with their reasons, the variances
-floored, each model's file, SHA-256, hyperparameters and nugget, the settings, the scikit-learn and
+floored, each model's file, SHA-256, hyperparameters and nugget, the settings with the worker
+count, the record's format version (:data:`FORMAT_VERSION`), the scikit-learn and
 joblib versions, the training identity, sets, run keys and exclusions, and the reducer-set
 identity. The emulator id is the SHA-256 of ``emulator.json``'s bytes, so it changes whenever a
 training value, a transform's code (through the training identity) or a fitted model changes. It
@@ -44,13 +45,14 @@ control. Unpickling runs code: load only emulators this instrument wrote into a 
 The ``emulate`` command (:func:`emulate_command`) loads a spec, reads the training data while
 holding the store lock (a locked store is refused then), fits with the lock released (so a long fit
 does not block ``run``), columns in parallel over ``workers`` processes (each given plain arrays
-only), then saves while holding the lock again, and prints the id and the supported and unsupported
-columns. A lock another command takes during the fit does not discard the finished fit: the command
-waits for it, polling every :data:`LOCK_POLL_S` seconds and reporting on stdout that it is waiting,
+only, its BLAS and OpenMP threads limited to ``cpu_count // workers``, at least 1), then saves
+while holding the lock again, and prints the id and the supported and unsupported columns. A
+lock another command takes during the fit does not discard the finished fit: the command waits for
+it, polling every :data:`LOCK_POLL_S` seconds and reporting on stdout that it is waiting,
 and for which holder, every :data:`LOCK_REPORT_S` seconds, and saves once it is free. SIGINT or
 SIGTERM while it waits ends the command (exit 2) with a message that the fitted emulator was not
-saved; one arriving while it holds the lock and saves does not interrupt the save, which
-completes.
+saved; one arriving while it holds the lock and saves lets the save finish, and then the command
+reports it and exits 2, saying the emulator was saved.
 
 Usage:
     emulator = fit_emulator(data, FitSettings(restarts=1, seed=0), workers=4)
@@ -95,6 +97,7 @@ from scipy.linalg import solve_triangular
 from sklearn.exceptions import ConvergenceWarning
 from sklearn.gaussian_process import GaussianProcessRegressor
 from sklearn.gaussian_process.kernels import ConstantKernel, Matern, WhiteKernel
+from threadpoolctl import threadpool_limits
 
 EMULATORS = "emulators"
 """The store's directory of saved emulators."""
@@ -102,8 +105,9 @@ EMULATORS = "emulators"
 EMULATOR_JSON = "emulator.json"
 """The file in an emulator's directory that its id hashes."""
 
-FORMAT_VERSION = 1
-"""The version of ``emulator.json``'s layout."""
+FORMAT_VERSION = 2
+"""The version of ``emulator.json``'s layout: 2 records the worker count in ``settings`` (1 did
+not). A record of another version is refused, naming both versions."""
 
 MODEL_FILE = re.compile(r"model-\d{4}\.joblib")
 """What a model file's name must be (a plain name inside the emulator's directory)."""
@@ -255,6 +259,17 @@ def fit_column(X: np.ndarray, y: np.ndarray, v: np.ndarray, settings: FitSetting
                 warning.message, warning.category, warning.filename, warning.lineno
             )
     return ColumnFit(model, y_mean, y_sd, int(len(y)), count, time.perf_counter() - start)
+
+
+_THREAD_LIMITS: Any = None
+"""A worker process's BLAS and OpenMP thread limit (kept referenced for the process's life)."""
+
+
+def _limit_threads(threads: int) -> None:
+    """A Pool initializer: limit this worker's BLAS and OpenMP threads to ``threads``, so
+    ``workers`` processes do not each start a thread per core."""
+    global _THREAD_LIMITS
+    _THREAD_LIMITS = threadpool_limits(limits=threads)
 
 
 def _fit_task(task: tuple[np.ndarray, np.ndarray, np.ndarray, FitSettings]) -> ColumnFit:
@@ -498,8 +513,12 @@ def fit_emulator(
     else:
         # A spawn-context Pool, not ProcessPoolExecutor: the executor probes
         # sysconf(SC_SEM_NSEMS_MAX), which some sandboxes deny, and spawn avoids forking a
-        # process that holds threads.
-        with multiprocessing.get_context("spawn").Pool(min(workers, len(tasks))) as pool:
+        # process that holds threads. Each worker's BLAS and OpenMP threads are limited to its
+        # share of the cores (threadpoolctl, a dependency of scikit-learn).
+        processes = min(workers, len(tasks))
+        threads = max(1, (os.cpu_count() or 1) // workers)
+        context = multiprocessing.get_context("spawn")
+        with context.Pool(processes, initializer=_limit_threads, initargs=(threads,)) as pool:
             fits = pool.map(_fit_task, tasks, chunksize=1)
     models = []
     for index, fit in zip(indices, fits, strict=True):
@@ -585,19 +604,31 @@ def _json_bytes(document: Mapping[str, Any]) -> bytes:
     return (json.dumps(document, indent=2, sort_keys=True, allow_nan=False) + "\n").encode()
 
 
-def save_emulator(emulator: MultiEmulator, store: Path) -> str:
+def save_emulator(
+    emulator: MultiEmulator, store: Path, report: Callable[[str], None] | None = None
+) -> str:
     """Write ``emulator`` to ``<store>/emulators/<id>/`` and return its id (the caller holds the
     store lock).
 
-    The files are written to a hidden temporary directory, which is then renamed to the id. An
-    emulator already stored under the same id (the same fit, byte for byte) is kept, after
-    :func:`load_emulator` verifies it, and the new copy discarded.
+    The files are written to a hidden temporary directory (``.tmp-<pid>-<random>``), which is then
+    renamed to the id. An emulator already stored under the same id (the same fit, byte for byte)
+    is kept, after :func:`load_emulator` verifies it, and the new copy discarded. A save killed
+    before its rename (SIGKILL, a crash) leaves its temporary directory behind; since the caller
+    holds the store lock, no other save is running, so each leftover ``.tmp-*`` directory found is
+    reported through ``report`` (the path, and that it may be removed by hand) and never deleted
+    by the instrument.
 
     Raises:
         EmulatorError: If an emulator stored under the same id fails verification.
     """
     directory = Path(store) / EMULATORS
     directory.mkdir(parents=True, exist_ok=True)
+    if report is not None:
+        for leftover in sorted(directory.glob(".tmp-*")):
+            report(
+                f"leftover temporary directory {leftover} from an interrupted save (not removed; "
+                "no save is running while the store is locked, so it may be removed by hand)"
+            )
     temporary = directory / f".tmp-{os.getpid()}-{uuid.uuid4().hex}"
     temporary.mkdir()
     try:
@@ -661,12 +692,19 @@ def load_emulator(store: Path, identity: str) -> MultiEmulator:
         )
     try:
         document = json.loads(text)
+    except ValueError as exc:
+        raise EmulatorError(f"{path}: not an emulator record ({exc})") from exc
+    version = document.get("format_version") if isinstance(document, dict) else None
+    if version != FORMAT_VERSION:
+        raise EmulatorError(
+            f"{path}: record format version {version!r}, but this instrument reads version "
+            f"{FORMAT_VERSION}, so it is refused (refit the emulator with this instrument)"
+        )
+    try:
         recorded = dict(document["libraries"])
         entries = list(document["models"])
-    except (ValueError, KeyError, TypeError) as exc:
+    except (KeyError, TypeError, ValueError) as exc:
         raise EmulatorError(f"{path}: not an emulator record ({exc})") from exc
-    if document.get("format_version") != FORMAT_VERSION:
-        raise EmulatorError(f"{path}: format version {document.get('format_version')!r}")
     installed = library_versions()
     if recorded != installed:
         raise EmulatorError(
@@ -768,12 +806,15 @@ def _lock_holder(store: Path) -> str:
         return f"lock file unreadable: {exc.strerror}"
 
 
-def save_when_unlocked(emulator: MultiEmulator, store: Path, report: Callable[[str], None]) -> str:
+def save_when_unlocked(
+    emulator: MultiEmulator, store: Path, report: Callable[[str], None]
+) -> tuple[str, str | None]:
     """Save ``emulator`` while holding the store lock, waiting for the lock while another command
     holds it (see the module docstring).
 
     Returns:
-        The emulator id.
+        The emulator id, and the name of a SIGINT or SIGTERM that arrived while it held the lock
+        and saved (the save finished; the caller reports it), or None.
 
     Raises:
         _Interrupted: If SIGINT or SIGTERM arrives while waiting (the emulator is not saved).
@@ -800,7 +841,8 @@ def save_when_unlocked(emulator: MultiEmulator, store: Path, report: Callable[[s
                     report(
                         f"waiting for the store lock {Path(store) / LOCK_NAME} "
                         f"({_lock_holder(store)}) to save the fitted emulator; polling every "
-                        f"{LOCK_POLL_S:g} s"
+                        f"{LOCK_POLL_S:g} s. If that process is gone (a crash or SIGKILL leaves a "
+                        "stale lock, which the instrument never removes), remove the lock by hand"
                     )
                     reported_at = now
                 state["waiting"] = True
@@ -812,9 +854,10 @@ def save_when_unlocked(emulator: MultiEmulator, store: Path, report: Callable[[s
                     state["waiting"] = False
                 continue
             try:
-                return save_emulator(emulator, store)
+                identity = save_emulator(emulator, store, report)
             finally:
                 lock.__exit__(None, None, None)
+            return identity, state["signal"]
     finally:
         for signum, handler in previous.items():
             signal.signal(signum, handler)
@@ -836,7 +879,8 @@ def emulate_command(
 
     Returns:
         0 when the emulator is fitted and saved; 2 when SIGINT or SIGTERM ends the wait for the
-        lock (the fitted emulator is not saved).
+        lock (the fitted emulator is not saved) or arrives during the save (which finishes; the
+        emulator is saved).
 
     Raises:
         CalibrationSpecError, MetadataError, ExtensionError: If the spec is refused.
@@ -868,7 +912,7 @@ def emulate_command(
     emulator = fit_emulator(data, settings, workers, report)
     seconds = time.perf_counter() - start
     try:
-        identity = save_when_unlocked(emulator, store, report)
+        identity, late_signal = save_when_unlocked(emulator, store, report)
     except _Interrupted as exc:
         print(
             f"error: interrupted ({exc}) while waiting for the store lock; the fitted emulator "
@@ -877,6 +921,13 @@ def emulate_command(
         )
         return EXIT_ERROR
     report(f"emulator {identity} ({len(emulator.models)} columns fitted in {seconds:.1f} s)")
+    if late_signal is not None:
+        print(
+            f"error: interrupted ({late_signal}) while saving; the save finished and emulator "
+            f"{identity} was saved",
+            file=sys.stderr,
+        )
+        return EXIT_ERROR
     report(f"supported columns ({len(emulator.models)}):")
     for model in emulator.models:
         report(f"  {model.column.statistic} {model.column.label}")

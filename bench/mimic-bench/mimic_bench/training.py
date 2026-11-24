@@ -33,8 +33,10 @@ the caller holds the store lock (:mod:`mimic_bench.multi_emulator`).
 
 Columns. A column transform returns, for one run, one column per target column of its statistic
 (:func:`mimic_bench.component_contracts.target_columns`), in the same order with the same labels:
-the core refuses any other answer (:class:`~mimic_bench.extensions.ExtensionError`), and refuses a
-statistic whose kind has no transform (:class:`TrainingError`, naming it). Where a value is NaN its
+the core refuses any other answer, or a value that is neither finite nor NaN (an infinity), as a
+broken component (:class:`~mimic_bench.extensions.ExtensionError`, naming the transform and the
+column), and refuses a statistic whose kind has no transform (:class:`TrainingError`, naming it).
+Where a value is NaN its
 variance is set to NaN (it is not used); where a value is finite its variance must be finite and
 non-negative, and is floored at :data:`VARIANCE_FLOOR` (output units squared), the number floored
 counted per column.
@@ -375,6 +377,11 @@ def statistic_columns_of(
             value = getattr(column, name)
             if isinstance(value, bool) or not isinstance(value, (int, float, np.floating)):
                 raise ExtensionError(f"{where}: column {target.label!r} {name} {value!r}")
+        if not (math.isfinite(column.y) or math.isnan(column.y)):
+            raise ExtensionError(
+                f"{where}: column {target.label!r} has value {column.y!r}; a value is finite, or "
+                "NaN where the run has none"
+            )
         if math.isfinite(column.y) and not (
             math.isfinite(column.variance) and column.variance >= 0
         ):

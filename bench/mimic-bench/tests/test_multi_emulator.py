@@ -307,6 +307,36 @@ class TestSaveLoad(AnalyticCase):
         ):
             self.assert_refused_before_unpickling("changed after it was verified")
 
+    def test_known_bad_a_record_of_another_format_version_is_refused(self):
+        """A record of format version 1 (stored under its own SHA-256, so the id checks pass) is
+        refused with the version message, not as a malformed record."""
+        import hashlib
+
+        self.assertEqual(multi_emulator.FORMAT_VERSION, 2)
+        document = json.loads((self.directory / EMULATOR_JSON).read_text())
+        self.assertEqual(document["format_version"], 2)
+        document["format_version"] = 1
+        text = (json.dumps(document, indent=2, sort_keys=True) + "\n").encode()
+        identity = hashlib.sha256(text).hexdigest()
+        old = self.store / EMULATORS / identity
+        old.mkdir()
+        (old / EMULATOR_JSON).write_bytes(text)
+        with self.assertRaisesRegex(
+            EmulatorError, "record format version 1, but this instrument reads version 2"
+        ):
+            load_emulator(self.store, identity)
+
+    def test_leftover_temporary_directories_are_reported_not_removed(self):
+        """A .tmp-* directory left by a killed save is reported by the next save and kept."""
+        leftover = self.store / EMULATORS / ".tmp-99-0123abcd"
+        leftover.mkdir()
+        messages = []
+        self.assertEqual(save_emulator(self.emulator, self.store, messages.append), self.identity)
+        self.assertEqual(len(messages), 1)
+        self.assertIn(str(leftover), messages[0])
+        self.assertIn("may be removed by hand", messages[0])
+        self.assertTrue(leftover.is_dir())
+
     def test_known_bad_a_library_version_mismatch_is_refused(self):
         versions = {**multi_emulator.library_versions(), "scikit-learn": "0.0.1"}
         with mock.patch.object(multi_emulator, "library_versions", lambda: versions):
@@ -356,6 +386,16 @@ class TestSettingsAndWarnings(AnalyticCase):
         self.assertEqual(document["settings"]["workers"], 2)
         self.assertEqual(load_emulator(store, identity).workers, 2)
         self.assertEqual(self.emulator.workers, 1)
+
+    def test_a_worker_limits_its_threads(self):
+        """The Pool initializer limits every BLAS and OpenMP pool of the process it runs in."""
+        from threadpoolctl import threadpool_info
+
+        multi_emulator._limit_threads(1)
+        try:
+            self.assertTrue(all(pool["num_threads"] == 1 for pool in threadpool_info()))
+        finally:
+            multi_emulator._THREAD_LIMITS.restore_original_limits()
 
     def test_other_warnings_are_re_emitted_and_convergence_ones_counted(self):
         """A UserWarning raised during the fit reaches the caller; a ConvergenceWarning is counted,
@@ -465,6 +505,9 @@ class TestEmulateCommand(StoreCase):
         self.assertEqual(status, 0, err)
         self.assertIn("waiting for the store lock", out)
         self.assertIn("host: elsewhere, pid: 4242", out)
+        self.assertIn(
+            "stale lock, which the instrument never removes), remove the lock by hand", out
+        )
         identity = out.split("emulator ")[1].split()[0]
         self.assertEqual(load_emulator(self.store, identity).identity, identity)
         self.assertFalse((self.store / LOCK_NAME).exists())
@@ -490,6 +533,26 @@ class TestEmulateCommand(StoreCase):
                 self.assertTrue((self.store / LOCK_NAME).exists())
                 self.assertEqual(signal.getsignal(signum), before)
                 (self.store / LOCK_NAME).unlink()
+
+    def test_an_interrupt_during_the_save_lets_it_finish_then_exits_2(self):
+        """SIGTERM sent while the lock is held and the save runs: the save finishes (the emulator
+        is stored and loads), then the command reports the signal and exits 2, saying so."""
+        real = multi_emulator.save_emulator
+
+        def signalling_save(*args, **kwargs):
+            os.kill(os.getpid(), signal.SIGTERM)
+            return real(*args, **kwargs)
+
+        before = signal.getsignal(signal.SIGTERM)
+        with mock.patch.object(multi_emulator, "save_emulator", signalling_save):
+            status, out, err = self.main("--train", "a", "--restarts", "0")
+        self.assertEqual(status, 2, err)
+        identity = out.split("emulator ")[1].split()[0]
+        self.assertIn("interrupted (SIGTERM) while saving; the save finished", err)
+        self.assertIn(f"emulator {identity} was saved", err)
+        self.assertEqual(load_emulator(self.store, identity).identity, identity)
+        self.assertFalse((self.store / LOCK_NAME).exists())
+        self.assertEqual(signal.getsignal(signal.SIGTERM), before)
 
     def test_known_bad_a_locked_store_exits_1(self):
         (self.store / LOCK_NAME).write_text("host: elsewhere\n")

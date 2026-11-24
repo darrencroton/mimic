@@ -246,6 +246,25 @@ class TestRowsAndRuns(StoreCase):
         )
         self.assertIn(K1, self.data().keys)
 
+    def test_the_usable_run_rule_is_the_stores(self):
+        """training's predicate agrees with the store's reuse rule (StoreCommand._run_passed) on
+        every kind of latest attempt."""
+        from mimic_bench.store import StoreCommand
+
+        attempts = [
+            {"status": "verified", "failed_reduction": None},
+            {"status": "failed", "failed_reduction": OTHER_IDENTITY},
+            {"status": "failed", "failed_reduction": None},
+            {"status": "unverified", "failed_reduction": None},
+            {"status": "interrupted", "failed_reduction": None},
+        ]
+        expected = [True, True, False, False, False]
+        for attempt, passed in zip(attempts, expected, strict=True):
+            record = {"attempts": [{"status": "verified"}, attempt]}
+            with self.subTest(attempt=attempt):
+                self.assertEqual(StoreCommand._run_passed(record), passed)
+                self.assertEqual(training._run_passed(record), (passed, attempt["status"]))
+
     def test_known_bad_refused_requests(self):
         """No set, a repeated set, an unknown set, a set the store holds no design for, a stored
         design that differs from the spec's, and no usable run are each refused."""
@@ -470,6 +489,9 @@ class TestTransformContract(TargetCase):
             "[(0.5, 0.01) for c in target_columns]": "not a Column",
             "[column_of(c, 0.5, -1.0) for c in target_columns]": "non-negative variance",
             "[column_of(c, 0.5, float('nan')) for c in target_columns]": "non-negative variance",
+            "[column_of(c, float('inf'), 0.01) for c in target_columns]": (
+                "column 'snap004' has value inf; a value is finite, or NaN"
+            ),
             "1 / 0": "ZeroDivisionError",
         }
         for body, fragment in cases.items():
