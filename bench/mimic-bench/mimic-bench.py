@@ -85,6 +85,25 @@ Stages:
                   parameter's ESS, mean, mode and central intervals (0.68, 0.9, 0.9974), the
                   pairs with |r| > 0.5, any shortfall per parameter and, with --truth, each
                   parameter's CDF value q on the whole chain and each half of it
+  benchmark       Run three particle swarms (one after another) on the real model inside a
+                  region's bounding box (the whole box when the region is empty), started from
+                  its posterior's draws, every evaluation a stored Mimic run: each generation is
+                  stored as the proposed set sw-<hash>-s<seed>-g<NN> and run through the store
+                  (runs reused when their keys are stored), each run scored on its stored
+                  reduction (the fit definition's weighted chi^2 over its masked columns with
+                  sigma_obs, sigma_disc and the run's own noise variance; an empty mass-function
+                  bin at its count floored at 1, any other column without a value scoring +inf);
+                  choose the best of all, label it consistent or best attainable, outside the
+                  region (its second-largest implausibility on its real values against the cut),
+                  break its score down per statistic, judge the swarms' agreement (best scores
+                  within margin + fraction x the lowest; each constrained parameter's best
+                  values within its 68% interval width), and write, holding the store lock,
+                  <store>/benchmarks/<fit id>-<settings hash>/benchmark.json
+                  benchmark --spec <calibration spec> --fit <fit definition> --emulator <id>
+                            --region <region directory> [--seeds 1,2,3] [--size N]
+                            [--generations 12] [--workers 8] [--score-margin 2]
+                            [--score-fraction 0.05] [--width-threshold 0.70]
+                            [--r-threshold 0.5]
 
 Options:
   --spec=<file>     Campaign spec (YAML), for example bench/mimic-bench/specs/sage16-smf.yaml
@@ -94,8 +113,8 @@ Options:
   --out=<path>      Output file or directory (a directory must not exist)
   --set=<name>      The calibration spec's design set to run: one path component, an ASCII letter
                     or digit then at most 63 ASCII letters, digits, '.', '_' or '-'
-  --workers=<n>     Runs at once (capture, run) [default: 8]; processes fitting columns at once
-                    (emulate) [default: 1]
+  --workers=<n>     Runs at once (capture, run, benchmark) [default: 8]; processes fitting
+                    columns at once (emulate) [default: 1]
   --timeout-s=<s>   Seconds one run may take [default: 120 for capture, 900 for run]
   --design=<csv>    A design table to capture instead of the spec's (the columns `design` writes)
   --keep=<n>        Keep the raw output of the set's first n rows after reduction (run)
@@ -141,6 +160,20 @@ Options:
   --truth=<file>    Planted values, YAML or JSON (each searched parameter to its value in physical
                     units), whose CDF value q is reported on the whole chain and each half
                     (region --posterior)
+  --region=<dir>    A region directory holding region.json, posterior.json and
+                    posterior-draws.npz, as region --posterior writes it (benchmark)
+  --seeds=<a,b,c>   The three swarms' seeds, distinct, 0 to 9999999999 [default: 1,2,3]
+                    (benchmark)
+  --size=<n>        Particles per swarm [default: ceil(10 + 2 sqrt(D)), D the searched
+                    parameters] (benchmark)
+  --generations=<n> Batches per swarm, the start batch counted as the first, at most 99
+                    [default: 12] (benchmark)
+  --score-margin=<x>  The best scores agree within margin + fraction x the lowest [default: 2]
+                    (benchmark)
+  --score-fraction=<x>  See --score-margin [default: 0.05] (benchmark)
+  --width-threshold=<x>  A parameter is constrained when its posterior 90% width is at most this
+                    fraction of its searched range [default: 0.70] (benchmark)
+  --r-threshold=<x> A parameter is degenerate above this |r| [default: 0.5] (benchmark)
   --version         Show the version
   --help            Show this help message
 
@@ -205,6 +238,18 @@ For region:
      names a larger --n), a locked store
   2  anything else: a usage mistake (a negative seed, --n, --runs, --holdout, --substeps,
      --walkers, --ess, --min-draws or --max-steps below 1 among them), an internal error
+For benchmark:
+  0  every run succeeded and benchmark.json is written
+  1  a refused input, before any run: an invalid calibration spec, parameter metadata or fit
+     definition, a refused extension file, a store that does not exist, a region directory
+     without region.json, posterior.json or posterior-draws.npz, a region of another fit
+     definition or emulator or other searched parameters, a posterior whose recorded region or
+     draws file is not the one on disk, an unknown or altered emulator, posterior levels without
+     0.68 or 0.9, --seeds not three distinct seeds or one above 9999999999, --generations above 99,
+     a threshold out of range, a locked store
+  2  anything else: a run failed or had no reduction (benchmark.json is still written, the run
+     listed with its reason), an interruption (nothing is written), a usage mistake (a negative
+     seed, --size, --generations or --workers below 1 among them), an internal error
 """
 
 import sys

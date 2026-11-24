@@ -77,6 +77,15 @@ Stages:
                     ``posterior-draws.npz`` beside ``region.json``, and prints each parameter's
                     ESS, intervals, any shortfall and, with ``--truth``, its CDF value on the whole
                     chain and each half.
+    benchmark       Run three particle swarms on the real model inside a region and write the
+                    best point with its consistency label, score breakdown and agreement:
+                    ``benchmark --spec <calibration spec> --fit <fit definition> --emulator <id>
+                    --region <region directory> [--seeds 1,2,3] [--size N] [--generations 12]
+                    [--workers 8] [--score-margin 2] [--score-fraction 0.05]
+                    [--width-threshold 0.70] [--r-threshold 0.5]`` (:mod:`mimic_bench.benchmark`).
+                    Every evaluation is a stored run: each generation is a proposed set run
+                    through the store, reusing stored keys. It writes
+                    ``<store>/benchmarks/<fit id>-<settings hash>/benchmark.json``.
 
 Exit status is 0 on success, 1 when a stage's verdict is a fail (stages that give one) and 2
 on an error: an invalid spec, design or constraint table, an unreadable or altered file, a
@@ -125,7 +134,16 @@ parameter a value in its range (each before the sample is computed), fewer disti
 walkers (after it, before anything is written; the message names a larger ``--n``), a locked
 store); 2 otherwise (a usage mistake, a negative seed or ``--n``, ``--runs``, ``--holdout``,
 ``--substeps``, ``--walkers``, ``--ess``, ``--min-draws`` or ``--max-steps`` below 1 among them, an
-unexpected exception).
+unexpected exception). ``benchmark`` exits 0 when every run succeeded and ``benchmark.json`` is
+written; 1 for a refused input, before any run (an invalid calibration spec, parameter metadata or
+fit definition, a refused extension file, a store that does not exist, a region directory without
+``region.json``, ``posterior.json`` or ``posterior-draws.npz``, a region of another fit definition
+or emulator or other searched parameters, a posterior whose recorded region or draws file is not
+the one on disk, an unknown or altered emulator, posterior levels without 0.68 or 0.9, ``--seeds``
+not three distinct seeds or one above 9999999999, ``--generations`` above 99, a threshold out of
+range, a locked store); 2 otherwise (a run that failed or had no reduction, with
+``benchmark.json`` still written and the run listed, an interruption, with nothing written, a usage
+mistake, an unexpected exception).
 """
 
 from __future__ import annotations
@@ -139,6 +157,18 @@ from typing import Callable, Sequence
 
 from mimic_bench import __version__
 from mimic_bench.analyse import AnalyseError, run_analyse
+from mimic_bench.benchmark import (
+    DEFAULT_GENERATIONS,
+    DEFAULT_R_THRESHOLD,
+    DEFAULT_SCORE_FRACTION,
+    DEFAULT_SCORE_MARGIN,
+    DEFAULT_SEEDS,
+    DEFAULT_WIDTH_THRESHOLD,
+    MAX_GENERATIONS,
+    BenchmarkError,
+    BenchmarkInterrupted,
+    benchmark_command,
+)
 from mimic_bench.calibration_spec import CalibrationSpecError
 from mimic_bench.capture import (
     CaptureError,
@@ -249,8 +279,10 @@ REFUSED_INPUT_ERRORS = (
     SensitivityError,
     RegionError,
     PosteriorError,
+    BenchmarkError,
 )
-"""Errors the ``run``, ``emulate``, ``sensitivity`` and ``region`` stages report as ``error:
+"""Errors the ``run``, ``emulate``, ``sensitivity``, ``region`` and ``benchmark`` stages report as
+``error:
 <message>`` and exit status 1: an input the user can fix (only those stages raise them; an
 :class:`~mimic_bench.extensions.ExtensionError` is a refused extension file or a component breaking
 its contract, raised as a spec is loaded or a column transform is called; a
@@ -261,6 +293,7 @@ made as asked; a :class:`~mimic_bench.fit_definition.FitDefinitionError` or
 be made as asked; a :class:`~mimic_bench.sensitivity.SensitivityError` is a sensitivity analysis
 that cannot be made as asked; a :class:`~mimic_bench.region.RegionError` is a region or wave that
 cannot be made as asked; a :class:`~mimic_bench.posterior.PosteriorError` is a posterior that
+cannot be made as asked; a :class:`~mimic_bench.benchmark.BenchmarkError` is a benchmark that
 cannot be made as asked)."""
 
 
@@ -435,6 +468,39 @@ def _run_region(args: argparse.Namespace) -> int:
     except REFUSED_INPUT_ERRORS as exc:
         print(f"error: {exc}", file=sys.stderr)
         return EXIT_FAIL
+
+
+def _run_benchmark(args: argparse.Namespace) -> int:
+    """Run the ``benchmark`` stage: three swarms through the store, the best point and its
+    agreement, written to ``benchmark.json``."""
+    try:
+        return benchmark_command(
+            args.spec,
+            REPO_ROOT,
+            args.fit,
+            args.emulator,
+            args.region,
+            seeds=args.seeds,
+            size=args.size,
+            generations=args.generations,
+            workers=args.workers,
+            score_margin=args.score_margin,
+            score_fraction=args.score_fraction,
+            width_threshold=args.width_threshold,
+            r_threshold=args.r_threshold,
+        )
+    except REFUSED_INPUT_ERRORS as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return EXIT_FAIL
+    except (BenchmarkInterrupted, StoreError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return EXIT_ERROR
+
+
+def _seeds(text: str) -> tuple[int, ...]:
+    """An argparse type: comma-separated non-negative integers (a usage mistake otherwise)."""
+    parse = _count(0)
+    return tuple(parse(part.strip()) for part in text.split(","))
 
 
 def _count(minimum: int) -> Callable[[str], int]:
@@ -682,6 +748,69 @@ def build_parser() -> argparse.ArgumentParser:
         "units), whose CDF value q is reported on the whole chain and each half (--posterior only)",
     )
     region.set_defaults(handler=_run_region)
+
+    bench = stages.add_parser(
+        "benchmark",
+        help="three particle swarms on the real model inside a region, every evaluation a stored "
+        "run, and the best point with its label, score breakdown and agreement",
+    )
+    bench.add_argument("--spec", type=Path, required=True, help="calibration spec (YAML)")
+    bench.add_argument("--fit", type=Path, required=True, help="fit definition (YAML)")
+    bench.add_argument("--emulator", required=True, help="the id of the region's stored emulator")
+    bench.add_argument(
+        "--region",
+        type=Path,
+        required=True,
+        help="a region directory holding region.json, posterior.json and posterior-draws.npz "
+        "(written by region --posterior)",
+    )
+    bench.add_argument(
+        "--seeds",
+        type=_seeds,
+        default=DEFAULT_SEEDS,
+        help="the three swarms' seeds, comma-separated, distinct, 0 to 9999999999 (default "
+        f"{','.join(str(seed) for seed in DEFAULT_SEEDS)})",
+    )
+    bench.add_argument(
+        "--size",
+        type=_count(1),
+        help="particles per swarm (default ceil(10 + 2 sqrt(D)), D the searched parameters)",
+    )
+    bench.add_argument(
+        "--generations",
+        type=_count(1),
+        default=DEFAULT_GENERATIONS,
+        help=f"batches per swarm, the start batch counted as the first, at most "
+        f"{MAX_GENERATIONS} (default {DEFAULT_GENERATIONS})",
+    )
+    bench.add_argument("--workers", type=_count(1), default=8, help="runs at once (default 8)")
+    bench.add_argument(
+        "--score-margin",
+        type=float,
+        default=DEFAULT_SCORE_MARGIN,
+        help=f"the best scores agree within margin + fraction x the lowest (default "
+        f"{DEFAULT_SCORE_MARGIN:g})",
+    )
+    bench.add_argument(
+        "--score-fraction",
+        type=float,
+        default=DEFAULT_SCORE_FRACTION,
+        help=f"see --score-margin (default {DEFAULT_SCORE_FRACTION:g})",
+    )
+    bench.add_argument(
+        "--width-threshold",
+        type=float,
+        default=DEFAULT_WIDTH_THRESHOLD,
+        help="a parameter is constrained when its posterior 90%% width is at most this fraction "
+        f"of its searched range (default {DEFAULT_WIDTH_THRESHOLD:g})",
+    )
+    bench.add_argument(
+        "--r-threshold",
+        type=float,
+        default=DEFAULT_R_THRESHOLD,
+        help=f"a parameter is degenerate above this |r| (default {DEFAULT_R_THRESHOLD:g})",
+    )
+    bench.set_defaults(handler=_run_benchmark)
     return parser
 
 

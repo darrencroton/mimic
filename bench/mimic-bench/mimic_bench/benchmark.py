@@ -1,0 +1,1570 @@
+"""The benchmark: a particle swarm on the real model inside the non-implausible region.
+
+Every evaluation is a stored Mimic run. The swarm (:mod:`mimic_bench.swarm`) moves in the unit
+coordinates of the searched parameters, inside the region's bounding box (the whole box when the
+region is empty); each generation becomes a proposed design set, is run through the run store
+(:func:`mimic_bench.store.run_set`), and each of its runs is scored on its stored reduction.
+
+A run's values (:func:`mimic_bench.training.run_columns`). Each masked column k of the fit
+definition takes the run's value ``y_k`` and noise variance ``V_k`` from its statistic's column
+transform, ``V_k`` floored at :data:`mimic_bench.training.VARIANCE_FLOOR` as the training data
+floors it, so a real run is scored with the variances the emulator was trained on. The zero-count
+rule: a column whose run value is NaN takes the value its transform's ``floored_columns`` gives
+(the statistic with its count floored at 1, design entry D4; the mass function's empty bin is
+log10 of 1 / (volume x bin width)), with that answer's variance; when the transform has no such
+capability or gives NaN too, the column has *no value*: it contributes ``+inf`` to the score and
+an ``I`` of ``+inf`` to the consistency test, and the run is labelled with the column. So a point
+that empties a fitted bin never beats one that fills it.
+
+The score (:func:`score`)::
+
+    score = sum_s w_s sum_{k in mask(s)} (y_k - z_k)^2 / (sigma_obs_k^2 + sigma_disc_s^2 + V_k)
+
+``z_k`` and ``sigma_obs_k`` the fit definition's observed value and sigma, ``sigma_disc_s`` and
+``w_s`` its statistic's discrepancy sigma and weight. Reported beside it: each column's residual
+``r_k = (y_k - z_k) / sqrt(sigma_obs_k^2 + sigma_disc_s^2 + V_k)`` and weighted chi^2 ``w_s
+r_k^2``, the largest ``|r_k|``, the columns scored at a floored value and those without a value,
+the chi^2 per statistic, and, informationally and never in the score, the residuals of the fitted
+statistics' columns that have a target value but are not masked (D4: "every declared bin with real
+data"), with the same denominator, the same zero-count rule and the target kind's own sigma.
+
+Consistency (:func:`consistency`): the implausibility of the run's real values, ``I_k = |y_k -
+z_k| / sqrt(V_k + sigma_obs_k^2 + sigma_disc_s^2)`` (no emulator variance), over the masked
+columns, under the same rule; the run is :data:`CONSISTENT` when the second-largest ``I_k`` (the
+one ``I`` with one column) is below the fit definition's cut, else :data:`OUTSIDE`.
+
+The swarm (:func:`run_swarm`). Searched dimension D; ``size`` particles (default
+:func:`default_size`, ``ceil(10 + 2 sqrt(D))``, 18 for D = 13) and ``generations`` batches
+(default :data:`DEFAULT_GENERATIONS`, the start batch counted as the first, so ``size x
+generations`` evaluations). The seed's :class:`numpy.random.SeedSequence` spawns three streams: the
+starts (``size`` distinct draws of the posterior's retained draws, clipped to the box), the swarm's
+own draws, and one inert-coordinate seed per generation (the first 32-bit state word of each of
+``generations`` words; :func:`mimic_bench.design.proposed_design`). Every row runs at the region's
+SubSteps value (the drawn SubSteps coordinate is that integer's ``u_SubSteps`` when the spec varies
+SubSteps). A box edge maps to a log-scale parameter's range end within one ULP, as the Sobol
+design's mapping does; nothing bench-side clamps it. Generation ``NN`` (01 the start batch) is the
+proposed set ``sw-<h>-s<seed>-gNN``, ``<h>`` the first 12 hex digits of the SHA-256 of the
+canonical JSON of the fit-definition identity, the region and posterior files' SHA-256 and the
+swarm's settings (size, generations, bounds) (:func:`swarm_hash`), so a swarm with another region,
+posterior or settings stores disjoint sets, and the same swarm again stores the same sets (stored
+once, never overwritten: storing equal points again writes nothing). Its provenance holds the
+region and posterior files with their SHA-256, the settings, the seed, the generation and its
+inert seed.
+
+Lock sequence: :func:`~mimic_bench.store.store_proposed_set` takes the store lock, stores the
+generation's set, rewrites the manifest and releases the lock; :func:`~mimic_bench.store.run_set`
+then takes it again to run the set. The store is unlocked between them, which is safe because a
+stored proposed set is immutable (a later store under its name must hold equal bytes) and the run
+re-resolves it under its own lock through the digest-checking resolver
+(:func:`mimic_bench.store.stored_design`). The runs' columns are then read holding the lock once
+more and scored with it released. A run that fails, or has no reduction, scores ``+inf``, is
+listed with its key and reason (the store's record of its latest attempt), and the swarm
+continues. Runs are reused when their keys are stored.
+
+Agreement (:func:`agreement`, D4 item 6(e)): the best scores of the swarms agree when their spread
+(largest minus smallest) is at most ``score_margin + score_fraction x`` the lowest (2 and 0.05 by
+default); each parameter passed as constrained agrees when the spread of the swarms' best values,
+in its scale coordinate (log10 of the value for a ``log`` parameter), is at most the width of its
+posterior's 68% central interval in the same coordinate. Every value is reported beside its
+comparison, and the thresholds are passed in.
+
+The command (:func:`benchmark_command`, ``mimic-bench.py benchmark --spec S --fit F --emulator
+ID --region DIR [--seeds A,B,C] [--size N] [--generations N] [--workers N] [--score-margin 2]
+[--score-fraction 0.05] [--width-threshold 0.70] [--r-threshold 0.5]``) refuses, before any run, a
+region directory without ``region.json``, ``posterior.json`` and ``posterior-draws.npz`` (``region
+--posterior`` writes them), a region of another fit definition or emulator, a posterior whose
+recorded region or draws file is not the one on disk, and an emulator that is not stored and
+verified. It runs three swarms one after another (the store lock is exclusive and not
+re-entrant), chooses the best of all (the lowest score; the earlier on a tie), labels it by the
+consistency rule, breaks its score down over the fit's statistics, and judges agreement over the
+parameters :func:`mimic_bench.posterior.classify` flags constrained (degenerate or not), from the
+posterior's draws re-summarised at the posterior's levels with the thresholds given. It writes
+``<store>/benchmarks/<fit id>-<settings hash>/benchmark.json`` holding the store lock, the settings
+hash the first 12 hex digits of the SHA-256 of the canonical JSON of the region and posterior
+files' SHA-256, the emulator, the seeds, size, generations and thresholds (:func:`settings_hash`).
+``benchmarks/`` is outside the store's manifest (which covers ``runs/`` and ``designs/``): the file
+records the SHA-256 of the spec, fit-definition, region, posterior and draws files. Its content is
+deterministic in its inputs (no wall time, no worker count, no per-invocation outcome), so a rerun
+rewrites the same bytes and a SHA-256 citing it stays valid. It holds the best run's key, unit
+coordinates and parameter values (the held-back comparison is the ``check`` command's), every
+identity, setting and seed, every swarm's history and failures. It exits 0 when every run
+succeeded and 2, its output still written, when any run failed.
+
+Usage:
+    status = benchmark_command(spec_path, repo_root, fit_path, emulator_id, region_dir)
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import math
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Callable, Mapping, Sequence
+
+import numpy as np
+import scipy
+from mimic_bench.calibration_spec import CalibrationSpec, load_calibration_spec
+from mimic_bench.component_contracts import Column, ObservedColumn, canonical_json, target_columns
+from mimic_bench.design import SUBSTEPS_COLUMN, SobolDesign, proposed_design
+from mimic_bench.fit_definition import FitDefinition, FitStatistic, load_fit_definition
+from mimic_bench.multi_emulator import load_emulator
+from mimic_bench.posterior import (
+    POSTERIOR_JSON,
+    POSTERIOR_NPZ,
+    Draws,
+    ParameterClass,
+    Summary,
+    classify,
+    summarise,
+)
+from mimic_bench.provenance import sha256_bytes
+from mimic_bench.reduction import reducer_set_identity
+from mimic_bench.region import REGION_JSON, read_region
+from mimic_bench.statistics import StatisticError, load_mimic_helpers
+from mimic_bench.store import (
+    KEY_FAILED,
+    RUN_TIMEOUT_S,
+    StoreLock,
+    _write_atomic,
+    read_record,
+    run_set,
+    store_proposed_set,
+)
+from mimic_bench.swarm import minimise
+from mimic_bench.training import VARIANCE_FLOOR, RunColumns, TrainingError, run_columns
+
+FORMAT_VERSION = 1
+"""The version of ``benchmark.json``'s layout."""
+
+BENCHMARKS = "benchmarks"
+BENCHMARK_JSON = "benchmark.json"
+
+CONSISTENT = "consistent"
+OUTSIDE = "best attainable, outside the region"
+"""A run's consistency labels (:func:`consistency`)."""
+
+DEFAULT_GENERATIONS = 12
+"""Batches of a swarm, the start batch counted as the first."""
+
+MAX_GENERATIONS = 99
+"""The most batches a swarm may have (its sets number them with two digits)."""
+
+DEFAULT_SEEDS = (1, 2, 3)
+"""The three swarms' seeds."""
+
+SEED_MAX = 9_999_999_999
+"""The largest swarm seed (ten digits, so a set name stays within the store's pattern)."""
+
+DEFAULT_SCORE_MARGIN = 2.0
+DEFAULT_SCORE_FRACTION = 0.05
+"""The best scores agree when their spread is at most ``margin + fraction x`` the lowest."""
+
+DEFAULT_WIDTH_THRESHOLD = 0.70
+DEFAULT_R_THRESHOLD = 0.5
+"""The thresholds :func:`mimic_bench.posterior.classify` flags parameters with (D4 item 6(a))."""
+
+AGREEMENT_LEVEL = 0.68
+"""The posterior interval a constrained parameter's best values are compared with."""
+
+SET_PREFIX = "sw"
+"""The prefix of a swarm's proposed sets."""
+
+SCORE_NOTE = (
+    "score = sum over the fit's masked columns of weight x (y - z)^2 / (sigma_obs^2 + "
+    "sigma_disc^2 + V), V the run's own noise variance from its column transform floored at "
+    f"{VARIANCE_FLOOR:g} as in training; a column without a run value takes its count-floored "
+    "value (count floored at 1) when its transform gives one, otherwise it scores +inf"
+)
+
+MANIFEST_NOTE = (
+    "benchmarks/ is outside the store's manifest (runs/ and designs/); this file records the "
+    "SHA-256 of the spec, fit-definition, region, posterior and draws files"
+)
+
+
+class BenchmarkError(ValueError):
+    """A benchmark that cannot be made as asked: settings out of range, a region directory without
+    the posterior files, a region or posterior that is not of the fit definition, emulator or spec
+    given, or an altered posterior. A refused input (exit 1)."""
+
+
+class BenchmarkInterrupted(RuntimeError):
+    """SIGINT or SIGTERM halted a swarm's runs: the benchmark stops (exit 2) and writes nothing."""
+
+
+def default_size(dimension: int) -> int:
+    """The default swarm size, ``ceil(10 + 2 sqrt(D))`` (18 for D = 13)."""
+    return int(math.ceil(10.0 + 2.0 * math.sqrt(dimension)))
+
+
+def _number(value: float) -> float | None:
+    """A float for JSON: None for NaN or an infinity."""
+    return float(value) if math.isfinite(value) else None
+
+
+# A run's values under the zero-count rule.
+
+
+@dataclass(frozen=True)
+class RunValue:
+    """One column's value for scoring: the run's, or its floored one, or none.
+
+    Attributes:
+        y: The value (NaN when the column has none).
+        variance: Its noise variance, floored at :data:`VARIANCE_FLOOR` (NaN when none).
+        floored: Whether ``y`` is the count-floored value.
+    """
+
+    y: float
+    variance: float
+    floored: bool
+
+    @property
+    def has_value(self) -> bool:
+        return math.isfinite(self.y)
+
+
+def _value(columns: Sequence[Column], floored: Sequence[Column] | None, index: int) -> RunValue:
+    """Column ``index``'s value under the zero-count rule (see the module docstring)."""
+    column = columns[index]
+    if math.isfinite(column.y):
+        return RunValue(column.y, max(column.variance, VARIANCE_FLOOR), False)
+    if floored is not None and math.isfinite(floored[index].y):
+        return RunValue(floored[index].y, max(floored[index].variance, VARIANCE_FLOOR), True)
+    return RunValue(math.nan, math.nan, False)
+
+
+def _masked(fit: FitDefinition, run: RunColumns):
+    """Per masked column, in the fit's order: its statistic, observed column and run value."""
+    for statistic in fit.statistics:
+        if statistic.name not in run.statistics:
+            raise TrainingError(f"run {run.key}: no columns of statistic {statistic.name!r}")
+        columns = run.statistics[statistic.name]
+        index = {column.label: i for i, column in enumerate(columns)}
+        floored = run.floored.get(statistic.name)
+        for observed in statistic.observed:
+            yield statistic, observed, _value(columns, floored, index[observed.column.label])
+
+
+# The score.
+
+
+@dataclass(frozen=True)
+class ScoredColumn:
+    """One masked column's part of a score.
+
+    Attributes:
+        statistic, label: The column.
+        weight: Its statistic's weight.
+        y: The run's value (or floored value; NaN without one).
+        target, sigma_obs: The observed value and sigma.
+        sigma_disc: Its statistic's discrepancy sigma.
+        variance: The run's noise variance (floored; NaN without a value).
+        residual: ``(y - z) / sqrt(sigma_obs^2 + sigma_disc^2 + V)`` (NaN without a value).
+        chi2: ``weight x residual^2`` (``+inf`` without a value).
+        floored: Whether ``y`` is the count-floored value.
+    """
+
+    statistic: str
+    label: str
+    weight: float
+    y: float
+    target: float
+    sigma_obs: float
+    sigma_disc: float
+    variance: float
+    residual: float
+    chi2: float
+    floored: bool
+
+    @property
+    def has_value(self) -> bool:
+        return math.isfinite(self.y)
+
+    def as_json(self) -> dict[str, Any]:
+        return {
+            "statistic": self.statistic,
+            "label": self.label,
+            "weight": self.weight,
+            "y": _number(self.y),
+            "target": self.target,
+            "sigma_obs": self.sigma_obs,
+            "sigma_disc": self.sigma_disc,
+            "variance": _number(self.variance),
+            "residual": _number(self.residual),
+            "weighted_chi2": _number(self.chi2),
+            "floored": self.floored,
+            "has_value": self.has_value,
+        }
+
+
+@dataclass(frozen=True)
+class UnmaskedColumn:
+    """A fitted statistic's column with a target value that the fit does not mask: reported,
+    never scored.
+
+    Attributes:
+        statistic, label: The column.
+        y: The run's value under the zero-count rule (NaN without one).
+        target, sigma_obs: The target kind's value and sigma (the sigma may be NaN).
+        residual: As :attr:`ScoredColumn.residual` (NaN without a value or a finite sigma).
+        floored: Whether ``y`` is the count-floored value.
+    """
+
+    statistic: str
+    label: str
+    y: float
+    target: float
+    sigma_obs: float
+    residual: float
+    floored: bool
+
+    def as_json(self) -> dict[str, Any]:
+        return {
+            "statistic": self.statistic,
+            "label": self.label,
+            "y": _number(self.y),
+            "target": self.target,
+            "sigma_obs": _number(self.sigma_obs),
+            "residual": _number(self.residual),
+            "floored": self.floored,
+        }
+
+
+@dataclass(frozen=True)
+class Score:
+    """What :func:`score` returns (see the module docstring).
+
+    Attributes:
+        key: The run key.
+        total: The score (``+inf`` when a masked column has no value).
+        columns: Each masked column's part, in the fit's order.
+        unmasked: The fitted statistics' unmasked columns with a target value (information).
+    """
+
+    key: str
+    total: float
+    columns: tuple[ScoredColumn, ...]
+    unmasked: tuple[UnmaskedColumn, ...]
+
+    @property
+    def largest(self) -> ScoredColumn | None:
+        """The column with the largest ``|residual|`` among those with a value (the first on a
+        tie), or None when none has one."""
+        valued = [column for column in self.columns if column.has_value]
+        return max(valued, key=lambda column: abs(column.residual)) if valued else None
+
+    @property
+    def floored(self) -> tuple[tuple[str, str], ...]:
+        """The columns scored at their count-floored value."""
+        return tuple((c.statistic, c.label) for c in self.columns if c.floored)
+
+    @property
+    def missing(self) -> tuple[tuple[str, str], ...]:
+        """The columns without a value (each scored ``+inf``)."""
+        return tuple((c.statistic, c.label) for c in self.columns if not c.has_value)
+
+    def per_statistic(self) -> dict[str, float]:
+        """The weighted chi^2 summed per statistic, in the fit's order."""
+        totals: dict[str, float] = {}
+        for column in self.columns:
+            totals[column.statistic] = totals.get(column.statistic, 0.0) + column.chi2
+        return totals
+
+    def as_json(self) -> dict[str, Any]:
+        largest = self.largest
+        return {
+            "key": self.key,
+            "score": _number(self.total),
+            "rule": SCORE_NOTE,
+            "statistics": [
+                {"statistic": name, "weighted_chi2": _number(value)}
+                for name, value in self.per_statistic().items()
+            ],
+            "largest_abs_residual": (
+                None
+                if largest is None
+                else {
+                    "statistic": largest.statistic,
+                    "label": largest.label,
+                    "residual": largest.residual,
+                }
+            ),
+            "floored": [list(column) for column in self.floored],
+            "without_value": [list(column) for column in self.missing],
+            "columns": [column.as_json() for column in self.columns],
+            "unmasked_information": [column.as_json() for column in self.unmasked],
+        }
+
+
+def _all_observed(fit: FitDefinition, statistic: FitStatistic) -> tuple[ObservedColumn, ...]:
+    """Every column's observed value of a fitted statistic, through its target kind and the fit's
+    error model (as :func:`mimic_bench.fit_definition.load_fit_definition` computed them)."""
+    spec = fit.spec
+    definition = next(s for s in spec.statistics if s.name == statistic.name)
+    kind = spec.registry.target_kind(definition.target_kind)
+    observed = kind.observed(definition.target, target_columns(definition), statistic.error_model)
+    return tuple(observed.columns)
+
+
+def _unmasked(fit: FitDefinition, run: RunColumns) -> tuple[UnmaskedColumn, ...]:
+    """The fitted statistics' unmasked columns with a finite target value, with their residuals."""
+    result = []
+    for statistic in fit.statistics:
+        columns = run.statistics[statistic.name]
+        floored = run.floored.get(statistic.name)
+        for index, observed in enumerate(_all_observed(fit, statistic)):
+            if observed.column.label in statistic.mask or not math.isfinite(observed.value):
+                continue
+            value = _value(columns, floored, index)
+            residual = math.nan
+            if value.has_value and math.isfinite(observed.sigma) and observed.sigma >= 0:
+                denominator = observed.sigma**2 + statistic.sigma_disc**2 + value.variance
+                residual = (value.y - observed.value) / math.sqrt(denominator)
+            result.append(
+                UnmaskedColumn(
+                    statistic.name,
+                    observed.column.label,
+                    value.y,
+                    float(observed.value),
+                    float(observed.sigma),
+                    residual,
+                    value.floored,
+                )
+            )
+    return tuple(result)
+
+
+def score(fit: FitDefinition, run_columns: RunColumns) -> Score:
+    """A run's score under a fit definition (see the module docstring): the weighted chi^2 over
+    its masked columns, each run variance floored at :data:`VARIANCE_FLOOR` as training floors
+    it, under the zero-count rule, with the residuals, the per-column weighted chi^2, the floored
+    and valueless columns and the unmasked columns' residuals (information).
+
+    Args:
+        fit: The fit definition.
+        run_columns: The run's columns of (at least) the fit's statistics
+            (:func:`mimic_bench.training.run_columns`).
+
+    Raises:
+        TrainingError: If the run's columns lack a fitted statistic.
+    """
+    parts = []
+    for statistic, observed, value in _masked(fit, run_columns):
+        if value.has_value:
+            denominator = observed.sigma**2 + statistic.sigma_disc**2 + value.variance
+            residual = (value.y - observed.value) / math.sqrt(denominator)
+            chi2 = statistic.weight * residual**2
+        else:
+            residual, chi2 = math.nan, math.inf
+        parts.append(
+            ScoredColumn(
+                statistic.name,
+                observed.column.label,
+                float(statistic.weight),
+                value.y,
+                float(observed.value),
+                float(observed.sigma),
+                float(statistic.sigma_disc),
+                value.variance,
+                residual,
+                chi2,
+                value.floored,
+            )
+        )
+    total = math.fsum(part.chi2 for part in parts) if all(p.has_value for p in parts) else math.inf
+    return Score(run_columns.key, total, tuple(parts), _unmasked(fit, run_columns))
+
+
+# Consistency.
+
+
+@dataclass(frozen=True)
+class Consistency:
+    """What :func:`consistency` returns.
+
+    Attributes:
+        key: The run key.
+        columns: ``(statistic, label)`` of each masked column, in the fit's order.
+        I: Each column's implausibility on the run's real values (``+inf`` without a value).
+        largest, second: The largest and second-largest ``I`` (both the one ``I`` with one
+            column).
+        largest_column, second_column: The columns that gave them.
+        cut: The fit definition's implausibility cut.
+        missing: The columns without a value.
+        floored: The columns judged at their count-floored value.
+    """
+
+    key: str
+    columns: tuple[tuple[str, str], ...]
+    I: tuple[float, ...]
+    largest: float
+    second: float
+    largest_column: tuple[str, str]
+    second_column: tuple[str, str]
+    cut: float
+    missing: tuple[tuple[str, str], ...]
+    floored: tuple[tuple[str, str], ...]
+
+    @property
+    def label(self) -> str:
+        """:data:`CONSISTENT` when the second-largest ``I`` is below the cut, else
+        :data:`OUTSIDE`."""
+        return CONSISTENT if self.second < self.cut else OUTSIDE
+
+    def as_json(self) -> dict[str, Any]:
+        return {
+            "key": self.key,
+            "label": self.label,
+            "cut": self.cut,
+            "largest": _number(self.largest),
+            "largest_column": list(self.largest_column),
+            "second_largest": _number(self.second),
+            "second_largest_column": list(self.second_column),
+            "I": [
+                {"statistic": s, "label": label, "I": _number(value)}
+                for (s, label), value in zip(self.columns, self.I, strict=True)
+            ],
+            "without_value": [list(column) for column in self.missing],
+            "floored": [list(column) for column in self.floored],
+            "variance": "no emulator variance (Var_k = 0): the run's real values",
+        }
+
+
+def consistency(fit: FitDefinition, run_columns: RunColumns) -> Consistency:
+    """The consistency of a run's real values with a fit definition (see the module docstring):
+    per masked column ``I_k = |y_k - z_k| / sqrt(V_k + sigma_obs_k^2 + sigma_disc^2)``, ``V_k``
+    floored at :data:`VARIANCE_FLOOR` as training floors it, under the zero-count rule, the run
+    labelled by its second-largest ``I_k`` against the fit's cut.
+
+    Raises:
+        TrainingError: If the run's columns lack a fitted statistic.
+    """
+    names, values, missing, floored = [], [], [], []
+    for statistic, observed, value in _masked(fit, run_columns):
+        name = (statistic.name, observed.column.label)
+        names.append(name)
+        if value.has_value:
+            denominator = value.variance + observed.sigma**2 + statistic.sigma_disc**2
+            values.append(abs(value.y - observed.value) / math.sqrt(denominator))
+        else:
+            values.append(math.inf)
+            missing.append(name)
+        if value.floored:
+            floored.append(name)
+    order = sorted(range(len(values)), key=lambda k: -values[k])  # stable: the first on a tie
+    top = order[0]
+    runner = order[1] if len(order) > 1 else top
+    return Consistency(
+        key=run_columns.key,
+        columns=tuple(names),
+        I=tuple(values),
+        largest=values[top],
+        second=values[runner],
+        largest_column=names[top],
+        second_column=names[runner],
+        cut=float(fit.implausibility_cut),
+        missing=tuple(missing),
+        floored=tuple(floored),
+    )
+
+
+# The region and posterior a benchmark starts from.
+
+
+@dataclass(frozen=True)
+class RegionRecord:
+    """A written region (``region.json``) as the swarm reads it.
+
+    Attributes:
+        path, sha256: The file and its SHA-256.
+        document: Its content.
+        names: The searched parameters, in its order (the spec's).
+        substeps: The SubSteps value it was judged at.
+        bounds: Its bounding box in unit coordinates, one ``(low, high)`` per parameter (the
+            whole box when it is empty).
+        empty: Whether no sampled point is non-implausible.
+    """
+
+    path: Path
+    sha256: str
+    document: Mapping[str, Any]
+    names: tuple[str, ...]
+    substeps: int
+    bounds: tuple[tuple[float, float], ...]
+    empty: bool
+
+
+@dataclass(frozen=True)
+class PosteriorRecord:
+    """A written posterior (``posterior.json`` and ``posterior-draws.npz``).
+
+    Attributes:
+        path, sha256: ``posterior.json`` and its SHA-256.
+        document: Its content.
+        draws_path, draws_sha256: ``posterior-draws.npz`` and its SHA-256.
+        chain: The retained chain, shape (steps, walkers, parameters), unit coordinates.
+        levels: Its interval levels.
+    """
+
+    path: Path
+    sha256: str
+    document: Mapping[str, Any]
+    draws_path: Path
+    draws_sha256: str
+    chain: np.ndarray
+    levels: tuple[float, ...]
+
+    @property
+    def samples(self) -> np.ndarray:
+        """The draws, shape (steps x walkers, parameters)."""
+        return self.chain.reshape(-1, self.chain.shape[-1])
+
+
+def _read_bytes(path: Path) -> bytes:
+    try:
+        return path.read_bytes()
+    except OSError as exc:
+        raise BenchmarkError(f"{path}: unreadable ({exc.strerror})") from exc
+
+
+def _unit_bound(value: Any, where: str) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise BenchmarkError(f"{where}: {value!r} is not a unit coordinate")
+    if not (math.isfinite(value) and 0.0 <= value <= 1.0):
+        raise BenchmarkError(f"{where}: {value!r} is not a unit coordinate in [0, 1]")
+    return float(value)
+
+
+def load_region_inputs(
+    directory: Path, spec: CalibrationSpec, fit: FitDefinition, emulator_id: str
+) -> tuple[RegionRecord, PosteriorRecord]:
+    """The region and posterior a benchmark starts from, checked (the caller holds the store lock).
+
+    Raises:
+        BenchmarkError: If ``region.json``, ``posterior.json`` or ``posterior-draws.npz`` is
+            missing (checked first, naming them), the region is of another fit definition or
+            emulator or searches other parameters, its SubSteps value or bounding box is not
+            usable, the posterior records another region file or another draws file than the one
+            on disk, or its draws are not unit points of the searched parameters.
+        RegionError: If ``region.json`` is not a region record.
+    """
+    directory = Path(directory)
+    files = (REGION_JSON, POSTERIOR_JSON, POSTERIOR_NPZ)
+    absent = [name for name in files if not (directory / name).is_file()]
+    if absent:
+        raise BenchmarkError(
+            f"{directory}: no {', '.join(absent)}; a benchmark starts from a region directory "
+            "with the posterior `region --posterior` writes beside region.json"
+        )
+    region_path = directory / REGION_JSON
+    document, region_sha256 = read_region(region_path)
+    where = str(region_path)
+    try:
+        fit_identity = document["fit_definition"]["identity"]
+        emulator = document["emulator"]
+        names = tuple(document["searched"])
+        substeps = document["settings"]["substeps"]
+        ranges = document["ranges"]
+    except (KeyError, TypeError) as exc:
+        raise BenchmarkError(f"{where}: not a region record ({exc!r})") from exc
+    if fit_identity != fit.identity:
+        raise BenchmarkError(
+            f"{where}: the region is of fit definition {fit_identity}, not {fit.identity} "
+            f"({fit.source})"
+        )
+    if emulator != emulator_id:
+        raise BenchmarkError(f"{where}: the region is of emulator {emulator}, not {emulator_id}")
+    searched = tuple(parameter.name for parameter in spec.parameters.searched)
+    if names != searched:
+        raise BenchmarkError(
+            f"{where}: the region searches {list(names)}, the spec {list(searched)}"
+        )
+    if isinstance(substeps, bool) or not isinstance(substeps, int) or substeps < 1:
+        raise BenchmarkError(f"{where}: SubSteps {substeps!r} is not a positive integer")
+    if spec.substeps is not None and spec.substeps.range is not None:
+        low, high = spec.substeps.range
+        if not low <= substeps <= high:
+            raise BenchmarkError(
+                f"{where}: SubSteps {substeps} is outside the spec's range [{low}, {high}]"
+            )
+    if ranges is None:
+        bounds = tuple((0.0, 1.0) for _ in names)
+    else:
+        if not isinstance(ranges, list) or len(ranges) != len(names):
+            raise BenchmarkError(f"{where}: ranges must give each searched parameter's range")
+        bounds = []
+        for name, entry in zip(names, ranges, strict=True):
+            if not isinstance(entry, dict) or entry.get("name") != name:
+                raise BenchmarkError(f"{where}: ranges do not follow the searched parameters")
+            unit = entry.get("unit")
+            if not isinstance(unit, list) or len(unit) != 2:
+                raise BenchmarkError(f"{where}: {name}: unit range {unit!r}")
+            low, high = (_unit_bound(v, f"{where}: {name}: unit range") for v in unit)
+            if low > high:
+                raise BenchmarkError(f"{where}: {name}: unit range [{low}, {high}] is reversed")
+            bounds.append((low, high))
+        bounds = tuple(bounds)
+    region = RegionRecord(
+        region_path, region_sha256, document, names, int(substeps), bounds, ranges is None
+    )
+
+    posterior_path = directory / POSTERIOR_JSON
+    data = _read_bytes(posterior_path)
+    try:
+        posterior = json.loads(data)
+        recorded = posterior["region"]["sha256"]
+        draws_sha256 = posterior["npz"]["sha256"]
+        levels = tuple(float(level) for level in posterior["levels"])
+    except (ValueError, KeyError, TypeError) as exc:
+        raise BenchmarkError(f"{posterior_path}: not a posterior record ({exc!r})") from exc
+    if recorded != region_sha256:
+        raise BenchmarkError(
+            f"{posterior_path}: records region SHA-256 {recorded}, but {region_path} has "
+            f"{region_sha256}"
+        )
+    draws_path = directory / POSTERIOR_NPZ
+    draws = _read_bytes(draws_path)
+    if sha256_bytes(draws) != draws_sha256:
+        raise BenchmarkError(
+            f"{draws_path}: its SHA-256 is {sha256_bytes(draws)}, not the {draws_sha256} "
+            f"{posterior_path.name} records"
+        )
+    try:
+        with np.load(draws_path) as npz:
+            chain = np.asarray(npz["chain"], dtype=np.float64)
+    except (OSError, ValueError, KeyError) as exc:
+        raise BenchmarkError(f"{draws_path}: no readable chain ({exc})") from exc
+    if (
+        chain.ndim != 3
+        or chain.shape[2] != len(names)
+        or chain.shape[0] * chain.shape[1] < 1
+        or not np.all(np.isfinite(chain))
+        or np.any((chain < 0.0) | (chain > 1.0))
+    ):
+        raise BenchmarkError(
+            f"{draws_path}: the chain of shape {chain.shape} is not unit points of the "
+            f"{len(names)} searched parameters"
+        )
+    return region, PosteriorRecord(
+        posterior_path,
+        sha256_bytes(data),
+        posterior,
+        draws_path,
+        draws_sha256,
+        chain,
+        levels,
+    )
+
+
+# The swarm.
+
+
+@dataclass(frozen=True)
+class SwarmPoint:
+    """One evaluation of a swarm: a stored run.
+
+    Attributes:
+        generation: The batch, 1 for the start batch.
+        set_name: The proposed set it was stored in.
+        row_id: Its design row.
+        unit: The searched parameters' unit coordinates.
+        physical: Their physical values.
+        substeps: The SubSteps value it ran at.
+        key: Its run key.
+        score: Its score (``+inf`` when it failed or has no value).
+        reason: Why it has no score (a failed run, no reduction, a column without a value), or
+            None.
+        outcome: What the run command did with its key this time (``verified``, ``reused`` or
+            ``failed``); printed, not written to ``benchmark.json``.
+    """
+
+    generation: int
+    set_name: str
+    row_id: str
+    unit: tuple[float, ...]
+    physical: tuple[float, ...]
+    substeps: int | None
+    key: str
+    score: float
+    reason: str | None
+    outcome: str
+
+    @property
+    def failed(self) -> bool:
+        """Whether the run failed or has no reduction (a column without a value is a scored
+        run whose score is ``+inf``, not a failure)."""
+        return self.outcome == KEY_FAILED or (self.reason is not None and not self.scored)
+
+    @property
+    def scored(self) -> bool:
+        return self.reason is None or self.reason.startswith(NO_VALUE_PREFIX)
+
+    def as_json(self, names: Sequence[str]) -> dict[str, Any]:
+        return {
+            "generation": self.generation,
+            "set": self.set_name,
+            "row_id": self.row_id,
+            "unit": dict(zip(names, self.unit, strict=True)),
+            "physical": dict(zip(names, self.physical, strict=True)),
+            "substeps": self.substeps,
+            "key": self.key,
+            "score": _number(self.score),
+            "reason": self.reason,
+        }
+
+
+NO_VALUE_PREFIX = "no value in "
+"""The start of a scored run's reason when a masked column has no value."""
+
+
+@dataclass(frozen=True)
+class SwarmRun:
+    """What :func:`run_swarm` returns.
+
+    Attributes:
+        seed, size, generations: The swarm's settings.
+        bounds: Its box in unit coordinates.
+        substeps: The SubSteps value every row ran at.
+        hash: :func:`swarm_hash`.
+        sets: The proposed sets, one per generation.
+        starts: The start points (unit coordinates, clipped to the box).
+        inert_seeds: Each generation's inert-coordinate seed.
+        names: The searched parameters.
+        history: Every evaluation, in order.
+        best: The evaluation with the lowest score (the first on a tie).
+    """
+
+    seed: int
+    size: int
+    generations: int
+    bounds: tuple[tuple[float, float], ...]
+    substeps: int
+    hash: str
+    sets: tuple[str, ...]
+    starts: tuple[tuple[float, ...], ...]
+    inert_seeds: tuple[int, ...]
+    names: tuple[str, ...]
+    history: tuple[SwarmPoint, ...]
+    best: SwarmPoint
+
+    @property
+    def failed(self) -> tuple[SwarmPoint, ...]:
+        """The evaluations whose run failed or has no reduction."""
+        return tuple(point for point in self.history if point.failed)
+
+    def as_json(self) -> dict[str, Any]:
+        return {
+            "seed": self.seed,
+            "size": self.size,
+            "generations": self.generations,
+            "bounds": [list(pair) for pair in self.bounds],
+            "substeps": self.substeps,
+            "swarm_sha256_12": self.hash,
+            "sets": list(self.sets),
+            "inert_seeds": list(self.inert_seeds),
+            "starts": [list(point) for point in self.starts],
+            "best": self.best.as_json(self.names),
+            "failed": [
+                {"key": p.key, "set": p.set_name, "row_id": p.row_id, "reason": p.reason}
+                for p in self.failed
+            ],
+            "history": [point.as_json(self.names) for point in self.history],
+        }
+
+
+def swarm_hash(
+    fit_identity: str,
+    region_sha256: str,
+    posterior_sha256: str,
+    size: int,
+    generations: int,
+    bounds: Sequence[Sequence[float]],
+) -> str:
+    """The first 12 hex digits of the SHA-256 of the canonical JSON of the fit-definition identity,
+    the region and posterior files' SHA-256 and the swarm's settings (size, generations, bounds)."""
+    document = {
+        "fit_identity": fit_identity,
+        "region_sha256": region_sha256,
+        "posterior_sha256": posterior_sha256,
+        "settings": {
+            "size": int(size),
+            "generations": int(generations),
+            "bounds": [[float(low), float(high)] for low, high in bounds],
+        },
+    }
+    return hashlib.sha256(canonical_json(document).encode("utf-8")).hexdigest()[:12]
+
+
+def swarm_set_name(hash12: str, seed: int, generation: int) -> str:
+    """``sw-<h>-s<seed>-g<NN>``."""
+    return f"{SET_PREFIX}-{hash12}-s{seed}-g{generation:02d}"
+
+
+def check_swarm_settings(seed: Any, size: Any, generations: Any) -> None:
+    """Refuse a seed outside [0, :data:`SEED_MAX`], a size below 1 or a number of generations
+    outside [1, :data:`MAX_GENERATIONS`].
+
+    Raises:
+        BenchmarkError: As described.
+    """
+    for name, value, low, high in (
+        ("seed", seed, 0, SEED_MAX),
+        ("size", size, 1, None),
+        ("generations", generations, 1, MAX_GENERATIONS),
+    ):
+        if (
+            isinstance(value, bool)
+            or not isinstance(value, int)
+            or value < low
+            or (high is not None and value > high)
+        ):
+            span = f"[{low}, {high}]" if high is not None else f"at least {low}"
+            raise BenchmarkError(f"swarm {name} must be an integer {span}, found {value!r}")
+
+
+def _drawn_substeps(spec: CalibrationSpec, substeps: int) -> list[float]:
+    """The drawn SubSteps coordinate that maps back to ``substeps`` exactly (none when the spec
+    does not vary SubSteps)."""
+    if spec.substeps is None or spec.substeps.range is None:
+        return []
+    low, high = spec.substeps.range
+    return [(math.log10(substeps) - math.log10(low)) / (math.log10(high) - math.log10(low))]
+
+
+def _failure_reason(store: Path, key: str, fallback: str | None) -> str:
+    """A failed key's reason from the store's record of its latest attempt (the same text on a
+    rerun, where the key is skipped), else the run command's own."""
+    record = read_record(store, key)
+    attempts = (record or {}).get("attempts") or []
+    if attempts:
+        failures = "; ".join(attempts[-1].get("failures") or []) or "no failure recorded"
+        return f"{attempts[-1].get('status')}: {failures}"
+    return fallback or "failed"
+
+
+def run_swarm(
+    spec: CalibrationSpec,
+    store: Path,
+    fit: FitDefinition,
+    region: RegionRecord,
+    posterior: PosteriorRecord,
+    seed: int,
+    size: int | None = None,
+    generations: int = DEFAULT_GENERATIONS,
+    *,
+    workers: int = 8,
+    timeout_s: float = RUN_TIMEOUT_S,
+    report: Callable[[str], None] = print,
+) -> SwarmRun:
+    """Run one swarm on the real model (see the module docstring).
+
+    Lock sequence: each generation is stored by :func:`~mimic_bench.store.store_proposed_set`,
+    which takes the store lock and releases it, then run by :func:`~mimic_bench.store.run_set`,
+    which takes it again; the store is unlocked between them, which is safe because a stored
+    proposed set is immutable (a later store under its name must hold equal bytes) and the run
+    re-resolves it under its own lock through the digest-checking resolver. The runs' columns
+    are then read holding the lock, and scored with it released. The caller must not hold the
+    lock (it is not re-entrant).
+
+    Args:
+        spec: The loaded calibration spec (its store receives the sets and runs).
+        store: The run store; must be ``spec.store``.
+        fit: The fit definition the runs are scored under.
+        region: The region (:func:`load_region_inputs`).
+        posterior: Its posterior, whose draws the starts are drawn from.
+        seed: The swarm's seed, in [0, :data:`SEED_MAX`].
+        size: Particles (:func:`default_size` when None).
+        generations: Batches, the start batch counted as the first.
+        workers: Runs at once.
+        timeout_s: Seconds one run may take.
+        report: Where progress lines go.
+
+    Returns:
+        The :class:`SwarmRun`.
+
+    Raises:
+        BenchmarkError: If a setting is refused.
+        BenchmarkInterrupted: If SIGINT or SIGTERM halted a generation's runs.
+        SobolDesignError: If a generation's set is refused by the store (another set under its
+            name).
+        StoreLockedError: If the store is locked.
+        ExtensionError: If a column transform breaks its contract.
+        ValueError: If ``store`` is not the spec's store (a caller's fault).
+    """
+    if Path(store) != Path(spec.store):
+        raise ValueError(f"store {store} is not the spec's store {spec.store}")
+    store = Path(store)
+    dimension = len(region.names)
+    size = default_size(dimension) if size is None else size
+    check_swarm_settings(seed, size, generations)
+    try:
+        identity = reducer_set_identity(spec, load_mimic_helpers(spec.repo_root))
+    except StatisticError as exc:
+        raise TrainingError(str(exc)) from exc
+    bounds = region.bounds
+    hash12 = swarm_hash(fit.identity, region.sha256, posterior.sha256, size, generations, bounds)
+    starts_stream, swarm_stream, inert_stream = np.random.SeedSequence(seed).spawn(3)
+    samples = posterior.samples
+    chosen = np.random.default_rng(starts_stream).choice(
+        samples.shape[0], size=size, replace=samples.shape[0] < size
+    )
+    box = np.asarray(bounds, dtype=np.float64)
+    starts = np.clip(samples[chosen], box[:, 0], box[:, 1])
+    swarm_seed = int(swarm_stream.generate_state(1, dtype=np.uint32)[0])
+    inert_seeds = tuple(int(s) for s in inert_stream.generate_state(generations, dtype=np.uint32))
+    drawn = _drawn_substeps(spec, region.substeps)
+    settings = {"size": size, "generations": generations, "bounds": [list(b) for b in bounds]}
+    names = tuple(f"u_{name}" for name in region.names)
+    statistics = [statistic.name for statistic in fit.statistics]
+    history: list[SwarmPoint] = []
+    sets: list[str] = []
+
+    def objective(X: np.ndarray) -> list[float]:
+        generation = len(sets) + 1
+        name = swarm_set_name(hash12, seed, generation)
+        design = proposed_design(
+            spec, name, [[*point, *drawn] for point in X.tolist()], inert_seeds[generation - 1]
+        )
+        _check_substeps(spec, design, region.substeps)
+        provenance = {
+            "source": str(region.path),
+            "sha256": region.sha256,
+            "posterior": {"file": str(posterior.path), "sha256": posterior.sha256},
+            "fit_identity": fit.identity,
+            "seed": seed,
+            "generation": generation,
+            "inert_seed": inert_seeds[generation - 1],
+            "settings": {**settings, "substeps": region.substeps},
+        }
+        store_proposed_set(spec, name, design, provenance, report)
+        sets.append(name)
+        outcome = run_set(spec, name, workers=workers, timeout_s=timeout_s, report=report)
+        if outcome.interrupted:
+            raise BenchmarkInterrupted(f"swarm seed {seed}: interrupted at set {name}")
+        read: dict[str, RunColumns | str] = {}
+        with StoreLock(store):
+            for _, key in outcome.rows:
+                if key in read:
+                    continue
+                if outcome.keys[key].outcome == KEY_FAILED:
+                    read[key] = _failure_reason(store, key, outcome.keys[key].reason)
+                    continue
+                try:
+                    read[key] = run_columns(spec, store, key, statistics, reducer_identity=identity)
+                except TrainingError as exc:
+                    read[key] = str(exc)
+        scores = []
+        for row, (row_id, key) in zip(design.rows, outcome.rows, strict=True):
+            columns = read[key]
+            if isinstance(columns, str):
+                value, reason = math.inf, columns
+            else:
+                result = score(fit, columns)
+                value, reason = result.total, None
+                if result.missing:
+                    labels = ", ".join(f"{s} {label}" for s, label in result.missing)
+                    reason = f"{NO_VALUE_PREFIX}{labels}"
+            history.append(
+                SwarmPoint(
+                    generation=generation,
+                    set_name=name,
+                    row_id=row_id,
+                    unit=tuple(float(row.value(n)) for n in names),
+                    physical=tuple(float(row.value(n)) for n in region.names),
+                    substeps=_row_substeps(spec, row),
+                    key=key,
+                    score=value,
+                    reason=reason,
+                    outcome=outcome.keys[key].outcome,
+                )
+            )
+            scores.append(value)
+        report(
+            f"swarm seed {seed} generation {generation}/{generations} ({name}): best score "
+            f"{min(scores):.6g}"
+        )
+        return scores
+
+    minimise(objective, bounds, size, generations - 1, starts, swarm_seed)
+    best = min(history, key=lambda point: point.score)  # the first on a tie
+    return SwarmRun(
+        seed=seed,
+        size=size,
+        generations=generations,
+        bounds=bounds,
+        substeps=region.substeps,
+        hash=hash12,
+        sets=tuple(sets),
+        starts=tuple(tuple(float(v) for v in point) for point in starts),
+        inert_seeds=inert_seeds,
+        names=region.names,
+        history=tuple(history),
+        best=best,
+    )
+
+
+def _row_substeps(spec: CalibrationSpec, row: Any) -> int | None:
+    """A design row's SubSteps (None when the spec has none: the template's value runs)."""
+    return None if spec.substeps is None else int(row.value(SUBSTEPS_COLUMN))
+
+
+def _check_substeps(spec: CalibrationSpec, design: SobolDesign, substeps: int) -> None:
+    """Every row of a swarm's set runs at the region's SubSteps value (a fault of this module
+    otherwise)."""
+    if spec.substeps is None:
+        return
+    found = sorted({int(row.value(SUBSTEPS_COLUMN)) for row in design.rows})
+    if found != [substeps]:
+        raise RuntimeError(f"set {design.set_name}: SubSteps {found}, not the region's {substeps}")
+
+
+# Agreement.
+
+
+@dataclass(frozen=True)
+class ParameterAgreement:
+    """One constrained parameter's agreement across the swarms.
+
+    Attributes:
+        name: The parameter.
+        values: Each swarm's best value in its scale coordinate.
+        spread: Their largest minus their smallest.
+        width: Its posterior's 68% interval width in the scale coordinate.
+        agree: ``spread <= width``.
+    """
+
+    name: str
+    values: tuple[float, ...]
+    spread: float
+    width: float
+    agree: bool
+
+    def as_json(self) -> dict[str, Any]:
+        return {
+            "name": self.name,
+            "best_scale_coordinates": list(self.values),
+            "spread": self.spread,
+            "interval_68_width": self.width,
+            "agree": self.agree,
+        }
+
+
+@dataclass(frozen=True)
+class Agreement:
+    """What :func:`agreement` returns (D4 item 6(e)).
+
+    Attributes:
+        scores: Each swarm's best score.
+        lowest: The lowest of them.
+        spread: The largest minus the lowest (``+inf`` when one is not finite).
+        allowed: ``score_margin + score_fraction x lowest``.
+        score_margin, score_fraction: The thresholds.
+        scores_agree: ``spread <= allowed`` (False when a score is not finite).
+        parameters: Each constrained parameter's agreement.
+    """
+
+    scores: tuple[float, ...]
+    lowest: float
+    spread: float
+    allowed: float
+    score_margin: float
+    score_fraction: float
+    scores_agree: bool
+    parameters: tuple[ParameterAgreement, ...]
+
+    @property
+    def agree(self) -> bool:
+        """The scores and every constrained parameter agree."""
+        return self.scores_agree and all(entry.agree for entry in self.parameters)
+
+    def as_json(self) -> dict[str, Any]:
+        return {
+            "best_scores": [_number(value) for value in self.scores],
+            "lowest": _number(self.lowest),
+            "spread": _number(self.spread),
+            "allowed": _number(self.allowed),
+            "score_margin": self.score_margin,
+            "score_fraction": self.score_fraction,
+            "scores_agree": self.scores_agree,
+            "parameters": [entry.as_json() for entry in self.parameters],
+            "agree": self.agree,
+        }
+
+
+def _scale_coordinate(unit: float, bounds: Sequence[float], scale: str) -> float:
+    """A unit coordinate's scale coordinate (log10 of the value for ``log``)."""
+    low, high = (float(b) for b in bounds)
+    if scale == "log":
+        return math.log10(low) + unit * (math.log10(high) - math.log10(low))
+    return low + unit * (high - low)
+
+
+def agreement(
+    swarms: Sequence[SwarmRun],
+    posterior: Summary,
+    constrained: Sequence[str],
+    *,
+    score_margin: float = DEFAULT_SCORE_MARGIN,
+    score_fraction: float = DEFAULT_SCORE_FRACTION,
+) -> Agreement:
+    """Whether the swarms' best points agree (see the module docstring).
+
+    Args:
+        swarms: The swarms (at least one).
+        posterior: The posterior's summary, with a 68% interval per parameter.
+        constrained: The parameters judged, by name.
+        score_margin, score_fraction: The score thresholds.
+
+    Raises:
+        BenchmarkError: If no swarm is given or a constrained parameter is not the posterior's.
+        PosteriorError: If the summary has no 68% interval.
+    """
+    if not swarms:
+        raise BenchmarkError("agreement needs at least one swarm")
+    scores = tuple(float(swarm.best.score) for swarm in swarms)
+    lowest = min(scores)
+    finite = all(math.isfinite(value) for value in scores)
+    spread = max(scores) - lowest if finite else math.inf
+    allowed = score_margin + score_fraction * lowest if math.isfinite(lowest) else math.inf
+    by_name = {entry.name: (index, entry) for index, entry in enumerate(posterior.parameters)}
+    parameters = []
+    for name in constrained:
+        if name not in by_name:
+            raise BenchmarkError(f"constrained parameter {name!r} is not the posterior's")
+        index, entry = by_name[name]
+        interval = entry.interval(AGREEMENT_LEVEL)
+        width = interval.scale_coordinate[1] - interval.scale_coordinate[0]
+        values = tuple(
+            _scale_coordinate(swarm.best.unit[index], entry.bounds, entry.scale) for swarm in swarms
+        )
+        value_spread = max(values) - min(values)
+        parameters.append(
+            ParameterAgreement(name, values, value_spread, width, bool(value_spread <= width))
+        )
+    return Agreement(
+        scores=scores,
+        lowest=lowest,
+        spread=spread,
+        allowed=allowed,
+        score_margin=float(score_margin),
+        score_fraction=float(score_fraction),
+        scores_agree=bool(finite and spread <= allowed),
+        parameters=tuple(parameters),
+    )
+
+
+# The command.
+
+
+def settings_hash(
+    region_sha256: str,
+    posterior_sha256: str,
+    emulator: str,
+    seeds: Sequence[int],
+    size: int,
+    generations: int,
+    thresholds: Mapping[str, float],
+) -> str:
+    """The first 12 hex digits of the SHA-256 of the canonical JSON of the benchmark's settings."""
+    document = {
+        "region_sha256": region_sha256,
+        "posterior_sha256": posterior_sha256,
+        "emulator": emulator,
+        "seeds": [int(seed) for seed in seeds],
+        "size": int(size),
+        "generations": int(generations),
+        "thresholds": {name: float(value) for name, value in thresholds.items()},
+    }
+    return hashlib.sha256(canonical_json(document).encode("utf-8")).hexdigest()[:12]
+
+
+def check_thresholds(
+    score_margin: Any, score_fraction: Any, width_threshold: Any, r_threshold: Any
+) -> dict[str, float]:
+    """The thresholds, each a finite number: the margin and fraction at least 0, the width
+    threshold in (0, 1], the ``|r|`` threshold in [0, 1].
+
+    Raises:
+        BenchmarkError: As described.
+    """
+    checked = {}
+    for name, value, low, high, open_low in (
+        ("score_margin", score_margin, 0.0, math.inf, False),
+        ("score_fraction", score_fraction, 0.0, math.inf, False),
+        ("width_threshold", width_threshold, 0.0, 1.0, True),
+        ("r_threshold", r_threshold, 0.0, 1.0, False),
+    ):
+        ok = not isinstance(value, bool) and isinstance(value, (int, float))
+        ok = ok and math.isfinite(value) and value <= high
+        ok = ok and (value > low if open_low else value >= low)
+        if not ok:
+            raise BenchmarkError(f"--{name.replace('_', '-')} {value!r} is out of range")
+        checked[name] = float(value)
+    return checked
+
+
+def check_seeds(seeds: Sequence[Any]) -> tuple[int, ...]:
+    """Three distinct swarm seeds, each in [0, :data:`SEED_MAX`].
+
+    Raises:
+        BenchmarkError: As described.
+    """
+    seeds = tuple(seeds)
+    if len(seeds) != 3 or len(set(seeds)) != 3:
+        raise BenchmarkError(f"--seeds must be three distinct seeds, found {list(seeds)}")
+    for seed in seeds:
+        check_swarm_settings(seed, 1, 1)
+    return seeds
+
+
+def _file_sha256(path: Path) -> str:
+    return sha256_bytes(_read_bytes(Path(path)))
+
+
+def benchmark_document(
+    spec: CalibrationSpec,
+    fit: FitDefinition,
+    emulator: str,
+    region: RegionRecord,
+    posterior: PosteriorRecord,
+    reducer_identity: str,
+    settings: Mapping[str, Any],
+    swarms: Sequence[SwarmRun],
+    best: SwarmPoint,
+    best_score: Score | None,
+    best_consistency: Consistency | None,
+    classes: Sequence[ParameterClass],
+    agreed: Agreement,
+) -> dict[str, Any]:
+    """``benchmark.json``'s content (deterministic in its inputs; see the module docstring)."""
+    names = region.names
+    failed = [point for swarm in swarms for point in swarm.failed]
+    return {
+        "format_version": FORMAT_VERSION,
+        "spec": {"source": str(spec.source), "sha256": _file_sha256(spec.source)},
+        "reducer_set_identity": reducer_identity,
+        "fit_definition": {
+            "name": fit.name,
+            "source": str(fit.source),
+            "sha256": _file_sha256(fit.source),
+            "identity": fit.identity,
+            "implausibility_cut": float(fit.implausibility_cut),
+        },
+        "emulator": emulator,
+        "region": {
+            "file": str(region.path),
+            "sha256": region.sha256,
+            "settings": region.document.get("settings"),
+            "training": region.document.get("training"),
+            "empty": region.empty,
+            "bounding_box_unit": {
+                name: list(pair) for name, pair in zip(names, region.bounds, strict=True)
+            },
+        },
+        "posterior": {
+            "file": str(posterior.path),
+            "sha256": posterior.sha256,
+            "draws": {"file": str(posterior.draws_path), "sha256": posterior.draws_sha256},
+            "levels": list(posterior.levels),
+            "settings": posterior.document.get("settings"),
+        },
+        "settings": dict(settings),
+        "substeps": region.substeps,
+        "searched": list(names),
+        "libraries": {"numpy": np.__version__, "scipy": scipy.__version__},
+        "score_rule": SCORE_NOTE,
+        "best": {
+            "seed": next(s.seed for s in swarms if best in s.history),
+            **best.as_json(names),
+            "score_breakdown": None if best_score is None else best_score.as_json(),
+            "consistency": None if best_consistency is None else best_consistency.as_json(),
+            "label": None if best_consistency is None else best_consistency.label,
+        },
+        "classification": [entry.as_json() for entry in classes],
+        "constrained": [entry.name for entry in classes if entry.constrained],
+        "agreement": agreed.as_json(),
+        "failed_runs": {
+            "count": len(failed),
+            "runs": [
+                {"key": p.key, "set": p.set_name, "row_id": p.row_id, "reason": p.reason}
+                for p in failed
+            ],
+        },
+        "swarms": [swarm.as_json() for swarm in swarms],
+        "manifest": MANIFEST_NOTE,
+    }
+
+
+def benchmark_directory(store: Path, fit_identity: str, settings: str) -> Path:
+    """``<store>/benchmarks/<fit id>-<settings hash>``."""
+    return Path(store) / BENCHMARKS / f"{fit_identity}-{settings}"
+
+
+def benchmark_command(
+    spec_path: Path,
+    repo_root: Path,
+    fit_path: Path,
+    emulator_id: str,
+    region_dir: Path,
+    *,
+    seeds: Sequence[int] = DEFAULT_SEEDS,
+    size: int | None = None,
+    generations: int = DEFAULT_GENERATIONS,
+    workers: int = 8,
+    timeout_s: float = RUN_TIMEOUT_S,
+    score_margin: float = DEFAULT_SCORE_MARGIN,
+    score_fraction: float = DEFAULT_SCORE_FRACTION,
+    width_threshold: float = DEFAULT_WIDTH_THRESHOLD,
+    r_threshold: float = DEFAULT_R_THRESHOLD,
+    report: Callable[[str], None] = print,
+) -> int:
+    """Run ``benchmark`` (see the module docstring): three swarms, the best of all with its label,
+    score breakdown and agreement, written to ``benchmark.json``.
+
+    Returns:
+        0 when every run succeeded; 2, ``benchmark.json`` still written, when any run failed or had
+        no reduction.
+
+    Raises:
+        CalibrationSpecError, MetadataError, ExtensionError: If the spec is refused.
+        FitDefinitionError: If the fit definition is refused.
+        BenchmarkError: If a setting, the region directory or its files are refused (before any
+            run).
+        RegionError: If ``region.json`` is not a region record.
+        EmulatorError: If the emulator is unknown or fails verification.
+        PosteriorError: If the posterior's levels lack the 68% or 90% interval.
+        StoreLockedError: If the store is locked.
+        BenchmarkInterrupted: If SIGINT or SIGTERM halted a run (nothing is written).
+    """
+    seeds = check_seeds(seeds)
+    check_swarm_settings(0, 1 if size is None else size, generations)
+    thresholds = check_thresholds(score_margin, score_fraction, width_threshold, r_threshold)
+    spec = load_calibration_spec(Path(spec_path), Path(repo_root))
+    fit = load_fit_definition(Path(fit_path), spec)
+    store = spec.store
+    if not store.is_dir():
+        raise BenchmarkError(f"{store}: the spec's run store does not exist")
+    with StoreLock(store):
+        region, posterior = load_region_inputs(Path(region_dir), spec, fit, emulator_id)
+        load_emulator(store, emulator_id)
+    parameters = spec.parameters.searched
+    size = default_size(len(parameters)) if size is None else size
+    summary = summarise(
+        Draws(posterior.chain, parameters, None), posterior.levels, r_threshold=r_threshold
+    )
+    classes = classify(summary, width_threshold, r_threshold)
+    for entry in summary.parameters:
+        entry.interval(AGREEMENT_LEVEL)  # refused before any run when the level is absent
+    settings = {
+        "seeds": list(seeds),
+        "size": size,
+        "generations": generations,
+        **thresholds,
+    }
+    digest = settings_hash(
+        region.sha256, posterior.sha256, emulator_id, seeds, size, generations, thresholds
+    )
+    settings["settings_sha256_12"] = digest
+    directory = benchmark_directory(store, fit.identity, digest)
+    report(
+        f"benchmark of fit definition {fit.name!r} ({fit.identity[:12]}) in region "
+        f"{region.path.parent.name}: seeds {list(seeds)}, size {size}, generations "
+        f"{generations}, SubSteps {region.substeps}"
+    )
+    swarms = [
+        run_swarm(
+            spec,
+            store,
+            fit,
+            region,
+            posterior,
+            seed,
+            size,
+            generations,
+            workers=workers,
+            timeout_s=timeout_s,
+            report=report,
+        )
+        for seed in seeds
+    ]
+    best = min((swarm.best for swarm in swarms), key=lambda point: point.score)
+    identity = reducer_set_identity(spec, load_mimic_helpers(spec.repo_root))
+    best_score = best_consistency = None
+    columns = None
+    if math.isfinite(best.score):
+        with StoreLock(store):
+            statistics = [statistic.name for statistic in fit.statistics]
+            columns = run_columns(spec, store, best.key, statistics, reducer_identity=identity)
+    if columns is not None:
+        best_score = score(fit, columns)
+        best_consistency = consistency(fit, columns)
+    agreed = agreement(
+        swarms,
+        summary,
+        [entry.name for entry in classes if entry.constrained],
+        score_margin=thresholds["score_margin"],
+        score_fraction=thresholds["score_fraction"],
+    )
+    document = benchmark_document(
+        spec,
+        fit,
+        emulator_id,
+        region,
+        posterior,
+        identity,
+        settings,
+        swarms,
+        best,
+        best_score,
+        best_consistency,
+        classes,
+        agreed,
+    )
+    data = (json.dumps(document, indent=2, allow_nan=False) + "\n").encode("utf-8")
+    with StoreLock(store):
+        directory.mkdir(parents=True, exist_ok=True)
+        path = directory / BENCHMARK_JSON
+        _write_atomic(path, data)
+    failed = [point for swarm in swarms for point in swarm.failed]
+    _report(report, swarms, best, best_score, best_consistency, agreed, failed, path)
+    return 0 if not failed else 2
+
+
+def _report(report, swarms, best, best_score, best_consistency, agreed, failed, path) -> None:
+    """Print the benchmark's outcome."""
+    for swarm in swarms:
+        counts: dict[str, int] = {}
+        for point in swarm.history:
+            counts[point.outcome] = counts.get(point.outcome, 0) + 1
+        outcomes = ", ".join(f"{name} {count}" for name, count in sorted(counts.items()))
+        report(
+            f"swarm seed {swarm.seed}: {len(swarm.history)} evaluations ({outcomes}); best "
+            f"score {swarm.best.score:.6g} (run {swarm.best.key})"
+        )
+    if best_consistency is None:
+        report("best: no run has a score (every run failed or had a column without a value)")
+    else:
+        largest = best_score.largest
+        report(
+            f"best: score {best.score:.6g}, run {best.key}, {best_consistency.label} (second-"
+            f"largest I {best_consistency.second:.4g}, cut {best_consistency.cut:g}); largest "
+            f"|residual| {abs(largest.residual) if largest else math.nan:.4g}"
+        )
+        for name, value in best_score.per_statistic().items():
+            report(f"  {name}: weighted chi^2 {value:.6g}")
+    report(
+        f"agreement: best scores spread {agreed.spread:.4g} against {agreed.allowed:.4g} "
+        f"({agreed.score_margin:g} + {agreed.score_fraction:g} x {agreed.lowest:.6g}): "
+        f"{'agree' if agreed.scores_agree else 'differ'}"
+    )
+    for entry in agreed.parameters:
+        report(
+            f"  {entry.name}: best values spread {entry.spread:.4g} against the 68% width "
+            f"{entry.width:.4g}: {'agree' if entry.agree else 'differ'}"
+        )
+    for point in failed:
+        report(f"failed: run {point.key} ({point.set_name} {point.row_id}): {point.reason}")
+    report(f"wrote {path}")

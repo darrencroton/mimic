@@ -524,11 +524,13 @@ def write_store_run(
     *,
     status: str = "verified",
     failed_reduction: str | None = None,
+    definition: dict | None = None,
 ) -> None:
     """Write one stored run by hand: ``<store>/runs/<key>/record.json`` listing ``rows`` (``(set,
     row id)`` pairs) with one attempt of ``status`` (and ``failed_reduction``), and its reduction
     under ``identity`` holding ``statistics`` (per statistic name, its stored mapping, NaN written
-    as None), as the store writes them (a record version 2 layout, trimmed to what readers use).
+    as None) and ``definition`` (the reducer set's definition; empty when None), as the store
+    writes them (a record version 2 layout, trimmed to what readers use).
     """
     directory = Path(store) / "runs" / key
     (directory / "reductions").mkdir(parents=True, exist_ok=True)
@@ -547,7 +549,7 @@ def write_store_run(
     (directory / "record.json").write_text(json.dumps(record, indent=2))
     reduction = {
         "identity": identity,
-        "definition": {},
+        "definition": definition or {},
         "code": {},
         "run": {},
         "statistics": statistics,

@@ -10,7 +10,11 @@ The transforms, per column (``LOG10E`` is log10(e) = 0.4342944819032518):
 
 * the mass function: ``y = log10 phi`` where the bin's count is at least 1, else NaN; ``variance =
   LOG10E^2 / count``, the count floored at 1 (the Poisson variance of log10 of a count, as the
-  bench's noise model gives it);
+  bench's noise model gives it); with the optional floored columns
+  (:data:`mimic_bench.component_contracts.FLOORED_COLUMNS`), an empty bin's ``y`` is ``log10(1 /
+  (volume x width))``, log10 phi with the count floored at 1, the volume as passed and the width
+  from the stored ``edges`` (its variance is already the count-floored one); with no volume
+  passed the empty bins stay NaN;
 * the binned median: ``y`` = the stored median (already log10) where the bin's count is at least
   the statistic's ``min_count``, else NaN; ``variance = (MEDIAN_EFFICIENCY (p84 - p16) / 2)^2 /
   count``, the asymptotic variance of a median, the half-width of the central 68% (the stored 16th
@@ -53,18 +57,42 @@ def _columns(
 
 
 class MassFunctionColumns:
-    """log10 phi and its Poisson variance per bin (see the module docstring)."""
+    """log10 phi and its Poisson variance per bin, and the empty bins floored at a count of 1
+    (see the module docstring)."""
 
-    def columns(
-        self, definition: Any, reduction: Mapping[str, Any], target_columns: tuple
-    ) -> list[Column]:
-        count = len(target_columns)
+    @staticmethod
+    def _values(reduction: Mapping[str, Any], count: int):
         counts = stored_floats(reduction["counts"], count)
         phi = stored_floats(reduction["phi"], count)
         y = np.full(count, np.nan)
         present = (counts >= 1) & (phi > 0)
         y[present] = np.log10(phi[present])
         variance = LOG10E**2 / np.maximum(counts, 1.0)
+        return y, variance, present
+
+    def columns(
+        self, definition: Any, reduction: Mapping[str, Any], target_columns: tuple
+    ) -> list[Column]:
+        y, variance, _ = self._values(reduction, len(target_columns))
+        return _columns(target_columns, y, variance)
+
+    def floored_columns(
+        self,
+        definition: Any,
+        reduction: Mapping[str, Any],
+        target_columns: tuple,
+        volume: float | None,
+    ) -> list[Column]:
+        count = len(target_columns)
+        y, variance, present = self._values(reduction, count)
+        if volume is not None and not present.all():
+            width = np.diff(stored_floats(reduction["edges"], count + 1))
+            if not (math.isfinite(volume) and volume > 0 and np.all(width > 0)):
+                raise ValueError(
+                    f"volume {volume!r} and bin widths {width.tolist()} must be positive"
+                )
+            empty = ~present
+            y[empty] = np.log10(1.0 / (volume * width[empty]))
         return _columns(target_columns, y, variance)
 
 

@@ -133,6 +133,21 @@ refuses a second), and has one attribute
   (``mimic_bench.training.VARIANCE_FLOOR``) and counts what it floored, so a transform gives the
   formula's value (zero included). It must be pure.
 
+A transform may also have one optional capability, :data:`FLOORED_COLUMNS` (found by attribute;
+the core never asks a transform by its kind's name):
+
+* ``floored_columns(definition, reduction, target_columns, volume) -> Sequence[Column]``: the
+  same columns as ``columns``, but with each column that has no value there (an empty bin) given
+  the value its statistic takes with its count floored at 1, as the count noise model floors it
+  (design entry D4: "a model bin with zero galaxies is scored with the count floored at 1"), with
+  its variance; a column it cannot floor stays NaN. ``volume`` is the statistic's volume as the
+  stored reduction document records it under its top-level ``definition`` (the entry of
+  ``definition.statistics`` with the statistic's name, its ``volume.value``), or None when the
+  document records none (the transform then floors nothing that needs it). The core
+  (``mimic_bench.training.run_columns``) checks the answer as it checks ``columns``, reads it only
+  where ``columns`` gave NaN, and floors its variances as it floors theirs. Scores and
+  consistency tests use it (``mimic_bench.benchmark``); training never does. It must be pure.
+
 A statistic whose kind has no column transform cannot be emulated: training refuses it, naming the
 statistic. Transforms are not hashed into the reducer-set identity (a change to a variance formula
 never forces a new Mimic run); they are hashed into the training identity
@@ -155,6 +170,10 @@ from mimic_bench.extensions import ExtensionError, ParseContext, TargetNeeds
 
 LABEL_FORMAT = "%.6g"
 """How each declared edge is written in a bin column's label."""
+
+FLOORED_COLUMNS = "floored_columns"
+"""The optional capability of a column transform: the columns with each empty one floored (see
+the module docstring)."""
 
 TABLE_ROWS = "table_rows"
 """The capability of a table holding one row per column: :class:`TableRows`."""
@@ -364,6 +383,20 @@ class ColumnTransform(Protocol):
         target_columns: tuple[TargetColumn, ...],
     ) -> Sequence[Column]:
         """One :class:`Column` per target column, in order: the run's value and noise variance."""
+
+
+class FlooredColumnTransform(ColumnTransform, Protocol):
+    """A column transform with the optional :data:`FLOORED_COLUMNS` capability."""
+
+    def floored_columns(
+        self,
+        definition: Any,
+        reduction: Mapping[str, Any],
+        target_columns: tuple[TargetColumn, ...],
+        volume: float | None,
+    ) -> Sequence[Column]:
+        """The columns, each empty one given its value with its count floored at 1 (NaN where it
+        cannot be floored)."""
 
 
 def target_columns(statistic: Any) -> tuple[TargetColumn, ...]:

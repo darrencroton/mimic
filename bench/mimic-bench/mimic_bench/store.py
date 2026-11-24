@@ -134,6 +134,12 @@ resolver, :func:`stored_design`: a spec set is rebuilt and compared with its sto
 name must be a stored proposed set whose CSV still hashes as recorded and whose every row the
 current spec maps from its unit coordinates to the stored values, bit for bit.
 
+In-process entries. :func:`store_proposed_set` takes the lock, stores a proposed set, rewrites
+the manifest and releases the lock, for a caller that does not hold it. :func:`run_set` is the
+``run`` command on an already loaded spec (one built in memory with another box, say), returning
+beside the exit status each design row's run key and each key's outcome (verified, reused, or
+failed with its reason); :func:`run_command` loads the spec and calls it.
+
 Usage:
     status = run_command(spec_path, repo_root, "design", workers=8, timeout_s=900.0, keep=None)
 """
@@ -1191,6 +1197,30 @@ def store_proposed_design(
     return design
 
 
+def store_proposed_set(
+    spec: CalibrationSpec,
+    set_name: str,
+    design: SobolDesign,
+    provenance: Mapping[str, Any],
+    report: Callable[[str], None],
+) -> SobolDesign:
+    """Take the store lock, store a proposed set (:func:`store_proposed_design`, every rule and
+    refusal its own), rewrite the store's manifest, and release the lock.
+
+    For a caller that does not hold the lock (the benchmark's swarm, which then runs the set
+    through :func:`run_set`, taking the lock again). The store directory is created when absent.
+
+    Raises:
+        StoreLockedError: If the store is locked.
+        SobolDesignError: As :func:`store_proposed_design`.
+    """
+    spec.store.mkdir(parents=True, exist_ok=True)
+    with StoreLock(spec.store):
+        stored = store_proposed_design(spec, set_name, design, provenance, report)
+        StoreManifest(spec.store).write()
+    return stored
+
+
 def store_design(
     spec: CalibrationSpec, set_name: str, keep: int | None, report: Callable[[str], None]
 ) -> SobolDesign:
@@ -1696,6 +1726,86 @@ def run_command(
     """
     _check_arguments(workers, timeout_s, keep)
     spec = load_calibration_spec(Path(spec_path), Path(repo_root))
+    return run_set(
+        spec,
+        set_name,
+        workers=workers,
+        timeout_s=timeout_s,
+        keep=keep,
+        retry_failed=retry_failed,
+        report=report,
+    ).status
+
+
+KEY_VERIFIED = "verified"
+KEY_REUSED = "reused"
+KEY_FAILED = "failed"
+"""A key's outcome in a :class:`SetRun`: run (or reduced from kept output) and verified now,
+reused from the store, or failed (failed now, or skipped as failed before)."""
+
+
+@dataclass(frozen=True)
+class KeyOutcome:
+    """What :func:`run_set` did with one run key.
+
+    Attributes:
+        outcome: :data:`KEY_VERIFIED`, :data:`KEY_REUSED` or :data:`KEY_FAILED`.
+        reason: Why it failed (the command's messages for the key), or None.
+    """
+
+    outcome: str
+    reason: str | None = None
+
+
+@dataclass(frozen=True)
+class SetRun:
+    """What :func:`run_set` returns.
+
+    Attributes:
+        status: The ``run`` command's exit status (:data:`EXIT_OK` or :data:`EXIT_ERROR`).
+        rows: Each design row's id with its run key, in the design's order.
+        keys: Each key's :class:`KeyOutcome`.
+        interrupted: Whether SIGINT or SIGTERM halted the command.
+    """
+
+    status: int
+    rows: tuple[tuple[str, str], ...]
+    keys: Mapping[str, KeyOutcome]
+    interrupted: bool = False
+
+
+_KEY_OUTCOMES = {
+    "reused": KEY_REUSED,
+    "reduced": KEY_VERIFIED,
+    "run": KEY_VERIFIED,
+    "failed": KEY_FAILED,
+    "skipped": KEY_FAILED,
+}
+"""How a command's :data:`ACTIONS` map to a :class:`KeyOutcome`."""
+
+
+def run_set(
+    spec: CalibrationSpec,
+    set_name: str,
+    *,
+    workers: int = 8,
+    timeout_s: float = RUN_TIMEOUT_S,
+    keep: int | None = None,
+    retry_failed: bool = False,
+    report: Callable[[str], None] = print,
+) -> SetRun:
+    """The ``run`` command on an already loaded spec, in-process: what :func:`run_command` does
+    after loading the spec, returning beside the exit status each design row's run key and each
+    key's outcome (:class:`SetRun`). A caller may pass a spec built in memory (another box, say);
+    its ``store`` is the store used.
+
+    The store lock is taken here and released before returning (it is not re-entrant: the caller
+    must not hold it). Signals are handled as :func:`run_command` describes.
+
+    Raises:
+        As :func:`run_command`, but for the spec's loading.
+    """
+    _check_arguments(workers, timeout_s, keep)
     check_set_name(spec, set_name)
     store = spec.store
     store.mkdir(parents=True, exist_ok=True)
@@ -1708,12 +1818,20 @@ def run_command(
             previous[signum] = signal.signal(signum, lambda *_: runner.halt(INTERRUPTED, kill=True))
     try:
         with StoreLock(store):
-            return _run_locked(
+            status, design, planned, outcomes = _run_locked(
                 spec, set_name, workers, timeout_s, keep, retry_failed, runner, report
             )
     finally:
         for signum, handler in previous.items():
             signal.signal(signum, handler)
+    key_of = {row: entry.key for entry in planned for row in entry.rows}
+    rows = tuple((row.row_id, key_of[(set_name, row.row_id)]) for row in design.rows)
+    keys = {}
+    for outcome in outcomes:
+        mapped = _KEY_OUTCOMES[outcome.action]
+        reason = ("; ".join(outcome.messages) or outcome.action) if mapped == KEY_FAILED else None
+        keys[outcome.key] = KeyOutcome(mapped, reason)
+    return SetRun(status, rows, keys, runner.interrupted)
 
 
 def _run_locked(
@@ -1725,9 +1843,10 @@ def _run_locked(
     retry_failed: bool,
     runner: CaptureRunner,
     report: Callable[[str], None],
-) -> int:
-    """The body of :func:`run_command`, with the store locked. A spec set is rebuilt and a
-    proposed set resolved (:func:`stored_design`) by :func:`store_design`."""
+) -> tuple[int, SobolDesign, list[PlannedRun], list[Outcome]]:
+    """The body of :func:`run_set`, with the store locked: the exit status, the design, the
+    planned runs and each key's outcome. A spec set is rebuilt and a proposed set resolved
+    (:func:`stored_design`) by :func:`store_design`."""
     report_held_fixed(spec, report)
     inputs = prepare_inputs(spec, spec.store / INPUTS_HASH_CACHE)
     manifest = StoreManifest(spec.store)
@@ -1775,4 +1894,4 @@ def _run_locked(
         and not command.fatal
         and not runner.interrupted
     )
-    return EXIT_OK if ok else EXIT_ERROR
+    return EXIT_OK if ok else EXIT_ERROR, design, planned, outcomes
