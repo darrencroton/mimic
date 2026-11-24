@@ -29,7 +29,8 @@ modification time equal the cached ones takes the cached SHA-256 without being r
 a file replaced by one of the same size and the same modification time (a copy that preserves
 times, or a clock set back) is not detected, and keeps its old key. The cache is read and written
 only under the store lock, written atomically (a temporary file, then a rename), and ignored and
-rebuilt when it is corrupt or unreadable; it is not in the manifest.
+rebuilt when it is corrupt or unreadable; a write that fails is not fatal (its temporary file is
+removed and the hashes just computed are used). It is not in the manifest.
 
 Layout::
 
@@ -53,30 +54,35 @@ verified run reduced under the reducer sets listed in ``reductions``. The top-le
 ``git_commit``, ``version``, ``hubble_h`` and ``box_size``) means only that the checks of
 :func:`verify_stored_run` passed; a run can pass them and still be ``failed`` (its reduction
 failed, its executable's commit or version differed, or an input changed during it). An attempt
-``failed`` only by its reduction names that reducer-set identity in ``failed_reduction``; one
-later reduced from kept output under another identity is recorded ``verified``, its earlier
-failures under ``recovered`` (``utc``, ``identity``, ``failures``); ``reduction_failures`` keeps
-every identity whose reduction failed. ``output_kept`` says whether ``output/<key>/`` was kept.
+``failed`` only by its reduction names in ``failed_reduction`` the latest reducer-set identity
+whose reduction failed on it (a reduction of its kept output that fails later is recorded on it
+too, its failure appended); one later reduced from kept output under another identity is recorded
+``verified``, its earlier failures appended to the list ``recovered`` (``utc``, ``identity``,
+``failures``). ``reduction_failures`` is the record's complete per-identity history of failed
+reductions; it decides nothing. ``output_kept`` says whether ``output/<key>/`` was kept.
 
 Rules, for each key a command needs:
 
 * a verified record with the requested reducer set is reused, never re-run;
-* a key that failed for the command (:meth:`StoreCommand.failed_here`: its latest attempt is
-  ``failed`` by a run failure, or a reduction under the command's own reducer-set identity
-  failed) is reported and skipped, counted in the summary, and the command exits 2; only the
-  ``--retry-failed`` flag (``retry_failed``) re-runs it, as a new attempt under the same key;
+* a key that failed for the command (:meth:`StoreCommand.failed_here`, judged from the latest
+  attempt only: it is ``failed``, and either by its run or with ``failed_reduction`` the
+  command's own reducer-set identity) is reported with that attempt's failures and skipped,
+  counted in the summary, and the command exits 2; only the ``--retry-failed`` flag
+  (``retry_failed``) re-runs it, as a new attempt under the same key;
 * a run whose latest attempt passed Mimic's checks (``verified``, or ``failed`` only because its
   reduction under another reducer-set identity failed) and whose raw output was kept is verified
   again (:func:`verify_stored_run`, with the stored exit status and the run file rebuilt as
   :meth:`StoreCommand._run` builds it) and then reduced from the kept output under the command's
   identity, with no new run; a kept output that fails that verification is re-run as a new
-  attempt. A ``failed`` attempt whose reduction now succeeds is recorded ``verified``, with what it
-  failed on under ``recovered``;
+  attempt. A reduction that fails is recorded on the latest attempt (``failed``,
+  ``failed_reduction`` the command's identity); a ``failed`` attempt whose reduction now succeeds
+  is recorded ``verified``, with what it failed on appended to ``recovered``;
 * a verified record without the requested reducer set and with no kept output is re-run as a new
   attempt under the same key (``record.json`` keeps every attempt);
 * a record whose latest attempt is ``unverified`` or ``interrupted`` (or ``failed`` only by a
   reduction under another identity, with no kept output) is reported and re-run; a failed
-  re-run is recorded as ``failed`` and the command exits 2;
+  re-run is recorded as ``failed`` and the command exits 2. A ``verified`` latest attempt is
+  never skipped, whatever ``reduction_failures`` holds from earlier attempts;
 * a key with no record is run; a leftover ``output/<key>/`` or a ``runs/<key>/`` without a record,
   from an interrupted run, is removed before the key runs, never trusted.
 
@@ -192,7 +198,7 @@ HASH_CHUNK_BYTES = 1 << 20
 """Bytes read at a time when a tree file is hashed."""
 RECORD_VERSION = 2
 """The ``record.json`` layout version: 2 adds ``inputs_sha256`` to the key fields, and
-``failed_reduction`` and ``recovered`` to an attempt."""
+``failed_reduction`` and the ``recovered`` list to an attempt."""
 
 SET_NAME_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 """What a design set's name must match in full (``re.fullmatch``): it names files in
@@ -401,7 +407,9 @@ def _hash_tree_files(
     """Each tree file's SHA-256, by file name, through the hash cache when one is given.
 
     A file is hashed only when the cache has no entry with its resolved path, size and
-    ``st_mtime_ns``; the cache is rewritten (atomically) when an entry was added or changed.
+    ``st_mtime_ns``; the cache is rewritten (:func:`_write_hash_cache`) when an entry was added or
+    changed. A cache that cannot be written does not stop the command: the hashes just computed
+    are returned all the same, and the next command hashes those files again.
 
     Raises:
         StoreError: If a tree file cannot be read, or its size or modification time differs
@@ -428,10 +436,28 @@ def _hash_tree_files(
         cache[str(path)] = {"size": found[0], "mtime_ns": found[1], "sha256": digest}
         changed = True
     if cache_path is not None and changed:
-        _write_json(
+        _write_hash_cache(
             cache_path, {"version": INPUTS_HASH_CACHE_VERSION, "files": dict(sorted(cache.items()))}
         )
     return hashes
+
+
+def _write_hash_cache(path: Path, document: Mapping[str, Any]) -> bool:
+    """Write the hash cache atomically (a hidden temporary file, then a rename); return whether
+    it was written. An ``OSError`` (an unwritable store, or a directory where the cache should
+    be) is not fatal: the temporary file is removed and False returned, since the cache only
+    saves rereading tree files."""
+    temporary = path.parent / f".{path.name}.{os.getpid()}.{threading.get_ident()}.tmp"
+    try:
+        temporary.write_text(json.dumps(document, indent=2, allow_nan=False) + "\n")
+        os.replace(temporary, path)
+    except OSError:
+        try:
+            temporary.unlink()
+        except OSError:  # never created, or already gone
+            pass
+        return False
+    return True
 
 
 def prepare_inputs(spec: CalibrationSpec, hash_cache: Path | None = None) -> StoreInputs:
@@ -441,8 +467,9 @@ def prepare_inputs(spec: CalibrationSpec, hash_cache: Path | None = None) -> Sto
     (:func:`inputs_digest`). With ``hash_cache`` (the store's :data:`INPUTS_HASH_CACHE`, which the
     caller passes only while it holds the store lock), a tree file whose resolved path, size and
     modification time the cache holds is not read again, and the cache is rewritten atomically
-    when a file had to be hashed; it is the only file this writes. Without it, nothing is written
-    and every tree file is read.
+    when a file had to be hashed; it is the only file this writes, and a failure to write it is
+    not fatal (the computed hashes are used). Without it, nothing is written and every tree file
+    is read.
 
     Args:
         spec: The loaded calibration spec.
@@ -979,17 +1006,16 @@ class StoreCommand:
         self.runner.halt(message, kill=False)
 
     def failed_here(self, record: Mapping[str, Any]) -> bool:
-        """Whether a key failed for this command: its latest attempt is ``failed`` by a run
-        failure (anything but its reduction), or the latest attempt's run passed and a reduction
-        under the command's own identity failed. An ``unverified`` or ``interrupted`` latest
-        attempt, and a reduction failure under another identity only, are not failures here.
-        (A successful reduction removes its identity's failure, so a reduced identity is never
-        a failure here.)"""
+        """Whether a key failed for this command, judged from its latest attempt only: that
+        attempt is ``failed`` and either failed by its run (``failed_reduction`` is None) or its
+        ``failed_reduction`` is the command's reducer-set identity. An ``unverified``,
+        ``interrupted`` or ``verified`` latest attempt, and one ``failed`` only by a reduction
+        under another identity, are not failures here; the record-wide ``reduction_failures``
+        history is never consulted."""
         attempt = record["attempts"][-1]
-        if attempt.get("status") == FAILED and attempt.get("failed_reduction") is None:
-            return True
-        return self._run_passed(record) and self.identity in (
-            record.get("reduction_failures") or {}
+        return attempt.get("status") == FAILED and attempt.get("failed_reduction") in (
+            None,
+            self.identity,
         )
 
     @staticmethod
@@ -1026,8 +1052,9 @@ class StoreCommand:
                 write_record(self.store, record)
             return outcome
         if self.failed_here(record):
-            reduction = record.get("reduction_failures", {}).get(self.identity)
-            why = f"reduction failed: {reduction}" if reduction else failures
+            # The latest attempt's own failures: its run's, or its reduction's when that alone
+            # failed (recorded there as "reduction failed: ..."), never an older attempt's.
+            why = failures
             if not self.retry_failed:
                 return Outcome(
                     planned.key,
@@ -1079,9 +1106,11 @@ class StoreCommand:
 
         The kept output is verified (:func:`verify_stored_run`) with the latest attempt's exit
         status and the run file rebuilt as :meth:`_run` writes it; one that fails is re-run as a
-        new attempt. A latest attempt ``failed`` only by a reduction under another identity whose
-        reduction now succeeds is recorded ``verified``, its earlier failures under
-        ``recovered``. A halted runner (a signal or a fatal check) leaves the kept output and its
+        new attempt. A reduction that fails is recorded on the latest attempt (``failed``,
+        ``failed_reduction`` the command's identity, the failure appended to ``failures``). A
+        latest attempt ``failed`` only by a reduction under another identity whose reduction now
+        succeeds is recorded ``verified``, its earlier failures appended to ``recovered``. A
+        halted runner (a signal or a fatal check) leaves the kept output and its
         record untouched."""
         if self.runner.reason is not None:
             return Outcome(planned.key, "failed", [f"{planned.key}: not run: {self.runner.reason}"])
@@ -1096,12 +1125,23 @@ class StoreCommand:
             return self._run(planned, record, f"kept output failed verification ({reason}), re-run")
         _add_rows(record, planned.rows)
         error = self._reduce(planned, output, record)
-        if error is None and attempt.get("status") == FAILED:
-            attempt["recovered"] = {
-                "utc": _utc_now(),
-                "identity": self.identity,
-                "failures": attempt.get("failures") or [],
-            }
+        if error is not None:
+            # Recorded on the latest attempt, as _run records it: failed by its reduction under
+            # this identity, so failed_reduction names the latest identity that failed on it.
+            attempt.update(
+                status=FAILED,
+                failed_reduction=self.identity,
+                failures=[*(attempt.get("failures") or []), f"reduction failed: {error}"],
+            )
+            _summarise(record)
+        elif attempt.get("status") == FAILED:
+            attempt.setdefault("recovered", []).append(
+                {
+                    "utc": _utc_now(),
+                    "identity": self.identity,
+                    "failures": attempt.get("failures") or [],
+                }
+            )
             attempt.update(status=VERIFIED, failures=[])
             _summarise(record)
         record["output_kept"] = planned.keep

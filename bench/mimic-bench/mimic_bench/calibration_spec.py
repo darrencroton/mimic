@@ -287,7 +287,9 @@ class HeldValue:
 
     Attributes:
         key: The dotted run-file key: ``SubSteps`` or ``modules.parameters.<name>``.
-        value: The template's value, as the spec's YAML loader reads it.
+        value: The template's value: for ``SubSteps``, the integer of its written text (as
+            ``BaseLoader`` reads it, the text every run file keeps); for a
+            ``modules.parameters`` key, the value as the spec's YAML loader reads it.
         reason: Why it is held: :data:`HELD_NO_SUBSTEPS`, :data:`HELD_SWITCH`,
             :data:`HELD_BY_RANGES` or :data:`HELD_NOT_RANGED`.
     """

@@ -1050,6 +1050,22 @@ class TestInputsHash(StoreCase):
         self.assertEqual((status, "reused 2" in out), (0, True), out)
         self.assertEqual(json.loads(cache.read_text()), good)
 
+    def test_a_cache_that_cannot_be_written_does_not_stop_the_command(self):
+        """A directory where the cache file should be: the write fails, its temporary file is
+        removed, and the command runs on the hashes it computed (exit 0), as a second does."""
+        self.store.mkdir(parents=True)
+        (self.store / INPUTS_HASH_CACHE).mkdir()
+        expected = store_module.prepare_inputs(self.spec()).inputs_sha256
+        for runs in ("run 2", "reused 2"):
+            status, out, err = self.command()
+            self.assertEqual(status, 0, out + err)
+            self.assertIn(runs, out)
+            self.assertNotIn("error", out + err)
+            self.assertTrue((self.store / INPUTS_HASH_CACHE).is_dir())
+            self.assertEqual([p.name for p in self.store.glob(".*.tmp")], [])
+        for key in self.keys():
+            self.assertEqual(self.record(key)["key_fields"]["inputs_sha256"], expected)
+
     def test_a_same_size_same_mtime_replacement_is_the_caches_documented_blind_spot(self):
         """The trade-off store.py documents: a replacement keeping size and mtime is not read
         again, so the cached digest stands; without the cache the bytes are hashed and differ."""
@@ -1140,7 +1156,8 @@ class TestFailedKeys(StoreCase):
         """A run whose reduction failed (output kept) is skipped under the same reducer set; once
         the reducer is fixed (here: the output's unit label, so a renamed statistic gives another
         identity), its kept output is verified and reduced with no new run, and recorded
-        verified with what it failed on under ``recovered``."""
+        verified with what it failed on appended to ``recovered``. Its latest attempt is then
+        verified, so the first reducer set is no longer skipped: it re-reduces the kept output."""
         self.mode("bad_unit")
         self.assertEqual(self.command("--keep", "2")[0], 2)
         first = self.identity(self.spec_path)
@@ -1166,13 +1183,131 @@ class TestFailedKeys(StoreCase):
             self.assertEqual(record["status"], "verified")
             (attempt,) = record["attempts"]
             self.assertEqual(attempt["status"], "verified")
-            self.assertEqual(attempt["recovered"]["identity"], second)
-            self.assertIn("furlongs", "; ".join(attempt["recovered"]["failures"]))
+            (recovered,) = attempt["recovered"]
+            self.assertEqual(recovered["identity"], second)
+            self.assertIn("furlongs", "; ".join(recovered["failures"]))
             self.assertEqual(list(record["reductions"]), [second])
             self.assertEqual(list(record["reduction_failures"]), [first])
-        # Under the first reducer set it still failed: skipped, not re-reduced.
+        # The latest attempt is verified now, so the first reducer set is decided by the rules,
+        # not by the reduction_failures history: its kept output is reduced (the unit is fixed).
         status, out, _ = self.command()
-        self.assertEqual((status, "skipped failed 2" in out), (2, True), out)
+        self.assertEqual(status, 0, out)
+        self.assertIn("reduced from kept output 2, run 0, failed 0, skipped failed 0", out)
+        self.assertEqual(self.runs_logged(), 2)
+        for key in self.keys():
+            self.assertEqual(sorted(self.record(key)["reductions"]), sorted([first, second]))
+            self.assertEqual(self.record(key)["reduction_failures"], {})
+
+    def test_a_reduction_failure_without_kept_output_does_not_skip_a_later_verified_attempt(self):
+        """(a) Reduction fails under Y with no kept output; a command under Z re-runs it to a
+        verified attempt; a later command under Y is not skipped (the latest attempt is
+        verified, whatever reduction_failures holds) and, with no kept output, re-runs."""
+        y, z = self.spec_path, self.renamed_spec()
+        self.mode("bad_unit")
+        self.assertEqual(self.command()[0], 2)
+        for key in self.keys():
+            attempt = self.record(key)["attempts"][-1]
+            self.assertEqual(attempt["failed_reduction"], self.identity(y))
+            self.assertFalse(self.record(key)["output_kept"])
+        self.mode("")
+        status, out, _ = self.command(spec=z)
+        self.assertEqual(status, 0, out)
+        self.assertIn("run 2, failed 0, skipped failed 0", out)
+        self.assertEqual(out.count("previous attempt failed"), 2)
+        for key in self.keys():
+            record = self.record(key)
+            self.assertEqual([a["status"] for a in record["attempts"]], ["failed", "verified"])
+            self.assertIn(self.identity(y), record["reduction_failures"])
+        status, out, _ = self.command(spec=y)
+        self.assertEqual(status, 0, out)
+        self.assertIn("run 2, failed 0, skipped failed 0", out)
+        self.assertEqual(out.count("re-run: no kept output for the new reducer set"), 2)
+        self.assertEqual(self.runs_logged(), 6)
+
+    def test_a_kept_outputs_reduction_failure_is_skipped_under_it_and_rereduced_under_another(
+        self,
+    ):
+        """(b) A kept, verified output whose reduction under Y fails is recorded on the latest
+        attempt (failed, failed_reduction Y), then skipped under Y and re-reduced under Z."""
+        self.assertEqual(self.command("--keep", "2")[0], 0)
+        first = self.identity(self.spec_path)
+        schemas = list(self.store.glob("output/*/metadata/output_schema.json"))
+        self.assertEqual(len(schemas), 2)
+        for schema in schemas:
+            schema.write_text(schema.read_text().replace("1e10 Msun/h", "furlongs", 1))
+        y, z = self.renamed_spec("sfrd_y"), self.renamed_spec("sfrd_z")
+        status, out, _ = self.command(spec=y)
+        self.assertEqual(status, 2, out)
+        self.assertIn("reduced from kept output 0, run 0, failed 2", out)
+        for key in self.keys():
+            record = self.record(key)
+            (attempt,) = record["attempts"]
+            self.assertEqual(
+                (attempt["status"], attempt["failed_reduction"]), ("failed", self.identity(y))
+            )
+            self.assertIn("furlongs", attempt["failures"][-1])
+            self.assertEqual(record["status"], "failed")
+            self.assertEqual(list(record["reductions"]), [first])
+        status, out, _ = self.command(spec=y)
+        self.assertEqual(status, 2, out)
+        self.assertIn("skipped failed 2", out)
+        for schema in schemas:
+            schema.write_text(schema.read_text().replace("furlongs", "1e10 Msun/h"))
+        status, out, _ = self.command(spec=z)
+        self.assertEqual(status, 0, out)
+        self.assertIn("reduced from kept output 2, run 0, failed 0, skipped failed 0", out)
+        self.assertEqual(self.runs_logged(), 2)
+        for key in self.keys():
+            (attempt,) = self.record(key)["attempts"]
+            self.assertEqual(attempt["status"], "verified")
+            self.assertEqual(attempt["recovered"][-1]["identity"], self.identity(z))
+
+    def test_two_failing_identities_in_turn_leave_failed_reduction_naming_the_latest(self):
+        """(c) Kept output whose reduction fails under Y, then under Z: failed_reduction names Z,
+        reduction_failures holds both; Y is then not skipped (the latest failure is Z's)."""
+        self.assertEqual(self.command("--keep", "2")[0], 0)
+        for schema in self.store.glob("output/*/metadata/output_schema.json"):
+            schema.write_text(schema.read_text().replace("1e10 Msun/h", "furlongs", 1))
+        y, z = self.renamed_spec("sfrd_y"), self.renamed_spec("sfrd_z")
+        self.assertEqual(self.command(spec=y)[0], 2)
+        status, out, _ = self.command(spec=z)
+        self.assertEqual(status, 2, out)
+        self.assertIn("failed 2, skipped failed 0", out)
+        for key in self.keys():
+            record = self.record(key)
+            self.assertEqual(record["attempts"][-1]["failed_reduction"], self.identity(z))
+            self.assertEqual(
+                sorted(record["reduction_failures"]), sorted([self.identity(y), self.identity(z)])
+            )
+            self.assertEqual(len(record["attempts"][-1]["failures"]), 2)
+        status, out, _ = self.command(spec=y)
+        self.assertIn("failed 2, skipped failed 0", out)
+        for key in self.keys():
+            self.assertEqual(self.record(key)["attempts"][-1]["failed_reduction"], self.identity(y))
+        self.assertEqual(self.runs_logged(), 2)
+
+    def test_the_skip_message_gives_the_latest_attempts_failure(self):
+        """A reduction failure, then --retry-failed into a run failure (exit 1): the default
+        command reports the run failure, not the older reduction failure."""
+        self.mode("bad_unit")
+        self.assertEqual(self.command()[0], 2)
+        self.mode("exit1")
+        status, out, _ = self.command("--retry-failed")
+        self.assertEqual(status, 2, out)
+        self.assertIn("furlongs", out)  # the re-run's reason names the failure it retries
+        for key in self.keys():
+            record = self.record(key)
+            self.assertEqual([a["status"] for a in record["attempts"]], ["failed", "failed"])
+            self.assertIsNone(record["attempts"][-1].get("failed_reduction"))
+            self.assertTrue(record["reduction_failures"])
+        status, out, _ = self.command()
+        self.assertEqual(status, 2, out)
+        self.assertIn("skipped failed 2", out)
+        skipped = [line for line in out.splitlines() if "skipped, --retry-failed" in line]
+        self.assertEqual(len(skipped), 2)
+        for line in skipped:
+            self.assertIn("exit status 1", line)
+            self.assertNotIn("furlongs", line)
 
     def test_kept_output_failing_verification_is_rerun_not_rereduced(self):
         """Known-bad: a kept output whose recorded parameter MD5 no longer matches its run file
