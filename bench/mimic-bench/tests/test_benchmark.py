@@ -408,13 +408,23 @@ def mini_fit() -> dict:
 
 
 def write_region_directory(
-    directory: Path, spec, fit, emulator: str, *, empty: bool = False, seed: int = 0
+    directory: Path,
+    spec,
+    fit,
+    emulator: str,
+    *,
+    empty: bool = False,
+    seed: int = 0,
+    substeps: int = SUBSTEPS,
+    changes: dict | None = None,
 ) -> Path:
     """A region directory with the fields ``region --posterior`` writes and the benchmark reads:
-    ``region.json`` (SubSteps :data:`SUBSTEPS`, each parameter's unit range :data:`BOX`, or none
-    when ``empty``), ``posterior-draws.npz`` (a chain of 50 steps x 8 walkers uniform in the box)
-    and ``posterior.json`` recording the region's and the draws' SHA-256."""
+    ``region.json`` (the spec file's SHA-256 and current reducer-set identity, SubSteps
+    ``substeps``, each parameter's unit range :data:`BOX`, or none when ``empty``; ``changes``
+    replaces top-level fields), ``posterior-draws.npz`` (a chain of 50 steps x 8 walkers uniform
+    in the box) and ``posterior.json`` recording the region's and the draws' SHA-256."""
     names = [parameter.name for parameter in spec.parameters.searched]
+    identity = reducer_set_identity(spec, load_mimic_helpers(spec.repo_root))
     ranges = None
     if not empty:
         ranges = [{"name": name, "scale": "linear", "unit": list(BOX)} for name in names]
@@ -423,10 +433,13 @@ def write_region_directory(
         "fit_definition": {"identity": fit.identity},
         "emulator": emulator,
         "searched": names,
-        "settings": {"n": 256, "seed": seed, "substeps": SUBSTEPS, "inert": 0.5},
+        "settings": {"n": 256, "seed": seed, "substeps": substeps, "inert": 0.5},
+        "spec": {"source": str(spec.source), "sha256": sha256_bytes(spec.source.read_bytes())},
+        "reducer_set_identity": identity,
         "training": {"identity": "1" * 64, "sets": ["fixture"]},
         "volume": {"fraction": 0.0 if empty else 0.1, "interval": [0.0, 0.2]},
         "ranges": ranges,
+        **(changes or {}),
     }
     directory.mkdir(parents=True, exist_ok=True)
     region_bytes = (json.dumps(region, indent=2) + "\n").encode()
@@ -472,6 +485,7 @@ class BenchmarkCase(unittest.TestCase):
         self.region = write_region_directory(
             self.store / "regions" / "fixture", self.spec, self.fit, self.emulator
         )
+        self.identity = reducer_set_identity(self.spec, load_mimic_helpers(self.root))
 
     def main(self, *arguments, region=None):
         argv = ["benchmark", "--spec", str(self.spec_path), "--fit", str(self.fit_path)]
@@ -505,7 +519,9 @@ class TestRunSwarm(BenchmarkCase):
         inside the box), each batch a stored set run at the region's SubSteps, every point a
         stored run scored by its reduction, and the best the lowest score."""
         with StoreLock(self.store):
-            region, posterior = load_region_inputs(self.region, self.spec, self.fit, self.emulator)
+            region, posterior = load_region_inputs(
+                self.region, self.spec, self.fit, self.emulator, self.identity
+            )
         result = run_swarm(
             self.spec, self.store, self.fit, region, posterior, 7, 2, 2, workers=2, report=str
         )
@@ -688,7 +704,9 @@ class TestBenchmarkCommand(BenchmarkCase):
         the swarm's inputs had changed since): the first generation is stored and run, then the
         benchmark stops, exit 2, naming the seed, the generation and why; no benchmark.json."""
         with StoreLock(self.store):
-            region, posterior = load_region_inputs(self.region, self.spec, self.fit, self.emulator)
+            region, posterior = load_region_inputs(
+                self.region, self.spec, self.fit, self.emulator, self.identity
+            )
         h = swarm_hash(self.fit.identity, region.sha256, posterior.sha256, 3, 2, region.bounds)
         name = swarm_set_name(h, 1, 2)
         dimension = len(self.spec.parameters.searched) + 1
@@ -696,7 +714,11 @@ class TestBenchmarkCommand(BenchmarkCase):
         status, out, err = self.main(*self.QUICK)
         self.assertEqual(status, 2, err + out)
         self.assertIn("swarm seed 1 stopped at generation 2", err)
-        self.assertIn("the swarm's inputs changed since that set was stored", err)
+        self.assertIn(
+            "the swarm's inputs or an earlier generation's stored run outcomes changed since "
+            "that set was stored",
+            err,
+        )
         self.assertIn(swarm_set_name(h, 1, 1), self.set_names())
         self.assertEqual(self.benchmark_files(), [])
 
@@ -794,6 +816,22 @@ class TestBenchmarkCommand(BenchmarkCase):
         with (altered / "posterior-draws.npz").open("ab") as handle:
             handle.write(b"x")
         cases.append(((), altered, "SHA-256"))
+        other_spec = write_region_directory(
+            self.base / "other-spec",
+            self.spec,
+            self.fit,
+            self.emulator,
+            changes={"spec": {"source": "x", "sha256": "0" * 64}},
+        )
+        cases.append(((), other_spec, "records spec SHA-256"))
+        other_reducer = write_region_directory(
+            self.base / "other-reducer",
+            self.spec,
+            self.fit,
+            self.emulator,
+            changes={"reducer_set_identity": "f" * 64},
+        )
+        cases.append(((), other_reducer, "records reducer set"))
         cases.append((("--seeds", "1,2"), self.region, "three distinct seeds"))
         cases.append((("--generations", "100"), self.region, "generations"))
         for arguments, region, fragment in cases:
@@ -803,6 +841,73 @@ class TestBenchmarkCommand(BenchmarkCase):
                 self.assertIn(fragment, err)
         self.assertEqual(self.designs(), {})
         self.assertEqual(self.runs_logged(), 0)
+
+    def test_known_bad_a_region_substeps_the_rows_cannot_carry_is_refused(self):
+        """A spec holding SubSteps fixed at 12 cannot run a region judged at 14: refused, exit 1,
+        before any set is stored."""
+        raw = raw_mini_spec()
+        raw["store"] = str(self.store)
+        raw["substeps"] = {"fixed": 12}
+        path = self.base / "fixed.yaml"
+        path.write_text(yaml.safe_dump(raw, sort_keys=False))
+        spec = load_calibration_spec(path, self.root)
+        fit = load_fit_definition(self.fit_path, spec)
+        region = write_region_directory(self.base / "fixed-region", spec, fit, self.emulator)
+        argv = ["benchmark", "--spec", str(path), "--fit", str(self.fit_path)]
+        argv += ["--emulator", self.emulator, "--region", str(region), *self.QUICK]
+        err = io.StringIO()
+        with mock.patch.object(cli, "REPO_ROOT", self.root):
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err):
+                status = cli.main(argv)
+        self.assertEqual(status, 1, err.getvalue())
+        self.assertIn("judged at SubSteps 14, but the spec's rows run at 12", err.getvalue())
+        self.assertEqual(self.designs(), {})
+
+    def test_known_bad_a_differing_first_generation_set_is_refused_with_its_reason(self):
+        """A set already stored under seed 1's first generation name with other points: nothing
+        is stored by the benchmark, so it is a refused input (exit 1), its message naming the seed,
+        the generation and why."""
+        with StoreLock(self.store):
+            region, posterior = load_region_inputs(
+                self.region, self.spec, self.fit, self.emulator, self.identity
+            )
+        h = swarm_hash(self.fit.identity, region.sha256, posterior.sha256, 3, 2, region.bounds)
+        dimension = len(self.spec.parameters.searched) + 1
+        write_proposed_design(self.spec, swarm_set_name(h, 1, 1), [[0.5] * dimension] * 3, 0)
+        status, out, err = self.main(*self.QUICK)
+        self.assertEqual(status, 1, err + out)
+        self.assertIn("swarm seed 1 stopped at generation 1", err)
+        self.assertIn("stored run outcomes changed since that set was stored", err)
+        self.assertEqual(self.runs_logged(), 0)
+
+    def test_known_bad_a_rebuild_between_generations_stops_with_exit_2(self):
+        """./mimic rebuilt after seed 1's first set is run: the second generation's run command
+        plans with another executable SHA-256, so the benchmark stops, exit 2, naming it."""
+        real = benchmark_module.run_set
+        executable = self.root / "mimic"
+
+        def then_rebuilt(spec, name, **keywords):
+            result = real(spec, name, **keywords)
+            executable.write_text(executable.read_text() + "# rebuilt\n")
+            return result
+
+        with mock.patch.object(benchmark_module, "run_set", then_rebuilt):
+            status, out, err = self.main(*self.QUICK)
+        self.assertEqual(status, 2, err + out)
+        self.assertIn("swarm seed 1 stopped at generation 2", err)
+        self.assertIn("planned its keys with another executable_sha256", err)
+        self.assertEqual(self.benchmark_files(), [])
+
+    def test_known_bad_ctrl_c_outside_a_run_command_is_the_interruption(self):
+        """Ctrl-C while a set is stored (outside the run command's own handler): exit 2, the
+        documented interruption, benchmark.json not written."""
+        with mock.patch.object(
+            benchmark_module, "store_proposed_set", side_effect=KeyboardInterrupt
+        ):
+            status, _, err = self.main(*self.QUICK)
+        self.assertEqual(status, 2, err)
+        self.assertIn("interrupted; benchmark.json is not written", err)
+        self.assertEqual(self.benchmark_files(), [])
 
     def test_default_size(self):
         self.assertEqual(default_size(len(self.spec.parameters.searched)), 18)

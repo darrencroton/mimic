@@ -241,21 +241,28 @@ For region:
      --walkers, --ess, --min-draws or --max-steps below 1 among them), an internal error
 For benchmark:
   0  every run succeeded and benchmark.json is written
-  1  a refused input, before any run: an invalid calibration spec, parameter metadata or fit
-     definition, a refused extension file, a store that does not exist, a region directory
-     without region.json, posterior.json or posterior-draws.npz, a region of another fit
-     definition or emulator or other searched parameters, a posterior whose recorded region or
-     draws file is not the one on disk, an unknown or altered emulator, posterior levels without
-     0.68 or 0.9, --seeds not three distinct seeds or one above 9999999999, --generations above 99,
-     a threshold out of range, a locked store, a store refusal before any set is stored
+  1  a refused input, before any set is stored: an invalid calibration spec, parameter metadata
+     or fit definition, a refused extension file, a store that does not exist, a region
+     directory without region.json, posterior.json or posterior-draws.npz, a region of another
+     fit definition, emulator, spec file or reducer set or of other searched parameters, a region
+     SubSteps value the spec's rows cannot carry, a posterior whose recorded region or draws file
+     is not the one on disk, an unknown or altered emulator, posterior levels without 0.68 or
+     0.9, --seeds not three distinct seeds or one above 9999999999, --generations above 99, a
+     threshold out of range, a locked store, another refusal before any set is stored (its
+     message naming the seed, generation and reason when it came from a swarm, such as a stored
+     first-generation set that differs from the one recomputed now)
   2  anything else: a run failed or had no reduction (benchmark.json is still written, the run
-     listed with its reason; a failed run is reused as a failure on a rerun, never re-run); a
-     swarm stopped after a set is stored (the store locked by another command between its steps,
-     a stored generation set that differs from the one recomputed now because the swarm's inputs
-     changed, another refusal, or a fatal error of the run command; the seed, generation and
-     reason are named) or an interruption (in both benchmark.json is not written, and the sets
-     and runs stored remain and are reused); a usage mistake (a negative seed, --size,
-     --generations or --workers below 1 among them); an internal error
+     listed with its reason; a failed run is reused as a failure on a rerun, never re-run; to
+     retry failed runs, run a new benchmark with new --seeds); a store error before any set is
+     stored (a missing executable, unreadable inputs), as for run; a swarm stopped after a set is
+     stored (the store locked by another command between its steps, a stored generation set that
+     differs from the one recomputed now because the swarm's inputs or an earlier generation's
+     stored run outcomes changed, another refusal, a fatal error of the run command, or a
+     generation planned with another executable, inputs or reducer set; the seed, generation and
+     reason are named) or an interruption (SIGINT, SIGTERM or Ctrl-C at any step; in both
+     benchmark.json is not written, and the sets and runs stored remain and are reused); a usage
+     mistake (a negative seed, --size, --generations or --workers below 1 among them); an
+     internal error
 """
 
 import sys

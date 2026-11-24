@@ -135,19 +135,25 @@ walkers (after it, before anything is written; the message names a larger ``--n`
 store); 2 otherwise (a usage mistake, a negative seed or ``--n``, ``--runs``, ``--holdout``,
 ``--substeps``, ``--walkers``, ``--ess``, ``--min-draws`` or ``--max-steps`` below 1 among them, an
 unexpected exception). ``benchmark`` exits 0 when every run succeeded and ``benchmark.json`` is
-written; 1 for a refused input, before any run (an invalid calibration spec, parameter metadata or
-fit definition, a refused extension file, a store that does not exist, a region directory without
-``region.json``, ``posterior.json`` or ``posterior-draws.npz``, a region of another fit definition
-or emulator or other searched parameters, a posterior whose recorded region or draws file is not
-the one on disk, an unknown or altered emulator, posterior levels without 0.68 or 0.9, ``--seeds``
-not three distinct seeds or one above 9999999999, ``--generations`` above 99, a threshold out of
-range, a locked store, a store refusal before any set is stored); 2 otherwise (a run that failed or
-had no reduction, with ``benchmark.json`` still written and the run listed; a swarm stopped after a
-set is stored, by a store locked between its steps, a stored generation set that differs from the
-one recomputed now (the swarm's inputs changed since it was stored) or another refusal, or by a
-fatal error of the run command, with the seed, generation and reason named; an interruption; in
-those three ``benchmark.json`` is not written, and the sets and runs stored remain and are reused;
-a usage mistake; an unexpected exception).
+written; 1 for a refused input, before any set is stored (an invalid calibration spec, parameter
+metadata or fit definition, a refused extension file, a store that does not exist, a region
+directory without ``region.json``, ``posterior.json`` or ``posterior-draws.npz``, a region of
+another fit definition, emulator, spec file or reducer set or of other searched parameters, a
+region SubSteps value the spec's rows cannot carry, a posterior whose recorded region or draws file
+is not the one on disk, an unknown or altered emulator, posterior levels without 0.68 or 0.9,
+``--seeds`` not three distinct seeds or one above 9999999999, ``--generations`` above 99, a
+threshold out of range, a locked store, another refusal before any set is stored, its message
+naming the seed, generation and reason when it came from a swarm, such as a stored first-generation
+set that differs from the one recomputed now); 2 otherwise (a run that failed or had no reduction,
+with ``benchmark.json`` still written and the run listed; a store error before any set is stored,
+such as a missing executable or unreadable inputs, as for ``run``; a swarm stopped after a set is
+stored, by a store locked between its steps, a stored generation set that differs from the one
+recomputed now (the swarm's inputs or an earlier generation's stored run outcomes changed since
+it was stored), another refusal, a fatal error of the run command or a generation planned with
+another executable, inputs or reducer set, with the seed, generation and reason named; an
+interruption (SIGINT or SIGTERM, Ctrl-C at any step); in those three ``benchmark.json`` is not
+written, and the sets and runs stored remain and are reused; a usage mistake; an unexpected
+exception).
 """
 
 from __future__ import annotations
@@ -499,6 +505,14 @@ def _run_benchmark(args: argparse.Namespace) -> int:
         return EXIT_FAIL
     except (BenchmarkInterrupted, BenchmarkStopped, StoreError) as exc:
         print(f"error: {exc}", file=sys.stderr)
+        return EXIT_ERROR
+    except KeyboardInterrupt:
+        # Outside a run command (whose own handler halts its runs): the same interruption.
+        print(
+            "error: interrupted; benchmark.json is not written (the sets and runs stored remain "
+            "and are reused)",
+            file=sys.stderr,
+        )
         return EXIT_ERROR
 
 

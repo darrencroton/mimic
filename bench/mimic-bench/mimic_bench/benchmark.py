@@ -65,16 +65,25 @@ continues. Runs are reused when their keys are stored, a failed one included (th
 decision D2): a key whose latest attempt failed (``unverified``, or ``failed`` for the reducer set)
 is reused as a failure with its stored reason and never re-run
 (:func:`~mimic_bench.store.run_set` with ``reuse_failures``), so a rerun reproduces the swarm,
-its sets and ``benchmark.json`` exactly; ``mimic-bench.py run --set <set> --retry-failed`` re-runs
-such a key outside the benchmark.
+its sets and ``benchmark.json`` exactly. Retrying failed runs is a new benchmark (new ``--seeds``):
+re-running a swarm's key outside the benchmark (``run --set`` on one of its sets) changes a stored
+outcome, so every later rerun of that benchmark would compute another next generation and stop.
+Every generation's ``run_set`` must plan its keys with the executable, the inputs and the
+reducer set the benchmark started with (recorded in ``benchmark.json``); a rebuild, changed tree
+files or a reducer edit between generations stops the benchmark, naming what changed, rather than
+mixing builds.
 
 A swarm that cannot go on stops the benchmark (:class:`BenchmarkStopped`, exit 2, naming the seed,
 the generation and why, ``benchmark.json`` not written; the sets and runs stored so far remain and
 are reused): a refusal of the store, the run command or a reader after its first set is stored (a
 store locked by another command between the steps; a stored generation set that differs from the
-one recomputed now, because the swarm's inputs changed since it was stored), or a fatal error of
-the run command (an input changed during it, a commit or version mismatch). A refusal before any
-set is stored is the refusal itself (exit 1).
+one recomputed now, because the swarm's inputs or an earlier generation's stored run outcomes
+changed since it was stored), a fatal error of the run command (an input changed during it, a
+commit or version mismatch), or a generation planned with another executable, inputs or reducer
+set. A refusal before any set is stored is a refused input (:class:`BenchmarkError`, exit 1) whose
+message carries the same seed, generation and reason (a differing stored set at the first
+generation, say); a :class:`~mimic_bench.store.StoreError` before any set is stored (a missing
+executable, unreadable inputs) exits 2, as for ``run``.
 
 Agreement (:func:`agreement`, D4 item 6(e)): the best scores of the swarms agree when their spread
 (largest minus smallest) is at most ``score_margin + score_fraction x`` the lowest (2 and 0.05 by
@@ -83,31 +92,32 @@ in its scale coordinate (log10 of the value for a ``log`` parameter), is at most
 posterior's 68% central interval in the same coordinate. Every value is reported beside its
 comparison, and the thresholds are passed in.
 
-The command (:func:`benchmark_command`, ``mimic-bench.py benchmark --spec S --fit F --emulator
-ID --region DIR [--seeds A,B,C] [--size N] [--generations N] [--workers N] [--score-margin 2]
+The command (:func:`benchmark_command`, ``mimic-bench.py benchmark --spec S --fit F --emulator ID
+--region DIR [--seeds A,B,C] [--size N] [--generations N] [--workers N] [--score-margin 2]
 [--score-fraction 0.05] [--width-threshold 0.70] [--r-threshold 0.5]``) refuses, before any run, a
 region directory without ``region.json``, ``posterior.json`` and ``posterior-draws.npz`` (``region
 --posterior`` writes them), a region of another fit definition or emulator, a posterior whose
-recorded region or draws file is not the one on disk, and an emulator that is not stored and
-verified. It runs three swarms one after another (the store lock is exclusive and not
-re-entrant), chooses the best of all (the lowest score; the earlier on a tie), labels it by the
-consistency rule, breaks its score down over the fit's statistics, and judges agreement over the
-parameters :func:`mimic_bench.posterior.classify` flags constrained (degenerate or not), from the
-posterior's draws re-summarised at the posterior's levels with the thresholds given. It writes
-``<store>/benchmarks/<fit id>-<settings hash>/benchmark.json`` holding the store lock, the settings
-hash the first 12 hex digits of the SHA-256 of the canonical JSON of the region and posterior
-files' SHA-256, the emulator, the seeds, size, generations and thresholds, and what fixes the run
-keys: the executable's SHA-256, ``inputs_sha256`` (the tree files and scale factors) and the
-reducer-set identity (:func:`settings_hash`), so a rebuilt Mimic or changed trees write a new
-directory rather than replacing a ``benchmark.json`` of other runs.
+recorded region or draws file is not the one on disk, a region recorded for another spec file (its
+SHA-256) or another reducer-set identity than the spec now gives, a region SubSteps value the spec's
+rows cannot carry, and an emulator that is not stored and verified. It runs three swarms one after
+another (the store lock is exclusive and not re-entrant), chooses the best of all (the lowest score;
+the earlier on a tie), labels it by the consistency rule, breaks its score down over the fit's
+statistics, and judges agreement over the parameters :func:`mimic_bench.posterior.classify` flags
+constrained (degenerate or not), from the posterior's draws re-summarised at the posterior's levels
+with the thresholds given. It writes ``<store>/benchmarks/<fit id>-<settings hash>/benchmark.json``
+holding the store lock, the settings hash the first 12 hex digits of the SHA-256 of the canonical
+JSON of the region and posterior files' SHA-256, the emulator, the seeds, size, generations and
+thresholds, and what fixes the run keys: the executable's SHA-256, ``inputs_sha256`` (the tree files
+and scale factors) and the reducer-set identity (:func:`settings_hash`), so a rebuilt Mimic or
+changed trees write a new directory rather than replacing a ``benchmark.json`` of other runs.
 ``benchmarks/`` is outside the store's manifest (which covers ``runs/`` and ``designs/``): the file
 records the SHA-256 of the spec, fit-definition, region, posterior and draws files. Its content is
 deterministic in its inputs (no wall time, no worker count, no per-invocation outcome), so a rerun
 rewrites the same bytes and a SHA-256 citing it stays valid. It holds the best run's key, unit
 coordinates and parameter values (the held-back comparison is the ``check`` command's), every
-identity, setting and seed, every swarm's history and failures. It exits 0 when every run
-succeeded and 2, its output still written, when any run failed; 2, ``benchmark.json`` not written,
-when a swarm stops or is interrupted.
+identity, setting and seed, every swarm's history and failures. It exits 0 when every run succeeded
+and 2, its output still written, when any run failed; 2, ``benchmark.json`` not written, when a
+swarm stops or is interrupted.
 
 Usage:
     status = benchmark_command(spec_path, repo_root, fit_path, emulator_id, region_dir)
@@ -124,9 +134,15 @@ from typing import Any, Callable, Mapping, Sequence
 
 import numpy as np
 import scipy
-from mimic_bench.calibration_spec import CalibrationSpec, load_calibration_spec
+from mimic_bench.calibration_spec import SUBSTEPS_KEY, CalibrationSpec, load_calibration_spec
 from mimic_bench.component_contracts import Column, ObservedColumn, canonical_json, target_columns
-from mimic_bench.design import SUBSTEPS_COLUMN, SobolDesign, SobolDesignError, proposed_design
+from mimic_bench.design import (
+    SUBSTEPS_COLUMN,
+    SobolDesign,
+    SobolDesignError,
+    proposed_cells,
+    proposed_design,
+)
 from mimic_bench.fit_definition import FitDefinition, FitStatistic, load_fit_definition
 from mimic_bench.multi_emulator import load_emulator
 from mimic_bench.posterior import (
@@ -141,7 +157,6 @@ from mimic_bench.posterior import (
 from mimic_bench.provenance import sha256_bytes
 from mimic_bench.reduction import reducer_set_identity
 from mimic_bench.region import REGION_JSON, read_region
-from mimic_bench.statistics import StatisticError, load_mimic_helpers
 from mimic_bench.store import (
     DESIGNS,
     EXIT_OK,
@@ -686,16 +701,22 @@ def _unit_bound(value: Any, where: str) -> float:
 
 
 def load_region_inputs(
-    directory: Path, spec: CalibrationSpec, fit: FitDefinition, emulator_id: str
+    directory: Path,
+    spec: CalibrationSpec,
+    fit: FitDefinition,
+    emulator_id: str,
+    reducer_identity: str,
 ) -> tuple[RegionRecord, PosteriorRecord]:
     """The region and posterior a benchmark starts from, checked (the caller holds the store lock).
 
     Raises:
         BenchmarkError: If ``region.json``, ``posterior.json`` or ``posterior-draws.npz`` is
-            missing (checked first, naming them), the region is of another fit definition or
-            emulator or searches other parameters, its SubSteps value or bounding box is not
-            usable, the posterior records another region file or another draws file than the one
-            on disk, or its draws are not unit points of the searched parameters.
+            missing (checked first, naming them), the region is of another fit definition,
+            emulator, spec file (its SHA-256) or reducer-set identity (``reducer_identity``, the
+            spec's now) or searches other parameters, its SubSteps value is not one the spec's
+            rows carry (:func:`check_region_substeps`) or its bounding box is not usable, the
+            posterior records another region file or another draws file than the one on disk, or
+            its draws are not unit points of the searched parameters.
         RegionError: If ``region.json`` is not a region record.
     """
     directory = Path(directory)
@@ -715,8 +736,21 @@ def load_region_inputs(
         names = tuple(document["searched"])
         substeps = document["settings"]["substeps"]
         ranges = document["ranges"]
+        spec_sha256 = document["spec"]["sha256"]
+        region_reducer = document["reducer_set_identity"]
     except (KeyError, TypeError) as exc:
         raise BenchmarkError(f"{where}: not a region record ({exc!r})") from exc
+    current = sha256_bytes(_read_bytes(Path(spec.source)))
+    if spec_sha256 != current:
+        raise BenchmarkError(
+            f"{where}: the region records spec SHA-256 {spec_sha256}, but {spec.source} has "
+            f"{current}"
+        )
+    if region_reducer != reducer_identity:
+        raise BenchmarkError(
+            f"{where}: the region records reducer set {region_reducer}, but the spec now gives "
+            f"{reducer_identity}"
+        )
     if fit_identity != fit.identity:
         raise BenchmarkError(
             f"{where}: the region is of fit definition {fit_identity}, not {fit.identity} "
@@ -737,6 +771,7 @@ def load_region_inputs(
             raise BenchmarkError(
                 f"{where}: SubSteps {substeps} is outside the spec's range [{low}, {high}]"
             )
+    check_region_substeps(spec, int(substeps), where)
     if ranges is None:
         bounds = tuple((0.0, 1.0) for _ in names)
     else:
@@ -992,6 +1027,26 @@ def _failure_reason(store: Path, key: str, fallback: str | None) -> str:
     return fallback or "failed"
 
 
+KEY_FIELDS = ("executable_sha256", "inputs_sha256", "reducer_set_identity")
+"""What fixes a benchmark's run keys (:func:`planned_keys`)."""
+
+
+def planned_keys(spec: CalibrationSpec) -> dict[str, str]:
+    """The executable's SHA-256, ``inputs_sha256`` and the reducer-set identity the run command
+    would plan its keys with now (:func:`mimic_bench.store.prepare_inputs`; the caller holds the
+    store lock).
+
+    Raises:
+        StoreError, RunFileError, CaptureError, StatisticError: As ``prepare_inputs``.
+    """
+    inputs = prepare_inputs(spec, spec.store / INPUTS_HASH_CACHE)
+    return {
+        "executable_sha256": inputs.executable_sha256,
+        "inputs_sha256": inputs.inputs_sha256,
+        "reducer_set_identity": reducer_set_identity(spec, inputs.helpers),
+    }
+
+
 def run_swarm(
     spec: CalibrationSpec,
     store: Path,
@@ -1004,6 +1059,7 @@ def run_swarm(
     *,
     workers: int = 8,
     timeout_s: float = RUN_TIMEOUT_S,
+    run_keys: Mapping[str, str] | None = None,
     report: Callable[[str], None] = print,
 ) -> SwarmRun:
     """Run one swarm on the real model (see the module docstring).
@@ -1027,6 +1083,8 @@ def run_swarm(
         generations: Batches, the start batch counted as the first.
         workers: Runs at once.
         timeout_s: Seconds one run may take.
+        run_keys: What the run keys must be planned with (:func:`planned_keys`; computed here,
+            holding the lock, when None); every generation's run command is checked against it.
         report: Where progress lines go.
 
     Returns:
@@ -1046,10 +1104,12 @@ def run_swarm(
     dimension = len(region.names)
     size = default_size(dimension) if size is None else size
     check_swarm_settings(seed, size, generations)
-    try:
-        identity = reducer_set_identity(spec, load_mimic_helpers(spec.repo_root))
-    except StatisticError as exc:
-        raise TrainingError(str(exc)) from exc
+    check_region_substeps(spec, region.substeps, str(region.path))
+    if run_keys is None:
+        with StoreLock(store):
+            run_keys = planned_keys(spec)
+    run_keys = dict(run_keys)
+    identity = run_keys["reducer_set_identity"]
     bounds = region.bounds
     hash12 = swarm_hash(fit.identity, region.sha256, posterior.sha256, size, generations, bounds)
     starts_stream, swarm_stream, inert_stream = np.random.SeedSequence(seed).spawn(3)
@@ -1077,7 +1137,8 @@ def run_swarm(
             if len(sets) < generation and (store / DESIGNS / f"{name}.json").exists():
                 why = (
                     f"the stored set {name} differs from the one recomputed now: the swarm's "
-                    f"inputs changed since that set was stored ({exc})"
+                    "inputs or an earlier generation's stored run outcomes changed since that "
+                    f"set was stored ({exc})"
                 )
             else:
                 why = f"{type(exc).__name__}: {exc}"
@@ -1107,6 +1168,18 @@ def run_swarm(
         )
         if outcome.interrupted:
             raise BenchmarkInterrupted(f"swarm seed {seed}: interrupted at set {name}")
+        changed = [
+            f"{key_field} {run_keys[key_field]} -> {outcome.planned_with.get(key_field)}"
+            for key_field in KEY_FIELDS
+            if outcome.planned_with.get(key_field) != run_keys[key_field]
+        ]
+        if changed:
+            why = (
+                f"the run command of set {name} planned its keys with another "
+                f"{'; '.join(changed)} than the benchmark started with (a rebuild, changed tree "
+                "files or a reducer edit), so its runs are not the benchmark's"
+            )
+            raise _stopped(seed, generation, why, len(sets))
         failed_keys = any(entry.outcome == KEY_FAILED for entry in outcome.keys.values())
         if outcome.errors or (outcome.status != EXIT_OK and not failed_keys):
             why = "; ".join(outcome.errors) or f"exit status {outcome.status}"
@@ -1180,14 +1253,42 @@ def _row_substeps(spec: CalibrationSpec, row: Any) -> int | None:
     return None if spec.substeps is None else int(row.value(SUBSTEPS_COLUMN))
 
 
+def check_region_substeps(spec: CalibrationSpec, substeps: int, where: str) -> None:
+    """Refuse a region SubSteps value the spec's design rows cannot carry: with a range, the value
+    a row's drawn coordinate for it maps back to (:func:`mimic_bench.design.proposed_cells`); with
+    a fixed value, that value; without ``substeps``, the template's held value when the spec
+    records one.
+
+    Raises:
+        BenchmarkError: Naming the region, its value and the rows' value.
+    """
+    if spec.substeps is not None and spec.substeps.range is not None:
+        units = [0.5] * len(spec.parameters.searched) + _drawn_substeps(spec, substeps)
+        carried = int(dict(proposed_cells(spec, units, 0.5))[SUBSTEPS_COLUMN])
+    elif spec.substeps is not None:
+        carried = int(spec.substeps.fixed)
+    else:
+        held = [h.value for h in spec.held_fixed if h.key == SUBSTEPS_KEY]
+        if not held:
+            return
+        carried = int(held[0])
+    if carried != substeps:
+        raise BenchmarkError(
+            f"{where}: the region was judged at SubSteps {substeps}, but the spec's rows run at "
+            f"{carried}; its swarm cannot run at the region's value"
+        )
+
+
 def _check_substeps(spec: CalibrationSpec, design: SobolDesign, substeps: int) -> None:
-    """Every row of a swarm's set runs at the region's SubSteps value (a fault of this module
-    otherwise)."""
+    """Every row of a swarm's set runs at the region's SubSteps value (checked up front by
+    :func:`check_region_substeps`; a refusal here too)."""
     if spec.substeps is None:
         return
     found = sorted({int(row.value(SUBSTEPS_COLUMN)) for row in design.rows})
     if found != [substeps]:
-        raise RuntimeError(f"set {design.set_name}: SubSteps {found}, not the region's {substeps}")
+        raise BenchmarkError(
+            f"set {design.set_name}: SubSteps {found}, not the region's {substeps}"
+        )
 
 
 # Agreement.
@@ -1524,15 +1625,10 @@ def benchmark_command(
     if not store.is_dir():
         raise BenchmarkError(f"{store}: the spec's run store does not exist")
     with StoreLock(store):
-        region, posterior = load_region_inputs(Path(region_dir), spec, fit, emulator_id)
+        keys = planned_keys(spec)
+        identity = keys["reducer_set_identity"]
+        region, posterior = load_region_inputs(Path(region_dir), spec, fit, emulator_id, identity)
         load_emulator(store, emulator_id)
-        inputs = prepare_inputs(spec, store / INPUTS_HASH_CACHE)
-    identity = reducer_set_identity(spec, inputs.helpers)
-    keys = {
-        "executable_sha256": inputs.executable_sha256,
-        "inputs_sha256": inputs.inputs_sha256,
-        "reducer_set_identity": identity,
-    }
     parameters = spec.parameters.searched
     size = default_size(len(parameters)) if size is None else size
     summary = summarise(
@@ -1573,13 +1669,14 @@ def benchmark_command(
                     generations,
                     workers=workers,
                     timeout_s=timeout_s,
+                    run_keys=keys,
                     report=report,
                 )
             )
         except BenchmarkStopped as exc:
-            if not swarms and exc.stored == 0 and exc.__cause__ is not None:
-                # Nothing stored yet: the refusal itself (exit 1), not a stopped swarm.
-                raise exc.__cause__ from None
+            if not swarms and exc.stored == 0 and isinstance(exc.__cause__, ValueError):
+                # Nothing stored yet: a refused input (exit 1), its explanation kept.
+                raise BenchmarkError(str(exc)) from exc.__cause__
             raise
     try:
         _finish(

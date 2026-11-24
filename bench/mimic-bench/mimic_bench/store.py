@@ -1779,6 +1779,8 @@ class SetRun:
         interrupted: Whether SIGINT or SIGTERM halted the command.
         errors: The command's fatal errors (an input changed during it, a commit or version
             mismatch), each reported as ``error: ...``.
+        planned_with: What the command planned its run keys with: ``executable_sha256``,
+            ``inputs_sha256`` and ``reducer_set_identity``.
     """
 
     status: int
@@ -1786,6 +1788,7 @@ class SetRun:
     keys: Mapping[str, KeyOutcome]
     interrupted: bool = False
     errors: tuple[str, ...] = ()
+    planned_with: Mapping[str, str] = field(default_factory=dict)
 
 
 _KEY_OUTCOMES = {
@@ -1838,7 +1841,7 @@ def run_set(
             previous[signum] = signal.signal(signum, lambda *_: runner.halt(INTERRUPTED, kill=True))
     try:
         with StoreLock(store):
-            status, design, planned, outcomes, errors = _run_locked(
+            status, design, planned, outcomes, errors, planned_with = _run_locked(
                 spec,
                 set_name,
                 workers,
@@ -1859,7 +1862,7 @@ def run_set(
         mapped = _KEY_OUTCOMES[outcome.action]
         reason = ("; ".join(outcome.messages) or outcome.action) if mapped == KEY_FAILED else None
         keys[outcome.key] = KeyOutcome(mapped, reason)
-    return SetRun(status, rows, keys, runner.interrupted, errors)
+    return SetRun(status, rows, keys, runner.interrupted, errors, planned_with)
 
 
 def _run_locked(
@@ -1872,10 +1875,11 @@ def _run_locked(
     runner: CaptureRunner,
     report: Callable[[str], None],
     reuse_failures: bool = False,
-) -> tuple[int, SobolDesign, list[PlannedRun], list[Outcome], tuple[str, ...]]:
+) -> tuple[int, SobolDesign, list[PlannedRun], list[Outcome], tuple[str, ...], dict[str, str]]:
     """The body of :func:`run_set`, with the store locked: the exit status, the design, the
-    planned runs, each key's outcome and the fatal errors. A spec set is rebuilt and a proposed
-    set resolved (:func:`stored_design`) by :func:`store_design`."""
+    planned runs, each key's outcome, the fatal errors and what the keys were planned with. A
+    spec set is rebuilt and a proposed set resolved (:func:`stored_design`) by
+    :func:`store_design`."""
     report_held_fixed(spec, report)
     inputs = prepare_inputs(spec, spec.store / INPUTS_HASH_CACHE)
     manifest = StoreManifest(spec.store)
@@ -1926,4 +1930,9 @@ def _run_locked(
         and not runner.interrupted
     )
     errors = tuple(dict.fromkeys(command.fatal))
-    return EXIT_OK if ok else EXIT_ERROR, design, planned, outcomes, errors
+    planned_with = {
+        "executable_sha256": inputs.executable_sha256,
+        "inputs_sha256": inputs.inputs_sha256,
+        "reducer_set_identity": identity,
+    }
+    return EXIT_OK if ok else EXIT_ERROR, design, planned, outcomes, errors, planned_with
