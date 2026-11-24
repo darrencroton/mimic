@@ -19,12 +19,17 @@ Rows and runs. The design rows are read from ``<store>/designs/<set>.csv``
 mapped to runs through each ``<store>/runs/<key>/record.json``'s ``(set, row id)`` list
 (:func:`mimic_bench.store.read_record`). A run key excludes the inert coordinate, so several design
 rows may share one run: each gives its own X row (its own inert coordinate) with the run's outputs.
-A row is excluded, with its reason, when no stored run lists it, when more than one does (two
-executables' runs of one row: which to train on is not the instrument's to guess), when its run is
-unverified (its latest attempt did not pass Mimic's checks: the store's reuse rule, ``verified`` or
-``failed`` only by a reduction), or when its run has no reduction under the spec's reducer-set
-identity (a run reduced under another reducer set is never mixed in). This module reads the store
-and changes nothing in it; the caller holds the store lock (:mod:`mimic_bench.multi_emulator`).
+A run is usable for training when its latest attempt passed Mimic's checks (the store's reuse
+rule: ``verified``, or ``failed`` only by a reduction) and it holds a reduction under the spec's
+reducer-set identity (a run reduced under another reducer set is never mixed in). A row is trained
+on when exactly one usable run lists it; other runs listing it that are not usable (a stale failed,
+unverified or unreduced record of an earlier attempt or executable) do not stand in its way. A row
+is excluded, with its reason, when no stored run lists it, when two or more usable runs do (two
+executables' runs of one row: which to train on is not the instrument's to guess), or when none of
+the runs listing it is usable: ``unverified`` when none passed Mimic's checks, otherwise no
+reduction under the reducer-set identity. When no row is usable, the refusal counts the exclusions
+by reason and says what the operator can do. This module reads the store and changes nothing in it;
+the caller holds the store lock (:mod:`mimic_bench.multi_emulator`).
 
 Columns. A column transform returns, for one run, one column per target column of its statistic
 (:func:`mimic_bench.component_contracts.target_columns`), in the same order with the same labels:
@@ -106,7 +111,7 @@ CONSTANT = "constant"
 """Unsupported: its finite training values vary by less than :data:`MIN_STANDARD_DEVIATION`."""
 
 NO_RUN = "no stored run lists the row"
-SEVERAL_RUNS = "several stored runs list the row"
+SEVERAL_RUNS = "several usable stored runs list the row"
 UNVERIFIED = "unverified"
 NO_REDUCTION = "no reduction under the reducer-set identity"
 """The reasons a design row is excluded (:class:`ExcludedRun`)."""
@@ -150,7 +155,8 @@ class ExcludedRun:
     Attributes:
         set: The design set.
         row_id: The design row's id.
-        keys: The run keys that list the row (none, one, or several).
+        keys: The run keys behind the reason: the usable runs for :data:`SEVERAL_RUNS`, else
+            every run that lists the row (none for :data:`NO_RUN`).
         reason: :data:`NO_RUN`, :data:`SEVERAL_RUNS`, :data:`UNVERIFIED` (with the latest status)
             or :data:`NO_REDUCTION`.
     """
@@ -281,6 +287,24 @@ def _run_passed(record: Mapping[str, Any]) -> tuple[bool, str | None]:
         status == FAILED and attempts[-1].get("failed_reduction") is not None
     )
     return passed, status
+
+
+def _usability(store: Path, key: str, identity: str) -> tuple[str | None, dict | None]:
+    """``(status, reduction)`` of a stored run: its latest attempt's status when it did not pass
+    Mimic's checks (else None), and its reduction under ``identity`` when it is usable (else
+    None)."""
+    passed, status = _run_passed(read_record(store, key) or {})
+    if not passed:
+        return str(status), None
+    return None, _reduction(store, key, identity)
+
+
+def _unusable_reason(statuses: Sequence[str | None]) -> str:
+    """The exclusion reason of a row none of whose runs is usable: :data:`UNVERIFIED` with the
+    latest statuses when none passed Mimic's checks, else :data:`NO_REDUCTION`."""
+    if all(status is not None for status in statuses):
+        return f"{UNVERIFIED} (latest attempt {', '.join(sorted(set(statuses)))})"
+    return NO_REDUCTION
 
 
 def _reduction(store: Path, key: str, identity: str) -> dict | None:
@@ -495,36 +519,40 @@ def training_data(
     runs: list[TrainingRun] = []
     excluded: list[ExcludedRun] = []
     outputs: dict[str, tuple[np.ndarray, np.ndarray]] = {}
+    usability: dict[str, tuple[str | None, dict | None]] = {}
     for set_name in sets:
         design = _stored_design(spec, store, set_name)
         for row in design.rows:
             keys = tuple(row_keys.get((set_name, row.row_id), ()))
-            reason = None
-            if not keys:
-                reason = NO_RUN
-            elif len(keys) > 1:
-                reason = SEVERAL_RUNS
-            else:
-                key = keys[0]
-                if key not in outputs:
-                    passed, status = _run_passed(read_record(store, key) or {})
-                    if not passed:
-                        reason = f"{UNVERIFIED} (latest attempt {status})"
-                    else:
-                        reduction = _reduction(store, key, reducer_identity)
-                        if reduction is None:
-                            reason = NO_REDUCTION
-                        else:
-                            outputs[key] = _run_outputs(spec, statistics, selected, reduction)
-            if reason is not None:
-                excluded.append(ExcludedRun(set_name, row.row_id, keys, reason))
+            for key in keys:
+                if key not in usability:
+                    usability[key] = _usability(store, key, reducer_identity)
+                    if usability[key][1] is not None:
+                        outputs[key] = _run_outputs(spec, statistics, selected, usability[key][1])
+            usable = tuple(key for key in keys if usability[key][1] is not None)
+            if len(usable) == 1:
+                x_rows.append([float(row.value(name)) for name in names])
+                runs.append(TrainingRun(usable[0], set_name, row.row_id))
                 continue
-            x_rows.append([float(row.value(name)) for name in names])
-            runs.append(TrainingRun(keys[0], set_name, row.row_id))
+            if not keys:
+                reason, listed = NO_RUN, keys
+            elif usable:
+                reason, listed = SEVERAL_RUNS, usable
+            else:
+                reason, listed = _unusable_reason([usability[key][0] for key in keys]), keys
+            excluded.append(ExcludedRun(set_name, row.row_id, listed, reason))
     if not runs:
+        counts: dict[str, int] = {}
+        for entry in excluded:
+            category = entry.reason.split(" (")[0]
+            counts[category] = counts.get(category, 0) + 1
+        by_reason = "; ".join(f"{reason}: {count}" for reason, count in sorted(counts.items()))
         raise TrainingError(
-            f"{store}: no row of set(s) {list(sets)} has a verified run reduced under reducer "
-            f"set {reducer_identity} ({len(excluded)} excluded)"
+            f"{store}: no row of set(s) {list(sets)} has a usable run (verified, or failed only "
+            f"by a reduction, and reduced under reducer set {reducer_identity}); "
+            f"{len(excluded)} row(s) excluded ({by_reason}). Run `mimic-bench.py run --spec "
+            f"{spec.source} --set <set>` for each set to run or reduce its rows under this "
+            "reducer set (with --retry-failed to re-run rows whose runs failed)"
         )
     X = np.asarray(x_rows, dtype=np.float64)
     Y = np.vstack([outputs[run.key][0] for run in runs])

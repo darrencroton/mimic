@@ -34,14 +34,23 @@ and so give another id for an emulator whose predictions agree to rounding.
 :func:`load_emulator`, before unpickling anything, recomputes the id from ``emulator.json`` and
 requires it to equal both the requested id and the directory's name, then requires the installed
 scikit-learn and joblib versions to equal the recorded ones and every model file's SHA-256 to equal
-the recorded one, refusing any mismatch (:class:`EmulatorError`); it unpickles the bytes it hashed.
+the recorded one (hashed in chunks), refusing any mismatch (:class:`EmulatorError`); only then does
+it unpickle the models, one file at a time, each from bytes it hashes again as it reads them (a file
+changed after the first check is refused), releasing each file's bytes once its model is built, so
+its memory holds the models and one file, not every file as well.
 joblib, scikit-learn's own dependency, is not pinned by the bench, so the version check is its only
 control. Unpickling runs code: load only emulators this instrument wrote into a store you trust.
 
 The ``emulate`` command (:func:`emulate_command`) loads a spec, reads the training data while
-holding the store lock, fits with the lock released (so a long fit does not block ``run``), columns
-in parallel over ``workers`` processes (each given plain arrays only), then saves while holding the
-lock again, and prints the id and the supported and unsupported columns.
+holding the store lock (a locked store is refused then), fits with the lock released (so a long fit
+does not block ``run``), columns in parallel over ``workers`` processes (each given plain arrays
+only), then saves while holding the lock again, and prints the id and the supported and unsupported
+columns. A lock another command takes during the fit does not discard the finished fit: the command
+waits for it, polling every :data:`LOCK_POLL_S` seconds and reporting on stdout that it is waiting,
+and for which holder, every :data:`LOCK_REPORT_S` seconds, and saves once it is free. SIGINT or
+SIGTERM while it waits ends the command (exit 2) with a message that the fitted emulator was not
+saved; one arriving while it holds the lock and saves does not interrupt the save, which
+completes.
 
 Usage:
     emulator = fit_emulator(data, FitSettings(restarts=1, seed=0), workers=4)
@@ -59,6 +68,9 @@ import multiprocessing
 import os
 import re
 import shutil
+import signal
+import sys
+import threading
 import time
 import uuid
 import warnings
@@ -71,7 +83,7 @@ import numpy as np
 import sklearn
 from mimic_bench.calibration_spec import load_calibration_spec
 from mimic_bench.component_contracts import TargetColumn
-from mimic_bench.store import StoreLock
+from mimic_bench.store import LOCK_NAME, StoreLock, StoreLockedError
 from mimic_bench.training import (
     TrainingData,
     TrainingError,
@@ -102,7 +114,23 @@ EMULATOR_ID = re.compile(r"[0-9a-f]{64}")
 PREDICT_CHUNK = 2048
 """The most points one prediction step holds in memory per column."""
 
+HASH_CHUNK_BYTES = 1 << 20
+"""The chunk a model file is hashed in before anything is unpickled."""
+
+SEED_MAX = 2**32 - 1
+"""The largest seed (scikit-learn's ``random_state`` takes a 32-bit unsigned integer)."""
+
+LOCK_POLL_S = 1.0
+"""How often ``emulate`` tries again for a store lock taken during its fit."""
+
+LOCK_REPORT_S = 60.0
+"""How often ``emulate`` reports that it is still waiting for the store lock."""
+
 EXIT_OK = 0
+EXIT_ERROR = 2
+
+_sleep = time.sleep
+"""The wait between lock polls (a module attribute, so a test can replace it)."""
 
 
 class EmulatorError(ValueError):
@@ -139,8 +167,14 @@ class FitSettings:
             raise EmulatorError(f"restarts must be an integer, found {self.restarts!r}")
         if self.restarts < 0:
             raise EmulatorError(f"restarts must be zero or more, found {self.restarts}")
-        if isinstance(self.seed, bool) or not isinstance(self.seed, int) or self.seed < 0:
-            raise EmulatorError(f"seed must be a non-negative integer, found {self.seed!r}")
+        if (
+            isinstance(self.seed, bool)
+            or not isinstance(self.seed, int)
+            or not 0 <= self.seed <= SEED_MAX
+        ):
+            raise EmulatorError(
+                f"seed must be an integer in [0, {SEED_MAX}] (2**32 - 1), found {self.seed!r}"
+            )
 
     def as_json(self) -> dict[str, Any]:
         """The settings as JSON-able data."""
@@ -212,7 +246,14 @@ def fit_column(X: np.ndarray, y: np.ndarray, v: np.ndarray, settings: FitSetting
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always", ConvergenceWarning)
         model.fit(np.asarray(X, dtype=np.float64), (np.asarray(y) - y_mean) / y_sd)
-    count = sum(1 for warning in caught if issubclass(warning.category, ConvergenceWarning))
+    count = 0
+    for warning in caught:
+        if issubclass(warning.category, ConvergenceWarning):
+            count += 1
+        else:  # every other warning is the caller's to see, as if it had not been caught
+            warnings.warn_explicit(
+                warning.message, warning.category, warning.filename, warning.lineno
+            )
     return ColumnFit(model, y_mean, y_sd, int(len(y)), count, time.perf_counter() - start)
 
 
@@ -308,6 +349,9 @@ class MultiEmulator:
         settings: The fit settings.
         training: The training identity, sets, run keys and exclusions (JSON-able).
         reducer_set_identity: The reducer-set identity of the training runs.
+        workers: The processes it was fitted in (recorded beside the settings: a fit in several
+            processes may round differently from one in one process, so two fits of the same data
+            can have two ids).
         identity: The emulator id once saved or loaded, else None.
     """
 
@@ -319,6 +363,7 @@ class MultiEmulator:
     settings: FitSettings
     training: Mapping[str, Any] = field(repr=False)
     reducer_set_identity: str
+    workers: int = 1
     identity: str | None = None
 
     @property
@@ -478,6 +523,7 @@ def fit_emulator(
         settings=settings,
         training=_training_record(data),
         reducer_set_identity=data.reducer_set_identity,
+        workers=workers,
     )
 
 
@@ -529,7 +575,7 @@ def _document(emulator: MultiEmulator, files: Sequence[tuple[str, str]]) -> dict
         ],
         "floored": list(emulator.floored),
         "models": models,
-        "settings": emulator.settings.as_json(),
+        "settings": {**emulator.settings.as_json(), "workers": emulator.workers},
         "training": dict(emulator.training),
         "reducer_set_identity": emulator.reducer_set_identity,
     }
@@ -577,6 +623,15 @@ def save_emulator(emulator: MultiEmulator, store: Path) -> str:
             shutil.rmtree(temporary)
 
 
+def _file_sha256(path: Path) -> str:
+    """The SHA-256 of a file, read in :data:`HASH_CHUNK_BYTES` chunks."""
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(HASH_CHUNK_BYTES), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
 def load_emulator(store: Path, identity: str) -> MultiEmulator:
     """Load and verify the emulator ``<store>/emulators/<identity>/`` (see the module docstring).
 
@@ -584,7 +639,8 @@ def load_emulator(store: Path, identity: str) -> MultiEmulator:
         EmulatorError: If ``identity`` is not a SHA-256, no such emulator is stored, the SHA-256 of
             its ``emulator.json`` differs from the id or the directory's name, the installed
             scikit-learn or joblib differ from the recorded versions, a model file's name or
-            SHA-256 differs from the recorded one, or a model is not a fitted regressor.
+            SHA-256 differs from the recorded one (before anything is unpickled, or as it is read
+            to be unpickled), or a model is not a fitted regressor.
     """
     if not isinstance(identity, str) or EMULATOR_ID.fullmatch(identity) is None:
         raise EmulatorError(f"emulator id {identity!r} is not a lower-case SHA-256")
@@ -617,34 +673,50 @@ def load_emulator(store: Path, identity: str) -> MultiEmulator:
             f"{path}: saved with {recorded}, but {installed} is installed; a pickled model is "
             "only loaded by the library versions that wrote it, so it is refused"
         )
-    payloads = []
+    files = []
     for entry in entries:
-        name = entry.get("file")
+        name = entry.get("file") if isinstance(entry, dict) else None
         if not isinstance(name, str) or MODEL_FILE.fullmatch(name) is None:
             raise EmulatorError(f"{path}: model file name {name!r} is not allowed")
+        model_path = directory / name
         try:
-            data = (directory / name).read_bytes()
+            found = _file_sha256(model_path)
         except OSError as exc:
-            raise EmulatorError(f"{directory / name}: unreadable ({exc.strerror})") from exc
-        if _sha256(data) != entry.get("sha256"):
+            raise EmulatorError(f"{model_path}: unreadable ({exc.strerror})") from exc
+        if found != entry.get("sha256"):
             raise EmulatorError(
-                f"{directory / name}: its SHA-256 is {_sha256(data)}, the record says "
-                f"{entry.get('sha256')}; the model file has been altered, so it is refused"
+                f"{model_path}: its SHA-256 is {found}, the record says {entry.get('sha256')}; "
+                "the model file has been altered, so it is refused"
             )
-        payloads.append(data)
-    return _from_document(document, payloads, identity, path)
+        files.append(model_path)
+    return _from_document(document, files, identity, path)
+
+
+def _unpickle(model_path: Path, sha256: str) -> Any:
+    """Read one verified model file, check its bytes' SHA-256 again and unpickle them; the bytes
+    are released when this returns."""
+    try:
+        data = model_path.read_bytes()
+    except OSError as exc:
+        raise EmulatorError(f"{model_path}: unreadable ({exc.strerror})") from exc
+    if _sha256(data) != sha256:
+        raise EmulatorError(
+            f"{model_path}: changed after it was verified (its SHA-256 is now {_sha256(data)}), "
+            "so it is refused"
+        )
+    return joblib.load(io.BytesIO(data))
 
 
 def _from_document(
-    document: Mapping[str, Any], payloads: Sequence[bytes], identity: str, path: Path
+    document: Mapping[str, Any], files: Sequence[Path], identity: str, path: Path
 ) -> MultiEmulator:
-    """Rebuild an emulator from its verified record and model bytes."""
+    """Rebuild an emulator from its verified record, unpickling its model files one at a time."""
     try:
         columns = tuple(TargetColumn(**entry) for entry in document["columns"])
         by_id = {column_id(column): column for column in columns}
         models = []
-        for entry, data in zip(document["models"], payloads, strict=True):
-            model = joblib.load(io.BytesIO(data))
+        for entry, model_path in zip(document["models"], files, strict=True):
+            model = _unpickle(model_path, entry["sha256"])
             if not isinstance(model, GaussianProcessRegressor) or not hasattr(model, "L_"):
                 raise EmulatorError(f"{path}: {entry['file']} is not a fitted regressor")
             models.append(
@@ -665,6 +737,7 @@ def _from_document(
             name: tuple(value) if isinstance(value, list) else value
             for name, value in document["settings"].items()
         }
+        workers = settings.pop("workers")
         return MultiEmulator(
             inputs=tuple(document["inputs"]),
             columns=columns,
@@ -674,12 +747,77 @@ def _from_document(
             settings=FitSettings(**settings),
             training=document["training"],
             reducer_set_identity=document["reducer_set_identity"],
+            workers=int(workers),
             identity=identity,
         )
+    except EmulatorError:
+        raise
     except (KeyError, TypeError, ValueError) as exc:
-        if isinstance(exc, EmulatorError):
-            raise
         raise EmulatorError(f"{path}: not an emulator record ({exc!r})") from exc
+
+
+class _Interrupted(Exception):
+    """SIGINT or SIGTERM while ``emulate`` waits for the store lock."""
+
+
+def _lock_holder(store: Path) -> str:
+    """The text of the store's lock file on one line (host, PID, start time), or why not."""
+    try:
+        return Path(store, LOCK_NAME).read_text().strip().replace("\n", ", ")
+    except OSError as exc:
+        return f"lock file unreadable: {exc.strerror}"
+
+
+def save_when_unlocked(emulator: MultiEmulator, store: Path, report: Callable[[str], None]) -> str:
+    """Save ``emulator`` while holding the store lock, waiting for the lock while another command
+    holds it (see the module docstring).
+
+    Returns:
+        The emulator id.
+
+    Raises:
+        _Interrupted: If SIGINT or SIGTERM arrives while waiting (the emulator is not saved).
+    """
+    state = {"waiting": False, "signal": None}
+
+    def interrupt(signum: int, frame: Any) -> None:
+        state["signal"] = signal.Signals(signum).name
+        if state["waiting"]:
+            raise _Interrupted(state["signal"])
+
+    previous: dict[int, Any] = {}
+    if threading.current_thread() is threading.main_thread():
+        for signum in (signal.SIGINT, signal.SIGTERM):
+            previous[signum] = signal.signal(signum, interrupt)
+    try:
+        reported_at = None
+        while True:
+            try:
+                lock = StoreLock(store).__enter__()
+            except StoreLockedError:
+                now = time.monotonic()
+                if reported_at is None or now - reported_at >= LOCK_REPORT_S:
+                    report(
+                        f"waiting for the store lock {Path(store) / LOCK_NAME} "
+                        f"({_lock_holder(store)}) to save the fitted emulator; polling every "
+                        f"{LOCK_POLL_S:g} s"
+                    )
+                    reported_at = now
+                state["waiting"] = True
+                try:
+                    if state["signal"] is not None:
+                        raise _Interrupted(state["signal"])
+                    _sleep(LOCK_POLL_S)
+                finally:
+                    state["waiting"] = False
+                continue
+            try:
+                return save_emulator(emulator, store)
+            finally:
+                lock.__exit__(None, None, None)
+    finally:
+        for signum, handler in previous.items():
+            signal.signal(signum, handler)
 
 
 def emulate_command(
@@ -693,16 +831,18 @@ def emulate_command(
     report: Callable[[str], None] = print,
 ) -> int:
     """Run ``emulate``: read the training data under the store lock, fit with it released, save
-    under the lock, and print the id and the supported and unsupported columns.
+    under the lock (waiting for it if another command took it during the fit), and print the id and
+    the supported and unsupported columns.
 
     Returns:
-        0 when the emulator is fitted and saved.
+        0 when the emulator is fitted and saved; 2 when SIGINT or SIGTERM ends the wait for the
+        lock (the fitted emulator is not saved).
 
     Raises:
         CalibrationSpecError, MetadataError, ExtensionError: If the spec is refused.
         SobolDesignError, TrainingError: If a set or the training data is refused.
         EmulatorError: If the settings are refused or no column is supported.
-        StoreLockedError: If the store is locked.
+        StoreLockedError: If the store is locked when the training data is read.
     """
     settings = FitSettings(restarts=restarts, seed=seed)
     if isinstance(workers, bool) or not isinstance(workers, int) or workers < 1:
@@ -727,8 +867,15 @@ def emulate_command(
     start = time.perf_counter()
     emulator = fit_emulator(data, settings, workers, report)
     seconds = time.perf_counter() - start
-    with StoreLock(store):
-        identity = save_emulator(emulator, store)
+    try:
+        identity = save_when_unlocked(emulator, store, report)
+    except _Interrupted as exc:
+        print(
+            f"error: interrupted ({exc}) while waiting for the store lock; the fitted emulator "
+            "was not saved",
+            file=sys.stderr,
+        )
+        return EXIT_ERROR
     report(f"emulator {identity} ({len(emulator.models)} columns fitted in {seconds:.1f} s)")
     report(f"supported columns ({len(emulator.models)}):")
     for model in emulator.models:

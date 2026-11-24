@@ -23,8 +23,11 @@ import contextlib
 import io
 import json
 import os
+import signal
 import sys
+import threading
 import unittest
+import warnings
 from unittest import mock
 
 import numpy as np
@@ -48,6 +51,7 @@ from mimic_bench.multi_emulator import (  # noqa: E402
 )
 from mimic_bench.store import LOCK_NAME  # noqa: E402
 from mimic_bench.training import TrainingData  # noqa: E402
+from sklearn.exceptions import ConvergenceWarning  # noqa: E402
 from sklearn.gaussian_process import GaussianProcessRegressor  # noqa: E402
 from sklearn.gaussian_process.kernels import ConstantKernel, Matern  # noqa: E402
 from test_target_kinds import COLUMNS_FILE, analytic_spec_raw  # noqa: E402
@@ -291,6 +295,18 @@ class TestSaveLoad(AnalyticCase):
         record.write_text(json.dumps(document, indent=2, sort_keys=True) + "\n")
         self.assert_refused_before_unpickling("record has been altered")
 
+    def test_known_bad_a_model_changed_after_verification_is_refused(self):
+        """A model file whose bytes change between the hash check and the read that unpickles it
+        is refused (the check is simulated passing; the bytes read are hashed again)."""
+        document = json.loads((self.directory / EMULATOR_JSON).read_text())
+        recorded = {entry["file"]: entry["sha256"] for entry in document["models"]}
+        path = self.directory / "model-0000.joblib"
+        path.write_bytes(path.read_bytes() + b"\0")
+        with mock.patch.object(
+            multi_emulator, "_file_sha256", lambda model_path: recorded[model_path.name]
+        ):
+            self.assert_refused_before_unpickling("changed after it was verified")
+
     def test_known_bad_a_library_version_mismatch_is_refused(self):
         versions = {**multi_emulator.library_versions(), "scikit-learn": "0.0.1"}
         with mock.patch.object(multi_emulator, "library_versions", lambda: versions):
@@ -318,6 +334,49 @@ class TestSaveLoad(AnalyticCase):
         assert_approx(after.var_emu, before.var_emu, rel_tol=1e-6, abs_tol=1e-12)
         for serial, fitted in zip(self.emulator.models, parallel.models, strict=True):
             assert_approx(fitted.model.kernel_.theta, serial.model.kernel_.theta, abs_tol=1e-6)
+
+
+class TestSettingsAndWarnings(AnalyticCase):
+    """The seed's range, the recorded worker count and the warnings a fit raises."""
+
+    def test_seed_bounds(self):
+        """0 and 2**32 - 1 are accepted; -1, 2**32 and a boolean are refused."""
+        FitSettings(seed=0)
+        FitSettings(seed=2**32 - 1)
+        for seed in (-1, 2**32, True):
+            with self.subTest(seed=seed), self.assertRaises(EmulatorError):
+                FitSettings(seed=seed)
+
+    def test_workers_are_recorded_beside_the_settings(self):
+        """The record's settings name the worker count, and a load gives it back."""
+        store = tmp_path(self)
+        emulator = fit_emulator(synthetic_data(self.X, self.Y, self.V), FitSettings(), workers=2)
+        identity = save_emulator(emulator, store)
+        document = json.loads((store / EMULATORS / identity / EMULATOR_JSON).read_text())
+        self.assertEqual(document["settings"]["workers"], 2)
+        self.assertEqual(load_emulator(store, identity).workers, 2)
+        self.assertEqual(self.emulator.workers, 1)
+
+    def test_other_warnings_are_re_emitted_and_convergence_ones_counted(self):
+        """A UserWarning raised during the fit reaches the caller; a ConvergenceWarning is counted,
+        not re-emitted."""
+        original = GaussianProcessRegressor.fit
+
+        def noisy(model, X, y):
+            warnings.warn("a fit-time note", UserWarning, stacklevel=1)
+            warnings.warn("not converged", ConvergenceWarning, stacklevel=1)
+            return original(model, X, y)
+
+        with mock.patch.object(GaussianProcessRegressor, "fit", noisy):
+            with warnings.catch_warnings(record=True) as caught:
+                warnings.simplefilter("always")
+                fit = multi_emulator.fit_column(
+                    self.X, self.Y[:, 0], self.V[:, 0], FitSettings(restarts=0)
+                )
+        categories = [warning.category for warning in caught]
+        self.assertIn(UserWarning, categories)
+        self.assertNotIn(ConvergenceWarning, categories)
+        self.assertGreaterEqual(fit.convergence_warnings, 1)
 
 
 class TestEmulateCommand(StoreCase):
@@ -358,6 +417,79 @@ class TestEmulateCommand(StoreCase):
                 status, _, err = self.main(*arguments)
                 self.assertEqual(status, 1, err)
                 self.assertIn(fragment, err)
+
+    def test_known_bad_no_supported_column_exits_1(self):
+        """K1 stored with K0's values: every column is constant or sparse, so nothing can be
+        fitted."""
+        self.write_runs(k1=stored_k0())
+        status, _, err = self.main("--train", "a", "--restarts", "0")
+        self.assertEqual(status, 1, err)
+        self.assertIn("no column of the training data is supported", err)
+
+    def test_known_bad_a_store_that_does_not_exist_exits_1(self):
+        raw = analytic_spec_raw()
+        raw["store"] = "no-such-store"
+        self.spec_path = self.write(raw, "spec.yaml")
+        status, _, err = self.main("--train", "a")
+        self.assertEqual(status, 1)
+        self.assertIn("the spec's run store does not exist", err)
+
+    def test_known_bad_an_out_of_range_seed_exits_1(self):
+        status, _, err = self.main("--train", "a", "--seed", str(2**32))
+        self.assertEqual(status, 1)
+        self.assertIn("seed must be an integer in [0, 4294967295]", err)
+
+    def lock_during_fit(self, release_after_s: float | None):
+        """Patch fit_emulator to fit, then take the store lock as another command would, and
+        release it ``release_after_s`` seconds later (never when None)."""
+        real = multi_emulator.fit_emulator
+        lock = self.store / LOCK_NAME
+
+        def fit_then_lock(*args, **kwargs):
+            emulator = real(*args, **kwargs)
+            lock.write_text("host: elsewhere\npid: 4242\nstarted_utc: 2026-11-24T00:00:00+00:00\n")
+            if release_after_s is not None:
+                timer = threading.Timer(release_after_s, lock.unlink)
+                timer.start()
+                self.addCleanup(timer.cancel)
+            return emulator
+
+        return mock.patch.object(multi_emulator, "fit_emulator", fit_then_lock)
+
+    def test_a_lock_taken_during_the_fit_is_waited_for(self):
+        """run takes the lock between the read and the save and frees it 0.3 s later: emulate
+        reports that it waits (naming the holder), then saves."""
+        with self.lock_during_fit(0.3), mock.patch.object(multi_emulator, "LOCK_POLL_S", 0.05):
+            with mock.patch.object(multi_emulator, "LOCK_REPORT_S", 0.0):
+                status, out, err = self.main("--train", "a", "--restarts", "0")
+        self.assertEqual(status, 0, err)
+        self.assertIn("waiting for the store lock", out)
+        self.assertIn("host: elsewhere, pid: 4242", out)
+        identity = out.split("emulator ")[1].split()[0]
+        self.assertEqual(load_emulator(self.store, identity).identity, identity)
+        self.assertFalse((self.store / LOCK_NAME).exists())
+
+    def test_an_interrupt_while_waiting_ends_without_saving(self):
+        """SIGINT or SIGTERM during the wait: exit 2, a message that the fit was not saved,
+        nothing saved, the other command's lock left alone, the handlers restored."""
+        for signum in (signal.SIGINT, signal.SIGTERM):
+            with self.subTest(signal=signum.name):
+                before = signal.getsignal(signum)
+
+                def interrupting_sleep(seconds, signum=signum):
+                    os.kill(os.getpid(), signum)
+
+                with self.lock_during_fit(None):
+                    with mock.patch.object(multi_emulator, "_sleep", interrupting_sleep):
+                        status, out, err = self.main("--train", "a", "--restarts", "0")
+                self.assertEqual(status, 2, err)
+                self.assertIn(f"interrupted ({signum.name})", err)
+                self.assertIn("the fitted emulator was not saved", err)
+                self.assertIn("waiting for the store lock", out)
+                self.assertFalse((self.store / EMULATORS).exists())
+                self.assertTrue((self.store / LOCK_NAME).exists())
+                self.assertEqual(signal.getsignal(signum), before)
+                (self.store / LOCK_NAME).unlink()
 
     def test_known_bad_a_locked_store_exits_1(self):
         (self.store / LOCK_NAME).write_text("host: elsewhere\n")

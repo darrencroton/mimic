@@ -39,8 +39,10 @@ trees, executable, template, simulation metadata or helpers before or during the
 or version mismatch, an interruption). ``emulate`` exits 0 when the emulator is fitted and saved; 1
 for a refused input (an invalid calibration spec or parameter metadata, a refused extension file or
 column transform, an unknown or unstored design set or a stored design that differs from the
-spec's, a statistic without a column transform, no usable run or no supported column, a locked
-store); 2 otherwise (a usage mistake, an unexpected exception).
+spec's, a statistic without a column transform, no usable run or no supported column, a seed
+outside 0 to 2**32 - 1, a store that does not exist, a store locked when the training data is
+read); 2 otherwise (a usage mistake, SIGINT or SIGTERM while waiting for a store lock another
+command took during the fit, so the fitted emulator is not saved, an unexpected exception).
 """
 
 from __future__ import annotations
@@ -287,7 +289,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="optimiser restarts per column beyond the first (default 1)",
     )
     emulate.add_argument(
-        "--seed", type=_count(0), default=0, help="seed of the restarts (default 0)"
+        "--seed", type=_count(0), default=0, help="seed of the restarts, 0 to 2**32 - 1 (default 0)"
     )
     emulate.add_argument(
         "--workers", type=_count(1), default=1, help="processes fitting columns (default 1)"

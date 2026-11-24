@@ -24,7 +24,8 @@ Stages:
                       [--keep N] [--retry-failed]
   emulate         Fit the multi-output emulator to the store's verified runs of the named design
                   sets, reduced under the spec's reducer set, save it under <store>/emulators/<id>/
-                  and print its id and the supported and unsupported columns
+                  and print its id and the supported and unsupported columns; a store lock
+                  another command takes during the fit is waited for before the save
                   emulate --spec <calibration spec> --train <set>[,<set>] [--restarts 1] [--seed 0]
                           [--workers 1]
 
@@ -36,7 +37,8 @@ Options:
   --out=<path>      Output file or directory (a directory must not exist)
   --set=<name>      The calibration spec's design set to run: one path component, an ASCII letter
                     or digit then at most 63 ASCII letters, digits, '.', '_' or '-'
-  --workers=<n>     Runs at once during capture or run [default: 8]
+  --workers=<n>     Runs at once (capture, run) [default: 8]; processes fitting columns at once
+                    (emulate) [default: 1]
   --timeout-s=<s>   Seconds one run may take [default: 120 for capture, 900 for run]
   --design=<csv>    A design table to capture instead of the spec's (the columns `design` writes)
   --keep=<n>        Keep the raw output of the set's first n rows after reduction (run)
@@ -46,8 +48,7 @@ Options:
                     without it such a key is reported, skipped and counted, and run exits 2 (run)
   --train=<names>   Comma-separated design sets the emulator is trained on (emulate)
   --restarts=<n>    Optimiser restarts per column beyond the first [default: 1] (emulate)
-  --seed=<n>        Seed of the optimiser restarts [default: 0] (emulate)
-  --workers=<n>     For emulate, processes fitting columns at once [default: 1]
+  --seed=<n>        Seed of the optimiser restarts, 0 to 2**32 - 1 [default: 0] (emulate)
   --version         Show the version
   --help            Show this help message
 
@@ -65,8 +66,11 @@ For emulate:
   1  a refused input: an invalid calibration spec or parameter metadata, a refused extension file
      or column transform, a set name outside the pattern above, an unknown set or one the store
      holds no design for, a stored design that differs from the rebuilt one, a statistic whose
-     kind has no column transform, no usable run, no supported column, a locked store
-  2  anything else: a usage mistake, an internal error
+     kind has no column transform, no usable run, no supported column, a seed outside 0 to
+     2**32 - 1, a store that does not exist, a store locked when the training data is read
+  2  anything else: a usage mistake, an interruption while waiting for a store lock taken during
+     the fit (the fitted emulator is not saved; a lock that is freed is waited for, not refused),
+     an internal error
 """
 
 import sys

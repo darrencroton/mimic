@@ -50,6 +50,7 @@ from mimic_bench.training import (  # noqa: E402
     NO_RUN,
     VARIANCE_FLOOR,
     TrainingError,
+    TrainingRun,
     column_id,
     input_names,
     statistic_columns_of,
@@ -181,13 +182,55 @@ class TestRowsAndRuns(StoreCase):
         self.assertNotIn(K3, data.keys)
         self.assertEqual(data.X.shape, (3, 4))
 
-    def test_a_row_listed_by_two_runs_is_excluded(self):
-        """Two stored runs listing one row (two executables' runs of it) leave it out."""
-        write_store_run(self.store, f"{0xB0:064x}", [("a", "a-0002")], stored_k1(), self.identity)
+    def test_a_row_listed_by_two_usable_runs_is_excluded(self):
+        """Two usable stored runs listing one row (two executables' runs of it) leave it out,
+        naming both."""
+        other = f"{0xB0:064x}"
+        write_store_run(self.store, other, [("a", "a-0002")], stored_k1(), self.identity)
         data = self.data(sets=("a",))
-        self.assertIn(
-            ("a-0002", training.SEVERAL_RUNS), [(e.row_id, e.reason) for e in data.excluded]
+        entry = next(e for e in data.excluded if e.row_id == "a-0002")
+        self.assertEqual((entry.reason, entry.keys), (training.SEVERAL_RUNS, (K1, other)))
+
+    def test_a_stale_unusable_record_does_not_exclude_a_good_row(self):
+        """Beside K1 (usable), a stale record whose run failed, one unverified and one reduced
+        only under another reducer set also list a-0002: the row trains on K1 alone."""
+        for number, status, identity in (
+            (0xB1, "failed", self.identity),
+            (0xB2, "unverified", self.identity),
+            (0xB3, "verified", OTHER_IDENTITY),
+        ):
+            write_store_run(
+                self.store,
+                f"{number:064x}",
+                [("a", "a-0002")],
+                stored_k0(),
+                identity,
+                status=status,
+            )
+        data = self.data(sets=("a",))
+        self.assertIn(TrainingRun(K1, "a", "a-0002"), data.runs)
+        self.assertNotIn("a-0002", [e.row_id for e in data.excluded])
+        index = [run.row_id for run in data.runs].index("a-0002")
+        assert_approx(data.Y[index, self.column(data, "frac", "snap004")], 0.5)  # K1's 5 / 10
+
+    def test_a_row_none_of_whose_runs_is_usable_names_why(self):
+        """Two unusable runs of one row: unverified when neither passed Mimic's checks (both
+        statuses named), else no reduction under the identity."""
+        write_store_run(
+            self.store,
+            f"{0xB4:064x}",
+            [("a", "a-0003")],
+            stored_k1(),
+            self.identity,
+            status="failed",
         )
+        data = self.data(sets=("a",))
+        entry = next(e for e in data.excluded if e.row_id == "a-0003")
+        self.assertEqual(entry.reason, "unverified (latest attempt failed, unverified)")
+        self.assertEqual(len(entry.keys), 2)
+        write_store_run(self.store, f"{0xB5:064x}", [("a", "a-0003")], stored_k1(), OTHER_IDENTITY)
+        entry = next(e for e in self.data(sets=("a",)).excluded if e.row_id == "a-0003")
+        self.assertEqual(entry.reason, NO_REDUCTION)
 
     def test_a_reduction_failed_only_attempt_is_used(self):
         """The store's reuse rule: an attempt failed only by a reduction (under another identity)
@@ -228,8 +271,17 @@ class TestRowsAndRuns(StoreCase):
     def test_known_bad_no_usable_run_is_refused(self):
         """A set whose every row is excluded is refused, the exclusions counted."""
         write_store_design(self.store, self.spec, "b")
-        with self.assertRaisesRegex(TrainingError, "2 excluded"):
+        with self.assertRaises(TrainingError) as caught:
             self.data(sets=("b",))
+        message = str(caught.exception)
+        for fragment in (
+            "2 row(s) excluded",
+            "no reduction under the reducer-set identity: 1",
+            "no stored run lists the row: 1",
+            "mimic-bench.py run --spec",
+            "--retry-failed",
+        ):
+            self.assertIn(fragment, message)
 
 
 class TestColumns(StoreCase):
