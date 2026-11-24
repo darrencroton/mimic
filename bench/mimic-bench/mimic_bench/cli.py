@@ -86,6 +86,15 @@ Stages:
                     Every evaluation is a stored run: each generation is a proposed set run
                     through the store, reusing stored keys. It writes
                     ``<store>/benchmarks/<fit id>-<settings hash>/benchmark.json``.
+    check           Compare one stored run with a check definition's held-back statistics:
+                    ``check --spec <calibration spec> --check <check definition> --run <key> |
+                    --benchmark <benchmark.json>`` (:func:`mimic_bench.benchmark.check_command`).
+                    The run is named by its key or as the best run of a ``benchmark.json`` of the
+                    same spec file. Per statistic and per observed point (each matched table row
+                    its own point, never combined) it gives the residual and chi^2, and per
+                    statistic the chi^2 per point and the points beyond 3 sigma against D4's
+                    thresholds (1.5, 3) and the masked columns without real data; it writes
+                    ``<store>/checks/<check id>-<run key>/check.json``, never replaced.
 
 Exit status is 0 on success, 1 when a stage's verdict is a fail (stages that give one) and 2
 on an error: an invalid spec, design or constraint table, an unreadable or altered file, a
@@ -157,7 +166,14 @@ run command; SIGTERM outside one is not handled); in those three ``benchmark.jso
 change to what the run keys or scores rest on (a rebuild, changed trees, a reducer edit, an edited
 column transform) gives a new benchmark directory and needs new ``--seeds``, since the same seeds
 reuse the stored sets and stop where a generation diverges; a usage mistake; an unexpected
-exception).
+exception). ``check`` exits 0 when ``check.json`` is written or already holds the same bytes,
+whatever the statistics' verdicts; 1 for a refused input (an invalid calibration spec, parameter
+metadata or check definition, a refused extension file, a fit definition given as a check
+definition, a ``--run`` that is not a run key, a ``--benchmark`` file unreadable, of another layout
+or spec file or without a best run key, a store that does not exist, a run not stored, not verified
+or without a reduction under the spec's reducer set, a ``check.json`` already holding other
+content, a locked store); 2 otherwise (a usage mistake, both or neither of ``--run`` and
+``--benchmark`` among them, an unexpected exception).
 """
 
 from __future__ import annotations
@@ -183,6 +199,7 @@ from mimic_bench.benchmark import (
     BenchmarkInterrupted,
     BenchmarkStopped,
     benchmark_command,
+    check_command,
 )
 from mimic_bench.calibration_spec import CalibrationSpecError
 from mimic_bench.capture import (
@@ -296,11 +313,10 @@ REFUSED_INPUT_ERRORS = (
     PosteriorError,
     BenchmarkError,
 )
-"""Errors the ``run``, ``emulate``, ``sensitivity``, ``region`` and ``benchmark`` stages report as
-``error:
-<message>`` and exit status 1: an input the user can fix (only those stages raise them; an
-:class:`~mimic_bench.extensions.ExtensionError` is a refused extension file or a component breaking
-its contract, raised as a spec is loaded or a column transform is called; a
+"""Errors the ``run``, ``emulate``, ``sensitivity``, ``region``, ``benchmark`` and ``check`` stages
+report as ``error: <message>`` and exit status 1: an input the user can fix (only those stages
+raise them; an :class:`~mimic_bench.extensions.ExtensionError` is a refused extension file or a
+component breaking its contract, raised as a spec is loaded or a column transform is called; a
 :class:`~mimic_bench.training.TrainingError` or
 :class:`~mimic_bench.multi_emulator.EmulatorError` is training data or an emulator that cannot be
 made as asked; a :class:`~mimic_bench.fit_definition.FitDefinitionError` or
@@ -308,8 +324,8 @@ made as asked; a :class:`~mimic_bench.fit_definition.FitDefinitionError` or
 be made as asked; a :class:`~mimic_bench.sensitivity.SensitivityError` is a sensitivity analysis
 that cannot be made as asked; a :class:`~mimic_bench.region.RegionError` is a region or wave that
 cannot be made as asked; a :class:`~mimic_bench.posterior.PosteriorError` is a posterior that
-cannot be made as asked; a :class:`~mimic_bench.benchmark.BenchmarkError` is a benchmark that
-cannot be made as asked)."""
+cannot be made as asked; a :class:`~mimic_bench.benchmark.BenchmarkError` is a benchmark or a
+check that cannot be made as asked)."""
 
 
 def _run_run(args: argparse.Namespace) -> int:
@@ -518,6 +534,18 @@ def _run_benchmark(args: argparse.Namespace) -> int:
             file=sys.stderr,
         )
         return EXIT_ERROR
+
+
+def _run_check(args: argparse.Namespace) -> int:
+    """Run the ``check`` stage: one stored run against a check definition, written to
+    ``check.json``."""
+    try:
+        return check_command(
+            args.spec, REPO_ROOT, args.check, run_key=args.run, benchmark_file=args.benchmark
+        )
+    except REFUSED_INPUT_ERRORS as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return EXIT_FAIL
 
 
 def _seeds(text: str) -> tuple[int, ...]:
@@ -834,6 +862,22 @@ def build_parser() -> argparse.ArgumentParser:
         help=f"a parameter is degenerate above this |r| (default {DEFAULT_R_THRESHOLD:g})",
     )
     bench.set_defaults(handler=_run_benchmark)
+
+    check = stages.add_parser(
+        "check",
+        help="one stored run against a check definition's held-back statistics, every matched "
+        "table row its own point",
+    )
+    check.add_argument("--spec", type=Path, required=True, help="calibration spec (YAML)")
+    check.add_argument(
+        "--check", type=Path, required=True, help="check definition (YAML, held-back statistics)"
+    )
+    named = check.add_mutually_exclusive_group(required=True)
+    named.add_argument("--run", help="the run key (64 lowercase hex digits)")
+    named.add_argument(
+        "--benchmark", type=Path, help="a benchmark.json of the same spec file: its best run"
+    )
+    check.set_defaults(handler=_run_check)
     return parser
 
 

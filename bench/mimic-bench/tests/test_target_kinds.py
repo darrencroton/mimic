@@ -13,6 +13,11 @@ The ``table`` kind's mapping to the output space is shown on fixture tables: a l
 log10 (a non-positive one to NaN, counted and reported), a log10 value stays, and a log10 value
 with a linear output space is refused.
 
+The ``table`` kind's optional ``observed_rows`` is shown giving a snapshot matched to three rows
+three points, each equal to a target matching it to that row alone (worked by hand), and a target
+kind without it (``rowless``, the table kind's ``observed`` only) giving that column no value,
+which a check definition keeps and reports.
+
 This module also holds the fixture the error-model and fit-definition tests share:
 :class:`TargetCase`, the fixture repository of ``test_reduction`` with both ``fraction_above``
 files and the further tables :data:`EXTRA_TABLES`.
@@ -33,13 +38,19 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from common import REPO_ROOT, assert_approx, tmp_path  # noqa: E402
 from mimic_bench.calibration_spec import CalibrationSpecError, load_calibration_spec  # noqa: E402
 from mimic_bench.component_contracts import (  # noqa: E402
+    OBSERVED_ROWS,
     CoordinateContext,
     ErrorModelUse,
+    ObservedRows,
     target_columns,
 )
 from mimic_bench.error_models import AssumedModel  # noqa: E402
 from mimic_bench.extensions import ExtensionError  # noqa: E402
-from mimic_bench.fit_definition import FitDefinitionError, load_fit_definition  # noqa: E402
+from mimic_bench.fit_definition import (  # noqa: E402
+    FitDefinitionError,
+    load_check_definition,
+    load_fit_definition,
+)
 from mimic_bench.reduction import reducer_set_definition  # noqa: E402
 from test_calibration_spec import MF_NOT_STATED, none_conversion, sidecar  # noqa: E402
 from test_extensions import FRACTION_FILE, fraction_statistic  # noqa: E402
@@ -118,6 +129,23 @@ EXTRA_TABLES = {
         "z_min,z_max,log10_rho,err_a,err_b\n0.02,0.08,-1.9,0.01,0.07\n0.2,0.3,-1.8,0.00,0.05\n"
         "0.9,1.1,-1.3,0.02,0.09\n",
     ),
+    # A density by redshift row whose intervals hold z = 0.25 (snapshot 3) three times (rows 1,
+    # 2, 3, as a compilation of surveys does), with two summable error components; row 5 also
+    # holds it, with an empty err_b.
+    "fixdens_rows": (
+        sidecar(
+            [
+                *NUMBER_0,
+                ("log10_rho", "number", "not stated", "true"),
+                ("err_a", "number", "not stated", "true"),
+                ("err_b", "number", "not stated", "true"),
+            ],
+            table_h=0.7,
+        ),
+        "z_min,z_max,log10_rho,err_a,err_b\n0.02,0.08,-1.9,0.01,0.07\n0.1,0.3,-1.8,0.00,0.05\n"
+        "0.2,0.4,-1.7,0.02,0.04\n0.25,0.5,-1.6,0.03,0.06\n0.9,1.1,-1.3,0.02,0.09\n"
+        "0.2,0.3,-1.75,0.01,\n",
+    ),
 }
 """Fixture tables beyond test_calibration_spec's: stem -> (sidecar, CSV)."""
 
@@ -145,6 +173,78 @@ def analytic_spec_raw(**changes) -> dict:
     raw["extensions"] = [FRACTION_FILE, COLUMNS_FILE]
     raw["statistics"].append(fraction_statistic(target=analytic_target(**changes)))
     return raw
+
+
+TABLE_SUM = {"kind": "table_sum", "columns": ["err_a", "err_b"]}
+"""The summed error components of ``fixdens_err`` and ``fixdens_rows``."""
+
+
+def rows_spec_raw(rows=(1, 2, 3), held_back=True, kind=None) -> dict:
+    """The fixture spec with its density ``dens`` (statistics[3]; snapshots 4, 3, 2 at z = 0,
+    0.25, 1) compared with ``fixdens_rows``: snapshot 4 to row 0 (its own window), snapshot 3 to
+    ``rows``, snapshot 2 to row 4; err_a and err_b declared for an error model; held back unless
+    ``held_back`` is False; its target kind ``kind`` when given (the table, the default, else)."""
+    raw = fixture_spec_raw()
+    dens = raw["statistics"][3]
+    dens["held_back"] = held_back
+    target = dens["target"]
+    target.update(table="fixdens_rows", y="log10_rho")
+    target["matches"] = [
+        {"snapshot": 4, "rows": [0], "window": [0.0, 0.08]},
+        {"snapshot": 3, "rows": list(rows)},
+        {"snapshot": 2, "rows": [4]},
+    ]
+    target["columns"] = {
+        "err_a": none_conversion("summable", "log10"),
+        "err_b": none_conversion("summable", "log10"),
+    }
+    if kind is not None:
+        target["kind"] = kind
+    return raw
+
+
+def check_raw(*statistics: dict) -> dict:
+    """A check definition of ``statistics``."""
+    return {"name": "a check", "statistics": list(statistics)}
+
+
+def check_statistic(name: str, error_model: dict, mask: dict, **changes) -> dict:
+    """One check-definition statistic, sigma_disc 0 unless changed."""
+    entry = {"name": name, "sigma_disc": 0, "error_model": error_model, "mask": mask}
+    entry.update(changes)
+    return entry
+
+
+ROWLESS_TARGET_SOURCE = """\
+from mimic_bench.target_kinds import Table
+
+
+class Rowless:
+    \"\"\"The table target kind without the optional observed_rows capability.\"\"\"
+
+    name = "rowless"
+    default = False
+
+    def __init__(self):
+        self._table = Table()
+
+    def provides(self, target):
+        return self._table.provides(target)
+
+    def parse(self, entry, needs, definition, ctx):
+        return self._table.parse(entry, needs, definition, ctx)
+
+    def model_coordinate(self, target, values, ctx):
+        return self._table.model_coordinate(target, values, ctx)
+
+    def observed(self, target, target_columns, error_model):
+        return self._table.observed(target, target_columns, error_model)
+
+
+def register(registry):
+    registry.register_target_kind(Rowless())
+"""
+"""A test target kind: the table kind's ``observed`` and nothing more (no ``observed_rows``)."""
 
 
 def fit_raw(*statistics: dict, cut=3) -> dict:
@@ -185,6 +285,10 @@ class TargetCase(unittest.TestCase):
     def fit(self, spec_raw: dict, fit: dict):
         """Load ``spec_raw``, then the fit definition ``fit`` against it."""
         return load_fit_definition(self.write(fit, "fit.yaml"), self.load(spec_raw))
+
+    def check(self, spec_raw: dict, check: dict):
+        """Load ``spec_raw``, then the check definition ``check`` against it."""
+        return load_check_definition(self.write(check, "check.yaml"), self.load(spec_raw))
 
     def assert_fit_refused(self, spec_raw: dict, fit: dict, key: str, *fragments: str) -> str:
         """Assert ``fit`` is refused, naming the fit file first, then ``key`` and ``fragments``."""
@@ -519,6 +623,95 @@ class TestTableOutputSpace(TargetCase):
             "statistics[0].mask",
         )
         self.assertIn("holds 2 table object(s), fewer than min_count 3", message)
+
+
+class TestObservedRows(TargetCase):
+    """The ``table`` kind's optional ``observed_rows``: one point per matched row, each as a column
+    matched to that row alone, the rows never combined; a kind without it serves a check only
+    through ``observed``."""
+
+    def single_row(self, row: int):
+        """Snapshot 3's observed value and sigma when the target matches it to ``row`` alone
+        (through a fit definition, the statistic not held back)."""
+        fit = self.fit(
+            rows_spec_raw(rows=(row,), held_back=False),
+            fit_raw(fit_statistic("dens", TABLE_SUM, {"snapshots": [3]})),
+        )
+        (entry,) = fit.observed("dens")
+        return entry
+
+    def test_known_good_three_rows_are_three_single_row_targets(self):
+        """Snapshot 3 (z = 0.25) matched to rows 1, 2, 3 of fixdens_rows gives three points, by
+        hand: log10_rho -1.8, -1.7, -1.6 with err_a + err_b = 0.00 + 0.05 = 0.05, 0.02 + 0.04 =
+        0.06 and 0.03 + 0.06 = 0.09; each equal to the value and sigma of a target matching
+        snapshot 3 to that row alone, its provenance naming the row. Snapshots 4 and 2 (one row
+        each) give one point each, equal to ``observed``'s column. ``observed`` gives snapshot 3
+        no value (several rows), so the points are not a combination of the rows."""
+        spec = self.load(rows_spec_raw())
+        statistic = spec.statistics[3]
+        kind = spec.registry.target_kind(statistic.target_kind)
+        self.assertTrue(callable(getattr(kind, OBSERVED_ROWS, None)))
+        check = load_check_definition(
+            self.write(check_raw(check_statistic("dens", TABLE_SUM, {"snapshots": [3]})), "c.yaml"),
+            spec,
+        )
+        use = check.statistic("dens").error_model
+        columns = target_columns(statistic)
+        answer = kind.observed_rows(statistic.target, columns, use)
+        self.assertIsInstance(answer, ObservedRows)
+        self.assertEqual([len(points) for points in answer.columns], [1, 3, 1])
+        points = answer.columns[1]
+        self.assertEqual([p.value for p in points], [-1.8, -1.7, -1.6])
+        assert_approx([p.sigma for p in points], [0.05, 0.06, 0.09])
+        self.assertEqual([p.provenance["rows"] for p in points], [[1], [2], [3]])
+        self.assertTrue(all(p.column == columns[1] for p in points))
+        for point, row in zip(points, (1, 2, 3), strict=True):
+            single = self.single_row(row)
+            self.assertEqual((point.value, point.sigma), (single.value, single.sigma))
+            self.assertEqual(point.provenance["rows"], single.provenance["rows"])
+        whole = kind.observed(statistic.target, columns, use)
+        for index in (0, 2):
+            self.assertEqual(answer.columns[index], (whole.columns[index],))
+        self.assertTrue(math.isnan(whole.columns[1].value))
+        self.assertIn("matched to 3 table rows", whole.columns[1].note)
+        # Known-bad: the rows' mean (-1.7) is never a point of its own.
+        self.assertEqual(sum(1 for p in points if p.value == -1.7), 1)
+
+    def test_a_table_of_objects_gives_one_point_per_bin(self):
+        """fixobjects (min_count 3): bin [9, 10) is one point, the median 6.3 ``observed`` gives."""
+        raw = fixture_spec_raw()
+        median = raw["statistics"][2]
+        median["min_count"] = 3
+        median["target"]["table"] = "fixobjects"
+        median["held_back"] = True
+        check = self.check(
+            raw, check_raw(check_statistic("median", ASSUMED, {"columns": ["[9, 10)"]}))
+        )
+        (point,) = check.statistic("median").points
+        assert_approx(point.value, 6.3)
+        self.assertEqual(point.provenance["rows"], [0, 1, 2, 3])
+
+    def test_known_bad_a_kind_without_the_capability_gives_nan_for_a_multi_row_column(self):
+        """The ``rowless`` kind (the table kind's ``observed`` only): snapshot 3, matched to three
+        rows, has no observed value; the check definition keeps it as a column without a value,
+        with ``observed``'s note, and its points are snapshots 4 and 2 only."""
+        raw = rows_spec_raw(kind="rowless")
+        raw["extensions"] = [self.write_extension("ext/rowless.py", ROWLESS_TARGET_SOURCE)]
+        check = self.check(
+            raw, check_raw(check_statistic("dens", TABLE_SUM, {"snapshots": [4, 3, 2]}))
+        )
+        statistic = check.statistic("dens")
+        self.assertFalse(statistic.by_rows)
+        self.assertEqual([p.column.label for p in statistic.points], ["snap004", "snap002"])
+        self.assertEqual([p.value for p in statistic.points], [-1.9, -1.3])
+        (missing,) = statistic.without_value
+        self.assertEqual(missing.column.label, "snap003")
+        self.assertTrue(math.isnan(missing.value))
+        self.assertIn("matched to 3 table rows", missing.note)
+        self.assertEqual(
+            check.identity_document["without_value"]["dens"],
+            [{"label": "snap003", "note": missing.note}],
+        )
 
 
 class TestShippedTargets(unittest.TestCase):

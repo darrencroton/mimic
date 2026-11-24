@@ -69,6 +69,13 @@ are objects gives its definition ``min_count``, which the target reads when it i
   in the bin of the model-space edges (``mimic_observations.binned_median``, as the model side
   bins), NaN where the bin holds fewer than ``min_count``.
 
+It also has the optional ``observed_rows`` capability
+(:data:`~mimic_bench.component_contracts.OBSERVED_ROWS`), which a held-back check uses: per column,
+one observed value per matched row, each computed exactly as for a column matched to that row alone
+(the one-row path above with the match narrowed to the row), its provenance naming the row; a table
+of objects gives one point per bin, its ``observed`` value. So a snapshot matched to several rows
+gives several points, never one combined value.
+
 A ``linear`` value goes to a ``log10`` output space by log10, a non-positive value giving NaN
 (counted, and reported in :attr:`~mimic_bench.component_contracts.Observed.notes`); a value whose
 scale is the output space's is left as it is; a ``log10`` value with a ``linear`` output space is
@@ -116,6 +123,7 @@ from mimic_bench.component_contracts import (
     Observed,
     ObservedColumn,
     ObservedError,
+    ObservedRows,
     TableCells,
     TableColumn,
     TableObjects,
@@ -818,14 +826,59 @@ class Table:
         )
         return rows, None
 
+    def observed_rows(
+        self,
+        target: TableTarget,
+        target_columns: tuple[TargetColumn, ...],
+        error_model: ErrorModelUse,
+    ) -> ObservedRows:
+        """Per target column, one observed value per matched table row (the optional
+        ``observed_rows`` capability; see the module docstring).
+
+        Each row is observed by the same code as a column matched to that row alone: the column
+        with its match narrowed to ``(row,)`` (and the match's window kept) goes through
+        :meth:`observed`'s one-row-per-column path, so the row's converted value, its mapping to
+        the output space and the error model's sigma from that one row are what a target matching
+        the column to that row alone gives. The provenance is the target as parsed with
+        ``rows: [row]``. A table of objects has one point per bin, its :meth:`observed` column; a
+        column matched to no row keeps its :meth:`observed` column (NaN, with a note).
+
+        Raises:
+            ObservedError, ExtensionError: As :meth:`observed`.
+        """
+        columns = tuple(target_columns)
+        whole = self.observed(target, columns, error_model)
+        if target.needs.rows == "objects":
+            return ObservedRows(tuple((entry,) for entry in whole.columns), whole.notes)
+        result: list[tuple[ObservedColumn, ...]] = []
+        non_positive = 0
+        for column, entry in zip(columns, whole.columns, strict=True):
+            rows, window = self._rows_of(target, column)
+            if not rows:
+                result.append((entry,))
+                continue
+            points = []
+            for row in rows:
+                single = self._observe_rows(target, (column,), error_model, [((row,), window)])
+                points.append(single.columns[0])
+                non_positive += 1 if single.notes else 0  # one column: a note means its row
+            result.append(tuple(points))
+        return ObservedRows(tuple(result), _non_positive_note(non_positive))
+
     def _observe_rows(
-        self, target: TableTarget, columns: tuple[TargetColumn, ...], error_model: ErrorModelUse
+        self,
+        target: TableTarget,
+        columns: tuple[TargetColumn, ...],
+        error_model: ErrorModelUse,
+        matched: list[tuple[tuple[int, ...], Any]] | None = None,
     ) -> Observed:
-        """One row per column: each column's value from its row."""
+        """One row per column: each column's value from its row (``matched``, each column's rows
+        and window, when given; else the rows the target matches to it)."""
         output = target.needs.value_scale
         value_conversion = target.conversion("y")
         converted = {c.column: (c, self._converted(target, c)) for c in target.conversions}
-        matched = [self._rows_of(target, column) for column in columns]
+        if matched is None:
+            matched = [self._rows_of(target, column) for column in columns]
         values = np.full(len(columns), np.nan)
         notes: list[str | None] = [None] * len(columns)
         for index, (rows, _) in enumerate(matched):

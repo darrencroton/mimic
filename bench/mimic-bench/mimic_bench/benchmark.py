@@ -1,4 +1,5 @@
-"""The benchmark: a particle swarm on the real model inside the non-implausible region.
+"""The benchmark: a particle swarm on the real model inside the non-implausible region, and the
+held-back check of a run.
 
 Every evaluation is a stored Mimic run. The swarm (:mod:`mimic_bench.swarm`) moves in the unit
 coordinates of the searched parameters, inside the region's bounding box (the whole box when the
@@ -130,8 +131,38 @@ SHA-256 citing it stays valid. It holds the best run's key, unit coordinates and
 swarm's history and failures. It exits 0 when every run succeeded and 2, its output still written,
 when any run failed; 2, ``benchmark.json`` not written, when a swarm stops or is interrupted.
 
+The held-back check (:func:`check`, D4 item 7). A check definition
+(:func:`mimic_bench.fit_definition.load_check_definition`) holds held-back statistics only and is
+never an objective: :func:`score`, :func:`consistency` and :func:`run_swarm` refuse one
+(:class:`BenchmarkError`), and the ``benchmark`` command's fit-definition loader refuses its file
+(no weight, no cut, held-back statistics). Per held-back statistic and per observed point ``p`` of
+a masked column ``k`` (one point per matched table row when the statistic's target kind has
+``observed_rows``, so a snapshot matched to several surveys' rows gives several points, never one
+combined value), the residual ``r_p = (y_k - z_p) / sqrt(sigma_p^2 + sigma_disc^2 + V_k)`` and
+``chi2_p = r_p^2``, ``V_k`` floored as for the score, under the zero-count rule (a point whose
+column has no model value has ``chi2_p = +inf`` and counts as beyond any limit). Each statistic
+reports its ``chi^2`` per point, the points with ``|r_p|`` above the sigma limit, its masked columns
+without real data (no observed value: a target kind without ``observed_rows`` gives a column
+matched to several rows none) and its denominators, judged against thresholds passed in; the
+``check`` command passes D4's benchmark thresholds (:data:`DEFAULT_CHECK_CHI2_PER_POINT`,
+:data:`DEFAULT_CHECK_SIGMA`).
+
+The check command (:func:`check_command`, ``mimic-bench.py check --spec S --check C --run
+KEY|--benchmark FILE``) compares one stored run, named by its key or as the best run a
+``benchmark.json`` of the same spec file records, with the check definition, reading the run's
+columns (:func:`mimic_bench.training.run_columns`) holding the store lock, and writes
+``<store>/checks/<check id>-<run key>/check.json`` holding it: the spec file's SHA-256, the
+reducer-set identity, the check definition's file, SHA-256 and identity, the run key, the scoring
+code's SHA-256 (the column transforms), the thresholds and every point's comparison. ``checks/``
+is outside the store's manifest. The file's content is deterministic in what the comparison rests
+on and does not record how the run was named, so the same check of the same run gives the same
+bytes either way; a written ``check.json`` is never replaced: a rerun giving the same bytes writes
+nothing, and one giving other content (a changed spec file, reducer set or scoring code) is
+refused (exit 1). It exits 0 when the file is written or unchanged, whatever the verdicts.
+
 Usage:
     status = benchmark_command(spec_path, repo_root, fit_path, emulator_id, region_dir)
+    status = check_command(spec_path, repo_root, check_path, run_key=key)
 """
 
 from __future__ import annotations
@@ -139,6 +170,7 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Mapping, Sequence
@@ -154,7 +186,13 @@ from mimic_bench.design import (
     proposed_cells,
     proposed_design,
 )
-from mimic_bench.fit_definition import FitDefinition, FitStatistic, load_fit_definition
+from mimic_bench.fit_definition import (
+    CheckDefinition,
+    FitDefinition,
+    FitStatistic,
+    load_check_definition,
+    load_fit_definition,
+)
 from mimic_bench.multi_emulator import load_emulator
 from mimic_bench.posterior import (
     POSTERIOR_JSON,
@@ -233,6 +271,30 @@ SCORE_NOTE = (
     "sigma_disc^2 + V), V the run's own noise variance from its column transform floored at "
     f"{VARIANCE_FLOOR:g} as in training; a column without a run value takes its count-floored "
     "value (count floored at 1) when its transform gives one, otherwise it scores +inf"
+)
+
+CHECKS = "checks"
+CHECK_JSON = "check.json"
+
+DEFAULT_CHECK_CHI2_PER_POINT = 1.5
+DEFAULT_CHECK_SIGMA = 3.0
+"""D4's benchmark thresholds for a held-back check, which the ``check`` command passes to
+:func:`check`: chi^2 per point at most 1.5 and no point beyond 3 sigma."""
+
+RUN_KEY_PATTERN = re.compile(r"[0-9a-f]{64}")
+"""A run key: 64 lowercase hex digits."""
+
+CHECK_NOTE = (
+    "per held-back point p of column k: r = (y_k - z_p) / sqrt(sigma_p^2 + sigma_disc^2 + V_k), "
+    "chi2 = r^2, V_k the run's own noise variance from its column transform floored at "
+    f"{VARIANCE_FLOOR:g} as in training; a column without a run value takes its count-floored "
+    "value when its transform gives one, otherwise its points have chi2 +inf and count as beyond "
+    "the sigma limit; each matched table row is its own point, rows never combined"
+)
+
+CHECK_MANIFEST_NOTE = (
+    "checks/ is outside the store's manifest (runs/ and designs/); this file records the SHA-256 "
+    "of the spec and check-definition files"
 )
 
 MANIFEST_NOTE = (
@@ -540,9 +602,11 @@ def score(fit: FitDefinition, run_columns: RunColumns) -> Score:
             (:func:`mimic_bench.training.run_columns`).
 
     Raises:
+        BenchmarkError: If ``fit`` is a check definition (never an objective).
         TrainingError: If the fit definition has no masked column, or the run's columns lack a
             fitted statistic.
     """
+    _refuse_check_definition(fit, "score()")
     _require_masked(fit)
     parts = []
     for statistic, observed, value in _masked(fit, run_columns):
@@ -633,9 +697,11 @@ def consistency(fit: FitDefinition, run_columns: RunColumns) -> Consistency:
     labelled by its second-largest ``I_k`` against the fit's cut.
 
     Raises:
+        BenchmarkError: If ``fit`` is a check definition (never an objective).
         TrainingError: If the fit definition has no masked column, or the run's columns lack a
             fitted statistic.
     """
+    _refuse_check_definition(fit, "consistency()")
     _require_masked(fit)
     names, values, missing, floored = [], [], [], []
     for statistic, observed, value in _masked(fit, run_columns):
@@ -664,6 +730,286 @@ def consistency(fit: FitDefinition, run_columns: RunColumns) -> Consistency:
         missing=tuple(missing),
         floored=tuple(floored),
     )
+
+
+# The held-back check.
+
+
+@dataclass(frozen=True)
+class CheckedPoint:
+    """One observed point of a held-back statistic, compared with a run.
+
+    Attributes:
+        statistic, label: The point's column.
+        rows: The table rows the point stands for (from its provenance), or None.
+        y: The run's value (or floored value; NaN without one).
+        target, sigma_obs: The point's observed value and sigma.
+        sigma_disc: Its statistic's discrepancy sigma.
+        variance: The run's noise variance (floored; NaN without a value).
+        residual: ``(y - z_p) / sqrt(sigma_p^2 + sigma_disc^2 + V)`` (NaN without a value).
+        chi2: ``residual^2`` (``+inf`` without a value).
+        floored: Whether ``y`` is the count-floored value.
+    """
+
+    statistic: str
+    label: str
+    rows: tuple[int, ...] | None
+    y: float
+    target: float
+    sigma_obs: float
+    sigma_disc: float
+    variance: float
+    residual: float
+    chi2: float
+    floored: bool
+
+    @property
+    def has_value(self) -> bool:
+        return math.isfinite(self.y)
+
+    def beyond(self, sigma_limit: float) -> bool:
+        """Whether ``|residual|`` exceeds ``sigma_limit``; a point without a model value is beyond
+        (its ``I`` is ``+inf`` under the zero-count rule)."""
+        return not self.has_value or abs(self.residual) > sigma_limit
+
+    def as_json(self, sigma_limit: float) -> dict[str, Any]:
+        return {
+            "label": self.label,
+            "rows": None if self.rows is None else list(self.rows),
+            "y": _number(self.y),
+            "target": self.target,
+            "sigma_obs": self.sigma_obs,
+            "sigma_disc": self.sigma_disc,
+            "variance": _number(self.variance),
+            "residual": _number(self.residual),
+            "chi2": _number(self.chi2),
+            "floored": self.floored,
+            "has_value": self.has_value,
+            "beyond_sigma_limit": self.beyond(sigma_limit),
+        }
+
+
+@dataclass(frozen=True)
+class CheckedStatistic:
+    """One held-back statistic's comparison with a run.
+
+    Attributes:
+        name: The statistic.
+        declared: Its declared columns.
+        masked: The check definition's masked columns of it.
+        points: Every observed point, each compared on its own (rows never combined).
+        without_real_data: ``(label, note)`` of each masked column without an observed value.
+        by_rows: Whether its points are its target kind's ``observed_rows`` (one per matched row).
+        chi2_per_point_limit, sigma_limit: The thresholds judged against, as passed in.
+    """
+
+    name: str
+    declared: int
+    masked: int
+    points: tuple[CheckedPoint, ...]
+    without_real_data: tuple[tuple[str, str | None], ...]
+    by_rows: bool
+    chi2_per_point_limit: float
+    sigma_limit: float
+
+    @property
+    def chi2(self) -> float:
+        """The sum of the points' chi^2 (``+inf`` when a point has no model value; 0 with no
+        point)."""
+        if not all(point.has_value for point in self.points):
+            return math.inf
+        return math.fsum(point.chi2 for point in self.points)
+
+    @property
+    def chi2_per_point(self) -> float:
+        """:attr:`chi2` over the number of points (NaN with no point)."""
+        return self.chi2 / len(self.points) if self.points else math.nan
+
+    @property
+    def beyond(self) -> int:
+        """The points whose ``|residual|`` exceeds :attr:`sigma_limit` (or that have no model
+        value)."""
+        return sum(point.beyond(self.sigma_limit) for point in self.points)
+
+    @property
+    def without_model_value(self) -> tuple[str, ...]:
+        """The labels of the points without a model value (repeated per row)."""
+        return tuple(point.label for point in self.points if not point.has_value)
+
+    @property
+    def passes(self) -> bool | None:
+        """Whether ``chi2_per_point <= chi2_per_point_limit`` and no point is beyond
+        :attr:`sigma_limit`; None (not judged) with no point."""
+        if not self.points:
+            return None
+        return self.chi2_per_point <= self.chi2_per_point_limit and self.beyond == 0
+
+    def as_json(self) -> dict[str, Any]:
+        with_data = self.masked - len(self.without_real_data)
+        return {
+            "statistic": self.name,
+            "points_from": "observed_rows" if self.by_rows else "observed",
+            "denominators": {
+                "declared_columns": self.declared,
+                "masked_columns": self.masked,
+                "columns_with_real_data": with_data,
+                "columns_without_real_data": len(self.without_real_data),
+                "points": len(self.points),
+            },
+            "chi2": _number(self.chi2),
+            "chi2_per_point": _number(self.chi2_per_point),
+            "chi2_per_point_limit": self.chi2_per_point_limit,
+            "points_beyond_sigma_limit": self.beyond,
+            "sigma_limit": self.sigma_limit,
+            "passes": self.passes,
+            "without_model_value": list(self.without_model_value),
+            "without_real_data": [
+                {"label": label, "note": note} for label, note in self.without_real_data
+            ],
+            "points": [point.as_json(self.sigma_limit) for point in self.points],
+        }
+
+
+@dataclass(frozen=True)
+class Check:
+    """What :func:`check` returns.
+
+    Attributes:
+        key: The run key.
+        statistics: Each held-back statistic's comparison, in the check definition's order.
+        chi2_per_point_limit, sigma_limit: The thresholds, as passed in.
+    """
+
+    key: str
+    statistics: tuple[CheckedStatistic, ...]
+    chi2_per_point_limit: float
+    sigma_limit: float
+
+    def as_json(self) -> dict[str, Any]:
+        return {
+            "key": self.key,
+            "rule": CHECK_NOTE,
+            "chi2_per_point_limit": self.chi2_per_point_limit,
+            "sigma_limit": self.sigma_limit,
+            "statistics": [statistic.as_json() for statistic in self.statistics],
+        }
+
+
+def _refuse_check_definition(fit: Any, what: str) -> None:
+    """Refuse a check definition where an objective is wanted (a score, a consistency label, a
+    swarm): held-back statistics never enter an objective.
+
+    Raises:
+        BenchmarkError: Naming the check definition and ``what``.
+    """
+    if isinstance(fit, CheckDefinition):
+        raise BenchmarkError(
+            f"check definition {fit.name!r} ({fit.source}) given to {what}: a check definition's "
+            "held-back statistics are never an objective; give a fit definition"
+        )
+
+
+def _limit(value: Any, name: str) -> float:
+    """A threshold: a finite positive number."""
+    ok = not isinstance(value, bool) and isinstance(value, (int, float))
+    if not (ok and math.isfinite(value) and value > 0):
+        raise BenchmarkError(f"{name} {value!r} is not a finite positive number")
+    return float(value)
+
+
+def check(
+    check_definition: CheckDefinition,
+    run_columns: RunColumns,
+    *,
+    chi2_per_point_limit: float,
+    sigma_limit: float,
+) -> Check:
+    """A run compared with a check definition's held-back statistics (see the module docstring).
+
+    Per statistic and per observed point p of a masked column k (one per matched table row when
+    the target kind has ``observed_rows``), the residual ``r_p = (y_k - z_p) / sqrt(sigma_p^2 +
+    sigma_disc^2 + V_k)`` and ``chi2_p = r_p^2``, ``V_k`` floored at :data:`VARIANCE_FLOOR` as
+    training floors it, under the zero-count rule (a point whose column has no model value has
+    ``chi2_p = +inf`` and is beyond any limit); per statistic, ``chi^2`` per point (the sum over its
+    points over their number), the points with ``|r_p| > sigma_limit`` and the masked columns
+    without real data (no observed value), judged against the thresholds passed in (D4's
+    benchmark thresholds, ``chi^2`` per point at most 1.5 and no point beyond 3 sigma, are the
+    caller's). Rows are never combined: each point is its own comparison.
+
+    Args:
+        check_definition: The check definition
+            (:func:`~mimic_bench.fit_definition.load_check_definition`).
+        run_columns: The run's columns of (at least) its statistics
+            (:func:`mimic_bench.training.run_columns`).
+        chi2_per_point_limit: A statistic passes only with ``chi^2`` per point at most this.
+        sigma_limit: ... and no point with ``|r_p|`` above this.
+
+    Raises:
+        BenchmarkError: If ``check_definition`` is not a check definition (a fit definition), has
+            no point at all, or a threshold is not a finite positive number.
+        TrainingError: If the run's columns lack a statistic of the check.
+    """
+    if not isinstance(check_definition, CheckDefinition):
+        raise BenchmarkError(
+            f"check() takes a check definition, not {type(check_definition).__name__}"
+        )
+    chi2_limit = _limit(chi2_per_point_limit, "the chi^2-per-point limit")
+    sigma = _limit(sigma_limit, "the sigma limit")
+    if not any(statistic.points for statistic in check_definition.statistics):
+        raise BenchmarkError(
+            f"check definition {check_definition.name!r} has no observed point to compare"
+        )
+    spec = check_definition.spec
+    results = []
+    for statistic in check_definition.statistics:
+        if statistic.name not in run_columns.statistics:
+            raise TrainingError(
+                f"run {run_columns.key}: no columns of statistic {statistic.name!r}"
+            )
+        columns = run_columns.statistics[statistic.name]
+        index = {column.label: i for i, column in enumerate(columns)}
+        floored = run_columns.floored.get(statistic.name)
+        points = []
+        for observed in statistic.points:
+            value = _value(columns, floored, index[observed.column.label])
+            if value.has_value:
+                denominator = observed.sigma**2 + statistic.sigma_disc**2 + value.variance
+                residual = (value.y - observed.value) / math.sqrt(denominator)
+                chi2 = residual**2
+            else:
+                residual, chi2 = math.nan, math.inf
+            rows = observed.provenance.get("rows")
+            points.append(
+                CheckedPoint(
+                    statistic.name,
+                    observed.column.label,
+                    tuple(int(row) for row in rows) if isinstance(rows, list) else None,
+                    value.y,
+                    float(observed.value),
+                    float(observed.sigma),
+                    float(statistic.sigma_disc),
+                    value.variance,
+                    residual,
+                    chi2,
+                    value.floored,
+                )
+            )
+        definition = next(s for s in spec.statistics if s.name == statistic.name)
+        results.append(
+            CheckedStatistic(
+                name=statistic.name,
+                declared=len(target_columns(definition)),
+                masked=len(statistic.mask),
+                points=tuple(points),
+                without_real_data=tuple(
+                    (entry.column.label, entry.note) for entry in statistic.without_value
+                ),
+                by_rows=statistic.by_rows,
+                chi2_per_point_limit=chi2_limit,
+                sigma_limit=sigma,
+            )
+        )
+    return Check(run_columns.key, tuple(results), chi2_limit, sigma)
 
 
 # The region and posterior a benchmark starts from.
@@ -1149,13 +1495,15 @@ def run_swarm(
         The :class:`SwarmRun`.
 
     Raises:
-        BenchmarkError: If a setting is refused.
+        BenchmarkError: If a setting is refused, or ``fit`` is a check definition (never an
+            objective).
         BenchmarkInterrupted: If SIGINT or SIGTERM halted a generation's runs.
         BenchmarkStopped: If a generation cannot go on (see the module docstring): a store,
             run-command or reader refusal (its cause chained, :attr:`BenchmarkStopped.stored`
             the sets stored before it) or a fatal error of the run command.
         ValueError: If ``store`` is not the spec's store (a caller's fault).
     """
+    _refuse_check_definition(fit, "run_swarm()")
     if Path(store) != Path(spec.store):
         raise ValueError(f"store {store} is not the spec's store {spec.store}")
     store = Path(store)
@@ -1877,3 +2225,168 @@ def _report(report, swarms, best, best_score, best_consistency, agreed, failed, 
     for point in failed:
         report(f"failed: run {point.key} ({point.set_name} {point.row_id}): {point.reason}")
     report(f"wrote {path}")
+
+
+# The check command.
+
+
+def checks_directory(store: Path, check_identity: str, key: str) -> Path:
+    """``<store>/checks/<check id>-<run key>``."""
+    return Path(store) / CHECKS / f"{check_identity}-{key}"
+
+
+def _benchmark_best_key(path: Path, spec: CalibrationSpec) -> tuple[str, str]:
+    """The best run's key a ``benchmark.json`` records, and the file's SHA-256.
+
+    Raises:
+        BenchmarkError: If the file is unreadable, not a benchmark of this layout, written for
+            another spec file (its SHA-256), or records no best run key.
+    """
+    data = _read_bytes(path)
+    try:
+        document = json.loads(data.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError) as exc:
+        raise BenchmarkError(f"{path}: not a benchmark.json ({exc})") from exc
+    if not isinstance(document, dict) or document.get("format_version") != FORMAT_VERSION:
+        raise BenchmarkError(f"{path}: not a benchmark.json of format version {FORMAT_VERSION}")
+    recorded = document.get("spec")
+    spec_sha256 = _file_sha256(spec.source)
+    if not isinstance(recorded, dict) or recorded.get("sha256") != spec_sha256:
+        raise BenchmarkError(
+            f"{path}: the benchmark was written for another spec file than {spec.source} "
+            f"(SHA-256 {spec_sha256})"
+        )
+    best = document.get("best")
+    key = best.get("key") if isinstance(best, dict) else None
+    if not isinstance(key, str) or not RUN_KEY_PATTERN.fullmatch(key):
+        raise BenchmarkError(f"{path}: records no best run key")
+    return key, sha256_bytes(data)
+
+
+def check_document(
+    spec: CalibrationSpec,
+    check_definition: CheckDefinition,
+    result: Check,
+    reducer_identity: str,
+    scoring_code: str,
+) -> dict[str, Any]:
+    """``check.json``'s content: deterministic in what the comparison rests on (see the module
+    docstring); how the run was named (a key or a benchmark's best) is not part of it."""
+    return {
+        "format_version": FORMAT_VERSION,
+        "spec": {"source": str(spec.source), "sha256": _file_sha256(spec.source)},
+        "reducer_set_identity": reducer_identity,
+        "check_definition": {
+            "name": check_definition.name,
+            "source": str(check_definition.source),
+            "sha256": _file_sha256(check_definition.source),
+            "identity": check_definition.identity,
+        },
+        "run": result.key,
+        "scoring_code_sha256": scoring_code,
+        "check": result.as_json(),
+        "manifest": CHECK_MANIFEST_NOTE,
+    }
+
+
+def check_command(
+    spec_path: Path,
+    repo_root: Path,
+    check_path: Path,
+    *,
+    run_key: str | None = None,
+    benchmark_file: Path | None = None,
+    chi2_per_point_limit: float = DEFAULT_CHECK_CHI2_PER_POINT,
+    sigma_limit: float = DEFAULT_CHECK_SIGMA,
+    report: Callable[[str], None] = print,
+) -> int:
+    """Run ``check`` (see the module docstring): compare one stored run (``run_key``, or the best
+    run ``benchmark_file`` records) with a check definition and write ``check.json``.
+
+    Returns:
+        0 when ``check.json`` is written (or already holds these bytes), whatever the verdicts.
+
+    Raises:
+        CalibrationSpecError, MetadataError, ExtensionError: If the spec is refused.
+        FitDefinitionError: If the check definition is refused.
+        BenchmarkError: If not exactly one of ``run_key`` and ``benchmark_file`` is given, the key
+            is not a run key, the benchmark file is refused, the store does not exist, the check
+            has no point, or ``check.json`` already holds other content.
+        TrainingError: If the run is not stored, not verified or has no reduction under the
+            spec's reducer set.
+        StoreLockedError: If the store is locked.
+    """
+    if (run_key is None) == (benchmark_file is None):
+        raise BenchmarkError("give exactly one of --run and --benchmark")
+    if run_key is not None and not RUN_KEY_PATTERN.fullmatch(str(run_key)):
+        raise BenchmarkError(f"--run {run_key!r} is not a run key (64 lowercase hex digits)")
+    chi2_per_point_limit = _limit(chi2_per_point_limit, "the chi^2-per-point limit")
+    sigma_limit = _limit(sigma_limit, "the sigma limit")
+    spec = load_calibration_spec(Path(spec_path), Path(repo_root))
+    check_definition = load_check_definition(Path(check_path), spec)
+    if not any(statistic.points for statistic in check_definition.statistics):
+        raise BenchmarkError(
+            f"check definition {check_definition.name!r} has no observed point to compare"
+        )
+    store = spec.store
+    if not store.is_dir():
+        raise BenchmarkError(f"{store}: the spec's run store does not exist")
+    if benchmark_file is not None:
+        key, digest = _benchmark_best_key(Path(benchmark_file), spec)
+        report(f"run {key}: the best run of {benchmark_file} (SHA-256 {digest})")
+    else:
+        key = str(run_key)
+    names = [statistic.name for statistic in check_definition.statistics]
+    with StoreLock(store):
+        columns = run_columns(spec, store, key, names)
+    statistics = [statistic for statistic in spec.statistics if statistic.name in names]
+    scoring_code = sha256_bytes(canonical_json(code_sha256(spec, statistics)).encode("utf-8"))
+    result = check(
+        check_definition,
+        columns,
+        chi2_per_point_limit=chi2_per_point_limit,
+        sigma_limit=sigma_limit,
+    )
+    document = check_document(
+        spec, check_definition, result, columns.reducer_set_identity, scoring_code
+    )
+    data = (json.dumps(document, indent=2, allow_nan=False) + "\n").encode("utf-8")
+    directory = checks_directory(store, check_definition.identity, key)
+    path = directory / CHECK_JSON
+    with StoreLock(store):
+        if path.exists():
+            if _read_bytes(path) != data:
+                raise BenchmarkError(
+                    f"{path} already holds a check of other content (a changed spec file, reducer "
+                    "set or scoring code since it was written); a written check.json is never "
+                    "replaced, so move it aside to keep both"
+                )
+            written = False
+        else:
+            directory.mkdir(parents=True, exist_ok=True)
+            _write_atomic(path, data)
+            written = True
+    _report_check(report, check_definition, result, path, written)
+    return EXIT_OK
+
+
+def _report_check(report, check_definition, result: Check, path: Path, written: bool) -> None:
+    """Print the check's outcome."""
+    report(
+        f"check {check_definition.name!r} ({check_definition.identity[:12]}) of run {result.key}: "
+        f"chi^2 per point limit {result.chi2_per_point_limit:g}, sigma limit "
+        f"{result.sigma_limit:g}"
+    )
+    for statistic in result.statistics:
+        verdict = {True: "passes", False: "fails", None: "not judged (no point)"}[statistic.passes]
+        report(
+            f"  {statistic.name}: {len(statistic.points)} points ({statistic.masked} masked "
+            f"columns, {len(statistic.without_real_data)} without real data), chi^2 per point "
+            f"{statistic.chi2_per_point:.4g}, {statistic.beyond} beyond {statistic.sigma_limit:g} "
+            f"sigma: {verdict}"
+        )
+        for label in statistic.without_model_value:
+            report(f"    {label}: no model value (chi^2 +inf)")
+        for label, note in statistic.without_real_data:
+            report(f"    {label}: no observed value ({note})")
+    report(f"{'wrote' if written else 'unchanged (already written)'} {path}")

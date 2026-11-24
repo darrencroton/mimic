@@ -106,6 +106,19 @@ Stages:
                             [--generations 12] [--workers 8] [--score-margin 2]
                             [--score-fraction 0.05] [--width-threshold 0.70]
                             [--r-threshold 0.5]
+  check           Compare one stored run with a check definition's held-back statistics (never
+                  an objective): the run named by its key, or the best run of a benchmark.json of
+                  the same spec file; per statistic and per observed point (each table row matched
+                  to a column its own point, rows never combined) the residual (y - z) / sqrt(
+                  sigma_obs^2 + sigma_disc^2 + V) and its chi^2 (a column without a run value at
+                  its count-floored value, else chi^2 +inf and beyond 3 sigma), per statistic the
+                  chi^2 per point and the points beyond 3 sigma against D4's thresholds (chi^2 per
+                  point at most 1.5, no point beyond 3 sigma) and the masked columns without real
+                  data; write, holding the store lock, <store>/checks/<check id>-<run key>/
+                  check.json (never replaced: a rerun giving the same bytes writes nothing, one
+                  giving other content is refused)
+                  check --spec <calibration spec> --check <check definition>
+                        (--run <key> | --benchmark <benchmark.json>)
 
 Options:
   --spec=<file>     Campaign spec (YAML), for example bench/mimic-bench/specs/sage16-smf.yaml
@@ -176,6 +189,10 @@ Options:
   --width-threshold=<x>  A parameter is constrained when its posterior 90% width is at most this
                     fraction of its searched range [default: 0.70] (benchmark)
   --r-threshold=<x> A parameter is degenerate above this |r| [default: 0.5] (benchmark)
+  --check=<file>    Check definition (YAML): held-back statistics with their error models,
+                    sigma_disc and masks, no weight and no implausibility_cut (check)
+  --run=<key>       The run to check: its key, 64 lowercase hex digits (check)
+  --benchmark=<file>  A benchmark.json of the same spec file, whose best run is checked (check)
   --version         Show the version
   --help            Show this help message
 
@@ -269,6 +286,16 @@ For benchmark:
   A change to what the run keys or scores rest on (a rebuild, changed trees, a reducer edit, an
   edited column transform) gives a new benchmark directory and needs new --seeds: the same seeds
   reuse the stored sets and stop, with exit 2, where a generation diverges
+For check:
+  0  check.json is written, or already holds the same bytes (whatever the statistics' verdicts)
+  1  a refused input: an invalid calibration spec, parameter metadata or check definition (a
+     statistic not held back, a weight or an implausibility_cut, a masked point without a finite
+     value or sigma), a refused extension file, a --run that is not a run key, a --benchmark file
+     unreadable, of another layout or spec file or without a best run key, a store that does not
+     exist, a run not stored, not verified or without a reduction under the spec's reducer set, a
+     check.json already holding other content, a locked store
+  2  anything else: a usage mistake (both or neither of --run and --benchmark among them), an
+     internal error
 """
 
 import sys

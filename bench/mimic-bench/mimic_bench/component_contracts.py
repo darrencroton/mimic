@@ -43,6 +43,19 @@ but cannot be compared with anything. A target kind (:class:`TargetKind`) has th
   a note saying why (:attr:`ObservedColumn.note`); an input it cannot serve at all is refused by
   raising :class:`ObservedError`. It must be pure, as every component method.
 
+A target kind may also have one optional capability, :data:`OBSERVED_ROWS` (found by attribute;
+the core never asks a target kind by its name):
+
+* ``observed_rows(target, target_columns, error_model) -> ObservedRows``: per
+  :class:`TargetColumn` (in the order given), a tuple of :class:`ObservedColumn`, one per table row
+  matched to the column (one for a column matched to one row), each row's value and sigma computed
+  exactly as for a column matched to that row alone, its provenance naming the row
+  (:class:`ObservedRows`). It serves a held-back check, where a column matched to several rows
+  (each snapshot to every survey's row holding its redshift, say) is compared row by row, the rows
+  never combined (``mimic_bench.fit_definition.load_check_definition``); a fit never uses it. A
+  target kind without it serves a check only through ``observed``, where such a column has no
+  value. It must be pure.
+
 A parsed target (what ``parse`` returns) is a frozen value with three attributes the core reads
 (:class:`ParsedTarget`): ``table_columns``, ``files`` and ``components``.
 
@@ -175,6 +188,10 @@ FLOORED_COLUMNS = "floored_columns"
 """The optional capability of a column transform: the columns with each empty one floored (see
 the module docstring)."""
 
+OBSERVED_ROWS = "observed_rows"
+"""The optional capability of a target kind: each column's observed value per matched table row
+(see the module docstring)."""
+
 TABLE_ROWS = "table_rows"
 """The capability of a table holding one row per column: :class:`TableRows`."""
 
@@ -297,6 +314,15 @@ class TargetKind(Protocol):
         self, target: Any, target_columns: tuple[TargetColumn, ...], error_model: ErrorModelUse
     ) -> Observed:
         """Per target column: the target value, its sigma and the provenance."""
+
+
+class RowsTargetKind(TargetKind, Protocol):
+    """A target kind with the optional :data:`OBSERVED_ROWS` capability."""
+
+    def observed_rows(
+        self, target: Any, target_columns: tuple[TargetColumn, ...], error_model: ErrorModelUse
+    ) -> ObservedRows:
+        """Per target column: one observed value per matched table row."""
 
 
 @dataclass(frozen=True)
@@ -687,6 +713,22 @@ class Observed:
     """
 
     columns: tuple[ObservedColumn, ...]
+    notes: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class ObservedRows:
+    """What a target kind's optional ``observed_rows`` returns.
+
+    Attributes:
+        columns: One tuple per target column, in the order given, of one :class:`ObservedColumn`
+            per table row matched to it (each with that column), in the match's row order: the
+            row's value and sigma as for a column matched to that row alone, the provenance naming
+            the row.
+        notes: Statistic-level reports, as :attr:`Observed.notes`.
+    """
+
+    columns: tuple[tuple[ObservedColumn, ...], ...]
     notes: tuple[str, ...]
 
 
