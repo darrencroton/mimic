@@ -95,6 +95,22 @@ Stages:
                     statistic the chi^2 per point and the points beyond 3 sigma against D4's
                     thresholds (1.5, 3) and the masked columns without real data; it writes
                     ``<store>/checks/<check id>-<run key>/check.json``, never replaced.
+    confirm         Re-run a benchmark's best point on another box of tree files and compare it,
+                    column by column, with its run on the spec's box: ``confirm --spec
+                    <calibration spec> --benchmark <benchmark.json> --box FIRST,LAST
+                    [--timeout-s 900]`` (:func:`mimic_bench.benchmark.confirm_command`). The point
+                    is stored as the one-row proposed set ``cf-<h>`` and run through the store on
+                    the spec with its box replaced (its own run key and reducer set); each column's
+                    difference is given in units of the larger noise sigma, written to
+                    ``<store>/benchmarks/<the benchmark's directory>/confirm-<h>.json``, never
+                    replaced.
+    rescore         Score every stored run compatible with a second fit definition by its score,
+                    with no new Mimic run: ``rescore --spec <calibration spec> --fit <fit
+                    definition> --emulator <id> [--n 131072] [--seed 0] [--substeps N]``
+                    (:mod:`mimic_bench.rescore`). It recomputes the fit's region on the emulator
+                    in memory, counts the incompatible runs by reason, chooses the best candidate
+                    with its consistency label and writes
+                    ``<store>/rescores/<fit id>/rescore.json`` (a rerun replaces it).
 
 Exit status is 0 on success, 1 when a stage's verdict is a fail (stages that give one) and 2
 on an error: an invalid spec, design or constraint table, an unreadable or altered file, a
@@ -173,7 +189,26 @@ definition, a ``--run`` that is not a run key, a ``--benchmark`` file unreadable
 or spec file or without a best run key, a store that does not exist, a run not stored, not verified
 or without a reduction under the spec's reducer set, a ``check.json`` already holding other
 content, a locked store); 2 otherwise (a usage mistake, both or neither of ``--run`` and
-``--benchmark`` among them, an unexpected exception).
+``--benchmark`` among them, an unexpected exception). ``confirm`` exits 0 when the confirmation run
+is verified and reduced and ``confirm-<h>.json`` is written or already holds the same comparison; 1
+for a refused input, before its set is stored (an invalid calibration spec or parameter metadata, a
+refused extension file, a store that does not exist, a box outside the simulation's files or equal
+to the spec's own, a ``--benchmark`` file unreadable, of another layout or spec file, without a best
+point, or not the ``benchmark.json`` the store holds in its directory, a recorded point the spec no
+longer maps to the recorded values, a best run key the spec no longer plans for that point on its
+own box (a rebuild, changed tree files or template since the benchmark), a best run not stored, not
+verified or without a reduction, a locked store); 2 otherwise (a usage mistake, ``--box`` not two
+comma-separated non-negative integers among them; a missing executable or an unreadable input of
+either box; after the set is stored, a store locked between the steps or another refusal of the run
+command, a failed run or one without a reduction, a changed input, an interruption, or a
+``confirm-<h>.json`` already holding another comparison; an unexpected exception). ``rescore`` exits
+0 when ``rescore.json`` is written, no candidate or an empty region included; 1 for a refused input
+(an invalid calibration spec, parameter metadata or fit definition, a refused extension file, a
+store that does not exist, an unknown or altered emulator, an emulator of another reducer set or
+inputs, training data whose identity is not the emulator's recorded one, ``--substeps`` refused as
+for ``sensitivity``, ``--n`` not a power of two, a seed above 2**32 - 1, a locked store); 2
+otherwise (a usage mistake, a missing executable or an unreadable input, the store's run count
+changed during the rescore, an unexpected exception).
 """
 
 from __future__ import annotations
@@ -200,6 +235,7 @@ from mimic_bench.benchmark import (
     BenchmarkStopped,
     benchmark_command,
     check_command,
+    confirm_command,
 )
 from mimic_bench.calibration_spec import CalibrationSpecError
 from mimic_bench.capture import (
@@ -224,6 +260,7 @@ from mimic_bench.posterior import (
 )
 from mimic_bench.provenance import read_spec_inputs
 from mimic_bench.region import DEFAULT_INERT, DEFAULT_N, RegionError, region_command
+from mimic_bench.rescore import RescoreError, RescoreStopped, rescore_command
 from mimic_bench.runfile import RunFileError
 from mimic_bench.sensitivity import (
     SensitivityError,
@@ -312,8 +349,10 @@ REFUSED_INPUT_ERRORS = (
     RegionError,
     PosteriorError,
     BenchmarkError,
+    RescoreError,
 )
-"""Errors the ``run``, ``emulate``, ``sensitivity``, ``region``, ``benchmark`` and ``check`` stages
+"""Errors the ``run``, ``emulate``, ``sensitivity``, ``region``, ``benchmark``, ``check``,
+``confirm`` and ``rescore`` stages
 report as ``error: <message>`` and exit status 1: an input the user can fix (only those stages
 raise them; an :class:`~mimic_bench.extensions.ExtensionError` is a refused extension file or a
 component breaking its contract, raised as a spec is loaded or a column transform is called; a
@@ -324,8 +363,9 @@ made as asked; a :class:`~mimic_bench.fit_definition.FitDefinitionError` or
 be made as asked; a :class:`~mimic_bench.sensitivity.SensitivityError` is a sensitivity analysis
 that cannot be made as asked; a :class:`~mimic_bench.region.RegionError` is a region or wave that
 cannot be made as asked; a :class:`~mimic_bench.posterior.PosteriorError` is a posterior that
-cannot be made as asked; a :class:`~mimic_bench.benchmark.BenchmarkError` is a benchmark or a
-check that cannot be made as asked)."""
+cannot be made as asked; a :class:`~mimic_bench.benchmark.BenchmarkError` is a benchmark, a
+check or a confirmation that cannot be made as asked; a :class:`~mimic_bench.rescore.RescoreError`
+is a rescore that cannot be made as asked)."""
 
 
 def _run_run(args: argparse.Namespace) -> int:
@@ -546,6 +586,55 @@ def _run_check(args: argparse.Namespace) -> int:
     except REFUSED_INPUT_ERRORS as exc:
         print(f"error: {exc}", file=sys.stderr)
         return EXIT_FAIL
+
+
+def _run_confirm(args: argparse.Namespace) -> int:
+    """Run the ``confirm`` stage: the benchmark's best point on another box, compared with its
+    run on the spec's box and written to ``confirm-<h>.json``."""
+    first, last = args.box
+    try:
+        return confirm_command(
+            args.spec, REPO_ROOT, args.benchmark, first, last, timeout_s=args.timeout_s
+        )
+    except REFUSED_INPUT_ERRORS as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return EXIT_FAIL
+    except (BenchmarkInterrupted, BenchmarkStopped, StoreError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return EXIT_ERROR
+    except KeyboardInterrupt:
+        print("error: interrupted (the set and run stored remain and are reused)", file=sys.stderr)
+        return EXIT_ERROR
+
+
+def _run_rescore(args: argparse.Namespace) -> int:
+    """Run the ``rescore`` stage: the stored runs compatible with a second fit definition, scored
+    by it, with no new Mimic run."""
+    try:
+        return rescore_command(
+            args.spec,
+            REPO_ROOT,
+            args.fit,
+            args.emulator,
+            n=args.n,
+            seed=args.seed,
+            substeps=args.substeps,
+        )
+    except REFUSED_INPUT_ERRORS as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return EXIT_FAIL
+    except (RescoreStopped, StoreError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return EXIT_ERROR
+
+
+def _box(text: str) -> tuple[int, int]:
+    """An argparse type: ``FIRST,LAST``, two non-negative integers (a usage mistake otherwise)."""
+    parts = text.split(",")
+    if len(parts) != 2:
+        raise argparse.ArgumentTypeError(f"{text!r} is not FIRST,LAST")
+    parse = _count(0)
+    return parse(parts[0].strip()), parse(parts[1].strip())
 
 
 def _seeds(text: str) -> tuple[int, ...]:
@@ -878,6 +967,58 @@ def build_parser() -> argparse.ArgumentParser:
         "--benchmark", type=Path, help="a benchmark.json of the same spec file: its best run"
     )
     check.set_defaults(handler=_run_check)
+
+    confirm = stages.add_parser(
+        "confirm",
+        help="the benchmark's best point re-run on another box and compared, column by column, "
+        "with its run on the spec's box",
+    )
+    confirm.add_argument("--spec", type=Path, required=True, help="calibration spec (YAML)")
+    confirm.add_argument(
+        "--benchmark",
+        type=Path,
+        required=True,
+        help="the benchmark.json (of the same spec file, held in its store) whose best point runs",
+    )
+    confirm.add_argument(
+        "--box",
+        type=_box,
+        required=True,
+        help="the tree files FIRST,LAST to run on, within the simulation's files (0,511 for the "
+        "whole Millennium box)",
+    )
+    confirm.add_argument(
+        "--timeout-s",
+        type=float,
+        default=RUN_TIMEOUT_S,
+        help=f"seconds the run may take (default {RUN_TIMEOUT_S:g})",
+    )
+    confirm.set_defaults(handler=_run_confirm)
+
+    rescore = stages.add_parser(
+        "rescore",
+        help="every stored run compatible with a second fit definition scored by it, the best "
+        "labelled, with no new Mimic run",
+    )
+    rescore.add_argument("--spec", type=Path, required=True, help="calibration spec (YAML)")
+    rescore.add_argument("--fit", type=Path, required=True, help="the second fit definition (YAML)")
+    rescore.add_argument("--emulator", required=True, help="the id of a stored emulator")
+    rescore.add_argument(
+        "--n",
+        type=_count(1),
+        default=DEFAULT_N,
+        help=f"the region's sample size, a power of two (default {DEFAULT_N})",
+    )
+    rescore.add_argument(
+        "--seed", type=_count(0), default=0, help="the region's sample seed (default 0)"
+    )
+    rescore.add_argument(
+        "--substeps",
+        type=_count(1),
+        help="the SubSteps value of the region and of the compatible runs (default the "
+        "template's)",
+    )
+    rescore.set_defaults(handler=_run_rescore)
     return parser
 
 

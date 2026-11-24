@@ -1,0 +1,403 @@
+"""Rescoring (:mod:`mimic_bench.rescore`): the stored runs compatible with a second fit definition
+scored by it, the best chosen and labelled, the others counted by reason, and no run started.
+
+The store is built once, on a fake Mimic root (:func:`common.fake_mimic_root`) carrying the test
+spec ``tests/specs/mini-store-test.yaml`` (files 0-7, SubSteps in [10, 20], the template's 10):
+
+* ``train``, 12 runs, six at SubSteps 10 and six above it, on which the emulator is fitted (those
+  not at SubSteps 10 are incompatible: another SubSteps);
+* ``cand``, three runs A, B and C at SubSteps 10 whose stored ``smf_z0`` values at the bins
+  centred on 9.55 and 10.05 are rewritten to ``z_k + a_k sqrt(D_k)``, ``D_k = sigma_obs_k^2 +
+  sigma_disc^2 + V_k`` (``V_k = LOG10E^2 / count``, count 10^6), so each column's chi^2 is
+  ``a_k^2`` (:data:`CANDIDATES`);
+* one run each with another executable, other tree-file bytes, another held-fixed template value
+(``GlobalBaryonFraction``), another box (files 0-3), a reduction only under another reducer set (the
+spec's smf_z0 of ``BulgeMass``), and a failed run; and a run directory whose record is not JSON.
+
+
+Worked by hand, with A = (1, 1), B = (0.5, 2) and C = (1.5, 0.5):
+
+* under F1 (weight 1, both bins): A 1 + 1 = 2, B 0.25 + 4 = 4.25, C 2.25 + 0.25 = 2.5, so A, 2;
+* under F2 (weight 2, the 10.05 bin only): A 2 x 1 = 2, B 2 x 4 = 8, C 2 x 0.25 = 0.5, so C,
+  0.5, consistent (its one I is 0.5, below the cut 3).
+
+The fake runs' own values lie far from the targets, so they score far above both (asserted).
+"""
+
+import contextlib
+import copy
+import io
+import json
+import math
+import os
+import re
+import sys
+import unittest
+from unittest import mock
+
+import numpy as np
+import yaml
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+import mimic_bench.cli as cli  # noqa: E402
+import mimic_bench.rescore as rescore_module  # noqa: E402
+from common import (  # noqa: E402
+    FAKE_MIMIC_MODE,
+    FAKE_MIMIC_RUNS,
+    class_tmp_path,
+    fake_calibration_mimic_script,
+    fake_mimic_root,
+    write_proposed_design,
+)
+from mimic_bench.calibration_spec import load_calibration_spec, with_box  # noqa: E402
+from mimic_bench.fit_definition import load_fit_definition  # noqa: E402
+from mimic_bench.multi_emulator import emulate_command  # noqa: E402
+from mimic_bench.reduction import reducer_set_identity  # noqa: E402
+from mimic_bench.rescore import (  # noqa: E402
+    NO_RECORD,
+    OTHER_BOX,
+    OTHER_EXECUTABLE,
+    OTHER_HELD_FIXED,
+    OTHER_INPUTS,
+    OTHER_SUBSTEPS,
+)
+from mimic_bench.statistic_columns import LOG10E  # noqa: E402
+from mimic_bench.statistics import load_mimic_helpers  # noqa: E402
+from mimic_bench.store import StoreLock, prepare_inputs, run_set, stored_design  # noqa: E402
+from mimic_bench.training import run_columns  # noqa: E402
+from test_store import raw_mini_spec  # noqa: E402
+
+TABLE_LINEAR = {"kind": "table_linear", "column": "sigma_phi"}
+SIGMA_DISC = 0.1
+COUNT = 1.0e6
+CENTRES = (9.55, 10.05)
+
+CANDIDATES = {"A": (1.0, 1.0), "B": (0.5, 2.0), "C": (1.5, 0.5)}
+"""Each candidate's residual in units of its denominator at the 9.55 and 10.05 bins."""
+
+SUBSTEPS = 10
+"""The template's SubSteps, which the rescore resolves by default."""
+
+SAVED_EMULATOR = re.compile(r"emulator ([0-9a-f]{64}) \(")
+
+
+def fit_of(centres, weight) -> dict:
+    return {
+        "name": f"fit {weight}",
+        "statistics": [
+            {
+                "name": "smf_z0",
+                "weight": weight,
+                "sigma_disc": SIGMA_DISC,
+                "error_model": TABLE_LINEAR,
+                "mask": {"centres": list(centres)},
+            }
+        ],
+        "implausibility_cut": 3,
+    }
+
+
+def at_substeps_10(rng, rows: int) -> list:
+    """``rows`` unit points of the 13 searched parameters, the drawn SubSteps coordinate 0 (10)."""
+    return [[*rng.random(13).tolist(), 0.0] for _ in range(rows)]
+
+
+class RescoreCase(unittest.TestCase):
+    """The store of the module docstring, built once; F1 and F2 rescored once."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.base = class_tmp_path(cls)
+        raw = raw_mini_spec()
+        raw["store"] = str(cls.base / "store")
+        cls.spec_path = cls.base / "spec.yaml"
+        cls.spec_path.write_text(yaml.safe_dump(raw, sort_keys=False))
+        cls.root = fake_mimic_root(
+            cls.base, fake_calibration_mimic_script(), calibration_spec=cls.spec_path
+        )
+        spec = cls.spec = load_calibration_spec(cls.spec_path, cls.root)
+        cls.store = spec.store
+        cls.identity = reducer_set_identity(spec, load_mimic_helpers(cls.root))
+        rng = np.random.default_rng(5)
+        cls.sets = {}
+
+        def run(spec_used, name, points):
+            write_proposed_design(spec_used, name, points)
+            outcome = run_set(spec_used, name, workers=4, report=lambda _: None)
+            cls.sets[name] = [key for _, key in outcome.rows]
+            return outcome
+
+        # Another executable.
+        executable = cls.root / "mimic"
+        script = executable.read_text()
+        executable.write_text(script + "# another build\n")
+        run(spec, "v-exe", at_substeps_10(rng, 1))
+        executable.write_text(script)
+        # Other tree-file bytes (restored after the run).
+        inputs = prepare_inputs(spec)
+        tree = inputs.tree_directory / sorted(inputs.trees["files"])[0]
+        tree.write_bytes(b"x")
+        run(spec, "v-inputs", at_substeps_10(rng, 1))
+        tree.write_bytes(b"")
+        # Another held-fixed template value (restored after the run).
+        template = spec.template.read_text()
+        assert template.count("GlobalBaryonFraction: 0.17") == 1
+        spec.template.write_text(
+            template.replace("GlobalBaryonFraction: 0.17", "GlobalBaryonFraction: 0.18")
+        )
+        run(spec, "v-held", at_substeps_10(rng, 1))
+        spec.template.write_text(template)
+        # Another box.
+        run(with_box(spec, 0, 3), "v-box", at_substeps_10(rng, 1))
+        # A reduction under another reducer set only: the same run file, smf_z0 of BulgeMass.
+        other = copy.deepcopy(raw)
+        other["statistics"][0]["property"] = "BulgeMass"
+        other_path = cls.base / "other-edges.yaml"
+        other_path.write_text(yaml.safe_dump(other, sort_keys=False))
+        run(load_calibration_spec(other_path, cls.root), "v-reducer", at_substeps_10(rng, 1))
+        # A failed run.
+        (cls.root / FAKE_MIMIC_MODE).write_text("exit1")
+        run(spec, "v-fail", at_substeps_10(rng, 1))
+        (cls.root / FAKE_MIMIC_MODE).unlink()
+        # The training runs, at drawn SubSteps, and the emulator.
+        drawn = [0.0] * 6 + rng.uniform(0.3, 1.0, 6).tolist()  # SubSteps 10, then 12 to 20
+        points = [[*rng.random(13).tolist(), u] for u in drawn]
+        outcome = run(spec, "train", points)
+        assert outcome.status == 0
+        with StoreLock(cls.store):
+            design = stored_design(spec, cls.store, "train")
+        cls.train_at_10 = [
+            key
+            for row, key in zip(design.rows, cls.sets["train"], strict=True)
+            if int(row.value("SubSteps")) == SUBSTEPS
+        ]
+        assert len(cls.train_at_10) == 6
+        lines = []
+        status = emulate_command(
+            cls.spec_path, cls.root, ["train"], restarts=0, report=lines.append
+        )
+        assert status == 0, lines
+        cls.emulator = next(m.group(1) for m in map(SAVED_EMULATOR.match, lines) if m)
+        # The candidates, their values rewritten.
+        outcome = run(spec, "cand", at_substeps_10(rng, 3))
+        assert outcome.status == 0
+        cls.f1_path = cls.base / "f1.yaml"
+        cls.f1_path.write_text(yaml.safe_dump(fit_of(CENTRES, 1), sort_keys=False))
+        cls.f2_path = cls.base / "f2.yaml"
+        cls.f2_path.write_text(yaml.safe_dump(fit_of(CENTRES[1:], 2), sort_keys=False))
+        observed = load_fit_definition(cls.f1_path, spec).observed("smf_z0")
+        cls.candidates = dict(zip(CANDIDATES, cls.sets["cand"], strict=True))
+        for name, key in cls.candidates.items():
+            cls.rewrite(key, observed, CANDIDATES[name])
+        # A run directory whose record is not JSON.
+        cls.corrupt = "f" * 64
+        (cls.store / "runs" / cls.corrupt).mkdir()
+        (cls.store / "runs" / cls.corrupt / "record.json").write_text("not json")
+
+        cls.logged = cls.runs_logged()
+        cls.f2 = cls.rescore(cls.f2_path)
+        cls.f1 = cls.rescore(cls.f1_path)
+
+    @classmethod
+    def rewrite(cls, key, observed, residuals):
+        """Set the run's smf_z0 value at each observed column to z + a sqrt(D) (count 10^6)."""
+        path = cls.store / "runs" / key / "reductions" / f"{cls.identity}.json"
+        document = json.loads(path.read_text())
+        with StoreLock(cls.store):
+            labels = [
+                c.label
+                for c in run_columns(cls.spec, cls.store, key, ["smf_z0"]).statistics["smf_z0"]
+            ]
+        entry = document["statistics"]["smf_z0"]
+        for column, a in zip(observed, residuals, strict=True):
+            index = labels.index(column.column.label)
+            denominator = column.sigma**2 + SIGMA_DISC**2 + LOG10E**2 / COUNT
+            entry["counts"][index] = COUNT
+            entry["phi"][index] = 10.0 ** (column.value + a * math.sqrt(denominator))
+        path.write_text(json.dumps(document, indent=2))
+
+    @classmethod
+    def runs_logged(cls) -> int:
+        path = cls.root / FAKE_MIMIC_RUNS
+        return len(path.read_text().splitlines()) if path.exists() else 0
+
+    @classmethod
+    def main(cls, *argv):
+        out, err = io.StringIO(), io.StringIO()
+        with mock.patch.object(cli, "REPO_ROOT", cls.root):
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                status = cli.main(list(argv))
+        return status, out.getvalue(), err.getvalue()
+
+    @classmethod
+    def rescore(cls, fit_path, *arguments):
+        argv = ["rescore", "--spec", str(cls.spec_path), "--fit", str(fit_path)]
+        argv += ["--emulator", cls.emulator, "--n", "256", *arguments]
+        status, out, err = cls.main(*argv)
+        assert status == 0, err + out
+        fit = load_fit_definition(fit_path, cls.spec)
+        path = cls.store / "rescores" / fit.identity / "rescore.json"
+        return {"out": out, "path": path, "document": json.loads(path.read_text()), "fit": fit}
+
+    def stored_runs(self) -> int:
+        return sum(
+            1 for path in (self.store / "runs").iterdir() if (path / "record.json").is_file()
+        )
+
+
+class TestRescore(RescoreCase):
+    def test_known_good_the_hand_worked_best_under_f2(self):
+        document = self.f2["document"]
+        best = document["best"]
+        self.assertEqual(best["key"], self.candidates["C"])
+        self.assertAlmostEqual(best["score"], 0.5, places=9)  # 2 x 0.5^2
+        self.assertEqual(best["label"], "consistent")
+        self.assertAlmostEqual(best["consistency"]["second_largest"], 0.5, places=9)
+        scores = {c["key"]: c["score"] for c in document["candidates"]["runs"]}
+        self.assertAlmostEqual(scores[self.candidates["A"]], 2.0, places=9)  # 2 x 1^2
+        self.assertAlmostEqual(scores[self.candidates["B"]], 8.0, places=9)  # 2 x 2^2
+        for key in self.train_at_10:
+            self.assertGreater(scores[key], 8.0)
+        [entry] = [c for c in document["candidates"]["runs"] if c["key"] == best["key"]]
+        self.assertEqual(best["parameters"], entry["parameters"])
+        self.assertEqual(
+            sorted(best["parameters"]), sorted(p.name for p in self.spec.parameters.searched)
+        )
+        self.assertIn(f"best: run {self.candidates['C']}, score 0.5", self.f2["out"])
+
+    def test_known_good_the_first_fit_picks_its_own_best(self):
+        """The same runs under F1 (both bins, weight 1): A, 1 + 1 = 2."""
+        best = self.f1["document"]["best"]
+        self.assertEqual(best["key"], self.candidates["A"])
+        self.assertAlmostEqual(best["score"], 2.0, places=9)
+        scores = {c["key"]: c["score"] for c in self.f1["document"]["candidates"]["runs"]}
+        self.assertAlmostEqual(scores[self.candidates["B"]], 4.25, places=9)
+        self.assertAlmostEqual(scores[self.candidates["C"]], 2.5, places=9)
+
+    def test_known_bad_incompatible_runs_counted_by_reason(self):
+        document = self.f2["document"]
+        candidates = {c["key"] for c in document["candidates"]["runs"]}
+        self.assertEqual(candidates, set(self.candidates.values()) | set(self.train_at_10))
+        self.assertEqual(document["candidates"]["count"], len(candidates))
+        reasons = {e["key"]: e["reason"] for e in document["incompatible"]["runs"]}
+        [exe] = self.sets["v-exe"]
+        [inputs] = self.sets["v-inputs"]
+        [held] = self.sets["v-held"]
+        [box] = self.sets["v-box"]
+        [reducer] = self.sets["v-reducer"]
+        [failed] = self.sets["v-fail"]
+        self.assertEqual(reasons[exe], OTHER_EXECUTABLE)
+        self.assertEqual(reasons[inputs], OTHER_INPUTS)
+        self.assertEqual(reasons[held], OTHER_HELD_FIXED)
+        self.assertEqual(reasons[box], OTHER_BOX)
+        self.assertEqual(
+            reasons[reducer], f"no reduction under the reducer-set identity {self.identity}"
+        )
+        self.assertRegex(reasons[failed], r"^not verified \(latest attempt \w+\)$")
+        self.assertEqual(reasons[self.corrupt], NO_RECORD)
+        details = {e["key"]: e["detail"] for e in document["incompatible"]["runs"]}
+        self.assertIn("GlobalBaryonFraction '0.18', not '0.17'", details[held])
+        other_substeps = [k for k in self.sets["train"] if k not in self.train_at_10]
+        for key in other_substeps:
+            self.assertEqual(reasons[key], OTHER_SUBSTEPS)
+        counts = document["incompatible"]["by_reason"]
+        self.assertEqual(counts[OTHER_SUBSTEPS], len(other_substeps))
+        for reason in (OTHER_EXECUTABLE, OTHER_INPUTS, OTHER_HELD_FIXED, OTHER_BOX, NO_RECORD):
+            self.assertEqual(counts[reason], 1)
+        self.assertEqual(sum(counts.values()), document["incompatible"]["count"])
+        self.assertEqual(
+            document["candidates"]["count"] + document["incompatible"]["count"],
+            document["store_runs"]["scanned"],
+        )
+
+    def test_starts_no_run_and_writes_no_region(self):
+        document = self.f2["document"]
+        runs = document["store_runs"]
+        self.assertEqual(runs["before"], runs["after"])
+        self.assertEqual(runs["before"], self.stored_runs())
+        self.assertEqual(self.runs_logged(), self.logged)
+        self.assertFalse((self.store / "regions").exists())
+        self.assertFalse((self.store / ".lock").exists())
+        self.assertIn("no run started", self.f2["out"])
+
+    def test_records_what_it_rests_on(self):
+        document = self.f2["document"]
+        fit = self.f2["fit"]
+        self.assertEqual(self.f2["path"].parent.name, fit.identity)
+        self.assertEqual(document["fit_definition"]["identity"], fit.identity)
+        self.assertEqual(document["emulator"], self.emulator)
+        self.assertRegex(document["training"]["identity"], "^[0-9a-f]{64}$")
+        self.assertEqual(
+            document["region"]["settings"], {"n": 256, "seed": 0, "substeps": 10, "inert": 0.5}
+        )
+        compatible = document["compatible_with"]
+        self.assertEqual((compatible["box"], compatible["substeps"]), ([0, 7], SUBSTEPS))
+        self.assertEqual(compatible["reducer_set_identity"], self.identity)
+        self.assertEqual(compatible["held_fixed"]["GlobalBaryonFraction"], "0.17")
+        masked = document["region"]["masked_columns"]
+        self.assertEqual(masked["declared"], 1)
+
+    def test_a_rerun_replaces_the_file(self):
+        result = self.rescore(self.f2_path, "--seed", "1")
+        self.assertEqual(result["path"], self.f2["path"])
+        self.assertEqual(result["document"]["region"]["settings"]["seed"], 1)
+        self.assertEqual(result["document"]["best"]["key"], self.candidates["C"])
+
+    def test_known_bad_a_run_count_change_writes_nothing_and_exits_2(self):
+        before = self.f1["path"].read_bytes()
+        real = rescore_module.stored_run_keys
+        calls = []
+
+        def growing(store):
+            calls.append(store)
+            keys = real(store)
+            return keys if len(calls) == 1 else [*keys, "e" * 64]
+
+        with mock.patch.object(rescore_module, "stored_run_keys", growing):
+            status, _, err = self.main(
+                "rescore",
+                "--spec",
+                str(self.spec_path),
+                "--fit",
+                str(self.f1_path),
+                "--emulator",
+                self.emulator,
+                "--n",
+                "256",
+            )
+        self.assertEqual(status, 2, err)
+        self.assertIn("another command stored runs meanwhile", err)
+        self.assertEqual(self.f1["path"].read_bytes(), before)
+
+    def test_known_bad_refused_inputs_exit_1(self):
+        base = ["rescore", "--spec", str(self.spec_path), "--fit", str(self.f2_path)]
+        for arguments, fragment in (
+            (["--emulator", "0" * 64], "0" * 64),
+            (["--emulator", self.emulator, "--substeps", "30"], "outside the spec's substeps"),
+            (["--emulator", self.emulator, "--n", "100"], "power of two"),
+        ):
+            with self.subTest(arguments=arguments):
+                status, _, err = self.main(*base, *arguments)
+                self.assertEqual(status, 1, err)
+                self.assertIn(fragment, err)
+        missing = self.base / "no-store.yaml"
+        raw = yaml.safe_load(self.spec_path.read_text())
+        raw["store"] = str(self.base / "absent")
+        missing.write_text(yaml.safe_dump(raw, sort_keys=False))
+        status, _, err = self.main(
+            "rescore",
+            "--spec",
+            str(missing),
+            "--fit",
+            str(self.f2_path),
+            "--emulator",
+            self.emulator,
+        )
+        self.assertEqual(status, 1, err)
+        self.assertIn("does not exist", err)
+
+
+if __name__ == "__main__":
+    unittest.main()

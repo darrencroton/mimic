@@ -1,5 +1,5 @@
-"""The benchmark: a particle swarm on the real model inside the non-implausible region, and the
-held-back check of a run.
+"""The benchmark: a particle swarm on the real model inside the non-implausible region, the
+held-back check of a run, and the confirmation of the best point on another box.
 
 Every evaluation is a stored Mimic run. The swarm (:mod:`mimic_bench.swarm`) moves in the unit
 coordinates of the searched parameters, inside the region's bounding box (the whole box when the
@@ -163,9 +163,44 @@ writes nothing, and one whose content differs otherwise (a changed spec file, re
 scoring code) is refused (exit 1), naming the fields that differ. It exits 0 when the file is
 written or unchanged, whatever the verdicts.
 
+The confirm command (:func:`confirm_command`, ``mimic-bench.py confirm --spec S --benchmark FILE
+--box FIRST,LAST [--timeout-s 900]``) re-runs a benchmark's best point on another box of tree files
+(the whole Millennium box, 0-511, say) and compares it with the same point's run on the spec's box.
+The spec is loaded and its box replaced in memory (:func:`mimic_bench.calibration_spec.with_box`,
+refused, exit 1, when the box is not within the simulation's files or is the spec's own). The point
+is the one ``benchmark.json`` records (:func:`read_benchmark_best`: the file must be the
+``benchmark.json`` the spec's store holds in its directory, of the same spec file): a one-row
+proposed set ``cf-<h>`` (:func:`confirm_set_name`, ``<h>`` the first 12 hex digits of the SHA-256 of
+the canonical JSON of the benchmark file's SHA-256 and the box, :func:`confirm_hash`) built from its
+recorded unit coordinates at the benchmark's SubSteps (:func:`confirm_design`), so its physical
+values are the benchmark run's bit for bit (checked) and, on the spec's box, its run key is the
+benchmark's best key (checked, holding the store lock, before anything is stored: a rebuild, changed
+tree files or template since the benchmark is refused). On the declared box the run has its own key
+(the box is in the key) and its own reducer-set identity (the volume is in it). Before the set is
+stored, the best run's columns on the spec's box are read (refused, exit 1, when it is not stored,
+verified and reduced) and the declared box's inputs are hashed. The set is stored
+(:func:`~mimic_bench.store.store_proposed_set`) and run through the store
+(:func:`~mimic_bench.store.run_set` on the box-overridden spec, checked to plan its key with the
+executable, inputs and reducer set hashed before), with the same lock sequence as a swarm's
+generation; a stored run is reused, and a key whose latest attempt failed is run again as a new
+attempt (``retry_failed``: the ``run`` command cannot retry it, since its spec has the spec's own
+box), so a rerun after a failure retries the run. Every column of every statistic of the two runs is
+then compared (:func:`compare_runs`, :data:`CONFIRM_NOTE`): each value under the zero-count rule and
+the difference ``(y_box - y_spec_box) / sqrt(max(V_spec_box, V_box))`` in units of the larger noise
+sigma. The comparison is written to ``<store>/benchmarks/<benchmark directory>/confirm-<h>.json``
+(the PM's plan decision D3, the ``<h>`` of the set's name) holding the spec and benchmark files with
+their SHA-256, the two boxes, both runs' keys, reducer-set identities, executable and inputs, the
+scoring code's SHA-256 and every column; it is never replaced: a rerun whose content equals it but
+for the paths (:data:`CONFIRM_PATH_FIELDS`) writes nothing, and other content stops the command
+(exit 2, the run already made). It exits 0 when the file is written or unchanged; 2 when the run
+fails or has no reduction, the store is locked between the steps or the run command refuses the set
+after it is stored, an input changes, or the run is interrupted (the set and run stored remain and
+are reused).
+
 Usage:
     status = benchmark_command(spec_path, repo_root, fit_path, emulator_id, region_dir)
     status = check_command(spec_path, repo_root, check_path, run_key=key)
+    status = confirm_command(spec_path, repo_root, benchmark_file, 0, 511)
 """
 
 from __future__ import annotations
@@ -180,7 +215,12 @@ from typing import Any, Callable, Mapping, Sequence
 
 import numpy as np
 import scipy
-from mimic_bench.calibration_spec import SUBSTEPS_KEY, CalibrationSpec, load_calibration_spec
+from mimic_bench.calibration_spec import (
+    SUBSTEPS_KEY,
+    CalibrationSpec,
+    load_calibration_spec,
+    with_box,
+)
 from mimic_bench.component_contracts import Column, ObservedColumn, canonical_json, target_columns
 from mimic_bench.design import (
     SUBSTEPS_COLUMN,
@@ -218,7 +258,9 @@ from mimic_bench.store import (
     PlannedKeysChanged,
     StoreError,
     StoreLock,
+    StoreLockedError,
     _write_atomic,
+    plan_runs,
     prepare_inputs,
     read_record,
     run_set,
@@ -2424,4 +2466,481 @@ def _report_check(report, check_definition, result: Check, path: Path, written: 
             report(f"    {label}: no model value (chi^2 +inf)")
         for label, note in statistic.without_real_data:
             report(f"    {label}: no observed value ({note})")
+    report(f"{'wrote' if written else 'unchanged (already written)'} {path}")
+
+
+# The confirm command.
+
+
+CONFIRM_PREFIX = "cf"
+"""The prefix of a confirmation's one-row proposed set."""
+
+CONFIRM_JSON_PREFIX = "confirm-"
+"""``<store>/benchmarks/<the benchmark's directory>/confirm-<h>.json``."""
+
+CONFIRM_INERT_SEED = 0
+"""The seed of the one-row set's inert coordinate (it reaches no run file, so no run key)."""
+
+FIT_IDENTITY_PATTERN = re.compile(r"[0-9a-f]{64}")
+SETTINGS_HASH_PATTERN = re.compile(r"[0-9a-f]{12}")
+
+CONFIRM_NOTE = (
+    "per column of every statistic: each run's value and noise variance from its column transform "
+    f"under the zero-count rule (a column without a run value takes its count-floored value when "
+    f"its transform gives one; the variance floored at {VARIANCE_FLOOR:g} as in training), and "
+    "difference = (y_box - y_spec_box) / sqrt(max(V_spec_box, V_box)), the difference in units of "
+    "the larger noise sigma (null when either run has no value)"
+)
+
+CONFIRM_MANIFEST_NOTE = (
+    "benchmarks/ is outside the store's manifest (runs/ and designs/); this file records the "
+    "SHA-256 of the spec and benchmark files"
+)
+
+CONFIRM_PATH_FIELDS = (("spec", "source"), ("benchmark", "file"))
+"""The fields of a confirmation file that spell a file's path (compared without them)."""
+
+
+@dataclass(frozen=True)
+class BenchmarkBest:
+    """The best point a ``benchmark.json`` records, as ``confirm`` reads it.
+
+    Attributes:
+        path, sha256: The file and its SHA-256.
+        key: The best run's key on the spec's box.
+        unit: Its searched parameters' unit coordinates, in the spec's order.
+        physical: Their physical values, as recorded.
+        substeps: The SubSteps value the benchmark ran at (its region's).
+        directory: ``<store>/benchmarks/<fit id>-<settings hash>``, the benchmark's directory.
+    """
+
+    path: Path
+    sha256: str
+    key: str
+    unit: tuple[float, ...]
+    physical: tuple[float, ...]
+    substeps: int
+    directory: Path
+
+
+def _physical_value(value: Any, where: str) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+        raise BenchmarkError(f"{where}: {value!r} is not a finite parameter value")
+    return float(value)
+
+
+def read_benchmark_best(path: Path, spec: CalibrationSpec) -> BenchmarkBest:
+    """The best point of a ``benchmark.json`` of ``spec``'s file, held in the spec's store.
+
+    Raises:
+        BenchmarkError: If the file is refused as :func:`check_command` refuses it (unreadable,
+            another layout or spec file, no best run key), changed while it was read, does not
+            search the spec's parameters, records no unit coordinate in [0, 1], finite physical
+            value or positive SubSteps for each, names no benchmark directory (its fit identity
+            and settings hash), or is not the ``benchmark.json`` the spec's store holds in that
+            directory (bytes compared).
+    """
+    path = Path(path)
+    key, digest = _benchmark_best_key(path, spec)
+    data = _read_bytes(path)
+    if sha256_bytes(data) != digest:
+        raise BenchmarkError(f"{path}: changed while it was read")
+    document = json.loads(data.decode("utf-8"))
+    names = [parameter.name for parameter in spec.parameters.searched]
+    if document.get("searched") != names:
+        raise BenchmarkError(f"{path}: searches {document.get('searched')!r}, the spec {names}")
+    best = document["best"]
+    unit, physical = best.get("unit"), best.get("physical")
+    if not isinstance(unit, dict) or not isinstance(physical, dict):
+        raise BenchmarkError(f"{path}: the best point records no unit and physical values")
+    if sorted(unit) != sorted(names) or sorted(physical) != sorted(names):
+        raise BenchmarkError(f"{path}: the best point does not give every searched parameter")
+    units = tuple(_unit_bound(unit[name], f"{path}: best unit {name}") for name in names)
+    values = tuple(_physical_value(physical[name], f"{path}: best {name}") for name in names)
+    substeps = document.get("substeps")
+    if isinstance(substeps, bool) or not isinstance(substeps, int) or substeps < 1:
+        raise BenchmarkError(f"{path}: SubSteps {substeps!r} is not a positive integer")
+    fit = document.get("fit_definition")
+    settings = document.get("settings")
+    fit_identity = fit.get("identity") if isinstance(fit, dict) else None
+    digest12 = settings.get("settings_sha256_12") if isinstance(settings, dict) else None
+    if not (
+        isinstance(fit_identity, str)
+        and FIT_IDENTITY_PATTERN.fullmatch(fit_identity)
+        and isinstance(digest12, str)
+        and SETTINGS_HASH_PATTERN.fullmatch(digest12)
+    ):
+        raise BenchmarkError(f"{path}: records no fit identity and settings hash")
+    directory = benchmark_directory(spec.store, fit_identity, digest12)
+    held = directory / BENCHMARK_JSON
+    if not held.is_file() or _file_sha256(held) != digest:
+        raise BenchmarkError(
+            f"{path}: not the benchmark.json the spec's store holds at {held} (a confirmation "
+            "is written beside the store's own benchmark)"
+        )
+    return BenchmarkBest(path, digest, key, units, values, int(substeps), directory)
+
+
+def confirm_hash(benchmark_sha256: str, first_file: int, last_file: int) -> str:
+    """The first 12 hex digits of the SHA-256 of the canonical JSON of the benchmark file's
+    SHA-256 and the box: ``{"benchmark_sha256": ..., "box": [first, last]}``."""
+    document = {"benchmark_sha256": benchmark_sha256, "box": [int(first_file), int(last_file)]}
+    return hashlib.sha256(canonical_json(document).encode("utf-8")).hexdigest()[:12]
+
+
+def confirm_set_name(hash12: str) -> str:
+    """``cf-<h>``."""
+    return f"{CONFIRM_PREFIX}-{hash12}"
+
+
+def confirm_design(spec: CalibrationSpec, best: BenchmarkBest, set_name: str) -> SobolDesign:
+    """The one-row proposed set of the benchmark's best point: its recorded unit coordinates,
+    the drawn SubSteps coordinate that maps back to the benchmark's SubSteps, the inert
+    coordinate drawn by :data:`CONFIRM_INERT_SEED`. The design mapping depends on the spec's
+    parameters, not its box, so the row's physical values are the benchmark run's.
+
+    Raises:
+        BenchmarkError: If a physical value or the SubSteps value is not the one the benchmark
+            records, bit for bit (the spec's ranges or scales changed since the benchmark).
+        SobolDesignError: As :func:`mimic_bench.design.proposed_design`.
+    """
+    point = [*best.unit, *_drawn_substeps(spec, best.substeps)]
+    design = proposed_design(spec, set_name, [point], CONFIRM_INERT_SEED)
+    [row] = design.rows
+    names = [parameter.name for parameter in spec.parameters.searched]
+    for name, recorded in zip(names, best.physical, strict=True):
+        mapped = float(row.value(name))
+        if mapped != recorded:
+            raise BenchmarkError(
+                f"{best.path}: {name}'s unit coordinate maps to {mapped!r} now, not the recorded "
+                f"{recorded!r} (the spec's ranges or scales changed since the benchmark)"
+            )
+    found = _row_substeps(spec, row)
+    if found is not None and found != best.substeps:
+        raise BenchmarkError(
+            f"{best.path}: the row runs at SubSteps {found}, not the benchmark's {best.substeps}"
+        )
+    return design
+
+
+@dataclass(frozen=True)
+class ComparedColumn:
+    """One column of a confirmation: the same point on the spec's box and on the declared box.
+
+    Attributes:
+        statistic, label: The column.
+        spec_box, box: Each run's value under the zero-count rule (:class:`RunValue`).
+        larger_sigma: ``sqrt(max(V_spec_box, V_box))`` (NaN when either has no value).
+        difference: ``(y_box - y_spec_box) / larger_sigma`` (NaN when either has no value).
+    """
+
+    statistic: str
+    label: str
+    spec_box: RunValue
+    box: RunValue
+    larger_sigma: float
+    difference: float
+
+    def as_json(self) -> dict[str, Any]:
+        def run(value: RunValue) -> dict[str, Any]:
+            return {
+                "y": _number(value.y),
+                "variance": _number(value.variance),
+                "floored": value.floored,
+            }
+
+        return {
+            "statistic": self.statistic,
+            "label": self.label,
+            "spec_box": run(self.spec_box),
+            "box": run(self.box),
+            "larger_sigma": _number(self.larger_sigma),
+            "difference_sigma": _number(self.difference),
+        }
+
+
+def compare_runs(spec_box: RunColumns, box: RunColumns) -> tuple[ComparedColumn, ...]:
+    """Every column of every statistic of ``spec_box`` (the order its statistics and columns
+    have) beside ``box``'s, the difference in units of the larger noise sigma (see
+    :data:`CONFIRM_NOTE`).
+
+    Raises:
+        BenchmarkError: If the two runs do not give the same statistics and columns.
+    """
+    compared = []
+    for name, columns in spec_box.statistics.items():
+        other = box.statistics.get(name)
+        if other is None or [c.label for c in other] != [c.label for c in columns]:
+            raise BenchmarkError(f"statistic {name!r}: the two runs give other columns")
+        for index, column in enumerate(columns):
+            first = _value(columns, spec_box.floored.get(name), index)
+            second = _value(other, box.floored.get(name), index)
+            sigma = difference = math.nan
+            if first.has_value and second.has_value:
+                sigma = math.sqrt(max(first.variance, second.variance))
+                difference = (second.y - first.y) / sigma
+            compared.append(ComparedColumn(name, column.label, first, second, sigma, difference))
+    return tuple(compared)
+
+
+def _box_json(spec: CalibrationSpec) -> dict[str, Any]:
+    box = spec.box
+    return {
+        "first_file": box.first_file,
+        "last_file": box.last_file,
+        "n_files": box.n_files,
+        "total_files": box.total_files,
+        "volume_mpc3_h3": box.volume,
+    }
+
+
+def confirm_document(
+    spec: CalibrationSpec,
+    box_spec: CalibrationSpec,
+    best: BenchmarkBest,
+    set_name: str,
+    runs: Mapping[str, Mapping[str, str]],
+    scoring_code: str,
+    compared: Sequence[ComparedColumn],
+) -> dict[str, Any]:
+    """``confirm-<h>.json``'s content: deterministic in what the comparison rests on."""
+    names = [parameter.name for parameter in spec.parameters.searched]
+    statistics: dict[str, list[ComparedColumn]] = {}
+    for column in compared:
+        statistics.setdefault(column.statistic, []).append(column)
+    summary = []
+    for name, columns in statistics.items():
+        valued = [c for c in columns if math.isfinite(c.difference)]
+        largest = max(valued, key=lambda c: abs(c.difference)) if valued else None
+        summary.append(
+            {
+                "statistic": name,
+                "columns": len(columns),
+                "compared": len(valued),
+                "largest_abs_difference_sigma": (
+                    None if largest is None else abs(largest.difference)
+                ),
+                "largest_column": None if largest is None else largest.label,
+            }
+        )
+    return {
+        "format_version": FORMAT_VERSION,
+        "spec": {"source": str(Path(spec.source).resolve()), "sha256": _file_sha256(spec.source)},
+        "benchmark": {
+            "file": str(best.path.resolve()),
+            "sha256": best.sha256,
+            "directory": best.directory.name,
+        },
+        "set": set_name,
+        "inert_seed": CONFIRM_INERT_SEED,
+        "substeps": best.substeps,
+        "searched": names,
+        "unit": dict(zip(names, best.unit, strict=True)),
+        "physical": dict(zip(names, best.physical, strict=True)),
+        "spec_box": _box_json(spec),
+        "box": _box_json(box_spec),
+        "runs": {name: dict(entry) for name, entry in runs.items()},
+        "scoring_code_sha256": scoring_code,
+        "rule": CONFIRM_NOTE,
+        "statistics": summary,
+        "columns": [column.as_json() for column in compared],
+        "manifest": CONFIRM_MANIFEST_NOTE,
+    }
+
+
+def _differences(existing: bytes, document: Mapping[str, Any], fields) -> list[str]:
+    """The top-level fields in which a written file differs from ``document``, the path
+    ``fields`` (``(section, field)`` pairs) ignored."""
+    try:
+        written = json.loads(existing.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError):
+        return ["the whole file (not JSON)"]
+
+    def stripped(value: Any) -> Any:
+        if not isinstance(value, dict):
+            return value
+        value = dict(value)
+        for section, field in fields:
+            if isinstance(value.get(section), dict):
+                value[section] = {k: v for k, v in value[section].items() if k != field}
+        return value
+
+    old, new = stripped(written), stripped(json.loads(json.dumps(document)))
+    if not isinstance(old, dict):
+        return ["the whole file (not a JSON object)"]
+    return sorted(key for key in set(old) | set(new) if old.get(key) != new.get(key))
+
+
+def confirm_command(
+    spec_path: Path,
+    repo_root: Path,
+    benchmark_file: Path,
+    first_file: int,
+    last_file: int,
+    *,
+    timeout_s: float = RUN_TIMEOUT_S,
+    report: Callable[[str], None] = print,
+) -> int:
+    """Run ``confirm`` (see the module docstring): the benchmark's best point re-run on another
+    box and compared, column by column, with its run on the spec's box.
+
+    Returns:
+        0 when the confirmation run is verified and reduced and ``confirm-<h>.json`` is written
+        (or already holds this comparison).
+
+    Raises:
+        CalibrationSpecError, MetadataError, ExtensionError: If the spec is refused, or the box
+            is not within the simulation's files.
+        BenchmarkError: If the store does not exist, the benchmark file is refused
+            (:func:`read_benchmark_best`), the box is the spec's own, the spec's design mapping
+            no longer gives the recorded point, or the spec now plans another key for the point
+            on its own box than the benchmark's best (a rebuild, changed tree files or template
+            since the benchmark) (all before any set is stored).
+        TrainingError: If the benchmark's best run is not stored, not verified or has no
+            reduction under the spec's reducer set (before any set is stored).
+        StoreLockedError: If the store is locked before the set is stored.
+        StoreError: If the executable is missing or an input of either box cannot be read, or
+            the run command stops on a changed input (``PlannedKeysChanged`` among them).
+        BenchmarkStopped: If, after the set is stored, the store is locked between the steps or
+            the run command refuses the set, the run fails or has no reduction, or
+            ``confirm-<h>.json`` already holds a comparison of other content (exit 2).
+        BenchmarkInterrupted: If SIGINT or SIGTERM halted the run.
+    """
+    spec = load_calibration_spec(Path(spec_path), Path(repo_root))
+    store = spec.store
+    if not store.is_dir():
+        raise BenchmarkError(f"{store}: the spec's run store does not exist")
+    box_spec = with_box(spec, first_file, last_file)
+    if (box_spec.box.first_file, box_spec.box.last_file) == (
+        spec.box.first_file,
+        spec.box.last_file,
+    ):
+        raise BenchmarkError(
+            f"--box {first_file},{last_file} is the spec's own box: the benchmark's run already "
+            "is that run"
+        )
+    best = read_benchmark_best(Path(benchmark_file), spec)
+    check_region_substeps(spec, best.substeps, str(best.path))
+    hash12 = confirm_hash(best.sha256, box_spec.box.first_file, box_spec.box.last_file)
+    set_name = confirm_set_name(hash12)
+    path = best.directory / f"{CONFIRM_JSON_PREFIX}{hash12}.json"
+    design = confirm_design(box_spec, best, set_name)
+    statistics = [statistic.name for statistic in spec.statistics]
+    with StoreLock(store):
+        inputs = prepare_inputs(spec, store / INPUTS_HASH_CACHE)
+        spec_identity = reducer_set_identity(spec, inputs.helpers)
+        [planned] = plan_runs(
+            spec, inputs.template, design, inputs.executable_sha256, inputs.inputs_sha256
+        )
+        if planned.key != best.key:
+            raise BenchmarkError(
+                f"{best.path}: the best run {best.key} is not the run the spec plans for its point "
+                f"on its own box now ({planned.key}): Mimic was rebuilt, or the tree files or the "
+                "template changed, since the benchmark"
+            )
+        spec_columns = run_columns(
+            spec, store, best.key, statistics, reducer_identity=spec_identity
+        )
+        box_inputs = prepare_inputs(box_spec, store / INPUTS_HASH_CACHE)
+        expected = {
+            "executable_sha256": box_inputs.executable_sha256,
+            "inputs_sha256": box_inputs.inputs_sha256,
+            "reducer_set_identity": reducer_set_identity(box_spec, box_inputs.helpers),
+        }
+    report(
+        f"confirm the best run {best.key} of {best.path} (SHA-256 {best.sha256[:12]}) on tree "
+        f"files {box_spec.box.first_file}-{box_spec.box.last_file} (the spec's box "
+        f"{spec.box.first_file}-{spec.box.last_file}), SubSteps {best.substeps}: set {set_name}"
+    )
+    provenance = {
+        "source": str(best.path),
+        "sha256": best.sha256,
+        "best_key": best.key,
+        "box": [box_spec.box.first_file, box_spec.box.last_file],
+        "substeps": best.substeps,
+        "inert_seed": CONFIRM_INERT_SEED,
+    }
+    store_proposed_set(box_spec, set_name, design, provenance, report)
+    try:
+        outcome = run_set(
+            box_spec,
+            set_name,
+            workers=1,
+            timeout_s=timeout_s,
+            retry_failed=True,
+            expected_planned_with=expected,
+            report=report,
+        )
+    except ValueError as exc:  # a store locked between the steps, or another refusal
+        raise BenchmarkStopped(
+            f"confirm: set {set_name} is stored but its run was refused: {type(exc).__name__}: "
+            f"{exc}"
+        ) from exc
+    if outcome.interrupted:
+        raise BenchmarkInterrupted(f"confirm: interrupted at set {set_name}")
+    [(_, key)] = outcome.rows
+    if outcome.status != EXIT_OK:
+        why = "; ".join(outcome.errors) or (outcome.keys[key].reason or "failed")
+        raise BenchmarkStopped(f"confirm: the run {key} of set {set_name} failed: {why}")
+    try:
+        with StoreLock(store):
+            box_columns = run_columns(
+                box_spec,
+                store,
+                key,
+                statistics,
+                reducer_identity=expected["reducer_set_identity"],
+            )
+    except (StoreLockedError, TrainingError) as exc:
+        raise BenchmarkStopped(f"confirm: the run {key} cannot be read: {exc}") from exc
+    compared = compare_runs(spec_columns, box_columns)
+    runs = {
+        "spec_box": {
+            "key": best.key,
+            "reducer_set_identity": spec_identity,
+            "executable_sha256": inputs.executable_sha256,
+            "inputs_sha256": inputs.inputs_sha256,
+        },
+        "box": {"key": key, **expected},
+    }
+    scoring_code = sha256_bytes(
+        canonical_json(code_sha256(spec, list(spec.statistics))).encode("utf-8")
+    )
+    document = confirm_document(spec, box_spec, best, set_name, runs, scoring_code, compared)
+    data = (json.dumps(document, indent=2, allow_nan=False) + "\n").encode("utf-8")
+    try:
+        with StoreLock(store):
+            if path.exists():
+                differing = _differences(_read_bytes(path), document, CONFIRM_PATH_FIELDS)
+                if differing:
+                    raise BenchmarkStopped(
+                        f"{path} already holds a confirmation of other content (it differs in "
+                        f"{', '.join(differing)}); a written confirmation is never replaced, so "
+                        "move it aside to keep both (the run is stored and is reused)"
+                    )
+                written = False
+            else:
+                _write_atomic(path, data)
+                written = True
+    except (StoreLockedError, BenchmarkError) as exc:
+        raise BenchmarkStopped(f"confirm: {path} not written: {exc}") from exc
+    _report_confirm(report, document, path, written)
+    return EXIT_OK
+
+
+def _report_confirm(report, document: Mapping[str, Any], path: Path, written: bool) -> None:
+    """Print the confirmation's outcome."""
+    runs = document["runs"]
+    report(
+        f"run {runs['box']['key']} on tree files {document['box']['first_file']}-"
+        f"{document['box']['last_file']} beside {runs['spec_box']['key']} on "
+        f"{document['spec_box']['first_file']}-{document['spec_box']['last_file']}"
+    )
+    for entry in document["statistics"]:
+        largest = entry["largest_abs_difference_sigma"]
+        text = "none" if largest is None else f"{largest:.4g} sigma ({entry['largest_column']})"
+        report(
+            f"  {entry['statistic']}: {entry['compared']} of {entry['columns']} columns compared, "
+            f"largest |difference| {text}"
+        )
     report(f"{'wrote' if written else 'unchanged (already written)'} {path}")

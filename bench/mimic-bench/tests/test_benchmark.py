@@ -70,7 +70,8 @@ from mimic_bench.benchmark import (  # noqa: E402
     swarm_hash,
     swarm_set_name,
 )
-from mimic_bench.calibration_spec import load_calibration_spec  # noqa: E402
+from mimic_bench.calibration_spec import load_calibration_spec, with_box  # noqa: E402
+from mimic_bench.component_contracts import TargetColumn, column_of  # noqa: E402
 from mimic_bench.fit_definition import (  # noqa: E402
     FitDefinitionError,
     load_check_definition,
@@ -81,8 +82,21 @@ from mimic_bench.provenance import sha256_bytes  # noqa: E402
 from mimic_bench.reduction import reducer_set_identity  # noqa: E402
 from mimic_bench.statistic_columns import LOG10E  # noqa: E402
 from mimic_bench.statistics import load_mimic_helpers  # noqa: E402
-from mimic_bench.store import SET_NAME_PATTERN, StoreLock, read_record  # noqa: E402
-from mimic_bench.training import VARIANCE_FLOOR, TrainingError, run_columns  # noqa: E402
+from mimic_bench.store import (  # noqa: E402
+    INPUTS_HASH_CACHE,
+    SET_NAME_PATTERN,
+    StoreLock,
+    plan_runs,
+    prepare_inputs,
+    read_record,
+    stored_design,
+)
+from mimic_bench.training import (  # noqa: E402
+    VARIANCE_FLOOR,
+    RunColumns,
+    TrainingError,
+    run_columns,
+)
 from test_extensions import FRACTION_FILE, fraction_statistic  # noqa: E402
 from test_fit_definition import BOOTSTRAP, FitCase, fit_spec_raw  # noqa: E402
 from test_store import raw_mini_spec  # noqa: E402
@@ -855,10 +869,15 @@ class BenchmarkCase(unittest.TestCase):
 
     QUICK = ("--size", "3", "--generations", "2", "--workers", "3")
 
+    BOX = None
+    """The spec's box ``(first, last)``, or None for the test spec's own (files 0-7)."""
+
     def setUp(self):
         self.base = tmp_path(self)
         raw = raw_mini_spec()
         raw["store"] = str(self.base / "store")
+        if self.BOX is not None:
+            raw["box"] = {"first_file": self.BOX[0], "last_file": self.BOX[1]}
         self.spec_path = self.base / "spec.yaml"
         self.spec_path.write_text(yaml.safe_dump(raw, sort_keys=False))
         self.root = fake_mimic_root(
@@ -1369,6 +1388,235 @@ class TestBenchmarkCommand(BenchmarkCase):
         self.assertEqual(default_size(len(self.spec.parameters.searched)), 18)
         self.assertEqual(len(self.spec.parameters.searched), 13)
         self.assertTrue(re.fullmatch(r"[0-9a-f]{64}", self.emulator))
+
+
+# The confirm command.
+
+
+def run_columns_of(key: str, columns: dict, floored: dict | None = None) -> RunColumns:
+    """A :class:`RunColumns` of statistic ``s`` built by hand: per label ``(y, variance)``."""
+
+    def made(entries):
+        return tuple(
+            column_of(TargetColumn(label, "s", "s", None, None), y, v)
+            for label, (y, v) in entries.items()
+        )
+
+    return RunColumns(
+        key=key,
+        reducer_set_identity="0" * 64,
+        statistics={"s": made(columns)},
+        floored={"s": None if floored is None else made(floored)},
+        volumes={"s": None},
+    )
+
+
+class TestCompareRuns(unittest.TestCase):
+    def test_known_good_differences_in_units_of_the_larger_sigma(self):
+        """Worked by hand: a: (-1.9 - -2.0) / sqrt(max(0.01, 0.04)) = 0.1 / 0.2 = 0.5; b: (0.4 -
+        1.0) / sqrt(max(0.09, 0.01)) = -0.6 / 0.3 = -2; c: the spec-box run has no value and no
+        floored one, so no difference; d: the spec-box run's empty bin takes its floored value
+        -3.0 (variance 0.25), (-2.0 - -3.0) / sqrt(max(0.25, 0.04)) = 1 / 0.5 = 2."""
+        nan = math.nan
+        spec_box = run_columns_of(
+            "a" * 64,
+            {"a": (-2.0, 0.01), "b": (1.0, 0.09), "c": (nan, nan), "d": (nan, 0.25)},
+            floored={"a": (-2.0, 0.01), "b": (1.0, 0.09), "c": (nan, nan), "d": (-3.0, 0.25)},
+        )
+        box = run_columns_of(
+            "b" * 64, {"a": (-1.9, 0.04), "b": (0.4, 0.01), "c": (1.0, 0.04), "d": (-2.0, 0.04)}
+        )
+        compared = benchmark_module.compare_runs(spec_box, box)
+        self.assertEqual([c.label for c in compared], ["a", "b", "c", "d"])
+        a, b, c, d = compared
+        self.assertAlmostEqual(a.larger_sigma, 0.2, places=15)
+        self.assertAlmostEqual(a.difference, 0.5, places=12)
+        self.assertAlmostEqual(b.larger_sigma, 0.3, places=15)
+        self.assertAlmostEqual(b.difference, -2.0, places=12)
+        self.assertTrue(math.isnan(c.difference) and math.isnan(c.larger_sigma))
+        self.assertIsNone(c.as_json()["difference_sigma"])
+        self.assertAlmostEqual(d.difference, 2.0, places=12)
+        self.assertTrue(d.spec_box.floored)
+        self.assertFalse(d.box.floored)
+
+    def test_known_bad_other_columns_are_refused(self):
+        spec_box = run_columns_of("a" * 64, {"a": (1.0, 0.1)})
+        box = run_columns_of("b" * 64, {"z": (1.0, 0.1)})
+        with self.assertRaisesRegex(BenchmarkError, "other columns"):
+            benchmark_module.compare_runs(spec_box, box)
+
+
+class ConfirmCase(BenchmarkCase):
+    """BenchmarkCase on tree files 0-3, so a confirmation can run on the whole box, 0-7."""
+
+    BOX = (0, 3)
+
+    def benchmark(self) -> Path:
+        status, out, err = self.main("--size", "2", "--generations", "1", "--workers", "2")
+        self.assertEqual(status, 0, err + out)
+        [path] = self.benchmark_files()
+        return path
+
+    def confirm(self, benchmark: Path, box: str = "0,7"):
+        argv = ["confirm", "--spec", str(self.spec_path), "--benchmark", str(benchmark)]
+        argv += ["--box", box]
+        out, err = io.StringIO(), io.StringIO()
+        with mock.patch.object(cli, "REPO_ROOT", self.root):
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                status = cli.main(argv)
+        return status, out.getvalue(), err.getvalue()
+
+    def confirmations(self) -> list:
+        return sorted((self.store / "benchmarks").glob("*/confirm-*.json"))
+
+
+class TestConfirm(ConfirmCase):
+    def test_known_good_the_best_point_on_the_declared_box(self):
+        """The benchmark's best point, stored as the one-row set cf-<h> with physical values
+        equal to the benchmark run's bit for bit (and, on the spec's box 0-3, its key), runs on
+        files 0-7 as a run of its own key and reducer set; confirm-<h>.json compares every
+        column. A rerun runs nothing and writes nothing."""
+        path = self.benchmark()
+        best = json.loads(path.read_text())["best"]
+        runs = self.runs_logged()
+        status, out, err = self.confirm(path)
+        self.assertEqual(status, 0, err + out)
+        self.assertEqual(self.runs_logged(), runs + 1)
+
+        # <h>: the SHA-256 of the canonical JSON of the benchmark file's SHA-256 and the box.
+        digest = sha256_bytes(path.read_bytes())
+        text = '{"benchmark_sha256":"' + digest + '","box":[0,7]}'
+        h = sha256_bytes(text.encode())[:12]
+        self.assertEqual(benchmark_module.confirm_hash(digest, 0, 7), h)
+        name = f"cf-{h}"
+        self.assertIn(name, self.set_names())
+        self.assertIsNotNone(SET_NAME_PATTERN.fullmatch(name))
+        [written] = self.confirmations()
+        self.assertEqual(written, path.parent / f"confirm-{h}.json")
+        document = json.loads(written.read_text())
+
+        with StoreLock(self.store):
+            design = stored_design(self.spec, self.store, name)
+            inputs = prepare_inputs(self.spec, self.store / INPUTS_HASH_CACHE)
+            [planned] = plan_runs(
+                self.spec, inputs.template, design, inputs.executable_sha256, inputs.inputs_sha256
+            )
+        [row] = design.rows
+        for parameter in self.spec.parameters.searched:
+            value = float(row.value(parameter.name))
+            self.assertEqual(value.hex(), float(best["physical"][parameter.name]).hex())
+        self.assertEqual(int(row.value("SubSteps")), SUBSTEPS)
+        self.assertEqual(planned.key, best["key"])  # its key on the spec's box
+
+        box_key = document["runs"]["box"]["key"]
+        self.assertNotEqual(box_key, best["key"])
+        record = read_record(self.store, box_key)
+        self.assertEqual(record["status"], "verified")
+        fields = record["key_fields"]
+        self.assertEqual((fields["first_file"], fields["last_file"]), (0, 7))
+        spec_fields = read_record(self.store, best["key"])["key_fields"]
+        self.assertEqual((spec_fields["first_file"], spec_fields["last_file"]), (0, 3))
+        run_file = yaml.safe_load((self.store / "runs" / box_key / "run.yaml").read_text())
+        self.assertEqual(run_file["input"]["first_file"], 0)
+        self.assertEqual(run_file["input"]["last_file"], 7)
+        box_spec = with_box(self.spec, 0, 7)
+        box_identity = reducer_set_identity(box_spec, load_mimic_helpers(self.root))
+        self.assertNotEqual(box_identity, self.identity)
+        self.assertEqual(document["runs"]["box"]["reducer_set_identity"], box_identity)
+        self.assertEqual(document["runs"]["spec_box"]["reducer_set_identity"], self.identity)
+        self.assertIn(box_identity, record["reductions"])
+        # The whole box holds twice the volume of files 0-3 (8 of 8 files against 4 of 8).
+        self.assertEqual(document["box"]["volume_mpc3_h3"], 62.5**3)
+        self.assertEqual(document["spec_box"]["volume_mpc3_h3"], 62.5**3 * 4 / 8)
+        self.assertEqual(document["benchmark"]["sha256"], digest)
+        self.assertEqual(document["set"], name)
+
+        # Each column against its two runs' values, read again here.
+        statistics = [statistic.name for statistic in self.spec.statistics]
+        with StoreLock(self.store):
+            first = run_columns(self.spec, self.store, best["key"], statistics)
+            second = run_columns(box_spec, self.store, box_key, statistics)
+        columns = {(c["statistic"], c["label"]): c for c in document["columns"]}
+        self.assertEqual(len(columns), sum(len(v) for v in first.statistics.values()))
+        compared = 0
+        for statistic in statistics:
+            pairs = zip(first.statistics[statistic], second.statistics[statistic], strict=True)
+            for a, b in pairs:
+                entry = columns[(statistic, a.label)]
+                if math.isfinite(a.y) and math.isfinite(b.y):
+                    larger = max(a.variance, b.variance, VARIANCE_FLOOR)
+                    expected = (b.y - a.y) / math.sqrt(larger)
+                    self.assertAlmostEqual(entry["difference_sigma"], expected, places=9)
+                    compared += 1
+        self.assertGreater(compared, 0)
+        self.assertIn(f"wrote {written}", out)
+
+        before = (self.runs_logged(), self.designs(), written.read_bytes())
+        respelled = path.parent / ".." / path.parent.name / path.name
+        status, out, err = self.confirm(respelled)
+        self.assertEqual(status, 0, err + out)
+        self.assertEqual((self.runs_logged(), self.designs(), written.read_bytes()), before)
+        self.assertIn("unchanged (already written)", out)
+        self.assertFalse((self.store / ".lock").exists())
+
+    def test_known_bad_refused_before_any_set_is_stored(self):
+        """A box outside the simulation's files (0-7), the spec's own box, a benchmark file the
+        store does not hold, and a rebuilt Mimic (the point's key on the spec's box is no longer
+        the benchmark's) exit 1, storing no set and running nothing; a malformed --box is a
+        usage mistake (2)."""
+        path = self.benchmark()
+        before = (self.runs_logged(), self.designs())
+        copy = self.base / "elsewhere.json"
+        copy.write_bytes(path.read_bytes() + b"\n")
+        for arguments, fragment in (
+            ((path, "0,8"), "box: files 0-8"),
+            ((path, "3,1"), "box: files 3-1"),
+            ((path, "0,3"), "the spec's own box"),
+            ((copy, "0,7"), "not the benchmark.json the spec's store holds"),
+        ):
+            status, _, err = self.confirm(*arguments)
+            self.assertEqual(status, 1, err)
+            self.assertIn(fragment, err)
+        for box in ("0", "a,b", "0,-1"):
+            with self.subTest(box=box):
+                with self.assertRaises(SystemExit) as caught:
+                    self.confirm(path, box)
+                self.assertEqual(caught.exception.code, 2)
+        executable = self.root / "mimic"
+        executable.write_text(executable.read_text() + "# rebuilt\n")
+        status, _, err = self.confirm(path)
+        self.assertEqual(status, 1, err)
+        self.assertIn("is not the run the spec plans for its point", err)
+        self.assertEqual((self.runs_logged(), self.designs()), before)
+        self.assertEqual(self.confirmations(), [])
+
+    def test_known_bad_a_failed_run_exits_2_and_a_rerun_retries_it(self):
+        path = self.benchmark()
+        (self.root / FAKE_MIMIC_MODE).write_text("exit1")
+        status, _, err = self.confirm(path)
+        self.assertEqual(status, 2, err)
+        self.assertIn("failed", err)
+        self.assertEqual(self.confirmations(), [])
+        (self.root / FAKE_MIMIC_MODE).unlink()
+        runs = self.runs_logged()
+        status, out, err = self.confirm(path)
+        self.assertEqual(status, 0, err + out)
+        self.assertEqual(self.runs_logged(), runs + 1)
+        self.assertEqual(len(self.confirmations()), 1)
+
+    def test_known_bad_a_written_confirmation_of_other_content_is_never_replaced(self):
+        path = self.benchmark()
+        status, _, err = self.confirm(path)
+        self.assertEqual(status, 0, err)
+        [written] = self.confirmations()
+        document = json.loads(written.read_text())
+        document["columns"][0]["difference_sigma"] = 99.0
+        edited = (json.dumps(document, indent=2) + "\n").encode()
+        written.write_bytes(edited)
+        status, _, err = self.confirm(path)
+        self.assertEqual(status, 2, err)
+        self.assertIn("already holds a confirmation of other content (it differs in columns)", err)
+        self.assertEqual(written.read_bytes(), edited)
 
 
 if __name__ == "__main__":

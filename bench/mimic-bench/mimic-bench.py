@@ -119,6 +119,30 @@ Stages:
                   giving other content is refused)
                   check --spec <calibration spec> --check <check definition>
                         (--run <key> | --benchmark <benchmark.json>)
+  confirm         Re-run a benchmark's best point on another box of tree files (the whole
+                  Millennium box, 0,511, say): the point the benchmark.json records (the store's
+                  own, of the same spec file) is stored as the one-row proposed set cf-<h> (<h>
+                  from the benchmark file's SHA-256 and the box) at the benchmark's SubSteps and
+                  run through the store on the spec with its box replaced, a run with its own key
+                  and reducer set; checked first that the point maps to the recorded values and,
+                  on the spec's box, to the benchmark's best run key. Each column of every
+                  statistic is compared with the spec-box run's, the difference in units of the
+                  larger noise sigma, and written, holding the store lock, to
+                  <store>/benchmarks/<the benchmark's directory>/confirm-<h>.json (never
+                  replaced: a rerun giving the same comparison writes nothing)
+                  confirm --spec <calibration spec> --benchmark <benchmark.json>
+                          --box FIRST,LAST [--timeout-s 900]
+  rescore         Score every stored run compatible with a second fit definition (every run-key
+                  field but the searched parameters' values as the spec gives it now: the box,
+                  the SubSteps value, the executable, the inputs, every held-fixed run-file value;
+                  and a reduction under the spec's reducer set) by its score, with no new Mimic
+                  run: recompute its region on the emulator (in memory, nothing written under
+                  regions/), count the incompatible runs by reason, choose the best candidate,
+                  label it by the fit's consistency rule and write, holding the store lock,
+                  <store>/rescores/<fit id>/rescore.json (replaced by a rerun), with the store's
+                  run count before and after
+                  rescore --spec <calibration spec> --fit <fit definition> --emulator <id>
+                          [--n 131072] [--seed 0] [--substeps N]
 
 Options:
   --spec=<file>     Campaign spec (YAML), for example bench/mimic-bench/specs/sage16-smf.yaml
@@ -130,7 +154,7 @@ Options:
                     or digit then at most 63 ASCII letters, digits, '.', '_' or '-'
   --workers=<n>     Runs at once (capture, run, benchmark) [default: 8]; processes fitting
                     columns at once (emulate) [default: 1]
-  --timeout-s=<s>   Seconds one run may take [default: 120 for capture, 900 for run]
+  --timeout-s=<s>   Seconds one run may take [default: 120 for capture, 900 for run and confirm]
   --design=<csv>    A design table to capture instead of the spec's (the columns `design` writes)
   --keep=<n>        Keep the raw output of the set's first n rows after reduction (run)
   --retry-failed    Re-run, as a new attempt, each key whose last attempt failed (a failed run, or a
@@ -151,10 +175,11 @@ Options:
   --substeps=<n>    The SubSteps value the analysis conditions on [default: the template's
                     SubSteps]; it must lie in the spec's substeps range, and is refused for an
                     emulator without a SubSteps input (the spec's substeps fixed or absent), whose
-                    fixed value is used and names the file (sensitivity, region)
+                    fixed value is used and names the file (sensitivity, region); the region's
+                    value and the compatible runs' (rescore)
   --n=<n>           Base sample of the main Saltelli design, a power of two [default: 4096]
                     (sensitivity); the region's sample size, a power of two [default: 131072]
-                    (region)
+                    (region, rescore)
   --draws=<n>       Posterior draws of each column, at least 2 [default: 100] (sensitivity)
   --inert=<u>       The inert coordinate's unit value, in [0, 1] [default: 0.5] (region)
   --previous=<file> The previous wave's region.json, of the same fit definition and SubSteps
@@ -193,6 +218,9 @@ Options:
                     sigma_disc and masks, no weight and no implausibility_cut (check)
   --run=<key>       The run to check: its key, 64 lowercase hex digits (check)
   --benchmark=<file>  A benchmark.json of the same spec file, whose best run is checked (check)
+                    or re-run on another box (confirm)
+  --box=<first,last>  The tree files to run the confirmation on, within the simulation's files and
+                    not the spec's own box (confirm)
   --version         Show the version
   --help            Show this help message
 
@@ -296,6 +324,31 @@ For check:
      check.json already holding other content, a locked store
   2  anything else: a usage mistake (both or neither of --run and --benchmark among them), an
      internal error
+For confirm:
+  0  the confirmation run is verified and reduced, and confirm-<h>.json is written or already
+     holds the same comparison
+  1  a refused input, before its set is stored: an invalid calibration spec or parameter metadata,
+     a refused extension file, a store that does not exist, a box outside the simulation's files or
+     equal to the spec's own, a --benchmark file unreadable, of another layout or spec file,
+     without a best point or not the benchmark.json the store holds in its directory, a recorded
+     point the spec no longer maps to the recorded values, a best run key the spec no longer plans
+     for that point on its own box (a rebuild, changed tree files or template since the benchmark),
+     a best run not stored, not verified or without a reduction, a locked store
+  2  anything else: a usage mistake (--box not two comma-separated non-negative integers among
+     them); a missing executable or an unreadable input of either box; after the set is stored, a
+     store locked between the steps or another refusal of the run command, a failed run or one
+     without a reduction, a changed input, an interruption, or a confirm-<h>.json already holding
+     another comparison (the set and run stored remain and are reused); an internal error
+For rescore:
+  0  rescore.json is written (no candidate, or an empty region, included); no Mimic run is started
+  1  a refused input: an invalid calibration spec, parameter metadata or fit definition, a refused
+     extension file, a store that does not exist, an unknown or altered emulator, an emulator of
+     another reducer set or inputs, training data whose identity is not the emulator's recorded
+     one, --substeps refused as for sensitivity, --n not a power of two, a seed above 2**32 - 1, a
+     locked store
+  2  anything else: a usage mistake (a negative seed, --n or --substeps below 1 among them), a
+     missing executable or an unreadable input, the store's run count changed during the rescore
+     (nothing written), an internal error
 """
 
 import sys
