@@ -72,6 +72,19 @@ Stages:
                   region --spec <calibration spec> --fit <fit definition> --emulator <id>
                          [--n 131072] [--seed 0] [--substeps N] [--inert 0.5]
                          [--previous <region.json>] [--propose-wave NAME --runs N --holdout N]
+                         [--posterior [--walkers N] [--ess 1000] [--min-draws 200000]
+                          [--max-steps 20000] [--posterior-seed 0] [--truth <file>]]
+                  With --posterior it also samples the posterior of the fit definition inside
+                  the region (a Gaussian likelihood with the implausibility's variances, each
+                  statistic's weight on its chi^2 term; a flat prior in the unit coordinates on
+                  the non-implausible region, the whole box when it is empty) with an
+                  affine-invariant ensemble sampler (stretch move), started from distinct
+                  non-implausible sample points, until every parameter's effective sample size
+                  reaches --ess and the retained draws --min-draws, or --max-steps; writes
+                  posterior.json and posterior-draws.npz beside region.json and prints each
+                  parameter's ESS, mean, mode and central intervals (0.68, 0.9, 0.9974), the
+                  pairs with |r| > 0.5, any shortfall per parameter and, with --truth, each
+                  parameter's CDF value q on the whole chain and each half of it
 
 Options:
   --spec=<file>     Campaign spec (YAML), for example bench/mimic-bench/specs/sage16-smf.yaml
@@ -116,6 +129,18 @@ Options:
                     non-implausible sample; needs --runs and --holdout (region)
   --runs=<n>        Training rows of the proposed wave, at least 1 (region)
   --holdout=<n>     Hold-out rows of the proposed wave, at least 1 (region)
+  --posterior       Also sample the posterior inside the region (region)
+  --walkers=<n>     Ensemble walkers, at least twice the searched parameters [default: 4 x their
+                    number] (region --posterior)
+  --ess=<n>         Effective-sample-size target per parameter [default: 1000] (region --posterior)
+  --min-draws=<n>   Minimum retained draws [default: 200000] (region --posterior)
+  --max-steps=<n>   Step limit; reaching it reports any shortfall and still exits 0 [default:
+                    20000] (region --posterior)
+  --posterior-seed=<n>  Seed of the starts' choice and the sampler, separate from --seed, 0 to
+                    2**32 - 1 [default: 0] (region --posterior)
+  --truth=<file>    Planted values, YAML or JSON (each searched parameter to its value in physical
+                    units), whose CDF value q is reported on the whole chain and each half
+                    (region --posterior)
   --version         Show the version
   --help            Show this help message
 
@@ -160,7 +185,9 @@ For sensitivity:
   2  anything else: a usage mistake (a negative seed, --draws below 2, --n or --substeps below 1
      among them), an internal error
 For region:
-  0  the region is written (an empty region included), and the wave stored when asked
+  0  the region is written (an empty region included), the wave stored and the posterior written
+     when asked (a posterior short of its ESS target or minimum draws included: the shortfall is
+     printed per parameter and recorded)
   1  a refused input: an invalid calibration spec, parameter metadata or fit definition, a refused
      extension file, a store that does not exist, an unknown or altered emulator, an emulator whose
      recorded reducer set differs from the spec's current one or whose inputs are not the spec's,
@@ -171,9 +198,13 @@ For region:
      another fit definition or SubSteps, --propose-wave, --runs and --holdout not given together, a
      wave from an empty region or one with fewer non-implausible points than requested (the region
      is written), a wave set name refused or already holding a set (also before the sample is
-     computed), a locked store
-  2  anything else: a usage mistake (a negative seed, --n, --runs, --holdout or --substeps below
-     1 among them), an internal error
+     computed), the posterior's options without --posterior, --walkers below twice the searched
+     parameters, a --posterior-seed above 2**32 - 1, a --truth file unreadable or not giving every
+     searched parameter a value in its range (each before the sample is computed), fewer distinct
+     starts than walkers (after the sample is computed, before anything is written; the message
+     names a larger --n), a locked store
+  2  anything else: a usage mistake (a negative seed, --n, --runs, --holdout, --substeps,
+     --walkers, --ess, --min-draws or --max-steps below 1 among them), an internal error
 """
 
 import sys

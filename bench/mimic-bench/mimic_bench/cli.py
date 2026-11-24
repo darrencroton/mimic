@@ -70,6 +70,13 @@ Stages:
                     wave from a region already written needs a new ``--seed``), and each wave's
                     region should use a new ``--seed`` (the same seed draws the same sample points,
                     which can repeat earlier waves' run keys). A refused wave stores neither set.
+                    With ``--posterior [--walkers N] [--ess 1000] [--min-draws 200000]
+                    [--max-steps 20000] [--posterior-seed 0] [--truth FILE]`` it also samples the
+                    posterior inside the region with an affine-invariant ensemble (stretch-move)
+                    sampler (:mod:`mimic_bench.posterior`), writes ``posterior.json`` and
+                    ``posterior-draws.npz`` beside ``region.json``, and prints each parameter's
+                    ESS, intervals, any shortfall and, with ``--truth``, its CDF value on the whole
+                    chain and each half.
 
 Exit status is 0 on success, 1 when a stage's verdict is a fail (stages that give one) and 2
 on an error: an invalid spec, design or constraint table, an unreadable or altered file, a
@@ -101,7 +108,8 @@ recorded reducer set differs from the spec's current one or whose inputs are not
 template ``SubSteps`` to default to, ``--n`` not a power of two, a seed above 2**32 - 1, a locked
 store); 2 otherwise (a usage mistake, a negative seed, ``--draws`` below 2 or ``--n`` or
 ``--substeps`` below 1 among them, an unexpected exception). ``region`` exits 0 when the region is
-written (and the wave stored when asked), an empty region included; 1 for a refused input (an
+written (and the wave stored and the posterior written when asked), an empty region and a posterior
+short of its ESS target or minimum draws included; 1 for a refused input (an
 invalid calibration spec, parameter metadata or fit definition, a refused extension file, a store
 that does not exist, an unknown or altered emulator, an emulator whose recorded reducer set
 differs from the spec's current one or whose inputs are not the spec's, training data whose
@@ -110,9 +118,14 @@ identity is not the emulator's recorded one, no usable masked column, ``--subste
 region already written with these settings (refused before the sample is computed), a ``--previous``
 region that is unreadable or of another fit definition or SubSteps, wave options outside their form,
 a wave from an empty region or one with fewer non-implausible points than requested (the region is
-written), a wave set name refused or already holding a set (also before the sample is computed), a
-locked store); 2 otherwise (a usage mistake, a negative seed or ``--n``, ``--runs``, ``--holdout``
-or ``--substeps`` below 1 among them, an unexpected exception).
+written), a wave set name refused or already holding a set (also before the sample is computed),
+the posterior's options without ``--posterior``, ``--walkers`` below twice the searched parameters,
+a ``--posterior-seed`` above 2**32 - 1, a ``--truth`` file unreadable or not giving every searched
+parameter a value in its range (each before the sample is computed), fewer distinct starts than
+walkers (after it, before anything is written; the message names a larger ``--n``), a locked
+store); 2 otherwise (a usage mistake, a negative seed or ``--n``, ``--runs``, ``--holdout``,
+``--substeps``, ``--walkers``, ``--ess``, ``--min-draws`` or ``--max-steps`` below 1 among them, an
+unexpected exception).
 """
 
 from __future__ import annotations
@@ -140,6 +153,13 @@ from mimic_bench.fit_definition import FitDefinitionError
 from mimic_bench.manifest import ManifestError
 from mimic_bench.metadata import MetadataError
 from mimic_bench.multi_emulator import EmulatorError, emulate_command
+from mimic_bench.posterior import (
+    DEFAULT_ESS,
+    DEFAULT_MAX_STEPS,
+    DEFAULT_MIN_DRAWS,
+    PosteriorError,
+    SamplerSettings,
+)
 from mimic_bench.provenance import read_spec_inputs
 from mimic_bench.region import DEFAULT_INERT, DEFAULT_N, RegionError, region_command
 from mimic_bench.runfile import RunFileError
@@ -228,6 +248,7 @@ REFUSED_INPUT_ERRORS = (
     ValidationError,
     SensitivityError,
     RegionError,
+    PosteriorError,
 )
 """Errors the ``run``, ``emulate``, ``sensitivity`` and ``region`` stages report as ``error:
 <message>`` and exit status 1: an input the user can fix (only those stages raise them; an
@@ -239,6 +260,7 @@ made as asked; a :class:`~mimic_bench.fit_definition.FitDefinitionError` or
 :class:`~mimic_bench.validation.ValidationError` is a fit definition or a validation that cannot
 be made as asked; a :class:`~mimic_bench.sensitivity.SensitivityError` is a sensitivity analysis
 that cannot be made as asked; a :class:`~mimic_bench.region.RegionError` is a region or wave that
+cannot be made as asked; a :class:`~mimic_bench.posterior.PosteriorError` is a posterior that
 cannot be made as asked)."""
 
 
@@ -354,13 +376,37 @@ def _run_sensitivity(args: argparse.Namespace) -> int:
         return EXIT_FAIL
 
 
+POSTERIOR_OPTIONS = ("walkers", "ess", "min_draws", "max_steps", "posterior_seed", "truth")
+"""The ``region`` options that only go with ``--posterior``."""
+
+
 def region_form_error(args: argparse.Namespace) -> str | None:
-    """Why the ``region`` wave options are outside their form (a refused input), or None: none of
-    ``--propose-wave``, ``--runs`` and ``--holdout``, or all three."""
+    """Why the ``region`` options are outside their form (a refused input), or None: none of
+    ``--propose-wave``, ``--runs`` and ``--holdout``, or all three; the posterior's options only
+    with ``--posterior``."""
     given = [args.propose_wave is not None, args.runs is not None, args.holdout is not None]
     if any(given) and not all(given):
         return "--propose-wave NAME, --runs N and --holdout N go together (all three or none)"
+    if not args.posterior:
+        extra = [name for name in POSTERIOR_OPTIONS if getattr(args, name) is not None]
+        if extra:
+            options = ", ".join(f"--{name.replace('_', '-')}" for name in extra)
+            return f"{options} only go with --posterior"
     return None
+
+
+def posterior_settings(args: argparse.Namespace) -> SamplerSettings | None:
+    """The ``region`` command's posterior settings, or None without ``--posterior``."""
+    if not args.posterior:
+        return None
+    defaults = SamplerSettings()
+    return SamplerSettings(
+        walkers=args.walkers,
+        ess=defaults.ess if args.ess is None else args.ess,
+        min_draws=defaults.min_draws if args.min_draws is None else args.min_draws,
+        max_steps=defaults.max_steps if args.max_steps is None else args.max_steps,
+        seed=defaults.seed if args.posterior_seed is None else args.posterior_seed,
+    )
 
 
 def _run_region(args: argparse.Namespace) -> int:
@@ -383,6 +429,8 @@ def _run_region(args: argparse.Namespace) -> int:
             wave=args.propose_wave,
             runs=args.runs,
             holdout=args.holdout,
+            posterior=posterior_settings(args),
+            truth=args.truth,
         )
     except REFUSED_INPUT_ERRORS as exc:
         print(f"error: {exc}", file=sys.stderr)
@@ -592,6 +640,47 @@ def build_parser() -> argparse.ArgumentParser:
     )
     region.add_argument("--runs", type=_count(1), help="training rows of the wave")
     region.add_argument("--holdout", type=_count(1), help="hold-out rows of the wave")
+    region.add_argument(
+        "--posterior",
+        action="store_true",
+        help="also sample the posterior inside the region and write posterior.json and "
+        "posterior-draws.npz beside region.json",
+    )
+    region.add_argument(
+        "--walkers",
+        type=_count(1),
+        help="ensemble walkers, at least twice the searched parameters (default 4 x their number; "
+        "--posterior only)",
+    )
+    region.add_argument(
+        "--ess",
+        type=_count(1),
+        help=f"effective-sample-size target per parameter (default {DEFAULT_ESS}; --posterior "
+        "only)",
+    )
+    region.add_argument(
+        "--min-draws",
+        type=_count(1),
+        help=f"minimum retained draws (default {DEFAULT_MIN_DRAWS}; --posterior only)",
+    )
+    region.add_argument(
+        "--max-steps",
+        type=_count(1),
+        help=f"step limit; reaching it reports any shortfall and still exits 0 (default "
+        f"{DEFAULT_MAX_STEPS}; --posterior only)",
+    )
+    region.add_argument(
+        "--posterior-seed",
+        type=_count(0),
+        help="seed of the starts' choice and the sampler, separate from --seed, 0 to 2**32 - 1 "
+        "(default 0; --posterior only)",
+    )
+    region.add_argument(
+        "--truth",
+        type=Path,
+        help="planted values (YAML or JSON: each searched parameter to its value in physical "
+        "units), whose CDF value q is reported on the whole chain and each half (--posterior only)",
+    )
     region.set_defaults(handler=_run_region)
     return parser
 

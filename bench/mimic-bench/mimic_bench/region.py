@@ -79,6 +79,15 @@ SHA-256 of the spec and fit-definition files, and the wave's sets record ``regio
 settings hash is the first 12 hex digits of the SHA-256 of the canonical JSON of ``n``, ``seed``,
 ``substeps`` and ``inert`` (:func:`settings_hash`).
 
+With ``--posterior`` (``[--walkers N] [--ess N] [--min-draws N] [--max-steps N]
+[--posterior-seed N] [--truth FILE]``) the command also samples the posterior of the fit definition
+inside the region (:mod:`mimic_bench.posterior`), in the same call: its settings and truth file are
+refused before the sample is computed, too few distinct starts for the walkers after it but before
+anything is written, and the posterior is computed with the lock released and written, holding it,
+as ``posterior.json`` and ``posterior-draws.npz`` beside ``region.json`` (whose SHA-256
+``posterior.json`` records), after the region and before a wave. A posterior short of its ESS
+target or minimum draws is still written, its shortfall printed and recorded.
+
 A written region is never replaced (the plan's decision D1): a wave's sets hold ``region.json``'s
 SHA-256, and a rewritten file (its wall time and change block differ on every run) would leave
 that provenance stale. So the command refuses, before the sample is computed (the emulator is
@@ -1300,10 +1309,16 @@ def region_command(
     wave: str | None = None,
     runs: int | None = None,
     holdout: int | None = None,
+    posterior: Any = None,
+    truth: Path | None = None,
     report: Callable[[str], None] = print,
 ) -> int:
-    """Run ``region``: compute, write and print the region; with ``wave``, store the next wave's
-    two proposed sets (see the module docstring). Returns 0.
+    """Run ``region``: compute, write and print the region; with ``posterior`` (a
+    :class:`mimic_bench.posterior.SamplerSettings`), compute its posterior in the same call and
+    write it beside the region (``truth``, a truth file, adds each parameter's ``q``); with
+    ``wave``, store the next wave's two proposed sets (see the module docstring). Returns 0, a
+    posterior short of its ESS target or minimum draws included (the shortfall is printed and
+    recorded).
 
     Raises:
         CalibrationSpecError, MetadataError, ExtensionError: If the spec is refused.
@@ -1317,6 +1332,9 @@ def region_command(
             before the sample is computed).
         TrainingError, SobolDesignError: If the training sets or a wave's set are refused.
         StoreLockedError: If the store is locked.
+        PosteriorError: If the posterior's settings or truth file are refused (before the sample
+            is computed), or the region has too few distinct starts for the walkers (after the
+            sample is computed, before anything is written).
     """
     started = time.monotonic()
     check_settings(n, seed, inert)
@@ -1325,6 +1343,18 @@ def region_command(
     store = spec.store
     if not store.is_dir():
         raise RegionError(f"{store}: the spec's run store does not exist")
+    truth_values = truth_sha256 = None
+    if posterior is not None:
+        # Imported here: the posterior module imports this one.
+        from mimic_bench import posterior as posterior_module
+
+        posterior.check(len(spec.parameters.searched))
+        if truth is not None:
+            truth_values, truth_sha256 = posterior_module.read_truth(
+                truth, spec.parameters.searched
+            )
+    elif truth is not None:
+        raise RegionError("a truth file is only read with a posterior")
     previous_document = None
     if previous is not None:
         previous_document, previous_sha256 = read_region(previous)
@@ -1341,6 +1371,8 @@ def region_command(
     settings = settings_hash(n, seed, value, float(inert))
     directory = region_directory(store, fit.identity, str(emulator.identity), value, settings)
     refuse_written(directory)
+    if posterior is not None:
+        posterior_module.refuse_written(directory)
     report(
         f"region of fit definition {fit.name!r} ({fit.identity[:12]}) on emulator "
         f"{emulator.identity}: n = {n}, seed {seed}, SubSteps {value}, inert {inert:g}"
@@ -1362,10 +1394,38 @@ def region_command(
             "previous_file": str(previous),
             "previous_sha256": previous_sha256,
         }
+    sampled = None
+    if posterior is not None:
+        sampled = _sample_posterior(
+            posterior_module, emulator, training, fit, result, posterior, truth_values
+        )
     with StoreLock(store):
         path, digest = write_region(directory, document, npz)
         result = replace(result, path=path, sha256=digest)
         report_region(result, path, change, report)
+        if sampled is not None:
+            prior, starts, chain, summary, posterior_npz, wall = sampled
+            truth_record = None
+            if truth is not None:
+                truth_record = {"file": str(truth), "sha256": truth_sha256, "values": truth_values}
+            posterior_path = posterior_module.write_posterior(
+                directory,
+                posterior_module.posterior_document(
+                    document,
+                    path,
+                    digest,
+                    prior,
+                    chain,
+                    summary,
+                    starts,
+                    truth_record,
+                    sha256_bytes(posterior_npz),
+                    wall,
+                ),
+                posterior_npz,
+            )
+            posterior_module.report_posterior(chain, summary, prior, report)
+            report(f"wrote {posterior_path}")
         if wave is not None:
             try:
                 training_set, holdout_set = propose_wave(
@@ -1390,3 +1450,20 @@ def region_command(
                 f"--spec {spec.source} --set <set>`"
             )
     return 0
+
+
+def _sample_posterior(posterior_module, emulator, training, fit, result, settings, truth):
+    """The posterior of a computed region (the store lock released): its prior, the walkers'
+    starts, the chain, the summary, ``posterior-draws.npz``'s bytes and the wall time. The starts
+    are refused (too few distinct points) before the sampler runs."""
+    started = time.monotonic()
+    prior = posterior_module.prior_region(emulator, training, fit, result)
+    walkers = settings.walkers_for(prior.dimension)
+    starts = posterior_module.choose_starts(prior, result, walkers, settings.seed)
+    chain = posterior_module.stretch_sampler(
+        posterior_module.LogPosterior(prior), starts, walkers, settings.seed, settings
+    )
+    draws = posterior_module.Draws(chain.chain, fit.spec.parameters.searched, result.ranges)
+    summary = posterior_module.summarise(draws, posterior_module.DEFAULT_LEVELS, truth)
+    npz = posterior_module.posterior_npz_bytes(chain, summary)
+    return prior, starts, chain, summary, npz, time.monotonic() - started
