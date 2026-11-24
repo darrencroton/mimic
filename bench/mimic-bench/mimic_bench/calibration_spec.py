@@ -93,7 +93,7 @@ from types import ModuleType
 from typing import Any, Callable, NoReturn, Sequence
 
 import yaml
-from mimic_bench.component_contracts import target_columns
+from mimic_bench.component_contracts import CoordinateContext, target_columns
 from mimic_bench.extensions import (
     STATISTIC_KIND,
     TARGET_KIND,
@@ -1045,16 +1045,17 @@ def _parse_edges(raw: Any, path: str) -> tuple[float, ...]:
 def _component(where: str, method: str, call: Callable[[], Any]) -> Any:
     """Call a component's method while the spec is loaded.
 
-    A :class:`CalibrationSpecError` (a refusal through the context) passes through unchanged; any
-    other exception is refused as an :class:`~mimic_bench.extensions.ExtensionError` naming
-    ``where`` (the spec, the statistic and the component with the file that registered it), the
-    method and the exception's type.
+    A :class:`CalibrationSpecError` (a refusal through the context) and ``KeyboardInterrupt`` pass
+    through unchanged; any other exception (``SystemExit`` included, as the extension loader
+    treats it) is refused as an :class:`~mimic_bench.extensions.ExtensionError` naming ``where``
+    (the spec, the statistic and the component with the file that registered it), the method and
+    the exception's type.
     """
     try:
         return call()
-    except CalibrationSpecError:
+    except (CalibrationSpecError, KeyboardInterrupt):
         raise
-    except Exception as exc:
+    except BaseException as exc:
         raise ExtensionError(f"{where}: {method} raised {type(exc).__name__}: {exc}") from exc
 
 
@@ -1121,7 +1122,15 @@ def _parse_target(
     definition: Any,
     target_context: _TargetContext,
 ) -> tuple[str, Any]:
-    """Resolve a statistic's ``target`` block's kind and parse the block through it."""
+    """Resolve a statistic's ``target`` block's kind, parse the block through it, and, for a
+    binned statistic, convert its declared edges once through the kind's ``model_coordinate``, so
+    a faulty or contract-breaking target kind is refused before anything is run or hashed.
+
+    Raises:
+        ExtensionError: Naming the spec, the statistic and the target kind's source, if its
+            ``parse`` or ``model_coordinate`` raises, or the model edges are not as many finite,
+            strictly increasing values as were declared.
+    """
     path = f"{context.path}.target"
     entry = _mapping(raw, path)
     if "kind" in entry:
@@ -1140,6 +1149,23 @@ def _parse_target(
     target = _component(
         where, "parse()", lambda: component.parse(body, needs, definition, target_context)
     )
+    edges = target_context.declared_edges
+    if edges is not None:
+        coordinates = CoordinateContext(target_context.hubble_h)
+        model = _component(
+            where,
+            "model_coordinate()",
+            lambda: component.model_coordinate(target, edges, coordinates),
+        )
+        try:
+            values = [float(value) for value in model]
+        except (TypeError, ValueError):
+            values = None
+        if values is None or len(values) != len(edges) or not is_strictly_increasing(values):
+            raise ExtensionError(
+                f"{where}: model_coordinate() gave {model!r} for the declared edges "
+                f"{list(edges)!r}; it must give as many finite, strictly increasing edges"
+            )
     return component.name, target
 
 

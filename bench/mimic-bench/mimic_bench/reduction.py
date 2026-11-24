@@ -13,10 +13,13 @@ other label arrives unconverted when the statistic's kind lists it in its ``raw_
 refused otherwise, naming the property and the label. Every galaxy of the snapshot is passed,
 whatever its type, in a read-only array.
 
-Kinds. A kind's ``reduce`` that raises anything but a ``ReductionError`` is refused as one, naming
-the statistic, the kind and the exception's type, as is a result that is not a mapping or that
-JSON cannot write with NaN as null; a target kind's model edges must be as many finite, strictly
-increasing values as were declared. Each is a failed reduction, never an internal error.
+Kinds. A kind's ``reduce`` that raises anything but a ``ReductionError`` (``SystemExit``
+included; ``KeyboardInterrupt`` and ``MemoryError`` propagate) is refused as one, naming the
+statistic, the kind and the exception's type, as is a result that is not a mapping or that JSON
+cannot write with NaN as null. Only the call to ``reduce`` and that check are blamed on the kind:
+the core's own work (the unit labels, the conversions, the context) is outside the guard, and a
+fault there propagates as the core's. A target kind's model edges must be as many finite, strictly
+increasing values as were declared (checked when the spec is loaded, and again here).
 
 Coordinates. A statistic's bin edges are declared in its target's coordinates; they are brought
 into model coordinates by its target kind's ``model_coordinate`` at the simulation's ``hubble_h``
@@ -198,6 +201,13 @@ def model_edges(spec: CalibrationSpec, statistic: Statistic) -> tuple[float, ...
         )
     except ReductionError as exc:
         raise ReductionError(f"statistic {statistic.name!r}: {exc}") from exc
+    except (KeyboardInterrupt, MemoryError):
+        raise
+    except BaseException as exc:  # a backstop: the loader has already called it once
+        raise ReductionError(
+            f"statistic {statistic.name!r}: target kind {statistic.target_kind!r}: "
+            f"model_coordinate() raised {type(exc).__name__}: {exc}"
+        ) from exc
     try:
         converted = [float(edge) for edge in edges]
     except (TypeError, ValueError):
@@ -407,6 +417,36 @@ def _kind_result(result: Any) -> dict[str, Any]:
     return result
 
 
+def _reduce_with_kind(
+    kind: Any,
+    statistic: Statistic,
+    fields: dict[int, dict[str, Field]],
+    context: ReduceContext,
+    where: str,
+) -> dict[str, Any]:
+    """Call the kind's ``reduce`` and check its result; only this is blamed on the kind.
+
+    The core's own work (reading the unit labels, converting the fields, building the context) is
+    done before, outside this guard, so a fault there propagates as the core's.
+
+    Raises:
+        ReductionError: Naming ``where`` (the output and the statistic), if ``reduce`` raises a
+            ``ReductionError``, or raises anything else (``SystemExit`` included) except
+            ``KeyboardInterrupt`` and ``MemoryError``, which propagate, or its result breaks
+            :func:`_kind_result`.
+    """
+    try:
+        return _kind_result(kind.reduce(statistic.definition, fields, context))
+    except ReductionError as exc:
+        raise ReductionError(f"{where}: {exc}") from exc
+    except (KeyboardInterrupt, MemoryError):
+        raise
+    except BaseException as exc:  # a kind's own fault, refused as a failed reduction
+        raise ReductionError(
+            f"{where}: statistic kind {statistic.kind!r} raised {type(exc).__name__}: {exc}"
+        ) from exc
+
+
 def reduce_run(spec: CalibrationSpec, output_dir: Path, run_info: RunInfo) -> Reduction:
     """Reduce one finished run to every statistic of a calibration spec.
 
@@ -467,15 +507,9 @@ def reduce_run(spec: CalibrationSpec, output_dir: Path, run_info: RunInfo) -> Re
                 redshifts=dict(zip(statistic.snapshots, statistic.redshifts, strict=True)),
                 edges=None if entry["edges"] is None else tuple(entry["edges"]),
             )
-            results[statistic.name] = _kind_result(
-                kind.reduce(statistic.definition, fields, context)
-            )
         except ReductionError as exc:
             raise ReductionError(f"{where}: {exc}") from exc
-        except Exception as exc:  # a kind's own fault, refused as a failed reduction
-            raise ReductionError(
-                f"{where}: statistic kind {statistic.kind!r} raised {type(exc).__name__}: {exc}"
-            ) from exc
+        results[statistic.name] = _reduce_with_kind(kind, statistic, fields, context, where)
     run = {
         "hubble_h": run_info.hubble_h,
         "box_size": run_info.box_size,

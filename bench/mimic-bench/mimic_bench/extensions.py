@@ -111,6 +111,11 @@ reducer-set identity hashes (``identity``), and reduces a run's galaxies to its 
   mapping or does not serialise as JSON with NaN written as null (an infinity, say);
 * ``output_space(definition)``: one line naming the units of its training values, for reports.
 
+Every method of a kind, ``reduce`` above all, must be a pure function of its arguments: it keeps no
+state between calls and changes neither the kind nor its definition. One kind instance serves
+every statistic of its kind in a spec load, and the core calls ``reduce`` from several threads at
+once (the run store reduces runs in parallel), on that one shared instance.
+
 The core checks a kind's answers when the spec is loaded: ``snapshots`` valid for the simulation,
 ``properties`` and ``raw_units`` tuples of non-empty strings, ``declared_edges`` None or strictly
 increasing, ``target_needs`` a :class:`TargetNeeds` whose ``layout`` is ``bins`` exactly when
@@ -700,8 +705,10 @@ def load_extension_file(registry: Registry, repo_root: Path, relative: Any) -> t
             raise ExtensionError(f"{source}: defines no callable register(registry)")
         try:
             registry.register_from(source, register)
-        except ExtensionError:
-            raise
+        except ExtensionError as exc:
+            if str(exc).startswith(f"{source}: "):
+                raise  # the registry's own refusal, which already names the file
+            raise ExtensionError(f"{source}: {exc}") from exc
         except KeyboardInterrupt:
             raise
         except BaseException as exc:  # SystemExit too

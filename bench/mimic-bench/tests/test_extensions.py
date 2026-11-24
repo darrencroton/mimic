@@ -29,6 +29,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import mimic_bench.cli as cli  # noqa: E402
+import mimic_bench.reduction as reduction_module  # noqa: E402
 from common import (  # noqa: E402
     BENCH_DIR,
     REPO_ROOT,
@@ -54,6 +55,7 @@ from mimic_bench.extensions import (  # noqa: E402
 from mimic_bench.reducers import ReductionError  # noqa: E402
 from mimic_bench.reduction import (  # noqa: E402
     CODE_FILES,
+    model_edges,
     read_run_info,
     reduce_run,
     reducer_set_definition,
@@ -346,6 +348,22 @@ class TestLoader(FixtureCase):
         raw["extensions"] = ["ext/raises.py"]
         self.assert_extension_refused(raw, "ext/raises.py", "register(registry) raised KeyError")
 
+    def test_an_extension_error_raised_by_the_files_own_register(self):
+        """Known-bad: an ExtensionError the file's register raises itself (here, a bad
+        TargetNeeds) is still named with the file."""
+        self.write_extension(
+            "ext/own.py",
+            "from mimic_bench.extensions import TargetNeeds\n"
+            "def register(registry):\n"
+            "    TargetNeeds('rows', 'linear', 'objects')\n",
+        )
+        raw = with_fraction(fixture_spec_raw())
+        raw["extensions"] = ["ext/own.py"]
+        message = self.assert_extension_refused(
+            raw, "extensions[0]: ext/own.py: TargetNeeds.layout"
+        )
+        self.assertEqual(message.count("ext/own.py"), 1)
+
     def test_a_missing_register(self):
         self.write_extension("ext/plain.py", "VALUE = 1\n")
         raw = with_fraction(fixture_spec_raw())
@@ -463,6 +481,10 @@ class TestLoader(FixtureCase):
                 "FractionAbove.properties = lambda self, d: 1 / 0\n",
                 "properties() raised ZeroDivisionError",
             ),
+            "parse exits": (
+                "import sys\nFractionAbove.parse = lambda self, e, c: sys.exit(0)\n",
+                "parse() raised SystemExit",
+            ),
             "needs": (
                 "FractionAbove.target_needs = lambda self, d: TargetNeeds('snapshots', 'ln', "
                 "'one_per_column')\n",
@@ -471,11 +493,12 @@ class TestLoader(FixtureCase):
         }
         for label, (patch, fragment) in cases.items():
             with self.subTest(case=label):
-                raw = self.broken_kind(f"raising_{label}", patch)
+                name = f"raising_{label.replace(' ', '_')}"
+                raw = self.broken_kind(name, patch)
                 self.assert_extension_refused(
                     raw,
                     "statistics[5]: statistic kind 'fraction_above'",
-                    f"ext/raising_{label}.py",
+                    f"ext/{name}.py",
                     fragment,
                 )
         raw = self.broken_kind(
@@ -594,6 +617,16 @@ class TestOutsideKindReduction(FixtureCase):
             reduce_run(spec, output, info).statistics["mf"]["counts"].tolist(), [2, 1, 1]
         )
 
+    def test_a_galaxy_at_the_threshold_is_excluded(self):
+        """Known-good, pinning the strict >: Type above 1.0. Snapshot 4's types 0, 1, 2, 0, 0, 1
+        hold two galaxies equal to 1, excluded: 1 above of 6 (2 equal would make 3 with >=);
+        snapshot 3's types 0, 1: 0 above of 2 (1 with >=)."""
+        spec = self.load(with_fraction(fixture_spec_raw(), threshold=1.0))
+        output, info = self.output()
+        result = reduce_run(spec, output, info).statistics["frac"]
+        self.assertEqual((result["n"].tolist(), result["above"].tolist()), ([6, 2], [1, 0]))
+        self.assertNotEqual(result["above"].tolist(), [3, 1])
+
     def test_mimics_dimensionless_label_is_passed_unconverted(self):
         """Known-good: Type labelled ``dimensionless``, as Mimic labels it, gives the same counts
         as with ``none``."""
@@ -642,6 +675,25 @@ class TestOutsideKindReduction(FixtureCase):
         with self.assertRaises(ReductionError) as caught:
             reduce_run(spec, output, info)
         self.assertIn("unit label 'none' is not supported", str(caught.exception))
+
+
+def target_kind_source(name: str, model_coordinate: str) -> str:
+    """An extension file registering a target kind ``name`` whose ``model_coordinate`` returns
+    ``model_coordinate`` (a Python expression of ``values``)."""
+    return (
+        "class Shifty:\n"
+        f"    name = {name!r}\n"
+        "    default = False\n"
+        "    provides = frozenset()\n"
+        "    def parse(self, entry, needs, definition, ctx):\n"
+        "        return None\n"
+        "    def model_coordinate(self, target, values, ctx):\n"
+        f"        return {model_coordinate}\n"
+        "    def observed(self, target, columns, error_model):\n"
+        "        return None\n"
+        "def register(registry):\n"
+        "    registry.register_target_kind(Shifty())\n"
+    )
 
 
 class TestKindFaultsAtReduction(FixtureCase):
@@ -707,40 +759,92 @@ class TestKindFaultsAtReduction(FixtureCase):
         result = reduce_run(self.load(raw), output, info).statistics["frac"]
         self.assertTrue(np.isnan(result["x"]))
 
-    def test_a_target_kinds_model_edges_are_checked(self):
-        """Known-bad: model edges of the wrong length, not finite, or decreasing are refused
-        naming the statistic; the identity cannot be formed."""
+    def test_a_system_exit_from_reduce(self):
+        """Known-bad: sys.exit(0) in reduce is the kind's fault, a failed reduction."""
+        message = self.reduce_with(
+            "exits_in_reduce",
+            "import sys\nFractionAbove.reduce = lambda self, d, f, c: sys.exit(0)\n",
+        )
+        self.assertIn("statistic kind 'fraction_above' raised SystemExit", message)
+
+    def test_a_memory_error_from_reduce_propagates(self):
+        """MemoryError is never recorded as a failed reduction: it propagates."""
+        relative = self.write_extension(
+            "ext/memory.py",
+            FRACTION_SOURCE.read_text()
+            + "def _full(self, d, f, c):\n    raise MemoryError('full')\n"
+            + "FractionAbove.reduce = _full\n",
+        )
+        raw = with_fraction(fixture_spec_raw())
+        raw["extensions"] = [relative]
+        spec = self.load(raw)
+        output, info = self.output()
+        with self.assertRaises(MemoryError):
+            reduce_run(spec, output, info)
+
+    def test_a_core_fault_is_not_blamed_on_the_kind(self):
+        """Known-bad: Mimic's mass_to_msun raising inside the core's conversion propagates as the
+        core's own error, never as a kind's failed reduction."""
+        real = reduction_module.load_mimic_helpers
+
+        def broken_helpers(root):
+            helpers = real(root)
+
+            def mass_to_msun(*args, **kwargs):
+                raise RuntimeError("core conversion broke")
+
+            helpers.output_schema.mass_to_msun = mass_to_msun
+            return helpers
+
+        spec = self.load(fixture_spec_raw())
+        output, info = self.output()
+        with mock.patch.object(reduction_module, "load_mimic_helpers", broken_helpers):
+            with self.assertRaises(RuntimeError) as caught:
+                reduce_run(spec, output, info)
+        self.assertNotIsInstance(caught.exception, ReductionError)
+        self.assertEqual(str(caught.exception), "core conversion broke")
+
+    def test_a_target_kinds_model_edges_are_checked_at_load(self):
+        """Known-bad: model edges of the wrong length, not finite or decreasing, and a
+        model_coordinate that raises, are refused when the spec is loaded, naming the spec, the
+        statistic and the target kind's file."""
         cases = {
-            "short": "values[:-1]",
-            "not finite": "(float('nan'),) * len(values)",
-            "decreasing": "tuple(reversed(values))",
+            "short": ("values[:-1]", "finite, strictly increasing"),
+            "not finite": ("(float('nan'),) * len(values)", "finite, strictly increasing"),
+            "decreasing": ("tuple(reversed(values))", "finite, strictly increasing"),
+            "raises": ("1 / 0", "model_coordinate() raised ZeroDivisionError"),
+            "exits": ("__import__('sys').exit(0)", "model_coordinate() raised SystemExit"),
         }
-        for index, (label, expression) in enumerate(cases.items()):
+        for index, (label, (expression, fragment)) in enumerate(cases.items()):
             with self.subTest(case=label):
                 relative = self.write_extension(
                     f"ext/coordinate{index}.py",
-                    f"class Shifty:\n"
-                    f"    name = 'shifty{index}'\n"
-                    "    default = False\n"
-                    "    provides = frozenset()\n"
-                    "    def parse(self, entry, needs, definition, ctx):\n"
-                    "        return None\n"
-                    "    def model_coordinate(self, target, values, ctx):\n"
-                    f"        return {expression}\n"
-                    "    def observed(self, target, columns, error_model):\n"
-                    "        return None\n"
-                    "def register(registry):\n"
-                    "    registry.register_target_kind(Shifty())\n",
+                    target_kind_source(f"shifty{index}", expression),
                 )
                 raw = fixture_spec_raw()
                 raw["extensions"] = [relative]
                 raw["statistics"][0]["target"] = {"kind": f"shifty{index}"}
-                spec = self.load(raw)
-                with self.assertRaises(ReductionError) as caught:
-                    reducer_set_definition(spec)
-                message = str(caught.exception)
-                self.assertIn("statistic 'mf'", message)
-                self.assertIn("finite, strictly increasing", message)
+                self.assert_extension_refused(
+                    raw,
+                    f"statistics[0].target: target kind 'shifty{index}' (ext/coordinate{index}.py)",
+                    fragment,
+                )
+
+    def test_model_edges_backstop(self):
+        """A target kind whose model_coordinate fails only after the load (here, patched) is
+        refused by model_edges as a ReductionError naming the statistic and the target kind."""
+        relative = self.write_extension("ext/later.py", target_kind_source("later", "values"))
+        raw = fixture_spec_raw()
+        raw["extensions"] = [relative]
+        raw["statistics"][0]["target"] = {"kind": "later"}
+        spec = self.load(raw)
+        kind = spec.registry.target_kind("later")
+        kind.model_coordinate = lambda target, values, ctx: 1 / 0
+        with self.assertRaises(ReductionError) as caught:
+            model_edges(spec, spec.statistics[0])
+        message = str(caught.exception)
+        for fragment in ("statistic 'mf'", "target kind 'later'", "ZeroDivisionError"):
+            self.assertIn(fragment, message)
 
 
 class TestIdentity(FixtureCase):
@@ -1025,6 +1129,23 @@ class TestRunCommand(unittest.TestCase):
         status, out, err, _ = self.command(raw, root)
         self.assertEqual(status, 2, out + err)
         self.assertIn("skipped failed 2", out + err)
+
+    def test_a_faulty_target_kind_exits_1_before_any_run(self):
+        """Known-bad: a target kind whose model_coordinate raises is refused at load (exit 1),
+        naming the target kind's file, and Mimic is not run."""
+        raw = raw_mini_spec()
+        status, out, err, root = self.command(raw)
+        self.assertEqual(status, 0, out + err)
+        runs_before = (root / "fake_mimic_runs.log").read_text().count("\n")
+        (root / "ext").mkdir()
+        (root / "ext" / "shifty.py").write_text(target_kind_source("shifty", "1 / 0"))
+        raw["extensions"] = ["ext/shifty.py"]
+        raw["statistics"][0]["target"] = {"kind": "shifty"}
+        status, out, err, _ = self.command(raw, root)
+        self.assertEqual(status, 1, out + err)
+        self.assertIn("target kind 'shifty' (ext/shifty.py)", err)
+        self.assertIn("model_coordinate() raised ZeroDivisionError", err)
+        self.assertEqual((root / "fake_mimic_runs.log").read_text().count("\n"), runs_before)
 
     def test_a_bad_extension_file_exits_1(self):
         raw = raw_mini_spec()
