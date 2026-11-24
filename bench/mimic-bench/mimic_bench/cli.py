@@ -111,6 +111,19 @@ Stages:
                     in memory, counts the incompatible runs by reason, chooses the best candidate
                     with its consistency label and writes
                     ``<store>/rescores/<fit id>/rescore.json`` (a rerun replaces it).
+    report          Write a report of the stored outputs, with no emulator fit and no Mimic run:
+                    ``report --spec <calibration spec> --fit <fit definition> [--sensitivity FILE]
+                    [--region DIR] [--benchmark FILE] [--check FILE] [--confirm FILE]
+                    [--width-threshold 0.70] --out DIR`` (:mod:`mimic_bench.report`). It writes
+                    ``report.md`` (the parameter table with each parameter's description, reason,
+                    range, posterior intervals, non-implausible range, width and its constrained
+                    and degenerate flags; the held values; the shipped point's implausibility and
+                    posterior CDF values; the sensitivity tables; the region; the benchmark; the
+                    held-back check; the confirmation), ``figures/*.png`` and ``report.json``
+                    under ``--out``, which must not exist. Every number is followed by the tag of
+                    the file it comes from, resolved in its Sources table to the file's path
+                    relative to the store and its SHA-256; an input whose identities do not match
+                    the spec and fit definition is refused.
 
 Exit status is 0 on success, 1 when a stage's verdict is a fail (stages that give one) and 2
 on an error: an invalid spec, design or constraint table, an unreadable or altered file, a
@@ -210,7 +223,16 @@ an unknown or altered emulator, an emulator of another reducer set or inputs, tr
 identity is not the emulator's recorded one, ``--substeps`` refused as for ``sensitivity``, ``--n``
 not a power of two, a seed above 2**32 - 1, a locked store); 2 otherwise (a usage mistake, a missing
 executable or an unreadable input, the store's run count changed during the rescore, an unexpected
-exception).
+exception). ``report`` exits 0 when the report is written; 1 for a refused input, before anything is
+written (an invalid calibration spec, parameter metadata or fit definition, a refused extension
+file, a store that does not exist, an ``--out`` that exists, a ``--width-threshold`` outside (0, 1],
+an input file unreadable or not of its command's layout, an input whose spec SHA-256, fit-definition
+identity, reducer-set identity or searched parameters are not the spec's and fit definition's, a
+region directory without its four files or whose archives are not the ones its JSON records, a
+benchmark of another region, posterior or emulator, a sensitivity analysis of another emulator or
+other inputs, a check of another run than the benchmark's best, a confirmation without
+``--benchmark`` or of another benchmark or best run, a locked store); 2 otherwise (a usage mistake,
+an unexpected exception).
 """
 
 from __future__ import annotations
@@ -262,6 +284,8 @@ from mimic_bench.posterior import (
 )
 from mimic_bench.provenance import read_spec_inputs
 from mimic_bench.region import DEFAULT_INERT, DEFAULT_N, RegionError, region_command
+from mimic_bench.report import DEFAULT_WIDTH_THRESHOLD as REPORT_WIDTH_THRESHOLD
+from mimic_bench.report import ReportError, report_command
 from mimic_bench.rescore import RescoreError, RescoreStopped, rescore_command
 from mimic_bench.runfile import RunFileError
 from mimic_bench.sensitivity import (
@@ -352,9 +376,10 @@ REFUSED_INPUT_ERRORS = (
     PosteriorError,
     BenchmarkError,
     RescoreError,
+    ReportError,
 )
 """Errors the ``run``, ``emulate``, ``sensitivity``, ``region``, ``benchmark``, ``check``,
-``confirm`` and ``rescore`` stages
+``confirm``, ``rescore`` and ``report`` stages
 report as ``error: <message>`` and exit status 1: an input the user can fix (only those stages
 raise them; an :class:`~mimic_bench.extensions.ExtensionError` is a refused extension file or a
 component breaking its contract, raised as a spec is loaded or a column transform is called; a
@@ -367,7 +392,8 @@ that cannot be made as asked; a :class:`~mimic_bench.region.RegionError` is a re
 cannot be made as asked; a :class:`~mimic_bench.posterior.PosteriorError` is a posterior that
 cannot be made as asked; a :class:`~mimic_bench.benchmark.BenchmarkError` is a benchmark, a
 check or a confirmation that cannot be made as asked; a :class:`~mimic_bench.rescore.RescoreError`
-is a rescore that cannot be made as asked)."""
+is a rescore that cannot be made as asked; a :class:`~mimic_bench.report.ReportError` is a report
+that cannot be made as asked)."""
 
 
 def _run_run(args: argparse.Namespace) -> int:
@@ -628,6 +654,26 @@ def _run_rescore(args: argparse.Namespace) -> int:
     except (RescoreStopped, StoreError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return EXIT_ERROR
+
+
+def _run_report(args: argparse.Namespace) -> int:
+    """Run the ``report`` stage: the stored outputs written up as ``report.md`` and figures."""
+    try:
+        return report_command(
+            args.spec,
+            REPO_ROOT,
+            args.fit,
+            out=args.out,
+            sensitivity=args.sensitivity,
+            region=args.region,
+            benchmark=args.benchmark,
+            check=args.check,
+            confirm=args.confirm,
+            width_threshold=args.width_threshold,
+        )
+    except REFUSED_INPUT_ERRORS as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return EXIT_FAIL
 
 
 def _box(text: str) -> tuple[int, int]:
@@ -1021,6 +1067,39 @@ def build_parser() -> argparse.ArgumentParser:
         "template's)",
     )
     rescore.set_defaults(handler=_run_rescore)
+
+    written = stages.add_parser(
+        "report",
+        help="the stored outputs written up as report.md and figures, every number traced to its "
+        "file, with no emulator fit and no Mimic run",
+    )
+    written.add_argument("--spec", type=Path, required=True, help="calibration spec (YAML)")
+    written.add_argument("--fit", type=Path, required=True, help="fit definition (YAML)")
+    written.add_argument(
+        "--sensitivity", type=Path, help="a sensitivity-ss<N>-<hash>.json of the emulator"
+    )
+    written.add_argument(
+        "--region",
+        type=Path,
+        help="a region directory holding region.json, region.npz, posterior.json and "
+        "posterior-draws.npz (written by region --posterior)",
+    )
+    written.add_argument("--benchmark", type=Path, help="a benchmark.json")
+    written.add_argument("--check", type=Path, help="a check.json of the benchmark's best run")
+    written.add_argument(
+        "--confirm", type=Path, help="a confirm-<h>.json of the benchmark (needs --benchmark)"
+    )
+    written.add_argument(
+        "--width-threshold",
+        type=float,
+        default=REPORT_WIDTH_THRESHOLD,
+        help="a parameter is constrained when its posterior 90%% width is at most this fraction "
+        f"of its searched range (default {REPORT_WIDTH_THRESHOLD:g})",
+    )
+    written.add_argument(
+        "--out", type=Path, required=True, help="the report directory (must not exist)"
+    )
+    written.set_defaults(handler=_run_report)
     return parser
 
 

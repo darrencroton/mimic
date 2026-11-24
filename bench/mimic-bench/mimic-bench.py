@@ -143,6 +143,24 @@ Stages:
                   run count before and after
                   rescore --spec <calibration spec> --fit <fit definition> --emulator <id>
                           [--n 131072] [--seed 0] [--substeps N]
+  report          Write up the stored outputs, with no emulator fit and no Mimic run: report.md
+                  (the parameter table: each searched parameter's description and reason from the
+                  package's parameter_ranges.yaml, its range and scale, its posterior 68% and 90%
+                  intervals, non-implausible min-max, 90% width as a fraction of its searched
+                  range and its constrained and degenerate flags, and the held values; the shipped
+                  point's I per column and each parameter's posterior CDF at its shipped value; the
+                  sensitivity tables; the region's volume, denominators and corner figure; the
+                  benchmark's label, score breakdown, consistency, agreement and one figure per
+                  fitted statistic; the held-back check per point, every matched row its own
+                  point, with one figure per held-back statistic; the confirmation), figures/*.png
+                  and report.json, under --out (which must not exist). Every number is followed by
+                  the tag of the one file it comes from, which its Sources table resolves to the
+                  file's path relative to the store and its SHA-256; an input whose identities do
+                  not match the spec and fit definition is refused
+                  report --spec <calibration spec> --fit <fit definition> --out <dir>
+                         [--sensitivity <file>] [--region <dir>] [--benchmark <benchmark.json>]
+                         [--check <check.json>] [--confirm <confirm-h.json>]
+                         [--width-threshold 0.70]
 
 Options:
   --spec=<file>     Campaign spec (YAML), for example bench/mimic-bench/specs/sage16-smf.yaml
@@ -201,7 +219,7 @@ Options:
                     units), whose CDF value q is reported on the whole chain and each half
                     (region --posterior)
   --region=<dir>    A region directory holding region.json, posterior.json and
-                    posterior-draws.npz, as region --posterior writes it (benchmark)
+                    posterior-draws.npz, as region --posterior writes it (benchmark, report)
   --seeds=<a,b,c>   The three swarms' seeds, distinct, 0 to 9999999999 [default: 1,2,3]
                     (benchmark)
   --size=<n>        Particles per swarm [default: ceil(10 + 2 sqrt(D)), D the searched
@@ -212,15 +230,18 @@ Options:
                     (benchmark)
   --score-fraction=<x>  See --score-margin [default: 0.05] (benchmark)
   --width-threshold=<x>  A parameter is constrained when its posterior 90% width is at most this
-                    fraction of its searched range [default: 0.70] (benchmark)
+                    fraction of its searched range [default: 0.70] (benchmark, report)
   --r-threshold=<x> A parameter is degenerate above this |r| [default: 0.5] (benchmark)
   --check=<file>    Check definition (YAML): held-back statistics with their error models,
-                    sigma_disc and masks, no weight and no implausibility_cut (check)
+                    sigma_disc and masks, no weight and no implausibility_cut (check); a
+                    check.json the check stage wrote for the benchmark's best run (report)
   --run=<key>       The run to check: its key, 64 lowercase hex digits (check)
   --benchmark=<file>  A benchmark.json of the same spec file, whose best run is checked (check)
-                    or re-run on another box (confirm)
+                    or re-run on another box (confirm), or which is reported (report)
   --box=<first,last>  The tree files to run the confirmation on, within the simulation's files and
                     not the spec's own box (confirm)
+  --sensitivity=<file>  A sensitivity-ss<N>-<hash>.json of the region's emulator (report)
+  --confirm=<file>  A confirm-<h>.json of the --benchmark given (report)
   --version         Show the version
   --help            Show this help message
 
@@ -352,6 +373,18 @@ For rescore:
   2  anything else: a usage mistake (a negative seed, --n or --substeps below 1 among them), a
      missing executable or an unreadable input, the store's run count changed during the rescore
      (nothing written), an internal error
+For report:
+  0  report.md, report.json and the figures are written under --out
+  1  a refused input, before anything is written: an invalid calibration spec, parameter metadata
+     or fit definition, a refused extension file, a store that does not exist, an --out that
+     exists, a --width-threshold outside (0, 1], an input file unreadable or not of its command's
+     layout, an input whose spec SHA-256, fit-definition identity, reducer-set identity or searched
+     parameters are not the spec's and fit definition's, a region directory without region.json,
+     region.npz, posterior.json and posterior-draws.npz or whose archives are not the ones its JSON
+     records, a benchmark of another region, posterior or emulator, a sensitivity analysis of
+     another emulator or other inputs, a check of another run than the benchmark's best, a
+     confirmation without --benchmark or of another benchmark or best run, a locked store
+  2  anything else: a usage mistake, an internal error
 """
 
 import sys
