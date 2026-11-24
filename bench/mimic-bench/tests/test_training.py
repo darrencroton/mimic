@@ -34,6 +34,7 @@ from common import (  # noqa: E402
     REPO_ROOT,
     assert_approx,
     tmp_path,
+    write_proposed_design,
     write_store_design,
     write_store_run,
 )
@@ -301,6 +302,55 @@ class TestRowsAndRuns(StoreCase):
             "--retry-failed",
         ):
             self.assertIn(fragment, message)
+
+
+K6 = f"{0xA6:064x}"
+"""A run of the proposed set ``p``'s first row."""
+
+
+class TestProposedSet(StoreCase):
+    """A stored proposed set is read beside a spec set, through the store's resolver."""
+
+    POINTS = [[0.25, 0.75, 0.5], [0.5, 0.5, 1.0]]
+    """``p``'s unit points: u_Alpha, u_Gamma and the drawn SubSteps coordinate."""
+
+    def setUp(self):
+        super().setUp()
+        self.proposed = write_proposed_design(self.spec, "p", self.POINTS, seed=3)
+        write_store_run(self.store, K6, [("p", "p-0000")], stored_k1(), self.identity)
+
+    def test_known_good_a_spec_set_and_a_proposed_set_together(self):
+        """Set a's three usable rows, then p-0000 (K6, K1's values); p-0001 has no run. p's X row
+        holds its own unit coordinates: 0.25, 0.75, the u_SubSteps of its rounded SubSteps, and
+        its drawn inert coordinate; its outputs equal K1's row."""
+        data = self.data(sets=("a", "p"))
+        self.assertEqual(
+            [(run.key, run.set, run.row_id) for run in data.runs],
+            [(K0, "a", "a-0000"), (K0, "a", "a-0001"), (K1, "a", "a-0002"), (K6, "p", "p-0000")],
+        )
+        row = self.proposed.rows[0]
+        self.assertEqual(data.X[3].tolist(), [row.value(name) for name in data.inputs])
+        self.assertEqual(data.X[3, :2].tolist(), [0.25, 0.75])
+        np.testing.assert_array_equal(data.Y[3], data.Y[2])
+        self.assertIn(
+            ("p", "p-0001", (), NO_RUN),
+            [(e.set, e.row_id, e.keys, e.reason) for e in data.excluded],
+        )
+        spec_only = self.data(sets=("a",))
+        np.testing.assert_array_equal(spec_only.X, data.X[:3])
+
+    def test_known_bad_a_proposed_set_refused_by_the_resolver(self):
+        """An edited proposed CSV and an unstored proposed name are the resolver's refusals
+        (SobolDesignError, exit 1), not a spec set's TrainingError."""
+        with self.assertRaisesRegex(SobolDesignError, "not one of the spec's sets"):
+            self.data(sets=("a", "q"))
+        path = self.store / "designs" / "p.csv"
+        lines = path.read_text().splitlines(keepends=True)
+        cells = lines[1].split(",")
+        cells[1] = repr(0.125)
+        path.write_text("".join([lines[0], ",".join(cells), *lines[2:]]))
+        with self.assertRaisesRegex(SobolDesignError, "SHA-256"):
+            self.data(sets=("a", "p"))
 
 
 class TestColumns(StoreCase):

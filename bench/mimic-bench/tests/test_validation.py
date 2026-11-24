@@ -37,7 +37,12 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import mimic_bench.cli as cli  # noqa: E402
 import mimic_bench.validation as validation  # noqa: E402
-from common import BENCH_DIR, assert_approx, write_store_run  # noqa: E402
+from common import (  # noqa: E402
+    BENCH_DIR,
+    assert_approx,
+    write_proposed_design,
+    write_store_run,
+)
 from mimic_bench.component_contracts import TargetColumn  # noqa: E402
 from mimic_bench.fit_definition import load_fit_definition  # noqa: E402
 from mimic_bench.multi_emulator import EMULATOR_JSON, EMULATORS, load_emulator  # noqa: E402
@@ -702,6 +707,87 @@ class TestValidateRefusals(CommandCase):
                 self.assertIn(fragment, err)
         (self.store / LOCK_NAME).write_text("host: elsewhere\n")
         status, _, err = self.main("--emulator", identity, "--validate", "b", "--fit", fit)
+        self.assertEqual(status, 1)
+        self.assertIn("the store is locked", err)
+
+
+K7 = f"{0xA7:064x}"
+"""The run of the proposed held-out set ``p``'s first row."""
+
+
+class TestProposedHeldOut(CommandCase):
+    """``emulate --validate`` on a stored proposed set: accepted in both forms, and still refused
+    when its runs are training runs or it is not stored."""
+
+    POINTS = [[0.3, 0.6, 0.2], [0.7, 0.1, 0.9]]
+    """``p``'s unit points: u_Alpha, u_Gamma and the drawn SubSteps coordinate."""
+
+    def setUp(self):
+        super().setUp()
+        write_proposed_design(self.spec, "p", self.POINTS, seed=5)
+        write_store_run(self.store, K7, [("p", "p-0000")], stored_k5(), self.identity)
+
+    def test_known_good_a_proposed_held_out_set_in_both_forms(self):
+        """Train on a and validate on p before and after the fit: p-0000's run K7 is the held-out
+        run (p-0001 has none), and the lock is released."""
+        fit = str(self.fit_path)
+        status, out, err = self.main(
+            "--train", "a", "--restarts", "0", "--validate", "p", "--fit", fit
+        )
+        self.assertEqual(status, 0, err)
+        identity = out.split("emulator ")[1].split()[0]
+        self.assertIn(f"validation of emulator {identity} on held-out set 'p'", out)
+        path = self.store / EMULATORS / identity / "validation-p.json"
+        document = json.loads(path.read_text())
+        self.assertEqual((document["held_out_set"], document["held_out"]["keys"]), ("p", [K7]))
+        self.assertEqual(
+            [(e["row_id"], e["reason"]) for e in document["held_out"]["excluded"]],
+            [("p-0001", "no stored run lists the row")],
+        )
+        path.unlink()
+        status, out, err = self.main("--emulator", identity, "--validate", "p", "--fit", fit)
+        self.assertEqual(status, 0, err)
+        self.assertEqual(json.loads(path.read_text())["held_out"]["keys"], [K7])
+        self.assertFalse((self.store / LOCK_NAME).exists())
+
+    def test_known_bad_a_proposed_set_overlapping_the_training_runs(self):
+        """Proposed set q's only row is listed by K0, a training run of set a: refused naming K0
+        (exit 1), and no validation is written."""
+        write_proposed_design(self.spec, "q", [self.POINTS[0]], seed=1)
+        write_store_run(
+            self.store,
+            K0,
+            [("a", "a-0000"), ("a", "a-0001"), ("q", "q-0000")],
+            stored_k0(),
+            self.identity,
+        )
+        identity = self.fitted()
+        status, _, err = self.main(
+            "--emulator", identity, "--validate", "q", "--fit", str(self.fit_path)
+        )
+        self.assertEqual(status, 1, err)
+        self.assertIn(f"run(s) ['{K0}'] are among emulator {identity}'s training runs", err)
+        self.assertFalse((self.store / EMULATORS / identity / "validation-q.json").exists())
+
+    def test_known_bad_an_unstored_or_altered_proposed_set_before_the_fit(self):
+        """An unstored name, and p with its JSON no longer ``kind: proposed``, are refused before
+        any fit (exit 1, no emulator), holding and releasing the lock; a held-out proposed set
+        among the training sets is refused too."""
+        fit = str(self.fit_path)
+        status, out, err = self.main("--train", "a", "--validate", "zz", "--fit", fit)
+        self.assertEqual((status, "emulator " in out), (1, False), err)
+        self.assertIn("holds no proposed set", err)
+        status, out, err = self.main("--train", "a,p", "--validate", "p", "--fit", fit)
+        self.assertEqual((status, "emulator " in out), (1, False), err)
+        self.assertIn("held-out set 'p' is among the training sets", err)
+        path = self.store / "designs" / "p.json"
+        path.write_text(json.dumps({**json.loads(path.read_text()), "kind": "other"}))
+        status, out, err = self.main("--train", "a", "--validate", "p", "--fit", fit)
+        self.assertEqual((status, "emulator " in out), (1, False), err)
+        self.assertIn("does not say kind: proposed", err)
+        self.assertFalse((self.store / LOCK_NAME).exists())
+        (self.store / LOCK_NAME).write_text("host: elsewhere\n")
+        status, _, err = self.main("--train", "a", "--validate", "p", "--fit", fit)
         self.assertEqual(status, 1)
         self.assertIn("the store is locked", err)
 

@@ -44,15 +44,18 @@ from common import (  # noqa: E402
     FAKE_MIMIC_MODE,
     FAKE_MIMIC_RUNS,
     class_tmp_path,
+    design_units,
     fake_calibration_mimic_script,
     fake_mimic_root,
     require_mimic_executable,
     tmp_path,
+    write_proposed_design,
 )
 from mimic_bench.calibration_spec import load_calibration_spec  # noqa: E402
 from mimic_bench.design import (  # noqa: E402
     SobolDesignError,
     parse_sobol_design,
+    proposed_design,
     same_design,
     sobol_columns,
     sobol_design,
@@ -75,6 +78,8 @@ from mimic_bench.store import (  # noqa: E402
     key_fields,
     plan_runs,
     run_key,
+    store_proposed_design,
+    stored_design,
     verify_stored_run,
 )
 
@@ -1470,6 +1475,219 @@ class TestNaN(StoreCase):
             # A bin below min_count (5) has a null median; at or above it, a number.
             for median, count in zip(medians, counts, strict=True):
                 self.assertEqual(median is None, count < 5, (median, count))
+
+
+PROVENANCE = {"source": "region.json", "sha256": "a" * 64, "seed": 7, "settings": {"n": 2}}
+"""A proposed set's provenance as a caller records it."""
+
+
+class TestProposedSets(StoreCase):
+    """Proposed design sets: stored once, verified by the resolver, run by ``run --set``."""
+
+    def units(self, spec=None) -> list[list[float]]:
+        """The spec set ``test``'s own unit points, so a proposed set of them has its runs."""
+        spec = spec or self.spec()
+        return design_units(spec, sobol_design(spec, "test"))
+
+    def store_set(self, name="prop", points=None, seed=7, provenance=None, spec=None):
+        spec = spec or self.spec()
+        points = self.units(spec) if points is None else points
+        return write_proposed_design(spec, name, points, seed, provenance or PROVENANCE)
+
+    def paths(self, name="prop"):
+        return self.store / "designs" / f"{name}.csv", self.store / "designs" / f"{name}.json"
+
+    def test_known_good_the_stored_files_and_record(self):
+        spec = self.spec()
+        design = self.store_set()
+        csv_path, json_path = self.paths()
+        self.assertEqual(csv_path.read_bytes(), sobol_design_text(design).encode())
+        record = json.loads(json_path.read_text())
+        self.assertEqual(
+            {k: record[k] for k in ("kind", "set", "size", "spec", "design_seed")},
+            {
+                "kind": "proposed",
+                "set": "prop",
+                "size": 2,
+                "spec": str(spec.source),
+                "design_seed": spec.design.seed,
+            },
+        )
+        self.assertEqual(record["csv_sha256"], sha256(csv_path.read_bytes()))
+        self.assertEqual(record["provenance"], PROVENANCE)
+        self.assertEqual(
+            (record["numpy"], record["scipy"]), (np.__version__, __import__("scipy").__version__)
+        )
+        self.assertEqual(stored_design(spec, self.store, "prop"), design)
+
+    def test_storing_is_idempotent_and_a_different_set_is_never_overwritten(self):
+        """The same set again writes nothing (another provenance is not recorded); a set with one
+        point moved, or another inert seed, under the same name is refused, the files kept."""
+        self.store_set()
+        csv_path, json_path = self.paths()
+        before = (csv_path.read_bytes(), json_path.read_bytes(), csv_path.stat().st_mtime_ns)
+        self.store_set(provenance={"other": True})
+        after = (csv_path.read_bytes(), json_path.read_bytes(), csv_path.stat().st_mtime_ns)
+        self.assertEqual(before, after)
+        moved = self.units()
+        moved[0][0] = 0.5
+        for changes in ({"points": moved}, {"seed": 8}):
+            with self.subTest(changes=list(changes)):
+                with self.assertRaisesRegex(SobolDesignError, "never overwritten"):
+                    self.store_set(**changes)
+                self.assertEqual((csv_path.read_bytes(), json_path.read_bytes()), before[:2])
+
+    def test_a_set_marked_keep_is_still_equal_but_for_keep(self):
+        """``run --keep`` rewrites only ``keep``: the set still resolves, and storing it again is
+        accepted without writing."""
+        self.store_set()
+        self.assertEqual(self.command("--keep", "1", set_name="prop")[0], 0)
+        csv_path, json_path = self.paths()
+        kept = csv_path.read_bytes()
+        self.assertEqual([row.keep for row in parse_sobol_design(csv_path).rows], [1, 0])
+        self.assertEqual(stored_design(self.spec(), self.store, "prop").rows[0].keep, 1)
+        self.store_set()
+        self.assertEqual(csv_path.read_bytes(), kept)
+
+    def test_known_bad_store_refusals(self):
+        """A spec set's name, a name outside the pattern, one differing only in case from a stored
+        set, a design under another name, a design the spec does not map to, and provenance that
+        is not canonical JSON are each refused before anything is written."""
+        spec = self.spec()
+        design = proposed_design(spec, "prop", self.units(spec), 7)
+        self.store_set("Other")
+        cases = [
+            ("test", design, PROVENANCE, "one of the spec's design sets"),
+            ("../x", design, PROVENANCE, "one path component"),
+            (
+                "other",
+                proposed_design(spec, "other", self.units(spec), 7),
+                PROVENANCE,
+                "differs only in case",
+            ),
+            ("prop2", design, PROVENANCE, "cannot be stored as set 'prop2'"),
+            ("prop", design, {"x": math.nan}, "canonical JSON"),
+            ("prop", design, ["not", "a", "mapping"], "must be a mapping"),
+        ]
+        rows = list(design.rows)
+        cells = list(rows[0].cells)
+        cells[1] = (cells[1][0], cells[1][1] * 2)  # the first parameter's value, doubled
+        rows[0] = type(rows[0])(rows[0].row_id, tuple(cells), 0)
+        edited = type(design)(design.set_name, design.columns, tuple(rows))
+        cases.append(("prop", edited, PROVENANCE, "but the spec maps the row's unit coordinates"))
+        for name, candidate, provenance, message in cases:
+            with self.subTest(name=name, message=message):
+                with StoreLock(self.store):
+                    with self.assertRaisesRegex(SobolDesignError, message):
+                        store_proposed_design(spec, name, candidate, provenance, print)
+        self.assertEqual(
+            sorted(p.name for p in (self.store / "designs").iterdir()), ["Other.csv", "Other.json"]
+        )
+
+    def test_known_bad_an_edited_csv_and_a_json_without_kind_proposed_are_refused(self):
+        """A value edited after storing (still in the store's form) fails the SHA-256; a value
+        rewritten in another form fails the form check; a JSON without ``kind: proposed`` and a
+        missing JSON are refused. Each also through ``run --set`` with exit 1, no run."""
+        self.store_set()
+        spec = self.spec()
+        csv_path, json_path = self.paths()
+        original_csv, original_json = csv_path.read_bytes(), json_path.read_bytes()
+        lines = original_csv.decode().splitlines(keepends=True)
+        cells = lines[1].split(",")
+        cells[1] = repr(float(cells[1]) / 2)
+        edits = {
+            "sha": ("".join([lines[0], ",".join(cells), *lines[2:]]), None, "SHA-256"),
+            "form": (
+                "".join(
+                    [
+                        lines[0],
+                        ",".join([cells[0], f"{float(lines[1].split(',')[1]):.17e}", *cells[2:]]),
+                        *lines[2:],
+                    ]
+                ),
+                None,
+                "form the store writes",
+            ),
+            "kind": (
+                None,
+                json.dumps({**json.loads(original_json), "kind": "sobol"}),
+                "does not say kind: proposed",
+            ),
+            "no kind": (
+                None,
+                json.dumps({k: v for k, v in json.loads(original_json).items() if k != "kind"}),
+                "does not say kind: proposed",
+            ),
+        }
+        for case, (csv_text, json_text, message) in edits.items():
+            with self.subTest(case=case):
+                csv_path.write_bytes(original_csv if csv_text is None else csv_text.encode())
+                json_path.write_bytes(original_json if json_text is None else json_text.encode())
+                with self.assertRaisesRegex(SobolDesignError, message):
+                    stored_design(spec, self.store, "prop")
+                status, _, err = self.command(set_name="prop")
+                self.assertEqual(status, 1, err)
+                self.assertRegex(err, message)
+        csv_path.write_bytes(original_csv)
+        json_path.unlink()
+        status, _, err = self.command(set_name="prop")
+        self.assertEqual(status, 1, err)
+        self.assertIn("not one of the spec's sets", err)
+        self.assertIn("holds no proposed set", err)
+        self.assertEqual(self.runs_logged(), 0)
+
+    def test_known_bad_a_spec_whose_range_changed_refuses_the_stored_set(self):
+        """Stored under the spec, the set is refused under one whose SfrEfficiency range differs
+        (its values no longer follow from its unit coordinates), through the resolver and the
+        command (exit 1, no run)."""
+        self.store_set()
+        raw = yaml.safe_load(self.spec_path.read_text())
+        raw["parameters"]["overrides"] = [{"name": "SfrEfficiency", "range": [0.02, 0.25]}]
+        changed = self.write_spec(raw, "changed.yaml")
+        with self.assertRaisesRegex(SobolDesignError, "row prop-0000: SfrEfficiency is"):
+            stored_design(self.spec(changed), self.store, "prop")
+        status, _, err = self.command(spec=changed, set_name="prop")
+        self.assertEqual(status, 1, err)
+        self.assertIn("ranges or scales changed", err)
+        self.assertEqual(self.runs_logged(), 0)
+        self.assertEqual(stored_design(self.spec(), self.store, "prop").set_name, "prop")
+
+    def test_run_set_on_a_proposed_set_gives_the_spec_sets_keys(self):
+        """The spec set ``test`` runs two keys; a proposed set at the same unit points (another
+        inert draw, which the key excludes) maps to the same two keys, reused with no new run, and
+        each record lists both sets' rows. Then a proposed set with a fresh point runs once."""
+        status, out, err = self.command()
+        self.assertEqual(status, 0, err)
+        keys = self.keys()
+        self.assertEqual((len(keys), self.runs_logged()), (2, 2))
+        self.store_set()
+        status, out, err = self.command(set_name="prop")
+        self.assertEqual(status, 0, err)
+        self.assertIn("set prop, 2 rows, 2 runs", out)
+        self.assertIn("reused 2", out)
+        self.assertEqual((self.keys(), self.runs_logged()), (keys, 2))
+        spec = self.spec()
+        template = parse_template(spec.template.read_bytes(), spec.template)
+        executable = sha256((self.root / "mimic").read_bytes())
+        inputs = store_module.prepare_inputs(spec).inputs_sha256
+        proposed = stored_design(spec, self.store, "prop")
+        by_proposed = plan_runs(spec, template, proposed, executable, inputs)
+        by_spec = self.planned()
+        self.assertEqual([p.key for p in by_proposed], [p.key for p in by_spec])
+        for planned in by_spec:
+            index = planned.rows[0][1][-4:]  # the spec row test-NNNN and proposed row prop-NNNN
+            self.assertEqual(
+                self.record(planned.key)["rows"],
+                [["prop", f"prop-{index}"], ["test", f"test-{index}"]],
+            )
+        fresh = [[0.5] * len(self.units()[0])]
+        self.store_set("fresh", points=fresh)
+        status, out, err = self.command(set_name="fresh")
+        self.assertEqual(status, 0, err)
+        self.assertEqual((len(self.keys()), self.runs_logged()), (3, 3))
+        manifest = (self.store / "manifest.sha256").read_text()
+        for name in ("designs/prop.csv", "designs/prop.json", "designs/fresh.csv"):
+            self.assertIn(name, manifest)
 
 
 class TestSobolDesign(unittest.TestCase):

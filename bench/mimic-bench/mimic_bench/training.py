@@ -14,9 +14,10 @@ holds reduced under the spec's reducer-set identity and returns:
   their reasons, the columns supported and unsupported with their reasons, the variances floored
   per column, and the training identity.
 
-Rows and runs. The design rows are read from ``<store>/designs/<set>.csv``
-(:func:`mimic_bench.design.parse_sobol_design`), which must equal the design the spec builds, and
-mapped to runs through each ``<store>/runs/<key>/record.json``'s ``(set, row id)`` list
+Rows and runs. The design rows are read from ``<store>/designs/<set>.csv`` through the store's
+resolver (:func:`mimic_bench.store.stored_design`): a spec set's must equal the design the spec
+builds, and a proposed set's must pass the resolver's checks. They are mapped to runs through
+each ``<store>/runs/<key>/record.json``'s ``(set, row id)`` list
 (:func:`mimic_bench.store.read_record`). A run key excludes the inert coordinate, so several design
 rows may share one run: each gives its own X row (its own inert coordinate) with the run's outputs.
 A run is usable for training when its latest attempt passed Mimic's checks (the store's reuse
@@ -75,26 +76,21 @@ import mimic_bench.statistic_columns as statistic_columns
 import numpy as np
 from mimic_bench.calibration_spec import CalibrationSpec, Statistic
 from mimic_bench.component_contracts import Column, TargetColumn, canonical_json, target_columns
-from mimic_bench.design import (
-    SUBSTEPS_UNIT_COLUMN,
-    SobolDesign,
-    parse_sobol_design,
-    same_design,
-    sobol_design,
-)
+from mimic_bench.design import SUBSTEPS_UNIT_COLUMN, SobolDesign
 from mimic_bench.extensions import COLUMN_TRANSFORM, ExtensionError
 from mimic_bench.provenance import sha256_bytes
 from mimic_bench.reduction import reducer_set_identity
 from mimic_bench.statistics import StatisticError, load_mimic_helpers
 from mimic_bench.store import (
-    DESIGNS,
     FAILED,
     RECORD,
     REDUCTIONS,
     RUNS,
     VERIFIED,
+    SpecSetNotStoredError,
     check_set_name,
     read_record,
+    stored_design,
 )
 
 VARIANCE_FLOOR = 1e-10
@@ -242,22 +238,16 @@ def input_names(spec: CalibrationSpec) -> tuple[str, ...]:
 
 
 def _stored_design(spec: CalibrationSpec, store: Path, set_name: str) -> SobolDesign:
-    """A set's stored design, refused unless it equals the one the spec builds."""
+    """A set's stored design through the store's resolver (:func:`mimic_bench.store.stored_design`):
+    a spec set's must equal the one the spec builds, a proposed set's must pass the resolver's
+    checks. A spec set's design that is not stored or differs is a :class:`TrainingError`, as it
+    always was; every other refusal stays the resolver's
+    :class:`~mimic_bench.design.SobolDesignError`."""
     check_set_name(spec, set_name)
-    rebuilt = sobol_design(spec, set_name)  # refuses a set that is not the spec's
-    path = store / DESIGNS / f"{set_name}.csv"
-    if not path.is_file():
-        raise TrainingError(
-            f"{path}: the store holds no design for set {set_name!r} (run `run --set "
-            f"{set_name}` first)"
-        )
-    stored = parse_sobol_design(path)
-    if not same_design(stored, rebuilt):
-        raise TrainingError(
-            f"{path}: the stored design differs from the one the spec builds for set "
-            f"{set_name!r}; its runs are not this spec's"
-        )
-    return stored
+    try:
+        return stored_design(spec, store, set_name)
+    except SpecSetNotStoredError as exc:
+        raise TrainingError(str(exc)) from exc
 
 
 def _row_keys(store: Path) -> dict[tuple[str, str], list[str]]:
@@ -483,7 +473,8 @@ def training_data(
         TrainingError: If no set is named or one is repeated, a set's design is not stored or
             differs from the spec's, a statistic has no column transform, a fixed column is
             unknown, a stored reduction is unreadable, or no row has a usable run.
-        SobolDesignError: If a set name is not one safe path component or not the spec's.
+        SobolDesignError: If a set name is not one safe path component, or neither the spec's
+            nor a stored proposed set that the resolver accepts.
         ExtensionError: If a column transform breaks its contract.
     """
     store = Path(store)

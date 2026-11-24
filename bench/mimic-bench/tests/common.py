@@ -489,6 +489,32 @@ def write_store_design(store: Path, spec, set_name: str) -> list:
     return list(design.rows)
 
 
+def write_proposed_design(spec, set_name: str, points, seed: int = 0, provenance=None):
+    """Build and store, holding the store lock, the proposed set ``set_name`` of ``spec`` at unit
+    ``points`` (:func:`mimic_bench.design.proposed_design`, inert draw seeded by ``seed``), with
+    ``provenance`` (a fixed test record when None); return the stored design."""
+    from mimic_bench.design import proposed_design
+    from mimic_bench.store import StoreLock, store_proposed_design
+
+    design = proposed_design(spec, set_name, points, seed)
+    if provenance is None:
+        provenance = {"source": "test", "sha256": "0" * 64, "seed": seed, "settings": {}}
+    Path(spec.store).mkdir(parents=True, exist_ok=True)
+    with StoreLock(spec.store):
+        return store_proposed_design(spec, set_name, design, provenance, lambda _: None)
+
+
+def design_units(spec, design) -> list[list[float]]:
+    """Each row's unit point as :func:`mimic_bench.design.proposed_design` takes it: the searched
+    ``u_*`` columns, then ``u_SubSteps_drawn`` when SubSteps is a range."""
+    from mimic_bench.design import SUBSTEPS_DRAWN_COLUMN
+
+    names = [f"u_{parameter.name}" for parameter in spec.parameters.searched]
+    if spec.substeps is not None and spec.substeps.range is not None:
+        names.append(SUBSTEPS_DRAWN_COLUMN)
+    return [[float(row.value(name)) for name in names] for row in design.rows]
+
+
 def write_store_run(
     store: Path,
     key: str,
