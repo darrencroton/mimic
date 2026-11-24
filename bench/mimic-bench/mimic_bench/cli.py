@@ -27,11 +27,11 @@ on an error: an invalid spec, design or constraint table, an unreadable or alter
 usage mistake, an interrupted capture, or any unexpected exception (``error: internal error:``
 and the traceback on stderr). ``run`` exits 0 when every row has a verified, reduced run; 1 for
 a refused input, which stops the command before any run (an invalid calibration spec or parameter
-metadata, a design set name that is not one safe path component, a stored design that differs
-from the rebuilt one or an unknown set, a locked store); 2 otherwise (a failed run or reduction,
-a failed key skipped without ``--retry-failed``, a failed check of the trees, executable,
-template, simulation metadata or helpers before or during the command, a commit or version
-mismatch, an interruption).
+metadata, a refused extension file, a design set name that is not one safe path component, a
+stored design that differs from the rebuilt one or an unknown set, a locked store); 2 otherwise (a
+failed run or reduction, a failed key skipped without ``--retry-failed``, a failed check of the
+trees, executable, template, simulation metadata or helpers before or during the command, a commit
+or version mismatch, an interruption).
 """
 
 from __future__ import annotations
@@ -53,6 +53,7 @@ from mimic_bench.capture import (
 )
 from mimic_bench.constraints import ConstraintError
 from mimic_bench.design import DesignError, SobolDesignError, build_design, write_design
+from mimic_bench.extensions import ExtensionError
 from mimic_bench.manifest import ManifestError
 from mimic_bench.metadata import MetadataError
 from mimic_bench.provenance import read_spec_inputs
@@ -123,9 +124,16 @@ def _run_analyse(args: argparse.Namespace) -> int:
     return run_analyse(args.spec, args.capture, args.out)
 
 
-REFUSED_INPUT_ERRORS = (CalibrationSpecError, MetadataError, SobolDesignError, StoreLockedError)
+REFUSED_INPUT_ERRORS = (
+    CalibrationSpecError,
+    ExtensionError,
+    MetadataError,
+    SobolDesignError,
+    StoreLockedError,
+)
 """Errors the ``run`` stage reports as ``error: <message>`` and exit status 1: an input the user
-can fix (only ``run`` raises them)."""
+can fix (only ``run`` raises them; an :class:`~mimic_bench.extensions.ExtensionError` is a refused
+extension file or a component breaking its contract, raised as a spec is loaded)."""
 
 
 def _run_run(args: argparse.Namespace) -> int:

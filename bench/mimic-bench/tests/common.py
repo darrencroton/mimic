@@ -117,7 +117,8 @@ def fake_mimic_root(
     With ``calibration_spec`` (a calibration spec file), it also holds what that spec is loaded
     and run against (:func:`add_calibration_files`): its template, its model's
     ``parameter_ranges.yaml``, its simulation's ``simulation_info.yaml`` and scale-factor list,
-    its statistics' observation tables, and an empty tree file for each file of its box.
+    its statistics' table targets' tables, its extension files, and an empty tree file for each
+    file of its box.
     """
     spec = shipped_spec()
     root = directory / "root"
@@ -145,10 +146,12 @@ def add_calibration_files(root: Path, spec_path: Path) -> None:
     """Copy into ``root`` the repository files a calibration spec is loaded and run against.
 
     The spec's template, ``models/<model>/parameter_ranges.yaml``,
-    ``simulations/<sim>/simulation_info.yaml`` and the scale-factor list it names, and each
-    statistic's observation table (CSV and sidecar) are copied from this repository; an empty
-    file is written for each tree file of the spec's box (``tree_files`` of the simulation's
-    ``input`` block with the box's first and last file).
+    ``simulations/<sim>/simulation_info.yaml`` and the scale-factor list it names, the table (CSV
+    and sidecar) of each statistic whose ``target`` names one (a statistic may have no target, or
+    a target that is not a table), and each extension file the spec's ``extensions`` lists are
+    copied from this repository, at the same paths; an empty file is written for each tree file
+    of the spec's box (``tree_files`` of the simulation's ``input`` block with the box's first and
+    last file).
     """
     raw = yaml.safe_load(Path(spec_path).read_text())
     simulation_info = f"simulations/{raw['simulation']}/simulation_info.yaml"
@@ -160,8 +163,11 @@ def add_calibration_files(root: Path, spec_path: Path) -> None:
         info["snapshot_list_file"],
     ]
     for statistic in raw["statistics"]:
-        table = statistic["observation"]["table"]
-        relatives += [f"observations/{table}.csv", f"observations/{table}.yaml"]
+        target = statistic.get("target")
+        if isinstance(target, dict) and "table" in target:
+            table = target["table"]
+            relatives += [f"observations/{table}.csv", f"observations/{table}.yaml"]
+    relatives += list(raw.get("extensions") or [])
     for relative in relatives:
         (root / relative).parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(REPO_ROOT / relative, root / relative)

@@ -304,8 +304,17 @@ statistics' snapshots (written)."""
 
 
 def calibration_snapshots(spec: CalibrationSpec) -> list[int]:
-    """The sorted union of every statistic's snapshots, which a calibration run file writes."""
-    return sorted({snapshot for statistic in spec.statistics for snapshot in statistic.snapshots})
+    """The sorted union of every statistic's snapshots, as each statistic's kind (resolved through
+    ``spec.registry``) gives them, which a calibration run file writes."""
+    return sorted(
+        {
+            snapshot
+            for statistic in spec.statistics
+            for snapshot in spec.registry.statistic_kind(statistic.kind).snapshots(
+                statistic.definition
+            )
+        }
+    )
 
 
 def check_calibration_template(template: Mapping[str, Any], spec: CalibrationSpec) -> None:

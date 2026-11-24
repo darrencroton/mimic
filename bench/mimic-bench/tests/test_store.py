@@ -108,14 +108,14 @@ BHBM = {
         "edges": [9.0, 9.25, 9.5, 9.75, 10.0, 10.25, 10.5, 10.75, 11.0, 11.25, 11.5, 11.75, 12.0]
     },
     "min_count": 5,
-    "observation": {
+    "target": {
         "table": "bhbm_scott13_davis19_sahu19",
         "x": "log10_msph",
         "y": "log10_mbh",
         "comparison_window": [0.0, 0.1],
         "conversion": {
             "x": {"function": "none", "note": "table h power not stated"},
-            "y": {"function": "none", "note": "table h power not stated"},
+            "y": {"function": "none", "note": "table h power not stated", "scale": "log10"},
         },
     },
 }

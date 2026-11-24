@@ -61,8 +61,11 @@ failed, its executable's commit or version differed, or an input changed during 
 whose reduction failed on it (a reduction of its kept output that fails later is recorded on it
 too, its failure appended); one later reduced from kept output under another identity is recorded
 ``verified``, its earlier failures appended to the list ``recovered`` (``utc``, ``identity``,
-``failures``). ``reduction_failures`` is the record's complete per-identity history of failed
-reductions; it decides nothing. ``output_kept`` says whether ``output/<key>/`` was kept.
+``failures``). ``failed_reduction`` stays on an attempt after it recovers (the recovering identity
+is in ``recovered[-1]``), so a reader checks ``status`` first. ``reduction_failures`` holds, per
+reducer-set identity, that identity's last reduction failure not since followed by a success under
+it (an entry is removed when that identity's reduction succeeds); it is not a complete history,
+and it decides nothing. ``output_kept`` says whether ``output/<key>/`` was kept.
 
 Rules, for each key a command needs:
 
@@ -72,8 +75,9 @@ Rules, for each key a command needs:
 * a key that failed for the command (:meth:`StoreCommand.failed_here`, judged from the latest
   attempt only: it is ``failed``, and either by its run or with ``failed_reduction`` the
   command's own reducer-set identity) is reported with that attempt's failures and skipped,
-  counted in the summary, and the command exits 2; only the ``--retry-failed`` flag
-  (``retry_failed``) re-runs it, as a new attempt under the same key;
+  counted in the summary, and the command exits 2; a skipped key's record is left unchanged
+  (the command's rows are not added to it); only the ``--retry-failed`` flag (``retry_failed``)
+  re-runs it, as a new attempt under the same key;
 * a run whose latest attempt passed Mimic's checks (``verified``, or ``failed`` only because its
   reduction under another reducer-set identity failed) and whose raw output was kept is verified
   again (:func:`verify_stored_run`, with the stored exit status and the run file rebuilt as
@@ -218,8 +222,8 @@ UNVERIFIED = "unverified"
 FAILED = "failed"
 INTERRUPTED = "interrupted"
 """An attempt's ``status``: ``verified`` (and reduced), ``unverified`` (a first failure),
-``failed`` (a failure after an earlier unverified attempt, a reduction error, a commit or version
-mismatch, or inputs changed during the run) or ``interrupted``."""
+``failed`` (a failing re-run after an ``unverified`` or a run-failed attempt, a reduction error, a
+commit or version mismatch, or inputs changed during the run) or ``interrupted``."""
 
 EXIT_OK = 0
 EXIT_ERROR = 2
@@ -1019,7 +1023,7 @@ class StoreCommand:
         ``failed_reduction`` is the command's reducer-set identity. An ``unverified``,
         ``interrupted`` or ``verified`` latest attempt, and one ``failed`` only by a reduction
         under another identity, are not failures here; the record-wide ``reduction_failures``
-        history is never consulted."""
+        map is never consulted."""
         attempt = record["attempts"][-1]
         return attempt.get("status") == FAILED and attempt.get("failed_reduction") in (
             None,

@@ -34,16 +34,13 @@ from mimic_bench.calibration_spec import (  # noqa: E402
     HELD_SWITCH,
     Box,
     CalibrationSpecError,
-    Conversion,
     Design,
     DesignSet,
     HeldValue,
     InertControl,
-    Match,
     Override,
     Substeps,
     Switch,
-    Witness,
     is_held_substeps_text,
     load_calibration_spec,
 )
@@ -54,6 +51,7 @@ from mimic_bench.runfile import (  # noqa: E402
     check_calibration_template,
     parse_template,
 )
+from mimic_bench.target_kinds import Conversion, Match, Witness  # noqa: E402
 
 REAL_SPEC = BENCH_DIR / "specs" / "sage16-calibration.yaml"
 """The shipped sage16 calibration spec."""
@@ -204,9 +202,13 @@ WITNESS_PHI = 0.01 * 0.389017
 WITNESS_SIGMA = 0.001 * 0.389017
 
 
-def none_conversion(note: str = "not converted in the fixture") -> dict:
-    """A ``none`` conversion with its note."""
-    return {"function": "none", "note": note}
+def none_conversion(note: str = "not converted in the fixture", scale: str | None = None) -> dict:
+    """A ``none`` conversion with its note, and its ``scale`` when given (a value or error column
+    needs one; the coordinate ``x`` takes none)."""
+    conversion = {"function": "none", "note": note}
+    if scale is not None:
+        conversion["scale"] = scale
+    return conversion
 
 
 def good_spec() -> dict:
@@ -230,7 +232,7 @@ def good_spec() -> dict:
                 "property": "MassField",
                 "snapshots": [4],
                 "bins": {"edges": [9.0, 9.1, 9.2, 9.3]},
-                "observation": {
+                "target": {
                     "table": "fixmf",
                     "x": "log10_mass",
                     "y": "phi",
@@ -261,14 +263,14 @@ def good_spec() -> dict:
                 # Centres 10.0, 10.098, 10.197 (sorted): mirrored ends 10.0 - 0.049 and
                 # 10.197 + 0.0495, midpoints 10.049 and 10.1475.
                 "bins": {"edges": [9.951, 10.049, 10.1475, 10.2465]},
-                "observation": {
+                "target": {
                     "table": "fixmulti",
                     "label_column": "z_low",
                     "label": 1.0,
                     "x": "log10_mass",
                     "y": "log10_phi",
                     "comparison_window": [0.9, 1.1],
-                    "conversion": {"x": none_conversion(), "y": none_conversion()},
+                    "conversion": {"x": none_conversion(), "y": none_conversion(scale="log10")},
                 },
             },
             {
@@ -279,12 +281,12 @@ def good_spec() -> dict:
                 "snapshots": [4],
                 "bins": {"edges": [9.0, 10.0, 11.0]},
                 "min_count": 2,
-                "observation": {
+                "target": {
                     "table": "fixmedian",
                     "x": "log10_msph",
                     "y": "log10_mbh",
                     "comparison_window": [0.0, 0.1],
-                    "conversion": {"x": none_conversion(), "y": none_conversion()},
+                    "conversion": {"x": none_conversion(), "y": none_conversion(scale="log10")},
                 },
             },
             {
@@ -292,7 +294,7 @@ def good_spec() -> dict:
                 "kind": "density",
                 "property": "RateField",
                 "snapshots": [4, 3, 2],
-                "observation": {
+                "target": {
                     "table": "fixdensity",
                     "y": "log10_sfrd",
                     "comparison_window": [0.0, 2.0],
@@ -301,7 +303,7 @@ def good_spec() -> dict:
                         {"snapshot": 3, "rows": [1]},
                         {"snapshot": 2, "rows": [2]},
                     ],
-                    "conversion": {"y": none_conversion("h power not stated")},
+                    "conversion": {"y": none_conversion("h power not stated", "log10")},
                 },
             },
         ],
@@ -393,35 +395,37 @@ class TestKnownGood(LoaderCase):
     def test_mass_function_with_conversions_and_witnesses(self):
         """The converted mass function: columns, conversions (table_h defaulted), witnesses."""
         mf = self.load(good_spec()).statistics[0]
-        self.assertEqual((mf.name, mf.kind, mf.property), ("mf", "mass_function", "MassField"))
+        self.assertEqual(
+            (mf.name, mf.kind, mf.definition.property), ("mf", "mass_function", "MassField")
+        )
         self.assertEqual((mf.snapshots, mf.redshifts), ((4,), (0.0,)))
         self.assertEqual(mf.edges, (9.0, 9.1, 9.2, 9.3))
-        self.assertIsNone(mf.min_count)
-        observation = mf.observation
+        self.assertFalse(hasattr(mf.definition, "min_count"))
+        target = mf.target
         self.assertEqual(
-            (observation.table, observation.x, observation.y, observation.err),
+            (target.table, target.x, target.y, target.err),
             ("fixmf", "log10_mass", "phi", "sigma_phi"),
         )
-        self.assertEqual(observation.rows, (0, 1, 2))
-        self.assertEqual(observation.comparison_window, (0.0, 0.2))
+        self.assertEqual(target.rows, (0, 1, 2))
+        self.assertEqual(target.comparison_window, (0.0, 0.2))
         self.assertEqual(
-            observation.conversions,
+            target.conversions,
             (
-                Conversion("x", "log10_mass", "convert_log_mass", -2.0, 1.0, -0.26, None),
-                Conversion("y", "phi", "convert_density", 3.0, 1.0, 0.0, None),
-                Conversion("err", "sigma_phi", "convert_density", 3.0, 1.0, 0.0, None),
+                Conversion("x", "log10_mass", "convert_log_mass", -2.0, 1.0, -0.26, None, None),
+                Conversion("y", "phi", "convert_density", 3.0, 1.0, 0.0, None, "linear"),
+                Conversion("err", "sigma_phi", "convert_density", 3.0, 1.0, 0.0, None, "linear"),
             ),
         )
-        self.assertEqual(observation.conversion("y").column, "phi")
+        self.assertEqual(target.conversion("y").column, "phi")
         self.assertEqual(
-            [(w.row, w.column, w.expected) for w in observation.witnesses],
+            [(w.row, w.column, w.expected) for w in target.witnesses],
             [
                 (1, "log10_mass", WITNESS_MASS),
                 (1, "phi", WITNESS_PHI),
                 (1, "sigma_phi", WITNESS_SIGMA),
             ],
         )
-        for witness in observation.witnesses:
+        for witness in target.witnesses:
             self.assertAlmostEqual(witness.actual, witness.expected, delta=1e-12)
 
     def test_labelled_sample_with_unevenly_spaced_centres(self):
@@ -429,33 +433,35 @@ class TestKnownGood(LoaderCase):
         multi = self.load(good_spec()).statistics[1]
         self.assertEqual((multi.snapshots, multi.redshifts), ((2,), (1.0,)))
         self.assertEqual(multi.edges, (9.951, 10.049, 10.1475, 10.2465))
-        self.assertEqual(multi.observation.rows, (0, 1, 2))
-        self.assertEqual((multi.observation.label_column, multi.observation.label), ("z_low", 1.0))
+        self.assertEqual(multi.target.rows, (0, 1, 2))
+        self.assertEqual((multi.target.label_column, multi.target.label), ("z_low", 1.0))
         self.assertEqual(
-            [c.note for c in multi.observation.conversions], ["not converted in the fixture"] * 2
+            [c.note for c in multi.target.conversions], ["not converted in the fixture"] * 2
         )
-        self.assertEqual(multi.observation.witnesses, ())
+        self.assertEqual(multi.target.witnesses, ())
 
     def test_binned_median(self):
         """The binned median's properties, edges and minimum count."""
         median = self.load(good_spec()).statistics[2]
+        definition = median.definition
         self.assertEqual(
-            (median.kind, median.x_property, median.y_property, median.property),
-            ("binned_median", "XField", "YField", None),
+            (median.kind, definition.x_property, definition.y_property),
+            ("binned_median", "XField", "YField"),
         )
-        self.assertEqual((median.edges, median.min_count), ((9.0, 10.0, 11.0), 2))
+        self.assertFalse(hasattr(definition, "property"))
+        self.assertEqual((median.edges, definition.min_count), ((9.0, 10.0, 11.0), 2))
 
     def test_density_matches(self):
         """Each density snapshot matched; z = 0 to row 0 through its own recorded window."""
         dens = self.load(good_spec()).statistics[3]
         self.assertEqual((dens.snapshots, dens.redshifts), ((4, 3, 2), (0.0, 0.25, 1.0)))
         self.assertIsNone(dens.edges)
-        self.assertIsNone(dens.observation.x)
+        self.assertIsNone(dens.target.x)
         self.assertEqual(
-            dens.observation.matches,
+            dens.target.matches,
             (Match(4, (0,), (0.0, 0.08)), Match(3, (1,), None), Match(2, (2,), None)),
         )
-        self.assertEqual(dens.observation.conversions[0].note, "h power not stated")
+        self.assertEqual(dens.target.conversions[0].note, "h power not stated")
 
     def test_fixed_substeps_and_absolute_store(self):
         """``{fixed: n}`` and an absolute store path are accepted as written."""
@@ -469,9 +475,9 @@ class TestKnownGood(LoaderCase):
     def test_witness_layer_passes_a_correct_conversion_on_an_unstated_sidecar(self):
         """With h powers "not stated", the correct conversion passes on its witnesses alone."""
         raw = good_spec()
-        raw["statistics"][0]["observation"]["table"] = "fixmf_ns"
+        raw["statistics"][0]["target"]["table"] = "fixmf_ns"
         spec = self.load(raw)
-        self.assertEqual(len(spec.statistics[0].observation.witnesses), 3)
+        self.assertEqual(len(spec.statistics[0].target.witnesses), 3)
 
     def test_error_is_a_value_error(self):
         """A refused spec is a ``ValueError``, as every bench refusal is."""
@@ -487,9 +493,9 @@ class TestRefusals(LoaderCase):
         edit(raw)
         return raw
 
-    def observation(self, raw: dict, index: int = 0) -> dict:
-        """Statistic ``index``'s observation mapping."""
-        return raw["statistics"][index]["observation"]
+    def target(self, raw: dict, index: int = 0) -> dict:
+        """Statistic ``index``'s target mapping."""
+        return raw["statistics"][index]["target"]
 
     # Top level and YAML.
 
@@ -629,143 +635,137 @@ class TestRefusals(LoaderCase):
 
     def test_missing_column(self):
         """A named column absent from the table is refused."""
-        raw = self.changed(lambda raw: self.observation(raw).update(y="nope"))
-        self.assert_refused(raw, "statistics[0].observation.y", "no column 'nope'")
+        raw = self.changed(lambda raw: self.target(raw).update(y="nope"))
+        self.assert_refused(raw, "statistics[0].target.y", "no column 'nope'")
 
     def test_unknown_table(self):
         """A table stem absent from observations/ is refused."""
-        raw = self.changed(lambda raw: self.observation(raw).update(table="absent"))
-        self.assert_refused(raw, "statistics[0].observation.table", "'absent'")
+        raw = self.changed(lambda raw: self.target(raw).update(table="absent"))
+        self.assert_refused(raw, "statistics[0].target.table", "'absent'")
 
     def test_label_selecting_no_row(self):
         """A label no row carries is refused; a label without its column is refused."""
-        raw = self.changed(lambda raw: self.observation(raw, 1).update(label=3.0))
-        self.assert_refused(raw, "statistics[1].observation.label", "no row")
-        raw = self.changed(lambda raw: self.observation(raw, 1).pop("label_column"))
-        self.assert_refused(raw, "statistics[1].observation", "label_column and label")
+        raw = self.changed(lambda raw: self.target(raw, 1).update(label=3.0))
+        self.assert_refused(raw, "statistics[1].target.label", "no row")
+        raw = self.changed(lambda raw: self.target(raw, 1).pop("label_column"))
+        self.assert_refused(raw, "statistics[1].target", "label_column and label")
 
     def test_snapshot_outside_the_comparison_window(self):
         """Snapshot 2 (z = 1) cannot be compared with a table at 0 <= z <= 0.2."""
         raw = self.changed(lambda raw: raw["statistics"][0].update(snapshots=[2]))
-        self.assert_refused(
-            raw, "statistics[0].observation.comparison_window", "snapshot 2 (z = 1.0)"
-        )
+        self.assert_refused(raw, "statistics[0].target.comparison_window", "snapshot 2 (z = 1.0)")
 
     # Density matches.
 
     def test_density_snapshot_matched_to_a_row_for_another_redshift(self):
         """Snapshot 3 (z = 0.25) matched to row 2 (0.9-1.1) is refused."""
-        raw = self.changed(lambda raw: self.observation(raw, 3)["matches"][1].update(rows=[2]))
+        raw = self.changed(lambda raw: self.target(raw, 3)["matches"][1].update(rows=[2]))
         self.assert_refused(
-            raw, "statistics[3].observation.matches[1].rows[0]", "does not hold snapshot 3"
+            raw, "statistics[3].target.matches[1].rows[0]", "does not hold snapshot 3"
         )
 
     def test_density_z0_row_without_its_window(self):
         """Row 0 (0.02-0.08) does not hold z = 0 unless the match carries its own window."""
-        raw = self.changed(lambda raw: self.observation(raw, 3)["matches"][0].pop("window"))
-        self.assert_refused(raw, "statistics[3].observation.matches[0].rows[0]")
+        raw = self.changed(lambda raw: self.target(raw, 3)["matches"][0].pop("window"))
+        self.assert_refused(raw, "statistics[3].target.matches[0].rows[0]")
 
     def test_density_match_window_must_hold_the_rows_and_the_snapshot(self):
         """A match window narrower than its row, or excluding the snapshot, is refused."""
-        raw = self.changed(
-            lambda raw: self.observation(raw, 3)["matches"][0].update(window=[0.0, 0.05])
-        )
-        self.assert_refused(raw, "statistics[3].observation.matches[0].rows[0]", "inside")
-        raw = self.changed(
-            lambda raw: self.observation(raw, 3)["matches"][1].update(window=[0.0, 0.2])
-        )
-        self.assert_refused(raw, "statistics[3].observation.matches[1].window")
+        raw = self.changed(lambda raw: self.target(raw, 3)["matches"][0].update(window=[0.0, 0.05]))
+        self.assert_refused(raw, "statistics[3].target.matches[0].rows[0]", "inside")
+        raw = self.changed(lambda raw: self.target(raw, 3)["matches"][1].update(window=[0.0, 0.2]))
+        self.assert_refused(raw, "statistics[3].target.matches[1].window")
 
     def test_density_snapshot_without_a_match(self):
         """Every density snapshot needs a match, and a density needs matches."""
-        raw = self.changed(lambda raw: self.observation(raw, 3)["matches"].pop())
-        self.assert_refused(raw, "statistics[3].observation.matches", "snapshot(s) 2")
-        raw = self.changed(lambda raw: self.observation(raw, 3).pop("matches"))
-        self.assert_refused(raw, "statistics[3].observation.matches: required key is missing")
+        raw = self.changed(lambda raw: self.target(raw, 3)["matches"].pop())
+        self.assert_refused(raw, "statistics[3].target.matches", "snapshot(s) 2")
+        raw = self.changed(lambda raw: self.target(raw, 3).pop("matches"))
+        self.assert_refused(raw, "statistics[3].target.matches: required key is missing")
 
     def test_matches_only_for_a_density(self):
         """A mass function takes no matches."""
-        raw = self.changed(lambda raw: self.observation(raw).update(matches=[]))
-        self.assert_refused(raw, "statistics[0].observation.matches: unknown key")
+        raw = self.changed(lambda raw: self.target(raw).update(matches=[]))
+        self.assert_refused(raw, "statistics[0].target.matches: unknown key")
 
     # Conversions: the sidecar layer.
 
     def test_conversion_contradicting_the_sidecar_h_power(self):
         """A mass conversion with h_power -1 where the sidecar says -2 is refused."""
-        raw = self.changed(lambda raw: self.observation(raw)["conversion"]["x"].update(h_power=-1))
-        self.assert_refused(raw, "statistics[0].observation.conversion.x.h_power", "-2")
+        raw = self.changed(lambda raw: self.target(raw)["conversion"]["x"].update(h_power=-1))
+        self.assert_refused(raw, "statistics[0].target.conversion.x.h_power", "-2")
 
     def test_none_on_a_column_with_a_non_zero_sidecar_h_power(self):
         """``none`` on phi (sidecar h_power 3) is refused."""
         raw = self.changed(
-            lambda raw: self.observation(raw)["conversion"].update(y=none_conversion())
+            lambda raw: self.target(raw)["conversion"].update(y=none_conversion(scale="linear"))
         )
-        self.assert_refused(raw, "statistics[0].observation.conversion.y.function", "h_power 3")
+        self.assert_refused(raw, "statistics[0].target.conversion.y.function", "h_power 3")
 
     def test_none_without_a_note(self):
         """``function: none`` needs a one-line note saying why."""
         raw = self.changed(
-            lambda raw: self.observation(raw, 1)["conversion"].update(y={"function": "none"})
+            lambda raw: self.target(raw, 1)["conversion"].update(y={"function": "none"})
         )
-        self.assert_refused(raw, "statistics[1].observation.conversion.y.note: required key")
-        note = {"function": "none", "note": "two\nlines"}
-        raw = self.changed(lambda raw: self.observation(raw, 1)["conversion"].update(y=note))
-        self.assert_refused(raw, "statistics[1].observation.conversion.y.note", "one line")
+        self.assert_refused(raw, "statistics[1].target.conversion.y.note: required key")
+        note = {"function": "none", "note": "two\nlines", "scale": "log10"}
+        raw = self.changed(lambda raw: self.target(raw, 1)["conversion"].update(y=note))
+        self.assert_refused(raw, "statistics[1].target.conversion.y.note", "one line")
 
     def test_conversion_for_every_column_used_and_no_other(self):
         """A used column without a conversion, or a conversion for an unused role, is refused."""
-        raw = self.changed(lambda raw: self.observation(raw)["conversion"].pop("err"))
-        self.assert_refused(raw, "statistics[0].observation.conversion.err: required key")
+        raw = self.changed(lambda raw: self.target(raw)["conversion"].pop("err"))
+        self.assert_refused(raw, "statistics[0].target.conversion.err: required key")
         raw = self.changed(
-            lambda raw: self.observation(raw, 1)["conversion"].update(err=none_conversion())
+            lambda raw: self.target(raw, 1)["conversion"].update(err=none_conversion())
         )
-        self.assert_refused(raw, "statistics[1].observation.conversion.err: unknown key")
+        self.assert_refused(raw, "statistics[1].target.conversion.err: unknown key")
 
     def test_unknown_conversion_function(self):
         """A function outside the observations module's conversions is refused."""
         raw = self.changed(
-            lambda raw: self.observation(raw)["conversion"]["y"].update(function="convert_phi")
+            lambda raw: self.target(raw)["conversion"]["y"].update(function="convert_phi")
         )
-        self.assert_refused(raw, "statistics[0].observation.conversion.y.function")
+        self.assert_refused(raw, "statistics[0].target.conversion.y.function")
 
     def test_table_h_required_when_the_sidecar_does_not_state_it(self):
         """A conversion on a table whose sidecar table_h is not stated must declare its own."""
         raw = self.changed(
-            lambda raw: self.observation(raw, 2)["conversion"].update(
+            lambda raw: self.target(raw, 2)["conversion"].update(
                 x={"function": "convert_log_mass", "h_power": -2}
             )
         )
-        self.assert_refused(raw, "statistics[2].observation.conversion.x.table_h: required")
+        self.assert_refused(raw, "statistics[2].target.conversion.x.table_h: required")
 
     # Conversions: the witness layer.
 
     def test_converted_column_without_a_witness(self):
         """Every converted column needs a witness."""
-        raw = self.changed(lambda raw: self.observation(raw)["witnesses"].pop())
-        self.assert_refused(raw, "statistics[0].observation.witnesses", "sigma_phi have no witness")
+        raw = self.changed(lambda raw: self.target(raw)["witnesses"].pop())
+        self.assert_refused(raw, "statistics[0].target.witnesses", "sigma_phi have no witness")
 
     def test_witness_of_an_unconverted_column(self):
         """A witness of a ``none`` column would be tautological, so it is refused."""
         witness = [{"row": 0, "column": "log10_mass", "expected": 10.197}]
-        raw = self.changed(lambda raw: self.observation(raw, 1).update(witnesses=witness))
-        self.assert_refused(raw, "statistics[1].observation.witnesses[0].column", "not a converted")
+        raw = self.changed(lambda raw: self.target(raw, 1).update(witnesses=witness))
+        self.assert_refused(raw, "statistics[1].target.witnesses[0].column", "not a converted")
 
     def test_mass_witness_off_by_1e_5(self):
         """A mass witness 1e-5 dex away from the conversion's value is refused (tolerance 1e-6)."""
         raw = self.changed(
-            lambda raw: self.observation(raw)["witnesses"][0].update(expected=WITNESS_MASS + 1e-5)
+            lambda raw: self.target(raw)["witnesses"][0].update(expected=WITNESS_MASS + 1e-5)
         )
-        self.assert_refused(raw, "statistics[0].observation.witnesses[0].expected")
+        self.assert_refused(raw, "statistics[0].target.witnesses[0].expected")
 
     def test_density_witness_for_phi_converted_with_h_power_0(self):
         """On a table with no stated h power, phi converted with h_power 0 fails its witness."""
 
         def edit(raw):
-            self.observation(raw)["table"] = "fixmf_ns"
-            self.observation(raw)["conversion"]["y"]["h_power"] = 0
+            self.target(raw)["table"] = "fixmf_ns"
+            self.target(raw)["conversion"]["y"]["h_power"] = 0
 
         message = self.assert_refused(
-            self.changed(edit), "statistics[0].observation.witnesses[1].expected"
+            self.changed(edit), "statistics[0].target.witnesses[1].expected"
         )
         self.assertIn("gives 0.01,", message)
 
@@ -773,10 +773,10 @@ class TestRefusals(LoaderCase):
         """With no stated h power, the mass converted with h_power 0 fails its witness."""
 
         def edit(raw):
-            self.observation(raw)["table"] = "fixmf_ns"
-            self.observation(raw)["conversion"]["x"]["h_power"] = 0
+            self.target(raw)["table"] = "fixmf_ns"
+            self.target(raw)["conversion"]["x"]["h_power"] = 0
 
-        self.assert_refused(self.changed(edit), "statistics[0].observation.witnesses[0].expected")
+        self.assert_refused(self.changed(edit), "statistics[0].target.witnesses[0].expected")
 
     # Bins.
 
@@ -1057,7 +1057,7 @@ class TestSage16Spec(LoaderCase):
     def test_real_spec_witnesses(self):
         """The Baldry witnesses at row 30 (log10_mass 10.05), recomputed here at h = 0.73."""
         spec = load_calibration_spec(REAL_SPEC, REPO_ROOT)
-        smf = spec.statistics[0].observation
+        smf = spec.statistics[0].target
         self.assertEqual(
             smf.witnesses,
             (
@@ -1074,7 +1074,7 @@ class TestSage16Spec(LoaderCase):
         raw = self.real()
         self.statistic(raw, "smf_z0")["snapshots"] = [48]
         self.assert_refused(
-            raw, "statistics[0].observation.comparison_window", "snapshot 48", repo_root=REPO_ROOT
+            raw, "statistics[0].target.comparison_window", "snapshot 48", repo_root=REPO_ROOT
         )
 
     def test_mislabelled_bins_refused(self):
@@ -1087,26 +1087,24 @@ class TestSage16Spec(LoaderCase):
     def test_mass_h_slip_refused_by_the_real_sidecar(self):
         """Baldry's mass converted with h_power 0 contradicts its sidecar's -2."""
         raw = self.real()
-        self.statistic(raw, "smf_z0")["observation"]["conversion"]["x"]["h_power"] = 0
+        self.statistic(raw, "smf_z0")["target"]["conversion"]["x"]["h_power"] = 0
         self.assert_refused(
-            raw, "statistics[0].observation.conversion.x.h_power", "-2", repo_root=REPO_ROOT
+            raw, "statistics[0].target.conversion.x.h_power", "-2", repo_root=REPO_ROOT
         )
 
     def test_phi_h_slip_refused_by_the_real_sidecar(self):
         """Baldry's phi converted with h_power 0 contradicts its sidecar's 3."""
         raw = self.real()
-        self.statistic(raw, "smf_z0")["observation"]["conversion"]["y"]["h_power"] = 0
+        self.statistic(raw, "smf_z0")["target"]["conversion"]["y"]["h_power"] = 0
         self.assert_refused(
-            raw, "statistics[0].observation.conversion.y.h_power", "3", repo_root=REPO_ROOT
+            raw, "statistics[0].target.conversion.y.h_power", "3", repo_root=REPO_ROOT
         )
 
     def test_density_snapshot_matched_to_the_wrong_driver_row(self):
         """sfrd snapshot 48 (z = 0.509) matched to Driver row 9 (0.82-1.00) is refused."""
         raw = self.real()
-        self.statistic(raw, "sfrd")["observation"]["matches"][2]["rows"] = [9]
-        self.assert_refused(
-            raw, "statistics[2].observation.matches[2].rows[0]", repo_root=REPO_ROOT
-        )
+        self.statistic(raw, "sfrd")["target"]["matches"][2]["rows"] = [9]
+        self.assert_refused(raw, "statistics[2].target.matches[2].rows[0]", repo_root=REPO_ROOT)
 
 
 if __name__ == "__main__":

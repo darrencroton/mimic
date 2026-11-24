@@ -143,12 +143,12 @@ def extra_density_statistic():
         "kind": "density",
         "property": "MassField",
         "snapshots": [4],
-        "observation": {
+        "target": {
             "table": "fixdensity",
             "y": "log10_sfrd",
             "comparison_window": [0.0, 2.0],
             "matches": [{"snapshot": 4, "rows": [0], "window": [0.0, 0.08]}],
-            "conversion": {"y": none_conversion("h power not stated")},
+            "conversion": {"y": none_conversion("h power not stated", "log10")},
         },
     }
 
@@ -395,8 +395,8 @@ class TestIdentity(ReductionCase):
             return next(s for s in raw["statistics"] if s["name"] == "mf")
 
         def shift_imf(raw):
-            mf(raw)["observation"]["conversion"]["x"]["imf_shift_dex"] = -0.25
-            witness = mf(raw)["observation"]["witnesses"][0]
+            mf(raw)["target"]["conversion"]["x"]["imf_shift_dex"] = -0.25
+            witness = mf(raw)["target"]["witnesses"][0]
             witness["expected"] = witness["expected"] + 0.01
 
         changes = {
@@ -406,8 +406,8 @@ class TestIdentity(ReductionCase):
             "property": lambda raw: median(raw).update(x_property="OtherField"),
             "snapshots": lambda raw: raw["statistics"][-1].update(
                 snapshots=[3],
-                observation={
-                    **raw["statistics"][-1]["observation"],
+                target={
+                    **raw["statistics"][-1]["target"],
                     "matches": [{"snapshot": 3, "rows": [1]}],
                 },
             ),
@@ -428,17 +428,17 @@ class TestIdentity(ReductionCase):
             return next(s for s in raw["statistics"] if s["name"] == name)
 
         changes = {
-            "note": lambda raw: statistic(raw, "dens")["observation"]["conversion"].update(
-                y=none_conversion("another note")
+            "note": lambda raw: statistic(raw, "dens")["target"]["conversion"].update(
+                y=none_conversion("another note", "log10")
             ),
-            "window": lambda raw: statistic(raw, "median")["observation"].update(
+            "window": lambda raw: statistic(raw, "median")["target"].update(
                 comparison_window=[0.0, 0.2]
             ),
-            "match window": lambda raw: statistic(raw, "dens")["observation"]["matches"][0].update(
+            "match window": lambda raw: statistic(raw, "dens")["target"]["matches"][0].update(
                 window=[0.0, 0.1]
             ),
-            "witness order": lambda raw: statistic(raw, "mf")["observation"]["witnesses"].reverse(),
-            "err table_h": lambda raw: statistic(raw, "mf")["observation"]["conversion"]["err"].pop(
+            "witness order": lambda raw: statistic(raw, "mf")["target"]["witnesses"].reverse(),
+            "err table_h": lambda raw: statistic(raw, "mf")["target"]["conversion"]["err"].pop(
                 "table_h"
             ),
         }

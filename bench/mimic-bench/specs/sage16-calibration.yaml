@@ -57,7 +57,7 @@ statistics:
               8.7, 8.8, 8.9, 9.0, 9.1, 9.2, 9.3, 9.4, 9.5, 9.6, 9.7, 9.8, 9.9, 10.0, 10.1, 10.2,
               10.3, 10.4, 10.5, 10.6, 10.7, 10.8, 10.9, 11.0, 11.1, 11.2, 11.3, 11.4, 11.5, 11.6,
               11.7, 11.8, 11.9, 12.0]
-    observation:
+    target:
       table: baldry2008_smf
       x: log10_mass
       y: phi
@@ -87,20 +87,20 @@ statistics:
       # log10 Msun, the table's coordinates.
       edges: [9.00, 9.25, 9.50, 9.75, 10.00, 10.25, 10.50, 10.75, 11.00, 11.25, 11.50, 11.75, 12.00]
     min_count: 5
-    observation:
+    target:
       table: bhbm_scott13_davis19_sahu19
       x: log10_msph
       y: log10_mbh
       comparison_window: [0.0, 0.1]
       conversion:
         x: {function: none, note: "table h power not stated (D4 item 3)"}
-        y: {function: none, note: "table h power not stated (D4 item 3)"}
+        y: {function: none, note: "table h power not stated (D4 item 3)", scale: log10}
 
   - name: sfrd
     kind: density
     property: StarFormationRate
     snapshots: [63, 58, 48, 41, 37, 32, 27]
-    observation:
+    target:
       table: driver2018_csfrd
       y: log10_sfrd
       comparison_window: [0.0, 5.0]
@@ -118,6 +118,14 @@ statistics:
         y:
           function: none
           note: "table h power not stated; Driver's cMpc^-3 at h = 0.7 compared without conversion"
+          scale: log10
+      # The three summable error components of log10_sfrd, for an error model to read. Their h
+      # power is not stated, as for y; the log10 scale rests on the table header's "Summable
+      # errors on logSFRD" (the sidecar gives log: not stated).
+      columns:
+        err_sum_1: {function: none, note: "h power not stated, as for y", scale: log10}
+        err_sum_2: {function: none, note: "h power not stated, as for y", scale: log10}
+        err_sum_3: {function: none, note: "h power not stated, as for y", scale: log10}
 
   - name: smf_z1p25
     kind: mass_function
@@ -129,7 +137,7 @@ statistics:
       edges: [9.4795, 9.5785, 9.6770, 9.7750, 9.8735, 9.9720, 10.0705, 10.1690, 10.2675, 10.3660,
               10.4640, 10.5625, 10.6610, 10.7595, 10.8580, 10.9560, 11.0545, 11.1530, 11.2515,
               11.3500, 11.4485, 11.5470, 11.6450, 11.7435, 11.8425]
-    observation:
+    target:
       table: muzzin2013_smf
       label_column: z_low
       label: 1.0
@@ -140,9 +148,9 @@ statistics:
       comparison_window: [1.0, 1.5]
       conversion:
         x: {function: none, note: "mass units and h power not stated"}
-        y: {function: none, note: "mass units and h power not stated"}
-        err_high: {function: none, note: "mass units and h power not stated"}
-        err_low: {function: none, note: "mass units and h power not stated"}
+        y: {function: none, note: "mass units and h power not stated", scale: log10}
+        err_high: {function: none, note: "mass units and h power not stated", scale: log10}
+        err_low: {function: none, note: "mass units and h power not stated", scale: log10}
 
   - name: smf_z2p25
     kind: mass_function
@@ -153,7 +161,7 @@ statistics:
       # outer edges mirrored from the nearest centre.
       edges: [10.5425, 10.6355, 10.7285, 10.8215, 10.9145, 11.0080, 11.1015, 11.1945, 11.2875,
               11.3805, 11.4735, 11.5665, 11.6595, 11.7525]
-    observation:
+    target:
       table: muzzin2013_smf
       label_column: z_low
       label: 2.0
@@ -164,15 +172,15 @@ statistics:
       comparison_window: [2.0, 2.5]
       conversion:
         x: {function: none, note: "mass units and h power not stated"}
-        y: {function: none, note: "mass units and h power not stated"}
-        err_high: {function: none, note: "mass units and h power not stated"}
-        err_low: {function: none, note: "mass units and h power not stated"}
+        y: {function: none, note: "mass units and h power not stated", scale: log10}
+        err_high: {function: none, note: "mass units and h power not stated", scale: log10}
+        err_low: {function: none, note: "mass units and h power not stated", scale: log10}
 
   - name: smd
     kind: density
     property: StellarMass
     snapshots: [63, 48, 41, 37, 32, 27]
-    observation:
+    target:
       table: smd_marchesini2009_compilation
       y: log10_rho
       comparison_window: [0.0, 4.0]
@@ -186,7 +194,7 @@ statistics:
         - {snapshot: 32, rows: [2, 7, 17, 31, 35, 40]}
         - {snapshot: 27, rows: [9, 19, 32, 36, 42]}
       conversion:
-        y: {function: none, note: "h power not stated; the figure applies none"}
+        y: {function: none, note: "h power not stated; the figure applies none", scale: log10}
 
 # --- The design and the store --------------------------------------------------------------
 design:
