@@ -16,11 +16,15 @@ definition's identity, the spec's current reducer-set identity and searched para
 file records them); a region directory without its four files, or whose ``region.npz`` or
 ``posterior-draws.npz`` is not the file its JSON records by SHA-256, or whose posterior records
 another ``region.json``; a benchmark of another region, posterior or emulator than the region
-given; a sensitivity analysis of another emulator than the region's or the benchmark's, or of
-other inputs; a check of another run than the benchmark's best; a confirmation without
+given; a sensitivity analysis that is not under the store's directory of the emulator it records
+(``<store>/emulators/<id>/``), or is of another emulator than the region's or the benchmark's, or
+of other inputs; a check of another run than the benchmark's best; a confirmation without
 ``--benchmark`` or of another benchmark file or best run; a file that is unreadable or not of the
-layout its command writes; an ``--out`` that exists; a width threshold outside (0, 1]; a store
-that does not exist or is locked.
+layout its command writes (a missing field, or a value that is not a number or a flag where the
+report reads one: every field of an input is read through :class:`Record`, so only those are
+refused, and a fault in the report's own code or in rendering is an error, exit 2); an ``--out``
+that exists or lies inside the store (the store's files are written holding its lock, the report
+without it); a width threshold outside (0, 1]; a store that does not exist or is locked.
 
 The report (``report.md``), in order: the inputs; the parameter table (every searched parameter
 with its description and reason from the package's ``parameter_ranges.yaml``, its searched range
@@ -35,8 +39,14 @@ per statistic; the region (its volume fraction and interval, the denominators, t
 columns, the best attainable point of an empty region, and a corner figure of the 2-D
 non-implausible fractions); the benchmark (its label, score breakdown, consistency, agreement
 values and one figure per fitted statistic, the best run against the target with error bars);
-the held-back check (its residuals and chi^2 per point and one figure per held-back statistic,
-every matched table row its own point, marked held back); and the confirmation's comparison.
+the held-back check (its residuals and chi^2 per point with the sigmas and noise variance they
+rest on, and one figure per held-back statistic, every matched table row its own point, marked
+held back); and the confirmation's comparison. The benchmark's agreement verdict rests on its own
+classification, made with the thresholds ``benchmark.json`` records: the report prints them, cited
+``[benchmark]``, beside the verdict, names the parameters the benchmark judged constrained (or
+says it judged none), and says so when those thresholds differ from the report's own, which the
+parameter table uses. It prints rather than refuses: the report takes no ``--r-threshold``, so a
+benchmark judged with another one could otherwise never be reported.
 
 Tracing (the Campaign Manager's ruling on the citation form). Every number in ``report.md`` is
 written as ``<value> [<tag>]``, the tag naming the one file it comes from; the *Sources* table at
@@ -78,6 +88,7 @@ import numpy as np
 from mimic_bench.calibration_spec import CalibrationSpec, load_calibration_spec
 from mimic_bench.component_contracts import target_columns
 from mimic_bench.fit_definition import FitDefinition, load_fit_definition
+from mimic_bench.multi_emulator import EMULATORS
 from mimic_bench.posterior import (
     POSTERIOR_JSON,
     POSTERIOR_NPZ,
@@ -117,6 +128,100 @@ NOT_FINITE = "not finite"
 
 class ReportError(ValueError):
     """A report that cannot be made as asked: a refused input (exit 1)."""
+
+
+# Records read from the input files.
+
+
+def _wrap(value: Any, path: Path, trail: tuple[str, ...]) -> Any:
+    if isinstance(value, dict) and not isinstance(value, Record):
+        return Record(value, path, trail)
+    if isinstance(value, list) and not isinstance(value, RecordList):
+        return RecordList(value, path, trail)
+    return value
+
+
+class Record(dict):
+    """A JSON object read from an input file. A missing field is a refused input
+    (:class:`ReportError`) naming the file and the field; nested objects and arrays come back as
+    :class:`Record` and :class:`RecordList`, so every field access on an input is checked and
+    nothing else (a fault in the report's own code or in rendering stays an error, exit 2)."""
+
+    def __init__(self, data: Mapping[str, Any], path: Path, trail: tuple[str, ...] = ()) -> None:
+        super().__init__(data)
+        self.path = Path(path)
+        self.trail = trail
+
+    def where(self, key: Any = None) -> str:
+        """``<file>: <field path>``."""
+        trail = self.trail if key is None else (*self.trail, str(key))
+        return f"{self.path}: {'.'.join(trail) or 'the document'}"
+
+    def __getitem__(self, key: Any) -> Any:
+        try:
+            value = super().__getitem__(key)
+        except KeyError:
+            raise ReportError(f"{self.where(key)}: no such field") from None
+        return _wrap(value, self.path, (*self.trail, str(key)))
+
+    def get(self, key: Any, default: Any = None) -> Any:
+        return _wrap(super().get(key, default), self.path, (*self.trail, str(key)))
+
+    def number(self, key: Any) -> float:
+        """The field as a finite or non-finite float (JSON null as NaN).
+
+        Raises:
+            ReportError: If it is missing or not a number.
+        """
+        value = self[key]
+        if value is None:
+            return math.nan
+        if not _is_number(value):
+            raise ReportError(f"{self.where(key)}: {value!r} is not a number")
+        return float(value)
+
+    def flag(self, key: Any) -> bool:
+        """The field as true or false.
+
+        Raises:
+            ReportError: If it is missing or not a boolean.
+        """
+        value = self[key]
+        if not isinstance(value, bool):
+            raise ReportError(f"{self.where(key)}: {value!r} is not true or false")
+        return value
+
+
+class RecordList(list):
+    """A JSON array read from an input file (see :class:`Record`)."""
+
+    def __init__(self, data: Sequence[Any], path: Path, trail: tuple[str, ...] = ()) -> None:
+        super().__init__(data)
+        self.path = Path(path)
+        self.trail = trail
+
+    def __getitem__(self, index: Any) -> Any:
+        try:
+            value = super().__getitem__(index)
+        except (IndexError, TypeError):
+            trail = ".".join(self.trail)
+            raise ReportError(f"{self.path}: {trail}: no item {index!r}") from None
+        return _wrap(value, self.path, (*self.trail, str(index)))
+
+    def __iter__(self):
+        for index, value in enumerate(super().__iter__()):
+            yield _wrap(value, self.path, (*self.trail, str(index)))
+
+
+def _records(value: Any, where: str) -> RecordList:
+    """``value`` as a list of records.
+
+    Raises:
+        ReportError: If it is not a list.
+    """
+    if not isinstance(value, list):
+        raise ReportError(f"{where}: {value!r} is not a list")
+    return value
 
 
 # Sources and citations.
@@ -161,6 +266,10 @@ class Sources:
         if known is not None and known.path.resolve() != source.path.resolve():
             raise ValueError(f"tag [{tag}] already names {known.path}")
         self._sources[tag] = source
+
+    def path(self, tag: str) -> Path:
+        """The file registered under ``tag``."""
+        return self._sources[tag].path
 
     def relative(self, tag: str) -> str:
         """The file's path relative to the store."""
@@ -208,9 +317,7 @@ def _code(text: Any) -> str:
     return f"`{str(text).replace('`', chr(39))}`"
 
 
-def _flag(value: Any) -> str:
-    if not isinstance(value, bool):
-        raise TypeError(f"{value!r} is not a flag")
+def _flag(value: bool) -> str:
     return "yes" if value else "no"
 
 
@@ -222,13 +329,33 @@ class Writer:
         self.lines: list[str] = []
 
     def n(self, value: Any, tag: str) -> str:
-        """``<value> [tag]``."""
-        return f"{_format(value)} {self.sources.cite(tag)}"
+        """``<value> [tag]``.
 
-    def pair(self, values: Sequence[Any], tag: str) -> str:
-        """``[low, high]`` of two cited numbers."""
+        Raises:
+            ReportError: If ``value`` (read from the file ``tag`` names) is not a number.
+        """
+        try:
+            text = _format(value)
+        except TypeError:
+            raise ReportError(
+                f"{self.sources.path(tag)}: {value!r} is not a number where the report reads one"
+            ) from None
+        return f"{text} {self.sources.cite(tag)}"
+
+    def pair(self, values: Any, tag: str) -> str:
+        """``<low> [tag] to <high> [tag]``.
+
+        Raises:
+            ReportError: If ``values`` is not two numbers.
+        """
+        if not isinstance(values, (list, tuple)) or len(values) != 2:
+            raise ReportError(f"{self.sources.path(tag)}: {values!r} is not a [low, high] pair")
         low, high = values
         return f"{self.n(low, tag)} to {self.n(high, tag)}"
+
+    def flag(self, record: Record, key: str) -> str:
+        """``yes`` or ``no`` for a boolean field (not a number, so not cited)."""
+        return _flag(record.flag(key))
 
     def add(self, *lines: str) -> None:
         self.lines.extend(lines)
@@ -237,7 +364,7 @@ class Writer:
         self.add(
             "| " + " | ".join(header) + " |",
             "|" + "---|" * len(header),
-            *("| " + " | ".join(row) + " |" for row in rows),
+            *("| " + " | ".join(str(c) for c in row) + " |" for row in rows),
             "",
         )
 
@@ -255,7 +382,7 @@ def _read(path: Path, what: str) -> bytes:
         raise ReportError(f"{path}: cannot read the {what} ({exc.strerror})") from exc
 
 
-def _read_json(path: Path, what: str) -> tuple[dict[str, Any], bytes]:
+def _read_json(path: Path, what: str) -> tuple[Record, bytes]:
     data = _read(path, what)
     try:
         document = json.loads(data.decode("utf-8"))
@@ -263,7 +390,7 @@ def _read_json(path: Path, what: str) -> tuple[dict[str, Any], bytes]:
         raise ReportError(f"{path}: not a readable {what} ({exc})") from exc
     if not isinstance(document, dict):
         raise ReportError(f"{path}: not a {what}")
-    return document, data
+    return Record(document, Path(path)), data
 
 
 def _get(document: Mapping[str, Any], path: Path, *keys: str) -> Any:
@@ -320,6 +447,20 @@ def check_width_threshold(value: Any) -> float:
     if not _is_number(value) or not (math.isfinite(value) and 0.0 < value <= 1.0):
         raise ReportError(f"--width-threshold {value!r} is not a number in (0, 1]")
     return float(value)
+
+
+def check_out(out: Path, store: Path) -> None:
+    """Refuse an ``--out`` that exists or resolves inside the store (the store's files are the
+    commands' own, written holding its lock; the report writes without it).
+
+    Raises:
+        ReportError: Naming the directory.
+    """
+    if out.exists():
+        raise ReportError(f"{out}: exists; a report is never written over another")
+    resolved, root = out.resolve(), store.resolve()
+    if resolved == root or root in resolved.parents:
+        raise ReportError(f"{out}: inside the store {root}; write the report outside the store")
 
 
 def _current_reducer_identity(spec: CalibrationSpec) -> str:
@@ -387,6 +528,19 @@ def _load_region(inputs: Inputs, directory: Path) -> None:
     inputs.register("region.npz", npz_path, npz, "region.npz: the pair grids (region)")
     inputs.region = region
     inputs.region_npz = _load_npz(npz_path, npz, ("pairs", "grid_fraction"))
+    pairs, grids = inputs.region_npz["pairs"], inputs.region_npz["grid_fraction"]
+    count = len(names)
+    if (
+        pairs.ndim != 2
+        or pairs.shape[1:] != (2,)
+        or grids.ndim != 3
+        or grids.shape[0] != pairs.shape[0]
+        or (pairs.size and (pairs.min() < 0 or pairs.max() >= count))
+    ):
+        raise ReportError(
+            f"{npz_path}: pairs of shape {pairs.shape} and grids of shape {grids.shape} are not "
+            f"the pair grids of {count} parameters"
+        )
 
     posterior_path = directory / POSTERIOR_JSON
     posterior, posterior_data = _read_json(posterior_path, "posterior record")
@@ -446,7 +600,7 @@ def _load_sensitivity(inputs: Inputs, path: Path) -> None:
         inputs.reducer_identity,
         "the spec's current reducer-set identity",
     )
-    free = [name for name in input_names(inputs.spec)]
+    free = list(input_names(inputs.spec))
     recorded = _get(document, path, "free_inputs")
     conditioned = list(_get(document, path, "conditioned"))
     if sorted([*recorded, *conditioned]) != sorted(free):
@@ -454,6 +608,12 @@ def _load_sensitivity(inputs: Inputs, path: Path) -> None:
             f"{path}: the analysis's inputs {recorded + conditioned} are not the " f"spec's {free}"
         )
     emulator = _get(document, path, "emulator")
+    held = (Path(inputs.spec.store) / EMULATORS / str(emulator)).resolve()
+    if not held.is_dir() or Path(path).resolve().parent != held:
+        raise ReportError(
+            f"{path}: not under {held}, the store's directory of the emulator it records "
+            f"({emulator}); the report reads the store's own sensitivity analyses"
+        )
     for other, what in ((inputs.region, "region"), (inputs.benchmark, "benchmark")):
         if other is not None:
             _expect(path, "emulator", emulator, other.get("emulator"), f"the {what}'s emulator")
@@ -560,6 +720,7 @@ def load_inputs(
     confirm: Path | None = None,
     width_threshold: float = DEFAULT_WIDTH_THRESHOLD,
     r_threshold: float = DEFAULT_R_THRESHOLD,
+    out: Path | None = None,
 ) -> Inputs:
     """Load the spec and fit definition, then read and check every stored output given, holding
     the store lock while the outputs are read (see the module docstring).
@@ -575,6 +736,8 @@ def load_inputs(
     fit = load_fit_definition(Path(fit_path), spec)
     if not Path(spec.store).is_dir():
         raise ReportError(f"store {spec.store} does not exist")
+    if out is not None:
+        check_out(Path(out), Path(spec.store))
     sources = Sources(spec.store)
     spec_data = _read(spec.source, "spec")
     inputs = Inputs(
@@ -620,7 +783,24 @@ def load_inputs(
 
 def summary_of(posterior: Mapping[str, Any]) -> Summary:
     """The :class:`~mimic_bench.posterior.Summary` ``posterior.json`` records (its intervals and
-    correlation matrix; the histograms are not needed), for :func:`classify`."""
+    correlation matrix; the histograms are not needed), for :func:`classify`.
+
+    Raises:
+        ReportError: If a value the summary needs is not a number (a missing field is refused by
+            the :class:`Record` it is read from).
+    """
+    try:
+        return _summary_of(posterior)
+    except (TypeError, ValueError) as exc:
+        if isinstance(exc, ReportError):
+            raise
+        where = getattr(posterior, "path", "posterior.json")
+        raise ReportError(
+            f"{where}: summary: not numbers where the report reads them ({exc})"
+        ) from exc
+
+
+def _summary_of(posterior: Mapping[str, Any]) -> Summary:
     summary = posterior["summary"]
     parameters = []
     for entry in summary["parameters"]:
@@ -673,11 +853,16 @@ def shipped_cdf(draws: np.ndarray, shipped_unit: Sequence[float]) -> list[float]
 # The sections.
 
 
-def _interval(entry: Mapping[str, Any], level: float) -> Mapping[str, Any]:
-    for interval in entry["intervals"]:
-        if math.isclose(float(interval["level"]), level, abs_tol=1e-12):
+def _interval(entry: Record, level: float) -> Record:
+    """The parameter's interval at ``level``.
+
+    Raises:
+        ReportError: If it has none.
+    """
+    for interval in _records(entry["intervals"], entry.where("intervals")):
+        if math.isclose(interval.number("level"), level, abs_tol=1e-12):
             return interval
-    raise KeyError(f"interval {level:g}")
+    raise ReportError(f"{entry.where('intervals')}: no interval at level {level:g}")
 
 
 def _inputs_section(w: Writer, inputs: Inputs) -> None:
@@ -698,7 +883,7 @@ def _inputs_section(w: Writer, inputs: Inputs) -> None:
 
 def _parameters_section(w: Writer, inputs: Inputs) -> None:
     spec = inputs.spec
-    overridden = {override.name for override in spec.parameters.overrides}
+    overridden = {o.name for o in spec.parameters.overrides if o.range is not None}
     w.add("## Parameters", "")
     posterior = inputs.posterior
     classes: dict[str, Any] = {}
@@ -709,6 +894,12 @@ def _parameters_section(w: Writer, inputs: Inputs) -> None:
         for entry in classify(summary_of(posterior), inputs.width_threshold, inputs.r_threshold):
             classes[entry.name] = entry
         entries = {e["name"]: e for e in posterior["summary"]["parameters"]}
+        names = [parameter.name for parameter in spec.parameters.searched]
+        if sorted(entries) != sorted(names):
+            raise ReportError(
+                f"{posterior.path}: summary.parameters names {sorted(entries)}, not the searched "
+                f"parameters {sorted(names)}"
+            )
         for entry in inputs.region["ranges"] or ():
             nonimp[entry["name"]] = entry
         low, high = (w.n(level, "posterior") for level in LEVELS)
@@ -769,15 +960,15 @@ def _shipped_section(w: Writer, inputs: Inputs) -> None:
     region = inputs.region
     shipped = region["shipped"]
     names = [parameter.name for parameter in inputs.spec.parameters.searched]
-    cdf = shipped_cdf(inputs.draws, [shipped["unit"][name] for name in names])
+    cdf = shipped_cdf(inputs.draws, [shipped["unit"].number(name) for name in names])
     w.add(
         "## The shipped parameter values",
         "",
         f"Largest I {w.n(shipped['largest'], 'region')} "
-        f"({_code(' '.join(shipped['largest_column']))}), "
+        f"({_code(' '.join(map(str, shipped['largest_column'])))}), "
         f"second-largest I {w.n(shipped['second_largest'], 'region')} "
-        f"({_code(' '.join(shipped['second_largest_column']))}): "
-        f"{'non-implausible' if shipped['non_implausible'] else 'implausible'}.",
+        f"({_code(' '.join(map(str, shipped['second_largest_column'])))}): "
+        f"{'non-implausible' if shipped.flag('non_implausible') else 'implausible'}.",
         "",
     )
     w.table(
@@ -802,7 +993,8 @@ def _sensitivity_section(w: Writer, inputs: Inputs) -> None:
         f"Emulator {_code(document['emulator'])}, SubSteps "
         f"{w.n(settings['substeps'], 'sensitivity')}, main design n "
         f"{w.n(settings['n'], 'sensitivity')}, "
-        f"{w.n(settings['draws'], 'sensitivity')} posterior draws. Inert inputs: "
+        f"{w.n(settings['draws'], 'sensitivity')} emulator draws (of the latent function). "
+        "Inert inputs: "
         + (", ".join(_code(name) for name in document["inert_inputs"]) or "none")
         + ".",
         "",
@@ -893,7 +1085,7 @@ def _region_section(w: Writer, inputs: Inputs) -> None:
     w.add(
         f"Posterior: {w.n(convergence['retained_draws'], 'posterior')} retained draws, ESS target "
         f"{w.n(inputs.posterior['settings']['ess_target'], 'posterior')}, converged "
-        f"{_flag(convergence['converged'])}"
+        f"{w.flag(convergence, 'converged')}"
         + "".join(
             f"; short of it: {_code(name)} ESS {w.n(ess[name], 'posterior')}"
             for name in short
@@ -965,7 +1157,7 @@ def _benchmark_section(w: Writer, inputs: Inputs, figures: list[str]) -> None:
                     w.n(c["variance"], "benchmark"),
                     w.n(c["residual"], "benchmark"),
                     w.n(c["weighted_chi2"], "benchmark"),
-                    _flag(c["floored"]),
+                    w.flag(c, "floored"),
                 ]
                 for c in breakdown["columns"]
             ],
@@ -985,11 +1177,35 @@ def _benchmark_section(w: Writer, inputs: Inputs, figures: list[str]) -> None:
         + f"; spread {w.n(agreement['spread'], 'benchmark')} against "
         f"{w.n(agreement['allowed'], 'benchmark')} (margin "
         f"{w.n(agreement['score_margin'], 'benchmark')} + fraction "
-        f"{w.n(agreement['score_fraction'], 'benchmark')} x the lowest): scores agree "
-        f"{_flag(agreement['scores_agree'])}; agree {_flag(agreement['agree'])}.",
+        f"{w.n(agreement['score_fraction'], 'benchmark')} x the lowest): the scores agree "
+        f"{w.flag(agreement, 'scores_agree')}.",
         "",
     )
-    if agreement["parameters"]:
+    settings = document["settings"]
+    width, r = settings.number("width_threshold"), settings.number("r_threshold")
+    constrained = _records(document["constrained"], document.where("constrained"))
+    judged = (
+        "the benchmark judged no parameter constrained, so no parameter's best values are compared"
+        if not constrained
+        else "the benchmark judged constrained " + ", ".join(_code(name) for name in constrained)
+    )
+    differs = (width, r) != (inputs.width_threshold, inputs.r_threshold)
+    w.add(
+        "Overall agreement (the scores, and the best values of every parameter the benchmark "
+        f"judged constrained): {w.flag(agreement, 'agree')}. The benchmark's own classification: "
+        f"constrained at a width of at most {w.n(width, 'benchmark')}, degenerate above abs r "
+        f"{w.n(r, 'benchmark')}; {judged}."
+        + (
+            " These thresholds differ from the report's, which the parameter table above uses "
+            f"({w.n(inputs.width_threshold, 'settings')} and "
+            f"{w.n(inputs.r_threshold, 'settings')}), so its flags may differ from these."
+            if differs
+            else ""
+        ),
+        "",
+    )
+    parameters = _records(agreement["parameters"], agreement.where("parameters"))
+    if parameters:
         w.table(
             [
                 "constrained parameter",
@@ -1004,9 +1220,9 @@ def _benchmark_section(w: Writer, inputs: Inputs, figures: list[str]) -> None:
                     ", ".join(w.n(v, "benchmark") for v in p["best_scale_coordinates"]),
                     w.n(p["spread"], "benchmark"),
                     w.n(p["interval_68_width"], "benchmark"),
-                    _flag(p["agree"]),
+                    w.flag(p, "agree"),
                 ]
-                for p in agreement["parameters"]
+                for p in parameters
             ],
         )
     for statistic in inputs.fit.statistics:
@@ -1043,7 +1259,7 @@ def _check_section(w: Writer, inputs: Inputs, figures: list[str]) -> None:
             f"{w.n(statistic['chi2'], 'check')}, per point "
             f"{w.n(statistic['chi2_per_point'], 'check')}; beyond the sigma limit "
             f"{w.n(statistic['points_beyond_sigma_limit'], 'check')}; passes "
-            f"{'not judged' if passes is None else _flag(passes)}.",
+            f"{'not judged' if passes is None else w.flag(statistic, 'passes')}.",
             "",
         )
         w.table(
@@ -1053,6 +1269,7 @@ def _check_section(w: Writer, inputs: Inputs, figures: list[str]) -> None:
                 "y",
                 "target",
                 "sigma_obs",
+                "sigma_disc",
                 "V",
                 "residual",
                 "chi-squared",
@@ -1061,14 +1278,19 @@ def _check_section(w: Writer, inputs: Inputs, figures: list[str]) -> None:
             [
                 [
                     _code(p["label"]),
-                    "—" if p["rows"] is None else ", ".join(w.n(r, "check") for r in p["rows"]),
+                    (
+                        "—"
+                        if p["rows"] is None
+                        else ", ".join(w.n(r, "check") for r in _records(p["rows"], p.where()))
+                    ),
                     w.n(p["y"], "check"),
                     w.n(p["target"], "check"),
                     w.n(p["sigma_obs"], "check"),
+                    w.n(p["sigma_disc"], "check"),
                     w.n(p["variance"], "check"),
                     w.n(p["residual"], "check"),
                     w.n(p["chi2"], "check"),
-                    _flag(p["beyond_sigma_limit"]),
+                    w.flag(p, "beyond_sigma_limit"),
                 ]
                 for p in statistic["points"]
             ],
@@ -1089,9 +1311,10 @@ def _confirm_section(w: Writer, inputs: Inputs) -> None:
         "## The confirmation",
         "",
         f"The best point on tree files {w.pair([box['first_file'], box['last_file']], 'confirm')} "
-        f"(volume {w.n(box['volume_mpc3_h3'], 'confirm')}) against the spec's box "
+        f"(volume {w.n(box['volume_mpc3_h3'], 'confirm')} {_code('(Mpc/h)^3')}) against the "
+        "spec's box "
         f"{w.pair([spec_box['first_file'], spec_box['last_file']], 'confirm')} (volume "
-        f"{w.n(spec_box['volume_mpc3_h3'], 'confirm')}); run "
+        f"{w.n(spec_box['volume_mpc3_h3'], 'confirm')} {_code('(Mpc/h)^3')}); run "
         f"{_code(document['runs']['box']['key'])}. Differences in units of the larger noise sigma.",
         "",
     )
@@ -1136,31 +1359,6 @@ def _sources_section(sources: Sources) -> list[str]:
             f"{_code(source.sha256)} | {source.what} |"
         )
     return [*lines, ""]
-
-
-SECTION_FILES = {
-    "parameters": ("posterior", "region"),
-    "shipped": ("region", "posterior", "draws"),
-    "sensitivity": ("sensitivity",),
-    "region": ("region", "posterior"),
-    "benchmark": ("benchmark",),
-    "check": ("check",),
-    "confirm": ("confirm",),
-}
-"""The input files each section walks, named when its layout is refused."""
-
-
-def _section(inputs: Inputs, name: str, build: Callable[[], None]) -> None:
-    """Run ``build``; a field missing or of the wrong type in an input is a refused input."""
-    try:
-        build()
-    except (KeyError, TypeError, ValueError, IndexError, AttributeError) as exc:
-        if isinstance(exc, ReportError):
-            raise
-        files = [str(inputs.files[tag][0]) for tag in SECTION_FILES[name] if tag in inputs.files]
-        raise ReportError(
-            f"{', '.join(files)}: not of the layout the report reads ({name} section: {exc!r})"
-        ) from exc
 
 
 @dataclass(frozen=True)
@@ -1223,19 +1421,19 @@ def build_report(inputs: Inputs, out: Path) -> Report:
     figure_names: list[str] = []
     _inputs_section(w, inputs)
     head = len(w.lines)
-    _section(inputs, "parameters", lambda: _parameters_section(w, inputs))
+    _parameters_section(w, inputs)
     if inputs.region is not None:
-        _section(inputs, "shipped", lambda: _shipped_section(w, inputs))
+        _shipped_section(w, inputs)
     if inputs.sensitivity is not None:
-        _section(inputs, "sensitivity", lambda: _sensitivity_section(w, inputs))
+        _sensitivity_section(w, inputs)
     if inputs.region is not None:
-        _section(inputs, "region", lambda: _region_section(w, inputs))
+        _region_section(w, inputs)
     if inputs.benchmark is not None:
-        _section(inputs, "benchmark", lambda: _benchmark_section(w, inputs, figure_names))
+        _benchmark_section(w, inputs, figure_names)
     if inputs.check is not None:
-        _section(inputs, "check", lambda: _check_section(w, inputs, figure_names))
+        _check_section(w, inputs, figure_names)
     if inputs.confirm is not None:
-        _section(inputs, "confirm", lambda: _confirm_section(w, inputs))
+        _confirm_section(w, inputs)
     w.lines[head:head] = _sources_section(inputs.sources)
 
     figures: dict[str, bytes] = {}
@@ -1254,11 +1452,11 @@ def build_report(inputs: Inputs, out: Path) -> Report:
             figures[_figure_name("heldback", statistic["statistic"])] = render(figure)
 
     if inputs.region is not None:
-        _section(inputs, "region", region_figures)
+        region_figures()
     if inputs.benchmark is not None:
-        _section(inputs, "benchmark", benchmark_figures)
+        benchmark_figures()
     if inputs.check is not None:
-        _section(inputs, "check", check_figures)
+        check_figures()
     if inputs.region is not None:
         figure_names.insert(0, "corner.png")
     if sorted(figure_names) != sorted(figures):
@@ -1322,10 +1520,18 @@ def corner_figure(inputs: Inputs):
     return figure
 
 
-def _positions(spec: CalibrationSpec, statistic: str) -> tuple[dict[str, float], str]:
+def _positions(
+    spec: CalibrationSpec, statistic: str, where: str = "an input"
+) -> tuple[dict[str, float], str]:
     """Each column label's x position (the bin's centre, or the snapshot's redshift) and the axis
-    label."""
-    definition = next(s for s in spec.statistics if s.name == statistic)
+    label.
+
+    Raises:
+        ReportError: If ``statistic`` (named by ``where``) is not one of the spec's.
+    """
+    definition = next((s for s in spec.statistics if s.name == statistic), None)
+    if definition is None:
+        raise ReportError(f"{where}: statistic {statistic!r} is not one of the spec's")
     redshift = dict(zip(definition.snapshots, definition.redshifts, strict=True))
     positions, kind = {}, "bin centre"
     for column in target_columns(definition):
@@ -1337,8 +1543,25 @@ def _positions(spec: CalibrationSpec, statistic: str) -> tuple[dict[str, float],
     return positions, kind
 
 
+def _at(positions: Mapping[str, float], label: Any, where: str) -> float:
+    """A column label's x position.
+
+    Raises:
+        ReportError: If the label is not one of the statistic's columns.
+    """
+    if label not in positions:
+        raise ReportError(f"{where}: column {label!r} is not one of the statistic's")
+    return positions[label]
+
+
 def _sd(variance: Any) -> float:
     return math.sqrt(variance) if _is_number(variance) and variance >= 0 else 0.0
+
+
+def _error(value: Any) -> float:
+    """An error bar's half-length: a finite non-negative number, else no bar (0)."""
+    ok = _is_number(value) and math.isfinite(value) and value >= 0
+    return float(value) if ok else 0.0
 
 
 def _y(value: Any) -> float:
@@ -1350,7 +1573,8 @@ def benchmark_figure(inputs: Inputs, statistic: str):
     target (with its observed sigma) at every masked column, and, unfilled, at the statistic's
     unmasked columns with a target (information, never scored)."""
     breakdown = inputs.benchmark["best"]["score_breakdown"]
-    positions, axis = _positions(inputs.spec, statistic)
+    where = str(inputs.files["benchmark"][0])
+    positions, axis = _positions(inputs.spec, statistic, where)
     figure = _new_figure(6.4, 4.2)
     ax = figure.subplots()
     columns = (
@@ -1364,11 +1588,11 @@ def benchmark_figure(inputs: Inputs, statistic: str):
         else [c for c in breakdown["unmasked_information"] if c["statistic"] == statistic]
     )
     if unmasked:
-        x = [positions[c["label"]] for c in unmasked]
+        x = [_at(positions, c["label"], where) for c in unmasked]
         ax.errorbar(
             x,
             [_y(c["target"]) for c in unmasked],
-            yerr=[_sd(None if c["sigma_obs"] is None else c["sigma_obs"] ** 2) for c in unmasked],
+            yerr=[_error(c["sigma_obs"]) for c in unmasked],
             fmt="s",
             mfc="none",
             color="0.5",
@@ -1383,11 +1607,11 @@ def benchmark_figure(inputs: Inputs, statistic: str):
             label="best run, unmasked",
         )
     if columns:
-        x = [positions[c["label"]] for c in columns]
+        x = [_at(positions, c["label"], where) for c in columns]
         ax.errorbar(
             x,
             [_y(c["target"]) for c in columns],
-            yerr=[c["sigma_obs"] for c in columns],
+            yerr=[_error(c["sigma_obs"]) for c in columns],
             fmt="s",
             color="k",
             label="target (sigma_obs)",
@@ -1412,10 +1636,11 @@ def heldback_figure(spec: CalibrationSpec, statistic: Mapping[str, Any]):
     and every observed point, each matched table row its own point (offset slightly along x so
     rows of one column stay apart), each labelled as a held-back row."""
     name = statistic["statistic"]
-    positions, axis = _positions(spec, name)
+    where = str(getattr(statistic, "path", "the check"))
+    positions, axis = _positions(spec, name, where)
     figure = _new_figure(6.4, 4.2)
     ax = figure.subplots()
-    points = statistic["points"]
+    points = _records(statistic["points"], f"{where}: points")
     span = (max(positions.values()) - min(positions.values())) or 1.0
     by_label: dict[str, list[Mapping[str, Any]]] = {}
     for point in points:
@@ -1424,16 +1649,16 @@ def heldback_figure(spec: CalibrationSpec, statistic: Mapping[str, Any]):
         for k, point in enumerate(group):
             offset = 0.01 * span * (k - (len(group) - 1) / 2.0)
             rows = point["rows"]
-            row_text = "?" if rows is None else ",".join(str(r) for r in rows)
+            row_text = ",".join(str(r) for r in rows) if isinstance(rows, list) else "?"
             ax.errorbar(
-                [positions[label] + offset],
+                [_at(positions, label, where) + offset],
                 [_y(point["target"])],
-                yerr=[point["sigma_obs"]],
+                yerr=[_error(point["sigma_obs"])],
                 fmt="D",
                 color="C3",
                 label=f"held back: {label} row {row_text}",
             )
-    model = [(positions[label], group[0]) for label, group in by_label.items()]
+    model = [(_at(positions, label, where), group[0]) for label, group in by_label.items()]
     ax.errorbar(
         [x for x, _ in model],
         [_y(p["y"]) for _, p in model],
@@ -1468,7 +1693,7 @@ def write_report(out: Path, report: Report) -> Path:
     for name, data in report.figures.items():
         (out / FIGURES / name).write_bytes(data)
     (out / REPORT_JSON).write_bytes(_json_bytes(report.document))
-    (out / REPORT_MD).write_text(report.markdown)
+    (out / REPORT_MD).write_bytes(report.markdown.encode("utf-8"))
     return out / REPORT_MD
 
 
@@ -1507,6 +1732,7 @@ def report_command(
         check=check,
         confirm=confirm,
         width_threshold=width_threshold,
+        out=out,
     )
     built = build_report(inputs, out)
     path = write_report(out, built)

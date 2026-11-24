@@ -377,14 +377,16 @@ For report:
   0  report.md, report.json and the figures are written under --out
   1  a refused input, before anything is written: an invalid calibration spec, parameter metadata
      or fit definition, a refused extension file, a store that does not exist, an --out that
-     exists, a --width-threshold outside (0, 1], an input file unreadable or not of its command's
-     layout, an input whose spec SHA-256, fit-definition identity, reducer-set identity or searched
-     parameters are not the spec's and fit definition's, a region directory without region.json,
-     region.npz, posterior.json and posterior-draws.npz or whose archives are not the ones its JSON
-     records, a benchmark of another region, posterior or emulator, a sensitivity analysis of
-     another emulator or other inputs, a check of another run than the benchmark's best, a
-     confirmation without --benchmark or of another benchmark or best run, a locked store
-  2  anything else: a usage mistake, an internal error
+     exists or lies inside the store, a --width-threshold outside (0, 1], an input file
+     unreadable or not of its command's layout (a missing field, or not a number or a flag where
+     the report reads one), an input whose spec SHA-256, fit-definition identity, reducer-set
+     identity or searched parameters are not the spec's and fit definition's, a region directory
+     without region.json, region.npz, posterior.json and posterior-draws.npz or whose archives
+     are not the ones its JSON records, a benchmark of another region, posterior or emulator, a
+     sensitivity analysis not under the store's directory of its emulator or of another emulator
+     or other inputs, a check of another run than the benchmark's best, a confirmation without
+     --benchmark or of another benchmark or best run, a locked store
+  2  anything else: a usage mistake, an internal error (a fault in rendering included)
 """
 
 import sys

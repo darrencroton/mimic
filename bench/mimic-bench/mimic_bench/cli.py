@@ -225,14 +225,16 @@ not a power of two, a seed above 2**32 - 1, a locked store); 2 otherwise (a usag
 executable or an unreadable input, the store's run count changed during the rescore, an unexpected
 exception). ``report`` exits 0 when the report is written; 1 for a refused input, before anything is
 written (an invalid calibration spec, parameter metadata or fit definition, a refused extension
-file, a store that does not exist, an ``--out`` that exists, a ``--width-threshold`` outside (0, 1],
-an input file unreadable or not of its command's layout, an input whose spec SHA-256, fit-definition
-identity, reducer-set identity or searched parameters are not the spec's and fit definition's, a
-region directory without its four files or whose archives are not the ones its JSON records, a
-benchmark of another region, posterior or emulator, a sensitivity analysis of another emulator or
-other inputs, a check of another run than the benchmark's best, a confirmation without
-``--benchmark`` or of another benchmark or best run, a locked store); 2 otherwise (a usage mistake,
-an unexpected exception).
+file, a store that does not exist, an ``--out`` that exists or lies inside the store, a
+``--width-threshold`` outside (0, 1], an input file unreadable or not of its command's layout (a
+missing field, or not a number or a flag where the report reads one), an input whose spec
+SHA-256, fit-definition identity, reducer-set identity or searched parameters are not the spec's
+and fit definition's, a region directory without its four files or whose archives are not the
+ones its JSON records, a benchmark of another region, posterior or emulator, a sensitivity
+analysis not under the store's directory of its emulator or of another emulator or other inputs,
+a check of another run than the benchmark's best, a confirmation without ``--benchmark`` or of
+another benchmark or best run, a locked store); 2 otherwise (a usage mistake, an unexpected
+exception, a fault in rendering included).
 """
 
 from __future__ import annotations

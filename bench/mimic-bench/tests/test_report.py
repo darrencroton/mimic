@@ -44,6 +44,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import mimic_bench.cli as cli  # noqa: E402
+import mimic_bench.report as report_module  # noqa: E402
 from common import (  # noqa: E402
     FAKE_MIMIC_RUNS,
     fake_calibration_mimic_script,
@@ -462,11 +463,45 @@ class TestKnownGood(ReportCase):
             self.assertIn(
                 f"| `{point['label']}` | {cell(point['rows'][0], 'check')} | "
                 f"{cell(point['y'], 'check')} | {cell(point['target'], 'check')} | "
-                f"{cell(point['sigma_obs'], 'check')} | {cell(point['variance'], 'check')} | "
+                f"{cell(point['sigma_obs'], 'check')} | {cell(point['sigma_disc'], 'check')} | "
+                f"{cell(point['variance'], 'check')} | "
                 f"{cell(point['residual'], 'check')} | {cell(point['chi2'], 'check')} |",
                 self.markdown,
             )
         self.assertIn(f"per point {cell(statistic['chi2_per_point'], 'check')}", self.markdown)
+
+    def test_the_agreement_lines_and_the_benchmarks_own_thresholds(self):
+        """The overall verdict is labelled; the benchmark's classification thresholds are cited
+        [benchmark] beside it; it judged no parameter constrained (90% widths above 0.7), which
+        the report says instead of an empty table."""
+        document = self.json_of(self.benchmark)
+        agreement = document["agreement"]
+        self.assertEqual(document["constrained"], [])
+        self.assertIn(
+            f"x the lowest): the scores agree {'yes' if agreement['scores_agree'] else 'no'}.",
+            self.markdown,
+        )
+        self.assertIn(
+            "Overall agreement (the scores, and the best values of every parameter the benchmark "
+            f"judged constrained): {'yes' if agreement['agree'] else 'no'}. The benchmark's own "
+            "classification: constrained at a width of at most 0.7 [benchmark], degenerate above "
+            "abs r 0.5 [benchmark]; the benchmark judged no parameter constrained, so no "
+            "parameter's best values are compared.",
+            self.markdown,
+        )
+        self.assertNotIn("| constrained parameter |", self.markdown)
+        self.assertNotIn("differ from the report's", self.markdown)
+
+    def test_units_labels_and_encoding(self):
+        """The confirmation's volumes carry their unit; the sensitivity's draws are the
+        emulator's; report.md is UTF-8."""
+        box = self.json_of(self.confirm)["box"]
+        self.assertIn(
+            f"(volume {cell(box['volume_mpc3_h3'], 'confirm')} `(Mpc/h)^3`)", self.markdown
+        )
+        self.assertIn("[sensitivity] emulator draws (of the latent function)", self.markdown)
+        self.assertNotIn("posterior draws", self.markdown)
+        self.assertEqual((self.out / "report.md").read_bytes().decode("utf-8"), self.markdown)
 
     def test_the_confirmation(self):
         document = self.json_of(self.confirm)
@@ -617,7 +652,12 @@ class TestRefusals(ReportCase):
         del document["agreement"]
         other = tmp_path(self) / "benchmark.json"
         other.write_text(json.dumps(document))
-        err = self.assert_refused("--benchmark", str(other), fragment="not of the layout")
+        err = self.assert_refused("--benchmark", str(other), fragment="no such field")
+        self.assertIn(f"{other}: agreement", err)
+        document = json.loads(self.benchmark.read_text())
+        document["best"]["score"] = "high"
+        other.write_text(json.dumps(document))
+        err = self.assert_refused("--benchmark", str(other), fragment="is not a number")
         self.assertIn(str(other), err)
         lock = self.store / LOCK_NAME
         lock.write_text("held by the test\n")
@@ -625,6 +665,135 @@ class TestRefusals(ReportCase):
             self.assert_refused("--region", str(self.region), fragment=LOCK_NAME)
         finally:
             lock.unlink()
+
+    def test_known_bad_an_out_inside_the_store(self):
+        """--out inside the store (its root, a new directory under it, one under runs/) is
+        refused and nothing is written there."""
+        before = self.store_digest()
+        for out in (self.store / "report", self.store / "runs" / "report", self.store):
+            status, _, err = self.report_main(out, "--region", str(self.region))
+            self.assertEqual(status, 1, err)
+            self.assertTrue("inside the store" in err or "exists" in err, err)
+        self.assertFalse((self.store / "report").exists())
+        self.assertFalse((self.store / "runs" / "report").exists())
+        self.assertEqual(self.store_digest(), before)
+
+    def test_known_bad_a_sensitivity_elsewhere_or_of_another_emulator(self):
+        """A copy of the sensitivity analysis outside the store; one under another emulator's
+        directory of the store, recording that emulator (refused against the region's and the
+        benchmark's emulator); a benchmark of another region or posterior than the one given."""
+        copy = tmp_path(self) / self.sensitivity.name
+        shutil.copyfile(self.sensitivity, copy)
+        self.assert_refused("--sensitivity", str(copy), fragment="not under")
+        other_id = "e" * 64
+        directory = self.store / "emulators" / other_id
+        directory.mkdir()
+        try:
+            document = json.loads(self.sensitivity.read_text())
+            document["emulator"] = other_id
+            other = directory / self.sensitivity.name
+            other.write_text(json.dumps(document))
+            self.assert_refused(
+                "--region",
+                str(self.region),
+                "--sensitivity",
+                str(other),
+                fragment="the region's emulator",
+            )
+            self.assert_refused(
+                "--benchmark",
+                str(self.benchmark),
+                "--sensitivity",
+                str(other),
+                fragment="the benchmark's emulator",
+            )
+        finally:
+            shutil.rmtree(directory)
+        for field in ("region", "posterior"):
+            document = json.loads(self.benchmark.read_text())
+            document[field]["sha256"] = "0" * 64
+            other = tmp_path(self) / "benchmark.json"
+            other.write_text(json.dumps(document))
+            self.assert_refused(
+                "--region",
+                str(self.region),
+                "--benchmark",
+                str(other),
+                fragment=f"records {field} SHA-256",
+            )
+
+    def test_a_fault_in_rendering_is_an_error_not_a_refusal(self):
+        """A ValueError raised while a figure is drawn exits 2 (an internal error) and writes
+        nothing; it is not mapped to a refused input."""
+        out = tmp_path(self) / "report"
+        with mock.patch.object(report_module, "render", side_effect=ValueError("drawing broke")):
+            status, _, err = self.report_main(out, "--region", str(self.region))
+        self.assertEqual(status, 2, err)
+        self.assertIn("internal error", err)
+        self.assertIn("drawing broke", err)
+        self.assertFalse(out.exists())
+
+    def test_a_benchmark_judged_with_other_thresholds(self):
+        """A benchmark whose classification used a width threshold of 0.9 and judged one
+        parameter constrained: its thresholds are cited [benchmark], the parameter named, its
+        agreement row tabled, and the difference from the report's thresholds stated."""
+        document = json.loads(self.benchmark.read_text())
+        document["settings"]["width_threshold"] = 0.9
+        document["constrained"] = ["SfrEfficiency"]
+        document["agreement"]["parameters"] = [
+            {
+                "name": "SfrEfficiency",
+                "best_scale_coordinates": [-1.5, -1.25, -1.0],
+                "spread": 0.5,
+                "interval_68_width": 0.75,
+                "agree": True,
+            }
+        ]
+        other = tmp_path(self) / "benchmark.json"
+        other.write_text(json.dumps(document))
+        out = tmp_path(self) / "report"
+        status, _, err = self.report_main(out, "--benchmark", str(other))
+        self.assertEqual(status, 0, err)
+        markdown = (out / "report.md").read_text(encoding="utf-8")
+        self.assertIn(
+            "constrained at a width of at most 0.9 [benchmark], degenerate above abs r "
+            "0.5 [benchmark]; the benchmark judged constrained `SfrEfficiency`.",
+            markdown,
+        )
+        self.assertIn(
+            "These thresholds differ from the report's, which the parameter table "
+            "above uses (0.7 [settings] and 0.5 [settings])",
+            markdown,
+        )
+        self.assertIn(
+            "| `SfrEfficiency` | -1.5 [benchmark], -1.25 [benchmark], -1 [benchmark] | "
+            "0.5 [benchmark] | 0.75 [benchmark] | yes |",
+            markdown,
+        )
+        self.assertEqual(untraced(markdown, self.free_text()), [])
+
+    def test_a_scale_only_override_keeps_the_ranges_tag(self):
+        """A spec overriding SfrEfficiency's scale only (its range still the ranges file's) and
+        Yield's range: the first range is tagged [ranges], the second [spec]."""
+        raw = yaml.safe_load(self.spec_path.read_text())
+        raw["parameters"]["overrides"] = [
+            {"name": "SfrEfficiency", "scale": "linear"},
+            {"name": "Yield", "range": [0.012, 0.05]},
+        ]
+        base = tmp_path(self)
+        raw["store"] = str(base / "store")
+        (base / "store").mkdir()
+        spec_path = base / "spec.yaml"
+        spec_path.write_text(yaml.safe_dump(raw, sort_keys=False))
+        out = base / "report"
+        status, _, err = self.main(
+            "report", "--spec", str(spec_path), "--fit", str(self.fit_path), "--out", str(out)
+        )
+        self.assertEqual(status, 0, err)
+        markdown = (out / "report.md").read_text(encoding="utf-8")
+        self.assertIn("| 0.01 [ranges] to 0.25 [ranges] | `linear` |", markdown)
+        self.assertIn("| 0.012 [spec] to 0.05 [spec] | `linear` |", markdown)
+        self.assertEqual(untraced(markdown, self.free_text()), [])
 
     def test_known_bad_a_spec_changed_since_the_outputs(self):
         original = self.spec_path.read_bytes()
