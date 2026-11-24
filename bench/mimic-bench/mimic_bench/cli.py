@@ -138,21 +138,25 @@ unexpected exception). ``benchmark`` exits 0 when every run succeeded and ``benc
 written; 1 for a refused input, before any set is stored (an invalid calibration spec, parameter
 metadata or fit definition, a refused extension file, a store that does not exist, a region
 directory without ``region.json``, ``posterior.json`` or ``posterior-draws.npz``, a region of
-another fit definition, emulator, spec file or reducer set or of other searched parameters, a
-region SubSteps value the spec's rows cannot carry, a posterior whose recorded region or draws file
-is not the one on disk, an unknown or altered emulator, posterior levels without 0.68 or 0.9,
-``--seeds`` not three distinct seeds or one above 9999999999, ``--generations`` above 99, a
-threshold out of range, a locked store, another refusal before any set is stored, its message
-naming the seed, generation and reason when it came from a swarm, such as a stored first-generation
-set that differs from the one recomputed now); 2 otherwise (a run that failed or had no reduction,
-with ``benchmark.json`` still written and the run listed; a store error before any set is stored,
-such as a missing executable or unreadable inputs, as for ``run``; a swarm stopped after a set is
-stored, by a store locked between its steps, a stored generation set that differs from the one
-recomputed now (the swarm's inputs or an earlier generation's stored run outcomes changed since
-it was stored), another refusal, a fatal error of the run command or a generation planned with
-another executable, inputs or reducer set, with the seed, generation and reason named; an
-interruption (SIGINT or SIGTERM, Ctrl-C at any step); in those three ``benchmark.json`` is not
-written, and the sets and runs stored remain and are reused; a usage mistake; an unexpected
+another fit definition, emulator, spec file or reducer set or of other searched parameters, a region
+SubSteps value the spec's rows cannot carry, a posterior whose recorded region or draws file is not
+the one on disk, an unknown or altered emulator, posterior levels without 0.68 or 0.9, ``--seeds``
+not three distinct seeds or one above 9999999999, ``--generations`` above 99, a threshold out of
+range, a locked store, another refusal before any set is stored, its message naming the seed,
+generation and reason when it came from a swarm, such as a stored first-generation set that differs
+from the one recomputed now); 2 otherwise (a run that failed or had no reduction, with
+``benchmark.json`` still written and the run listed; a store error before any set is stored, such as
+a missing executable or unreadable inputs, as for ``run``; a swarm stopped after a set is stored, by
+a store locked between its steps, a stored generation set that differs from the one recomputed now
+(the swarm's inputs or an earlier generation's stored run outcomes changed since it was stored; use
+new ``--seeds``), another refusal, a fatal error of the run command or a generation whose run keys
+would be planned with another executable, inputs or reducer set (refused before its runs), with the
+seed, generation and reason named; an interruption (SIGINT or Ctrl-C at any step, SIGTERM during a
+run command; SIGTERM outside one is not handled); in those three ``benchmark.json`` is not written
+(an interruption after it is written says so), and the sets and runs stored remain and are reused; a
+change to what the run keys or scores rest on (a rebuild, changed trees, a reducer edit, an edited
+column transform) gives a new benchmark directory and needs new ``--seeds``, since the same seeds
+reuse the stored sets and stop where a generation diverges; a usage mistake; an unexpected
 exception).
 """
 

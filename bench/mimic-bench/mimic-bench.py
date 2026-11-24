@@ -99,7 +99,8 @@ Stages:
                   within margin + fraction x the lowest; each constrained parameter's best
                   values within its 68% interval width), and write, holding the store lock,
                   <store>/benchmarks/<fit id>-<settings hash>/benchmark.json (the settings hash
-                  also covers the executable, the trees and the reducer set, which fix the keys)
+                  also covers the executable, the trees, the reducer set and the scoring code;
+                  after a change to any of them use new --seeds)
                   benchmark --spec <calibration spec> --fit <fit definition> --emulator <id>
                             --region <region directory> [--seeds 1,2,3] [--size N]
                             [--generations 12] [--workers 8] [--score-margin 2]
@@ -243,14 +244,15 @@ For benchmark:
   0  every run succeeded and benchmark.json is written
   1  a refused input, before any set is stored: an invalid calibration spec, parameter metadata
      or fit definition, a refused extension file, a store that does not exist, a region
-     directory without region.json, posterior.json or posterior-draws.npz, a region of another
-     fit definition, emulator, spec file or reducer set or of other searched parameters, a region
-     SubSteps value the spec's rows cannot carry, a posterior whose recorded region or draws file
-     is not the one on disk, an unknown or altered emulator, posterior levels without 0.68 or
-     0.9, --seeds not three distinct seeds or one above 9999999999, --generations above 99, a
-     threshold out of range, a locked store, another refusal before any set is stored (its
-     message naming the seed, generation and reason when it came from a swarm, such as a stored
-     first-generation set that differs from the one recomputed now)
+     directory without region.json, posterior.json or posterior-draws.npz (refused even without
+     a built ./mimic), a region of another fit definition, emulator, spec file or reducer set or
+     of other searched parameters, a region SubSteps value the spec's rows cannot carry, a
+     posterior whose recorded region or draws file is not the one on disk, an unknown or altered
+     emulator, posterior levels without 0.68 or 0.9, --seeds not three distinct seeds or one
+     above 9999999999, --generations above 99, a threshold out of range, a locked store, another
+     refusal before any set is stored (its message naming the seed, generation and reason when
+     it came from a swarm, such as a stored first-generation set that differs from the one
+     recomputed now)
   2  anything else: a run failed or had no reduction (benchmark.json is still written, the run
      listed with its reason; a failed run is reused as a failure on a rerun, never re-run; to
      retry failed runs, run a new benchmark with new --seeds); a store error before any set is
@@ -258,11 +260,15 @@ For benchmark:
      stored (the store locked by another command between its steps, a stored generation set that
      differs from the one recomputed now because the swarm's inputs or an earlier generation's
      stored run outcomes changed, another refusal, a fatal error of the run command, or a
-     generation planned with another executable, inputs or reducer set; the seed, generation and
-     reason are named) or an interruption (SIGINT, SIGTERM or Ctrl-C at any step; in both
-     benchmark.json is not written, and the sets and runs stored remain and are reused); a usage
-     mistake (a negative seed, --size, --generations or --workers below 1 among them); an
-     internal error
+     generation whose run keys would be planned with another executable, inputs or reducer set,
+     refused before its runs; the seed, generation and reason are named) or an interruption
+     (SIGINT or Ctrl-C at any step, SIGTERM during a run command; SIGTERM outside one is not
+     handled); in both benchmark.json is not written (an interruption after it is written says
+     so), and the sets and runs stored remain and are reused; a usage mistake (a negative seed,
+     --size, --generations or --workers below 1 among them); an internal error
+  A change to what the run keys or scores rest on (a rebuild, changed trees, a reducer edit, an
+  edited column transform) gives a new benchmark directory and needs new --seeds: the same seeds
+  reuse the stored sets and stop, with exit 2, where a generation diverges
 """
 
 import sys

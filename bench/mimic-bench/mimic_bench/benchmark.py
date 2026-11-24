@@ -69,21 +69,31 @@ its sets and ``benchmark.json`` exactly. Retrying failed runs is a new benchmark
 re-running a swarm's key outside the benchmark (``run --set`` on one of its sets) changes a stored
 outcome, so every later rerun of that benchmark would compute another next generation and stop.
 Every generation's ``run_set`` must plan its keys with the executable, the inputs and the
-reducer set the benchmark started with (recorded in ``benchmark.json``); a rebuild, changed tree
-files or a reducer edit between generations stops the benchmark, naming what changed, rather than
-mixing builds.
+reducer set the benchmark started with (recorded in ``benchmark.json`` as ``run_keys_from``,
+beside the scoring code's SHA-256); ``run_set`` checks this right after hashing its inputs, before
+any key is planned or run, so a rebuild, changed tree files or a reducer edit between generations
+stops the benchmark, naming what changed, without spending a generation of runs or mixing
+builds. Any change to ``run_keys_from`` (a rebuild, changed trees, a reducer edit, an edited
+column transform) gives the benchmark a new directory but not new set names (the swarm hash does
+not cover it): the same seeds reuse the stored sets and stop where a generation diverges, so such
+a benchmark needs new ``--seeds``.
 
 A swarm that cannot go on stops the benchmark (:class:`BenchmarkStopped`, exit 2, naming the seed,
 the generation and why, ``benchmark.json`` not written; the sets and runs stored so far remain and
 are reused): a refusal of the store, the run command or a reader after its first set is stored (a
-store locked by another command between the steps; a stored generation set that differs from the
-one recomputed now, because the swarm's inputs or an earlier generation's stored run outcomes
-changed since it was stored), a fatal error of the run command (an input changed during it, a
-commit or version mismatch), or a generation planned with another executable, inputs or reducer
-set. A refusal before any set is stored is a refused input (:class:`BenchmarkError`, exit 1) whose
-message carries the same seed, generation and reason (a differing stored set at the first
-generation, say); a :class:`~mimic_bench.store.StoreError` before any set is stored (a missing
-executable, unreadable inputs) exits 2, as for ``run``.
+store locked by another command between the steps; a stored generation set that differs from the one
+recomputed now, because the swarm's inputs or an earlier generation's stored run outcomes changed
+since it was stored, or, at the first generation, the design mapping or the stored file changed; the
+message says to use new ``--seeds``), a fatal error of the run command (an input changed during it,
+a commit or version mismatch), or a generation whose run keys would be planned with another
+executable, inputs or reducer set (refused before any of its runs). SIGINT (Ctrl-C) at any step, and
+SIGTERM during a run command, interrupt the benchmark (exit 2, :class:`BenchmarkInterrupted`);
+SIGTERM outside a run command is not handled (the process ends by the signal's default action). An
+interruption after ``benchmark.json`` is written says so. A refusal before any set is stored is a
+refused input (:class:`BenchmarkError`, exit 1) whose message carries the same seed, generation and
+reason (a differing stored set at the first generation, say); a
+:class:`~mimic_bench.store.StoreError` before any set is stored (a missing executable, unreadable
+inputs) exits 2, as for ``run``.
 
 Agreement (:func:`agreement`, D4 item 6(e)): the best scores of the swarms agree when their spread
 (largest minus smallest) is at most ``score_margin + score_fraction x`` the lowest (2 and 0.05 by
@@ -107,17 +117,18 @@ constrained (degenerate or not), from the posterior's draws re-summarised at the
 with the thresholds given. It writes ``<store>/benchmarks/<fit id>-<settings hash>/benchmark.json``
 holding the store lock, the settings hash the first 12 hex digits of the SHA-256 of the canonical
 JSON of the region and posterior files' SHA-256, the emulator, the seeds, size, generations and
-thresholds, and what fixes the run keys: the executable's SHA-256, ``inputs_sha256`` (the tree files
-and scale factors) and the reducer-set identity (:func:`settings_hash`), so a rebuilt Mimic or
-changed trees write a new directory rather than replacing a ``benchmark.json`` of other runs.
-``benchmarks/`` is outside the store's manifest (which covers ``runs/`` and ``designs/``): the file
-records the SHA-256 of the spec, fit-definition, region, posterior and draws files. Its content is
-deterministic in its inputs (no wall time, no worker count, no per-invocation outcome), so a rerun
-rewrites the same bytes and a SHA-256 citing it stays valid. It holds the best run's key, unit
-coordinates and parameter values (the held-back comparison is the ``check`` command's), every
-identity, setting and seed, every swarm's history and failures. It exits 0 when every run succeeded
-and 2, its output still written, when any run failed; 2, ``benchmark.json`` not written, when a
-swarm stops or is interrupted.
+thresholds, and what fixes its runs and scores (``run_keys_from``): the executable's SHA-256,
+``inputs_sha256`` (the tree files and scale factors), the reducer-set identity and the scoring
+code's SHA-256 (:func:`settings_hash`), so a rebuilt Mimic, changed trees, a reducer edit or an
+edited column transform write a new directory rather than replacing a ``benchmark.json`` of other
+runs or scores; such a change needs new ``--seeds`` too (see above). ``benchmarks/`` is outside the
+store's manifest (which covers ``runs/`` and ``designs/``): the file records the SHA-256 of the
+spec, fit-definition, region, posterior and draws files. Its content is deterministic in its inputs
+(no wall time, no worker count, no per-invocation outcome), so a rerun rewrites the same bytes and a
+SHA-256 citing it stays valid. It holds the best run's key, unit coordinates and parameter values
+(the held-back comparison is the ``check`` command's), every identity, setting and seed, every
+swarm's history and failures. It exits 0 when every run succeeded and 2, its output still written,
+when any run failed; 2, ``benchmark.json`` not written, when a swarm stops or is interrupted.
 
 Usage:
     status = benchmark_command(spec_path, repo_root, fit_path, emulator_id, region_dir)
@@ -163,6 +174,7 @@ from mimic_bench.store import (
     INPUTS_HASH_CACHE,
     KEY_FAILED,
     RUN_TIMEOUT_S,
+    PlannedKeysChanged,
     StoreError,
     StoreLock,
     _write_atomic,
@@ -172,7 +184,13 @@ from mimic_bench.store import (
     store_proposed_set,
 )
 from mimic_bench.swarm import minimise
-from mimic_bench.training import VARIANCE_FLOOR, RunColumns, TrainingError, run_columns
+from mimic_bench.training import (
+    VARIANCE_FLOOR,
+    RunColumns,
+    TrainingError,
+    code_sha256,
+    run_columns,
+)
 
 FORMAT_VERSION = 1
 """The version of ``benchmark.json``'s layout."""
@@ -296,6 +314,16 @@ def _value(columns: Sequence[Column], floored: Sequence[Column] | None, index: i
     if floored is not None and math.isfinite(floored[index].y):
         return RunValue(floored[index].y, max(floored[index].variance, VARIANCE_FLOOR), True)
     return RunValue(math.nan, math.nan, False)
+
+
+def _require_masked(fit: FitDefinition) -> None:
+    """Refuse a fit definition with no masked column (nothing to score or judge).
+
+    Raises:
+        TrainingError: Naming the fit definition.
+    """
+    if not any(statistic.observed for statistic in fit.statistics):
+        raise TrainingError(f"fit definition {fit.name!r} has no masked column to score")
 
 
 def _masked(fit: FitDefinition, run: RunColumns):
@@ -445,13 +473,14 @@ class Score:
                 {"statistic": name, "weighted_chi2": _number(value)}
                 for name, value in self.per_statistic().items()
             ],
-            "largest_abs_residual": (
+            "largest_abs_residual_column": (
                 None
                 if largest is None
                 else {
                     "statistic": largest.statistic,
                     "label": largest.label,
-                    "residual": largest.residual,
+                    "signed_residual": largest.residual,
+                    "abs_residual": abs(largest.residual),
                 }
             ),
             "floored": [list(column) for column in self.floored],
@@ -511,8 +540,10 @@ def score(fit: FitDefinition, run_columns: RunColumns) -> Score:
             (:func:`mimic_bench.training.run_columns`).
 
     Raises:
-        TrainingError: If the run's columns lack a fitted statistic.
+        TrainingError: If the fit definition has no masked column, or the run's columns lack a
+            fitted statistic.
     """
+    _require_masked(fit)
     parts = []
     for statistic, observed, value in _masked(fit, run_columns):
         if value.has_value:
@@ -602,8 +633,10 @@ def consistency(fit: FitDefinition, run_columns: RunColumns) -> Consistency:
     labelled by its second-largest ``I_k`` against the fit's cut.
 
     Raises:
-        TrainingError: If the run's columns lack a fitted statistic.
+        TrainingError: If the fit definition has no masked column, or the run's columns lack a
+            fitted statistic.
     """
+    _require_masked(fit)
     names, values, missing, floored = [], [], [], []
     for statistic, observed, value in _masked(fit, run_columns):
         name = (statistic.name, observed.column.label)
@@ -700,14 +733,33 @@ def _unit_bound(value: Any, where: str) -> float:
     return float(value)
 
 
+def _check_reducer(where: str, recorded: Any, reducer_identity: str) -> None:
+    if recorded != reducer_identity:
+        raise BenchmarkError(
+            f"{where}: the region records reducer set {recorded}, but the spec now gives "
+            f"{reducer_identity}"
+        )
+
+
+def check_region_reducer(region: RegionRecord, reducer_identity: str) -> None:
+    """Refuse a region recorded under another reducer-set identity than ``reducer_identity``.
+
+    Raises:
+        BenchmarkError: Naming both.
+    """
+    _check_reducer(str(region.path), region.document.get("reducer_set_identity"), reducer_identity)
+
+
 def load_region_inputs(
     directory: Path,
     spec: CalibrationSpec,
     fit: FitDefinition,
     emulator_id: str,
-    reducer_identity: str,
+    reducer_identity: str | None = None,
 ) -> tuple[RegionRecord, PosteriorRecord]:
     """The region and posterior a benchmark starts from, checked (the caller holds the store lock).
+    With ``reducer_identity`` None the region's reducer set is left for
+    :func:`check_region_reducer`.
 
     Raises:
         BenchmarkError: If ``region.json``, ``posterior.json`` or ``posterior-draws.npz`` is
@@ -746,11 +798,8 @@ def load_region_inputs(
             f"{where}: the region records spec SHA-256 {spec_sha256}, but {spec.source} has "
             f"{current}"
         )
-    if region_reducer != reducer_identity:
-        raise BenchmarkError(
-            f"{where}: the region records reducer set {region_reducer}, but the spec now gives "
-            f"{reducer_identity}"
-        )
+    if reducer_identity is not None:
+        _check_reducer(where, region_reducer, reducer_identity)
     if fit_identity != fit.identity:
         raise BenchmarkError(
             f"{where}: the region is of fit definition {fit_identity}, not {fit.identity} "
@@ -1031,6 +1080,15 @@ KEY_FIELDS = ("executable_sha256", "inputs_sha256", "reducer_set_identity")
 """What fixes a benchmark's run keys (:func:`planned_keys`)."""
 
 
+def scoring_code_sha256(spec: CalibrationSpec, fit: FitDefinition) -> str:
+    """The SHA-256 of the canonical JSON of the code files that turn the fit's statistics'
+    stored reductions into scored columns (:func:`mimic_bench.training.code_sha256`: the column
+    transforms' code and extension files, as the training identity hashes them)."""
+    names = {statistic.name for statistic in fit.statistics}
+    statistics = [statistic for statistic in spec.statistics if statistic.name in names]
+    return sha256_bytes(canonical_json(code_sha256(spec, statistics)).encode("utf-8"))
+
+
 def planned_keys(spec: CalibrationSpec) -> dict[str, str]:
     """The executable's SHA-256, ``inputs_sha256`` and the reducer-set identity the run command
     would plan its keys with now (:func:`mimic_bench.store.prepare_inputs`; the caller holds the
@@ -1135,13 +1193,25 @@ def run_swarm(
             return evaluate(X, generation, name)
         except SobolDesignError as exc:
             if len(sets) < generation and (store / DESIGNS / f"{name}.json").exists():
+                if generation == 1:
+                    cause = (
+                        "the stored set under its name holds other points: the design mapping "
+                        "(the spec) or the stored file changed since it was stored"
+                    )
+                else:
+                    cause = (
+                        "the swarm's inputs or an earlier generation's stored run outcomes "
+                        "changed since that set was stored"
+                    )
                 why = (
-                    f"the stored set {name} differs from the one recomputed now: the swarm's "
-                    "inputs or an earlier generation's stored run outcomes changed since that "
-                    f"set was stored ({exc})"
+                    f"the stored set {name} differs from the one recomputed now: {cause}; use "
+                    f"new --seeds ({exc})"
                 )
             else:
                 why = f"{type(exc).__name__}: {exc}"
+            raise _stopped(seed, generation, why, len(sets)) from exc
+        except PlannedKeysChanged as exc:
+            why = f"{exc}; a benchmark whose run keys change needs new --seeds"
             raise _stopped(seed, generation, why, len(sets)) from exc
         except (ValueError, StoreError) as exc:
             raise _stopped(seed, generation, f"{type(exc).__name__}: {exc}", len(sets)) from exc
@@ -1164,22 +1234,16 @@ def run_swarm(
         store_proposed_set(spec, name, design, provenance, report)
         sets.append(name)
         outcome = run_set(
-            spec, name, workers=workers, timeout_s=timeout_s, reuse_failures=True, report=report
+            spec,
+            name,
+            workers=workers,
+            timeout_s=timeout_s,
+            reuse_failures=True,
+            expected_planned_with={field_name: run_keys[field_name] for field_name in KEY_FIELDS},
+            report=report,
         )
         if outcome.interrupted:
             raise BenchmarkInterrupted(f"swarm seed {seed}: interrupted at set {name}")
-        changed = [
-            f"{key_field} {run_keys[key_field]} -> {outcome.planned_with.get(key_field)}"
-            for key_field in KEY_FIELDS
-            if outcome.planned_with.get(key_field) != run_keys[key_field]
-        ]
-        if changed:
-            why = (
-                f"the run command of set {name} planned its keys with another "
-                f"{'; '.join(changed)} than the benchmark started with (a rebuild, changed tree "
-                "files or a reducer edit), so its runs are not the benchmark's"
-            )
-            raise _stopped(seed, generation, why, len(sets))
         failed_keys = any(entry.outcome == KEY_FAILED for entry in outcome.keys.values())
         if outcome.errors or (outcome.status != EXIT_OK and not failed_keys):
             why = "; ".join(outcome.errors) or f"exit status {outcome.status}"
@@ -1440,8 +1504,12 @@ def settings_hash(
     keys: Mapping[str, str],
 ) -> str:
     """The first 12 hex digits of the SHA-256 of the canonical JSON of the benchmark's settings
-    and of what fixes its run keys (``keys``: the executable's SHA-256, ``inputs_sha256`` and the
-    reducer-set identity), so a rebuilt Mimic or changed tree files give a new directory."""
+    and of what fixes its runs and scores (``keys``, ``run_keys_from`` in ``benchmark.json``: the
+    executable's SHA-256, ``inputs_sha256``, the reducer-set identity and the scoring code's
+    SHA-256), so a rebuilt Mimic, changed tree files, a reducer edit or an edited column transform
+    give a new directory rather than replacing a ``benchmark.json``. The swarm hash, and so the set
+    names, does not cover them: after any such change the same seeds would reuse the stored sets
+    and stop where a generation diverges, so such a benchmark needs new ``--seeds``."""
     document = {
         "keys": dict(keys),
         "region_sha256": region_sha256,
@@ -1625,10 +1693,13 @@ def benchmark_command(
     if not store.is_dir():
         raise BenchmarkError(f"{store}: the spec's run store does not exist")
     with StoreLock(store):
+        # The region's own refusals first: they need no built Mimic.
+        region, posterior = load_region_inputs(Path(region_dir), spec, fit, emulator_id)
         keys = planned_keys(spec)
         identity = keys["reducer_set_identity"]
-        region, posterior = load_region_inputs(Path(region_dir), spec, fit, emulator_id, identity)
+        check_region_reducer(region, identity)
         load_emulator(store, emulator_id)
+    keys["scoring_code_sha256"] = scoring_code_sha256(spec, fit)
     parameters = spec.parameters.searched
     size = default_size(len(parameters)) if size is None else size
     summary = summarise(
@@ -1752,12 +1823,22 @@ def _finish(
         agreed,
     )
     data = (json.dumps(document, indent=2, allow_nan=False) + "\n").encode("utf-8")
-    with StoreLock(store):
-        directory.mkdir(parents=True, exist_ok=True)
-        path = directory / BENCHMARK_JSON
-        _write_atomic(path, data)
-    failed = [point for swarm in swarms for point in swarm.failed]
-    _report(report, swarms, best, best_score, best_consistency, agreed, failed, path)
+    path = directory / BENCHMARK_JSON
+    written = False
+    try:
+        with StoreLock(store):
+            directory.mkdir(parents=True, exist_ok=True)
+            _write_atomic(path, data)
+            written = True
+        failed = [point for swarm in swarms for point in swarm.failed]
+        _report(report, swarms, best, best_score, best_consistency, agreed, failed, path)
+    except KeyboardInterrupt:
+        if not written:
+            raise
+        raise BenchmarkInterrupted(
+            f"interrupted after {path} was written (the file is complete; only the report was cut "
+            "short)"
+        ) from None
     return path
 
 

@@ -49,7 +49,9 @@ from common import (  # noqa: E402
 from mimic_bench.benchmark import (  # noqa: E402
     CONSISTENT,
     OUTSIDE,
+    BenchmarkError,
     agreement,
+    check_region_substeps,
     consistency,
     default_size,
     load_region_inputs,
@@ -246,6 +248,15 @@ class TestScore(ScoreCase):
         self.assertEqual(judged.largest_column, ("frac", "snap003"))
         self.assertEqual(judged.label, CONSISTENT)
         self.assertEqual(consistency(self.frac_fit(cut=2), run).label, OUTSIDE)
+
+    def test_known_bad_a_fit_with_no_masked_column_is_refused(self):
+        """Nothing to score or judge: a refusal, not a score of 0 or an IndexError."""
+        empty = SimpleNamespace(name="empty", statistics=(SimpleNamespace(observed=()),))
+        run = self.run_of(1, stored())
+        for judge in (score, consistency):
+            with self.subTest(judge=judge.__name__):
+                with self.assertRaisesRegex(TrainingError, "no masked column"):
+                    judge(empty, run)
 
     def test_one_column_uses_its_own_implausibility(self):
         fit = self.load_fit(fit_statistic("frac", ASSUMED, {"snapshots": [4]}))
@@ -585,6 +596,16 @@ class TestBenchmarkCommand(BenchmarkCase):
         self.assertIn(best["label"], (CONSISTENT, OUTSIDE))
         self.assertEqual(best["consistency"]["label"], best["label"])
         self.assertEqual(best["score_breakdown"]["score"], best["score"])
+        largest = best["score_breakdown"]["largest_abs_residual_column"]
+        self.assertEqual(largest["abs_residual"], abs(largest["signed_residual"]))
+        self.assertEqual(
+            largest["abs_residual"],
+            max(abs(c["residual"]) for c in best["score_breakdown"]["columns"]),
+        )
+        self.assertEqual(
+            set(document["settings"]["run_keys_from"]),
+            {"executable_sha256", "inputs_sha256", "reducer_set_identity", "scoring_code_sha256"},
+        )
         self.assertEqual(
             [s["statistic"] for s in best["score_breakdown"]["statistics"]], ["smf_z0"]
         )
@@ -716,7 +737,7 @@ class TestBenchmarkCommand(BenchmarkCase):
         self.assertIn("swarm seed 1 stopped at generation 2", err)
         self.assertIn(
             "the swarm's inputs or an earlier generation's stored run outcomes changed since "
-            "that set was stored",
+            "that set was stored; use new --seeds",
             err,
         )
         self.assertIn(swarm_set_name(h, 1, 1), self.set_names())
@@ -877,12 +898,14 @@ class TestBenchmarkCommand(BenchmarkCase):
         status, out, err = self.main(*self.QUICK)
         self.assertEqual(status, 1, err + out)
         self.assertIn("swarm seed 1 stopped at generation 1", err)
-        self.assertIn("stored run outcomes changed since that set was stored", err)
+        self.assertIn("the stored set under its name holds other points", err)
+        self.assertIn("use new --seeds", err)
         self.assertEqual(self.runs_logged(), 0)
 
     def test_known_bad_a_rebuild_between_generations_stops_with_exit_2(self):
         """./mimic rebuilt after seed 1's first set is run: the second generation's run command
-        plans with another executable SHA-256, so the benchmark stops, exit 2, naming it."""
+        would plan with another executable SHA-256, so it is refused before any of its runs and
+        the benchmark stops, exit 2, naming it and the remedy (new --seeds)."""
         real = benchmark_module.run_set
         executable = self.root / "mimic"
 
@@ -895,7 +918,10 @@ class TestBenchmarkCommand(BenchmarkCase):
             status, out, err = self.main(*self.QUICK)
         self.assertEqual(status, 2, err + out)
         self.assertIn("swarm seed 1 stopped at generation 2", err)
-        self.assertIn("planned its keys with another executable_sha256", err)
+        self.assertIn("would be planned with another executable_sha256", err)
+        self.assertIn("nothing was run", err)
+        self.assertIn("needs new --seeds", err)
+        self.assertEqual(self.runs_logged(), 3)  # the first generation's runs only
         self.assertEqual(self.benchmark_files(), [])
 
     def test_known_bad_ctrl_c_outside_a_run_command_is_the_interruption(self):
@@ -908,6 +934,56 @@ class TestBenchmarkCommand(BenchmarkCase):
         self.assertEqual(status, 2, err)
         self.assertIn("interrupted; benchmark.json is not written", err)
         self.assertEqual(self.benchmark_files(), [])
+
+    def test_known_bad_region_substeps_against_a_spec_without_substeps(self):
+        """A spec without ``substeps`` runs at the template's held SubSteps: a region judged
+        there is accepted, one judged at another value is refused."""
+        raw = raw_mini_spec()
+        del raw["substeps"]
+        raw["store"] = str(self.store)
+        path = self.base / "plain.yaml"
+        path.write_text(yaml.safe_dump(raw, sort_keys=False))
+        spec = load_calibration_spec(path, self.root)
+        [held] = [int(h.value) for h in spec.held_fixed if h.key == "SubSteps"]
+        check_region_substeps(spec, held, "region.json")
+        with self.assertRaisesRegex(
+            BenchmarkError, f"judged at SubSteps {held + 1}, but the spec's rows run at {held}"
+        ):
+            check_region_substeps(spec, held + 1, "region.json")
+
+    def test_known_bad_a_region_without_posterior_files_is_refused_without_mimic(self):
+        """The region's refusals come before the inputs are hashed: with no ./mimic at all, a
+        region directory without posterior.json is still refused, exit 1."""
+        (self.root / "mimic").unlink()
+        (self.region / "posterior.json").unlink()
+        status, _, err = self.main(*self.QUICK)
+        self.assertEqual(status, 1, err)
+        self.assertIn("no posterior.json", err)
+
+    def test_edited_scoring_code_writes_a_new_benchmark_directory(self):
+        """The settings hash covers the scoring code: other column-transform code hashes give a
+        second directory, the first benchmark.json left as it was."""
+        status, _, err = self.main("--size", "2", "--generations", "1")
+        self.assertEqual(status, 0, err)
+        [first] = self.benchmark_files()
+        first_bytes = first.read_bytes()
+        with mock.patch.object(
+            benchmark_module, "code_sha256", lambda spec, statistics: {"edited": "0" * 64}
+        ):
+            status, _, err = self.main("--size", "2", "--generations", "1")
+        self.assertEqual(status, 0, err)
+        self.assertEqual(len(self.benchmark_files()), 2)
+        self.assertEqual(first.read_bytes(), first_bytes)
+
+    def test_ctrl_c_after_the_file_is_written_says_so(self):
+        """Ctrl-C while the report prints (benchmark.json already written): exit 2, the message
+        says the file was written, and it is there."""
+        with mock.patch.object(benchmark_module, "_report", side_effect=KeyboardInterrupt):
+            status, _, err = self.main("--size", "2", "--generations", "1")
+        self.assertEqual(status, 2, err)
+        [path] = self.benchmark_files()
+        self.assertIn(f"interrupted after {path} was written", err)
+        self.assertNotIn("is not written", err)
 
     def test_default_size(self):
         self.assertEqual(default_size(len(self.spec.parameters.searched)), 18)

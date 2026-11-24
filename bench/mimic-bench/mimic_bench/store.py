@@ -264,6 +264,11 @@ class StoreError(RuntimeError):
     template, simulation metadata or helpers, or an unusable argument. Exit status 2."""
 
 
+class PlannedKeysChanged(StoreError):
+    """:func:`run_set` would plan its run keys with another executable, inputs or reducer set
+    than its caller requires (``expected_planned_with``); nothing was run. Exit status 2."""
+
+
 def _utc_now() -> str:
     """The current UTC time in ISO 8601."""
     return datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")
@@ -1810,6 +1815,7 @@ def run_set(
     keep: int | None = None,
     retry_failed: bool = False,
     reuse_failures: bool = False,
+    expected_planned_with: Mapping[str, str] | None = None,
     report: Callable[[str], None] = print,
 ) -> SetRun:
     """The ``run`` command on an already loaded spec, in-process: what :func:`run_command` does
@@ -1824,6 +1830,11 @@ def run_set(
     for this command: :meth:`StoreCommand.failed_here`) is reused as a failure with its stored
     reason and never re-run, so a caller that reruns sees the same outcome (the default is the
     ``run`` command's behaviour: an ``unverified`` key is re-run).
+
+    With ``expected_planned_with`` (the ``executable_sha256``, ``inputs_sha256`` and
+    ``reducer_set_identity`` a caller requires, as :attr:`SetRun.planned_with` reports them) the
+    command is refused (:class:`PlannedKeysChanged`) right after the inputs are hashed, before any
+    key is planned or run, when any differs; None (the ``run`` command) checks nothing.
 
     Raises:
         As :func:`run_command`, but for the spec's loading.
@@ -1851,6 +1862,7 @@ def run_set(
                 runner,
                 report,
                 reuse_failures,
+                expected_planned_with,
             )
     finally:
         for signum, handler in previous.items():
@@ -1875,6 +1887,7 @@ def _run_locked(
     runner: CaptureRunner,
     report: Callable[[str], None],
     reuse_failures: bool = False,
+    expected: Mapping[str, str] | None = None,
 ) -> tuple[int, SobolDesign, list[PlannedRun], list[Outcome], tuple[str, ...], dict[str, str]]:
     """The body of :func:`run_set`, with the store locked: the exit status, the design, the
     planned runs, each key's outcome, the fatal errors and what the keys were planned with. A
@@ -1882,9 +1895,25 @@ def _run_locked(
     :func:`store_design`."""
     report_held_fixed(spec, report)
     inputs = prepare_inputs(spec, spec.store / INPUTS_HASH_CACHE)
+    identity = reducer_set_identity(spec, inputs.helpers)
+    planned_with = {
+        "executable_sha256": inputs.executable_sha256,
+        "inputs_sha256": inputs.inputs_sha256,
+        "reducer_set_identity": identity,
+    }
+    if expected is not None:
+        changed = [
+            f"{name} {expected.get(name)} -> {value}"
+            for name, value in planned_with.items()
+            if expected.get(name) != value
+        ]
+        if changed:
+            raise PlannedKeysChanged(
+                f"set {set_name}: its run keys would be planned with another {'; '.join(changed)} "
+                "than expected (a rebuild, changed tree files or a reducer edit); nothing was run"
+            )
     manifest = StoreManifest(spec.store)
     design = store_design(spec, set_name, keep, report)
-    identity = reducer_set_identity(spec, inputs.helpers)
     planned = plan_runs(
         spec, inputs.template, design, inputs.executable_sha256, inputs.inputs_sha256
     )
@@ -1930,9 +1959,4 @@ def _run_locked(
         and not runner.interrupted
     )
     errors = tuple(dict.fromkeys(command.fatal))
-    planned_with = {
-        "executable_sha256": inputs.executable_sha256,
-        "inputs_sha256": inputs.inputs_sha256,
-        "reducer_set_identity": identity,
-    }
     return EXIT_OK if ok else EXIT_ERROR, design, planned, outcomes, errors, planned_with

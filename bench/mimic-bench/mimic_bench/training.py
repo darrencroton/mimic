@@ -484,6 +484,17 @@ def training_identity(reducer_identity: str, code: Mapping[str, str], data: str)
     return sha256_bytes(canonical_json(document).encode("utf-8"))
 
 
+def code_sha256(spec: CalibrationSpec, statistics: Sequence[Statistic]) -> dict[str, str]:
+    """The SHA-256 of each code file that turns a stored reduction of ``statistics`` into columns:
+    :data:`CODE_FILES` and each extension file that registered one of their column transforms
+    (what the training identity hashes as its code; a score of a run rests on the same files).
+
+    Raises:
+        TrainingError: If a code file cannot be read.
+    """
+    return _code_sha256(spec, statistics)
+
+
 def _code_sha256(spec: CalibrationSpec, statistics: Sequence[Statistic]) -> dict[str, str]:
     digests = {}
     for name, path in CODE_FILES.items():
