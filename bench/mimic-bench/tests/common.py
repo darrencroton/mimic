@@ -238,7 +238,8 @@ def run_fake_mimic(arguments: list[str]) -> int:
 
     The text of :data:`FAKE_MIMIC_MODE`, when present, selects a fault: ``exit1`` (exit 1, no
     output), ``unverified`` (a wrong parameter MD5), ``bad_unit`` (an unsupported unit label, so
-    the reduction is refused), ``commit=<text>`` (that git commit recorded), ``touch_tree``
+    the reduction is refused), ``commit=<text>`` (that git commit recorded), ``version=<text>``
+    (that version recorded, the commit unchanged), ``touch_tree``
     (append a byte to the first tree file of the box) or ``sleep`` (sleep 60 s first).
     """
     run_file = Path(arguments[-1])
@@ -297,8 +298,9 @@ def run_fake_mimic(arguments: list[str]) -> int:
     if mode == "unverified":
         checksum = "f" * 32
     commit = mode.partition("=")[2] if mode.startswith("commit=") else FAKE_COMMIT
+    version = mode.partition("=")[2] if mode.startswith("version=") else FAKE_VERSION
     version_info = {
-        "version": FAKE_VERSION,
+        "version": version,
         "git_commit": commit,
         "parameters": {"file_path": str(run_file), "parameter_md5_checksum": checksum},
     }

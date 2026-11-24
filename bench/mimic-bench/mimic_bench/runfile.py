@@ -22,8 +22,9 @@ spec's, after the overrides. A problem raises :class:`RunFileError`.
 A calibration spec (:mod:`mimic_bench.calibration_spec`) has its own builder beside these, which
 leaves them unchanged: :func:`check_calibration_template` and :func:`build_calibration_run_file`
 parse the template the same way and write only :data:`CALIBRATION_OWNED_PATHS` and the searched
-parameters (the box's tree files, ``SubSteps`` from the design row and the sorted union of the
-statistics' snapshots); the inert control is never written.
+parameters (the box's tree files, ``SubSteps`` from the design row, or the template's when the spec
+has no ``substeps``, and the sorted union of the statistics' snapshots); the inert control is
+never written.
 
 Usage:
     template = parse_template(template_bytes, template_path)
@@ -297,8 +298,9 @@ CALIBRATION_OWNED_PATHS = (
 )
 """Run-file keys a calibration run file writes or verifies, besides the searched parameters: the
 output directory (written), file name (kept, and read back to find the master file) and format
-(must be HDF5); the box's first and last tree file, ``SubSteps`` from the design row and the
-snapshot list, the sorted union of the statistics' snapshots (written)."""
+(must be HDF5); the box's first and last tree file, ``SubSteps`` from the design row (kept as the
+template has it when the spec has no ``substeps``) and the snapshot list, the sorted union of the
+statistics' snapshots (written)."""
 
 
 def calibration_snapshots(spec: CalibrationSpec) -> list[int]:
@@ -316,8 +318,9 @@ def check_calibration_template(template: Mapping[str, Any], spec: CalibrationSpe
     Raises:
         RunFileError: If ``modules.parameters`` is not a mapping or lacks a searched parameter,
             the output directory, file name, format, ``SubSteps`` or snapshot list is missing,
-            the output format is not HDF5, an ``input`` key is not a mapping, or ``model.name``
-            or ``simulation.name`` is not the spec's.
+            the output format is not HDF5, ``SubSteps`` is not a positive integer written in
+            ASCII digits when the spec has no ``substeps`` (every run keeps it), an ``input`` key
+            is not a mapping, or ``model.name`` or ``simulation.name`` is not the spec's.
     """
     parameters = get_path(template, PARAMETERS_PATH)
     if not isinstance(parameters, dict):
@@ -330,6 +333,8 @@ def check_calibration_template(template: Mapping[str, Any], spec: CalibrationSpe
             )
     for path in (OUTPUT_DIRECTORY_PATH, OUTPUT_FILENAME_PATH, SUBSTEPS_PATH, SNAPSHOT_LIST_PATH):
         get_path(template, path)
+    if spec.substeps is None:
+        _check_held_substeps(get_path(template, SUBSTEPS_PATH))
     output_format = get_path(template, OUTPUT_FORMAT_PATH)
     if output_format != SUPPORTED_OUTPUT_FORMAT:
         raise RunFileError(
@@ -344,6 +349,13 @@ def check_calibration_template(template: Mapping[str, Any], spec: CalibrationSpe
             raise RunFileError(
                 f"{'.'.join(path)}: the run file names {found!r}, the spec {wanted!r}"
             )
+
+
+def _check_held_substeps(value: Any) -> None:
+    """Refuse a template ``SubSteps`` that every run would keep but that is not a positive
+    integer written in ASCII digits."""
+    if not (isinstance(value, str) and value.isascii() and value.isdigit() and int(value) >= 1):
+        raise RunFileError(f"SubSteps: {value!r} is not a positive integer")
 
 
 def _with_input_block(document: dict) -> dict:
@@ -365,7 +377,7 @@ def build_calibration_run_file(
     template: Mapping[str, Any],
     spec: CalibrationSpec,
     parameter_values: Mapping[str, float],
-    substeps: int,
+    substeps: int | None,
     output_directory: str,
 ) -> dict:
     """Build a calibration run file's document for one design row.
@@ -374,7 +386,8 @@ def build_calibration_run_file(
     change: ``output.output_directory`` is ``output_directory`` as given (the caller passes an
     absolute path, or the store's fixed placeholder when hashing); ``input.first_file`` and
     ``input.last_file`` are the spec's box (the ``input`` mapping and its keys are created when
-    the template lacks them, after ``simulation``); ``SubSteps`` is ``substeps``;
+    the template lacks them, after ``simulation``); ``SubSteps`` is ``substeps``, or the
+    template's own value when ``substeps`` is None (a spec without ``substeps``);
     ``output.snapshot_list`` is :func:`calibration_snapshots`; each searched parameter is written
     with ``repr``. The output file name and format are kept as the template has them (checked by
     :func:`check_calibration_template`). The inert control is never written: it is not a
@@ -384,15 +397,18 @@ def build_calibration_run_file(
         template: The template as read by :func:`parse_template`; it is not modified.
         spec: The loaded calibration spec.
         parameter_values: The row's value of each searched parameter, by name.
-        substeps: The row's ``SubSteps``.
+        substeps: The row's ``SubSteps``, or None to keep the template's (a spec without
+            ``substeps``, whose design has no SubSteps column).
         output_directory: The text written to ``output.output_directory``.
 
     Returns:
         The run file as nested dicts and lists of strings, in the template's key order.
 
     Raises:
-        RunFileError: If ``parameter_values`` names other than the searched parameters, or a key
-            path the template must carry is missing.
+        RunFileError: If ``parameter_values`` names other than the searched parameters,
+            ``substeps`` is given for a spec without ``substeps`` or is None for one with it, a
+            held ``SubSteps`` is not a positive integer, or a key path the template must carry is
+            missing.
     """
     searched = [parameter.name for parameter in spec.parameters.searched]
     if sorted(parameter_values) != sorted(searched):
@@ -400,13 +416,23 @@ def build_calibration_run_file(
             f"design row names parameters {sorted(parameter_values)}, the spec searches "
             f"{sorted(searched)}"
         )
-    if isinstance(substeps, bool) or not isinstance(substeps, int) or substeps < 1:
+    if (substeps is None) != (spec.substeps is None):
+        raise RunFileError(
+            f"SubSteps: {substeps!r} given, but the spec "
+            f"{'has no' if spec.substeps is None else 'has a'} substeps entry"
+        )
+    if substeps is not None and (
+        isinstance(substeps, bool) or not isinstance(substeps, int) or substeps < 1
+    ):
         raise RunFileError(f"SubSteps: {substeps!r} is not a positive integer")
     document = _with_input_block(copy.deepcopy(dict(template)))
     document["input"]["first_file"] = str(spec.box.first_file)
     document["input"]["last_file"] = str(spec.box.last_file)
     _set_path(document, OUTPUT_DIRECTORY_PATH, str(output_directory))
-    _set_path(document, SUBSTEPS_PATH, str(substeps))
+    if substeps is None:
+        _check_held_substeps(get_path(document, SUBSTEPS_PATH))
+    else:
+        _set_path(document, SUBSTEPS_PATH, str(substeps))
     _set_path(document, SNAPSHOT_LIST_PATH, [str(s) for s in calibration_snapshots(spec)])
     for name in searched:
         _set_path(document, (*PARAMETERS_PATH, name), repr(float(parameter_values[name])))

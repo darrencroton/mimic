@@ -5,6 +5,8 @@ metadata and scale-factor list, and five small observation tables) is written to
 directory; the known-good spec is checked field by field and each refusal is a one-change copy
 of it. The real ``specs/sage16-calibration.yaml`` is loaded against this repository, and the
 defects of D4 item 6(c) (a wrong snapshot, mislabelled bins, an h slip) are each shown refused.
+A spec without the optional ``substeps`` or ``switches`` is loaded, its ``held_fixed`` listed,
+and a run file and design built from it (against a fake Mimic root carrying the test store spec).
 """
 
 import math
@@ -18,13 +20,24 @@ import yaml
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from common import BENCH_DIR, REPO_ROOT, tmp_path  # noqa: E402
+from common import (  # noqa: E402
+    BENCH_DIR,
+    REPO_ROOT,
+    fake_calibration_mimic_script,
+    fake_mimic_root,
+    tmp_path,
+)
 from mimic_bench.calibration_spec import (  # noqa: E402
+    HELD_BY_RANGES,
+    HELD_NO_SUBSTEPS,
+    HELD_NOT_RANGED,
+    HELD_SWITCH,
     Box,
     CalibrationSpecError,
     Conversion,
     Design,
     DesignSet,
+    HeldValue,
     InertControl,
     Match,
     Override,
@@ -33,9 +46,19 @@ from mimic_bench.calibration_spec import (  # noqa: E402
     Witness,
     load_calibration_spec,
 )
+from mimic_bench.design import SUBSTEPS_COLUMN, sobol_columns, sobol_design  # noqa: E402
+from mimic_bench.runfile import (  # noqa: E402
+    RunFileError,
+    build_calibration_run_file,
+    check_calibration_template,
+    parse_template,
+)
 
 REAL_SPEC = BENCH_DIR / "specs" / "sage16-calibration.yaml"
 """The shipped sage16 calibration spec."""
+
+STORE_SPEC = BENCH_DIR / "tests" / "specs" / "mini-store-test.yaml"
+"""The test store spec (sage16 on mini-Millennium), whose template carries ``SubSteps: 10``."""
 
 H = 0.73
 """The fixture simulation's hubble_h."""
@@ -804,6 +827,160 @@ class TestRefusals(LoaderCase):
         for edit, key in cases:
             with self.subTest(key=key):
                 self.assert_refused(self.changed(edit), key)
+
+
+class TestOptionalSubstepsAndSwitches(LoaderCase):
+    """``substeps`` and ``switches`` may be left out; ``held_fixed`` lists every held key."""
+
+    def with_substeps(self, text: str = "SubSteps: 10\n") -> None:
+        """Give the fixture template a top-level ``SubSteps`` line."""
+        template = self.root / "models" / "fixmodel" / "input" / "run.yaml"
+        template.write_text(TEMPLATE + text)
+
+    def without(self, *keys: str) -> dict:
+        raw = good_spec()
+        for key in keys:
+            del raw[key]
+        return raw
+
+    def test_with_both_held_fixed_lists_the_ranges_held_and_the_switches(self):
+        """Known-good (n06's spec shape): Beta held by the ranges, Mode and Label switches, in
+        template order; SubSteps is drawn, so not held."""
+        spec = self.load(good_spec())
+        self.assertEqual(
+            spec.held_fixed,
+            (
+                HeldValue("modules.parameters.Beta", 3.0, HELD_BY_RANGES),
+                HeldValue("modules.parameters.Mode", 2, HELD_SWITCH),
+                HeldValue("modules.parameters.Label", "some text", HELD_SWITCH),
+            ),
+        )
+
+    def test_without_either_the_template_values_are_held_and_listed(self):
+        """SubSteps (10) first, then every template key that is not searched: Beta by the ranges,
+        Mode and Label because the ranges do not list them."""
+        self.with_substeps()
+        spec = self.load(self.without("substeps", "switches"))
+        self.assertIsNone(spec.substeps)
+        self.assertEqual(spec.switches, ())
+        self.assertEqual(
+            spec.held_fixed,
+            (
+                HeldValue("SubSteps", 10, HELD_NO_SUBSTEPS),
+                HeldValue("modules.parameters.Beta", 3.0, HELD_BY_RANGES),
+                HeldValue("modules.parameters.Mode", 2, HELD_NOT_RANGED),
+                HeldValue("modules.parameters.Label", "some text", HELD_NOT_RANGED),
+            ),
+        )
+        self.assertEqual([p.name for p in spec.parameters.searched], ["Alpha", "Gamma"])
+
+    def test_each_may_be_left_out_alone(self):
+        spec = self.load(self.without("switches"))
+        self.assertEqual(spec.substeps, Substeps(None, (10, 50), "log"))
+        self.assertEqual(
+            [(h.key, h.reason) for h in spec.held_fixed],
+            [
+                ("modules.parameters.Beta", HELD_BY_RANGES),
+                ("modules.parameters.Mode", HELD_NOT_RANGED),
+                ("modules.parameters.Label", HELD_NOT_RANGED),
+            ],
+        )
+        self.with_substeps("SubSteps: 25\n")
+        spec = self.load(self.without("substeps"))
+        self.assertEqual(spec.held_fixed[0], HeldValue("SubSteps", 25, HELD_NO_SUBSTEPS))
+        self.assertEqual(spec.switches, (Switch("Mode", 2), Switch("Label", "some text")))
+
+    def test_with_switches_the_strict_check_stands(self):
+        """Known-bad: with switches declared, a template key neither ranged nor switched is still
+        refused, even without substeps."""
+        self.with_substeps()
+        raw = self.without("substeps")
+        raw["switches"].pop("Label")
+        self.assert_refused(raw, "switches:", "Label", "neither a declared range nor a switch")
+
+    def test_without_substeps_the_template_must_carry_an_integer_substeps(self):
+        """Known-bad: no SubSteps in the template, or one that is not an integer of at least 1."""
+        self.assert_refused(self.without("substeps"), "substeps:", "has no SubSteps")
+        for text in ("SubSteps: 0\n", "SubSteps: ten\n", "SubSteps: true\n", "SubSteps: 1.5\n"):
+            with self.subTest(text=text):
+                self.with_substeps(text)
+                self.assert_refused(self.without("substeps"), "substeps:", "not an integer")
+
+    def test_the_real_spec_holds_its_ranges_held_parameter_and_its_switch(self):
+        spec = load_calibration_spec(REAL_SPEC, REPO_ROOT)
+        self.assertEqual(
+            spec.held_fixed,
+            (
+                HeldValue("modules.parameters.GlobalBaryonFraction", 0.17, HELD_BY_RANGES),
+                HeldValue("modules.parameters.AGNrecipe", 2, HELD_SWITCH),
+            ),
+        )
+
+
+class TestHeldSubstepsRunFilesAndDesign(unittest.TestCase):
+    """A spec without ``substeps``: its run file keeps the template's SubSteps and its design
+    has no SubSteps column (against a fake Mimic root carrying the test store spec)."""
+
+    def setUp(self):
+        base = tmp_path(self)
+        raw = yaml.safe_load(STORE_SPEC.read_text())
+        raw["store"] = str(base / "store")
+        self.drawn_path = base / "drawn.yaml"
+        self.drawn_path.write_text(yaml.safe_dump(raw, sort_keys=False))
+        del raw["substeps"], raw["switches"]
+        self.held_path = base / "held.yaml"
+        self.held_path.write_text(yaml.safe_dump(raw, sort_keys=False))
+        self.root = fake_mimic_root(
+            base, fake_calibration_mimic_script(), calibration_spec=self.held_path
+        )
+        self.spec = load_calibration_spec(self.held_path, self.root)
+        self.template_path = self.spec.template
+        self.template = parse_template(self.template_path.read_bytes(), self.template_path)
+
+    def values(self, row) -> dict:
+        return {p.name: float(row.value(p.name)) for p in self.spec.parameters.searched}
+
+    def test_the_design_has_no_substeps_column_or_dimension(self):
+        self.assertEqual(self.template["SubSteps"], "10")
+        columns = sobol_columns(self.spec)
+        self.assertNotIn(SUBSTEPS_COLUMN, columns)
+        self.assertFalse(any("SubSteps" in column for column in columns))
+        design = sobol_design(self.spec, "test")
+        searched = [p.name for p in self.spec.parameters.searched]
+        expected = ["row_id"]
+        for name in searched:
+            expected += [f"u_{name}", name]
+        expected += ["u_InertControl", "InertControl", "keep"]
+        self.assertEqual(list(design.columns), expected)
+        with self.assertRaises(KeyError):
+            design.rows[0].value(SUBSTEPS_COLUMN)
+        # The drawn spec's design has the three SubSteps columns (the known-bad contrast).
+        drawn = load_calibration_spec(self.drawn_path, self.root)
+        self.assertIn(SUBSTEPS_COLUMN, sobol_columns(drawn))
+
+    def test_the_run_file_keeps_the_templates_substeps(self):
+        row = sobol_design(self.spec, "test").rows[0]
+        document = build_calibration_run_file(
+            self.template, self.spec, self.values(row), None, "/out"
+        )
+        self.assertEqual(document["SubSteps"], "10")
+        self.assertEqual(self.spec.held_fixed[0], HeldValue("SubSteps", 10, HELD_NO_SUBSTEPS))
+        check_calibration_template(self.template, self.spec)
+
+    def test_a_substeps_value_that_disagrees_with_the_spec_is_refused(self):
+        """Known-bad: a row SubSteps for a spec without substeps, None for one with it, and a
+        held template SubSteps that is not a positive integer."""
+        row = sobol_design(self.spec, "test").rows[0]
+        with self.assertRaises(RunFileError):
+            build_calibration_run_file(self.template, self.spec, self.values(row), 12, "/out")
+        drawn = load_calibration_spec(self.drawn_path, self.root)
+        with self.assertRaises(RunFileError):
+            build_calibration_run_file(self.template, drawn, self.values(row), None, "/out")
+        bad = dict(self.template, SubSteps="ten")
+        with self.assertRaises(RunFileError):
+            check_calibration_template(bad, self.spec)
+        with self.assertRaises(RunFileError):
+            build_calibration_run_file(bad, self.spec, self.values(row), None, "/out")
 
 
 class TestSage16Spec(LoaderCase):

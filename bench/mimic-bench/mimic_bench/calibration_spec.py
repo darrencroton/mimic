@@ -8,7 +8,8 @@ each run is reduced to and the observation each is compared with, the design set
 store. Nothing in this module names a model, a parameter, a property or a paper; the spec is the
 only place they appear.
 
-The spec is a YAML mapping with these top-level keys, all required::
+The spec is a YAML mapping with these top-level keys, all required but ``substeps`` and
+``switches``::
 
     model: <package name under models/>
     simulation: <package name under simulations/>
@@ -22,6 +23,19 @@ The spec is a YAML mapping with these top-level keys, all required::
                   min_count?, observation}, ...]
     design: {seed: <int >= 0>, sets: [{name, size}, ...]}
     store: <path, absolute or relative to the spec file>
+
+``substeps`` and ``switches`` are optional, for packages without them:
+
+* without ``substeps``, ``SubSteps`` is held at the template's value: the template must carry it
+  as an integer of at least 1 (or the spec is refused under ``substeps``), every run file keeps
+  it and the design has no SubSteps column;
+* with ``switches``, every template ``modules.parameters`` key must be a parameter-ranges entry or
+  a switch (a key that is neither is refused); without it, every template key the parameter
+  ranges do not list is held at the template's value.
+
+Either way :attr:`CalibrationSpec.held_fixed` lists every run-file key held at the template's value
+(``SubSteps`` when it is, then each ``modules.parameters`` key that is not searched, in template
+order), with the value and why it is held, so nothing is held silently.
 
 Everything the loader computes comes from the repository's own metadata, never from constants
 here: the volume from ``simulations/<sim>/simulation_info.yaml`` (``BoxSize^3 x n_files /
@@ -104,7 +118,20 @@ TOP_LEVEL_KEYS = (
     "design",
     "store",
 )
-"""The spec's top-level keys, all required."""
+"""The spec's top-level keys, all required but :data:`OPTIONAL_TOP_LEVEL_KEYS`."""
+
+OPTIONAL_TOP_LEVEL_KEYS = ("substeps", "switches")
+"""The top-level keys a spec may leave out; each one left out holds its keys at the template's
+values (listed in :attr:`CalibrationSpec.held_fixed`)."""
+
+SUBSTEPS_KEY = "SubSteps"
+"""The run-file key holding the substep count, held at the template's value without ``substeps``."""
+
+HELD_NO_SUBSTEPS = "the spec has no substeps"
+HELD_SWITCH = "a switch"
+HELD_BY_RANGES = "held by the parameter ranges"
+HELD_NOT_RANGED = "not in the parameter ranges (the spec has no switches)"
+"""Why a :class:`HeldValue` is held."""
 
 KINDS = ("mass_function", "binned_median", "density")
 """The statistic kinds a spec may declare."""
@@ -250,6 +277,22 @@ class Switch:
 
     name: str
     value: Any
+
+
+@dataclass(frozen=True)
+class HeldValue:
+    """A run-file key every run of the spec holds at the template's value.
+
+    Attributes:
+        key: The dotted run-file key: ``SubSteps`` or ``modules.parameters.<name>``.
+        value: The template's value, as the spec's YAML loader reads it.
+        reason: Why it is held: :data:`HELD_NO_SUBSTEPS`, :data:`HELD_SWITCH`,
+            :data:`HELD_BY_RANGES` or :data:`HELD_NOT_RANGED`.
+    """
+
+    key: str
+    value: Any
+    reason: str
 
 
 @dataclass(frozen=True)
@@ -408,10 +451,13 @@ class CalibrationSpec:
         template: The run-file template, resolved against ``repo_root``.
         hubble_h: The simulation's ``hubble_h``, at which every witness was checked.
         box: The tree files run and the volume they cover.
-        substeps: The SubSteps choice.
+        substeps: The SubSteps choice, or None when the spec has no ``substeps`` (``SubSteps`` is
+            then held at the template's value).
         parameters: The searched and held parameters.
         inert_control: The inert design coordinate.
-        switches: The run-file parameters held fixed, in spec order.
+        switches: The run-file parameters the spec declares held fixed, in spec order (empty
+            when the spec has no ``switches``).
+        held_fixed: Every run-file key held at the template's value (see the module docstring).
         statistics: The statistics, in spec order.
         design: The design seed and sets.
         store: The run store's directory (resolved).
@@ -426,10 +472,11 @@ class CalibrationSpec:
     template: Path
     hubble_h: float
     box: Box
-    substeps: Substeps
+    substeps: Substeps | None
     parameters: Parameters
     inert_control: InertControl
     switches: tuple[Switch, ...]
+    held_fixed: tuple[HeldValue, ...]
     statistics: tuple[Statistic, ...]
     design: Design
     store: Path
@@ -621,8 +668,11 @@ def _observations() -> ModuleType:
 # The repository side: template, simulation metadata and tables.
 
 
-def _read_template(raw: Any, repo_root: Path, model: str, simulation: str) -> tuple[Path, dict]:
-    """Resolve the template, check its model and simulation, and return it with its parameters."""
+def _read_template(
+    raw: Any, repo_root: Path, model: str, simulation: str
+) -> tuple[Path, dict, dict]:
+    """Resolve the template, check its model and simulation, and return it with its parameters
+    and its whole content."""
     text = _text(raw, "template")
     if Path(text).is_absolute():
         raise _Refusal(f"template: must be relative to the repository root, found {text!r}")
@@ -638,7 +688,7 @@ def _read_template(raw: Any, repo_root: Path, model: str, simulation: str) -> tu
     parameters = _dig(content, ("modules", "parameters"))
     if not isinstance(parameters, dict):
         raise _Refusal(f"template: {template} has no modules.parameters mapping")
-    return template, parameters
+    return template, parameters, content
 
 
 def _read_simulation(repo_root: Path, simulation: str) -> _SimulationInfo:
@@ -839,6 +889,50 @@ def _as_text(value: Any) -> str:
     if isinstance(value, bool):
         return "true" if value else "false"
     return str(value)
+
+
+def _held_substeps(content: dict, template: Path) -> HeldValue:
+    """``SubSteps`` held at the template's value, for a spec without ``substeps``.
+
+    Raises:
+        _Refusal: Under ``substeps``, when the template has no ``SubSteps`` or it is not an
+            integer of at least 1.
+    """
+    if SUBSTEPS_KEY not in content:
+        raise _Refusal(
+            f"substeps: the spec has none, so {SUBSTEPS_KEY} is held at the template's value, "
+            f"but {template} has no {SUBSTEPS_KEY}"
+        )
+    value = content[SUBSTEPS_KEY]
+    if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+        raise _Refusal(
+            f"substeps: the spec has none, so {SUBSTEPS_KEY} is held at the template's value, "
+            f"but {template} gives {SUBSTEPS_KEY} {value!r}, not an integer of at least 1"
+        )
+    return HeldValue(SUBSTEPS_KEY, value, HELD_NO_SUBSTEPS)
+
+
+def _held_parameters(
+    template_parameters: dict, parameters: Parameters, switches: tuple[Switch, ...] | None
+) -> tuple[HeldValue, ...]:
+    """Each template ``modules.parameters`` key that is not searched, in template order, at the
+    template's value: a switch, held by the parameter ranges, or (with no ``switches`` in the
+    spec) not in the parameter ranges."""
+    searched = {record.name for record in parameters.searched}
+    held = {record.name for record in parameters.held}
+    switched = {switch.name for switch in switches or ()}
+    found = []
+    for name, value in template_parameters.items():
+        if name in searched:
+            continue
+        if name in held:
+            reason = HELD_BY_RANGES
+        elif name in switched:
+            reason = HELD_SWITCH
+        else:  # only reachable without switches: _parse_switches refuses it otherwise
+            reason = HELD_NOT_RANGED
+        found.append(HeldValue(f"modules.parameters.{name}", value, reason))
+    return tuple(found)
 
 
 def _parse_switches(
@@ -1299,18 +1393,27 @@ def _parse_statistic(
 def _parse(raw: Any, source: Path, repo_root: Path) -> CalibrationSpec:
     """Validate a parsed spec against the repository."""
     raw = _mapping(raw, "the spec")
-    _check_keys(raw, "", TOP_LEVEL_KEYS)
+    required = tuple(key for key in TOP_LEVEL_KEYS if key not in OPTIONAL_TOP_LEVEL_KEYS)
+    _check_keys(raw, "", required, OPTIONAL_TOP_LEVEL_KEYS)
     model = _text(raw["model"], "model")
     simulation_name = _text(raw["simulation"], "simulation")
-    template, template_parameters = _read_template(
+    template, template_parameters, template_content = _read_template(
         raw["template"], repo_root, model, simulation_name
     )
     simulation = _read_simulation(repo_root, simulation_name)
     box = _parse_box(raw["box"], simulation)
-    substeps = _parse_substeps(raw["substeps"])
+    held_fixed: list[HeldValue] = []
+    substeps = None
+    if "substeps" in raw:
+        substeps = _parse_substeps(raw["substeps"])
+    else:
+        held_fixed.append(_held_substeps(template_content, template))
     parameters = _parse_parameters(raw["parameters"], repo_root, model, template)
     inert = _parse_inert(raw["inert_control"], template_parameters)
-    switches = _parse_switches(raw["switches"], template_parameters, parameters, template)
+    switches = None
+    if "switches" in raw:
+        switches = _parse_switches(raw["switches"], template_parameters, parameters, template)
+    held_fixed += _held_parameters(template_parameters, parameters, switches)
 
     statistics: list[Statistic] = []
     for index, entry in enumerate(_list(raw["statistics"], "statistics")):
@@ -1335,7 +1438,8 @@ def _parse(raw: Any, source: Path, repo_root: Path) -> CalibrationSpec:
         substeps=substeps,
         parameters=parameters,
         inert_control=inert,
-        switches=switches,
+        switches=switches or (),
+        held_fixed=tuple(held_fixed),
         statistics=tuple(statistics),
         design=_parse_design(raw["design"]),
         store=_parse_store(raw["store"], source),

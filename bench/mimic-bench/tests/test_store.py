@@ -67,7 +67,9 @@ from mimic_bench.runfile import (  # noqa: E402
 )
 from mimic_bench.statistics import load_mimic_helpers  # noqa: E402
 from mimic_bench.store import (  # noqa: E402
+    INPUTS_HASH_CACHE,
     OUTPUT_PLACEHOLDER,
+    SET_NAME_PATTERN,
     StoreLock,
     StoreLockedError,
     key_fields,
@@ -92,8 +94,9 @@ KEY_FIELDS = {
     "parameters",
     "run_file_sha256",
     "executable_sha256",
+    "inputs_sha256",
 }
-"""The fields a run key hashes, as the contract lists them."""
+"""The fields a run key hashes, as the contract lists them (n07 added ``inputs_sha256``)."""
 
 BHBM = {
     "name": "bhbm_z0",
@@ -186,7 +189,8 @@ class StoreCase(unittest.TestCase):
         spec = spec or self.spec()
         template = parse_template(spec.template.read_bytes(), spec.template)
         executable = sha256((self.root / "mimic").read_bytes())
-        return plan_runs(spec, template, sobol_design(spec, "test"), executable)
+        inputs = store_module.prepare_inputs(spec).inputs_sha256
+        return plan_runs(spec, template, sobol_design(spec, "test"), executable, inputs)
 
 
 class TestRunKey(StoreCase):
@@ -234,9 +238,10 @@ class TestRunKey(StoreCase):
         document = build_calibration_run_file(
             template, spec, values, row.value("SubSteps"), OUTPUT_PLACEHOLDER
         )
-        key = run_key(key_fields(document, "e" * 64))
-        self.assertEqual(key, run_key(key_fields(document, "e" * 64)))
-        self.assertNotEqual(key, run_key(key_fields(document, "f" * 64)))
+        key = run_key(key_fields(document, "e" * 64, "i" * 64))
+        self.assertEqual(key, run_key(key_fields(document, "e" * 64, "i" * 64)))
+        self.assertNotEqual(key, run_key(key_fields(document, "f" * 64, "i" * 64)))
+        self.assertNotEqual(key, run_key(key_fields(document, "e" * 64, "j" * 64)))
         self.assertNotIn("InertControl", dump_run_file(document))
 
     def test_a_changed_byte_outside_the_owned_paths_changes_every_key(self):
@@ -518,9 +523,15 @@ class TestStoreRules(StoreCase):
             self.assertEqual(
                 [a["status"] for a in self.record(key)["attempts"]], ["unverified", "failed"]
             )
-        # Once Mimic behaves, the re-run verifies and the record keeps every attempt.
+        # Their latest attempts are failed now: the next command reports and skips them (exit 2,
+        # no run); once Mimic behaves, --retry-failed re-runs them, the re-run verifies and the
+        # record keeps every attempt.
         self.mode("")
         status, out, _ = self.command()
+        self.assertEqual(status, 2, out)
+        self.assertIn("run 0, failed 0, skipped failed 2", out)
+        self.assertEqual(self.runs_logged(), 4)
+        status, out, _ = self.command("--retry-failed")
         self.assertEqual(status, 0, out)
         for key in self.keys():
             self.assertEqual(
@@ -720,6 +731,60 @@ class TestStoreRobustness(StoreCase):
         self.assertFalse((self.store / "designs" / "a").exists())
         self.assertEqual(self.runs_logged(), 0)
 
+    def test_a_set_name_outside_the_pattern_is_refused_before_any_file_is_written(self):
+        """A trailing newline, a control character, a non-ASCII or decomposed letter, a leading
+        '_' and a 65th character are each refused with exit 1; the store is never created."""
+        for name in ("test\n", "tab\there", "set\u00e9", "sete\u0301", "_lead", "a" * 65):
+            with self.subTest(name=name):
+                raw = yaml.safe_load(self.spec_path.read_text())
+                raw["design"]["sets"] = [{"name": name, "size": 2}]
+                self.assertEqual(
+                    self.spec(self.write_spec(raw, "sets.yaml")).design.sets[0].name, name
+                )
+                status, _, err = self.command(spec=self.write_spec(raw, "sets.yaml"), set_name=name)
+                self.assertEqual(status, 1, err)
+                self.assertIn("one path component", err)
+                self.assertIn(repr(name), err)
+                self.assertFalse(self.store.exists())
+        for name in ("test", "a" * 64, "set_1.v-2", "0"):
+            with self.subTest(accepted=name):
+                self.assertIsNotNone(SET_NAME_PATTERN.fullmatch(name))
+        self.assertEqual(self.runs_logged(), 0)
+
+    def test_a_version_differing_for_the_same_executable_stops_the_command(self):
+        """The same commit with another version is a build mismatch too (exit 2)."""
+        raw = yaml.safe_load(self.spec_path.read_text())
+        raw["design"]["sets"].append({"name": "other", "size": 2})
+        spec = self.write_spec(raw, "two-sets.yaml")
+        self.assertEqual(self.command(spec=spec)[0], 0)
+        self.mode("version=v9-other")
+        status, out, _ = self.command(spec=spec, set_name="other")
+        self.assertEqual(status, 2, out)
+        self.assertIn(f"recorded git commit '{FAKE_COMMIT}' and version 'v9-other'", out)
+        self.assertIn("'v0-fake'", out)
+
+    def test_a_design_rebuilt_with_other_library_versions_is_recorded_once(self):
+        """The ``rebuilt_with`` branch of store_design: an equal design rebuilt under another
+        scipy version is reported and recorded once in the provenance, not refused."""
+        self.assertEqual(self.command()[0], 0)
+        provenance = self.store / "designs" / "test.json"
+        built = json.loads(provenance.read_text())
+        self.assertNotIn("rebuilt_with", built)
+        with mock.patch.object(store_module.scipy, "__version__", "0.0-test"):
+            for _ in range(2):
+                status, out, _ = self.command()
+                self.assertEqual(status, 0, out)
+                self.assertIn(
+                    "design test: rebuilt with scipy 0.0-test, numpy "
+                    f"{np.__version__} (built with scipy {built['scipy']}",
+                    out,
+                )
+        recorded = json.loads(provenance.read_text())
+        (entry,) = recorded["rebuilt_with"]
+        self.assertEqual((entry["scipy"], entry["numpy"]), ("0.0-test", np.__version__))
+        self.assertIn("utc", entry)
+        self.assertEqual({k: v for k, v in recorded.items() if k != "rebuilt_with"}, built)
+
     def test_a_set_name_differing_only_in_case_from_a_stored_set_is_refused(self):
         """``Test`` beside a stored ``test`` would share designs/test.csv on a case-insensitive
         filesystem, so it is refused with exit 1 before any run."""
@@ -868,6 +933,279 @@ class TestStoreRobustness(StoreCase):
             self.assertIsNot(handler, before)
             self.assertTrue(callable(handler))
         self.assertIs(signal.getsignal(signal.SIGINT), before)
+
+
+class TestInputsHash(StoreCase):
+    """``inputs_sha256``: the tree files' and scale-factor list's bytes in the key; the cache."""
+
+    TREES = [f"trees_063.{n}" for n in range(8)]
+    """The box's tree files in the fake root, files 0-7 as simulation_info.yaml names them."""
+
+    def tree(self, name: str) -> Path:
+        return self.root / "simulations" / "mini-millennium" / "snapshots" / name
+
+    def a_list(self) -> Path:
+        return self.root / "simulations" / "mini-millennium" / "mini-millennium.a_list"
+
+    def test_inputs_sha256_is_worked_out_from_the_tree_files_and_the_scale_factor_list(self):
+        """Known-good: the fake tree files are empty, so each SHA-256 is that of b"" (e3b0c442...);
+        the document {"scale_factors": SHA-256 of the a_list bytes, "tree_files": {name: digest}}
+        in canonical JSON (sorted keys, no spaces) is hashed again. Every key carries it."""
+        empty = sha256(b"")
+        self.assertEqual(empty[:8], "e3b0c442")
+        document = {
+            "scale_factors": sha256(self.a_list().read_bytes()),
+            "tree_files": {name: empty for name in self.TREES},
+        }
+        expected = sha256(json.dumps(document, sort_keys=True, separators=(",", ":")).encode())
+        inputs = store_module.prepare_inputs(self.spec())
+        self.assertEqual(dict(inputs.tree_sha256), document["tree_files"])
+        self.assertEqual(inputs.inputs_sha256, expected)
+        self.assertEqual(
+            store_module.inputs_digest(document["tree_files"], document["scale_factors"]),
+            expected,
+        )
+        for planned in self.planned():
+            self.assertEqual(planned.fields["inputs_sha256"], expected)
+        # Without a cache path, nothing is written.
+        self.assertFalse(self.store.exists())
+
+    def test_a_tree_file_replaced_between_commands_changes_every_key(self):
+        """Known-bad: one tree file's bytes changed between commands re-keys every run, so both
+        rows run again under new keys; the old records stay."""
+        self.assertEqual(self.command()[0], 0)
+        before = self.keys()
+        self.tree("trees_063.3").write_bytes(b"replaced")
+        status, out, _ = self.command()
+        self.assertEqual(status, 0, out)
+        self.assertIn("reused 0, reduced from kept output 0, run 2", out)
+        after = sorted(set(self.keys()) - set(before))
+        self.assertEqual(len(after), 2)
+        self.assertEqual(len(self.keys()), 4)
+        digests = {self.record(key)["key_fields"]["inputs_sha256"] for key in after}
+        self.assertEqual(len(digests), 1)
+        self.assertNotIn(
+            digests.pop(), {self.record(k)["key_fields"]["inputs_sha256"] for k in before}
+        )
+
+    def test_a_changed_scale_factor_list_changes_every_key(self):
+        """A comment appended to the scale-factor list (the loader skips it, the bytes differ)."""
+        self.assertEqual(self.command()[0], 0)
+        before = self.keys()
+        self.a_list().write_text(self.a_list().read_text() + "# appended\n")
+        status, out, _ = self.command()
+        self.assertEqual(status, 0, out)
+        self.assertIn("run 2", out)
+        self.assertEqual(len(set(self.keys()) - set(before)), 2)
+
+    def test_the_cache_holds_each_tree_file_by_path_size_and_mtime_outside_the_manifest(self):
+        self.assertEqual(self.command()[0], 0)
+        cache = json.loads((self.store / INPUTS_HASH_CACHE).read_text())
+        self.assertEqual(cache["version"], 1)
+        expected = {}
+        for name in self.TREES:
+            status = self.tree(name).stat()
+            expected[str(self.tree(name).resolve())] = {
+                "size": status.st_size,
+                "mtime_ns": status.st_mtime_ns,
+                "sha256": sha256(b""),
+            }
+        self.assertEqual(cache["files"], expected)
+        self.assertNotIn(INPUTS_HASH_CACHE, (self.store / "manifest.sha256").read_text())
+        self.assertEqual([p.name for p in self.store.glob(".*.tmp")], [])
+
+    def test_a_corrupt_or_unreadable_cache_is_ignored_and_rebuilt(self):
+        self.assertEqual(self.command()[0], 0)
+        cache = self.store / INPUTS_HASH_CACHE
+        good = json.loads(cache.read_text())
+        for corrupt in ("{not json", json.dumps({"version": 99, "files": {}}), "[]"):
+            with self.subTest(corrupt=corrupt):
+                cache.write_text(corrupt)
+                status, out, _ = self.command()
+                self.assertEqual(status, 0, out)
+                self.assertIn("reused 2", out)
+                self.assertEqual(json.loads(cache.read_text()), good)
+        # A malformed entry is dropped and its file hashed again, not trusted.
+        bad = json.loads(json.dumps(good))
+        first = next(iter(bad["files"]))
+        bad["files"][first]["sha256"] = "not a digest"
+        cache.write_text(json.dumps(bad))
+        status, out, _ = self.command()
+        self.assertEqual((status, "reused 2" in out), (0, True), out)
+        self.assertEqual(json.loads(cache.read_text()), good)
+
+    def test_a_same_size_same_mtime_replacement_is_the_caches_documented_blind_spot(self):
+        """The trade-off store.py documents: a replacement keeping size and mtime is not read
+        again, so the cached digest stands; without the cache the bytes are hashed and differ."""
+        tree = self.tree("trees_063.0")
+        tree.write_bytes(b"a")
+        self.assertEqual(self.command()[0], 0)
+        cached = store_module.prepare_inputs(self.spec(), self.store / INPUTS_HASH_CACHE)
+        status = tree.stat()
+        tree.write_bytes(b"b")
+        os.utime(tree, ns=(status.st_atime_ns, status.st_mtime_ns))
+        status, out, _ = self.command()
+        self.assertEqual(status, 0, out)
+        self.assertIn("reused 2", out)
+        self.assertEqual(
+            store_module.prepare_inputs(self.spec(), self.store / INPUTS_HASH_CACHE).inputs_sha256,
+            cached.inputs_sha256,
+        )
+        self.assertNotEqual(
+            store_module.prepare_inputs(self.spec()).inputs_sha256, cached.inputs_sha256
+        )
+
+
+class TestFailedKeys(StoreCase):
+    """A key that failed for the command is skipped (exit 2) unless --retry-failed re-runs it;
+    kept output is verified again before it is reduced."""
+
+    def renamed_spec(self, name: str = "sfrd_renamed") -> Path:
+        """The spec with a statistic renamed: another reducer-set identity, the same keys."""
+        raw = yaml.safe_load(self.spec_path.read_text())
+        raw["statistics"][1]["name"] = name
+        return self.write_spec(raw, f"{name}.yaml")
+
+    def identity(self, spec_path: Path) -> str:
+        return reducer_set_identity(self.spec(spec_path), load_mimic_helpers(self.root))
+
+    def test_a_failed_reduction_is_skipped_with_exit_2_and_rerun_with_retry_failed(self):
+        self.mode("bad_unit")
+        self.assertEqual(self.command()[0], 2)
+        self.assertEqual(self.runs_logged(), 2)
+        status, out, _ = self.command()
+        self.assertEqual(status, 2, out)
+        self.assertIn(
+            "reused 0, reduced from kept output 0, run 0, failed 0, skipped failed 2", out
+        )
+        self.assertEqual(out.count("skipped, --retry-failed re-runs it"), 2)
+        self.assertIn("furlongs", out)
+        self.assertEqual(self.runs_logged(), 2)
+        self.mode("")
+        status, out, _ = self.command("--retry-failed")
+        self.assertEqual(status, 0, out)
+        self.assertIn("run 2, failed 0, skipped failed 0", out)
+        self.assertEqual(out.count("re-run (--retry-failed)"), 2)
+        self.assertEqual(self.runs_logged(), 4)
+        for key in self.keys():
+            record = self.record(key)
+            self.assertEqual([a["status"] for a in record["attempts"]], ["failed", "verified"])
+            self.assertEqual(len(record["reductions"]), 1)
+
+    def test_a_failed_run_is_skipped_but_unverified_and_interrupted_are_rerun(self):
+        """A commit mismatch (a run failure) is skipped; an unverified attempt is re-run by
+        default, as the unverified test shows step by step."""
+        raw = yaml.safe_load(self.spec_path.read_text())
+        raw["design"]["sets"].append({"name": "other", "size": 2})
+        spec = self.write_spec(raw, "two-sets.yaml")
+        self.assertEqual(self.command(spec=spec)[0], 0)
+        self.mode("commit=" + "1" * 40)
+        self.assertEqual(self.command(spec=spec, set_name="other")[0], 2)
+        failed = [k for k in self.keys() if self.record(k)["status"] == "failed"]
+        self.assertGreaterEqual(len(failed), 1)
+        self.mode("")
+        logged = self.runs_logged()
+        status, out, _ = self.command(spec=spec, set_name="other")
+        self.assertEqual(status, 2, out)
+        self.assertIn(f"skipped failed {len(failed)}", out)
+        self.assertEqual(self.runs_logged(), logged + 2 - len(failed))
+        # A failed key's latest attempt marked interrupted instead is re-run by default.
+        for key in failed:
+            record = self.record(key)
+            record["attempts"][-1]["status"] = "interrupted"
+            record["status"] = "interrupted"
+            (self.store / "runs" / key / "record.json").write_text(json.dumps(record))
+        status, out, _ = self.command(spec=spec, set_name="other")
+        self.assertEqual(status, 0, out)
+        self.assertEqual(out.count("previous attempt interrupted"), len(failed))
+        self.assertIn("skipped failed 0", out)
+
+    def test_a_reduction_failed_under_another_identity_is_rereduced_from_kept_output(self):
+        """A run whose reduction failed (output kept) is skipped under the same reducer set; once
+        the reducer is fixed (here: the output's unit label, so a renamed statistic gives another
+        identity), its kept output is verified and reduced with no new run, and recorded
+        verified with what it failed on under ``recovered``."""
+        self.mode("bad_unit")
+        self.assertEqual(self.command("--keep", "2")[0], 2)
+        first = self.identity(self.spec_path)
+        for key in self.keys():
+            record = self.record(key)
+            self.assertEqual(record["attempts"][-1]["failed_reduction"], first)
+            self.assertTrue(record["output_kept"])
+        self.mode("")
+        status, out, _ = self.command()
+        self.assertEqual((status, "skipped failed 2" in out), (2, True), out)
+        for schema in self.store.glob("output/*/metadata/output_schema.json"):
+            schema.write_text(schema.read_text().replace("furlongs", "1e10 Msun/h"))
+        renamed = self.renamed_spec()
+        status, out, _ = self.command(spec=renamed)
+        self.assertEqual(status, 0, out)
+        self.assertIn(
+            "reused 0, reduced from kept output 2, run 0, failed 0, skipped failed 0", out
+        )
+        self.assertEqual(self.runs_logged(), 2)
+        second = self.identity(renamed)
+        for key in self.keys():
+            record = self.record(key)
+            self.assertEqual(record["status"], "verified")
+            (attempt,) = record["attempts"]
+            self.assertEqual(attempt["status"], "verified")
+            self.assertEqual(attempt["recovered"]["identity"], second)
+            self.assertIn("furlongs", "; ".join(attempt["recovered"]["failures"]))
+            self.assertEqual(list(record["reductions"]), [second])
+            self.assertEqual(list(record["reduction_failures"]), [first])
+        # Under the first reducer set it still failed: skipped, not re-reduced.
+        status, out, _ = self.command()
+        self.assertEqual((status, "skipped failed 2" in out), (2, True), out)
+
+    def test_kept_output_failing_verification_is_rerun_not_rereduced(self):
+        """Known-bad: a kept output whose recorded parameter MD5 no longer matches its run file
+        is re-run as a new attempt; the known-good case is the kept-output test above."""
+        self.assertEqual(self.command("--keep", "2")[0], 0)
+        for info in self.store.glob("output/*/metadata/version_info.json"):
+            document = json.loads(info.read_text())
+            document["parameters"]["parameter_md5_checksum"] = "f" * 32
+            info.write_text(json.dumps(document))
+        status, out, _ = self.command(spec=self.renamed_spec())
+        self.assertEqual(status, 0, out)
+        self.assertIn("reused 0, reduced from kept output 0, run 2", out)
+        self.assertEqual(out.count("kept output failed verification"), 2)
+        self.assertIn("parameter_md5_checksum", out)
+        self.assertEqual(self.runs_logged(), 4)
+        for key in self.keys():
+            record = self.record(key)
+            self.assertEqual([a["status"] for a in record["attempts"]], ["verified", "verified"])
+            self.assertEqual(len(record["reductions"]), 2)
+
+
+class TestHeldFixed(StoreCase):
+    """``run`` prints the keys a spec holds; a spec without substeps or switches runs."""
+
+    def test_run_prints_the_held_keys(self):
+        status, out, _ = self.command()
+        self.assertEqual(status, 0, out)
+        self.assertIn("held fixed at the template's values: 2 key(s)", out)
+        self.assertIn("modules.parameters.AGNrecipe = 2 (a switch)", out)
+        self.assertIn("modules.parameters.GlobalBaryonFraction = 0.17 (held by the", out)
+
+    def test_a_spec_without_substeps_or_switches_runs_at_the_templates_substeps(self):
+        raw = yaml.safe_load(self.spec_path.read_text())
+        del raw["substeps"], raw["switches"]
+        status, out, err = self.command(spec=self.write_spec(raw, "held.yaml"))
+        self.assertEqual(status, 0, out + err)
+        self.assertIn("held fixed at the template's values: 3 key(s)", out)
+        self.assertIn("SubSteps = 10 (the spec has no substeps)", out)
+        self.assertIn("modules.parameters.AGNrecipe = 2 (not in the parameter ranges", out)
+        design = parse_sobol_design(self.store / "designs" / "test.csv")
+        self.assertNotIn("SubSteps", design.columns)
+        self.assertEqual(len(self.keys()), 2)
+        for key in self.keys():
+            self.assertEqual(self.record(key)["key_fields"]["substeps"], 10)
+            text = (self.store / "runs" / key / "run.yaml").read_text()
+            self.assertEqual(yaml.load(text, Loader=yaml.BaseLoader)["SubSteps"], "10")
+        status, out, _ = self.command(spec=self.write_spec(raw, "held.yaml"))
+        self.assertEqual(status, 0, out)
+        self.assertIn("reused 2", out)
 
 
 class TestNaN(StoreCase):

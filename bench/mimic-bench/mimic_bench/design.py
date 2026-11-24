@@ -24,8 +24,9 @@ parameter's ``[low, high]``.
 
 A calibration spec (:mod:`mimic_bench.calibration_spec`) has its own design beside this one:
 :func:`sobol_design` draws a scrambled Sobol sequence over the searched parameters, ``log10
-SubSteps`` when SubSteps is a range, and the inert control, and :func:`parse_sobol_design` reads its
-CSV back so a stored design can be compared with the rebuilt one (:func:`same_design`).
+SubSteps`` when SubSteps is a range, and the inert control (with no SubSteps column when the spec
+has no ``substeps``, which holds it at the template's value), and :func:`parse_sobol_design` reads
+its CSV back so a stored design can be compared with the rebuilt one (:func:`same_design`).
 
 Usage:
     spec = load_spec(Path("specs/example.yaml"))
@@ -299,7 +300,8 @@ def sobol_columns(spec: CalibrationSpec) -> list[str]:
 
     ``row_id``; ``u_<name>`` and ``<name>`` for each searched parameter in metadata order;
     ``u_SubSteps_drawn``, ``u_SubSteps`` and ``SubSteps`` when SubSteps is a range (only
-    ``SubSteps`` when it is fixed); ``u_<inert>`` and ``<inert>``; ``keep``.
+    ``SubSteps`` when it is fixed, and none when the spec has no ``substeps``);
+    ``u_<inert>`` and ``<inert>``; ``keep``.
 
     Raises:
         SobolDesignError: If a searched parameter or the inert coordinate is named as one of
@@ -318,9 +320,10 @@ def sobol_columns(spec: CalibrationSpec) -> list[str]:
     columns = [SOBOL_ID_COLUMN]
     for parameter in spec.parameters.searched:
         columns += [f"u_{parameter.name}", parameter.name]
-    if spec.substeps.range is not None:
+    # Without substeps, SubSteps is held at the template's value and has no column.
+    if spec.substeps is not None and spec.substeps.range is not None:
         columns += [SUBSTEPS_DRAWN_COLUMN, SUBSTEPS_UNIT_COLUMN, SUBSTEPS_COLUMN]
-    else:
+    elif spec.substeps is not None:
         columns.append(SUBSTEPS_COLUMN)
     inert = spec.inert_control.name
     columns += [f"u_{inert}", inert, KEEP_COLUMN]
@@ -361,9 +364,11 @@ def sobol_design(spec: CalibrationSpec, set_name: str) -> SobolDesign:
     """Build one design set of a calibration spec: a scrambled Sobol sequence.
 
     The dimensions are the searched parameters in metadata order, then ``log10 SubSteps`` when
-    SubSteps is a range, then the inert control. ``scipy.stats.qmc.Sobol(d, scramble=True,
-    rng=seed)``, with seed :func:`sobol_seed`, draws ``random_base2(m)`` for the smallest ``m``
-    with ``2**m >= size``, and the first ``size`` points are kept, so no balance warning is raised.
+    SubSteps is a range, then the inert control. A fixed SubSteps is a constant column; a spec
+    without ``substeps`` has no SubSteps column (the run files keep the template's value).
+    ``scipy.stats.qmc.Sobol(d, scramble=True, rng=seed)``, with seed :func:`sobol_seed`, draws
+    ``random_base2(m)`` for the smallest ``m`` with ``2**m >= size``, and the first ``size``
+    points are kept, so no balance warning is raised.
     A unit coordinate is mapped to its range linearly in the parameter's scale. A drawn SubSteps
     coordinate maps to ``10**(log10 low + u (log10 high - log10 low))``, rounded to the nearest
     integer (half up); ``u_SubSteps`` is the unit coordinate of that integer, the value actually
@@ -387,7 +392,8 @@ def sobol_design(spec: CalibrationSpec, set_name: str) -> SobolDesign:
     size = spec.design.sets[index].size
     searched = spec.parameters.searched
     substeps = spec.substeps
-    dimensions = len(searched) + (1 if substeps.range is not None else 0) + 1
+    drawn_substeps = substeps is not None and substeps.range is not None
+    dimensions = len(searched) + (1 if drawn_substeps else 0) + 1
     m = 0
     while 2**m < size:
         m += 1
@@ -403,7 +409,7 @@ def sobol_design(spec: CalibrationSpec, set_name: str) -> SobolDesign:
                 (f"u_{parameter.name}", unit),
                 (parameter.name, _from_unit(unit, parameter.range, parameter.scale)),
             ]
-        if substeps.range is not None:
+        if drawn_substeps:
             drawn = units[len(searched)]
             low, high = substeps.range
             value = math.floor(_from_unit(drawn, (float(low), float(high)), "log") + 0.5)
@@ -414,7 +420,7 @@ def sobol_design(spec: CalibrationSpec, set_name: str) -> SobolDesign:
                 (SUBSTEPS_UNIT_COLUMN, float(run_unit)),
                 (SUBSTEPS_COLUMN, int(value)),
             ]
-        else:
+        elif substeps is not None:
             cells.append((SUBSTEPS_COLUMN, int(substeps.fixed)))
         unit = units[-1]
         cells += [

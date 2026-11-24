@@ -18,9 +18,10 @@ Stages:
   analyse         Fit the candidate emulators, judge them on the holdout, write the verdict
                   analyse --spec <spec> --capture <dir> --out <dir>
   run             Run, verify and reduce a calibration design set into the spec's run store,
-                  reusing every run the store already holds
+                  reusing every run the store already holds; it first prints the run-file keys
+                  the spec holds at the template's values
                   run --spec <calibration spec> --set <name> [--workers 8] [--timeout-s 900]
-                      [--keep N]
+                      [--keep N] [--retry-failed]
 
 Options:
   --spec=<file>     Campaign spec (YAML), for example bench/mimic-bench/specs/sage16-smf.yaml
@@ -28,19 +29,27 @@ Options:
                     --design, the set labels to keep (every row when omitted)
   --capture=<dir>   Capture directory written by the capture stage
   --out=<path>      Output file or directory (a directory must not exist)
-  --set=<name>      The calibration spec's design set to run
+  --set=<name>      The calibration spec's design set to run: one path component, an ASCII letter
+                    or digit then at most 63 ASCII letters, digits, '.', '_' or '-'
   --workers=<n>     Runs at once during capture or run [default: 8]
   --timeout-s=<s>   Seconds one run may take [default: 120 for capture, 900 for run]
   --design=<csv>    A design table to capture instead of the spec's (the columns `design` writes)
   --keep=<n>        Keep the raw output of the set's first n rows after reduction (run)
+  --retry-failed    Re-run, as a new attempt, each key whose last attempt failed (a failed run, or a
+                    failed reduction under this command's reducer set); without it such a key is
+                    reported, skipped and counted, and run exits 2 (run)
   --version         Show the version
   --help            Show this help message
 
 Exit status: 0 on success or a verdict of pass, 1 on a verdict of fail, 2 on an error (an invalid
 spec, design or constraint table, an unreadable or altered file, a usage mistake, an interrupted
-capture, or an unexpected exception). For run: 0 when every row has a verified, reduced run, 1 for
-a refused input (an invalid calibration spec or parameter metadata, a stored design that differs,
-a locked store), 2 otherwise (a failed run or reduction, a changed input, a commit mismatch).
+capture, or an unexpected exception). For run:
+  0  every row of the set has a verified run reduced under the spec's reducer set
+  1  a refused input, which stops the command before any run: an invalid calibration spec or
+     parameter metadata, a set name outside the pattern above, an unknown set, a stored design
+     that differs from the rebuilt one, a locked store
+  2  anything else: a failed run or reduction, a failed key skipped without --retry-failed, a
+     changed input, a commit or version mismatch, an interruption, an internal error
 """
 
 import sys

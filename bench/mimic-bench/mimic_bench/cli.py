@@ -17,16 +17,21 @@ Stages:
     run             Make every row of a calibration spec's design set a verified run reduced
                     under the spec's reducer set, in the spec's run store, running ``./mimic``
                     only for what the store lacks: ``run --spec <calibration spec> --set <name>
-                    [--workers 8] [--timeout-s 900] [--keep N]`` (:mod:`mimic_bench.store`).
+                    [--workers 8] [--timeout-s 900] [--keep N] [--retry-failed]``
+                    (:mod:`mimic_bench.store`). It first prints the run-file keys the spec holds
+                    at the template's values. A key that failed before is reported and skipped
+                    unless ``--retry-failed`` re-runs it as a new attempt.
 
 Exit status is 0 on success, 1 when a stage's verdict is a fail (stages that give one) and 2
 on an error: an invalid spec, design or constraint table, an unreadable or altered file, a
 usage mistake, an interrupted capture, or any unexpected exception (``error: internal error:``
 and the traceback on stderr). ``run`` exits 0 when every row has a verified, reduced run; 1 for
-a refused input (an invalid calibration spec or parameter metadata, a stored design that differs
+a refused input, which stops the command before any run (an invalid calibration spec or parameter
+metadata, a design set name that is not one safe path component, a stored design that differs
 from the rebuilt one or an unknown set, a locked store); 2 otherwise (a failed run or reduction,
-a failed check of the trees, executable, template, simulation metadata or helpers before or
-during the command, a commit or version mismatch, an interruption).
+a failed key skipped without ``--retry-failed``, a failed check of the trees, executable,
+template, simulation metadata or helpers before or during the command, a commit or version
+mismatch, an interruption).
 """
 
 from __future__ import annotations
@@ -133,6 +138,7 @@ def _run_run(args: argparse.Namespace) -> int:
             workers=args.workers,
             timeout_s=args.timeout_s,
             keep=args.keep,
+            retry_failed=args.retry_failed,
         )
     except REFUSED_INPUT_ERRORS as exc:
         print(f"error: {exc}", file=sys.stderr)
@@ -200,6 +206,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--keep",
         type=int,
         help="keep the raw output of the set's first N rows (default: as the stored design says)",
+    )
+    run.add_argument(
+        "--retry-failed",
+        action="store_true",
+        help="re-run each key whose last attempt failed (default: report and skip it, exit 2)",
     )
     run.set_defaults(handler=_run_run)
     return parser
