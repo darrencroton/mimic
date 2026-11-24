@@ -51,7 +51,8 @@ inside the resolved repository root; reads the file's bytes once and takes their
 and executes those same bytes into a fresh module object (never through the import system or its
 file cache); and calls ``register(registry)``. An exception while executing the file or
 ``register``, a missing ``register``, or a file that registers nothing, is refused, naming the
-file (a ``SystemExit`` included; only ``KeyboardInterrupt`` passes through). While the file
+file (a ``SystemExit`` included; only ``KeyboardInterrupt`` and ``MemoryError`` pass through).
+While the file
 executes, its module object is entered in ``sys.modules`` under a unique
 private name and removed afterwards, whether or not loading succeeded, so a frozen dataclass
 declared in the file under ``from __future__ import annotations`` works.
@@ -148,6 +149,7 @@ from __future__ import annotations
 
 import hashlib
 import math
+import os
 import sys
 import uuid
 from contextlib import contextmanager
@@ -513,9 +515,9 @@ class Registry:
         if STATISTIC_KIND in types and len(types) > 1:
             others = sorted(types - {STATISTIC_KIND})
             raise ExtensionError(
-                f"{source}: registers a statistic kind and a {', '.join(others)}; a file that "
-                "registers a statistic kind may register nothing else, so the reducer-set "
-                "identity hashes only reduction-side files"
+                f"{source}: registers a statistic kind beside other components "
+                f"({', '.join(others)}); a file that registers a statistic kind may register "
+                "nothing else, so the reducer-set identity hashes only reduction-side files"
             )
         return added
 
@@ -594,7 +596,7 @@ class Registry:
     def _check_name(self, name: Any, type: str) -> str:
         if not isinstance(name, str) or not name.strip():
             raise ExtensionError(
-                f"{self._where()}: a {type} needs a non-empty string name, found {name!r}"
+                f"{self._where()}: the {type} needs a non-empty string name, found {name!r}"
             )
         return name
 
@@ -615,7 +617,7 @@ class Registry:
         existing = self._entries[type].get(name)
         if existing is not None:
             raise ExtensionError(
-                f"{self._where()}: a {type} named {name!r} is already registered by "
+                f"{self._where()}: the {type} name {name!r} is already registered by "
                 f"{existing.source}"
             )
         entry = Entry(type, name, component, self._where())
@@ -638,8 +640,9 @@ def resolve_extension_path(repo_root: Path, relative: Any) -> Path:
 
     Raises:
         ExtensionError: If the path is not a non-empty relative string, cannot be resolved (an
-            ``OSError`` or ``ValueError``, such as an embedded NUL), or does not resolve to an
-            existing ``.py`` file inside the resolved repository root.
+            ``OSError`` or ``ValueError``, such as an embedded NUL), does not resolve to an existing
+            ``.py`` file inside the resolved repository root, or differs in case from the names
+            on disk (so the recorded source never depends on the spelling).
     """
     if not isinstance(relative, str) or not relative.strip():
         raise ExtensionError(f"expected a path relative to the repository root, found {relative!r}")
@@ -659,7 +662,42 @@ def resolve_extension_path(repo_root: Path, relative: Any) -> Path:
         raise ExtensionError(f"{relative}: no such file ({path})")
     if path.suffix != ".py":
         raise ExtensionError(f"{relative}: not a .py file ({path})")
+    _check_spelling(root, path, relative)
     return path
+
+
+def _check_spelling(root: Path, path: Path, relative: str) -> None:
+    """Refuse a path whose components differ in case from the names on disk.
+
+    On a case-insensitive filesystem ``EXT/Kind.py`` resolves to ``ext/kind.py`` with the spelling
+    it was given, so the recorded source, and with it the identity key ``extension:<source>``,
+    would depend on how the spec spells the path. Each component below the root is compared with
+    the names ``os.listdir`` gives for its parent.
+
+    Raises:
+        ExtensionError: Naming the path as given and its spelling on disk.
+    """
+    parent = root
+    found: list[str] = []
+    mismatch = False
+    for component in path.relative_to(root).parts:
+        try:
+            names = os.listdir(parent)
+        except OSError as exc:
+            raise ExtensionError(f"{relative}: cannot list {parent} ({exc.strerror})") from exc
+        if component in names:
+            on_disk = component
+        else:
+            matches = [name for name in names if name.casefold() == component.casefold()]
+            on_disk = matches[0] if len(matches) == 1 else component
+            mismatch = True
+        found.append(on_disk)
+        parent = parent / on_disk
+    if mismatch:
+        raise ExtensionError(
+            f"{relative}: differs in case from the file's name on disk, "
+            f"{'/'.join(found)}; spell the path as the files are named"
+        )
 
 
 def load_extension_file(registry: Registry, repo_root: Path, relative: Any) -> tuple[str, str]:
@@ -694,7 +732,7 @@ def load_extension_file(registry: Registry, repo_root: Path, relative: Any) -> t
     try:
         try:
             exec(compile(data, str(path), "exec"), module.__dict__)  # noqa: S102 (the contract)
-        except KeyboardInterrupt:
+        except (KeyboardInterrupt, MemoryError):
             raise
         except BaseException as exc:  # SystemExit too: any exception refuses the file
             raise ExtensionError(
@@ -709,7 +747,7 @@ def load_extension_file(registry: Registry, repo_root: Path, relative: Any) -> t
             if str(exc).startswith(f"{source}: "):
                 raise  # the registry's own refusal, which already names the file
             raise ExtensionError(f"{source}: {exc}") from exc
-        except KeyboardInterrupt:
+        except (KeyboardInterrupt, MemoryError):
             raise
         except BaseException as exc:  # SystemExit too
             raise ExtensionError(

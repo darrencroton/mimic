@@ -1045,15 +1045,15 @@ def _parse_edges(raw: Any, path: str) -> tuple[float, ...]:
 def _component(where: str, method: str, call: Callable[[], Any]) -> Any:
     """Call a component's method while the spec is loaded.
 
-    A :class:`CalibrationSpecError` (a refusal through the context) and ``KeyboardInterrupt`` pass
-    through unchanged; any other exception (``SystemExit`` included, as the extension loader
-    treats it) is refused as an :class:`~mimic_bench.extensions.ExtensionError` naming ``where``
-    (the spec, the statistic and the component with the file that registered it), the method and
-    the exception's type.
+    A :class:`CalibrationSpecError` (a refusal through the context), ``KeyboardInterrupt`` and
+    ``MemoryError`` pass through unchanged; any other exception (``SystemExit`` included, as the
+    extension loader treats it) is refused as an :class:`~mimic_bench.extensions.ExtensionError`
+    naming ``where`` (the spec, the statistic and the component with the file that registered
+    it), the method and the exception's type.
     """
     try:
         return call()
-    except (CalibrationSpecError, KeyboardInterrupt):
+    except (CalibrationSpecError, KeyboardInterrupt, MemoryError):
         raise
     except BaseException as exc:
         raise ExtensionError(f"{where}: {method} raised {type(exc).__name__}: {exc}") from exc
@@ -1234,8 +1234,6 @@ def _load_extensions(
         ExtensionError: Naming the spec file, ``extensions[i]`` and the extension file, if a file
             is refused (see :func:`mimic_bench.extensions.load_extension_file`) or listed twice.
     """
-    if raw is None:
-        return (), ()
     root = Path(repo_root).resolve()
     hashes: dict[str, str] = {}
     for index, relative in enumerate(_list(raw, "extensions", non_empty=False)):
@@ -1261,9 +1259,11 @@ def _parse(
     _check_keys(raw, "", required, OPTIONAL_TOP_LEVEL_KEYS)
     registry = Registry()
     register_builtins(registry)
-    extensions, extension_hashes = _load_extensions(
-        raw.get("extensions"), registry, repo_root, source
-    )
+    extensions, extension_hashes = (), ()
+    if "extensions" in raw:  # present, even as null, it must be a list
+        extensions, extension_hashes = _load_extensions(
+            raw["extensions"], registry, repo_root, source
+        )
     model = _text(raw["model"], "model")
     simulation_name = _text(raw["simulation"], "simulation")
     template, template_parameters = _read_template(

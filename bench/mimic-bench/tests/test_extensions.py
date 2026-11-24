@@ -213,7 +213,7 @@ class TestRegistry(unittest.TestCase):
         with self.assertRaises(ExtensionError) as caught:
             registry.register_column_transform("some_kind", Transform())
         self.assertIn(
-            "column transform named 'some_kind' is already registered", str(caught.exception)
+            "the column transform name 'some_kind' is already registered", str(caught.exception)
         )
         self.assertEqual(registry.names(COLUMN_TRANSFORM), ("some_kind",))
 
@@ -305,6 +305,49 @@ class TestLoader(FixtureCase):
             "'fraction_above'",
         )
 
+    def test_a_path_spelled_in_another_case_is_refused(self):
+        """Known-bad: ``EXT/Fraction.py`` for ``ext/fraction.py``. The recorded source, and so the
+        identity key, must not depend on the spelling; skipped where the filesystem is case
+        sensitive and the variant does not resolve."""
+        self.write_extension("ext/fraction.py", FRACTION_SOURCE.read_text())
+        if not (self.root / "EXT" / "Fraction.py").is_file():
+            self.skipTest("case-sensitive filesystem: the case variant does not resolve")
+        raw = with_fraction(fixture_spec_raw())
+        raw["extensions"] = ["EXT/Fraction.py"]
+        self.assert_extension_refused(
+            raw, "extensions[0]", "EXT/Fraction.py: differs in case", "ext/fraction.py"
+        )
+        raw["extensions"] = ["ext/fraction.py"]  # known-good: the spelling on disk
+        spec = self.load(raw)
+        self.assertEqual([path for path, _ in spec.extension_hashes], ["ext/fraction.py"])
+
+    def test_extensions_present_but_not_a_list_is_refused(self):
+        """Known-bad: ``extensions: null`` (or a string) is refused under ``extensions``, as
+        ``substeps: null`` is; only an absent key means no extension files."""
+        for value in (None, FRACTION_FILE):
+            with self.subTest(value=value):
+                raw = fixture_spec_raw()
+                raw["extensions"] = value
+                self.assert_spec_refused(raw, "extensions: expected a list")
+        self.assertEqual(self.load(fixture_spec_raw()).extensions, ())
+
+    def test_a_memory_error_at_load_propagates(self):
+        """MemoryError from a kind's code at load is never turned into a refusal."""
+        relative = self.write_extension(
+            "ext/memory_parse.py",
+            FRACTION_SOURCE.read_text()
+            + "def _full(self, entry, ctx):\n    raise MemoryError('full')\n"
+            + "FractionAbove.parse = _full\n",
+        )
+        raw = with_fraction(fixture_spec_raw())
+        raw["extensions"] = [relative]
+        with self.assertRaises(MemoryError):
+            self.load(raw)
+        self.write_extension("ext/memory_exec.py", "raise MemoryError('full')\n")
+        raw["extensions"] = ["ext/memory_exec.py"]
+        with self.assertRaises(MemoryError):
+            self.load(raw)
+
     def test_a_missing_file(self):
         raw = with_fraction(fixture_spec_raw())
         raw["extensions"] = ["ext/absent.py"]
@@ -387,7 +430,9 @@ class TestLoader(FixtureCase):
         raw = with_fraction(fixture_spec_raw())
         raw["extensions"] = ["ext/mixed.py"]
         self.assert_extension_refused(
-            raw, "ext/mixed.py", "registers a statistic kind and a target function"
+            raw,
+            "ext/mixed.py",
+            "registers a statistic kind beside other components (target function)",
         )
 
     def test_a_file_registering_a_builtin_name_or_listed_twice(self):
@@ -966,6 +1011,19 @@ class TestTargets(FixtureCase):
         self.assertEqual(explicit.statistics[0], self.load(fixture_spec_raw()).statistics[0])
         self.assertEqual(explicit.statistics[0].target_kind, "table")
         self.assertIsInstance(explicit.statistics[0].target, TableTarget)
+
+    def test_a_binned_table_target_with_a_linear_x_conversion_is_refused_at_load(self):
+        """Known-bad (n06's refusal, now at load): mf's x converted by convert_density, its
+        witness recomputed for it (9.15 x 0.73^-2), so only the log10 edges cannot be
+        converted."""
+        raw = fixture_spec_raw()
+        target = raw["statistics"][0]["target"]
+        target["conversion"]["x"] = {"function": "convert_density", "h_power": -2, "table_h": 1}
+        target["witnesses"][0]["expected"] = 9.15 * 0.73**-2
+        message = self.assert_extension_refused(
+            raw, "statistics[0].target: target kind 'table' (mimic_bench.target_kinds)"
+        )
+        self.assertIn("is not a log10 conversion", message)
 
     def test_an_unknown_target_kind_is_refused(self):
         raw = fixture_spec_raw()
