@@ -569,12 +569,51 @@ class TestCheckCommand(CheckCase):
         self.assertEqual(status, 0)
         self.assertIn("unchanged", out)
         self.assertEqual(path.stat().st_mtime_ns, before)
-        path.write_text(path.read_text().replace('"format_version": 1', '"format_version": 1 '))
+        document = json.loads(path.read_text())
+        document["scoring_code_sha256"] = "0" * 64
+        document["check"]["sigma_limit"] = 2.0
+        path.write_text(json.dumps(document, indent=2) + "\n")
         altered = path.read_bytes()
         status, _, err = self.main("--run", self.key)
         self.assertEqual(status, 1)
+        self.assertIn("it differs in check, scoring_code_sha256", err)
         self.assertIn("never replaced", err)
         self.assertEqual(path.read_bytes(), altered)
+
+    def test_paths_spelled_otherwise_are_the_same_check(self):
+        """The same check run with relative paths from one working directory and with absolute
+        paths from another exits 0 both times and leaves check.json byte-unchanged (the paths are
+        recorded resolved). A written file whose recorded paths differ from this run's (the same
+        files, identified by their SHA-256, recorded elsewhere) is the same check: unchanged, not
+        rewritten."""
+        here = Path.cwd()
+        self.addCleanup(os.chdir, here)
+        os.chdir(self.spec_path.parent)
+        argv = ["check", "--spec", self.spec_path.name]
+        argv += ["--check", os.path.relpath(self.check_path), "--run", self.key]
+        with mock.patch.object(cli, "REPO_ROOT", self.root):
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(
+                io.StringIO()
+            ):
+                self.assertEqual(cli.main(argv), 0)
+        path = self.path()
+        written, before = path.read_bytes(), path.stat().st_mtime_ns
+        document = json.loads(written)
+        self.assertEqual(document["spec"]["source"], str(self.spec_path.resolve()))
+        self.assertEqual(document["check_definition"]["source"], str(self.check_path.resolve()))
+        os.chdir(tmp_path(self))
+        status, out, err = self.main("--run", self.key)  # absolute paths
+        self.assertEqual(status, 0, err)
+        self.assertIn("unchanged", out)
+        self.assertEqual((path.read_bytes(), path.stat().st_mtime_ns), (written, before))
+        document["spec"]["source"] = "/elsewhere/spec.yaml"
+        document["check_definition"]["source"] = "relative/check.yaml"
+        path.write_text(json.dumps(document, indent=2) + "\n")
+        recorded = path.read_bytes()
+        status, out, err = self.main("--run", self.key)
+        self.assertEqual(status, 0, err)
+        self.assertIn("unchanged", out)
+        self.assertEqual(path.read_bytes(), recorded)
 
     def test_the_benchmarks_best_run_gives_the_same_file(self):
         """--benchmark names the best run a benchmark.json of the same spec file records; the file

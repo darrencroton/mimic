@@ -156,9 +156,12 @@ reducer-set identity, the check definition's file, SHA-256 and identity, the run
 code's SHA-256 (the column transforms), the thresholds and every point's comparison. ``checks/``
 is outside the store's manifest. The file's content is deterministic in what the comparison rests
 on and does not record how the run was named, so the same check of the same run gives the same
-bytes either way; a written ``check.json`` is never replaced: a rerun giving the same bytes writes
-nothing, and one giving other content (a changed spec file, reducer set or scoring code) is
-refused (exit 1). It exits 0 when the file is written or unchanged, whatever the verdicts.
+bytes either way. It records each source path resolved, and a written ``check.json`` is never
+replaced: a rerun whose document equals it but for those paths (:data:`CHECK_PATH_FIELDS`; the
+same files spelled from another directory, relative or absolute, identified by their SHA-256)
+writes nothing, and one whose content differs otherwise (a changed spec file, reducer set or
+scoring code) is refused (exit 1), naming the fields that differ. It exits 0 when the file is
+written or unchanged, whatever the verdicts.
 
 Usage:
     status = benchmark_command(spec_path, repo_root, fit_path, emulator_id, region_dir)
@@ -2274,11 +2277,11 @@ def check_document(
     docstring); how the run was named (a key or a benchmark's best) is not part of it."""
     return {
         "format_version": FORMAT_VERSION,
-        "spec": {"source": str(spec.source), "sha256": _file_sha256(spec.source)},
+        "spec": {"source": str(Path(spec.source).resolve()), "sha256": _file_sha256(spec.source)},
         "reducer_set_identity": reducer_identity,
         "check_definition": {
             "name": check_definition.name,
-            "source": str(check_definition.source),
+            "source": str(Path(check_definition.source).resolve()),
             "sha256": _file_sha256(check_definition.source),
             "identity": check_definition.identity,
         },
@@ -2287,6 +2290,37 @@ def check_document(
         "check": result.as_json(),
         "manifest": CHECK_MANIFEST_NOTE,
     }
+
+
+CHECK_PATH_FIELDS = (("spec", "source"), ("check_definition", "source"))
+"""The fields of ``check.json`` that spell a file's path, which a rerun may spell differently; the
+file's SHA-256 beside each identifies it."""
+
+
+def _without_paths(document: Any) -> Any:
+    """``document`` with the :data:`CHECK_PATH_FIELDS` removed (a copy; anything that is not a
+    ``check.json`` mapping is returned as it is)."""
+    if not isinstance(document, dict):
+        return document
+    stripped = dict(document)
+    for section, field in CHECK_PATH_FIELDS:
+        if isinstance(stripped.get(section), dict):
+            stripped[section] = {k: v for k, v in stripped[section].items() if k != field}
+    return stripped
+
+
+def _check_differences(existing: bytes, document: Mapping[str, Any]) -> list[str]:
+    """The top-level fields in which a written ``check.json`` differs from ``document``, the
+    path fields (:data:`CHECK_PATH_FIELDS`) ignored: empty when the check is the same one, its
+    paths perhaps spelled otherwise; ``["the whole file (not JSON)"]`` when it does not parse."""
+    try:
+        written = json.loads(existing.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError):
+        return ["the whole file (not JSON)"]
+    old, new = _without_paths(written), _without_paths(json.loads(json.dumps(document)))
+    if not isinstance(old, dict):
+        return ["the whole file (not a JSON object)"]
+    return sorted(key for key in set(old) | set(new) if old.get(key) != new.get(key))
 
 
 def check_command(
@@ -2355,11 +2389,12 @@ def check_command(
     path = directory / CHECK_JSON
     with StoreLock(store):
         if path.exists():
-            if _read_bytes(path) != data:
+            differing = _check_differences(_read_bytes(path), document)
+            if differing:
                 raise BenchmarkError(
-                    f"{path} already holds a check of other content (a changed spec file, reducer "
-                    "set or scoring code since it was written); a written check.json is never "
-                    "replaced, so move it aside to keep both"
+                    f"{path} already holds a check of other content (it differs in "
+                    f"{', '.join(differing)}); a written check.json is never replaced, so move it "
+                    "aside to keep both"
                 )
             written = False
         else:
