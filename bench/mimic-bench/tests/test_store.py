@@ -1287,17 +1287,23 @@ class TestFailedKeys(StoreCase):
         self.assertEqual(self.runs_logged(), 2)
 
     def test_the_skip_message_gives_the_latest_attempts_failure(self):
-        """A reduction failure, then --retry-failed into a run failure (exit 1): the default
-        command reports the run failure, not the older reduction failure."""
+        """A reduction failure, then --retry-failed into run failures (exit 1): the first
+        failing re-run is unverified (the reduction-only failure was not a run failure), the
+        second failed; the default command then reports the run failure, not the older
+        reduction failure."""
         self.mode("bad_unit")
         self.assertEqual(self.command()[0], 2)
         self.mode("exit1")
         status, out, _ = self.command("--retry-failed")
         self.assertEqual(status, 2, out)
         self.assertIn("furlongs", out)  # the re-run's reason names the failure it retries
+        status, out, _ = self.command()  # unverified is re-run by default; it fails again
+        self.assertEqual(status, 2, out)
+        self.assertEqual(out.count("previous attempt unverified"), 2)
         for key in self.keys():
             record = self.record(key)
-            self.assertEqual([a["status"] for a in record["attempts"]], ["failed", "failed"])
+            statuses = [a["status"] for a in record["attempts"]]
+            self.assertEqual(statuses, ["failed", "unverified", "failed"])
             self.assertIsNone(record["attempts"][-1].get("failed_reduction"))
             self.assertTrue(record["reduction_failures"])
         status, out, _ = self.command()
@@ -1308,6 +1314,93 @@ class TestFailedKeys(StoreCase):
         for line in skipped:
             self.assertIn("exit status 1", line)
             self.assertNotIn("furlongs", line)
+
+    def set_unit(self, old: str, new: str) -> None:
+        """Rewrite the first ``old`` unit label of each kept output's schema to ``new``: a
+        reduction of it then fails (``furlongs``) or succeeds again; verification never reads
+        the schema."""
+        schemas = list(self.store.glob("output/*/metadata/output_schema.json"))
+        self.assertEqual(len(schemas), 2)
+        for schema in schemas:
+            schema.write_text(schema.read_text().replace(old, new, 1))
+
+    def test_a_reduction_is_reused_after_another_identitys_reduction_failed(self):
+        """Steer 3 (1): X reduces (output kept); Y's reduction of the kept output fails under
+        --keep 0 (output deleted, latest attempt failed by Y); X is still reused, with no run."""
+        self.assertEqual(self.command("--keep", "2")[0], 0)
+        self.set_unit("1e10 Msun/h", "furlongs")
+        y = self.renamed_spec("sfrd_y")
+        status, out, _ = self.command("--keep", "0", spec=y)
+        self.assertEqual(status, 2, out)
+        for key in self.keys():
+            record = self.record(key)
+            self.assertEqual(record["status"], "failed")
+            self.assertEqual(record["attempts"][-1]["failed_reduction"], self.identity(y))
+            self.assertFalse(record["output_kept"])
+            self.assertFalse((self.store / "output" / key).exists())
+        status, out, _ = self.command()
+        self.assertEqual(status, 0, out)
+        self.assertIn(
+            "reused 2, reduced from kept output 0, run 0, failed 0, skipped failed 0", out
+        )
+        self.assertEqual(self.runs_logged(), 2)
+
+    def test_a_failing_rerun_after_a_reduction_only_failure_is_unverified(self):
+        """Steer 3 (2): a reduction-only failure under X is not a run failure, so a re-run under
+        Y that fails its checks is recorded unverified (re-run by default), not failed."""
+        self.mode("bad_unit")
+        self.assertEqual(self.command()[0], 2)
+        y = self.renamed_spec("sfrd_y")
+        self.mode("unverified")
+        status, out, _ = self.command(spec=y)
+        self.assertEqual(status, 2, out)
+        self.assertIn("skipped failed 0", out)
+        for key in self.keys():
+            statuses = [a["status"] for a in self.record(key)["attempts"]]
+            self.assertEqual(statuses, ["failed", "unverified"])
+        self.mode("")
+        status, out, _ = self.command(spec=y)
+        self.assertEqual(status, 0, out)
+        self.assertEqual(out.count("previous attempt unverified"), 2)
+        for key in self.keys():
+            statuses = [a["status"] for a in self.record(key)["attempts"]]
+            self.assertEqual(statuses, ["failed", "unverified", "verified"])
+
+    def test_two_recoveries_on_one_attempt_keep_both_entries(self):
+        """Steer 3 (4): Y fails, Z recovers; W fails, V recovers: recovered holds two entries,
+        the first exactly as Z's recovery wrote it."""
+        self.assertEqual(self.command("--keep", "2")[0], 0)
+        y, z, w, v = (self.renamed_spec(f"sfrd_{name}") for name in "yzwv")
+        self.set_unit("1e10 Msun/h", "furlongs")
+        self.assertEqual(self.command(spec=y)[0], 2)
+        self.set_unit("furlongs", "1e10 Msun/h")
+        self.assertEqual(self.command(spec=z)[0], 0)
+        first = {key: self.record(key)["attempts"][-1]["recovered"] for key in self.keys()}
+        for recovered in first.values():
+            self.assertEqual(len(recovered), 1)
+            self.assertEqual(recovered[0]["identity"], self.identity(z))
+        self.set_unit("1e10 Msun/h", "furlongs")
+        self.assertEqual(self.command(spec=w)[0], 2)
+        for key in self.keys():
+            attempt = self.record(key)["attempts"][-1]
+            self.assertEqual(
+                (attempt["status"], attempt["failed_reduction"]), ("failed", self.identity(w))
+            )
+        self.set_unit("furlongs", "1e10 Msun/h")
+        status, out, _ = self.command(spec=v)
+        self.assertEqual(status, 0, out)
+        self.assertIn("reduced from kept output 2, run 0", out)
+        for key in self.keys():
+            (attempt,) = self.record(key)["attempts"]
+            self.assertEqual(attempt["status"], "verified")
+            recovered = attempt["recovered"]
+            self.assertEqual(len(recovered), 2)
+            self.assertEqual(recovered[0], first[key][0])
+            self.assertEqual(recovered[1]["identity"], self.identity(v))
+            self.assertTrue(
+                any(self.identity(w)[:12] in f or "furlongs" in f for f in recovered[1]["failures"])
+            )
+        self.assertEqual(self.runs_logged(), 2)
 
     def test_kept_output_failing_verification_is_rerun_not_rereduced(self):
         """Known-bad: a kept output whose recorded parameter MD5 no longer matches its run file

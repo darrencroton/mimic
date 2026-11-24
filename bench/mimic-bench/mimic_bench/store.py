@@ -48,8 +48,11 @@ Layout::
                                          or reduction unless a row of that command for the key
                                          says keep
 
-In ``record.json``, ``status`` (the latest attempt's) is authoritative: only ``verified`` means a
-verified run reduced under the reducer sets listed in ``reductions``. The top-level ``verified``
+In ``record.json``, ``status`` is the latest attempt's. A reduction listed in ``reductions`` (with
+its file) is usable when the latest attempt's run passed: its status is ``verified``, or
+``failed`` only by a reduction (``failed_reduction`` set). A reduction is only ever written after
+Mimic's checks passed, so a later reducer set's failure on the same run does not undo it. The
+top-level ``verified``
 (copied from the latest attempt, as are ``wall_time_s``, ``exit_status``, ``failures``,
 ``git_commit``, ``version``, ``hubble_h`` and ``box_size``) means only that the checks of
 :func:`verify_stored_run` passed; a run can pass them and still be ``failed`` (its reduction
@@ -63,7 +66,9 @@ reductions; it decides nothing. ``output_kept`` says whether ``output/<key>/`` w
 
 Rules, for each key a command needs:
 
-* a verified record with the requested reducer set is reused, never re-run;
+* a record whose latest attempt's run passed (``verified``, or ``failed`` only by a reduction,
+  under whatever identity) and that holds a reduction under the requested reducer set, with its
+  file, is reused, never re-run: a reduction failure under another identity does not undo it;
 * a key that failed for the command (:meth:`StoreCommand.failed_here`, judged from the latest
   attempt only: it is ``failed``, and either by its run or with ``failed_reduction`` the
   command's own reducer-set identity) is reported with that attempt's failures and skipped,
@@ -80,9 +85,12 @@ Rules, for each key a command needs:
 * a verified record without the requested reducer set and with no kept output is re-run as a new
   attempt under the same key (``record.json`` keeps every attempt);
 * a record whose latest attempt is ``unverified`` or ``interrupted`` (or ``failed`` only by a
-  reduction under another identity, with no kept output) is reported and re-run; a failed
-  re-run is recorded as ``failed`` and the command exits 2. A ``verified`` latest attempt is
-  never skipped, whatever ``reduction_failures`` holds from earlier attempts;
+  reduction under another identity, with no kept output) is reported and re-run, and a failing
+  re-run exits 2. A re-run that fails its checks is recorded by the previous attempt's status:
+  ``failed`` after an ``unverified`` or a run-failed attempt (``failed`` with no
+  ``failed_reduction``), ``unverified`` after an ``interrupted``, ``verified`` or
+  reduction-only ``failed`` attempt (a first failure of the run). A ``verified`` latest attempt
+  is never skipped, whatever ``reduction_failures`` holds from earlier attempts;
 * a key with no record is run; a leftover ``output/<key>/`` or a ``runs/<key>/`` without a record,
   from an interrupted run, is removed before the key runs, never trusted.
 
@@ -1036,8 +1044,10 @@ class StoreCommand:
         if record is None or status is None:
             return self._run(planned, None, None)
         failures = "; ".join(record["attempts"][-1].get("failures") or []) or status
+        # Reused whenever the latest attempt's run passed: a reduction is written only after
+        # Mimic's checks passed, and another identity's reduction failure does not undo it.
         if (
-            status == VERIFIED
+            self._run_passed(record)
             and self.identity in record.get("reductions", {})
             and self._reduction_path(planned.key).is_file()
         ):
@@ -1168,7 +1178,12 @@ class StoreCommand:
         if output.exists():  # never trusted: a leftover or superseded output
             shutil.rmtree(output)
         run_directory.mkdir(parents=True, exist_ok=True)
-        previous = latest_status(record)
+        # Only a previous run failure (unverified, or failed by its run rather than by a reduction)
+        # makes a failing re-run failed; after anything else it is a first failure, unverified.
+        last = record["attempts"][-1] if record["attempts"] else {}
+        previous_run_failed = last.get("status") == UNVERIFIED or (
+            last.get("status") == FAILED and last.get("failed_reduction") is None
+        )
         # The key's document with only the output directory changed, written by the same
         # alias-free dumper, so the stored bytes with the placeholder hash to run_file_sha256.
         document, run_bytes = self._stored_run_file(planned, output)
@@ -1219,7 +1234,7 @@ class StoreCommand:
         )
         if attempt["verified"]:
             status = VERIFIED
-        elif previous in (UNVERIFIED, FAILED):  # the re-run of an unverified key failed too
+        elif previous_run_failed:  # the re-run of a key whose run failed failed too
             status = FAILED
         else:
             status = UNVERIFIED
