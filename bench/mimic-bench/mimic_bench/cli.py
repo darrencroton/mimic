@@ -24,8 +24,18 @@ Stages:
     emulate         Fit the multi-output emulator to the store's verified runs of the named
                     design sets, reduced under the spec's reducer set, and save it in the store:
                     ``emulate --spec <calibration spec> --train <set>[,<set>] [--restarts 1]
-                    [--seed 0] [--workers 1]`` (:mod:`mimic_bench.multi_emulator`). It prints the
-                    emulator id and the supported and unsupported columns.
+                    [--seed 0] [--workers 1] [--validate <set> --fit <fit definition>]``
+                    (:mod:`mimic_bench.multi_emulator`). It prints the emulator id and the
+                    supported and unsupported columns; with ``--validate`` it then validates the
+                    new emulator on that held-out set. ``emulate --spec <calibration spec>
+                    --emulator <id> --validate <set> --fit <fit definition>`` validates a stored
+                    emulator (:mod:`mimic_bench.validation`): it prints the coverage, sharpness
+                    and false exclusion per statistic group with their denominators, the joint
+                    false exclusion and the per-bin failures and widths, and writes them to
+                    ``<store>/emulators/<id>/validation-<set>.json``. Exactly one of ``--train``
+                    and ``--emulator`` is given; ``--emulator`` needs ``--validate``;
+                    ``--validate`` and ``--fit`` go together; ``--restarts``, ``--seed`` and
+                    ``--workers`` only go with ``--train``.
 
 Exit status is 0 on success, 1 when a stage's verdict is a fail (stages that give one) and 2
 on an error: an invalid spec, design or constraint table, an unreadable or altered file, a
@@ -39,15 +49,23 @@ trees, executable, template, simulation metadata or helpers before or during the
 or version mismatch, an interruption). ``emulate`` exits 0 when the emulator is fitted and saved; 1
 for a refused input (an invalid calibration spec or parameter metadata, a refused extension file or
 column transform, an unknown or unstored design set or a stored design that differs from the
-spec's, a statistic without a column transform, no usable run or no supported column, a seed
-outside 0 to 2**32 - 1, a store that does not exist, a store locked when the training data is
-read); 2 otherwise (a usage mistake, SIGINT or SIGTERM while waiting for a store lock another
-command took during the fit, so the fitted emulator is not saved, an unexpected exception).
+spec's, a statistic without a column transform, no usable run or no supported column, a seed above
+2**32 - 1, a store that does not exist, a store locked when the training data is read; with
+``--validate``: a combination of options outside the two forms, an invalid fit definition, a
+held-out set among the training sets, an unknown or altered emulator, an emulator whose recorded
+reducer set differs from the spec's current one, a held-out run that is one of the emulator's
+training runs, no masked column the emulator supports with a held-out value, a store locked when
+the validation starts); 2 otherwise (a usage mistake, a negative seed among them, SIGINT or
+SIGTERM while waiting for a store lock another command took during the fit, so the fitted emulator
+is not saved, SIGINT or SIGTERM during the save, which finishes, so the emulator is saved, an
+unexpected exception). When the validation of a newly fitted emulator is refused, the emulator is
+saved: the message names its id for ``--emulator``.
 """
 
 from __future__ import annotations
 
 import argparse
+import re
 import sys
 import traceback
 from pathlib import Path
@@ -65,6 +83,7 @@ from mimic_bench.capture import (
 from mimic_bench.constraints import ConstraintError
 from mimic_bench.design import DesignError, SobolDesignError, build_design, write_design
 from mimic_bench.extensions import ExtensionError
+from mimic_bench.fit_definition import FitDefinitionError
 from mimic_bench.manifest import ManifestError
 from mimic_bench.metadata import MetadataError
 from mimic_bench.multi_emulator import EmulatorError, emulate_command
@@ -74,6 +93,7 @@ from mimic_bench.spec import SpecError, load_spec
 from mimic_bench.statistics import StatisticError
 from mimic_bench.store import RUN_TIMEOUT_S, StoreError, StoreLockedError, run_command
 from mimic_bench.training import TrainingError
+from mimic_bench.validation import ValidationError, check_validation_request, validate_command
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 """The Mimic repository this package lives in (``bench/mimic-bench/mimic_bench/cli.py`` is three
@@ -145,6 +165,8 @@ REFUSED_INPUT_ERRORS = (
     StoreLockedError,
     TrainingError,
     EmulatorError,
+    FitDefinitionError,
+    ValidationError,
 )
 """Errors the ``run`` and ``emulate`` stages report as ``error: <message>`` and exit status 1: an
 input the user can fix (only those stages raise them; an
@@ -152,7 +174,9 @@ input the user can fix (only those stages raise them; an
 its contract, raised as a spec is loaded or a column transform is called; a
 :class:`~mimic_bench.training.TrainingError` or
 :class:`~mimic_bench.multi_emulator.EmulatorError` is training data or an emulator that cannot be
-made as asked)."""
+made as asked; a :class:`~mimic_bench.fit_definition.FitDefinitionError` or
+:class:`~mimic_bench.validation.ValidationError` is a fit definition or a validation that cannot
+be made as asked)."""
 
 
 def _run_run(args: argparse.Namespace) -> int:
@@ -175,20 +199,78 @@ def _run_run(args: argparse.Namespace) -> int:
         return EXIT_ERROR
 
 
-def _run_emulate(args: argparse.Namespace) -> int:
-    """Run the ``emulate`` stage: fit and save the emulator of the named design sets."""
-    sets = [name.strip() for name in args.train.split(",")]
-    try:
-        return emulate_command(
-            args.spec,
-            REPO_ROOT,
-            sets,
-            restarts=args.restarts,
-            seed=args.seed,
-            workers=args.workers,
+EMULATE_DEFAULTS = {"restarts": 1, "seed": 0, "workers": 1}
+"""The fitting options' defaults (given only with ``--train``)."""
+
+SAVED_EMULATOR = re.compile(r"emulator ([0-9a-f]{64}) \(")
+"""The line ``emulate_command`` reports once an emulator is saved, holding its id."""
+
+
+def emulate_form_error(args: argparse.Namespace) -> str | None:
+    """Why the ``emulate`` options are outside its two forms (a refused input), or None.
+
+    The forms are ``--train SET[,SET] [--restarts N] [--seed N] [--workers N] [--validate SET
+    --fit F]`` and ``--emulator ID --validate SET --fit F``.
+    """
+    if (args.train is None) == (args.emulator is None):
+        return (
+            "give exactly one of --train (fit, save and optionally validate a new emulator) and "
+            "--emulator (validate a stored one)"
         )
+    if args.emulator is not None:
+        fitting = [f"--{name}" for name in EMULATE_DEFAULTS if getattr(args, name) is not None]
+        if fitting:
+            return f"{', '.join(fitting)} only go with --train (they set a fit), not --emulator"
+        if args.validate is None:
+            return "--emulator needs --validate SET --fit F (a stored emulator is only validated)"
+    if args.fit is not None and args.validate is None:
+        return "--fit needs --validate SET (the held-out set it validates on)"
+    if args.validate is not None and args.fit is None:
+        return "--validate needs --fit F (the fit definition whose masked columns it validates)"
+    return None
+
+
+def _run_emulate(args: argparse.Namespace) -> int:
+    """Run the ``emulate`` stage: fit and save the emulator of the named design sets and, with
+    ``--validate``, validate it; or validate a stored emulator (``--emulator``)."""
+    problem = emulate_form_error(args)
+    if problem is not None:
+        print(f"error: emulate: {problem}", file=sys.stderr)
+        return EXIT_FAIL
+    try:
+        if args.emulator is not None:
+            return validate_command(args.spec, REPO_ROOT, args.emulator, args.validate, args.fit)
+        sets = [name.strip() for name in args.train.split(",")]
+        if args.validate is not None:
+            check_validation_request(args.spec, REPO_ROOT, args.validate, args.fit, sets)
+        saved: list[str] = []
+
+        def report(line: str) -> None:
+            print(line)
+            match = SAVED_EMULATOR.match(line)
+            if match is not None:
+                saved.append(match.group(1))
+
+        options = {
+            name: default if getattr(args, name) is None else getattr(args, name)
+            for name, default in EMULATE_DEFAULTS.items()
+        }
+        status = emulate_command(args.spec, REPO_ROOT, sets, report=report, **options)
     except REFUSED_INPUT_ERRORS as exc:
         print(f"error: {exc}", file=sys.stderr)
+        return EXIT_FAIL
+    if status != EXIT_OK or args.validate is None:
+        return status
+    if len(saved) != 1:
+        raise RuntimeError(f"emulate reported {len(saved)} saved emulator ids, expected one")
+    try:
+        return validate_command(args.spec, REPO_ROOT, saved[0], args.validate, args.fit)
+    except REFUSED_INPUT_ERRORS as exc:
+        print(
+            f"error: {exc}\nemulator {saved[0]} is saved; validate it again with --emulator "
+            f"{saved[0]}",
+            file=sys.stderr,
+        )
         return EXIT_FAIL
 
 
@@ -276,23 +358,38 @@ def build_parser() -> argparse.ArgumentParser:
     )
     run.set_defaults(handler=_run_run)
     emulate = stages.add_parser(
-        "emulate", help="fit and save the multi-output emulator of a store's design sets"
+        "emulate",
+        help="fit and save the multi-output emulator of a store's design sets, and validate it on "
+        "a held-out set",
     )
     emulate.add_argument("--spec", type=Path, required=True, help="calibration spec (YAML)")
     emulate.add_argument(
-        "--train", required=True, help="comma-separated design sets to train on, e.g. 'design'"
+        "--train", help="comma-separated design sets to train on, e.g. 'design' (or --emulator)"
+    )
+    emulate.add_argument(
+        "--emulator", help="the id of a stored emulator to validate (needs --validate and --fit)"
+    )
+    emulate.add_argument(
+        "--validate", help="the held-out design set to validate on (needs --fit)", metavar="SET"
+    )
+    emulate.add_argument(
+        "--fit", type=Path, help="fit definition (YAML) whose masked columns are validated"
     )
     emulate.add_argument(
         "--restarts",
         type=_count(0),
-        default=1,
-        help="optimiser restarts per column beyond the first (default 1)",
+        help="optimiser restarts per column beyond the first (default 1; --train only)",
     )
     emulate.add_argument(
-        "--seed", type=_count(0), default=0, help="seed of the restarts, 0 to 2**32 - 1 (default 0)"
+        "--seed",
+        type=_count(0),
+        help="seed of the restarts, 0 to 2**32 - 1 (default 0; --train only; a negative seed is a "
+        "usage mistake, one above 2**32 - 1 a refused input)",
     )
     emulate.add_argument(
-        "--workers", type=_count(1), default=1, help="processes fitting columns (default 1)"
+        "--workers",
+        type=_count(1),
+        help="processes fitting columns (default 1; --train only)",
     )
     emulate.set_defaults(handler=_run_emulate)
     return parser

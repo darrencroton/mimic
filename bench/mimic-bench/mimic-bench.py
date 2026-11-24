@@ -25,9 +25,22 @@ Stages:
   emulate         Fit the multi-output emulator to the store's verified runs of the named design
                   sets, reduced under the spec's reducer set, save it under <store>/emulators/<id>/
                   and print its id and the supported and unsupported columns; a store lock
-                  another command takes during the fit is waited for before the save
+                  another command takes during the fit is waited for before the save. With
+                  --validate it then validates the new emulator on a held-out set
                   emulate --spec <calibration spec> --train <set>[,<set>] [--restarts 1] [--seed 0]
-                          [--workers 1]
+                          [--workers 1] [--validate <set> --fit <fit definition>]
+                  Validate a stored emulator on a held-out design set (never one it was fitted
+                  to), over the fit definition's masked columns: print the coverage (|z| < 2),
+                  the sharpness and the false exclusion (information) per statistic group, and
+                  the false exclusion joint over every masked column, each with its denominator,
+                  the masked columns dropped with their reasons, and the per-bin failures and
+                  predictive widths; write them, holding the store lock, to
+                  <store>/emulators/<id>/validation-<set>.json (replacing an earlier validation
+                  of that set)
+                  emulate --spec <calibration spec> --emulator <id> --validate <set>
+                          --fit <fit definition>
+                  Exactly one of --train and --emulator; --emulator needs --validate; --validate
+                  and --fit go together; --restarts, --seed and --workers only with --train
 
 Options:
   --spec=<file>     Campaign spec (YAML), for example bench/mimic-bench/specs/sage16-smf.yaml
@@ -47,8 +60,14 @@ Options:
                     under another reducer set, with kept output, is re-reduced, not skipped);
                     without it such a key is reported, skipped and counted, and run exits 2 (run)
   --train=<names>   Comma-separated design sets the emulator is trained on (emulate)
-  --restarts=<n>    Optimiser restarts per column beyond the first [default: 1] (emulate)
-  --seed=<n>        Seed of the optimiser restarts, 0 to 2**32 - 1 [default: 0] (emulate)
+  --emulator=<id>   The id of a stored emulator to validate, instead of --train (emulate)
+  --validate=<set>  The held-out design set to validate the emulator on; needs --fit (emulate)
+  --fit=<file>      Fit definition (YAML) whose masked columns are validated, with its targets'
+                    sigmas, discrepancy sigmas and implausibility cut (emulate)
+  --restarts=<n>    Optimiser restarts per column beyond the first [default: 1] (emulate --train)
+  --seed=<n>        Seed of the optimiser restarts, 0 to 2**32 - 1 [default: 0]; a negative seed
+                    is a usage mistake (exit 2), one above 2**32 - 1 a refused input (exit 1)
+                    (emulate --train)
   --version         Show the version
   --help            Show this help message
 
@@ -62,15 +81,26 @@ capture, or an unexpected exception). For run:
   2  anything else: a failed run or reduction, a failed key skipped without --retry-failed, a
      changed input, a commit or version mismatch, an interruption, an internal error
 For emulate:
-  0  the emulator is fitted and saved
+  0  the emulator is fitted and saved, and validated and its validation written when --validate
+     is given
   1  a refused input: an invalid calibration spec or parameter metadata, a refused extension file
      or column transform, a set name outside the pattern above, an unknown set or one the store
      holds no design for, a stored design that differs from the rebuilt one, a statistic whose
-     kind has no column transform, no usable run, no supported column, a seed outside 0 to
-     2**32 - 1, a store that does not exist, a store locked when the training data is read
-  2  anything else: a usage mistake, an interruption while waiting for a store lock taken during
-     the fit (the fitted emulator is not saved; a lock that is freed is waited for, not refused),
-     an internal error
+     kind has no column transform, no usable run, no supported column, a seed above 2**32 - 1, a
+     store that does not exist, a store locked when the training data is read; with --validate
+     or --emulator: options outside the two forms above (both or neither of --train and
+     --emulator, --emulator without --validate, --validate without --fit or --fit without
+     --validate, --restarts, --seed or --workers with --emulator), an invalid fit definition, a
+     held-out set among the training sets, an unknown or altered emulator, an emulator whose
+     recorded reducer set differs from the spec's current one (a changed statistic, reduction
+     code or extension file), a held-out run that is one of the emulator's training runs (named),
+     no masked column the emulator supports with a held-out value, no usable held-out run, a
+     store locked when the validation starts. A refused validation of a newly fitted emulator
+     leaves the emulator saved, and the message names its id for --emulator
+  2  anything else: a usage mistake (a negative seed among them), an interruption while waiting
+     for a store lock taken during the fit (the fitted emulator is not saved; a lock that is
+     freed is waited for, not refused), an interruption during the save (the save finishes: the
+     emulator is saved), an internal error
 """
 
 import sys
