@@ -315,7 +315,10 @@ class TestLoader(FixtureCase):
         raw = with_fraction(fixture_spec_raw())
         raw["extensions"] = ["EXT/Fraction.py"]
         self.assert_extension_refused(
-            raw, "extensions[0]", "EXT/Fraction.py: differs in case", "ext/fraction.py"
+            raw,
+            "extensions[0]",
+            "EXT/Fraction.py resolves to EXT/Fraction.py, whose name on disk is ext/fraction.py",
+            "in case and Unicode normalisation",
         )
         raw["extensions"] = ["ext/fraction.py"]  # known-good: the spelling on disk
         spec = self.load(raw)
@@ -345,6 +348,13 @@ class TestLoader(FixtureCase):
             self.load(raw)
         self.write_extension("ext/memory_exec.py", "raise MemoryError('full')\n")
         raw["extensions"] = ["ext/memory_exec.py"]
+        with self.assertRaises(MemoryError):
+            self.load(raw)
+        self.write_extension(
+            "ext/memory_register.py",
+            "def register(registry):\n    raise MemoryError('full')\n",
+        )
+        raw["extensions"] = ["ext/memory_register.py"]
         with self.assertRaises(MemoryError):
             self.load(raw)
 

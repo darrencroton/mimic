@@ -47,13 +47,14 @@ Extension files
 An extension file is a Python file inside the repository, named by the spec's top-level
 ``extensions: [path, ...]`` relative to the repository root, that defines ``register(registry)``.
 :func:`load_extension_file` refuses a path unless it resolves (symlinks followed) to a ``.py`` file
-inside the resolved repository root; reads the file's bytes once and takes their SHA-256; compiles
-and executes those same bytes into a fresh module object (never through the import system or its
-file cache); and calls ``register(registry)``. An exception while executing the file or
-``register``, a missing ``register``, or a file that registers nothing, is refused, naming the
-file (a ``SystemExit`` included; only ``KeyboardInterrupt`` and ``MemoryError`` pass through).
-While the file
-executes, its module object is entered in ``sys.modules`` under a unique
+inside the resolved repository root, and refuses one whose resolved components differ from the
+names on disk (in case or Unicode normalisation), so the recorded source, and with it the identity
+key, never depends on how the spec spells the path. It reads the file's bytes once and takes their
+SHA-256; compiles and executes those same bytes into a fresh module object (never through the
+import system or its file cache); and calls ``register(registry)``. An exception while executing
+the file or ``register``, a missing ``register``, or a file that registers nothing, is refused,
+naming the file (a ``SystemExit`` included; only ``KeyboardInterrupt`` and ``MemoryError`` pass
+through). While the file executes, its module object is entered in ``sys.modules`` under a unique
 private name and removed afterwards, whether or not loading succeeded, so a frozen dataclass
 declared in the file under ``from __future__ import annotations`` works.
 
@@ -141,7 +142,7 @@ its assumption in its own documentation.
 Usage:
     registry = Registry()
     registry.register_from("my_module", my_module.register)
-    digest = load_extension_file(registry, repo_root, "path/inside/the/repository.py")
+    source, digest = load_extension_file(registry, repo_root, "path/inside/the/repository.py")
     kind = registry.statistic_kind("some_kind")
 """
 
@@ -667,15 +668,17 @@ def resolve_extension_path(repo_root: Path, relative: Any) -> Path:
 
 
 def _check_spelling(root: Path, path: Path, relative: str) -> None:
-    """Refuse a path whose components differ in case from the names on disk.
+    """Refuse a path whose resolved components differ from the names on disk.
 
-    On a case-insensitive filesystem ``EXT/Kind.py`` resolves to ``ext/kind.py`` with the spelling
-    it was given, so the recorded source, and with it the identity key ``extension:<source>``,
-    would depend on how the spec spells the path. Each component below the root is compared with
-    the names ``os.listdir`` gives for its parent.
+    On a case-insensitive filesystem ``EXT/Kind.py`` resolves to ``ext/kind.py`` keeping the
+    spelling it was given (and a filesystem that normalises Unicode accepts another normalisation
+    of a name), so the recorded source, and with it the identity key ``extension:<source>``,
+    would depend on how the spec spells the path. Each resolved component below the root is
+    compared with the names ``os.listdir`` gives for its parent.
 
     Raises:
-        ExtensionError: Naming the path as given and its spelling on disk.
+        ExtensionError: Naming the path as given, the resolved spelling it was compared with, and
+            the spelling on disk.
     """
     parent = root
     found: list[str] = []
@@ -694,9 +697,11 @@ def _check_spelling(root: Path, path: Path, relative: str) -> None:
         found.append(on_disk)
         parent = parent / on_disk
     if mismatch:
+        resolved = path.relative_to(root).as_posix()
         raise ExtensionError(
-            f"{relative}: differs in case from the file's name on disk, "
-            f"{'/'.join(found)}; spell the path as the files are named"
+            f"{relative} resolves to {resolved}, whose name on disk is {'/'.join(found)}; the "
+            "path's components must match the names on disk exactly (in case and Unicode "
+            "normalisation)"
         )
 
 
