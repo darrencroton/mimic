@@ -81,12 +81,18 @@ settings hash is the first 12 hex digits of the SHA-256 of the canonical JSON of
 
 A written region is never replaced (the plan's decision D1): a wave's sets hold ``region.json``'s
 SHA-256, and a rewritten file (its wall time and change block differ on every run) would leave
-that provenance stale. So the command refuses, before computing anything and again before
-writing, when ``<dir>/region.json`` already exists, naming it: read that region, or choose another
-``--seed``. ``--propose-wave`` is therefore given in the call that writes the region; a wave from
-a region already written needs a new ``--seed``. A refused wave leaves its region written, and a
-wave is never proposed from it again. Whether or not the wave is stored, the store's manifest is
-rewritten after the attempt.
+that provenance stale. So the command refuses, before the sample is computed (the emulator is
+loaded and its training data re-read first) and again before writing, when ``<dir>/region.json``
+already exists, naming it: read that region, or choose another ``--seed``. ``--propose-wave`` is
+therefore given in the call that writes the region; a wave from a region already written needs a
+new ``--seed``. Since a refused wave leaves its region written, and so spends its seed, the wave's
+refusals that do not depend on the region are made before the sample is computed
+(:func:`check_wave_names`, holding the store lock): either name outside the set-name pattern, a
+spec set's name or one differing from a spec set's or a stored set's only in case, or a set
+already stored under either name (under D1 one can only come from another region). The refusals
+that need the region (empty, too few points) come after it is written. Whether or not the wave is
+stored, the store's manifest is rewritten after the attempt; when the wave was refused, a failure
+to rewrite it is reported on stderr and the refusal stands.
 
 Usage:
     with StoreLock(spec.store):
@@ -103,6 +109,7 @@ import io
 import itertools
 import json
 import math
+import sys
 import time
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -1081,6 +1088,15 @@ def propose_wave(
         raise ValueError(f"store {store} is not the spec's store {spec.store}")
     if result.path is None or result.sha256 is None:
         raise RegionError("a wave is drawn from a written region (its file is the provenance)")
+    try:
+        written = sha256_bytes(Path(result.path).read_bytes())
+    except OSError as exc:
+        raise RegionError(f"{result.path}: the region file is unreadable ({exc.strerror})") from exc
+    if written != result.sha256:
+        raise RegionError(
+            f"{result.path}: its SHA-256 is {written}, not the region's {result.sha256}; the "
+            "file is not the one this region wrote, so no wave is drawn from it"
+        )
     for label, count in (("runs", n_runs), ("holdout", n_holdout)):
         if isinstance(count, bool) or not isinstance(count, int) or count < 1:
             raise RegionError(f"--{label} must be a positive integer, found {count!r}")
@@ -1135,6 +1151,31 @@ def propose_wave(
         designs.append((set_name, design, provenance))
     stored = [store_proposed_design(spec, *entry, report) for entry in designs]
     return stored[0], stored[1]
+
+
+def check_wave_names(spec: CalibrationSpec, name: str) -> None:
+    """Refuse, before a region is computed, a wave whose set names ``name`` and ``name-holdout``
+    cannot be stored (the caller holds the store lock): a name outside the set-name pattern, a
+    spec set's name or one differing from a spec set's or a stored set's only in case, or a set
+    already stored under either name (its JSON, or a CSV without it). Under D1 a set already
+    stored under a wave's name can only come from another region, so it is refused outright.
+
+    Raises:
+        SobolDesignError: For the pattern, a spec set's name and the case rule.
+        RegionError: For a set already stored under either name.
+    """
+    for set_name in (name, f"{name}{HOLDOUT_SUFFIX}"):
+        check_set_name(spec, set_name)
+        refuse_spec_set_name(spec, set_name)
+        _refuse_case_variant(spec.store, set_name)
+        directory = spec.store / DESIGNS
+        for path in (directory / f"{set_name}.json", directory / f"{set_name}.csv"):
+            if path.exists():
+                raise RegionError(
+                    f"{path}: a set is already stored as {set_name!r}; a wave's sets are new, and "
+                    "one under that name can only come from another region, so choose another "
+                    "--propose-wave name"
+                )
 
 
 def check_storable(
@@ -1272,7 +1313,8 @@ def region_command(
             refused.
         RegionError: If the settings, the training data's identity, the columns, the previous
             region or the wave are refused (a refused wave leaves the region written), or a
-            region with these settings is already written (refused before computing).
+            region with these settings is already written or a wave's names are refused (both
+            before the sample is computed).
         TrainingError, SobolDesignError: If the training sets or a wave's set are refused.
         StoreLockedError: If the store is locked.
     """
@@ -1287,6 +1329,8 @@ def region_command(
     if previous is not None:
         previous_document, previous_sha256 = read_region(previous)
     with StoreLock(store):
+        if wave is not None:
+            check_wave_names(spec, wave)
         emulator = load_emulator(store, emulator_id)
         training = emulator_training(spec, store, emulator)
     value, _ = resolve_substeps(spec, emulator, substeps)
@@ -1327,8 +1371,18 @@ def region_command(
                 training_set, holdout_set = propose_wave(
                     spec, store, result, wave, int(runs), int(holdout), seed, report
                 )
-            finally:
-                StoreManifest(store).write()
+            except BaseException:
+                # The refusal stands; a failure to rewrite the manifest is only reported.
+                try:
+                    StoreManifest(store).write()
+                except Exception as exc:  # reported; the refusal propagates
+                    print(
+                        f"error: the store's manifest could not be rewritten after the refused "
+                        f"wave ({type(exc).__name__}: {exc})",
+                        file=sys.stderr,
+                    )
+                raise
+            StoreManifest(store).write()
             report(
                 f"wave {training_set.set_name}: {len(training_set.rows)} training rows and "
                 f"{holdout_set.set_name} {len(holdout_set.rows)} hold-out rows, drawn from the "

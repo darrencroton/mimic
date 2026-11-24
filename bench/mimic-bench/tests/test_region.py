@@ -557,6 +557,12 @@ class TestProposeWave(DiscCase):
             self.propose(replace(self.result, path=None, sha256=None))
         with self.assertRaisesRegex(RegionError, "positive integer"):
             self.propose(self.result, holdout=0)
+        # A Region whose recorded SHA-256 is not its file's (stale), or whose file is gone.
+        with self.assertRaisesRegex(RegionError, "not the one this region wrote"):
+            self.propose(replace(self.result, sha256="0" * 64))
+        missing = self.result.path.parent / "missing.json"
+        with self.assertRaisesRegex(RegionError, "the region file is unreadable"):
+            self.propose(replace(self.result, path=missing))
         self.assertFalse((Path(self.spec.store) / "designs").exists())
 
 
@@ -824,8 +830,8 @@ class TestRegionCommand(RegionCommandCase):
 
     def test_known_bad_a_rerun_with_the_same_settings_is_refused_before_computing(self):
         """D1: a second run with the same settings, with or without ``--previous`` naming the
-        first, exits 1 naming the file, which is byte-unchanged; nothing is computed (the region
-        function is never called). Another --seed writes a new directory."""
+        first, exits 1 naming the file, which is byte-unchanged; the sample is never computed (the
+        region function is never called). Another --seed writes a new directory."""
         status, _, err = self.region()
         self.assertEqual(status, 0, err)
         [path] = self.region_files()
@@ -938,19 +944,8 @@ class TestRegionRefusals(RegionCommandCase):
         self.assertEqual(status, 1, err)
         self.assertIn("fewer than the 3 requested", err)
 
-    def test_known_bad_a_holdout_name_holding_another_set_stores_neither(self):
-        """w-holdout already holds another proposed set: the wave exits 1 before either set is
-        stored (w is not), the region stays written, and the manifest, rewritten after the
-        attempt, lists exactly the files under runs/ and designs/."""
-        write_proposed_design(self.spec, "w-holdout", [[0.3, 0.6, 0.2]], seed=5)
-        status, _, err = self.region(
-            "--propose-wave", "w", "--runs", "2", "--holdout", "1", fit=self.wide_path
-        )
-        self.assertEqual(status, 1, err)
-        self.assertIn("a different proposed set is already stored as 'w-holdout'", err)
-        self.assertFalse((self.store / "designs" / "w.csv").exists())
-        self.assertFalse((self.store / "designs" / "w.json").exists())
-        self.assertEqual(len(self.region_files()), 1)
+    def manifest_matches_disk(self):
+        """The manifest lists exactly the files under runs/ and designs/."""
         listed = {
             line.split("  ", 1)[1]
             for line in (self.store / "manifest.sha256").read_text().splitlines()
@@ -962,7 +957,68 @@ class TestRegionRefusals(RegionCommandCase):
             if path.is_file() and not any(part.startswith(".") for part in path.parts)
         }
         self.assertEqual(listed, on_disk)
-        self.assertIn("designs/w-holdout.csv", listed)
+
+    def test_known_bad_wave_names_refused_before_the_sample_is_computed(self):
+        """Each refusal of a wave's names exits 1 before the sample is computed (region() is never
+        called), so no region.json is written and the seed is not spent: NAME-holdout longer than
+        the set-name pattern's 64 characters (NAME 60), a spec set's name, one differing from a
+        spec set's only in case, one whose NAME-holdout differs from a stored set's only in case,
+        a hold-out name holding a stored set (its JSON), and a name holding a CSV without it."""
+        write_proposed_design(self.spec, "w-holdout", [[0.3, 0.6, 0.2]], seed=5)
+        designs = self.store / "designs"
+        (designs / "v.csv").write_text("row_id\n")
+        stored = sorted(path.name for path in designs.iterdir())
+        cases = (
+            ("x" * 60, "x" * 60 + "-holdout"),
+            ("a", "one of the spec's design sets"),
+            ("A", "differs only in case from the spec's design set 'a'"),
+            ("W", "differs only in case from the stored set 'w-holdout'"),
+            ("w", "a set is already stored as 'w-holdout'"),
+            ("v", "a set is already stored as 'v'"),
+        )
+        with mock.patch.object(region_module, "region", side_effect=AssertionError("computed")):
+            for name, fragment in cases:
+                status, out, err = self.region(
+                    "--propose-wave", name, "--runs", "2", "--holdout", "1", fit=self.wide_path
+                )
+                self.assertEqual(status, 1, (name, err))
+                self.assertIn(fragment, err)
+                self.assertNotIn("region of fit definition", out)
+        self.assertEqual(self.region_files(), [])
+        self.assertEqual(sorted(path.name for path in designs.iterdir()), stored)
+
+    def test_a_refused_wave_rewrites_the_manifest_and_its_failure_does_not_mask_it(self):
+        """A wave larger than the sample is refused after the region is written: the manifest is
+        rewritten and lists exactly the files on disk. When the manifest write fails as well, the
+        failure is reported on stderr and the wave's refusal stands (exit 1); after a stored wave,
+        a manifest failure is an error (exit 2)."""
+        wave = ("--n", "2", "--propose-wave", "w", "--runs", "2", "--holdout", "1")
+        status, _, err = self.region(*wave, fit=self.wide_path)
+        self.assertEqual(status, 1, err)
+        self.assertIn("fewer than the 3 requested", err)
+        self.manifest_matches_disk()
+
+        broken = mock.Mock()
+        broken.return_value.write.side_effect = OSError(28, "No space left on device")
+        with mock.patch.object(region_module, "StoreManifest", broken):
+            status, _, err = self.region(*wave, "--seed", "1", fit=self.wide_path)
+            self.assertEqual(status, 1, err)
+            self.assertIn("fewer than the 3 requested", err)
+            self.assertIn("the store's manifest could not be rewritten after the refused wave", err)
+            status, _, err = self.region(
+                "--propose-wave",
+                "w",
+                "--runs",
+                "1",
+                "--holdout",
+                "1",
+                "--seed",
+                "2",
+                fit=self.wide_path,
+            )
+            self.assertEqual(status, 2, err)
+            self.assertIn("No space left on device", err)
+        self.assertTrue((self.store / "designs" / "w.csv").exists())
 
     def test_known_bad_settings_and_forms(self):
         for arguments, fragment in (

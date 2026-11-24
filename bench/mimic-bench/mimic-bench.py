@@ -65,7 +65,7 @@ Stages:
                   proposed sets NAME (--runs rows) and NAME-holdout (--holdout rows), drawn from
                   the non-implausible sample, for run --set and emulate --validate (a refused
                   wave stores neither set). A written region is never replaced: a rerun with the
-                  same settings is refused before anything is computed, so --propose-wave is
+                  same settings is refused before the sample is computed, so --propose-wave is
                   given in the call that writes the region (a wave from a region already written
                   needs a new --seed); give each wave's region a new --seed, since the same seed
                   draws the same sample points and can repeat earlier waves' run keys
@@ -166,11 +166,12 @@ For region:
      recorded reducer set differs from the spec's current one or whose inputs are not the spec's,
      training data whose identity is not the emulator's recorded one, no usable masked column,
      --substeps refused as for sensitivity, --n not a power of two, a seed above 2**32 - 1, --inert
-     outside [0, 1], a region already written with these settings (refused before anything is
+     outside [0, 1], a region already written with these settings (refused before the sample is
      computed; a written region is never replaced), a --previous region that is unreadable or of
      another fit definition or SubSteps, --propose-wave, --runs and --holdout not given together, a
      wave from an empty region or one with fewer non-implausible points than requested (the region
-     is written), a refused wave set name, a locked store
+     is written), a wave set name refused or already holding a set (also before the sample is
+     computed), a locked store
   2  anything else: a usage mistake (a negative seed, --n, --runs, --holdout or --substeps below
      1 among them), an internal error
 """

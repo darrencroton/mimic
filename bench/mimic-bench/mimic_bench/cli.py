@@ -65,7 +65,7 @@ Stages:
                     ``--propose-wave`` it stores the proposed sets ``NAME`` (``--runs`` rows) and
                     ``NAME-holdout`` (``--holdout`` rows) drawn from the non-implausible sample,
                     for ``run --set`` and ``emulate --validate``. A written region is never
-                    replaced: a rerun with the same settings is refused before anything is
+                    replaced: a rerun with the same settings is refused before the sample is
                     computed, so ``--propose-wave`` is given in the call that writes the region (a
                     wave from a region already written needs a new ``--seed``), and each wave's
                     region should use a new ``--seed`` (the same seed draws the same sample points,
@@ -107,11 +107,12 @@ that does not exist, an unknown or altered emulator, an emulator whose recorded 
 differs from the spec's current one or whose inputs are not the spec's, training data whose
 identity is not the emulator's recorded one, no usable masked column, ``--substeps`` refused as for
 ``sensitivity``, ``--n`` not a power of two, a seed above 2**32 - 1, ``--inert`` outside [0, 1], a
-region already written with these settings (refused before computing), a ``--previous`` region that
-is unreadable or of another fit definition or SubSteps, wave options outside their form, a wave from
-an empty region or one with fewer non-implausible points than requested (the region is written), a
-refused wave set name, a locked store); 2 otherwise (a usage mistake, a negative seed or ``--n``,
-``--runs``, ``--holdout`` or ``--substeps`` below 1 among them, an unexpected exception).
+region already written with these settings (refused before the sample is computed), a ``--previous``
+region that is unreadable or of another fit definition or SubSteps, wave options outside their form,
+a wave from an empty region or one with fewer non-implausible points than requested (the region is
+written), a wave set name refused or already holding a set (also before the sample is computed), a
+locked store); 2 otherwise (a usage mistake, a negative seed or ``--n``, ``--runs``, ``--holdout``
+or ``--substeps`` below 1 among them, an unexpected exception).
 """
 
 from __future__ import annotations
