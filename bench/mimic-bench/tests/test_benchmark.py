@@ -1568,11 +1568,14 @@ class TestConfirm(ConfirmCase):
         before = (self.runs_logged(), self.designs())
         copy = self.base / "elsewhere.json"
         copy.write_bytes(path.read_bytes() + b"\n")
+        exact = self.base / "exact-copy.json"
+        exact.write_bytes(path.read_bytes())
         for arguments, fragment in (
             ((path, "0,8"), "box: files 0-8"),
             ((path, "3,1"), "box: files 3-1"),
             ((path, "0,3"), "the spec's own box"),
             ((copy, "0,7"), "not the benchmark.json the spec's store holds"),
+            ((exact, "0,7"), "not the benchmark.json the spec's store holds"),
         ):
             status, _, err = self.confirm(*arguments)
             self.assertEqual(status, 1, err)
@@ -1603,6 +1606,41 @@ class TestConfirm(ConfirmCase):
         self.assertEqual(status, 0, err + out)
         self.assertEqual(self.runs_logged(), runs + 1)
         self.assertEqual(len(self.confirmations()), 1)
+
+    def test_known_bad_a_comparison_failure_after_the_run_exits_2(self):
+        """A failure after the set is stored and run (here the comparison) is never a refused
+        input: exit 2, the run made, no file written."""
+        path = self.benchmark()
+        runs = self.runs_logged()
+        failing = mock.patch.object(
+            benchmark_module, "compare_runs", side_effect=BenchmarkError("other columns")
+        )
+        with failing:
+            status, _, err = self.confirm(path)
+        self.assertEqual(status, 2, err)
+        self.assertIn("is stored but its comparison failed: BenchmarkError: other columns", err)
+        self.assertEqual(self.runs_logged(), runs + 1)
+        self.assertEqual(self.confirmations(), [])
+
+    def test_known_bad_a_confirmation_of_other_inputs_is_refused_before_any_run(self):
+        """A written confirm-<h>.json whose run was planned with other inputs is refused (exit 1)
+        before the set is run, the file untouched and nothing run."""
+        path = self.benchmark()
+        status, _, err = self.confirm(path)
+        self.assertEqual(status, 0, err)
+        [written] = self.confirmations()
+        document = json.loads(written.read_text())
+        document["runs"]["box"]["inputs_sha256"] = "0" * 64
+        edited = (json.dumps(document, indent=2) + "\n").encode()
+        written.write_bytes(edited)
+        runs = self.runs_logged()
+        with mock.patch.object(benchmark_module, "run_set") as run_set:
+            status, _, err = self.confirm(path)
+        self.assertEqual(status, 1, err)
+        self.assertIn("planned with another inputs_sha256", err)
+        run_set.assert_not_called()
+        self.assertEqual(self.runs_logged(), runs)
+        self.assertEqual(written.read_bytes(), edited)
 
     def test_known_bad_a_written_confirmation_of_other_content_is_never_replaced(self):
         path = self.benchmark()

@@ -11,9 +11,10 @@ spec ``tests/specs/mini-store-test.yaml`` (files 0-7, SubSteps in [10, 20], the 
   sigma_disc^2 + V_k`` (``V_k = LOG10E^2 / count``, count 10^6), so each column's chi^2 is
   ``a_k^2`` (:data:`CANDIDATES`);
 * one run each with another executable, other tree-file bytes, another held-fixed template value
-(``GlobalBaryonFraction``), another box (files 0-3), a reduction only under another reducer set (the
-spec's smf_z0 of ``BulgeMass``), and a failed run; and a run directory whose record is not JSON.
-
+  (``GlobalBaryonFraction``), another box (files 0-3), a reduction only under another reducer set
+  (the spec's smf_z0 of ``BulgeMass``), a failed run, and a compatible run whose stored smf_z0
+  reduction its column transform cannot read (one count for 50 columns: an ``ExtensionError``,
+  caught and counted, the scan going on); and a run directory whose record is not JSON.
 
 Worked by hand, with A = (1, 1), B = (0.5, 2) and C = (1.5, 0.5):
 
@@ -191,6 +192,14 @@ class RescoreCase(unittest.TestCase):
         cls.candidates = dict(zip(CANDIDATES, cls.sets["cand"], strict=True))
         for name, key in cls.candidates.items():
             cls.rewrite(key, observed, CANDIDATES[name])
+        # A compatible run whose stored smf_z0 reduction its column transform cannot read.
+        outcome = run(spec, "v-transform", at_substeps_10(rng, 1))
+        assert outcome.status == 0
+        [unreadable] = cls.sets["v-transform"]
+        path = cls.store / "runs" / unreadable / "reductions" / f"{cls.identity}.json"
+        document = json.loads(path.read_text())
+        document["statistics"]["smf_z0"]["counts"] = [1.0]
+        path.write_text(json.dumps(document, indent=2))
         # A run directory whose record is not JSON.
         cls.corrupt = "f" * 64
         (cls.store / "runs" / cls.corrupt).mkdir()
@@ -297,6 +306,10 @@ class TestRescore(RescoreCase):
         )
         self.assertRegex(reasons[failed], r"^not verified \(latest attempt \w+\)$")
         self.assertEqual(reasons[self.corrupt], NO_RECORD)
+        [unreadable] = self.sets["v-transform"]
+        transform = "statistic 'smf_z0': column transform of 'mass_function'"
+        self.assertTrue(reasons[unreadable].startswith(transform), reasons[unreadable])
+        self.assertIn("columns() raised ValueError: 1 stored values for", reasons[unreadable])
         details = {e["key"]: e["detail"] for e in document["incompatible"]["runs"]}
         self.assertIn("GlobalBaryonFraction '0.18', not '0.17'", details[held])
         other_substeps = [k for k in self.sets["train"] if k not in self.train_at_10]
@@ -306,6 +319,7 @@ class TestRescore(RescoreCase):
         self.assertEqual(counts[OTHER_SUBSTEPS], len(other_substeps))
         for reason in (OTHER_EXECUTABLE, OTHER_INPUTS, OTHER_HELD_FIXED, OTHER_BOX, NO_RECORD):
             self.assertEqual(counts[reason], 1)
+        self.assertEqual(counts[reasons[unreadable]], 1)
         self.assertEqual(sum(counts.values()), document["incompatible"]["count"])
         self.assertEqual(
             document["candidates"]["count"] + document["incompatible"]["count"],

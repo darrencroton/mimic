@@ -330,15 +330,18 @@ For confirm:
   1  a refused input, before its set is stored: an invalid calibration spec or parameter metadata,
      a refused extension file, a store that does not exist, a box outside the simulation's files or
      equal to the spec's own, a --benchmark file unreadable, of another layout or spec file,
-     without a best point or not the benchmark.json the store holds in its directory, a recorded
-     point the spec no longer maps to the recorded values, a best run key the spec no longer plans
-     for that point on its own box (a rebuild, changed tree files or template since the benchmark),
-     a best run not stored, not verified or without a reduction, a locked store
+     without a best point or not the benchmark.json the store holds in its directory (a copy
+     elsewhere included), a recorded point the spec no longer maps to the recorded values, a best
+     run key the spec no longer plans for that point on its own box (a rebuild, changed tree files
+     or template since the benchmark), a best run not stored, not verified or without a reduction,
+     a confirm-<h>.json already holding a confirmation run planned with another executable, inputs
+     or reducer set (nothing is run), a locked store
   2  anything else: a usage mistake (--box not two comma-separated non-negative integers among
      them); a missing executable or an unreadable input of either box; after the set is stored, a
      store locked between the steps or another refusal of the run command, a failed run or one
-     without a reduction, a changed input, an interruption, or a confirm-<h>.json already holding
-     another comparison (the set and run stored remain and are reused); an internal error
+     without a reduction or that cannot be read or compared, a changed input, an interruption, or a
+     confirm-<h>.json already holding another comparison (the set and run stored remain and are
+     reused); an internal error
 For rescore:
   0  rescore.json is written (no candidate, or an empty region, included); no Mimic run is started
   1  a refused input: an invalid calibration spec, parameter metadata or fit definition, a refused

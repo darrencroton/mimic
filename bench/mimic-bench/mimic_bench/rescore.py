@@ -28,9 +28,9 @@ but the searched parameters' values is what the spec gives now, read from the ru
   :data:`OTHER_RUN_FILE`, :data:`OTHER_KEY`);
 * then, for a run whose key fields all agree, its columns of F2's statistics are read through
   :func:`mimic_bench.training.run_columns` under the spec's reducer-set identity: a run it refuses
-  (its latest attempt did not pass Mimic's checks, or it has no reduction under the identity) is
-  caught on its own and counted under the refusal's text, the run key replaced by ``<key>``, so one
-  bad stored run never stops the scan.
+  (its latest attempt did not pass Mimic's checks, it has no reduction under the identity, or a
+  column transform cannot read its stored reduction) is caught on its own and counted under the
+  refusal's text, the run key replaced by ``<key>``, so one bad stored run never stops the scan.
 
 A run directory without a readable record is counted under :data:`NO_RECORD` and one whose record
 has no key fields under :data:`NO_KEY_FIELDS`. Each incompatible run is counted once, under its
@@ -87,6 +87,7 @@ from mimic_bench.benchmark import (
     scoring_code_sha256,
 )
 from mimic_bench.calibration_spec import CalibrationSpec, load_calibration_spec
+from mimic_bench.extensions import ExtensionError
 from mimic_bench.fit_definition import FitDefinition, load_fit_definition
 from mimic_bench.multi_emulator import load_emulator
 from mimic_bench.provenance import sha256_bytes
@@ -372,7 +373,9 @@ def scan_runs(
 ) -> Scan:
     """Every stored run, judged compatible with ``expected`` and, when it is, scored under
     ``fit`` (the caller holds the store lock). A run :func:`~mimic_bench.training.run_columns`
-    refuses is counted under the refusal's text, the key replaced by ``<key>``; the scan goes
+    refuses (a :class:`~mimic_bench.training.TrainingError`, or an
+    :class:`~mimic_bench.extensions.ExtensionError` when a column transform cannot read its stored
+    reduction) is counted under the refusal's text, the key replaced by ``<key>``; the scan goes
     on.
 
     Raises:
@@ -392,7 +395,7 @@ def scan_runs(
             columns: RunColumns = run_columns(
                 spec, store, key, statistics, reducer_identity=reducer_identity
             )
-        except TrainingError as exc:
+        except (TrainingError, ExtensionError) as exc:
             reason = str(exc).replace(f"run {key}: ", "").replace(key, "<key>")
             incompatible.append(Incompatible(key, reason))
             continue

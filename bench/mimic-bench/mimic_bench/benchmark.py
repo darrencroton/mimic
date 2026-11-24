@@ -169,16 +169,18 @@ The confirm command (:func:`confirm_command`, ``mimic-bench.py confirm --spec S 
 The spec is loaded and its box replaced in memory (:func:`mimic_bench.calibration_spec.with_box`,
 refused, exit 1, when the box is not within the simulation's files or is the spec's own). The point
 is the one ``benchmark.json`` records (:func:`read_benchmark_best`: the file must be the
-``benchmark.json`` the spec's store holds in its directory, of the same spec file): a one-row
-proposed set ``cf-<h>`` (:func:`confirm_set_name`, ``<h>`` the first 12 hex digits of the SHA-256 of
-the canonical JSON of the benchmark file's SHA-256 and the box, :func:`confirm_hash`) built from its
-recorded unit coordinates at the benchmark's SubSteps (:func:`confirm_design`), so its physical
-values are the benchmark run's bit for bit (checked) and, on the spec's box, its run key is the
-benchmark's best key (checked, holding the store lock, before anything is stored: a rebuild, changed
-tree files or template since the benchmark is refused). On the declared box the run has its own key
-(the box is in the key) and its own reducer-set identity (the volume is in it). Before the set is
-stored, the best run's columns on the spec's box are read (refused, exit 1, when it is not stored,
-verified and reduced) and the declared box's inputs are hashed. The set is stored
+``benchmark.json`` the spec's store holds in its directory, by resolved path and bytes, of the same
+spec file): a one-row proposed set ``cf-<h>`` (:func:`confirm_set_name`, ``<h>`` the first 12 hex
+digits of the SHA-256 of the canonical JSON of the benchmark file's SHA-256 and the box,
+:func:`confirm_hash`) built from its recorded unit coordinates at the benchmark's SubSteps
+(:func:`confirm_design`), so its physical values are the benchmark run's bit for bit (checked) and,
+on the spec's box, its run key is the benchmark's best key (checked, holding the store lock, before
+anything is stored: a rebuild, changed tree files or template since the benchmark is refused). On
+the declared box the run has its own key (the box is in the key) and its own reducer-set identity
+(the volume is in it). Before the set is stored, the best run's columns on the spec's box are read
+(refused, exit 1, when it is not stored, verified and reduced) and the declared box's inputs are
+hashed; a ``confirm-<h>.json`` already written for a run planned with another executable, inputs or
+reducer set is refused then (exit 1, nothing run), not after the run. The set is stored
 (:func:`~mimic_bench.store.store_proposed_set`) and run through the store
 (:func:`~mimic_bench.store.run_set` on the box-overridden spec, checked to plan its key with the
 executable, inputs and reducer set hashed before), with the same lock sequence as a swarm's
@@ -193,9 +195,9 @@ their SHA-256, the two boxes, both runs' keys, reducer-set identities, executabl
 scoring code's SHA-256 and every column; it is never replaced: a rerun whose content equals it but
 for the paths (:data:`CONFIRM_PATH_FIELDS`) writes nothing, and other content stops the command
 (exit 2, the run already made). It exits 0 when the file is written or unchanged; 2 when the run
-fails or has no reduction, the store is locked between the steps or the run command refuses the set
-after it is stored, an input changes, or the run is interrupted (the set and run stored remain and
-are reused).
+fails, has no reduction or cannot be read or compared, the store is locked between the steps or the
+run command refuses the set after it is stored, an input changes, or the run is interrupted (the set
+and run stored remain and are reused).
 
 Usage:
     status = benchmark_command(spec_path, repo_root, fit_path, emulator_id, region_dir)
@@ -229,6 +231,7 @@ from mimic_bench.design import (
     proposed_cells,
     proposed_design,
 )
+from mimic_bench.extensions import ExtensionError
 from mimic_bench.fit_definition import (
     CheckDefinition,
     FitDefinition,
@@ -257,6 +260,7 @@ from mimic_bench.store import (
     RUN_TIMEOUT_S,
     PlannedKeysChanged,
     StoreError,
+    StoreInputs,
     StoreLock,
     StoreLockedError,
     _write_atomic,
@@ -2538,7 +2542,7 @@ def read_benchmark_best(path: Path, spec: CalibrationSpec) -> BenchmarkBest:
             search the spec's parameters, records no unit coordinate in [0, 1], finite physical
             value or positive SubSteps for each, names no benchmark directory (its fit identity
             and settings hash), or is not the ``benchmark.json`` the spec's store holds in that
-            directory (bytes compared).
+            directory (its resolved path and its bytes compared: a copy elsewhere is refused).
     """
     path = Path(path)
     key, digest = _benchmark_best_key(path, spec)
@@ -2573,7 +2577,8 @@ def read_benchmark_best(path: Path, spec: CalibrationSpec) -> BenchmarkBest:
         raise BenchmarkError(f"{path}: records no fit identity and settings hash")
     directory = benchmark_directory(spec.store, fit_identity, digest12)
     held = directory / BENCHMARK_JSON
-    if not held.is_file() or _file_sha256(held) != digest:
+    same_file = held.is_file() and path.resolve() == held.resolve()
+    if not same_file or _file_sha256(held) != digest:
         raise BenchmarkError(
             f"{path}: not the benchmark.json the spec's store holds at {held} (a confirmation "
             "is written beside the store's own benchmark)"
@@ -2771,6 +2776,66 @@ def _differences(existing: bytes, document: Mapping[str, Any], fields) -> list[s
     return sorted(key for key in set(old) | set(new) if old.get(key) != new.get(key))
 
 
+def _confirmation(
+    spec: CalibrationSpec,
+    box_spec: CalibrationSpec,
+    best: BenchmarkBest,
+    set_name: str,
+    spec_columns: RunColumns,
+    box_columns: RunColumns,
+    key: str,
+    expected: Mapping[str, str],
+    inputs: StoreInputs,
+    spec_identity: str,
+) -> dict[str, Any]:
+    """The confirmation's document from the two runs' columns (:func:`compare_runs`,
+    :func:`confirm_document`).
+
+    Raises:
+        BenchmarkError: If the two runs give other columns, or a file cannot be read.
+        ValueError: If a value is not JSON-able.
+    """
+    compared = compare_runs(spec_columns, box_columns)
+    runs = {
+        "spec_box": {
+            "key": best.key,
+            "reducer_set_identity": spec_identity,
+            "executable_sha256": inputs.executable_sha256,
+            "inputs_sha256": inputs.inputs_sha256,
+        },
+        "box": {"key": key, **expected},
+    }
+    scoring_code = sha256_bytes(
+        canonical_json(code_sha256(spec, list(spec.statistics))).encode("utf-8")
+    )
+    return confirm_document(spec, box_spec, best, set_name, runs, scoring_code, compared)
+
+
+def _refuse_other_confirmation(path: Path, expected: Mapping[str, str]) -> None:
+    """Refuse, before anything is stored or run, a written ``confirm-<h>.json`` whose
+    confirmation run was planned with another executable, inputs or reducer set than
+    ``expected`` (its comparison would differ, and a written confirmation is never replaced).
+
+    Raises:
+        BenchmarkError: If the file exists and is not a confirmation, or records another value.
+    """
+    if not path.exists():
+        return
+    try:
+        recorded = json.loads(_read_bytes(path).decode("utf-8"))["runs"]["box"]
+        if not isinstance(recorded, dict):
+            raise TypeError("runs.box is not a mapping")
+    except (UnicodeDecodeError, ValueError, KeyError, TypeError) as exc:
+        raise BenchmarkError(f"{path}: exists and is not a confirmation file ({exc!r})") from exc
+    differing = [name for name, value in expected.items() if recorded.get(name) != value]
+    if differing:
+        raise BenchmarkError(
+            f"{path} already holds a confirmation whose run was planned with another "
+            f"{', '.join(differing)} (a rebuild, changed tree files or a reducer edit); a written "
+            "confirmation is never replaced, so move it aside to confirm again; nothing was run"
+        )
+
+
 def confirm_command(
     spec_path: Path,
     repo_root: Path,
@@ -2795,15 +2860,18 @@ def confirm_command(
             (:func:`read_benchmark_best`), the box is the spec's own, the spec's design mapping
             no longer gives the recorded point, or the spec now plans another key for the point
             on its own box than the benchmark's best (a rebuild, changed tree files or template
-            since the benchmark) (all before any set is stored).
+            since the benchmark), or ``confirm-<h>.json`` already holds a confirmation whose run
+            was planned with another executable, inputs or reducer set (all before any set is
+            stored).
         TrainingError: If the benchmark's best run is not stored, not verified or has no
             reduction under the spec's reducer set (before any set is stored).
         StoreLockedError: If the store is locked before the set is stored.
         StoreError: If the executable is missing or an input of either box cannot be read, or
             the run command stops on a changed input (``PlannedKeysChanged`` among them).
         BenchmarkStopped: If, after the set is stored, the store is locked between the steps or
-            the run command refuses the set, the run fails or has no reduction, or
-            ``confirm-<h>.json`` already holds a comparison of other content (exit 2).
+            the run command refuses the set, the run fails, has no reduction or cannot be read or
+            compared (a column transform's refusal among them), or ``confirm-<h>.json`` already
+            holds a comparison of other content (exit 2).
         BenchmarkInterrupted: If SIGINT or SIGTERM halted the run.
     """
     spec = load_calibration_spec(Path(spec_path), Path(repo_root))
@@ -2847,6 +2915,7 @@ def confirm_command(
             "inputs_sha256": box_inputs.inputs_sha256,
             "reducer_set_identity": reducer_set_identity(box_spec, box_inputs.helpers),
         }
+        _refuse_other_confirmation(path, expected)
     report(
         f"confirm the best run {best.key} of {best.path} (SHA-256 {best.sha256[:12]}) on tree "
         f"files {box_spec.box.first_file}-{box_spec.box.last_file} (the spec's box "
@@ -2891,23 +2960,27 @@ def confirm_command(
                 statistics,
                 reducer_identity=expected["reducer_set_identity"],
             )
-    except (StoreLockedError, TrainingError) as exc:
+    except (StoreLockedError, TrainingError, ExtensionError) as exc:
         raise BenchmarkStopped(f"confirm: the run {key} cannot be read: {exc}") from exc
-    compared = compare_runs(spec_columns, box_columns)
-    runs = {
-        "spec_box": {
-            "key": best.key,
-            "reducer_set_identity": spec_identity,
-            "executable_sha256": inputs.executable_sha256,
-            "inputs_sha256": inputs.inputs_sha256,
-        },
-        "box": {"key": key, **expected},
-    }
-    scoring_code = sha256_bytes(
-        canonical_json(code_sha256(spec, list(spec.statistics))).encode("utf-8")
-    )
-    document = confirm_document(spec, box_spec, best, set_name, runs, scoring_code, compared)
-    data = (json.dumps(document, indent=2, allow_nan=False) + "\n").encode("utf-8")
+    try:
+        document = _confirmation(
+            spec,
+            box_spec,
+            best,
+            set_name,
+            spec_columns,
+            box_columns,
+            key,
+            expected,
+            inputs,
+            spec_identity,
+        )
+        data = (json.dumps(document, indent=2, allow_nan=False) + "\n").encode("utf-8")
+    except ValueError as exc:  # after the run: never a refused input (exit 2)
+        raise BenchmarkStopped(
+            f"confirm: the run {key} is stored but its comparison failed: "
+            f"{type(exc).__name__}: {exc}"
+        ) from exc
     try:
         with StoreLock(store):
             if path.exists():

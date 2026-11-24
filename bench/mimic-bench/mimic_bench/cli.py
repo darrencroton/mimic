@@ -194,21 +194,23 @@ is verified and reduced and ``confirm-<h>.json`` is written or already holds the
 for a refused input, before its set is stored (an invalid calibration spec or parameter metadata, a
 refused extension file, a store that does not exist, a box outside the simulation's files or equal
 to the spec's own, a ``--benchmark`` file unreadable, of another layout or spec file, without a best
-point, or not the ``benchmark.json`` the store holds in its directory, a recorded point the spec no
-longer maps to the recorded values, a best run key the spec no longer plans for that point on its
-own box (a rebuild, changed tree files or template since the benchmark), a best run not stored, not
-verified or without a reduction, a locked store); 2 otherwise (a usage mistake, ``--box`` not two
-comma-separated non-negative integers among them; a missing executable or an unreadable input of
-either box; after the set is stored, a store locked between the steps or another refusal of the run
-command, a failed run or one without a reduction, a changed input, an interruption, or a
-``confirm-<h>.json`` already holding another comparison; an unexpected exception). ``rescore`` exits
-0 when ``rescore.json`` is written, no candidate or an empty region included; 1 for a refused input
-(an invalid calibration spec, parameter metadata or fit definition, a refused extension file, a
-store that does not exist, an unknown or altered emulator, an emulator of another reducer set or
-inputs, training data whose identity is not the emulator's recorded one, ``--substeps`` refused as
-for ``sensitivity``, ``--n`` not a power of two, a seed above 2**32 - 1, a locked store); 2
-otherwise (a usage mistake, a missing executable or an unreadable input, the store's run count
-changed during the rescore, an unexpected exception).
+point, or not the ``benchmark.json`` the store holds in its directory (a copy elsewhere included), a
+recorded point the spec no longer maps to the recorded values, a best run key the spec no longer
+plans for that point on its own box (a rebuild, changed tree files or template since the benchmark),
+a best run not stored, not verified or without a reduction, a ``confirm-<h>.json`` already holding a
+confirmation run planned with another executable, inputs or reducer set, a locked store); 2
+otherwise (a usage mistake, ``--box`` not two comma-separated non-negative integers among them; a
+missing executable or an unreadable input of either box; after the set is stored, a store locked
+between the steps or another refusal of the run command, a failed run or one without a reduction or
+that cannot be read or compared, a changed input, an interruption, or a ``confirm-<h>.json`` already
+holding another comparison; an unexpected exception). ``rescore`` exits 0 when ``rescore.json`` is
+written, no candidate or an empty region included; 1 for a refused input (an invalid calibration
+spec, parameter metadata or fit definition, a refused extension file, a store that does not exist,
+an unknown or altered emulator, an emulator of another reducer set or inputs, training data whose
+identity is not the emulator's recorded one, ``--substeps`` refused as for ``sensitivity``, ``--n``
+not a power of two, a seed above 2**32 - 1, a locked store); 2 otherwise (a usage mistake, a missing
+executable or an unreadable input, the store's run count changed during the rescore, an unexpected
+exception).
 """
 
 from __future__ import annotations
