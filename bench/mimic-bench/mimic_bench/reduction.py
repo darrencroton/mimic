@@ -11,7 +11,12 @@ mass labels (:data:`MASS_LABELS`) go through Mimic's ``mass_to_msun`` at the run
 ``Hubble_h`` and arrive in Msun; ``Msun/yr`` (:data:`RATE_LABEL`) is taken as already h-free; any
 other label arrives unconverted when the statistic's kind lists it in its ``raw_units``, and is
 refused otherwise, naming the property and the label. Every galaxy of the snapshot is passed,
-whatever its type.
+whatever its type, in a read-only array.
+
+Kinds. A kind's ``reduce`` that raises anything but a ``ReductionError`` is refused as one, naming
+the statistic, the kind and the exception's type, as is a result that is not a mapping or that
+JSON cannot write with NaN as null; a target kind's model edges must be as many finite, strictly
+increasing values as were declared. Each is a failed reduction, never an internal error.
 
 Coordinates. A statistic's bin edges are declared in its target's coordinates; they are brought
 into model coordinates by its target kind's ``model_coordinate`` at the simulation's ``hubble_h``
@@ -50,7 +55,7 @@ import math
 import re
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Mapping
 
 import h5py
 import mimic_bench.extensions as extensions
@@ -60,7 +65,7 @@ import numpy as np
 from mimic_bench import reducers
 from mimic_bench.calibration_spec import OBSERVATIONS_MODULE, CalibrationSpec, Statistic
 from mimic_bench.component_contracts import CoordinateContext
-from mimic_bench.extensions import STATISTIC_KIND, Field, ReduceContext
+from mimic_bench.extensions import STATISTIC_KIND, Field, ReduceContext, is_strictly_increasing
 from mimic_bench.provenance import sha256_bytes
 from mimic_bench.reducers import VOLUME_UNITS, ReductionError, physical_volume
 from mimic_bench.statistics import MimicHelpers, StatisticError, load_mimic_helpers, property_unit
@@ -179,7 +184,8 @@ def model_edges(spec: CalibrationSpec, statistic: Statistic) -> tuple[float, ...
     simulation's ``hubble_h``; a statistic without a target declares them in model coordinates.
 
     Raises:
-        ReductionError: If the target kind refuses to convert them, naming the statistic.
+        ReductionError: Naming the statistic, if the target kind refuses to convert them, or its
+            result is not as many finite, strictly increasing edges as were declared.
     """
     if statistic.edges is None:
         return None
@@ -192,7 +198,21 @@ def model_edges(spec: CalibrationSpec, statistic: Statistic) -> tuple[float, ...
         )
     except ReductionError as exc:
         raise ReductionError(f"statistic {statistic.name!r}: {exc}") from exc
-    return tuple(float(edge) for edge in edges)
+    try:
+        converted = [float(edge) for edge in edges]
+    except (TypeError, ValueError):
+        converted = None
+    if (
+        converted is None
+        or len(converted) != len(statistic.edges)
+        or not is_strictly_increasing(converted)
+    ):
+        raise ReductionError(
+            f"statistic {statistic.name!r}: target kind {statistic.target_kind!r} gave model "
+            f"edges {edges!r} for the declared {list(statistic.edges)!r}; it must give as many "
+            "finite, strictly increasing edges"
+        )
+    return tuple(converted)
 
 
 def _volume(spec: CalibrationSpec) -> dict[str, Any]:
@@ -246,11 +266,12 @@ def _list_or_none(values: tuple[float, ...] | None) -> list[float] | None:
 def reduction_extension_hashes(spec: CalibrationSpec) -> dict[str, str]:
     """The SHA-256 of each extension file that registered a statistic kind the spec uses, by
     ``extension:<path>``."""
+    files = dict(spec.extension_hashes)
     hashes = {}
     for statistic in spec.statistics:
         source = spec.registry.entry(STATISTIC_KIND, statistic.kind).source
-        if source in spec.extension_hashes:
-            hashes[f"{EXTENSION_PREFIX}{source}"] = spec.extension_hashes[source]
+        if source in files:
+            hashes[f"{EXTENSION_PREFIX}{source}"] = files[source]
     return hashes
 
 
@@ -336,6 +357,14 @@ def _read_snapshots(
     return catalogues
 
 
+def _read_only(values: np.ndarray) -> np.ndarray:
+    """A read-only float64 array of ``values`` (a view, or a copy when the type differs), so a
+    kind that changes it in place raises instead of altering another statistic's input."""
+    array = np.asarray(values, dtype=np.float64).view()
+    array.setflags(write=False)
+    return array
+
+
 def _field(
     values: np.ndarray,
     label: str,
@@ -349,15 +378,33 @@ def _field(
     values = np.asarray(values, dtype=np.float64)
     if label in MASS_LABELS:
         converted = np.asarray(helpers.output_schema.mass_to_msun(values, label, run.hubble_h))
-        return Field(converted.astype(np.float64, copy=False), label, "Msun", True)
+        return Field(_read_only(converted), label, "Msun", True)
     if label == RATE_LABEL:
-        return Field(values, label, RATE_LABEL, True)
+        return Field(_read_only(values), label, RATE_LABEL, True)
     if label in raw_units:
-        return Field(values, label, label, False)
+        return Field(_read_only(values), label, label, False)
     raise ReductionError(
         f"{where}: unit label {label!r} is not supported (a mass label {list(MASS_LABELS)} or "
         f"{RATE_LABEL!r}, or a label the statistic's kind lists in raw_units: {list(raw_units)})"
     )
+
+
+def _kind_result(result: Any) -> dict[str, Any]:
+    """A kind's ``reduce`` result, checked: a mapping that serialises as JSON with every NaN
+    written as null (:func:`reduction_json`'s rule).
+
+    Raises:
+        ReductionError: If it is not a mapping, or holds a value JSON cannot write (an infinity, an
+            object).
+    """
+    if not isinstance(result, Mapping):
+        raise ReductionError(f"reduce() returned {type(result).__name__}, not a mapping")
+    result = dict(result)
+    try:
+        json.dumps(_jsonable(result), allow_nan=False)
+    except (TypeError, ValueError) as exc:
+        raise ReductionError(f"reduce() returned a result JSON cannot write ({exc})") from exc
+    return result
 
 
 def reduce_run(spec: CalibrationSpec, output_dir: Path, run_info: RunInfo) -> Reduction:
@@ -420,9 +467,15 @@ def reduce_run(spec: CalibrationSpec, output_dir: Path, run_info: RunInfo) -> Re
                 redshifts=dict(zip(statistic.snapshots, statistic.redshifts, strict=True)),
                 edges=None if entry["edges"] is None else tuple(entry["edges"]),
             )
-            results[statistic.name] = dict(kind.reduce(statistic.definition, fields, context))
+            results[statistic.name] = _kind_result(
+                kind.reduce(statistic.definition, fields, context)
+            )
         except ReductionError as exc:
             raise ReductionError(f"{where}: {exc}") from exc
+        except Exception as exc:  # a kind's own fault, refused as a failed reduction
+            raise ReductionError(
+                f"{where}: statistic kind {statistic.kind!r} raised {type(exc).__name__}: {exc}"
+            ) from exc
     run = {
         "hubble_h": run_info.hubble_h,
         "box_size": run_info.box_size,

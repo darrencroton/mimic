@@ -46,9 +46,10 @@ Each conversion is checked in two layers, in this order:
    which the loader recomputes at the simulation's ``hubble_h`` and refuses unless it agrees to
    :data:`WITNESS_TOLERANCE` (absolute for a log function, relative for a linear one).
 
-``function: none`` takes only a ``note`` (and a ``scale``, but on ``x``); ``convert_density``
-takes no IMF shift; ``table_h`` is required when the sidecar does not state one; a witness of a
-``none`` column, or a second witness of one column, is refused.
+``function: none`` takes only a ``note`` and, for a value or error column, the required
+``scale`` (``x`` takes none); ``convert_density`` takes no IMF shift; ``table_h`` is required when
+the sidecar does not state one; a witness of a ``none`` column, or a second witness of one column,
+is refused.
 
 Usage:
     register(registry)  # through mimic_bench.builtin_components

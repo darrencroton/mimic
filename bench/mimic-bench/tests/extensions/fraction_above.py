@@ -11,9 +11,11 @@ The outside-kind control of the bench's modularity. A spec that lists this file 
 
 and each run is reduced, per snapshot, to the number of galaxies ``n`` and the number ``above``
 whose value exceeds the threshold (strictly). The threshold is in the units the core hands the
-kind: h-free ``Msun`` for a mass, ``Msun/yr`` for a rate, and, for a dimensionless property (the
-schema label ``none``, which this kind lists in ``raw_units``), the value as the run wrote it. Any
-other label (a position's ``Mpc/h``, say) is refused by the core before the kind sees it. It has no
+kind: h-free ``Msun`` for a mass, ``Msun/yr`` for a rate, and, for a dimensionless property, the
+value as the run wrote it. Mimic's output schema labels a dimensionless property
+``dimensionless`` (``Type``, in ``src/core/core_properties.yaml``); the bench's synthetic outputs
+label one ``none``; this kind lists both in ``raw_units``. Any other label (a position's
+``Mpc/h``, say) is refused by the core before the kind sees it. It has no
 bins; its columns are one per snapshot, its values the linear fraction ``above / n``.
 
 It registers only a statistic kind, as the file-split rule requires of a reduction-side file; its
@@ -32,8 +34,9 @@ from mimic_bench.extensions import TargetNeeds
 KIND_NAME = "fraction_above"
 """The kind's registered name."""
 
-RAW_UNITS = ("none",)
-"""The schema unit labels this kind accepts unconverted: a dimensionless property."""
+RAW_UNITS = ("dimensionless", "none")
+"""The schema unit labels this kind accepts unconverted: a dimensionless property, as Mimic labels
+it and as the bench's synthetic outputs label it."""
 
 
 @dataclass(frozen=True)

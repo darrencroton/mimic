@@ -49,6 +49,7 @@ from mimic_bench.extensions import (  # noqa: E402
     Registry,
     TargetNeeds,
     load_extension_file,
+    resolve_extension_path,
 )
 from mimic_bench.reducers import ReductionError  # noqa: E402
 from mimic_bench.reduction import (  # noqa: E402
@@ -272,7 +273,8 @@ class TestLoader(FixtureCase):
         self.assertIsNone(statistic.target)
         self.assertEqual(spec.extensions, (FRACTION_FILE,))
         digest = hashlib.sha256(FRACTION_SOURCE.read_bytes()).hexdigest()
-        self.assertEqual(spec.extension_hashes, {FRACTION_FILE: digest})
+        self.assertEqual(spec.extension_hashes, ((FRACTION_FILE, digest),))
+        hash(spec.extension_hashes)  # a tuple of pairs: the frozen spec holds no mutable map
         self.assertEqual(
             spec.registry.entry(STATISTIC_KIND, "fraction_above").source, FRACTION_FILE
         )
@@ -384,16 +386,150 @@ class TestLoader(FixtureCase):
         raw["extensions"] = [FRACTION_FILE, f"./{FRACTION_FILE}"]
         self.assert_extension_refused(raw, "extensions[1]", "listed twice")
 
-    def test_a_kind_breaking_its_contract_is_refused(self):
-        """A kind whose needs say bins but which declares no edges is refused at load."""
-        text = FRACTION_SOURCE.read_text().replace(
-            'TargetNeeds("snapshots", "linear", "one_per_column")',
-            'TargetNeeds("bins", "linear", "one_per_column")',
-        )
-        self.write_extension("ext/broken_kind.py", text)
+    def broken_kind(self, name: str, patch: str) -> dict:
+        """A spec using a test-local copy of fraction_above with ``patch`` appended (a method
+        replaced on its class before ``register`` runs)."""
+        relative = self.write_extension(f"ext/{name}.py", FRACTION_SOURCE.read_text() + patch)
         raw = with_fraction(fixture_spec_raw())
-        raw["extensions"] = ["ext/broken_kind.py"]
-        self.assert_extension_refused(raw, "statistics[5]", "a bins layout, and only it, has edges")
+        raw["extensions"] = [relative]
+        return raw
+
+    def test_a_kind_breaking_its_contract_is_refused(self):
+        """Known-bad, one per check of the kind's answers at load, each naming the spec, the
+        statistic, the kind and the file that registered it."""
+        cases = {
+            "snapshots empty": (
+                "FractionAbove.snapshots = lambda self, d: ()\n",
+                "snapshots() gave ()",
+            ),
+            "snapshots repeated": (
+                "FractionAbove.snapshots = lambda self, d: (4, 4)\n",
+                "snapshots() gave (4, 4)",
+            ),
+            "snapshot out of range": (
+                "FractionAbove.snapshots = lambda self, d: (5,)\n",
+                "snapshots() gave (5,)",
+            ),
+            "properties empty": (
+                "FractionAbove.properties = lambda self, d: ()\n",
+                "properties() names no property",
+            ),
+            "raw_units not strings": (
+                "FractionAbove.raw_units = lambda self, d: (1,)\n",
+                "raw_units() gave (1,)",
+            ),
+            "edges not increasing": (
+                "FractionAbove.declared_edges = lambda self, d: (1.0, 0.0)\n",
+                "declared_edges() gave (1.0, 0.0)",
+            ),
+            "needs not TargetNeeds": (
+                "FractionAbove.target_needs = lambda self, d: 'snapshots'\n",
+                "not a TargetNeeds",
+            ),
+            "bins without edges": (
+                "FractionAbove.target_needs = lambda self, d: TargetNeeds('bins', 'linear', "
+                "'one_per_column')\n",
+                "a bins layout, and only it, has edges",
+            ),
+            "identity not JSON-able": (
+                "FractionAbove.identity = lambda self, d: {'x': object()}\n",
+                "identity() is not canonical JSON-able data",
+            ),
+            "identity not finite": (
+                "FractionAbove.identity = lambda self, d: {'x': float('nan')}\n",
+                "identity() is not canonical JSON-able data",
+            ),
+        }
+        for index, (label, (patch, fragment)) in enumerate(cases.items()):
+            with self.subTest(case=label):
+                raw = self.broken_kind(f"broken{index}", patch)
+                self.assert_extension_refused(
+                    raw,
+                    "statistics[5]: statistic kind 'fraction_above'",
+                    f"(ext/broken{index}.py)",
+                    fragment,
+                )
+
+    def test_an_exception_in_a_kinds_code_at_load_is_an_extension_error(self):
+        """Known-bad: parse raising KeyError, a method raising, TargetNeeds' own refusal, each
+        refused naming the spec, the statistic and the source file; a refusal through ctx
+        passes unchanged (a CalibrationSpecError)."""
+        cases = {
+            "parse": (
+                "FractionAbove.parse = lambda self, e, c: {}['missing']\n",
+                "parse() raised KeyError",
+            ),
+            "properties": (
+                "FractionAbove.properties = lambda self, d: 1 / 0\n",
+                "properties() raised ZeroDivisionError",
+            ),
+            "needs": (
+                "FractionAbove.target_needs = lambda self, d: TargetNeeds('snapshots', 'ln', "
+                "'one_per_column')\n",
+                "target_needs() raised ExtensionError: TargetNeeds.value_scale",
+            ),
+        }
+        for label, (patch, fragment) in cases.items():
+            with self.subTest(case=label):
+                raw = self.broken_kind(f"raising_{label}", patch)
+                self.assert_extension_refused(
+                    raw,
+                    "statistics[5]: statistic kind 'fraction_above'",
+                    f"ext/raising_{label}.py",
+                    fragment,
+                )
+        raw = self.broken_kind(
+            "refusing", "FractionAbove.parse = lambda self, e, c: c.refuse('threshold', 'no')\n"
+        )
+        self.assert_spec_refused(raw, "statistics[5].threshold: no")
+
+    def test_an_exception_in_a_target_kinds_parse_is_an_extension_error(self):
+        """Known-bad: a test-local target kind whose parse raises, naming its file."""
+        relative = self.write_extension(
+            "ext/target.py",
+            "class Raising:\n"
+            "    name = 'raising'\n"
+            "    default = False\n"
+            "    provides = frozenset()\n"
+            "    def parse(self, entry, needs, definition, ctx):\n"
+            "        raise RuntimeError('target parse broke')\n"
+            "    def model_coordinate(self, target, values, ctx):\n"
+            "        return values\n"
+            "    def observed(self, target, columns, error_model):\n"
+            "        return None\n"
+            "def register(registry):\n"
+            "    registry.register_target_kind(Raising())\n",
+        )
+        raw = fixture_spec_raw()
+        raw["extensions"] = [relative]
+        raw["statistics"][0]["target"] = {"kind": "raising"}
+        self.assert_extension_refused(
+            raw,
+            "statistics[0].target: target kind 'raising' (ext/target.py)",
+            "parse() raised RuntimeError: target parse broke",
+        )
+
+    def test_a_path_that_cannot_be_resolved(self):
+        """Known-bad: an embedded NUL, directly and through a spec naming extensions[0]."""
+        with self.assertRaises(ExtensionError) as caught:
+            resolve_extension_path(self.root, "ext/bad\x00name.py")
+        self.assertIn("not a usable path", str(caught.exception))
+        raw = with_fraction(fixture_spec_raw())
+        raw["extensions"] = ["ext/bad\x00name.py"]
+        self.assert_extension_refused(raw, "extensions[0]", "not a usable path")
+
+    def test_a_system_exit_while_executing_or_registering(self):
+        """Known-bad: sys.exit(0) at execution, and in register, refuse the file (exit 1 later),
+        never end the process."""
+        for name, text in (
+            ("exits", "import sys\nsys.exit(0)\n"),
+            ("exits_in_register", "import sys\ndef register(registry):\n    sys.exit(0)\n"),
+        ):
+            with self.subTest(file=name):
+                relative = self.write_extension(f"ext/{name}.py", text)
+                raw = with_fraction(fixture_spec_raw())
+                raw["extensions"] = [relative]
+                self.assert_extension_refused(raw, f"ext/{name}.py", "raised SystemExit")
 
     def test_load_extension_file_returns_the_source_and_the_hash_of_the_bytes_run(self):
         registry = Registry()
@@ -458,6 +594,15 @@ class TestOutsideKindReduction(FixtureCase):
             reduce_run(spec, output, info).statistics["mf"]["counts"].tolist(), [2, 1, 1]
         )
 
+    def test_mimics_dimensionless_label_is_passed_unconverted(self):
+        """Known-good: Type labelled ``dimensionless``, as Mimic labels it, gives the same counts
+        as with ``none``."""
+        spec = self.load(with_fraction(fixture_spec_raw()))
+        output, info = self.output(units={**UNITS, "Type": "dimensionless"})
+        result = reduce_run(spec, output, info).statistics["frac"]
+        self.assertEqual((result["n"].tolist(), result["above"].tolist()), ([6, 2], [3, 1]))
+        self.assertEqual(result["units"], "dimensionless")
+
     def test_counts_of_a_mass_converted_to_h_free_msun(self):
         """Known-good: MassField (1e10 Msun/h, converted to Msun) above 10^9.1 Msun at snapshot 4:
         log10 masses 9.05, 9.105, 9.15, 9.25, zero and 8.5 give 3 above of 6. Unconverted (in
@@ -480,7 +625,12 @@ class TestOutsideKindReduction(FixtureCase):
         with self.assertRaises(ReductionError) as caught:
             reduce_run(spec, output, info)
         message = str(caught.exception)
-        for fragment in ("'frac'", "Type at snapshot 4", "'Mpc/h'", "raw_units: ['none']"):
+        for fragment in (
+            "'frac'",
+            "Type at snapshot 4",
+            "'Mpc/h'",
+            "raw_units: ['dimensionless', 'none']",
+        ):
             self.assertIn(fragment, message)
 
     def test_a_kind_without_the_label_in_raw_units_is_refused_it(self):
@@ -492,6 +642,105 @@ class TestOutsideKindReduction(FixtureCase):
         with self.assertRaises(ReductionError) as caught:
             reduce_run(spec, output, info)
         self.assertIn("unit label 'none' is not supported", str(caught.exception))
+
+
+class TestKindFaultsAtReduction(FixtureCase):
+    """A kind's faults while reducing are failed reductions naming the statistic and the kind."""
+
+    def reduce_with(self, name: str, patch: str):
+        relative = self.write_extension(f"ext/{name}.py", FRACTION_SOURCE.read_text() + patch)
+        raw = with_fraction(fixture_spec_raw())
+        raw["extensions"] = [relative]
+        spec = self.load(raw)
+        output, info = self.output()
+        with self.assertRaises(ReductionError) as caught:
+            reduce_run(spec, output, info)
+        return str(caught.exception)
+
+    def test_an_exception_from_reduce(self):
+        message = self.reduce_with(
+            "divides", "FractionAbove.reduce = lambda self, d, f, c: 1 / 0\n"
+        )
+        for fragment in ("'frac'", "statistic kind 'fraction_above'", "ZeroDivisionError"):
+            self.assertIn(fragment, message)
+
+    def test_an_in_place_change_of_a_field(self):
+        """The arrays are read-only, so an in-place change raises and is refused."""
+        patch = (
+            "def _bump(self, d, fields, ctx):\n"
+            "    fields[4]['Type'].values[:] += 1\n"
+            "    return {}\n"
+            "FractionAbove.reduce = _bump\n"
+        )
+        message = self.reduce_with("bumps", patch)
+        self.assertIn("ValueError", message)
+        self.assertIn("read-only", message)
+
+    def test_a_result_that_is_not_a_mapping_or_not_json(self):
+        cases = {
+            "list": ("FractionAbove.reduce = lambda self, d, f, c: [1]\n", "not a mapping"),
+            "infinity": (
+                "FractionAbove.reduce = lambda self, d, f, c: {'x': float('inf')}\n",
+                "JSON cannot write",
+            ),
+            "object": (
+                "FractionAbove.reduce = lambda self, d, f, c: {'x': object()}\n",
+                "JSON cannot write",
+            ),
+        }
+        for label, (patch, fragment) in cases.items():
+            with self.subTest(case=label):
+                message = self.reduce_with(f"result_{label}", patch)
+                self.assertIn("'frac'", message)
+                self.assertIn(fragment, message)
+
+    def test_a_nan_in_the_result_is_accepted(self):
+        """Known-good: NaN is written as null, as n06's empty median bins are."""
+        relative = self.write_extension(
+            "ext/nan.py",
+            FRACTION_SOURCE.read_text()
+            + "FractionAbove.reduce = lambda self, d, f, c: {'x': float('nan')}\n",
+        )
+        raw = with_fraction(fixture_spec_raw())
+        raw["extensions"] = [relative]
+        output, info = self.output()
+        result = reduce_run(self.load(raw), output, info).statistics["frac"]
+        self.assertTrue(np.isnan(result["x"]))
+
+    def test_a_target_kinds_model_edges_are_checked(self):
+        """Known-bad: model edges of the wrong length, not finite, or decreasing are refused
+        naming the statistic; the identity cannot be formed."""
+        cases = {
+            "short": "values[:-1]",
+            "not finite": "(float('nan'),) * len(values)",
+            "decreasing": "tuple(reversed(values))",
+        }
+        for index, (label, expression) in enumerate(cases.items()):
+            with self.subTest(case=label):
+                relative = self.write_extension(
+                    f"ext/coordinate{index}.py",
+                    f"class Shifty:\n"
+                    f"    name = 'shifty{index}'\n"
+                    "    default = False\n"
+                    "    provides = frozenset()\n"
+                    "    def parse(self, entry, needs, definition, ctx):\n"
+                    "        return None\n"
+                    "    def model_coordinate(self, target, values, ctx):\n"
+                    f"        return {expression}\n"
+                    "    def observed(self, target, columns, error_model):\n"
+                    "        return None\n"
+                    "def register(registry):\n"
+                    "    registry.register_target_kind(Shifty())\n",
+                )
+                raw = fixture_spec_raw()
+                raw["extensions"] = [relative]
+                raw["statistics"][0]["target"] = {"kind": f"shifty{index}"}
+                spec = self.load(raw)
+                with self.assertRaises(ReductionError) as caught:
+                    reducer_set_definition(spec)
+                message = str(caught.exception)
+                self.assertIn("statistic 'mf'", message)
+                self.assertIn("finite, strictly increasing", message)
 
 
 class TestIdentity(FixtureCase):
@@ -549,7 +798,7 @@ class TestIdentity(FixtureCase):
         raw["extensions"].append(relative)
         spec = self.load(raw)
         base = self.identity(spec)
-        self.assertIn(relative, spec.extension_hashes)
+        self.assertIn(relative, dict(spec.extension_hashes))
         path = self.root / relative
         path.write_text(path.read_text() + "\n# an edit\n")
         self.assertEqual(self.identity(self.load(raw)), base)
@@ -574,7 +823,7 @@ class TestIdentity(FixtureCase):
                 self.assertEqual(set(entry), core)
                 self.assertEqual(entry["volume"], volume)
         by_name = {entry["name"]: entry for entry in definition["statistics"]}
-        self.assertEqual(by_name["frac"]["raw_units"], ["none"])
+        self.assertEqual(by_name["frac"]["raw_units"], ["dimensionless", "none"])
         self.assertEqual(by_name["frac"]["kind"], "fraction_above")
         self.assertIsNone(by_name["frac"]["edges"])
         self.assertEqual(
@@ -743,6 +992,39 @@ class TestRunCommand(unittest.TestCase):
             self.assertEqual(frac["n"], [400])
             self.assertTrue(0 < frac["above"][0] < 400)
             self.assertIn(f"extension:{FRACTION_FILE}", document["code"])
+
+    def test_a_kind_that_raises_is_a_failed_reduction_then_skipped(self):
+        """Known-bad: a test-local fraction_above whose reduce raises. The run verifies, its
+        reduction fails (exit 2, the attempt failed with failed_reduction the identity); a second
+        command skips the failed key (exit 2) under slice 1's policy."""
+        raw = raw_mini_spec()
+        status, out, err, root = self.command(raw)
+        self.assertEqual(status, 0, out + err)
+        relative = "ext/raising_reduce.py"
+        (root / "ext").mkdir()
+        (root / relative).write_text(
+            FRACTION_SOURCE.read_text() + "FractionAbove.reduce = lambda self, d, f, c: 1 / 0\n"
+        )
+        raw["extensions"] = [relative]
+        raw["statistics"].append(fraction_statistic(snapshots=[63]))
+        status, out, err, _ = self.command(raw, root)
+        self.assertEqual(status, 2, out + err)
+        spec = load_calibration_spec(self.base / "spec.yaml", root)
+        identity = reducer_set_identity(spec, load_mimic_helpers(root))
+        records = [
+            json.loads(path.read_text())
+            for path in sorted((self.base / "store" / "runs").glob("*/record.json"))
+        ]
+        self.assertEqual(len(records), 2)
+        for record in records:
+            attempt = record["attempts"][-1]
+            self.assertEqual(attempt["status"], "failed")
+            self.assertEqual(attempt["failed_reduction"], identity)
+            failure = record["reduction_failures"][identity]
+            self.assertIn("statistic kind 'fraction_above' raised ZeroDivisionError", failure)
+        status, out, err, _ = self.command(raw, root)
+        self.assertEqual(status, 2, out + err)
+        self.assertIn("skipped failed 2", out + err)
 
     def test_a_bad_extension_file_exits_1(self):
         raw = raw_mini_spec()

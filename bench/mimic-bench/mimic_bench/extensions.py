@@ -51,7 +51,8 @@ inside the resolved repository root; reads the file's bytes once and takes their
 and executes those same bytes into a fresh module object (never through the import system or its
 file cache); and calls ``register(registry)``. An exception while executing the file or
 ``register``, a missing ``register``, or a file that registers nothing, is refused, naming the
-file. While the file executes, its module object is entered in ``sys.modules`` under a unique
+file (a ``SystemExit`` included; only ``KeyboardInterrupt`` passes through). While the file
+executes, its module object is entered in ``sys.modules`` under a unique
 private name and removed afterwards, whether or not loading succeeded, so a frozen dataclass
 declared in the file under ``from __future__ import annotations`` works.
 
@@ -78,10 +79,14 @@ reducer-set identity hashes (``identity``), and reduces a run's galaxies to its 
 * ``name``: the kind's name, the value of a statistic's ``kind`` key;
 * ``parse(entry, ctx) -> definition``: validate the statistic's mapping and return its
   definition, a frozen value (a frozen dataclass, say). ``entry`` holds every key of the
-  ``statistics`` entry except the common keys :data:`COMMON_STATISTIC_KEYS` (``name``, ``kind``,
-  ``target``), which the core reads. A refusal goes through ``ctx.refuse(key, message)``
+  ``statistics`` entry except the spec loader's common keys, which the core reads: today
+  ``name``, ``kind`` and ``target``; any common key added later is the loader's too
+  (:data:`mimic_bench.calibration_spec.COMMON_STATISTIC_KEYS` lists them), so a kind never sees
+  one. A refusal goes through ``ctx.refuse(key, message)``
   (:class:`ParseContext`), which raises the spec loader's ``CalibrationSpecError`` naming the spec
-  file and the dotted key;
+  file and the dotted key. Any other exception a kind's methods raise while the spec is loaded is
+  refused as an :class:`ExtensionError` naming the spec, the statistic and the file that
+  registered the kind;
 * ``snapshots(definition)``: the snapshots it is computed at, a non-empty tuple of distinct
   integers, in the spec's order;
 * ``properties(definition)``: the output fields it reads, a non-empty tuple of names;
@@ -98,8 +103,12 @@ reducer-set identity hashes (``identity``), and reduces a run's galaxies to its 
 * ``reduce(definition, fields, ctx)``: the statistic's result for one run, a JSON-able mapping
   (numpy arrays and scalars allowed; NaN is written as null) stored as that statistic's entry in
   the reduction file. ``fields`` maps each of :meth:`snapshots` to a mapping from each of
-  :meth:`properties` to a :class:`Field`; ``ctx`` is a :class:`ReduceContext`. A value that cannot
-  be reduced is refused by raising ``mimic_bench.reducers.ReductionError`` (a ``ValueError``);
+  :meth:`properties` to a :class:`Field`, whose array is read-only (a kind copies before it
+  changes values, so no statistic alters another's input); ``ctx`` is a :class:`ReduceContext`. A
+  value that cannot be reduced is refused by raising ``mimic_bench.reducers.ReductionError`` (a
+  ``ValueError``); the core turns any other exception from ``reduce`` into a ``ReductionError``
+  naming the statistic, the kind and the exception's type, and refuses a result that is not a
+  mapping or does not serialise as JSON with NaN written as null (an infinity, say);
 * ``output_space(definition)``: one line naming the units of its training values, for reports.
 
 The core checks a kind's answers when the spec is loaded: ``snapshots`` valid for the simulation,
@@ -174,9 +183,6 @@ ERROR_MODEL_ATTRIBUTES = ("name", "requires", "scales", "parse", "sigma")
 
 COLUMN_TRANSFORM_ATTRIBUTES = ("columns",)
 """The attributes a column transform must have."""
-
-COMMON_STATISTIC_KEYS = ("name", "kind", "target")
-"""The keys of a ``statistics`` entry the core reads; a kind's ``parse`` sees every other key."""
 
 LAYOUTS = ("bins", "snapshots")
 """:attr:`TargetNeeds.layout`: one column per declared bin, or one column per snapshot."""
@@ -626,18 +632,25 @@ def resolve_extension_path(repo_root: Path, relative: Any) -> Path:
         The resolved path (symlinks followed).
 
     Raises:
-        ExtensionError: If the path is not a non-empty relative string, or it does not resolve to
-            an existing ``.py`` file inside the resolved repository root.
+        ExtensionError: If the path is not a non-empty relative string, cannot be resolved (an
+            ``OSError`` or ``ValueError``, such as an embedded NUL), or does not resolve to an
+            existing ``.py`` file inside the resolved repository root.
     """
     if not isinstance(relative, str) or not relative.strip():
         raise ExtensionError(f"expected a path relative to the repository root, found {relative!r}")
-    if Path(relative).is_absolute():
-        raise ExtensionError(f"{relative}: must be relative to the repository root")
-    root = Path(repo_root).resolve()
-    path = (root / relative).resolve()
+    try:
+        if Path(relative).is_absolute():
+            raise ExtensionError(f"{relative!r}: must be relative to the repository root")
+        root = Path(repo_root).resolve()
+        path = (root / relative).resolve()
+        is_file = path.is_file()
+    except (OSError, ValueError) as exc:
+        if isinstance(exc, ExtensionError):
+            raise
+        raise ExtensionError(f"{relative!r}: not a usable path ({exc})") from exc
     if not path.is_relative_to(root):
         raise ExtensionError(f"{relative}: resolves to {path}, outside the repository root {root}")
-    if not path.is_file():
+    if not is_file:
         raise ExtensionError(f"{relative}: no such file ({path})")
     if path.suffix != ".py":
         raise ExtensionError(f"{relative}: not a .py file ({path})")
@@ -676,7 +689,9 @@ def load_extension_file(registry: Registry, repo_root: Path, relative: Any) -> t
     try:
         try:
             exec(compile(data, str(path), "exec"), module.__dict__)  # noqa: S102 (the contract)
-        except Exception as exc:
+        except KeyboardInterrupt:
+            raise
+        except BaseException as exc:  # SystemExit too: any exception refuses the file
             raise ExtensionError(
                 f"{source}: executing the extension file raised {type(exc).__name__}: {exc}"
             ) from exc
@@ -687,7 +702,9 @@ def load_extension_file(registry: Registry, repo_root: Path, relative: Any) -> t
             registry.register_from(source, register)
         except ExtensionError:
             raise
-        except Exception as exc:
+        except KeyboardInterrupt:
+            raise
+        except BaseException as exc:  # SystemExit too
             raise ExtensionError(
                 f"{source}: register(registry) raised {type(exc).__name__}: {exc}"
             ) from exc

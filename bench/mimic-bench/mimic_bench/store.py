@@ -1367,6 +1367,8 @@ def run_command(
 
     Raises:
         CalibrationSpecError, MetadataError: If the spec or its metadata is refused.
+        ExtensionError: If an extension file the spec names, or a component it registers, is
+            refused while the spec is loaded.
         SobolDesignError: If the set's name does not match :data:`SET_NAME_PATTERN` (refused
             before any file is written), the set is unknown, or the stored design differs from
             the rebuilt one.

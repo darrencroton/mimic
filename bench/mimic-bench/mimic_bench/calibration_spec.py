@@ -45,7 +45,7 @@ Statistics and targets are components. Each load builds its own registry
 (:mod:`mimic_bench.builtin_components`), then each file ``extensions`` lists, in order
 (:func:`mimic_bench.extensions.load_extension_file`; a refused file raises
 :class:`~mimic_bench.extensions.ExtensionError` naming the spec, ``extensions[i]`` and the file).
-The loader reads a statistic's common keys (:data:`~mimic_bench.extensions.COMMON_STATISTIC_KEYS`:
+The loader reads a statistic's common keys (:data:`COMMON_STATISTIC_KEYS`:
 ``name``, unique; ``kind``, a registered statistic kind; ``target``, optional) and hands every
 other key to the kind's ``parse``, which validates them through a context whose refusals name the
 spec file and dotted key; the kind's answers are checked against its contract
@@ -95,7 +95,6 @@ from typing import Any, Callable, NoReturn, Sequence
 import yaml
 from mimic_bench.component_contracts import target_columns
 from mimic_bench.extensions import (
-    COMMON_STATISTIC_KEYS,
     STATISTIC_KIND,
     TARGET_KIND,
     ExtensionError,
@@ -140,6 +139,11 @@ HELD_SWITCH = "a switch"
 HELD_BY_RANGES = "held by the parameter ranges"
 HELD_NOT_RANGED = "not in the parameter ranges (the spec has no switches)"
 """Why a :class:`HeldValue` is held."""
+
+COMMON_STATISTIC_KEYS = ("name", "kind", "target")
+"""The keys of a ``statistics`` entry the loader reads itself; a statistic kind's ``parse`` sees
+every other key. The loader owns this list (it is not hashed into the reducer-set identity), so a
+common key added later never re-keys a stored reduction."""
 
 VOLUME_UNITS = "Mpc/h"
 """The box-size units the volume is computed in; the volume is in this unit cubed."""
@@ -339,7 +343,8 @@ class CalibrationSpec:
             sorted by snapshot.
         extensions: The extension files the spec loaded, in spec order, each as its path
             relative to the resolved repository root.
-        extension_hashes: The SHA-256 of each extension file's bytes, by that path.
+        extension_hashes: ``(path, sha256)`` for each extension file, in spec order: the SHA-256
+            of the bytes it executed.
         registry: The components this load may use: the built-ins, then the extension files'.
             Every later step resolves a statistic's kind and target kind through it.
     """
@@ -361,7 +366,7 @@ class CalibrationSpec:
     store: Path
     snapshot_redshifts: tuple[tuple[int, float], ...]
     extensions: tuple[str, ...]
-    extension_hashes: dict[str, str]
+    extension_hashes: tuple[tuple[str, str], ...]
     registry: Registry = field(compare=False, repr=False)
 
 
@@ -392,6 +397,10 @@ def load_calibration_spec(path: Path, repo_root: Path) -> CalibrationSpec:
     Raises:
         CalibrationSpecError: On any refusal described in the module docstring; the message
             starts with ``path`` and names the dotted key at fault.
+        ExtensionError: If an extension file is refused (naming ``extensions[i]`` and the file),
+            or a component's code raises or breaks its contract while the spec is loaded (naming
+            the statistic and the file that registered the component); the message starts with
+            ``path``.
     """
     path = Path(path)
     repo_root = Path(repo_root)
@@ -1033,20 +1042,39 @@ def _parse_edges(raw: Any, path: str) -> tuple[float, ...]:
     return edges
 
 
+def _component(where: str, method: str, call: Callable[[], Any]) -> Any:
+    """Call a component's method while the spec is loaded.
+
+    A :class:`CalibrationSpecError` (a refusal through the context) passes through unchanged; any
+    other exception is refused as an :class:`~mimic_bench.extensions.ExtensionError` naming
+    ``where`` (the spec, the statistic and the component with the file that registered it), the
+    method and the exception's type.
+    """
+    try:
+        return call()
+    except CalibrationSpecError:
+        raise
+    except Exception as exc:
+        raise ExtensionError(f"{where}: {method} raised {type(exc).__name__}: {exc}") from exc
+
+
 def _kind_answers(
     kind: Any, definition: Any, simulation: _SimulationInfo, where: str
 ) -> tuple[tuple[int, ...], tuple[float, ...] | None, TargetNeeds]:
     """The kind's snapshots, declared edges and needs, each checked against the contract.
 
+    Args:
+        where: The spec file, the statistic's dotted key and the kind with its source.
+
     Raises:
-        ExtensionError: Naming the statistic and the kind, if an answer breaks the contract of
+        ExtensionError: Naming ``where``, if a method raises or an answer breaks the contract of
             :class:`~mimic_bench.extensions.StatisticKind`.
     """
 
     def broken(message: str) -> NoReturn:
-        raise ExtensionError(f"{where}: statistic kind {kind.name!r}: {message}")
+        raise ExtensionError(f"{where}: {message}")
 
-    snapshots = kind.snapshots(definition)
+    snapshots = _component(where, "snapshots()", lambda: kind.snapshots(definition))
     total = len(simulation.scale_factors)
     if (
         not isinstance(snapshots, (tuple, list))
@@ -1057,19 +1085,19 @@ def _kind_answers(
     ):
         broken(f"snapshots() gave {snapshots!r}, not distinct snapshots of the simulation")
     for method in ("properties", "raw_units"):
-        values = getattr(kind, method)(definition)
+        values = _component(where, f"{method}()", lambda m=method: getattr(kind, m)(definition))
         if not isinstance(values, (tuple, list)) or not all(
             isinstance(v, str) and v.strip() for v in values
         ):
             broken(f"{method}() gave {values!r}, not a tuple of non-empty strings")
         if method == "properties" and not values:
             broken("properties() names no property")
-    edges = kind.declared_edges(definition)
+    edges = _component(where, "declared_edges()", lambda: kind.declared_edges(definition))
     if edges is not None:
         if not is_strictly_increasing(edges):
             broken(f"declared_edges() gave {edges!r}, not strictly increasing finite numbers")
         edges = tuple(float(edge) for edge in edges)
-    needs = kind.target_needs(definition)
+    needs = _component(where, "target_needs()", lambda: kind.target_needs(definition))
     if not isinstance(needs, TargetNeeds):
         broken(f"target_needs() gave {needs!r}, not a TargetNeeds")
     if (needs.layout == "bins") != (edges is not None):
@@ -1077,8 +1105,9 @@ def _kind_answers(
             f"target_needs() gives the layout {needs.layout!r} but declared_edges() gives "
             f"{'no edges' if edges is None else 'edges'}; a bins layout, and only it, has edges"
         )
+    identity = _component(where, "identity()", lambda: kind.identity(definition))
     try:
-        json.dumps(kind.identity(definition), sort_keys=True, allow_nan=False)
+        json.dumps(identity, sort_keys=True, allow_nan=False)
     except (TypeError, ValueError) as exc:
         broken(f"identity() is not canonical JSON-able data ({exc})")
     return tuple(snapshots), edges, needs
@@ -1106,7 +1135,12 @@ def _parse_target(
         if component is None:
             raise _Refusal(f"{path}.kind: required, since no registered target kind is the default")
     body = {key: value for key, value in entry.items() if key != "kind"}
-    return component.name, component.parse(body, needs, definition, target_context)
+    source = registry.entry(TARGET_KIND, component.name).source
+    where = f"{target_context.source}: {path}: target kind {component.name!r} ({source})"
+    target = _component(
+        where, "parse()", lambda: component.parse(body, needs, definition, target_context)
+    )
+    return component.name, target
 
 
 def _parse_statistic(
@@ -1130,8 +1164,10 @@ def _parse_statistic(
     kind = registry.statistic_kind(kind_name)
     context = _EntryContext(source, path, kind_name, simulation)
     entry = {key: value for key, value in raw.items() if key not in COMMON_STATISTIC_KEYS}
-    definition = kind.parse(entry, context)
-    snapshots, edges, needs = _kind_answers(kind, definition, simulation, f"{source}: {path}")
+    origin = registry.entry(STATISTIC_KIND, kind_name).source
+    where = f"{source}: {path}: statistic kind {kind_name!r} ({origin})"
+    definition = _component(where, "parse()", lambda: kind.parse(entry, context))
+    snapshots, edges, needs = _kind_answers(kind, definition, simulation, where)
     redshifts = tuple(1.0 / simulation.scale_factors[s] - 1.0 for s in snapshots)
     target_kind, target = None, None
     if "target" in raw:
@@ -1161,18 +1197,19 @@ def _parse_statistic(
 
 def _load_extensions(
     raw: Any, registry: Registry, repo_root: Path, source: Path
-) -> tuple[tuple[str, ...], dict[str, str]]:
+) -> tuple[tuple[str, ...], tuple[tuple[str, str], ...]]:
     """Load the spec's extension files into ``registry``, in spec order.
 
     Returns:
-        Each file's path relative to the resolved repository root, and its SHA-256 by that path.
+        Each file's path relative to the resolved repository root, and ``(path, sha256)`` for
+        each, in spec order.
 
     Raises:
         ExtensionError: Naming the spec file, ``extensions[i]`` and the extension file, if a file
             is refused (see :func:`mimic_bench.extensions.load_extension_file`) or listed twice.
     """
     if raw is None:
-        return (), {}
+        return (), ()
     root = Path(repo_root).resolve()
     hashes: dict[str, str] = {}
     for index, relative in enumerate(_list(raw, "extensions", non_empty=False)):
@@ -1185,7 +1222,7 @@ def _load_extensions(
         except ExtensionError as exc:
             raise ExtensionError(f"{where}: {exc}") from exc
         hashes[file] = digest
-    return tuple(hashes), hashes
+    return tuple(hashes), tuple(hashes.items())
 
 
 def _parse(
