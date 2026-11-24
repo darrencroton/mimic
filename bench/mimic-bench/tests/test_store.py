@@ -948,19 +948,35 @@ class TestInputsHash(StoreCase):
         return self.root / "simulations" / "mini-millennium" / "mini-millennium.a_list"
 
     def test_inputs_sha256_is_worked_out_from_the_tree_files_and_the_scale_factor_list(self):
-        """Known-good: the fake tree files are empty, so each SHA-256 is that of b"" (e3b0c442...);
-        the document {"scale_factors": SHA-256 of the a_list bytes, "tree_files": {name: digest}}
-        in canonical JSON (sorted keys, no spaces) is hashed again. Every key carries it."""
+        """Known-good: trees_063.1 holds b"one" and trees_063.6 b"six" (distinct bytes, so a
+        file paired with another file's digest fails); the other six are empty, each SHA-256
+        that of b"" (e3b0c442...). The document {"scale_factors": SHA-256 of the a_list bytes,
+        "tree_files": {name: its own digest}} in canonical JSON (sorted keys, no spaces) is hashed
+        again. Every key carries it."""
+        contents = {name: b"" for name in self.TREES}
+        contents.update({"trees_063.1": b"one", "trees_063.6": b"six"})
+        for name, data in contents.items():
+            self.tree(name).write_bytes(data)
         empty = sha256(b"")
         self.assertEqual(empty[:8], "e3b0c442")
+        self.assertEqual(len({sha256(data) for data in contents.values()}), 3)
         document = {
             "scale_factors": sha256(self.a_list().read_bytes()),
-            "tree_files": {name: empty for name in self.TREES},
+            "tree_files": {name: sha256(data) for name, data in contents.items()},
         }
         expected = sha256(json.dumps(document, sort_keys=True, separators=(",", ":")).encode())
         inputs = store_module.prepare_inputs(self.spec())
         self.assertEqual(dict(inputs.tree_sha256), document["tree_files"])
         self.assertEqual(inputs.inputs_sha256, expected)
+        # Known-bad: the two non-empty files' digests swapped give another digest.
+        swapped = dict(document["tree_files"])
+        swapped["trees_063.1"], swapped["trees_063.6"] = (
+            swapped["trees_063.6"],
+            swapped["trees_063.1"],
+        )
+        self.assertNotEqual(
+            store_module.inputs_digest(swapped, document["scale_factors"]), expected
+        )
         self.assertEqual(
             store_module.inputs_digest(document["tree_files"], document["scale_factors"]),
             expected,

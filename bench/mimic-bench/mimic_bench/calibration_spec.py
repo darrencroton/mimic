@@ -27,8 +27,10 @@ The spec is a YAML mapping with these top-level keys, all required but ``substep
 ``substeps`` and ``switches`` are optional, for packages without them:
 
 * without ``substeps``, ``SubSteps`` is held at the template's value: the template must carry it
-  as an integer of at least 1 (or the spec is refused under ``substeps``), every run file keeps
-  it and the design has no SubSteps column;
+  as a positive integer written in ASCII digits, as the run file keeps its text
+  (:func:`is_held_substeps_text` on the template read with ``BaseLoader``, the rule
+  :mod:`mimic_bench.runfile` applies too; otherwise the spec is refused under ``substeps``), every
+  run file keeps it and the design has no SubSteps column;
 * with ``switches``, every template ``modules.parameters`` key must be a parameter-ranges entry or
   a switch (a key that is neither is refused); without it, every template key the parameter
   ranges do not list is held at the template's value.
@@ -668,11 +670,8 @@ def _observations() -> ModuleType:
 # The repository side: template, simulation metadata and tables.
 
 
-def _read_template(
-    raw: Any, repo_root: Path, model: str, simulation: str
-) -> tuple[Path, dict, dict]:
-    """Resolve the template, check its model and simulation, and return it with its parameters
-    and its whole content."""
+def _read_template(raw: Any, repo_root: Path, model: str, simulation: str) -> tuple[Path, dict]:
+    """Resolve the template, check its model and simulation, and return it with its parameters."""
     text = _text(raw, "template")
     if Path(text).is_absolute():
         raise _Refusal(f"template: must be relative to the repository root, found {text!r}")
@@ -688,7 +687,7 @@ def _read_template(
     parameters = _dig(content, ("modules", "parameters"))
     if not isinstance(parameters, dict):
         raise _Refusal(f"template: {template} has no modules.parameters mapping")
-    return template, parameters, content
+    return template, parameters
 
 
 def _read_simulation(repo_root: Path, simulation: str) -> _SimulationInfo:
@@ -891,25 +890,44 @@ def _as_text(value: Any) -> str:
     return str(value)
 
 
-def _held_substeps(content: dict, template: Path) -> HeldValue:
+def is_held_substeps_text(value: Any) -> bool:
+    """Whether a template's ``SubSteps``, as ``BaseLoader`` reads it (its written text), can be
+    held: a positive integer written in ASCII digits. The one rule the loader and
+    :mod:`mimic_bench.runfile` both apply, so a template refused by one is refused by the other
+    (``+10`` or ``0x0A``, which the core schema would read as 10, are refused; a quoted ``"10"``
+    is accepted, its text being ``10``)."""
+    return isinstance(value, str) and value.isascii() and value.isdigit() and int(value) >= 1
+
+
+def _held_substeps(template: Path) -> HeldValue:
     """``SubSteps`` held at the template's value, for a spec without ``substeps``.
 
+    The template is read again with ``BaseLoader``, as the run-file builder reads it, and its
+    ``SubSteps`` text must pass :func:`is_held_substeps_text`; the value listed is its integer.
+
     Raises:
-        _Refusal: Under ``substeps``, when the template has no ``SubSteps`` or it is not an
-            integer of at least 1.
+        _Refusal: Under ``substeps``, when the template has no ``SubSteps`` or its text does not
+            pass :func:`is_held_substeps_text`.
     """
-    if SUBSTEPS_KEY not in content:
+    try:
+        content = yaml.load(template.read_bytes().decode("utf-8"), Loader=yaml.BaseLoader)
+    except (OSError, UnicodeDecodeError, yaml.YAMLError) as exc:
+        raise _Refusal(
+            f"substeps: cannot read {template} as the run files read it ({exc})"
+        ) from exc
+    if not isinstance(content, dict) or SUBSTEPS_KEY not in content:
         raise _Refusal(
             f"substeps: the spec has none, so {SUBSTEPS_KEY} is held at the template's value, "
             f"but {template} has no {SUBSTEPS_KEY}"
         )
     value = content[SUBSTEPS_KEY]
-    if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+    if not is_held_substeps_text(value):
         raise _Refusal(
             f"substeps: the spec has none, so {SUBSTEPS_KEY} is held at the template's value, "
-            f"but {template} gives {SUBSTEPS_KEY} {value!r}, not an integer of at least 1"
+            f"but {template} gives {SUBSTEPS_KEY} {value!r}, not an integer of at least 1 "
+            "written in ASCII digits"
         )
-    return HeldValue(SUBSTEPS_KEY, value, HELD_NO_SUBSTEPS)
+    return HeldValue(SUBSTEPS_KEY, int(value), HELD_NO_SUBSTEPS)
 
 
 def _held_parameters(
@@ -1397,7 +1415,7 @@ def _parse(raw: Any, source: Path, repo_root: Path) -> CalibrationSpec:
     _check_keys(raw, "", required, OPTIONAL_TOP_LEVEL_KEYS)
     model = _text(raw["model"], "model")
     simulation_name = _text(raw["simulation"], "simulation")
-    template, template_parameters, template_content = _read_template(
+    template, template_parameters = _read_template(
         raw["template"], repo_root, model, simulation_name
     )
     simulation = _read_simulation(repo_root, simulation_name)
@@ -1407,7 +1425,7 @@ def _parse(raw: Any, source: Path, repo_root: Path) -> CalibrationSpec:
     if "substeps" in raw:
         substeps = _parse_substeps(raw["substeps"])
     else:
-        held_fixed.append(_held_substeps(template_content, template))
+        held_fixed.append(_held_substeps(template))
     parameters = _parse_parameters(raw["parameters"], repo_root, model, template)
     inert = _parse_inert(raw["inert_control"], template_parameters)
     switches = None

@@ -210,7 +210,10 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument(
         "--retry-failed",
         action="store_true",
-        help="re-run each key whose last attempt failed (default: report and skip it, exit 2)",
+        help="re-run, as a new attempt, each key whose last attempt failed: a failed run, or a "
+        "failed reduction under this command's reducer set (a reduction failed only under another "
+        "reducer set, with kept output, is re-reduced, not skipped); without it such a key is "
+        "reported, skipped and counted, and run exits 2",
     )
     run.set_defaults(handler=_run_run)
     return parser

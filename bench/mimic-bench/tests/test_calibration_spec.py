@@ -44,6 +44,7 @@ from mimic_bench.calibration_spec import (  # noqa: E402
     Substeps,
     Switch,
     Witness,
+    is_held_substeps_text,
     load_calibration_spec,
 )
 from mimic_bench.design import SUBSTEPS_COLUMN, sobol_columns, sobol_design  # noqa: E402
@@ -966,6 +967,41 @@ class TestHeldSubstepsRunFilesAndDesign(unittest.TestCase):
         self.assertEqual(document["SubSteps"], "10")
         self.assertEqual(self.spec.held_fixed[0], HeldValue("SubSteps", 10, HELD_NO_SUBSTEPS))
         check_calibration_template(self.template, self.spec)
+
+    def test_the_loader_and_the_run_file_builder_apply_one_held_substeps_rule(self):
+        """``+10`` and ``0x0A`` (read as 10 by the core schema, but not ASCII digits as the run
+        file keeps them) are refused by both at load and by the run-file checks; a quoted
+        ``"10"`` (text 10) is accepted by both and held at 10."""
+        original = self.template_path.read_text()
+        self.assertIn("SubSteps: 10\n", original)
+        row = sobol_design(self.spec, "test").rows[0]
+        for written, accepted in (("+10", False), ("0x0A", False), ('"10"', True)):
+            with self.subTest(written=written):
+                self.template_path.write_text(
+                    original.replace("SubSteps: 10\n", f"SubSteps: {written}\n")
+                )
+                template = parse_template(self.template_path.read_bytes(), self.template_path)
+                self.assertEqual(is_held_substeps_text(template["SubSteps"]), accepted)
+                if accepted:
+                    spec = load_calibration_spec(self.held_path, self.root)
+                    self.assertEqual(
+                        spec.held_fixed[0], HeldValue("SubSteps", 10, HELD_NO_SUBSTEPS)
+                    )
+                    check_calibration_template(template, spec)
+                    document = build_calibration_run_file(
+                        template, spec, self.values(row), None, "/out"
+                    )
+                    self.assertEqual(document["SubSteps"], "10")
+                    continue
+                with self.assertRaises(CalibrationSpecError) as caught:
+                    load_calibration_spec(self.held_path, self.root)
+                self.assertIn("substeps:", str(caught.exception))
+                self.assertIn(repr(written), str(caught.exception))
+                with self.assertRaises(RunFileError):
+                    check_calibration_template(template, self.spec)
+                with self.assertRaises(RunFileError):
+                    build_calibration_run_file(template, self.spec, self.values(row), None, "/out")
+        self.template_path.write_text(original)
 
     def test_a_substeps_value_that_disagrees_with_the_spec_is_refused(self):
         """Known-bad: a row SubSteps for a spec without substeps, None for one with it, and a

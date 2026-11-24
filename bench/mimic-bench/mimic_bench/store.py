@@ -321,7 +321,7 @@ class StoreInputs:
         mimic_root: The Mimic checkout (the spec's ``repo_root``), absolute.
         template: The run-file template as read with ``BaseLoader``.
         helpers: Mimic's reader and unit conversion.
-        files: Per role (``executable``, ``template``, ``simulation_info``,
+        files: Per role (``executable``, ``template``, ``simulation_info``, ``scale_factors``,
             ``helper:<name>``), the path read and its SHA-256.
         tree_directory: The directory the runs read their tree files from.
         trees: The tree directory and files as :func:`mimic_bench.capture.tree_state` found them.

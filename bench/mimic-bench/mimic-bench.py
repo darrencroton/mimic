@@ -36,8 +36,9 @@ Options:
   --design=<csv>    A design table to capture instead of the spec's (the columns `design` writes)
   --keep=<n>        Keep the raw output of the set's first n rows after reduction (run)
   --retry-failed    Re-run, as a new attempt, each key whose last attempt failed (a failed run, or a
-                    failed reduction under this command's reducer set); without it such a key is
-                    reported, skipped and counted, and run exits 2 (run)
+                    failed reduction under this command's reducer set; a reduction failed only
+                    under another reducer set, with kept output, is re-reduced, not skipped);
+                    without it such a key is reported, skipped and counted, and run exits 2 (run)
   --version         Show the version
   --help            Show this help message
 

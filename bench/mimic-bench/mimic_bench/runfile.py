@@ -39,7 +39,7 @@ from pathlib import Path
 from typing import Any, Mapping, Sequence
 
 import yaml
-from mimic_bench.calibration_spec import CalibrationSpec
+from mimic_bench.calibration_spec import CalibrationSpec, is_held_substeps_text
 from mimic_bench.spec import Spec
 
 PARAMETERS_PATH = ("modules", "parameters")
@@ -353,8 +353,9 @@ def check_calibration_template(template: Mapping[str, Any], spec: CalibrationSpe
 
 def _check_held_substeps(value: Any) -> None:
     """Refuse a template ``SubSteps`` that every run would keep but that is not a positive
-    integer written in ASCII digits."""
-    if not (isinstance(value, str) and value.isascii() and value.isdigit() and int(value) >= 1):
+    integer written in ASCII digits (:func:`~mimic_bench.calibration_spec.is_held_substeps_text`,
+    the rule the spec loader applies too)."""
+    if not is_held_substeps_text(value):
         raise RunFileError(f"SubSteps: {value!r} is not a positive integer")
 
 
