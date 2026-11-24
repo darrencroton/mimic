@@ -44,10 +44,10 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import mimic_bench.cli as cli  # noqa: E402
 import mimic_bench.region as region_module  # noqa: E402
-from common import assert_approx, write_store_run  # noqa: E402
+from common import assert_approx, write_proposed_design, write_store_run  # noqa: E402
 from mimic_bench.calibration_spec import load_calibration_spec  # noqa: E402
 from mimic_bench.component_contracts import ObservedColumn, TargetColumn  # noqa: E402
-from mimic_bench.design import _from_unit  # noqa: E402
+from mimic_bench.design import SobolDesignError, _from_unit, proposed_design  # noqa: E402
 from mimic_bench.fit_definition import FitDefinition, FitStatistic  # noqa: E402
 from mimic_bench.multi_emulator import (  # noqa: E402
     EMULATOR_JSON,
@@ -74,7 +74,14 @@ from mimic_bench.region import (  # noqa: E402
     usable_columns,
     write_region,
 )
-from mimic_bench.store import LOCK_NAME, StoreLock, StoreManifest, stored_design  # noqa: E402
+from mimic_bench.sensitivity import SensitivityError  # noqa: E402
+from mimic_bench.store import (  # noqa: E402
+    LOCK_NAME,
+    StoreLock,
+    StoreManifest,
+    store_proposed_design,
+    stored_design,
+)
 from mimic_bench.training import TrainingData, Unsupported, input_names  # noqa: E402
 from mimic_bench.validation import NOT_EMULATED, NOT_SUPPORTED  # noqa: E402
 from test_store import StoreCase as FakeMimicCase  # noqa: E402
@@ -94,6 +101,10 @@ log10(5) = 0.4306765580733931 (to the rounding of that formula)."""
 
 RADIUS = 0.3
 """The disc emulator's non-implausible radius in the unit square."""
+
+
+def print_none(_line: str) -> None:
+    """A report that prints nothing."""
 
 
 def column(label: str, statistic: str = "s") -> TargetColumn:
@@ -296,6 +307,17 @@ class TestHandWorked(AnalyticCase):
 # The disc region.
 
 
+def write_result(spec, fit_, emulator, data, result, name):
+    """Write ``result`` to ``<store>/regions/<name>/`` (holding the store lock); return the region
+    carrying its file and SHA-256."""
+    npz = region_npz_bytes(result)
+    document = region_document(result, spec, fit_, emulator, data, "0" * 64, 0.0)
+    Path(spec.store).mkdir(parents=True, exist_ok=True)
+    with StoreLock(spec.store):
+        path, digest = write_region(Path(spec.store) / REGIONS / name, document, npz)
+    return replace(result, path=path, sha256=digest)
+
+
 def disc_mean(X: np.ndarray) -> np.ndarray:
     """Two equal columns, 1 + 2 r^2 / R^2 with r the distance from (0.5, 0.5) in (u_Alpha,
     u_Gamma): with z = 0 and a total variance of 1, I < 3 exactly inside the disc of radius R."""
@@ -330,15 +352,9 @@ class DiscCase(AnalyticCase):
         result = region(emulator, self.training, self.fit, n or self.N, 7, 20, 0.25)
         return emulator, result
 
-    def written(self, result, emulator):
+    def written(self, result, emulator, name="disc"):
         """``result`` written to the spec's store; the returned region carries its file."""
-        npz = region_npz_bytes(result)
-        document = region_document(
-            result, self.spec, self.fit, emulator, self.training, "0" * 64, 0.0
-        )
-        directory = Path(self.spec.store) / REGIONS / "disc"
-        path, digest = write_region(directory, document, npz)
-        return replace(result, path=path, sha256=digest)
+        return write_result(self.spec, self.fit, emulator, self.training, result, name)
 
 
 class TestDiscRegion(DiscCase):
@@ -509,9 +525,30 @@ class TestProposeWave(DiscCase):
         other = self.propose(self.result, name="w2", seed=4)
         self.assertNotEqual(self.searched(first[0]), self.searched(other[0]))
 
+    def test_known_bad_a_written_region_is_never_replaced(self):
+        """Writing a region into a directory that holds one is refused, the file byte-unchanged
+        (plan decision D1: a wave's provenance holds its SHA-256)."""
+        before = self.result.path.read_bytes()
+        with self.assertRaisesRegex(RegionError, "already written"):
+            self.written(self.result, self.emulator_)
+        self.assertEqual(self.result.path.read_bytes(), before)
+
+    def test_known_bad_a_holdout_name_holding_another_set_stores_neither(self):
+        """w1-holdout already holds another set: the wave is refused before either set is stored,
+        so w1 is not stored either (never half a wave)."""
+        with StoreLock(self.spec.store):
+            design = proposed_design(self.spec, "w1-holdout", [[0.5, 0.5, 0.5]], 9)
+            store_proposed_design(self.spec, "w1-holdout", design, {"source": "x"}, print_none)
+        with self.assertRaisesRegex(SobolDesignError, "a different proposed set is already"):
+            self.propose(self.result)
+        designs = Path(self.spec.store) / "designs"
+        self.assertEqual(
+            sorted(p.name for p in designs.iterdir()), ["w1-holdout.csv", "w1-holdout.json"]
+        )
+
     def test_known_bad_refusals(self):
         _, empty = self.disc(var_emu=0.01, n=1024)
-        empty = self.written(empty, self.emulator_)
+        empty = self.written(empty, self.emulator_, "empty")
         with self.assertRaisesRegex(RegionError, "the region is empty"):
             self.propose(empty)
         with self.assertRaisesRegex(RegionError, "fewer than the"):
@@ -521,6 +558,57 @@ class TestProposeWave(DiscCase):
         with self.assertRaisesRegex(RegionError, "positive integer"):
             self.propose(self.result, holdout=0)
         self.assertFalse((Path(self.spec.store) / "designs").exists())
+
+
+class TestWithoutSubStepsInput(TargetCase):
+    """A spec with a fixed SubSteps, and one without ``substeps`` (SubSteps held at the template's
+    value): the emulator has no ``u_SubSteps`` input, the region is at that one value (a requested
+    ``--substeps`` refused), and a wave's SubSteps is the constant (fixed) or absent (held)."""
+
+    def case(self, raw):
+        spec = self.load(raw)
+        inputs = input_names(spec)
+        self.assertEqual(inputs, ("u_Alpha", "u_Gamma", "u_Inert"))
+        columns = [column("d0"), column("d1")]
+        emulator = FakeEmulator(inputs, columns, disc_mean, [1.0, 1.0], [0.0, 0.0])
+        data = training(inputs, [[0.1, 0.2, 0.4], [0.6, 0.5, 0.7]], np.full((2, 2), 1e-10), columns)
+        fit_ = fit(spec, [("s", 0.0, [(c, 0.0, 0.0) for c in columns])])
+        return spec, emulator, data, replace(fit_, source=self.write({}, "fit.yaml"))
+
+    def check(self, raw, substeps):
+        """The region at ``substeps``, conditioned on the inert coordinate alone, the disc's area
+        within its interval, and a wave of 3 + 2 non-implausible points; return the wave's rows."""
+        spec, emulator, data, fit_ = self.case(raw)
+        result = region(emulator, data, fit_, 1024, 0, None, 0.5)
+        self.assertEqual((result.substeps, dict(result.conditioned)), (substeps, {"u_Inert": 0.5}))
+        np.testing.assert_array_equal(np.vstack(emulator.predicted)[:, 2], 0.5)
+        low, high = result.interval
+        self.assertTrue(low <= math.pi * RADIUS**2 <= high, (low, high))
+        with self.assertRaisesRegex(SensitivityError, "has no u_SubSteps input"):
+            region(emulator, data, fit_, 1024, 0, substeps, 0.5)
+        written = write_result(spec, fit_, emulator, data, result, "r")
+        with StoreLock(spec.store):
+            train, holdout = propose_wave(spec, spec.store, written, "w", 3, 2, 1, print_none)
+        rows = train.rows + holdout.rows
+        self.assertNotIn("u_SubSteps_drawn", train.columns)
+        X = [[row.value("u_Alpha"), row.value("u_Gamma"), 0.5] for row in rows]
+        self.assertTrue(np.all(implausibility(emulator, data, fit_, X).second < 3.0))
+        return train.columns, rows
+
+    def test_a_fixed_substeps(self):
+        raw = analytic_spec_raw()
+        raw["substeps"] = {"fixed": 20}
+        columns, rows = self.check(raw, 20)
+        self.assertIn("SubSteps", columns)
+        self.assertEqual({row.value("SubSteps") for row in rows}, {20})
+
+    def test_substeps_held_at_the_templates_value(self):
+        raw = analytic_spec_raw()
+        del raw["substeps"]
+        template = self.root / "models" / "fixmodel" / "input" / "run.yaml"
+        template.write_text(template.read_text() + "SubSteps: 25\n")
+        columns, _ = self.check(raw, 25)
+        self.assertFalse(any("SubSteps" in name for name in columns))
 
 
 class TestWaveRuns(FakeMimicCase):
@@ -722,6 +810,37 @@ class TestRegionCommand(RegionCommandCase):
         )
         self.assertEqual(status, 0, err)
         self.assertIn("on held-out set 'w-holdout'", out)
+        # A rerun with the same settings (and another wave) is refused: the region file, and so
+        # the wave's provenance SHA-256, are unchanged, and no new set is stored.
+        before = path.read_bytes()
+        status, _, err = self.region(
+            "--propose-wave", "w2", "--runs", "1", "--holdout", "1", fit=self.wide_path
+        )
+        self.assertEqual(status, 1, err)
+        self.assertIn("already written", err)
+        self.assertEqual(path.read_bytes(), before)
+        self.assertEqual(record["provenance"]["sha256"], region_module.sha256_bytes(before))
+        self.assertFalse((self.store / "designs" / "w2.csv").exists())
+
+    def test_known_bad_a_rerun_with_the_same_settings_is_refused_before_computing(self):
+        """D1: a second run with the same settings, with or without ``--previous`` naming the
+        first, exits 1 naming the file, which is byte-unchanged; nothing is computed (the region
+        function is never called). Another --seed writes a new directory."""
+        status, _, err = self.region()
+        self.assertEqual(status, 0, err)
+        [path] = self.region_files()
+        before = path.read_bytes()
+        with mock.patch.object(region_module, "region", side_effect=AssertionError("computed")):
+            for extra in ((), ("--previous", str(path))):
+                status, out, err = self.region(*extra)
+                self.assertEqual(status, 1, (extra, err))
+                self.assertIn(f"{path}: a region with these settings is already written", err)
+                self.assertIn("choose another --seed", err)
+                self.assertNotIn("region of fit definition", out)
+        self.assertEqual(path.read_bytes(), before)
+        status, _, err = self.region("--seed", "2", "--previous", str(path))
+        self.assertEqual(status, 0, err)
+        self.assertEqual(len(self.region_files()), 2)
 
 
 class TestRegionRefusals(RegionCommandCase):
@@ -770,8 +889,6 @@ class TestRegionRefusals(RegionCommandCase):
         self.assertIn("has been altered", err)
         path.write_bytes(original)
         with mock.patch.object(region_module, "check_emulator") as check:
-            from mimic_bench.sensitivity import SensitivityError
-
             check.side_effect = SensitivityError("fitted under reducer set x")
             status, _, err = self.region()
         self.assertEqual(status, 1, err)
@@ -820,6 +937,32 @@ class TestRegionRefusals(RegionCommandCase):
         )
         self.assertEqual(status, 1, err)
         self.assertIn("fewer than the 3 requested", err)
+
+    def test_known_bad_a_holdout_name_holding_another_set_stores_neither(self):
+        """w-holdout already holds another proposed set: the wave exits 1 before either set is
+        stored (w is not), the region stays written, and the manifest, rewritten after the
+        attempt, lists exactly the files under runs/ and designs/."""
+        write_proposed_design(self.spec, "w-holdout", [[0.3, 0.6, 0.2]], seed=5)
+        status, _, err = self.region(
+            "--propose-wave", "w", "--runs", "2", "--holdout", "1", fit=self.wide_path
+        )
+        self.assertEqual(status, 1, err)
+        self.assertIn("a different proposed set is already stored as 'w-holdout'", err)
+        self.assertFalse((self.store / "designs" / "w.csv").exists())
+        self.assertFalse((self.store / "designs" / "w.json").exists())
+        self.assertEqual(len(self.region_files()), 1)
+        listed = {
+            line.split("  ", 1)[1]
+            for line in (self.store / "manifest.sha256").read_text().splitlines()
+        }
+        on_disk = {
+            path.relative_to(self.store).as_posix()
+            for top in ("runs", "designs")
+            for path in (self.store / top).rglob("*")
+            if path.is_file() and not any(part.startswith(".") for part in path.parts)
+        }
+        self.assertEqual(listed, on_disk)
+        self.assertIn("designs/w-holdout.csv", listed)
 
     def test_known_bad_settings_and_forms(self):
         for arguments, fragment in (

@@ -54,11 +54,15 @@ training data keeps the design's SubSteps mix (the region itself was judged at o
 recorded in the sets' provenance). The first ``n_runs`` points become the proposed set ``<name>``
 (training) and the rest ``<name>-holdout`` (for ``emulate --validate``), stored through
 :func:`mimic_bench.store.store_proposed_design` with the written region file and its SHA-256 as
-their provenance. An empty region, or one with fewer non-implausible points than requested, is a
-refused input. :func:`region_change` gives the relative change of the volume fraction between two
-regions of the same fit definition and SubSteps beside both fractions' intervals, for the wave
-stopping rule (reported, never acted on); it is undefined, and reported as such, when the previous
-fraction is zero.
+their provenance. Both sets are built and checked against every refusal of the store's before
+either is stored, so a refused wave stores neither (never half a wave). An empty region, or one
+with fewer non-implausible points than requested, is a refused input. Each wave's region should be
+computed with a new ``--seed``: the same seed draws the same Sobol sample and the same choice of
+points, so a later wave would repeat earlier waves' points (and so their run keys, which exclude
+the inert coordinate) wherever its region still holds them. :func:`region_change` gives the
+relative change of the volume fraction between two regions of the same fit definition and SubSteps
+beside both fractions' intervals, for the wave stopping rule (reported, never acted on); it is
+undefined, and reported as such, when the previous fraction is zero.
 
 The command (:func:`region_command`, ``mimic-bench.py region --spec S --fit F --emulator ID [--n
 N] [--seed N] [--substeps N] [--inert U] [--previous FILE] [--propose-wave NAME --runs N
@@ -73,7 +77,16 @@ point's verdict and, with ``--previous``, the change. ``regions/`` is outside th
 (which covers ``runs/`` and ``designs/``): ``region.json`` records ``region.npz``'s SHA-256 and the
 SHA-256 of the spec and fit-definition files, and the wave's sets record ``region.json``'s. The
 settings hash is the first 12 hex digits of the SHA-256 of the canonical JSON of ``n``, ``seed``,
-``substeps`` and ``inert``.
+``substeps`` and ``inert`` (:func:`settings_hash`).
+
+A written region is never replaced (the plan's decision D1): a wave's sets hold ``region.json``'s
+SHA-256, and a rewritten file (its wall time and change block differ on every run) would leave
+that provenance stale. So the command refuses, before computing anything and again before
+writing, when ``<dir>/region.json`` already exists, naming it: read that region, or choose another
+``--seed``. ``--propose-wave`` is therefore given in the call that writes the region; a wave from
+a region already written needs a new ``--seed``. A refused wave leaves its region written, and a
+wave is never proposed from it again. Whether or not the wave is stored, the store's manifest is
+rewritten after the attempt.
 
 Usage:
     with StoreLock(spec.store):
@@ -102,19 +115,29 @@ from mimic_bench.component_contracts import TargetColumn
 from mimic_bench.design import (
     SUBSTEPS_UNIT_COLUMN,
     SobolDesign,
+    SobolDesignError,
     _from_unit,
+    parse_sobol_design,
     proposed_design,
+    refuse_spec_set_name,
+    sobol_design_text,
 )
 from mimic_bench.fit_definition import FitDefinition, load_fit_definition
 from mimic_bench.multi_emulator import load_emulator
 from mimic_bench.provenance import sha256_bytes
 from mimic_bench.sensitivity import check_emulator, resolve_substeps
 from mimic_bench.store import (
+    DESIGNS,
     StoreLock,
     StoreManifest,
+    _check_proposed_rows,
+    _keep_zero_bytes,
+    _proposed_record,
+    _refuse_case_variant,
     _write_atomic,
     check_set_name,
     store_proposed_design,
+    stored_design,
 )
 from mimic_bench.training import TrainingData, column_id, training_data
 from mimic_bench.validation import NOT_EMULATED, NOT_SUPPORTED, DroppedColumn
@@ -551,9 +574,16 @@ class Region:
         return {"n": self.n, "seed": self.seed, "substeps": self.substeps, "inert": self.inert}
 
     def settings_hash(self) -> str:
-        """The first 12 hex digits of the SHA-256 of the settings' canonical JSON."""
-        text = json.dumps(self.settings(), sort_keys=True, separators=(",", ":"))
-        return hashlib.sha256(text.encode()).hexdigest()[:12]
+        """:func:`settings_hash` of the region's settings."""
+        return settings_hash(self.n, self.seed, self.substeps, self.inert)
+
+
+def settings_hash(n: int, seed: int, substeps: int, inert: float) -> str:
+    """The first 12 hex digits of the SHA-256 of the canonical JSON of the settings ``n``,
+    ``seed``, ``substeps`` and ``inert`` (a float)."""
+    settings = {"n": n, "seed": seed, "substeps": substeps, "inert": float(inert)}
+    text = json.dumps(settings, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(text.encode()).hexdigest()[:12]
 
 
 def check_settings(n: Any, seed: Any, inert: Any) -> None:
@@ -881,10 +911,27 @@ def read_region(path: Path) -> tuple[dict[str, Any], str]:
     return document, sha256_bytes(data)
 
 
-def region_directory(store: Path, fit: FitDefinition, emulator: str, result: Region) -> Path:
+def region_directory(
+    store: Path, fit_identity: str, emulator: str, substeps: int, settings: str
+) -> Path:
     """``<store>/regions/<fit id>-<emulator id>-ss<SubSteps>-<settings hash>``."""
-    name = f"{fit.identity}-{emulator}-ss{result.substeps}-{result.settings_hash()}"
-    return Path(store) / REGIONS / name
+    return Path(store) / REGIONS / f"{fit_identity}-{emulator}-ss{substeps}-{settings}"
+
+
+def refuse_written(directory: Path) -> None:
+    """Refuse a region directory whose ``region.json`` is already written (a written region is
+    never replaced; see the module docstring).
+
+    Raises:
+        RegionError: Naming the file.
+    """
+    path = Path(directory) / REGION_JSON
+    if path.exists():
+        raise RegionError(
+            f"{path}: a region with these settings is already written, and a written region is "
+            "never replaced (a wave's provenance holds its SHA-256); read that region, or choose "
+            "another --seed"
+        )
 
 
 def region_npz_bytes(result: Region) -> bytes:
@@ -987,7 +1034,12 @@ def region_document(
 
 def write_region(directory: Path, document: Mapping[str, Any], npz: bytes) -> tuple[Path, str]:
     """Write ``region.npz`` then ``region.json`` atomically (the caller holds the store lock);
-    return ``region.json``'s path and SHA-256."""
+    return ``region.json``'s path and SHA-256.
+
+    Raises:
+        RegionError: If ``region.json`` is already written (:func:`refuse_written`).
+    """
+    refuse_written(directory)
     _write_atomic(Path(directory) / REGION_NPZ, npz)
     data = (json.dumps(document, indent=2, allow_nan=False) + "\n").encode("utf-8")
     path = Path(directory) / REGION_JSON
@@ -1010,7 +1062,9 @@ def propose_wave(
 ) -> tuple[SobolDesign, SobolDesign]:
     """Draw and store the next wave's training set ``name`` and hold-out set ``name-holdout`` from
     a written region's non-implausible sample (see the module docstring; the caller holds the
-    store lock and writes the manifest afterwards).
+    store lock and writes the manifest afterwards). Both sets are built and checked against every
+    refusal of :func:`~mimic_bench.store.store_proposed_design` (:func:`check_storable`) before
+    either is stored, so a refusal stores neither.
 
     The seed's :class:`numpy.random.SeedSequence` spawns four streams: the choice of points, the
     drawn SubSteps coordinates, and the two sets' inert draws (each set's seed for
@@ -1056,7 +1110,7 @@ def propose_wave(
     inert_seeds = [
         int(s.generate_state(1, dtype=np.uint32)[0]) for s in (training_inert, holdout_inert)
     ]
-    stored = []
+    designs = []
     for set_name, rows, inert_seed, role in (
         (name, units[:n_runs], inert_seeds[0], "training"),
         (holdout_name, units[n_runs:], inert_seeds[1], "holdout"),
@@ -1077,8 +1131,52 @@ def propose_wave(
                 "sample_seed": result.seed,
             },
         }
-        stored.append(store_proposed_design(spec, set_name, design, provenance, report))
+        check_storable(spec, design, provenance)
+        designs.append((set_name, design, provenance))
+    stored = [store_proposed_design(spec, *entry, report) for entry in designs]
     return stored[0], stored[1]
+
+
+def check_storable(
+    spec: CalibrationSpec, design: SobolDesign, provenance: Mapping[str, Any]
+) -> None:
+    """Refuse, writing nothing, a proposed set that
+    :func:`~mimic_bench.store.store_proposed_design` would refuse: a name outside the pattern, a
+    spec set's name or one differing from a spec set's or a stored set's only in case, rows the
+    spec does not map to, provenance that is not canonical JSON, or another set already stored
+    under the name (with its JSON, or as a CSV left without it). The caller holds the store lock.
+
+    Raises:
+        SobolDesignError: As :func:`~mimic_bench.store.store_proposed_design` would.
+    """
+    name = design.set_name
+    where = f"proposed set {name!r}"
+    check_set_name(spec, name)
+    refuse_spec_set_name(spec, name)
+    _refuse_case_variant(spec.store, name)
+    _check_proposed_rows(spec, design, where)
+    _proposed_record(spec, design, provenance)
+    directory = spec.store / DESIGNS
+    csv_path, json_path = directory / f"{name}.csv", directory / f"{name}.json"
+    new = _keep_zero_bytes(design)
+    if json_path.exists():
+        if _keep_zero_bytes(stored_design(spec, spec.store, name)) != new:
+            raise SobolDesignError(
+                f"{csv_path}: a different proposed set is already stored as {name!r}; a proposed "
+                "set is never overwritten, so give the new one another name"
+            )
+    elif csv_path.exists():
+        stored = parse_sobol_design(csv_path)
+        if csv_path.read_bytes() != sobol_design_text(stored).encode("utf-8"):
+            raise SobolDesignError(
+                f"{csv_path}: is left without its provenance {json_path.name} and is not in the "
+                "form the store writes (an edited file), so it is refused"
+            )
+        if _keep_zero_bytes(stored) != new:
+            raise SobolDesignError(
+                f"{csv_path}: holds another design without its provenance {json_path.name}; a "
+                "proposed set is never overwritten, so it is refused"
+            )
 
 
 # The command.
@@ -1173,7 +1271,8 @@ def region_command(
         SensitivityError: If the emulator is of another reducer set or inputs, or SubSteps is
             refused.
         RegionError: If the settings, the training data's identity, the columns, the previous
-            region or the wave are refused (a refused wave leaves the region written).
+            region or the wave are refused (a refused wave leaves the region written), or a
+            region with these settings is already written (refused before computing).
         TrainingError, SobolDesignError: If the training sets or a wave's set are refused.
         StoreLockedError: If the store is locked.
     """
@@ -1195,11 +1294,18 @@ def region_command(
         # region_change's refusal, given before the sample is computed.
         recorded = _region_fields(previous_document, str(previous))
         check_comparable(recorded[0], recorded[1], fit.identity, value)
+    settings = settings_hash(n, seed, value, float(inert))
+    directory = region_directory(store, fit.identity, str(emulator.identity), value, settings)
+    refuse_written(directory)
     report(
         f"region of fit definition {fit.name!r} ({fit.identity[:12]}) on emulator "
         f"{emulator.identity}: n = {n}, seed {seed}, SubSteps {value}, inert {inert:g}"
     )
     result = region(emulator, training, fit, n, seed, substeps, inert)
+    if result.settings_hash() != settings:
+        raise RuntimeError(
+            f"settings hash {result.settings_hash()} is not the directory's {settings}"
+        )
     npz = region_npz_bytes(result)
     document = region_document(
         result, spec, fit, emulator, training, sha256_bytes(npz), time.monotonic() - started
@@ -1212,16 +1318,17 @@ def region_command(
             "previous_file": str(previous),
             "previous_sha256": previous_sha256,
         }
-    directory = region_directory(store, fit, str(emulator.identity), result)
     with StoreLock(store):
         path, digest = write_region(directory, document, npz)
         result = replace(result, path=path, sha256=digest)
         report_region(result, path, change, report)
         if wave is not None:
-            training_set, holdout_set = propose_wave(
-                spec, store, result, wave, int(runs), int(holdout), seed, report
-            )
-            StoreManifest(store).write()
+            try:
+                training_set, holdout_set = propose_wave(
+                    spec, store, result, wave, int(runs), int(holdout), seed, report
+                )
+            finally:
+                StoreManifest(store).write()
             report(
                 f"wave {training_set.set_name}: {len(training_set.rows)} training rows and "
                 f"{holdout_set.set_name} {len(holdout_set.rows)} hold-out rows, drawn from the "

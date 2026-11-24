@@ -64,7 +64,12 @@ Stages:
                     point's verdict and, with ``--previous``, the relative volume change. With
                     ``--propose-wave`` it stores the proposed sets ``NAME`` (``--runs`` rows) and
                     ``NAME-holdout`` (``--holdout`` rows) drawn from the non-implausible sample,
-                    for ``run --set`` and ``emulate --validate``.
+                    for ``run --set`` and ``emulate --validate``. A written region is never
+                    replaced: a rerun with the same settings is refused before anything is
+                    computed, so ``--propose-wave`` is given in the call that writes the region (a
+                    wave from a region already written needs a new ``--seed``), and each wave's
+                    region should use a new ``--seed`` (the same seed draws the same sample points,
+                    which can repeat earlier waves' run keys). A refused wave stores neither set.
 
 Exit status is 0 on success, 1 when a stage's verdict is a fail (stages that give one) and 2
 on an error: an invalid spec, design or constraint table, an unreadable or altered file, a
@@ -102,11 +107,11 @@ that does not exist, an unknown or altered emulator, an emulator whose recorded 
 differs from the spec's current one or whose inputs are not the spec's, training data whose
 identity is not the emulator's recorded one, no usable masked column, ``--substeps`` refused as for
 ``sensitivity``, ``--n`` not a power of two, a seed above 2**32 - 1, ``--inert`` outside [0, 1], a
-``--previous`` region that is unreadable or of another fit definition or SubSteps, wave options
-outside their form, a wave from an empty region or one with fewer non-implausible points than
-requested (the region is written), a refused wave set name, a locked store); 2 otherwise (a usage
-mistake, a negative seed or ``--n``, ``--runs``, ``--holdout`` or ``--substeps`` below 1 among
-them, an unexpected exception).
+region already written with these settings (refused before computing), a ``--previous`` region that
+is unreadable or of another fit definition or SubSteps, wave options outside their form, a wave from
+an empty region or one with fewer non-implausible points than requested (the region is written), a
+refused wave set name, a locked store); 2 otherwise (a usage mistake, a negative seed or ``--n``,
+``--runs``, ``--holdout`` or ``--substeps`` below 1 among them, an unexpected exception).
 """
 
 from __future__ import annotations
@@ -555,7 +560,9 @@ def build_parser() -> argparse.ArgumentParser:
         type=_count(0),
         default=0,
         help="seed of the sample and the wave, 0 to 2**32 - 1 (default 0; a negative seed is a "
-        "usage mistake, one above 2**32 - 1 a refused input)",
+        "usage mistake, one above 2**32 - 1 a refused input). Give each wave's region a new seed: "
+        "the same seed draws the same sample points, which can repeat earlier waves' run keys, "
+        "and a region already written with the same settings is refused, never replaced",
     )
     region.add_argument(
         "--substeps",
@@ -579,7 +586,8 @@ def build_parser() -> argparse.ArgumentParser:
         "--propose-wave",
         metavar="NAME",
         help="store the proposed sets NAME and NAME-holdout drawn from the non-implausible "
-        "sample (needs --runs and --holdout)",
+        "sample (needs --runs and --holdout); given in the call that writes the region, since a "
+        "written region is never replaced (a wave from one already written needs a new --seed)",
     )
     region.add_argument("--runs", type=_count(1), help="training rows of the wave")
     region.add_argument("--holdout", type=_count(1), help="hold-out rows of the wave")
