@@ -38,6 +38,7 @@ from mimic_bench.design import (  # noqa: E402
     design_columns,
     latin_hypercube,
     parse_design,
+    proposed_cells,
     proposed_design,
     set_rng,
     sobol_columns,
@@ -467,12 +468,15 @@ class TestProposedDesign(unittest.TestCase):
             proposed_design(spec, "prop", [[0.5] * (len(spec.parameters.searched) + 1)], 0)
 
     def test_known_bad_refused_inputs(self):
-        """A spec set's name, no points, a wrong dimension, a point outside the unit cube (or not
-        finite) and a negative or non-integer seed are each refused, a refused input (exit 1)."""
+        """A spec set's name or one differing from it only in case, no points, a wrong dimension,
+        a point outside the unit cube (or not finite) and a negative or non-integer seed are each
+        refused, a refused input (exit 1); :func:`proposed_cells` refuses a point of the wrong
+        dimension rather than truncate it."""
         spec = self.load()
         good = [0.5] * (len(spec.parameters.searched) + 1)
         cases = [
             (("test", [good], 0), "one of the spec's design sets"),
+            (("TEST", [good], 0), "differs only in case from the spec's design set 'test'"),
             (("prop", [], 0), "no points given"),
             (("prop", [good[:-1]], 0), "has 13 coordinate"),
             (("prop", [good, [*good, 0.5]], 0), "point 1 has 15 coordinate"),
@@ -487,6 +491,10 @@ class TestProposedDesign(unittest.TestCase):
             with self.subTest(arguments=arguments[0], message=message):
                 with self.assertRaisesRegex(SobolDesignError, message):
                     proposed_design(spec, *arguments)
+        for units in (good[:-1], [*good, 0.5]):
+            with self.subTest(units=len(units)):
+                with self.assertRaisesRegex(SobolDesignError, f"has {len(units)} unit coordinate"):
+                    proposed_cells(spec, units, 0.5)
         self.assertTrue(issubclass(SobolDesignError, REFUSED_INPUT_ERRORS))
 
 

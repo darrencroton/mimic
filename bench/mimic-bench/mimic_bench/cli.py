@@ -14,9 +14,10 @@ Stages:
     analyse         Fit the candidate emulators to a capture, judge them on its holdout and
                     write the verdict and tables: ``analyse --spec <spec> --capture <dir>
                     --out <dir>``; exits 0, 1 or 2 for a verdict of pass, fail or error.
-    run             Make every row of a calibration spec's design set a verified run reduced
-                    under the spec's reducer set, in the spec's run store, running ``./mimic``
-                    only for what the store lacks: ``run --spec <calibration spec> --set <name>
+    run             Make every row of a design set (one of the calibration spec's sets, or a
+                    proposed set stored in its run store) a verified run reduced under the
+                    spec's reducer set, in the spec's run store, running ``./mimic`` only for
+                    what the store lacks: ``run --spec <calibration spec> --set <name>
                     [--workers 8] [--timeout-s 900] [--keep N] [--retry-failed]``
                     (:mod:`mimic_bench.store`). It first prints the run-file keys the spec holds
                     at the template's values. A key that failed before is reported and skipped
@@ -378,7 +379,9 @@ def build_parser() -> argparse.ArgumentParser:
         "run", help="run, verify and reduce a calibration design set into the run store"
     )
     run.add_argument("--spec", type=Path, required=True, help="calibration spec (YAML)")
-    run.add_argument("--set", required=True, help="the spec's design set to run")
+    run.add_argument(
+        "--set", required=True, help="the design set to run: a spec set or a stored proposed set"
+    )
     run.add_argument("--workers", type=int, default=8, help="runs at once (default 8)")
     run.add_argument(
         "--timeout-s",

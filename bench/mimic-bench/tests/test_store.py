@@ -1538,26 +1538,33 @@ class TestProposedSets(StoreCase):
                 self.assertEqual((csv_path.read_bytes(), json_path.read_bytes()), before[:2])
 
     def test_a_set_marked_keep_is_still_equal_but_for_keep(self):
-        """``run --keep`` rewrites only ``keep``: the set still resolves, and storing it again is
-        accepted without writing."""
+        """``run --keep`` rewrites only ``keep`` (the JSON is left byte for byte as stored): the set
+        still resolves, and storing it again is accepted without writing."""
         self.store_set()
-        self.assertEqual(self.command("--keep", "1", set_name="prop")[0], 0)
         csv_path, json_path = self.paths()
+        stored_json = json_path.read_bytes()
+        self.assertEqual(self.command("--keep", "1", set_name="prop")[0], 0)
+        self.assertEqual(json_path.read_bytes(), stored_json)
         kept = csv_path.read_bytes()
         self.assertEqual([row.keep for row in parse_sobol_design(csv_path).rows], [1, 0])
         self.assertEqual(stored_design(self.spec(), self.store, "prop").rows[0].keep, 1)
         self.store_set()
         self.assertEqual(csv_path.read_bytes(), kept)
+        self.assertEqual(json_path.read_bytes(), stored_json)
 
     def test_known_bad_store_refusals(self):
-        """A spec set's name, a name outside the pattern, one differing only in case from a stored
-        set, a design under another name, a design the spec does not map to, and provenance that
-        is not canonical JSON are each refused before anything is written."""
+        """A spec set's name, one differing only in case from a spec set's (``Test`` beside the
+        spec set ``test``, which would otherwise block ``run --set test`` on a case-insensitive
+        filesystem), a name outside the pattern, one differing only in case from a stored set, a
+        design under another name, a design the spec does not map to, and provenance that is not
+        canonical JSON (NaN, not a mapping, a non-string key at any depth) are each refused
+        before anything is written."""
         spec = self.spec()
         design = proposed_design(spec, "prop", self.units(spec), 7)
         self.store_set("Other")
         cases = [
             ("test", design, PROVENANCE, "one of the spec's design sets"),
+            ("Test", design, PROVENANCE, "differs only in case from the spec's design set 'test'"),
             ("../x", design, PROVENANCE, "one path component"),
             (
                 "other",
@@ -1568,6 +1575,14 @@ class TestProposedSets(StoreCase):
             ("prop2", design, PROVENANCE, "cannot be stored as set 'prop2'"),
             ("prop", design, {"x": math.nan}, "canonical JSON"),
             ("prop", design, ["not", "a", "mapping"], "must be a mapping"),
+            ("prop", design, {**PROVENANCE, 1: "x"}, r"key 1 is not a string"),
+            ("prop", design, {**PROVENANCE, None: "x"}, r"key None is not a string"),
+            (
+                "prop",
+                design,
+                {**PROVENANCE, "settings": {"bins": [{2: "x"}]}},
+                r"provenance\['settings'\]\['bins'\]\[0\]: key 2 is not a string",
+            ),
         ]
         rows = list(design.rows)
         cells = list(rows[0].cells)
@@ -1583,6 +1598,46 @@ class TestProposedSets(StoreCase):
         self.assertEqual(
             sorted(p.name for p in (self.store / "designs").iterdir()), ["Other.csv", "Other.json"]
         )
+
+    def test_a_csv_left_without_its_json_is_completed_only_in_the_stores_form(self):
+        """An interrupted store leaves ``<set>.csv`` without ``<set>.json``. Storing the same set
+        again writes the JSON (byte for byte the one a full store writes) and the resolver accepts
+        the set; a CSV left equal in value but not in the store's form (one value rewritten in
+        another notation) is refused, and nothing is written."""
+        self.store_set()
+        csv_path, json_path = self.paths()
+        stored_csv, stored_json = csv_path.read_bytes(), json_path.read_bytes()
+        json_path.unlink()
+        self.store_set()
+        self.assertEqual((csv_path.read_bytes(), json_path.read_bytes()), (stored_csv, stored_json))
+        self.assertEqual(
+            stored_design(self.spec(), self.store, "prop"), parse_sobol_design(csv_path)
+        )
+        json_path.unlink()
+        lines = stored_csv.decode().splitlines(keepends=True)
+        cells = lines[1].split(",")
+        cells[1] = f"{float(cells[1]):.17e}"  # the same float, written another way
+        self.assertEqual(float(cells[1]), float(lines[1].split(",")[1]))
+        other_form = "".join([lines[0], ",".join(cells), *lines[2:]]).encode()
+        csv_path.write_bytes(other_form)
+        with self.assertRaisesRegex(SobolDesignError, "not in the form the store writes"):
+            self.store_set()
+        self.assertEqual(csv_path.read_bytes(), other_form)
+        self.assertFalse(json_path.exists())
+
+    def test_the_resolver_on_a_spec_with_a_fixed_substeps(self):
+        """Under a spec whose SubSteps is fixed (no drawn column), a stored proposed set resolves
+        equal to the set stored; the same store read under the spec with a SubSteps range refuses
+        it, its columns not that spec's."""
+        raw = yaml.safe_load(self.spec_path.read_text())
+        raw["substeps"] = {"fixed": 12}
+        fixed = self.spec(self.write_spec(raw, "fixed.yaml"))
+        design = self.store_set(spec=fixed)
+        self.assertNotIn("u_SubSteps_drawn", design.columns)
+        self.assertEqual([row.value("SubSteps") for row in design.rows], [12, 12])
+        self.assertEqual(stored_design(fixed, self.store, "prop"), design)
+        with self.assertRaisesRegex(SobolDesignError, "are not the ones the spec's design has"):
+            stored_design(self.spec(), self.store, "prop")
 
     def test_known_bad_an_edited_csv_and_a_json_without_kind_proposed_are_refused(self):
         """A value edited after storing (still in the store's form) fails the SHA-256; a value
