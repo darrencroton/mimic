@@ -3,14 +3,15 @@
 Every expected value is computed here from the arithmetic in its comment, never by the function
 under test. The known-bad controls are the faults the reducers must show: a mass function divided
 by the whole box or by an h-unit volume, a density of the wrong snapshot, masses binned with
-unconverted edges, a median bin below its minimum count, and refused negative or non-finite
-values.
+unconverted edges, a median bin below its minimum count (its median and its 16th and 84th
+percentiles NaN), and refused negative or non-finite values.
 """
 
 import math
 import os
 import sys
 import unittest
+from unittest import mock
 
 import numpy as np
 
@@ -18,6 +19,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from common import assert_approx  # noqa: E402
+from mimic_bench.calibration_spec import _observations  # noqa: E402
 from mimic_bench.reducers import (  # noqa: E402
     ReductionError,
     binned_median,
@@ -25,6 +27,7 @@ from mimic_bench.reducers import (  # noqa: E402
     log10_or_nan,
     mass_function,
     physical_volume,
+    sums,
 )
 
 H = 0.73
@@ -144,6 +147,44 @@ class TestBinnedMedian(unittest.TestCase):
         # With min_count 1 the same bin has its one value as its median: 7.5.
         assert_approx(binned_median(self.X, self.Y, [9.0, 10.0, 11.0], 1).median[1], 7.5)
 
+    def test_known_good_percentiles_on_the_median_set(self):
+        """Bin [9, 10) holds y 6.0, 6.5, 7.0 (the galaxy with x 9.4 and y zero is not in it).
+
+        numpy's linear percentile of n = 3 sorted values sits at position (n - 1) p / 100: the
+        16th at 0.32, 6.0 + 0.32 x (6.5 - 6.0) = 6.16; the 84th at 1.68, 6.5 + 0.68 x 0.5 = 6.84.
+        The median's set is exactly this: a percentile that also took the dropped galaxy, or x
+        12.0's galaxy outside the edges (y 8.0), would differ."""
+        result = binned_median(self.X, self.Y, [9.0, 10.0, 11.0], 2)
+        assert_approx(result.p16[0], 6.16)
+        assert_approx(result.p84[0], 6.84)
+        # With min_count 1 the one-galaxy bin [10, 11] has both percentiles at its value, 7.5:
+        # x 12.0 (y 8.0) is outside the closed last bin, so it does not enter.
+        one = binned_median(self.X, self.Y, [9.0, 10.0, 11.0], 1)
+        assert_approx([one.p16[1], one.p84[1]], [7.5, 7.5])
+
+    def test_known_bad_a_bin_below_min_count_has_nan_percentiles(self):
+        """Bin [10, 11] holds one galaxy, fewer than min_count 2: p16 and p84 are NaN, as the
+        median is, never the one value."""
+        result = binned_median(self.X, self.Y, [9.0, 10.0, 11.0], 2)
+        self.assertTrue(math.isnan(result.p16[1]))
+        self.assertTrue(math.isnan(result.p84[1]))
+        self.assertTrue(math.isnan(result.median[1]))
+
+    def test_known_bad_a_percentile_set_differing_from_the_median_count_is_refused(self):
+        """If the reader's count and the percentile set ever disagree, the reduction is refused
+        (simulated by a reader whose counts are off by one), never stored silently."""
+        reader = _observations()
+
+        class Shifted:
+            def binned_median(self, *arguments):
+                centres, median, sigma, count = reader.binned_median(*arguments)
+                return centres, median, sigma, count + 1
+
+        with mock.patch("mimic_bench.reducers._observations", lambda: Shifted()):
+            with self.assertRaises(ReductionError) as caught:
+                binned_median(self.X, self.Y, [9.0, 10.0, 11.0], 2)
+        self.assertIn("internal fault", str(caught.exception))
+
     def test_known_bad_a_zero_not_passed_through_log10_or_nan_is_refused(self):
         """log10(0) = -inf reaching the median is refused, never binned or dropped silently."""
         with np.errstate(divide="ignore"):
@@ -184,6 +225,28 @@ class TestDensity(unittest.TestCase):
         for bad in (-1.0, math.nan, math.inf):
             with self.subTest(bad=bad), self.assertRaises(ReductionError):
                 density(np.array([1.0, bad]), 1.0)
+
+
+class TestSums(unittest.TestCase):
+    """The raw sum of every galaxy's value and the sum of the squares, free of the volume."""
+
+    def test_known_good_sum_and_sum_of_squares(self):
+        """1 + 2 + 0 + 3 = 6 and 1 + 4 + 0 + 9 = 14; no galaxies give 0 and 0."""
+        self.assertEqual(sums(np.array([1.0, 2.0, 0.0, 3.0])), (6.0, 14.0))
+        self.assertEqual(sums(np.array([])), (0.0, 0.0))
+
+    def test_known_bad_square_of_sum_differs(self):
+        """The square of the sum (36) is not the sum of the squares (14), and the volume does not
+        enter: the density over a volume of 2 is 3, the raw sum still 6."""
+        total, total_sq = sums(np.array([1.0, 2.0, 0.0, 3.0]))
+        self.assertNotEqual(total_sq, total**2)
+        self.assertNotEqual(total, density(np.array([1.0, 2.0, 0.0, 3.0]), 2.0))
+
+    def test_known_bad_negative_or_non_finite_value_is_refused(self):
+        """A negative, NaN or infinite value is refused, as by the density."""
+        for bad in (-1.0, math.nan, math.inf):
+            with self.subTest(bad=bad), self.assertRaises(ReductionError):
+                sums(np.array([1.0, bad]))
 
 
 if __name__ == "__main__":

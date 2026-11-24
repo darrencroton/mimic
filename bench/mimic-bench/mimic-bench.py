@@ -18,9 +18,39 @@ Stages:
   analyse         Fit the candidate emulators, judge them on the holdout, write the verdict
                   analyse --spec <spec> --capture <dir> --out <dir>
   run             Run, verify and reduce a calibration design set into the spec's run store,
-                  reusing every run the store already holds
+                  reusing every run the store already holds; it first prints the run-file keys
+                  the spec holds at the template's values
                   run --spec <calibration spec> --set <name> [--workers 8] [--timeout-s 900]
-                      [--keep N]
+                      [--keep N] [--retry-failed]
+  emulate         Fit the multi-output emulator to the store's verified runs of the named design
+                  sets, reduced under the spec's reducer set, save it under <store>/emulators/<id>/
+                  and print its id and the supported and unsupported columns; a store lock
+                  another command takes during the fit is waited for before the save. With
+                  --validate it then validates the new emulator on a held-out set
+                  emulate --spec <calibration spec> --train <set>[,<set>] [--restarts 1] [--seed 0]
+                          [--workers 1] [--validate <set> --fit <fit definition>]
+                  Validate a stored emulator on a held-out design set (never one it was fitted
+                  to), over the fit definition's masked columns: print the coverage (|z| < 2),
+                  the sharpness and the false exclusion (information) per statistic group, and
+                  the false exclusion joint over every masked column, each with its denominator,
+                  the masked columns dropped with their reasons, and the per-bin failures and
+                  predictive widths; write them, holding the store lock, to
+                  <store>/emulators/<id>/validation-<set>.json (replacing an earlier validation
+                  of that set)
+                  emulate --spec <calibration spec> --emulator <id> --validate <set>
+                          --fit <fit definition>
+                  Exactly one of --train and --emulator; --emulator needs --validate; --validate
+                  and --fit go together; --restarts, --seed and --workers only with --train
+  sensitivity     Analyse a stored emulator's sensitivity to its inputs over the searched box,
+                  with SubSteps conditioned at one value: per supported column, the first-order
+                  and total Sobol indices of the emulator mean, the main-effect curve of each
+                  input, its classification (moves it, acts only together, range, direction) and
+                  each index's spread over joint posterior draws of the latent function (no
+                  nugget) on a capped design of at most 2048 points; write, holding the store
+                  lock, <store>/emulators/<id>/sensitivity-ss<SubSteps>-<settings hash>.json and a
+                  Markdown table per statistic beside it (.md), and print the inert inputs
+                  sensitivity --spec <calibration spec> --emulator <id> [--substeps N] [--n 4096]
+                              [--draws 100] [--seed 0]
 
 Options:
   --spec=<file>     Campaign spec (YAML), for example bench/mimic-bench/specs/sage16-smf.yaml
@@ -28,19 +58,77 @@ Options:
                     --design, the set labels to keep (every row when omitted)
   --capture=<dir>   Capture directory written by the capture stage
   --out=<path>      Output file or directory (a directory must not exist)
-  --set=<name>      The calibration spec's design set to run
-  --workers=<n>     Runs at once during capture or run [default: 8]
+  --set=<name>      The calibration spec's design set to run: one path component, an ASCII letter
+                    or digit then at most 63 ASCII letters, digits, '.', '_' or '-'
+  --workers=<n>     Runs at once (capture, run) [default: 8]; processes fitting columns at once
+                    (emulate) [default: 1]
   --timeout-s=<s>   Seconds one run may take [default: 120 for capture, 900 for run]
   --design=<csv>    A design table to capture instead of the spec's (the columns `design` writes)
   --keep=<n>        Keep the raw output of the set's first n rows after reduction (run)
+  --retry-failed    Re-run, as a new attempt, each key whose last attempt failed (a failed run, or a
+                    failed reduction under this command's reducer set; a reduction failed only
+                    under another reducer set, with kept output, is re-reduced, not skipped);
+                    without it such a key is reported, skipped and counted, and run exits 2 (run)
+  --train=<names>   Comma-separated design sets the emulator is trained on (emulate)
+  --emulator=<id>   The id of a stored emulator to validate, instead of --train (emulate)
+  --validate=<set>  The held-out design set to validate the emulator on; needs --fit (emulate)
+  --fit=<file>      Fit definition (YAML) whose masked columns are validated, with its targets'
+                    sigmas, discrepancy sigmas and implausibility cut (emulate)
+  --restarts=<n>    Optimiser restarts per column beyond the first [default: 1] (emulate --train)
+  --seed=<n>        Seed of the optimiser restarts, 0 to 2**32 - 1 [default: 0]; a negative seed
+                    is a usage mistake (exit 2), one above 2**32 - 1 a refused input (exit 1)
+                    (emulate --train); the seed of the samples and draws (sensitivity), with the
+                    same range and exits
+  --substeps=<n>    The SubSteps value the analysis conditions on [default: the template's
+                    SubSteps]; it must lie in the spec's substeps range, and is refused for an
+                    emulator without a SubSteps input (the spec's substeps fixed or absent), whose
+                    fixed value is used and names the file (sensitivity)
+  --n=<n>           Base sample of the main Saltelli design, a power of two [default: 4096]
+                    (sensitivity)
+  --draws=<n>       Posterior draws of each column, at least 2 [default: 100] (sensitivity)
   --version         Show the version
   --help            Show this help message
 
 Exit status: 0 on success or a verdict of pass, 1 on a verdict of fail, 2 on an error (an invalid
 spec, design or constraint table, an unreadable or altered file, a usage mistake, an interrupted
-capture, or an unexpected exception). For run: 0 when every row has a verified, reduced run, 1 for
-a refused input (an invalid calibration spec or parameter metadata, a stored design that differs,
-a locked store), 2 otherwise (a failed run or reduction, a changed input, a commit mismatch).
+capture, or an unexpected exception). For run:
+  0  every row of the set has a verified run reduced under the spec's reducer set
+  1  a refused input, which stops the command before any run: an invalid calibration spec or
+     parameter metadata, a refused extension file, a set name outside the pattern above, an
+     unknown set, a stored design that differs from the rebuilt one, a locked store
+  2  anything else: a failed run or reduction, a failed key skipped without --retry-failed, a
+     changed input, a commit or version mismatch, an interruption, an internal error
+For emulate:
+  0  the emulator is fitted and saved, and validated and its validation written when --validate
+     is given
+  1  a refused input: an invalid calibration spec or parameter metadata, a refused extension file
+     or column transform, a set name outside the pattern above, an unknown set or one the store
+     holds no design for, a stored design that differs from the rebuilt one, a statistic whose
+     kind has no column transform, no usable run, no supported column, a seed above 2**32 - 1, a
+     store that does not exist, a store locked when the training data is read; with --validate
+     or --emulator: options outside the two forms above (both or neither of --train and
+     --emulator, --emulator without --validate, --validate without --fit or --fit without
+     --validate, --restarts, --seed or --workers with --emulator), an invalid fit definition, a
+     held-out set among the training sets, an unknown or altered emulator, an emulator whose
+     recorded reducer set differs from the spec's current one (a changed statistic, reduction
+     code or extension file), a held-out run that is one of the emulator's training runs (named),
+     no masked column the emulator supports with a held-out value, no usable held-out run, a
+     store locked when the validation starts. A refused validation of a newly fitted emulator
+     leaves the emulator saved, and the message names its id for --emulator
+  2  anything else: a usage mistake (a negative seed among them), an interruption while waiting
+     for a store lock taken during the fit (the fitted emulator is not saved; a lock that is
+     freed is waited for, not refused), an interruption during the save (the save finishes: the
+     emulator is saved), an internal error
+For sensitivity:
+  0  the analysis is written
+  1  a refused input: an invalid calibration spec or parameter metadata, a refused extension file,
+     a store that does not exist, an unknown or altered emulator, an emulator whose recorded
+     reducer set differs from the spec's current one or whose inputs are not the spec's,
+     --substeps outside the spec's substeps range or given for an emulator without a SubSteps
+     input, no template SubSteps to default to, --n not a power of two, a seed above 2**32 - 1, a
+     locked store
+  2  anything else: a usage mistake (a negative seed, --draws below 2, --n or --substeps below 1
+     among them), an internal error
 """
 
 import sys

@@ -2,30 +2,45 @@
 
 :func:`reduce_run` reads a run's HDF5 output with Mimic's own ``hdf5_reader`` and
 ``output_schema`` (imported by :func:`mimic_bench.statistics.load_mimic_helpers` from the
-``repo_root`` the spec was loaded against), brings each property to h-free units, and calls the
-pure reducers of :mod:`mimic_bench.reducers` for every statistic in spec order. The units are
-those :mod:`mimic_bench.reducers` states; each statistic's result carries them.
+``repo_root`` the spec was loaded against), hands each statistic's fields to its kind's ``reduce``
+(resolved through ``spec.registry``; this module never names a kind) and collects the results in
+spec order. The contract a kind is written against is :mod:`mimic_bench.extensions`'s.
 
 Units. Each property's unit label is read from the run's ``metadata/output_schema.json``. The four
 mass labels (:data:`MASS_LABELS`) go through Mimic's ``mass_to_msun`` at the run's own
-``Hubble_h``; ``Msun/yr`` (:data:`RATE_LABEL`) is taken as already h-free; any other label is
-refused. Every galaxy of the snapshot is passed to the reducers, whatever its type.
+``Hubble_h`` and arrive in Msun; ``Msun/yr`` (:data:`RATE_LABEL`) is taken as already h-free; any
+other label arrives unconverted when the statistic's kind lists it in its ``raw_units``, and is
+refused otherwise, naming the property and the label. Every galaxy of the snapshot is passed,
+whatever its type, in a read-only array.
 
-Coordinates. A statistic's bin edges are declared in its observation table's coordinates; they are
-converted into model coordinates with the statistic's ``x`` conversion at the simulation's
-``hubble_h`` (the spec's, at which its witnesses were checked), and the volume is the spec's
-(Mpc/h)^3 volume divided by that ``hubble_h`` cubed. Both therefore depend on the spec alone and
-are computable before any run. The run must agree with the spec: its ``Hubble_h`` and ``BoxSize``
-to a relative :data:`RUN_TOLERANCE` (an HDF5 attribute may be a float32 round trip) and its first
-and last tree file exactly, since the volume assumes them.
+Kinds. A kind's ``reduce`` that raises anything but a ``ReductionError`` (``SystemExit``
+included; ``KeyboardInterrupt`` and ``MemoryError`` propagate) is refused as one, naming the
+statistic, the kind and the exception's type, as is a result that is not a mapping or that JSON
+cannot write with NaN as null. Only the call to ``reduce`` and that check are blamed on the kind:
+the core's own work (the unit labels, the conversions, the context) is outside the guard, and a
+fault there propagates as the core's. A target kind's model edges must be as many finite, strictly
+increasing values as were declared (checked when the spec is loaded, and again here).
+
+Coordinates. A statistic's bin edges are declared in its target's coordinates; they are brought
+into model coordinates by its target kind's ``model_coordinate`` at the simulation's ``hubble_h``
+(the spec's, at which its witnesses were checked); a statistic without a target declares them in
+model coordinates. The volume is the spec's (Mpc/h)^3 volume divided by that ``hubble_h`` cubed.
+Both therefore depend on the spec alone and are computable before any run. The run must agree
+with the spec: its ``Hubble_h`` and ``BoxSize`` to a relative :data:`RUN_TOLERANCE` (an HDF5
+attribute may be a float32 round trip) and its first and last tree file exactly, since the volume
+assumes them.
 
 Identity. The reducer set is named by :func:`reducer_set_identity`: the SHA-256 of a canonical
-JSON holding the model-side definition (:func:`reducer_set_definition`: each statistic's name,
-kind, properties, snapshots, converted edges and ``min_count``, and the volume with the box size,
-``hubble_h``, ``n_files`` and ``total_files`` it came from) and the SHA-256 of each code file the
-reduction runs (:data:`CODE_FILES` and Mimic's two helpers). Observation-side fields (the ``y`` and
-error conversions, windows, matches, witnesses, notes) are not in it, so changing them never
-invalidates a stored reduction; a code edit to any listed file does.
+JSON holding the model-side definition (:func:`reducer_set_definition`) and the SHA-256 of each
+code file the reduction runs (:data:`CODE_FILES`, Mimic's two helpers, and each extension file
+that registered a statistic kind the spec uses, as ``extension:<path>``). The definition holds, per
+statistic, what the core adds whatever the kind (its name, the kind's name, the kind's declared
+``raw_units``, the model-space edges, and the volume with the box size, ``hubble_h``, ``n_files``
+and ``total_files`` it came from) beside the kind's own ``identity``; and the volume once more at
+its top level. Observation-side fields (the target's value and error conversions, windows,
+matches, witnesses, notes) are not in it, so changing them never invalidates a stored reduction; a
+code edit to any hashed file does, and a change to a target kind's ``model_coordinate`` shows in
+the edges although target-kind code is not hashed.
 
 Every problem raises :class:`mimic_bench.reducers.ReductionError`, naming the output and the
 statistic or key at fault.
@@ -43,31 +58,19 @@ import math
 import re
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Mapping
 
 import h5py
+import mimic_bench.extensions as extensions
+import mimic_bench.statistic_kinds as statistic_kinds
 import mimic_bench.statistics as statistics
 import numpy as np
 from mimic_bench import reducers
-from mimic_bench.calibration_spec import (
-    LOG_FUNCTIONS,
-    OBSERVATIONS_MODULE,
-    CalibrationSpec,
-    Statistic,
-    _observations,
-)
+from mimic_bench.calibration_spec import OBSERVATIONS_MODULE, CalibrationSpec, Statistic
+from mimic_bench.component_contracts import CoordinateContext
+from mimic_bench.extensions import STATISTIC_KIND, Field, ReduceContext, is_strictly_increasing
 from mimic_bench.provenance import sha256_bytes
-from mimic_bench.reducers import (
-    DENSITY_UNITS,
-    MASS_FUNCTION_UNITS,
-    VOLUME_UNITS,
-    ReductionError,
-    binned_median,
-    density,
-    log10_or_nan,
-    mass_function,
-    physical_volume,
-)
+from mimic_bench.reducers import VOLUME_UNITS, ReductionError, physical_volume
 from mimic_bench.statistics import MimicHelpers, StatisticError, load_mimic_helpers, property_unit
 
 MASS_LABELS = ("Msun", "Msun/h", "1e10 Msun", "1e10 Msun/h")
@@ -84,8 +87,15 @@ CODE_FILES = {
     "reduction.py": Path(__file__).resolve(),
     "statistics.py": Path(statistics.__file__).resolve(),
     "mimic_observations.py": OBSERVATIONS_MODULE,
+    "statistic_kinds.py": Path(statistic_kinds.__file__).resolve(),
+    "extensions.py": Path(extensions.__file__).resolve(),
 }
-"""The bench's code files whose bytes the reducer-set identity hashes, by name."""
+"""The bench's code files whose bytes the reducer-set identity hashes, by name (not
+``builtin_components.py`` or ``component_contracts.py``, nor the target kinds: the observation
+and training sides never re-key a stored reduction)."""
+
+EXTENSION_PREFIX = "extension:"
+"""The prefix of an extension file's entry among the hashed code files."""
 
 _SNAPSHOT_GROUP = re.compile(r"Snap(\d+)")
 
@@ -170,74 +180,114 @@ def _scalar(value: Any) -> Any:
     return value.item() if isinstance(value, np.generic) else value
 
 
-def model_edges(statistic: Statistic, hubble_h: float) -> tuple[float, ...] | None:
+def model_edges(spec: CalibrationSpec, statistic: Statistic) -> tuple[float, ...] | None:
     """A statistic's bin edges in model coordinates, or None for a statistic without bins.
 
-    The declared (table-coordinate) edges go through the statistic's ``x`` conversion at
-    ``hubble_h``; a ``none`` conversion leaves them as declared.
+    The declared edges go through the statistic's target kind's ``model_coordinate`` at the
+    simulation's ``hubble_h``; a statistic without a target declares them in model coordinates.
 
     Raises:
-        ReductionError: If the ``x`` conversion is not a log10 conversion or ``none`` (the edges
-            are log10 values).
+        ReductionError: Naming the statistic, if the target kind refuses to convert them, or its
+            result is not as many finite, strictly increasing edges as were declared.
     """
     if statistic.edges is None:
         return None
-    conversion = statistic.observation.conversion("x")
-    edges = np.asarray(statistic.edges, dtype=np.float64)
-    if conversion.function == "none":
-        return tuple(float(edge) for edge in edges)
-    if conversion.function not in LOG_FUNCTIONS:
-        raise ReductionError(
-            f"statistic {statistic.name!r}: x conversion {conversion.function} is not a log10 "
-            "conversion, so it cannot convert log10 bin edges"
+    if statistic.target_kind is None:
+        return tuple(float(edge) for edge in statistic.edges)
+    kind = spec.registry.target_kind(statistic.target_kind)
+    try:
+        edges = kind.model_coordinate(
+            statistic.target, statistic.edges, CoordinateContext(spec.hubble_h)
         )
-    function = getattr(_observations(), conversion.function)
-    converted = function(
-        edges, conversion.h_power, hubble_h, conversion.table_h, conversion.imf_shift_dex
-    )
-    return tuple(float(edge) for edge in converted)
+    except ReductionError as exc:
+        raise ReductionError(f"statistic {statistic.name!r}: {exc}") from exc
+    except (KeyboardInterrupt, MemoryError):
+        raise
+    except BaseException as exc:  # a backstop: the loader has already called it once
+        raise ReductionError(
+            f"statistic {statistic.name!r}: target kind {statistic.target_kind!r}: "
+            f"model_coordinate() raised {type(exc).__name__}: {exc}"
+        ) from exc
+    try:
+        converted = [float(edge) for edge in edges]
+    except (TypeError, ValueError):
+        converted = None
+    if (
+        converted is None
+        or len(converted) != len(statistic.edges)
+        or not is_strictly_increasing(converted)
+    ):
+        raise ReductionError(
+            f"statistic {statistic.name!r}: target kind {statistic.target_kind!r} gave model "
+            f"edges {edges!r} for the declared {list(statistic.edges)!r}; it must give as many "
+            "finite, strictly increasing edges"
+        )
+    return tuple(converted)
+
+
+def _volume(spec: CalibrationSpec) -> dict[str, Any]:
+    """The volume the reducers divide by, with the box fields it is computed from."""
+    box = spec.box
+    return {
+        "value": physical_volume(box.volume, spec.hubble_h),
+        "units": VOLUME_UNITS,
+        "box_size": box.box_size,
+        "hubble_h": spec.hubble_h,
+        "n_files": box.n_files,
+        "total_files": box.total_files,
+    }
 
 
 def reducer_set_definition(spec: CalibrationSpec) -> dict[str, Any]:
     """The model-side definition of a spec's reducer set, which its identity hashes.
 
-    It holds the statistics in spec order (name, kind, properties, snapshots, edges in model
-    coordinates at the simulation's ``hubble_h``, ``min_count``) and the volume the reducers divide
-    by, with the box size, ``hubble_h``, ``n_files`` and ``total_files`` it is computed from. It
-    holds nothing of the observation side.
+    Per statistic, in spec order, what the core adds whatever the kind: ``name``, ``kind``, the
+    kind's declared ``raw_units``, the model-space ``edges`` (None for an unbinned statistic) and
+    the ``volume`` (with the box size, ``hubble_h``, ``n_files`` and ``total_files`` it is
+    computed from); and, under ``identity``, the kind's own ``identity`` of its definition. The
+    volume again at the top level. Nothing of the observation side.
     """
-    box = spec.box
-    return {
-        "statistics": [
+    volume = _volume(spec)
+    entries = []
+    for statistic in spec.statistics:
+        kind = spec.registry.statistic_kind(statistic.kind)
+        entries.append(
             {
                 "name": statistic.name,
                 "kind": statistic.kind,
-                "property": statistic.property,
-                "x_property": statistic.x_property,
-                "y_property": statistic.y_property,
-                "snapshots": list(statistic.snapshots),
-                "edges": _list_or_none(model_edges(statistic, spec.hubble_h)),
-                "min_count": statistic.min_count,
+                "raw_units": list(kind.raw_units(statistic.definition)),
+                "edges": _list_or_none(model_edges(spec, statistic)),
+                "volume": dict(volume),
+                "identity": _plain(kind.identity(statistic.definition)),
             }
-            for statistic in spec.statistics
-        ],
-        "volume": {
-            "value": physical_volume(box.volume, spec.hubble_h),
-            "units": VOLUME_UNITS,
-            "box_size": box.box_size,
-            "hubble_h": spec.hubble_h,
-            "n_files": box.n_files,
-            "total_files": box.total_files,
-        },
-    }
+        )
+    return {"statistics": entries, "volume": volume}
+
+
+def _plain(document: Any) -> Any:
+    """A JSON-able document with every tuple as a list, as the canonical JSON writes it."""
+    return json.loads(json.dumps(document, allow_nan=False))
 
 
 def _list_or_none(values: tuple[float, ...] | None) -> list[float] | None:
     return None if values is None else list(values)
 
 
-def code_sha256(helpers: MimicHelpers) -> dict[str, str]:
-    """The SHA-256 of each code file the reduction runs: :data:`CODE_FILES` and Mimic's helpers."""
+def reduction_extension_hashes(spec: CalibrationSpec) -> dict[str, str]:
+    """The SHA-256 of each extension file that registered a statistic kind the spec uses, by
+    ``extension:<path>``."""
+    files = dict(spec.extension_hashes)
+    hashes = {}
+    for statistic in spec.statistics:
+        source = spec.registry.entry(STATISTIC_KIND, statistic.kind).source
+        if source in files:
+            hashes[f"{EXTENSION_PREFIX}{source}"] = files[source]
+    return hashes
+
+
+def code_sha256(spec: CalibrationSpec, helpers: MimicHelpers) -> dict[str, str]:
+    """The SHA-256 of each code file the reduction runs: :data:`CODE_FILES`, Mimic's helpers and
+    each extension file that registered a statistic kind the spec uses."""
     digests = {}
     for name, path in CODE_FILES.items():
         try:
@@ -246,6 +296,7 @@ def code_sha256(helpers: MimicHelpers) -> dict[str, str]:
             raise ReductionError(f"{path}: cannot read code file ({exc.strerror})") from exc
     for name, digest in sorted(helpers.sha256.items()):
         digests[f"mimic:{name}.py"] = digest
+    digests.update(reduction_extension_hashes(spec))
     return digests
 
 
@@ -265,7 +316,7 @@ def reducer_set_identity(spec: CalibrationSpec, helpers: MimicHelpers) -> str:
 
     It depends on the spec and the code alone, so it is known before any run.
     """
-    return _identity(reducer_set_definition(spec), code_sha256(helpers))
+    return _identity(reducer_set_definition(spec), code_sha256(spec, helpers))
 
 
 def _check_run(spec: CalibrationSpec, run: RunInfo, where: Path) -> None:
@@ -289,21 +340,16 @@ def _check_run(spec: CalibrationSpec, run: RunInfo, where: Path) -> None:
             )
 
 
-def _fields(statistic: Statistic) -> tuple[str, ...]:
-    """The galaxy properties a statistic reads."""
-    if statistic.kind == "binned_median":
-        return (statistic.x_property, statistic.y_property)
-    return (statistic.property,)
-
-
 def _read_snapshots(
     spec: CalibrationSpec, helpers: MimicHelpers, master: Path, run: RunInfo
 ) -> dict[int, np.ndarray]:
-    """Read every snapshot the statistics use, with the union of their properties."""
+    """Read every snapshot the statistics use, with the union of the properties their kinds
+    read."""
     wanted: dict[int, set[str]] = {}
     for statistic in spec.statistics:
-        for snapshot in statistic.snapshots:
-            wanted.setdefault(snapshot, set()).update(_fields(statistic))
+        kind = spec.registry.statistic_kind(statistic.kind)
+        for snapshot in kind.snapshots(statistic.definition):
+            wanted.setdefault(snapshot, set()).update(kind.properties(statistic.definition))
     catalogues = {}
     for snapshot, names in sorted(wanted.items()):
         if snapshot not in run.snapshots:
@@ -321,19 +367,84 @@ def _read_snapshots(
     return catalogues
 
 
-def _h_free(
-    values: np.ndarray, label: str, run: RunInfo, helpers: MimicHelpers, where: str
-) -> tuple[np.ndarray, str]:
-    """A property's values in h-free units, and those units (``Msun`` or ``Msun/yr``)."""
+def _read_only(values: np.ndarray) -> np.ndarray:
+    """A read-only float64 array of ``values`` (a view, or a copy when the type differs), so a
+    kind that changes it in place raises instead of altering another statistic's input."""
+    array = np.asarray(values, dtype=np.float64).view()
+    array.setflags(write=False)
+    return array
+
+
+def _field(
+    values: np.ndarray,
+    label: str,
+    raw_units: tuple[str, ...],
+    run: RunInfo,
+    helpers: MimicHelpers,
+    where: str,
+) -> Field:
+    """One property as a kind receives it: converted to h-free units when the core knows its
+    label, unconverted when the kind lists the label in ``raw_units``, refused otherwise."""
     values = np.asarray(values, dtype=np.float64)
     if label in MASS_LABELS:
-        return np.asarray(helpers.output_schema.mass_to_msun(values, label, run.hubble_h)), "Msun"
+        converted = np.asarray(helpers.output_schema.mass_to_msun(values, label, run.hubble_h))
+        return Field(_read_only(converted), label, "Msun", True)
     if label == RATE_LABEL:
-        return values, RATE_LABEL
+        return Field(_read_only(values), label, RATE_LABEL, True)
+    if label in raw_units:
+        return Field(_read_only(values), label, label, False)
     raise ReductionError(
         f"{where}: unit label {label!r} is not supported (a mass label {list(MASS_LABELS)} or "
-        f"{RATE_LABEL!r})"
+        f"{RATE_LABEL!r}, or a label the statistic's kind lists in raw_units: {list(raw_units)})"
     )
+
+
+def _kind_result(result: Any) -> dict[str, Any]:
+    """A kind's ``reduce`` result, checked: a mapping that serialises as JSON with every NaN
+    written as null (:func:`reduction_json`'s rule).
+
+    Raises:
+        ReductionError: If it is not a mapping, or holds a value JSON cannot write (an infinity, an
+            object).
+    """
+    if not isinstance(result, Mapping):
+        raise ReductionError(f"reduce() returned {type(result).__name__}, not a mapping")
+    result = dict(result)
+    try:
+        json.dumps(_jsonable(result), allow_nan=False)
+    except (TypeError, ValueError) as exc:
+        raise ReductionError(f"reduce() returned a result JSON cannot write ({exc})") from exc
+    return result
+
+
+def _reduce_with_kind(
+    kind: Any,
+    statistic: Statistic,
+    fields: dict[int, dict[str, Field]],
+    context: ReduceContext,
+    where: str,
+) -> dict[str, Any]:
+    """Call the kind's ``reduce`` and check its result; only this is blamed on the kind.
+
+    The core's own work (reading the unit labels, converting the fields, building the context) is
+    done before, outside this guard, so a fault there propagates as the core's.
+
+    Raises:
+        ReductionError: Naming ``where`` (the output and the statistic), if ``reduce`` raises a
+            ``ReductionError``, or raises anything else (``SystemExit`` included) except
+            ``KeyboardInterrupt`` and ``MemoryError``, which propagate, or its result breaks
+            :func:`_kind_result`.
+    """
+    try:
+        return _kind_result(kind.reduce(statistic.definition, fields, context))
+    except ReductionError as exc:
+        raise ReductionError(f"{where}: {exc}") from exc
+    except (KeyboardInterrupt, MemoryError):
+        raise
+    except BaseException as exc:  # a kind's own fault, refused as a failed reduction
+        raise ReductionError(
+            f"{where}: statistic kind {statistic.kind!r} raised {type(exc).__name__}: {exc}"
+        ) from exc
 
 
 def reduce_run(spec: CalibrationSpec, output_dir: Path, run_info: RunInfo) -> Reduction:
@@ -341,15 +452,13 @@ def reduce_run(spec: CalibrationSpec, output_dir: Path, run_info: RunInfo) -> Re
 
     Args:
         spec: The loaded calibration spec; its ``repo_root`` is the Mimic root the helpers are
-            imported from.
+            imported from, and its ``registry`` resolves each statistic's kind.
         output_dir: The run's output directory (holding the master file and ``metadata/``).
         run_info: What the run recorded about itself (:func:`read_run_info`).
 
     Returns:
-        The :class:`Reduction`: per statistic, a mass function's ``edges``, ``counts``, ``phi``
-        and ``n_zero``; a binned median's ``edges``, ``median``, ``count``, ``dropped`` and
-        ``dropped_no_x``; a density's ``density`` per snapshot; each with ``n_galaxies``, the
-        schema unit labels read and the units of its values.
+        The :class:`Reduction`: per statistic, the mapping its kind's ``reduce`` returns (for the
+        built-in kinds, :mod:`mimic_bench.statistic_kinds` lists it).
 
     Raises:
         ReductionError: If the run disagrees with the spec, a snapshot or field is missing, a unit
@@ -362,77 +471,45 @@ def reduce_run(spec: CalibrationSpec, output_dir: Path, run_info: RunInfo) -> Re
     except StatisticError as exc:
         raise ReductionError(str(exc)) from exc
     definition = reducer_set_definition(spec)
-    code = code_sha256(helpers)
+    code = code_sha256(spec, helpers)
     identity = _identity(definition, code)
     volume = definition["volume"]["value"]
     master = output_dir / run_info.master_name
     catalogues = _read_snapshots(spec, helpers, master, run_info)
 
-    def values(statistic: Statistic, name: str, snapshot: int) -> tuple[np.ndarray, str, str]:
-        where = f"{name} at snapshot {snapshot}"
-        try:
-            label = property_unit(output_dir, name)
-        except StatisticError as exc:
-            raise ReductionError(f"{where}: {exc}") from exc
-        converted, units = _h_free(catalogues[snapshot][name], label, run_info, helpers, where)
-        return converted, units, label
-
     results: dict[str, dict[str, Any]] = {}
     for statistic, entry in zip(spec.statistics, definition["statistics"], strict=True):
         where = f"{output_dir}: statistic {statistic.name!r}"
+        kind = spec.registry.statistic_kind(statistic.kind)
+        raw_units = tuple(kind.raw_units(statistic.definition))
+        snapshots = kind.snapshots(statistic.definition)
         try:
-            if statistic.kind == "mass_function":
-                snapshot = statistic.snapshots[0]
-                mass, units, label = values(statistic, statistic.property, snapshot)
-                counts, phi, n_zero = mass_function(mass, entry["edges"], volume)
-                results[statistic.name] = {
-                    "kind": statistic.kind,
-                    "snapshot": snapshot,
-                    "property": statistic.property,
-                    "unit_label": label,
-                    "n_galaxies": int(mass.size),
-                    "edges": np.asarray(entry["edges"]),
-                    "counts": counts,
-                    "phi": phi,
-                    "n_zero": n_zero,
-                    "units": {"edges": f"log10({units})", "phi": MASS_FUNCTION_UNITS},
-                }
-            elif statistic.kind == "binned_median":
-                snapshot = statistic.snapshots[0]
-                x, x_units, x_label = values(statistic, statistic.x_property, snapshot)
-                y, y_units, y_label = values(statistic, statistic.y_property, snapshot)
-                median = binned_median(
-                    log10_or_nan(x), log10_or_nan(y), entry["edges"], statistic.min_count
-                )
-                results[statistic.name] = {
-                    "kind": statistic.kind,
-                    "snapshot": snapshot,
-                    "x_property": statistic.x_property,
-                    "y_property": statistic.y_property,
-                    "unit_labels": {"x": x_label, "y": y_label},
-                    "n_galaxies": int(x.size),
-                    "edges": np.asarray(entry["edges"]),
-                    "min_count": statistic.min_count,
-                    "median": median.median,
-                    "count": median.count,
-                    "dropped": median.dropped,
-                    "dropped_no_x": median.dropped_no_x,
-                    "units": {"edges": f"log10({x_units})", "median": f"log10({y_units})"},
-                }
-            else:
-                rows = [values(statistic, statistic.property, s) for s in statistic.snapshots]
-                units = {row[1] for row in rows}
-                results[statistic.name] = {
-                    "kind": statistic.kind,
-                    "snapshots": list(statistic.snapshots),
-                    "property": statistic.property,
-                    "unit_label": rows[0][2],
-                    "n_galaxies": np.array([row[0].size for row in rows], dtype=np.int64),
-                    "density": np.array([density(row[0], volume) for row in rows]),
-                    "units": {"density": DENSITY_UNITS[units.pop()]},
-                }
+            fields: dict[int, dict[str, Field]] = {}
+            for snapshot in snapshots:
+                fields[snapshot] = {}
+                for name in kind.properties(statistic.definition):
+                    at = f"{name} at snapshot {snapshot}"
+                    try:
+                        label = property_unit(output_dir, name)
+                    except StatisticError as exc:
+                        raise ReductionError(f"{at}: {exc}") from exc
+                    fields[snapshot][name] = _field(
+                        catalogues[snapshot][name], label, raw_units, run_info, helpers, at
+                    )
+            context = ReduceContext(
+                volume=volume,
+                hubble_h=spec.hubble_h,
+                box_size=spec.box.box_size,
+                box_size_h_free=spec.box.box_size / spec.hubble_h,
+                first_file=spec.box.first_file,
+                last_file=spec.box.last_file,
+                total_files=spec.box.total_files,
+                redshifts=dict(zip(statistic.snapshots, statistic.redshifts, strict=True)),
+                edges=None if entry["edges"] is None else tuple(entry["edges"]),
+            )
         except ReductionError as exc:
             raise ReductionError(f"{where}: {exc}") from exc
+        results[statistic.name] = _reduce_with_kind(kind, statistic, fields, context, where)
     run = {
         "hubble_h": run_info.hubble_h,
         "box_size": run_info.box_size,

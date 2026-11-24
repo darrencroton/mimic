@@ -3,12 +3,14 @@
 A calibration spec declares what one calibration of a model against observations holds fixed and
 what it varies: the model package and simulation, the run-file template, the box of tree files run,
 the SubSteps choice, the searched parameters (read from the package's parameter ranges, with
-optional overrides), an inert control coordinate, the run-file switches held fixed, the statistics
-each run is reduced to and the observation each is compared with, the design sets and the run
-store. Nothing in this module names a model, a parameter, a property or a paper; the spec is the
-only place they appear.
+optional overrides), an inert control coordinate, the run-file switches held fixed, the extension
+files whose components it uses, the statistics each run is reduced to and the target each is
+compared with, the design sets and the run store. Nothing in this module names a model, a
+parameter, a property, a paper, a statistic kind or a target kind; the spec is the only place they
+appear.
 
-The spec is a YAML mapping with these top-level keys, all required::
+The spec is a YAML mapping with these top-level keys, all required but ``substeps``, ``switches``
+and ``extensions``::
 
     model: <package name under models/>
     simulation: <package name under simulations/>
@@ -18,73 +20,96 @@ The spec is a YAML mapping with these top-level keys, all required::
     parameters: {from_metadata: true, overrides: [{name, range?, scale?}, ...]}
     inert_control: {name, range: [<low>, <high>], scale}
     switches: {<modules.parameters key>: <the template's value>, ...}
-    statistics: [{name, kind, snapshots, bins?, property?, x_property?, y_property?,
-                  min_count?, observation}, ...]
+    extensions: [<extension file, relative to the repository root>, ...]
+    statistics: [{name, kind, target?, held_back?, <the kind's own keys>}, ...]
     design: {seed: <int >= 0>, sets: [{name, size}, ...]}
     store: <path, absolute or relative to the spec file>
+
+``substeps`` and ``switches`` are optional, for packages without them:
+
+* without ``substeps``, ``SubSteps`` is held at the template's value: the template must carry it
+  as a positive integer written in ASCII digits, as the run file keeps its text
+  (:func:`is_held_substeps_text` on the template read with ``BaseLoader``, the rule
+  :mod:`mimic_bench.runfile` applies too; otherwise the spec is refused under ``substeps``), every
+  run file keeps it and the design has no SubSteps column;
+* with ``switches``, every template ``modules.parameters`` key must be a parameter-ranges entry or
+  a switch (a key that is neither is refused); without it, every template key the parameter
+  ranges do not list is held at the template's value.
+
+Either way :attr:`CalibrationSpec.held_fixed` lists every run-file key held at the template's value
+(``SubSteps`` when it is, then each ``modules.parameters`` key that is not searched, in template
+order), with the value and why it is held, so nothing is held silently.
+
+Statistics and targets are components. Each load builds its own registry
+(:class:`mimic_bench.extensions.Registry`): the built-in components
+(:mod:`mimic_bench.builtin_components`), then each file ``extensions`` lists, in order
+(:func:`mimic_bench.extensions.load_extension_file`; a refused file raises
+:class:`~mimic_bench.extensions.ExtensionError` naming the spec, ``extensions[i]`` and the file).
+The loader reads a statistic's common keys (:data:`COMMON_STATISTIC_KEYS`:
+``name``, unique; ``kind``, a registered statistic kind; ``target``, optional; ``held_back``,
+optional, ``true`` or ``false``, false by default) and hands every other key to the kind's
+``parse``, which validates them through a context whose refusals name the spec file and dotted
+key; the kind's answers are checked against its contract
+(:class:`~mimic_bench.extensions.StatisticKind`). The ``target`` block's ``kind`` names a
+registered target kind (the registry's default kind when omitted), which parses the rest of the
+block, driven by the statistic's :class:`~mimic_bench.extensions.TargetNeeds`. A statistic without
+a target is reduced with its edges declared in model coordinates. A statistic's columns must have
+distinct labels (:func:`mimic_bench.component_contracts.target_columns`). A ``held_back`` statistic
+is reduced, emulated and analysed like any other, but kept out of every fit: a fit definition
+(:mod:`mimic_bench.fit_definition`) refuses it, so it stays an independent check of a calibration.
+A target kind's ``parse`` resolves a target function the spec's registry holds through its
+context's ``target_function`` (:class:`~mimic_bench.component_contracts.TargetParseContext`).
 
 Everything the loader computes comes from the repository's own metadata, never from constants
 here: the volume from ``simulations/<sim>/simulation_info.yaml`` (``BoxSize^3 x n_files /
 total_files`` in (Mpc/h)^3), each snapshot's redshift (``1/a - 1``) from the scale-factor list
 that file names, the searched and held parameters from ``models/<model>/parameter_ranges.yaml``
-(:func:`mimic_bench.metadata.read_parameter_ranges`), and each observation from
-``observations/<table>.csv`` and its sidecar, read with ``mimic_observations.read_table``.
+(:func:`mimic_bench.metadata.read_parameter_ranges`), and each table from ``observations/``.
 
-Each observation's conversions are checked in two layers, in this order:
-
-1. the sidecar check: a conversion whose ``h_power`` differs from the column's numeric sidecar
-   ``h_power``, or ``function: none`` on a column whose sidecar ``h_power`` is a non-zero number,
-   is refused;
-2. the witnesses: for every converted column, one table cell with its expected converted value,
-   which the loader recomputes at the simulation's ``hubble_h`` and refuses unless it agrees to
-   :data:`WITNESS_TOLERANCE` (absolute for a log function, relative for a linear one).
-
-A mass function's bin edges are checked against its table's bin centres (sorted ascending): the
-inner edges are the midpoints of adjacent centres, the outer edges mirror the nearest centre by
-half its gap, and each bin holds exactly one centre, all to :data:`BIN_TOLERANCE` in the table's
-own coordinates. Because every conversion is an affine and increasing map, the same holds after
-it.
-
-The loader is strict where the format leaves room, so nothing is accepted silently:
-
-* each kind takes exactly its own statistic keys (a mass function ``property``, ``bins``; a binned
-  median ``x_property``, ``y_property``, ``bins``, ``min_count``; a density ``property``), and a
-  mass function or binned median exactly one snapshot;
-* an observation names ``x`` and ``y`` (a density only ``y``: its rows are matched by redshift,
-  through ``matches``, which only a density takes), ``err_low`` and ``err_high`` together or not
-  at all, and a conversion for exactly the columns it names;
-* ``function: none`` takes only a ``note``; ``convert_density`` takes no IMF shift; ``table_h`` is
-  required when the sidecar does not state one; a witness of a ``none`` column, or a second
-  witness of one column, is refused;
-* an override replaces a searched parameter's range, scale or both (never neither) and must leave
-  the template default inside a valid range; a switch may not also have a declared range; the
-  simulation's box size must be in Mpc/h.
+The loader is strict where the format leaves room, so nothing is accepted silently: an override
+replaces a searched parameter's range, scale or both (never neither) and must leave the template
+default inside a valid range; a switch may not also have a declared range; the simulation's box
+size must be in Mpc/h; each kind and target kind refuses what its own documentation lists.
 
 YAML scalars resolve by the YAML 1.2 core schema, and a repeated or non-scalar key is refused, by
 the bench's strict loader (:class:`mimic_bench.spec._CoreSchemaLoader`).
 
 Every problem raises :class:`CalibrationSpecError`, a ``ValueError`` whose message starts with the
-spec file and names the dotted key at fault (for example ``statistics[0].observation.conversion.x
-.h_power``).
+spec file and names the dotted key at fault (for example ``statistics[0].target.conversion.x
+.h_power``), or, for an extension file or a component breaking its contract,
+:class:`~mimic_bench.extensions.ExtensionError`, which also starts with the spec file.
 
 Usage:
     spec = load_calibration_spec(Path("specs/x.yaml"), repo_root=Path("."))
     spec.box.volume, [statistic.snapshots for statistic in spec.statistics]
+    spec.registry.statistic_kind(spec.statistics[0].kind)
 """
 
 from __future__ import annotations
 
 import dataclasses
 import importlib.util
+import json
 import math
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from types import ModuleType
-from typing import Any, Sequence
+from typing import Any, Callable, NoReturn, Sequence
 
-import numpy as np
 import yaml
+from mimic_bench.component_contracts import CoordinateContext, target_columns
+from mimic_bench.extensions import (
+    STATISTIC_KIND,
+    TARGET_FUNCTION,
+    TARGET_KIND,
+    ExtensionError,
+    Registry,
+    TargetNeeds,
+    is_strictly_increasing,
+    load_extension_file,
+    resolve_extension_path,
+)
 from mimic_bench.metadata import MetadataError, ParameterRange, read_parameter_ranges
 from mimic_bench.spec import SCALES, SpecError, _CoreSchemaLoader
 
@@ -100,51 +125,31 @@ TOP_LEVEL_KEYS = (
     "parameters",
     "inert_control",
     "switches",
+    "extensions",
     "statistics",
     "design",
     "store",
 )
-"""The spec's top-level keys, all required."""
+"""The spec's top-level keys, all required but :data:`OPTIONAL_TOP_LEVEL_KEYS`."""
 
-KINDS = ("mass_function", "binned_median", "density")
-"""The statistic kinds a spec may declare."""
+OPTIONAL_TOP_LEVEL_KEYS = ("substeps", "switches", "extensions")
+"""The top-level keys a spec may leave out: ``substeps`` and ``switches``, each of which holds its
+keys at the template's values when left out (listed in :attr:`CalibrationSpec.held_fixed`), and
+``extensions``."""
 
-STATISTIC_KEYS = {
-    "mass_function": ("name", "kind", "snapshots", "property", "bins", "observation"),
-    "binned_median": (
-        "name",
-        "kind",
-        "snapshots",
-        "x_property",
-        "y_property",
-        "bins",
-        "min_count",
-        "observation",
-    ),
-    "density": ("name", "kind", "snapshots", "property", "observation"),
-}
-"""For each kind, the statistic's keys, all required; any other key is refused."""
+SUBSTEPS_KEY = "SubSteps"
+"""The run-file key holding the substep count, held at the template's value without ``substeps``."""
 
-ROLES = ("x", "y", "err", "err_low", "err_high")
-"""The observation keys that name a table column the statistic compares with."""
+HELD_NO_SUBSTEPS = "the spec has no substeps"
+HELD_SWITCH = "a switch"
+HELD_BY_RANGES = "held by the parameter ranges"
+HELD_NOT_RANGED = "not in the parameter ranges (the spec has no switches)"
+"""Why a :class:`HeldValue` is held."""
 
-CONVERSION_FUNCTIONS = ("convert_log_mass", "convert_density", "convert_log_density", "none")
-"""The conversions an observation column may declare (``none`` leaves it as the table has it)."""
-
-LOG_FUNCTIONS = ("convert_log_mass", "convert_log_density")
-"""The conversions of a log10 column; their witnesses agree to an absolute tolerance."""
-
-WITNESS_TOLERANCE = 1e-6
-"""A witness agrees to this: absolute for a log function, relative for a linear one."""
-
-BIN_TOLERANCE = 1e-9
-"""Bin edges agree with the table's centres to this, in the table's own coordinates."""
-
-LABEL_TOLERANCE = 1e-9
-"""A row belongs to a labelled sample when its label column equals the label to this."""
-
-REDSHIFT_COLUMNS = ("z_min", "z_max")
-"""The columns holding a density table row's own redshift interval."""
+COMMON_STATISTIC_KEYS = ("name", "kind", "target", "held_back")
+"""The keys of a ``statistics`` entry the loader reads itself; a statistic kind's ``parse`` sees
+every other key. The loader owns this list (it is not hashed into the reducer-set identity), so a
+common key added later never re-keys a stored reduction."""
 
 VOLUME_UNITS = "Mpc/h"
 """The box-size units the volume is computed in; the volume is in this unit cubed."""
@@ -253,131 +258,55 @@ class Switch:
 
 
 @dataclass(frozen=True)
-class Conversion:
-    """How one observation column is brought to the simulation's h and IMF.
+class HeldValue:
+    """A run-file key every run of the spec holds at the template's value.
 
     Attributes:
-        role: The observation key naming the column (``x``, ``y``, ``err``, ...).
-        column: The table column.
-        function: One of :data:`CONVERSION_FUNCTIONS`.
-        h_power: The column's power of h, or None for ``none``.
-        table_h: The h the table's values assume (declared, or the sidecar's), or None for
-            ``none``.
-        imf_shift_dex: The IMF shift in dex (0 unless declared), or None for ``none``.
-        note: Why the column is not converted (required for ``none``), or None.
+        key: The dotted run-file key: ``SubSteps`` or ``modules.parameters.<name>``.
+        value: The template's value: for ``SubSteps``, the integer of its written text (as
+            ``BaseLoader`` reads it, the text every run file keeps); for a
+            ``modules.parameters`` key, the value as the spec's YAML loader reads it.
+        reason: Why it is held: :data:`HELD_NO_SUBSTEPS`, :data:`HELD_SWITCH`,
+            :data:`HELD_BY_RANGES` or :data:`HELD_NOT_RANGED`.
     """
 
-    role: str
-    column: str
-    function: str
-    h_power: float | None
-    table_h: float | None
-    imf_shift_dex: float | None
-    note: str | None
-
-
-@dataclass(frozen=True)
-class Witness:
-    """One table cell whose converted value the loader recomputed and checked.
-
-    Attributes:
-        row: The 0-based data row of the table.
-        column: The table column.
-        expected: The converted value the spec declares.
-        actual: The value the declared conversion gives at the simulation's ``hubble_h``.
-    """
-
-    row: int
-    column: str
-    expected: float
-    actual: float
-
-
-@dataclass(frozen=True)
-class Match:
-    """The table rows a density snapshot is compared with.
-
-    Attributes:
-        snapshot: The snapshot.
-        rows: The 0-based data rows of the table.
-        window: ``(z_low, z_high)`` when the match is an explicit exception holding both the rows'
-            intervals and the snapshot's redshift, else None (each row's interval holds the
-            snapshot's redshift).
-    """
-
-    snapshot: int
-    rows: tuple[int, ...]
-    window: tuple[float, float] | None
-
-
-@dataclass(frozen=True)
-class Observation:
-    """The observation a statistic is compared with, and how its columns are converted.
-
-    Attributes:
-        table: The table's stem in ``observations/``.
-        x, y, err, err_low, err_high: The table columns of each role, or None when unused.
-        label_column: The column selecting one sample of a table holding several, or None.
-        label: The value selecting it, or None.
-        rows: The 0-based data rows the statistic uses (all rows when no label is given).
-        comparison_window: ``(z_low, z_high)``: the redshifts a snapshot may be compared at.
-        matches: For a density, one match per snapshot, in snapshot order; empty otherwise.
-        conversions: One conversion per column used, in :data:`ROLES` order.
-        witnesses: One witness per converted column, in spec order.
-    """
-
-    table: str
-    x: str | None
-    y: str
-    err: str | None
-    err_low: str | None
-    err_high: str | None
-    label_column: str | None
-    label: float | None
-    rows: tuple[int, ...]
-    comparison_window: tuple[float, float]
-    matches: tuple[Match, ...]
-    conversions: tuple[Conversion, ...]
-    witnesses: tuple[Witness, ...]
-
-    def conversion(self, role: str) -> Conversion:
-        """The conversion of the column with ``role``.
-
-        Raises:
-            KeyError: If the observation uses no column with that role.
-        """
-        for conversion in self.conversions:
-            if conversion.role == role:
-                return conversion
-        raise KeyError(role)
+    key: str
+    value: Any
+    reason: str
 
 
 @dataclass(frozen=True)
 class Statistic:
-    """One statistic each run is reduced to, and the observation it is compared with.
+    """One statistic each run is reduced to, and the target it is compared with.
+
+    The spec keeps only what is common to every kind; the rest is the kind's definition, read
+    through the kind (``spec.registry.statistic_kind(statistic.kind)``).
 
     Attributes:
         name: Unique within the spec.
-        kind: One of :data:`KINDS`.
-        snapshots: The snapshots it is computed at, in spec order.
+        kind: The registered statistic kind's name.
+        definition: The kind's parsed definition of the entry (its ``parse``).
+        snapshots: The snapshots it is computed at (the kind's ``snapshots``), in spec order.
         redshifts: Each snapshot's redshift, ``1/a - 1`` from the simulation's scale factors.
-        property: The galaxy field of a mass function or density, else None.
-        x_property, y_property: The galaxy fields of a binned median, else None.
-        edges: The bin edges in the table's own (unconverted) coordinates, or None for a density.
-        min_count: A binned median's minimum count per bin, else None.
-        observation: The observation it is compared with.
+        edges: The bin edges as declared (the kind's ``declared_edges``): in the target's own
+            coordinates, or in model coordinates for a statistic without a target; None for an
+            unbinned statistic.
+        needs: The kind's :class:`~mimic_bench.extensions.TargetNeeds`.
+        target_kind: The registered target kind's name, or None for a statistic without a target.
+        target: The target kind's parsed target, or None.
+        held_back: True when the statistic is kept out of every fit (the spec's ``held_back``).
     """
 
     name: str
     kind: str
+    definition: Any
     snapshots: tuple[int, ...]
     redshifts: tuple[float, ...]
-    property: str | None
-    x_property: str | None
-    y_property: str | None
     edges: tuple[float, ...] | None
-    min_count: int | None
-    observation: Observation
+    needs: TargetNeeds
+    target_kind: str | None
+    target: Any
+    held_back: bool = False
 
 
 @dataclass(frozen=True)
@@ -408,15 +337,24 @@ class CalibrationSpec:
         template: The run-file template, resolved against ``repo_root``.
         hubble_h: The simulation's ``hubble_h``, at which every witness was checked.
         box: The tree files run and the volume they cover.
-        substeps: The SubSteps choice.
+        substeps: The SubSteps choice, or None when the spec has no ``substeps`` (``SubSteps`` is
+            then held at the template's value).
         parameters: The searched and held parameters.
         inert_control: The inert design coordinate.
-        switches: The run-file parameters held fixed, in spec order.
+        switches: The run-file parameters the spec declares held fixed, in spec order (empty
+            when the spec has no ``switches``).
+        held_fixed: Every run-file key held at the template's value (see the module docstring).
         statistics: The statistics, in spec order.
         design: The design seed and sets.
         store: The run store's directory (resolved).
         snapshot_redshifts: ``(snapshot, redshift)`` for every snapshot any statistic uses,
             sorted by snapshot.
+        extensions: The extension files the spec loaded, in spec order, each as its path
+            relative to the resolved repository root.
+        extension_hashes: ``(path, sha256)`` for each extension file, in spec order: the SHA-256
+            of the bytes it executed.
+        registry: The components this load may use: the built-ins, then the extension files'.
+            Every later step resolves a statistic's kind and target kind through it.
     """
 
     source: Path
@@ -426,14 +364,18 @@ class CalibrationSpec:
     template: Path
     hubble_h: float
     box: Box
-    substeps: Substeps
+    substeps: Substeps | None
     parameters: Parameters
     inert_control: InertControl
     switches: tuple[Switch, ...]
+    held_fixed: tuple[HeldValue, ...]
     statistics: tuple[Statistic, ...]
     design: Design
     store: Path
     snapshot_redshifts: tuple[tuple[int, float], ...]
+    extensions: tuple[str, ...]
+    extension_hashes: tuple[tuple[str, str], ...]
+    registry: Registry = field(compare=False, repr=False)
 
 
 @dataclass(frozen=True)
@@ -463,6 +405,10 @@ def load_calibration_spec(path: Path, repo_root: Path) -> CalibrationSpec:
     Raises:
         CalibrationSpecError: On any refusal described in the module docstring; the message
             starts with ``path`` and names the dotted key at fault.
+        ExtensionError: If an extension file is refused (naming ``extensions[i]`` and the file),
+            or a component's code raises or breaks its contract while the spec is loaded (naming
+            the statistic and the file that registered the component); the message starts with
+            ``path``.
     """
     path = Path(path)
     repo_root = Path(repo_root)
@@ -476,8 +422,10 @@ def load_calibration_spec(path: Path, repo_root: Path) -> CalibrationSpec:
         raw = yaml.load(data.decode("utf-8"), Loader=_CoreSchemaLoader)  # a SafeLoader subclass
     except (UnicodeDecodeError, yaml.YAMLError, SpecError) as exc:
         raise CalibrationSpecError(f"{path}: not a valid calibration spec ({exc})") from exc
+    from mimic_bench.builtin_components import register_builtins  # here, so no import loop
+
     try:
-        return _parse(raw, path, repo_root)
+        return _parse(raw, path, repo_root, register_builtins)
     except _Refusal as exc:
         raise CalibrationSpecError(f"{path}: {exc}") from exc
 
@@ -574,11 +522,6 @@ def _one_line(value: Any, path: str) -> str:
     if "\n" in text.strip():
         raise _Refusal(f"{path}: must be one line, found {value!r}")
     return text.strip()
-
-
-def _contains(window: tuple[float, float], value: float) -> bool:
-    """True when the closed interval ``window`` holds ``value``."""
-    return window[0] <= value <= window[1]
 
 
 def _read_yaml(path: Path, what: str, key: str) -> Any:
@@ -704,15 +647,6 @@ def _read_simulation(repo_root: Path, simulation: str) -> _SimulationInfo:
         info_path=info_path,
         a_list_path=a_list_path,
     )
-
-
-def _read_table(stem: str, repo_root: Path, path: str) -> tuple[dict, dict]:
-    """Read one observation table with ``mimic_observations.read_table``."""
-    directory = repo_root / "observations"
-    try:
-        return _observations().read_table(stem, directory=directory)
-    except (OSError, ValueError, yaml.YAMLError) as exc:
-        raise _Refusal(f"{path}: cannot read table {stem!r} from {directory} ({exc})") from exc
 
 
 # Sections.
@@ -841,6 +775,69 @@ def _as_text(value: Any) -> str:
     return str(value)
 
 
+def is_held_substeps_text(value: Any) -> bool:
+    """Whether a template's ``SubSteps``, as ``BaseLoader`` reads it (its written text), can be
+    held: a positive integer written in ASCII digits. The one rule the loader and
+    :mod:`mimic_bench.runfile` both apply, so a template refused by one is refused by the other
+    (``+10`` or ``0x0A``, which the core schema would read as 10, are refused; a quoted ``"10"``
+    is accepted, its text being ``10``)."""
+    return isinstance(value, str) and value.isascii() and value.isdigit() and int(value) >= 1
+
+
+def _held_substeps(template: Path) -> HeldValue:
+    """``SubSteps`` held at the template's value, for a spec without ``substeps``.
+
+    The template is read again with ``BaseLoader``, as the run-file builder reads it, and its
+    ``SubSteps`` text must pass :func:`is_held_substeps_text`; the value listed is its integer.
+
+    Raises:
+        _Refusal: Under ``substeps``, when the template has no ``SubSteps`` or its text does not
+            pass :func:`is_held_substeps_text`.
+    """
+    try:
+        content = yaml.load(template.read_bytes().decode("utf-8"), Loader=yaml.BaseLoader)
+    except (OSError, UnicodeDecodeError, yaml.YAMLError) as exc:
+        raise _Refusal(
+            f"substeps: cannot read {template} as the run files read it ({exc})"
+        ) from exc
+    if not isinstance(content, dict) or SUBSTEPS_KEY not in content:
+        raise _Refusal(
+            f"substeps: the spec has none, so {SUBSTEPS_KEY} is held at the template's value, "
+            f"but {template} has no {SUBSTEPS_KEY}"
+        )
+    value = content[SUBSTEPS_KEY]
+    if not is_held_substeps_text(value):
+        raise _Refusal(
+            f"substeps: the spec has none, so {SUBSTEPS_KEY} is held at the template's value, "
+            f"but {template} gives {SUBSTEPS_KEY} {value!r}, not an integer of at least 1 "
+            "written in ASCII digits"
+        )
+    return HeldValue(SUBSTEPS_KEY, int(value), HELD_NO_SUBSTEPS)
+
+
+def _held_parameters(
+    template_parameters: dict, parameters: Parameters, switches: tuple[Switch, ...] | None
+) -> tuple[HeldValue, ...]:
+    """Each template ``modules.parameters`` key that is not searched, in template order, at the
+    template's value: a switch, held by the parameter ranges, or (with no ``switches`` in the
+    spec) not in the parameter ranges."""
+    searched = {record.name for record in parameters.searched}
+    held = {record.name for record in parameters.held}
+    switched = {switch.name for switch in switches or ()}
+    found = []
+    for name, value in template_parameters.items():
+        if name in searched:
+            continue
+        if name in held:
+            reason = HELD_BY_RANGES
+        elif name in switched:
+            reason = HELD_SWITCH
+        else:  # only reachable without switches: _parse_switches refuses it otherwise
+            reason = HELD_NOT_RANGED
+        found.append(HeldValue(f"modules.parameters.{name}", value, reason))
+    return tuple(found)
+
+
 def _parse_switches(
     raw: Any, template_parameters: dict, parameters: Parameters, template: Path
 ) -> tuple[Switch, ...]:
@@ -896,303 +893,157 @@ def _parse_store(raw: Any, source: Path) -> Path:
     return path if path.is_absolute() else (source.parent / path).resolve()
 
 
-# Statistics and observations.
+# Statistics, their kinds and their targets.
+
+
+def _sub(path: str, key: str) -> str:
+    """The dotted key ``key`` below ``path`` (``path`` itself for an empty key)."""
+    return _join(path, key) if key else path
+
+
+class _EntryContext:
+    """The :class:`~mimic_bench.extensions.ParseContext` a statistic kind's ``parse`` receives.
+
+    Every refusal raises :class:`CalibrationSpecError` naming the spec file and the dotted key.
+    """
+
+    shown_keys: tuple[str, ...] = COMMON_STATISTIC_KEYS
+    """The keys the core reads at the entry's top level, listed with an unknown key's refusal."""
+
+    def __init__(self, source: Path, path: str, kind: str, simulation: _SimulationInfo) -> None:
+        self.source = source
+        self.path = path
+        self.kind = kind
+        self.edges_key: str | None = None
+        self._simulation = simulation
+
+    def refuse(self, key: str, message: str) -> NoReturn:
+        raise CalibrationSpecError(f"{self.source}: {_sub(self.path, key)}: {message}")
+
+    def _call(self, helper, *arguments, **keywords):
+        """Call one of the loader's helpers, its refusal raised as :class:`CalibrationSpecError`."""
+        try:
+            return helper(*arguments, **keywords)
+        except _Refusal as exc:
+            raise CalibrationSpecError(f"{self.source}: {exc}") from exc
+
+    def check_keys(
+        self,
+        entry: dict,
+        required: Sequence[str],
+        optional: Sequence[str] = (),
+        *,
+        key: str = "",
+    ) -> None:
+        path = _sub(self.path, key)
+        allowed = (*required, *optional)
+        shown = (*(self.shown_keys if not key else ()), *allowed)
+        for name in entry:
+            if name not in allowed:
+                self.refuse(_join(key, name), f"unknown key (allowed here: {', '.join(shown)})")
+        for name in required:
+            if name not in entry:
+                raise CalibrationSpecError(
+                    f"{self.source}: {_join(path, name)}: required key is missing"
+                )
+
+    def mapping(self, value: Any, key: str) -> dict:
+        return self._call(_mapping, value, _sub(self.path, key))
+
+    def sequence(self, value: Any, key: str, *, non_empty: bool = True) -> list:
+        return self._call(_list, value, _sub(self.path, key), non_empty=non_empty)
+
+    def text(self, value: Any, key: str) -> str:
+        return self._call(_text, value, _sub(self.path, key))
+
+    def number(self, value: Any, key: str) -> float:
+        return self._call(_number, value, _sub(self.path, key))
+
+    def integer(self, value: Any, key: str, *, minimum: int) -> int:
+        return self._call(_integer, value, _sub(self.path, key), minimum=minimum)
+
+    def pair(self, value: Any, key: str) -> tuple[float, float]:
+        return self._call(_pair, value, _sub(self.path, key))
+
+    def one_line(self, value: Any, key: str) -> str:
+        return self._call(_one_line, value, _sub(self.path, key))
+
+    def snapshots(self, value: Any, key: str, *, count: int | None = None) -> tuple[int, ...]:
+        return self._call(
+            _snapshots, value, _sub(self.path, key), self.kind, count, self._simulation
+        )
+
+    def edges(self, value: Any, key: str) -> tuple[float, ...]:
+        path = _sub(self.path, key)
+        edges = self._call(_parse_edges, value, path)
+        self.edges_key = f"{path}.edges"
+        return edges
+
+
+class _TargetContext(_EntryContext):
+    """The :class:`~mimic_bench.component_contracts.TargetParseContext` a target kind's ``parse``
+    receives: keys relative to the ``target`` block."""
+
+    shown_keys = ("kind",)
+
+    def __init__(
+        self,
+        source: Path,
+        statistic: _EntryContext,
+        simulation: _SimulationInfo,
+        repo_root: Path,
+        snapshots: tuple[int, ...],
+        redshifts: tuple[float, ...],
+        declared_edges: tuple[float, ...] | None,
+        registry: Registry,
+    ) -> None:
+        super().__init__(source, f"{statistic.path}.target", statistic.kind, simulation)
+        self._registry = registry
+        self.statistic_path = statistic.path
+        self.repo_root = repo_root
+        self.hubble_h = simulation.hubble_h
+        self.statistic_snapshots = snapshots
+        self.statistic_redshifts = redshifts
+        self.declared_edges = declared_edges
+        self._edges_key = statistic.edges_key or f"{statistic.path} (its declared edges)"
+
+    def refuse_edges(self, index: int | None, message: str) -> NoReturn:
+        key = self._edges_key if index is None else f"{self._edges_key}[{index}]"
+        raise CalibrationSpecError(f"{self.source}: {key}: {message}")
+
+    def target_function(self, value: Any, key: str) -> tuple[str, Callable[..., Any]]:
+        name = self.text(value, key)
+        names = self._registry.names(TARGET_FUNCTION)
+        if name not in names:
+            self.refuse(
+                key,
+                f"no target function {name!r} is registered for this spec (registered: "
+                f"{', '.join(names) or 'none'}); an extension file the spec lists registers one",
+            )
+        return name, self._registry.target_function(name)
 
 
 def _snapshots(
-    raw: Any, path: str, kind: str, simulation: _SimulationInfo
-) -> tuple[tuple[int, ...], tuple[float, ...]]:
-    """Validate a statistic's snapshots and return them with their redshifts."""
+    raw: Any, path: str, kind: str, count: int | None, simulation: _SimulationInfo
+) -> tuple[int, ...]:
+    """Validate a statistic's snapshots (exactly ``count`` of them when given)."""
     values = _list(raw, path)
-    if kind in ("mass_function", "binned_median") and len(values) != 1:
-        raise _Refusal(f"{path}: a {kind} takes exactly one snapshot, found {values!r}")
-    count = len(simulation.scale_factors)
+    if count is not None and len(values) != count:
+        what = "exactly one snapshot" if count == 1 else f"exactly {count} snapshots"
+        raise _Refusal(f"{path}: a {kind} takes {what}, found {values!r}")
+    total = len(simulation.scale_factors)
     snapshots = []
     for index, value in enumerate(values):
         snapshot = _integer(value, f"{path}[{index}]", minimum=0)
-        if snapshot >= count:
+        if snapshot >= total:
             raise _Refusal(
                 f"{path}[{index}]: snapshot {snapshot} is beyond {simulation.a_list_path}, which "
-                f"lists {count} scale factors"
+                f"lists {total} scale factors"
             )
         if snapshot in snapshots:
             raise _Refusal(f"{path}[{index}]: snapshot {snapshot} is repeated")
         snapshots.append(snapshot)
-    redshifts = tuple(1.0 / simulation.scale_factors[s] - 1.0 for s in snapshots)
-    return tuple(snapshots), redshifts
-
-
-def _column(columns: dict, meta: dict, name: Any, path: str, table: str) -> str:
-    """Return a named number column of the table."""
-    name = _text(name, path)
-    if name not in columns:
-        raise _Refusal(f"{path}: table {table!r} has no column {name!r}")
-    entry = next(entry for entry in meta["columns"] if entry["name"] == name)
-    if entry["kind"] != "number":
-        raise _Refusal(f"{path}: column {name!r} of table {table!r} is not a number column")
-    return name
-
-
-def _parse_conversion(
-    raw: Any, path: str, role: str, column: str, meta: dict, table: str
-) -> Conversion:
-    """Validate one column's conversion and apply the sidecar check (the first layer)."""
-    raw = _mapping(raw, path)
-    if "function" not in raw:
-        raise _Refusal(f"{_join(path, 'function')}: required key is missing")
-    function = raw["function"]
-    if function not in CONVERSION_FUNCTIONS:
-        raise _Refusal(
-            f"{path}.function: must be one of {', '.join(CONVERSION_FUNCTIONS)}, found {function!r}"
-        )
-    sidecar_h_power = next(e["h_power"] for e in meta["columns"] if e["name"] == column)
-    numeric_sidecar = _is_number(sidecar_h_power)
-
-    if function == "none":
-        _check_keys(raw, path, ("function", "note"))
-        note = _one_line(raw["note"], f"{path}.note")
-        if numeric_sidecar and sidecar_h_power != 0:
-            raise _Refusal(
-                f"{path}.function: none, but table {table!r} column {column!r} has sidecar "
-                f"h_power {sidecar_h_power!r}, so it must be converted"
-            )
-        return Conversion(role, column, function, None, None, None, note)
-
-    _check_keys(raw, path, ("function", "h_power"), ("table_h", "imf_shift_dex", "note"))
-    h_power = _number(raw["h_power"], f"{path}.h_power")
-    if numeric_sidecar and h_power != float(sidecar_h_power):
-        raise _Refusal(
-            f"{path}.h_power: {h_power!r} contradicts table {table!r} column {column!r}, whose "
-            f"sidecar h_power is {sidecar_h_power!r}"
-        )
-    if "table_h" in raw:
-        table_h = _number(raw["table_h"], f"{path}.table_h")
-        if table_h <= 0:
-            raise _Refusal(f"{path}.table_h: must be positive, found {table_h!r}")
-    elif _is_number(meta["table_h"]):
-        table_h = float(meta["table_h"])
-    else:
-        raise _Refusal(
-            f"{path}.table_h: required, since table {table!r}'s sidecar table_h is "
-            f"{meta['table_h']!r}"
-        )
-    imf_shift_dex = _number(raw.get("imf_shift_dex", 0.0), f"{path}.imf_shift_dex")
-    if function == "convert_density" and imf_shift_dex != 0.0:
-        raise _Refusal(f"{path}.imf_shift_dex: convert_density applies no IMF shift")
-    note = _one_line(raw["note"], f"{path}.note") if "note" in raw else None
-    return Conversion(role, column, function, h_power, table_h, imf_shift_dex, note)
-
-
-def _apply(conversion: Conversion, value: float, hubble_h: float) -> float:
-    """Apply a declared conversion to one value at the simulation's ``hubble_h``."""
-    module = _observations()
-    if conversion.function == "convert_density":
-        result = module.convert_density(value, conversion.h_power, hubble_h, conversion.table_h)
-    else:
-        function = getattr(module, conversion.function)
-        result = function(
-            value, conversion.h_power, hubble_h, conversion.table_h, conversion.imf_shift_dex
-        )
-    return float(result)
-
-
-def _parse_witnesses(
-    raw: Any,
-    path: str,
-    conversions: tuple[Conversion, ...],
-    columns: dict,
-    rows: tuple[int, ...],
-    hubble_h: float,
-) -> tuple[Witness, ...]:
-    """Check one witness per converted column (the second layer)."""
-    converted = {c.column: c for c in conversions if c.function != "none"}
-    entries = _list(raw, path, non_empty=False) if raw is not None else []
-    witnesses: list[Witness] = []
-    for index, entry in enumerate(entries):
-        where = f"{path}[{index}]"
-        entry = _mapping(entry, where)
-        _check_keys(entry, where, ("row", "column", "expected"))
-        column = _text(entry["column"], f"{where}.column")
-        if column not in converted:
-            raise _Refusal(
-                f"{where}.column: {column!r} is not a converted column of this observation "
-                f"(converted: {', '.join(converted) or 'none'})"
-            )
-        if any(witness.column == column for witness in witnesses):
-            raise _Refusal(f"{where}.column: {column!r} already has a witness")
-        row = _integer(entry["row"], f"{where}.row", minimum=0)
-        if row not in rows:
-            raise _Refusal(f"{where}.row: row {row} is not one of the rows the statistic uses")
-        cell = float(columns[column][row])
-        if not math.isfinite(cell):
-            raise _Refusal(f"{where}.row: column {column!r} row {row} is empty")
-        expected = _number(entry["expected"], f"{where}.expected")
-        conversion = converted[column]
-        actual = _apply(conversion, cell, hubble_h)
-        error = abs(actual - expected)
-        if conversion.function in LOG_FUNCTIONS:
-            agrees, kind = error <= WITNESS_TOLERANCE, "absolute"
-        else:
-            agrees, kind = error <= WITNESS_TOLERANCE * abs(expected), "relative"
-        if not agrees:
-            raise _Refusal(
-                f"{where}.expected: {conversion.function} of {column!r} row {row} ({cell!r}) at "
-                f"hubble_h {hubble_h!r} gives {actual!r}, not {expected!r} (to {kind} "
-                f"{WITNESS_TOLERANCE:g})"
-            )
-        witnesses.append(Witness(row, column, expected, actual))
-    missing = [column for column in converted if all(w.column != column for w in witnesses)]
-    if missing:
-        raise _Refusal(f"{path}: converted column(s) {', '.join(missing)} have no witness")
-    return tuple(witnesses)
-
-
-def _select_rows(raw: dict, path: str, columns: dict, meta: dict, table: str):
-    """The rows selected by ``label_column``/``label`` (all rows when neither is given)."""
-    n_rows = len(next(iter(columns.values())))
-    has_column, has_label = "label_column" in raw, "label" in raw
-    if has_column != has_label:
-        raise _Refusal(f"{path}: label_column and label are given together or not at all")
-    if not has_column:
-        return None, None, tuple(range(n_rows))
-    label_column = _column(columns, meta, raw["label_column"], f"{path}.label_column", table)
-    label = _number(raw["label"], f"{path}.label")
-    rows = tuple(
-        int(row) for row in np.flatnonzero(np.abs(columns[label_column] - label) <= LABEL_TOLERANCE)
-    )
-    if not rows:
-        raise _Refusal(f"{path}.label: no row of table {table!r} has {label_column} = {label!r}")
-    return label_column, label, rows
-
-
-def _parse_matches(
-    raw: Any,
-    path: str,
-    snapshots: tuple[int, ...],
-    redshifts: tuple[float, ...],
-    columns: dict,
-    rows: tuple[int, ...],
-    table: str,
-) -> tuple[Match, ...]:
-    """Validate a density's matches: one per snapshot, each row's interval checked."""
-    for name in REDSHIFT_COLUMNS:
-        if name not in columns:
-            raise _Refusal(f"{path}: table {table!r} has no column {name!r} for matching")
-    z_of = dict(zip(snapshots, redshifts, strict=True))
-    by_snapshot: dict[int, Match] = {}
-    for index, entry in enumerate(_list(raw, path)):
-        where = f"{path}[{index}]"
-        entry = _mapping(entry, where)
-        _check_keys(entry, where, ("snapshot", "rows"), ("window",))
-        snapshot = _integer(entry["snapshot"], f"{where}.snapshot", minimum=0)
-        if snapshot not in z_of:
-            raise _Refusal(f"{where}.snapshot: {snapshot} is not one of the statistic's snapshots")
-        if snapshot in by_snapshot:
-            raise _Refusal(f"{where}.snapshot: {snapshot} is matched twice")
-        z = z_of[snapshot]
-        window = _pair(entry["window"], f"{where}.window") if "window" in entry else None
-        if window is not None and not _contains(window, z):
-            raise _Refusal(
-                f"{where}.window: [{window[0]!r}, {window[1]!r}] does not hold snapshot "
-                f"{snapshot}'s redshift {z!r}"
-            )
-        listed: list[int] = []
-        for position, value in enumerate(_list(entry["rows"], f"{where}.rows")):
-            at = f"{where}.rows[{position}]"
-            row = _integer(value, at, minimum=0)
-            if row not in rows:
-                raise _Refusal(f"{at}: row {row} is not one of the rows the statistic uses")
-            if row in listed:
-                raise _Refusal(f"{at}: row {row} is repeated")
-            interval = (float(columns["z_min"][row]), float(columns["z_max"][row]))
-            if window is None and not _contains(interval, z):
-                raise _Refusal(
-                    f"{at}: row {row}'s interval [{interval[0]!r}, {interval[1]!r}] does not "
-                    f"hold snapshot {snapshot}'s redshift {z!r}"
-                )
-            if window is not None and not (window[0] <= interval[0] and interval[1] <= window[1]):
-                raise _Refusal(
-                    f"{at}: row {row}'s interval [{interval[0]!r}, {interval[1]!r}] does not lie "
-                    f"inside the match's window [{window[0]!r}, {window[1]!r}]"
-                )
-            listed.append(row)
-        by_snapshot[snapshot] = Match(snapshot, tuple(listed), window)
-    unmatched = [snapshot for snapshot in snapshots if snapshot not in by_snapshot]
-    if unmatched:
-        raise _Refusal(f"{path}: snapshot(s) {', '.join(map(str, unmatched))} have no match")
-    return tuple(by_snapshot[snapshot] for snapshot in snapshots)
-
-
-def _parse_observation(
-    raw: Any,
-    path: str,
-    kind: str,
-    snapshots: tuple[int, ...],
-    redshifts: tuple[float, ...],
-    repo_root: Path,
-    hubble_h: float,
-) -> tuple[Observation, dict]:
-    """Validate a statistic's observation; return it with the table's columns."""
-    raw = _mapping(raw, path)
-    roles = ("x", "y") if kind != "density" else ("y",)
-    optional = ["err", "err_low", "err_high", "label_column", "label", "witnesses"]
-    optional += ["matches"] if kind == "density" else []
-    _check_keys(raw, path, ("table", *roles, "comparison_window", "conversion"), optional)
-    table = _text(raw["table"], f"{path}.table")
-    columns, meta = _read_table(table, repo_root, f"{path}.table")
-
-    named = {
-        role: _column(columns, meta, raw[role], f"{path}.{role}", table)
-        for role in ROLES
-        if role in raw
-    }
-    if ("err_low" in named) != ("err_high" in named):
-        raise _Refusal(f"{path}: err_low and err_high are given together or not at all")
-    label_column, label, rows = _select_rows(raw, path, columns, meta, table)
-
-    window = _pair(raw["comparison_window"], f"{path}.comparison_window")
-    for snapshot, z in zip(snapshots, redshifts, strict=True):
-        if not _contains(window, z):
-            raise _Refusal(
-                f"{path}.comparison_window: snapshot {snapshot} (z = {z!r}) lies outside "
-                f"[{window[0]!r}, {window[1]!r}]"
-            )
-    matches: tuple[Match, ...] = ()
-    if kind == "density":
-        if "matches" not in raw:
-            raise _Refusal(f"{path}.matches: required key is missing")
-        matches = _parse_matches(
-            raw["matches"], f"{path}.matches", snapshots, redshifts, columns, rows, table
-        )
-
-    conversion_raw = _mapping(raw["conversion"], f"{path}.conversion")
-    _check_keys(conversion_raw, f"{path}.conversion", tuple(named))
-    conversions = tuple(
-        _parse_conversion(
-            conversion_raw[role], f"{path}.conversion.{role}", role, named[role], meta, table
-        )
-        for role in ROLES
-        if role in named
-    )
-    witnesses = _parse_witnesses(
-        raw.get("witnesses"), f"{path}.witnesses", conversions, columns, rows, hubble_h
-    )
-    observation = Observation(
-        table=table,
-        x=named.get("x"),
-        y=named["y"],
-        err=named.get("err"),
-        err_low=named.get("err_low"),
-        err_high=named.get("err_high"),
-        label_column=label_column,
-        label=label,
-        rows=rows,
-        comparison_window=window,
-        matches=matches,
-        conversions=conversions,
-        witnesses=witnesses,
-    )
-    return observation, columns
+    return tuple(snapshots)
 
 
 def _parse_edges(raw: Any, path: str) -> tuple[float, ...]:
@@ -1212,94 +1063,232 @@ def _parse_edges(raw: Any, path: str) -> tuple[float, ...]:
     return edges
 
 
-def _check_bins_against_centres(edges: tuple[float, ...], centres: np.ndarray, path: str) -> None:
-    """Refuse edges that are not the midpoints and mirrored ends of the table's centres."""
-    centres = np.sort(centres)
-    if centres.size < 2 or not np.all(np.diff(centres) > 0):
-        raise _Refusal(
-            f"{path}: the table's bin centres must be at least two distinct values, found "
-            f"{centres.tolist()!r}"
+def _component(where: str, method: str, call: Callable[[], Any]) -> Any:
+    """Call a component's method while the spec is loaded.
+
+    A :class:`CalibrationSpecError` (a refusal through the context), ``KeyboardInterrupt`` and
+    ``MemoryError`` pass through unchanged; any other exception (``SystemExit`` included, as the
+    extension loader treats it) is refused as an :class:`~mimic_bench.extensions.ExtensionError`
+    naming ``where`` (the spec, the statistic and the component with the file that registered
+    it), the method and the exception's type.
+    """
+    try:
+        return call()
+    except (CalibrationSpecError, KeyboardInterrupt, MemoryError):
+        raise
+    except BaseException as exc:
+        raise ExtensionError(f"{where}: {method} raised {type(exc).__name__}: {exc}") from exc
+
+
+def _kind_answers(
+    kind: Any, definition: Any, simulation: _SimulationInfo, where: str
+) -> tuple[tuple[int, ...], tuple[float, ...] | None, TargetNeeds]:
+    """The kind's snapshots, declared edges and needs, each checked against the contract.
+
+    Args:
+        where: The spec file, the statistic's dotted key and the kind with its source.
+
+    Raises:
+        ExtensionError: Naming ``where``, if a method raises or an answer breaks the contract of
+            :class:`~mimic_bench.extensions.StatisticKind`.
+    """
+
+    def broken(message: str) -> NoReturn:
+        raise ExtensionError(f"{where}: {message}")
+
+    snapshots = _component(where, "snapshots()", lambda: kind.snapshots(definition))
+    total = len(simulation.scale_factors)
+    if (
+        not isinstance(snapshots, (tuple, list))
+        or not snapshots
+        or not all(isinstance(s, int) and not isinstance(s, bool) for s in snapshots)
+        or not all(0 <= s < total for s in snapshots)
+        or len(set(snapshots)) != len(snapshots)
+    ):
+        broken(f"snapshots() gave {snapshots!r}, not distinct snapshots of the simulation")
+    for method in ("properties", "raw_units"):
+        values = _component(where, f"{method}()", lambda m=method: getattr(kind, m)(definition))
+        if not isinstance(values, (tuple, list)) or not all(
+            isinstance(v, str) and v.strip() for v in values
+        ):
+            broken(f"{method}() gave {values!r}, not a tuple of non-empty strings")
+        if method == "properties" and not values:
+            broken("properties() names no property")
+    edges = _component(where, "declared_edges()", lambda: kind.declared_edges(definition))
+    if edges is not None:
+        if not is_strictly_increasing(edges):
+            broken(f"declared_edges() gave {edges!r}, not strictly increasing finite numbers")
+        edges = tuple(float(edge) for edge in edges)
+    needs = _component(where, "target_needs()", lambda: kind.target_needs(definition))
+    if not isinstance(needs, TargetNeeds):
+        broken(f"target_needs() gave {needs!r}, not a TargetNeeds")
+    if (needs.layout == "bins") != (edges is not None):
+        broken(
+            f"target_needs() gives the layout {needs.layout!r} but declared_edges() gives "
+            f"{'no edges' if edges is None else 'edges'}; a bins layout, and only it, has edges"
         )
-    if len(edges) != centres.size + 1:
-        raise _Refusal(
-            f"{path}: {len(edges)} edges for {centres.size} table bins; one edge per bin "
-            f"boundary ({centres.size + 1}) is needed"
+    identity = _component(where, "identity()", lambda: kind.identity(definition))
+    try:
+        json.dumps(identity, sort_keys=True, allow_nan=False)
+    except (TypeError, ValueError) as exc:
+        broken(f"identity() is not canonical JSON-able data ({exc})")
+    return tuple(snapshots), edges, needs
+
+
+def _parse_target(
+    raw: Any,
+    context: _EntryContext,
+    registry: Registry,
+    needs: TargetNeeds,
+    definition: Any,
+    target_context: _TargetContext,
+) -> tuple[str, Any]:
+    """Resolve a statistic's ``target`` block's kind, parse the block through it, and, for a
+    binned statistic, convert its declared edges once through the kind's ``model_coordinate``, so
+    a faulty or contract-breaking target kind is refused before anything is run or hashed.
+
+    Raises:
+        ExtensionError: Naming the spec, the statistic and the target kind's source, if its
+            ``parse`` or ``model_coordinate`` raises, or the model edges are not as many finite,
+            strictly increasing values as were declared.
+    """
+    path = f"{context.path}.target"
+    entry = _mapping(raw, path)
+    if "kind" in entry:
+        name = entry["kind"]
+        names = registry.names(TARGET_KIND)
+        if not isinstance(name, str) or name not in names:
+            raise _Refusal(f"{path}.kind: must be one of {', '.join(names)}, found {name!r}")
+        component = registry.target_kind(name)
+    else:
+        component = registry.default_target_kind()
+        if component is None:
+            raise _Refusal(f"{path}.kind: required, since no registered target kind is the default")
+    body = {key: value for key, value in entry.items() if key != "kind"}
+    source = registry.entry(TARGET_KIND, component.name).source
+    where = f"{target_context.source}: {path}: target kind {component.name!r} ({source})"
+    target = _component(
+        where, "parse()", lambda: component.parse(body, needs, definition, target_context)
+    )
+    edges = target_context.declared_edges
+    if edges is not None:
+        coordinates = CoordinateContext(target_context.hubble_h)
+        model = _component(
+            where,
+            "model_coordinate()",
+            lambda: component.model_coordinate(target, edges, coordinates),
         )
-    expected = [centres[0] - 0.5 * (centres[1] - centres[0])]
-    expected += [0.5 * (centres[i] + centres[i + 1]) for i in range(centres.size - 1)]
-    expected += [centres[-1] + 0.5 * (centres[-1] - centres[-2])]
-    for index, (edge, want) in enumerate(zip(edges, expected, strict=True)):
-        if abs(edge - want) > BIN_TOLERANCE:
-            what = (
-                "the mirror of the first centre"
-                if index == 0
-                else (
-                    "the mirror of the last centre"
-                    if index == len(edges) - 1
-                    else f"the midpoint of centres {centres[index - 1]!r} and {centres[index]!r}"
-                )
+        try:
+            values = [float(value) for value in model]
+        except (TypeError, ValueError):
+            values = None
+        if values is None or len(values) != len(edges) or not is_strictly_increasing(values):
+            raise ExtensionError(
+                f"{where}: model_coordinate() gave {model!r} for the declared edges "
+                f"{list(edges)!r}; it must give as many finite, strictly increasing edges"
             )
-            raise _Refusal(
-                f"{path}[{index}]: {edge!r} is not {what} ({float(want)!r}, to {BIN_TOLERANCE:g})"
-            )
-    for index in range(len(edges) - 1):
-        inside = int(np.count_nonzero((centres >= edges[index]) & (centres < edges[index + 1])))
-        if inside != 1:
-            raise _Refusal(
-                f"{path}[{index}]: bin [{edges[index]!r}, {edges[index + 1]!r}) holds {inside} "
-                f"table centres, not one"
-            )
+    return component.name, target
 
 
 def _parse_statistic(
-    raw: Any, index: int, simulation: _SimulationInfo, repo_root: Path
+    raw: Any,
+    index: int,
+    simulation: _SimulationInfo,
+    repo_root: Path,
+    source: Path,
+    registry: Registry,
 ) -> Statistic:
-    """Validate one statistic and its observation."""
+    """Validate one statistic through its kind, then its target through the target's kind."""
     path = f"statistics[{index}]"
     raw = _mapping(raw, path)
-    kind = raw.get("kind")
-    if kind not in KINDS:
-        raise _Refusal(f"{path}.kind: must be one of {', '.join(KINDS)}, found {kind!r}")
-    _check_keys(raw, path, STATISTIC_KEYS[kind])
+    kind_name = raw.get("kind")
+    names = registry.names(STATISTIC_KIND)
+    if not isinstance(kind_name, str) or kind_name not in names:
+        raise _Refusal(f"{path}.kind: must be one of {', '.join(names)}, found {kind_name!r}")
+    if "name" not in raw:
+        raise _Refusal(f"{path}.name: required key is missing")
     name = _text(raw["name"], f"{path}.name")
-    snapshots, redshifts = _snapshots(raw["snapshots"], f"{path}.snapshots", kind, simulation)
-
-    observation, columns = _parse_observation(
-        raw["observation"],
-        f"{path}.observation",
-        kind,
-        snapshots,
-        redshifts,
-        repo_root,
-        simulation.hubble_h,
-    )
-    edges = None
-    if kind != "density":
-        edges = _parse_edges(raw["bins"], f"{path}.bins")
-    if kind == "mass_function":
-        centres = columns[observation.x][list(observation.rows)]
-        _check_bins_against_centres(edges, centres, f"{path}.bins.edges")
-    min_count = None
-    if kind == "binned_median":
-        min_count = _integer(raw["min_count"], f"{path}.min_count", minimum=1)
-    return Statistic(
+    kind = registry.statistic_kind(kind_name)
+    context = _EntryContext(source, path, kind_name, simulation)
+    entry = {key: value for key, value in raw.items() if key not in COMMON_STATISTIC_KEYS}
+    origin = registry.entry(STATISTIC_KIND, kind_name).source
+    where = f"{source}: {path}: statistic kind {kind_name!r} ({origin})"
+    definition = _component(where, "parse()", lambda: kind.parse(entry, context))
+    snapshots, edges, needs = _kind_answers(kind, definition, simulation, where)
+    redshifts = tuple(1.0 / simulation.scale_factors[s] - 1.0 for s in snapshots)
+    held_back = raw.get("held_back", False)
+    if not isinstance(held_back, bool):
+        raise _Refusal(f"{path}.held_back: must be true or false, found {held_back!r}")
+    target_kind, target = None, None
+    if "target" in raw:
+        target_context = _TargetContext(
+            source, context, simulation, repo_root, snapshots, redshifts, edges, registry
+        )
+        target_kind, target = _parse_target(
+            raw["target"], context, registry, needs, definition, target_context
+        )
+    statistic = Statistic(
         name=name,
-        kind=kind,
+        kind=kind_name,
+        definition=definition,
         snapshots=snapshots,
         redshifts=redshifts,
-        property=_text(raw["property"], f"{path}.property") if "property" in raw else None,
-        x_property=_text(raw["x_property"], f"{path}.x_property") if "x_property" in raw else None,
-        y_property=_text(raw["y_property"], f"{path}.y_property") if "y_property" in raw else None,
         edges=edges,
-        min_count=min_count,
-        observation=observation,
+        needs=needs,
+        target_kind=target_kind,
+        target=target,
+        held_back=held_back,
     )
+    try:
+        target_columns(statistic)
+    except ExtensionError as exc:
+        raise _Refusal(f"{path}: {exc}") from exc
+    return statistic
 
 
-def _parse(raw: Any, source: Path, repo_root: Path) -> CalibrationSpec:
-    """Validate a parsed spec against the repository."""
+def _load_extensions(
+    raw: Any, registry: Registry, repo_root: Path, source: Path
+) -> tuple[tuple[str, ...], tuple[tuple[str, str], ...]]:
+    """Load the spec's extension files into ``registry``, in spec order.
+
+    Returns:
+        Each file's path relative to the resolved repository root, and ``(path, sha256)`` for
+        each, in spec order.
+
+    Raises:
+        ExtensionError: Naming the spec file, ``extensions[i]`` and the extension file, if a file
+            is refused (see :func:`mimic_bench.extensions.load_extension_file`) or listed twice.
+    """
+    root = Path(repo_root).resolve()
+    hashes: dict[str, str] = {}
+    for index, relative in enumerate(_list(raw, "extensions", non_empty=False)):
+        where = f"{source}: extensions[{index}]"
+        try:
+            resolved = resolve_extension_path(repo_root, relative)
+            if resolved.relative_to(root).as_posix() in hashes:
+                raise ExtensionError(f"{relative}: is listed twice")
+            file, digest = load_extension_file(registry, repo_root, relative)
+        except ExtensionError as exc:
+            raise ExtensionError(f"{where}: {exc}") from exc
+        hashes[file] = digest
+    return tuple(hashes), tuple(hashes.items())
+
+
+def _parse(
+    raw: Any, source: Path, repo_root: Path, register_builtins: Callable[[Registry], None]
+) -> CalibrationSpec:
+    """Validate a parsed spec against the repository, with a registry of the built-in components
+    (``register_builtins``) and the spec's extension files."""
     raw = _mapping(raw, "the spec")
-    _check_keys(raw, "", TOP_LEVEL_KEYS)
+    required = tuple(key for key in TOP_LEVEL_KEYS if key not in OPTIONAL_TOP_LEVEL_KEYS)
+    _check_keys(raw, "", required, OPTIONAL_TOP_LEVEL_KEYS)
+    registry = Registry()
+    register_builtins(registry)
+    extensions, extension_hashes = (), ()
+    if "extensions" in raw:  # present, even as null, it must be a list
+        extensions, extension_hashes = _load_extensions(
+            raw["extensions"], registry, repo_root, source
+        )
     model = _text(raw["model"], "model")
     simulation_name = _text(raw["simulation"], "simulation")
     template, template_parameters = _read_template(
@@ -1307,14 +1296,22 @@ def _parse(raw: Any, source: Path, repo_root: Path) -> CalibrationSpec:
     )
     simulation = _read_simulation(repo_root, simulation_name)
     box = _parse_box(raw["box"], simulation)
-    substeps = _parse_substeps(raw["substeps"])
+    held_fixed: list[HeldValue] = []
+    substeps = None
+    if "substeps" in raw:
+        substeps = _parse_substeps(raw["substeps"])
+    else:
+        held_fixed.append(_held_substeps(template))
     parameters = _parse_parameters(raw["parameters"], repo_root, model, template)
     inert = _parse_inert(raw["inert_control"], template_parameters)
-    switches = _parse_switches(raw["switches"], template_parameters, parameters, template)
+    switches = None
+    if "switches" in raw:
+        switches = _parse_switches(raw["switches"], template_parameters, parameters, template)
+    held_fixed += _held_parameters(template_parameters, parameters, switches)
 
     statistics: list[Statistic] = []
     for index, entry in enumerate(_list(raw["statistics"], "statistics")):
-        statistic = _parse_statistic(entry, index, simulation, repo_root)
+        statistic = _parse_statistic(entry, index, simulation, repo_root, source, registry)
         if any(existing.name == statistic.name for existing in statistics):
             raise _Refusal(f"statistics[{index}].name: {statistic.name!r} is repeated")
         statistics.append(statistic)
@@ -1335,9 +1332,13 @@ def _parse(raw: Any, source: Path, repo_root: Path) -> CalibrationSpec:
         substeps=substeps,
         parameters=parameters,
         inert_control=inert,
-        switches=switches,
+        switches=switches or (),
+        held_fixed=tuple(held_fixed),
         statistics=tuple(statistics),
         design=_parse_design(raw["design"]),
         store=_parse_store(raw["store"], source),
         snapshot_redshifts=tuple(sorted(redshift_of.items())),
+        extensions=extensions,
+        extension_hashes=extension_hashes,
+        registry=registry,
     )

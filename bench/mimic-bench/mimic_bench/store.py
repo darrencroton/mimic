@@ -6,17 +6,36 @@ into a run file, groups the rows by run key and makes sure each key has a verifi
 under the spec's reducer set, running Mimic only where the store does not already hold one.
 
 Run key. A physical run's key (:func:`run_key`) is the SHA-256 of a canonical JSON of the model,
-simulation, first and last tree file, ``SubSteps``, the run file's parameter vector (every
-``modules.parameters`` value as the run file writes it, a searched one as ``repr`` of its float),
-the SHA-256 of the whole run file's bytes with ``output.output_directory`` set to
-:data:`OUTPUT_PLACEHOLDER` (so the module pipeline, the snapshot list and every other key are
-covered) and the executable's SHA-256. The inert control is not in it (it reaches no run file).
-Adding a snapshot to any statistic changes ``output.snapshot_list`` and so re-keys every run: new
-output is needed for it.
+simulation, first and last tree file, ``SubSteps`` (the design row's, or the template's when the
+spec has no ``substeps``), the run file's parameter vector (every ``modules.parameters`` value as
+the run file writes it, a searched one as ``repr`` of its float), the SHA-256 of the whole run
+file's bytes with ``output.output_directory`` set to :data:`OUTPUT_PLACEHOLDER` (so the module
+pipeline, the snapshot list and every other key are covered), the executable's SHA-256 and
+``inputs_sha256``. The inert control is not in it (it reaches no run file). Adding a snapshot to
+any statistic changes ``output.snapshot_list`` and so re-keys every run: new output is needed for
+it.
+
+``inputs_sha256`` (:func:`inputs_digest`) is the SHA-256 of the canonical JSON of the SHA-256 of
+each tree file the box reads (files ``first_file`` to ``last_file`` as ``simulation_info.yaml``
+names them, by file name) and of the scale-factor list the runs read, so a tree file or scale-factor
+list replaced between commands changes every key. It is computed once per command, in
+:func:`prepare_inputs`. A tree type that reads one dataset rather than per-file trees has no
+per-file names (:func:`mimic_bench.capture.tree_files`), so only its scale-factor list is hashed.
+
+Hashing every tree file is costly for a large box (the whole-box confirmation hashes 512 files),
+so :func:`prepare_inputs` may use a cache, ``<store>/inputs-hash-cache.json``: per tree file, by
+its resolved path, the size, ``st_mtime_ns`` and SHA-256 last hashed. A file whose size and
+modification time equal the cached ones takes the cached SHA-256 without being read. The trade-off:
+a file replaced by one of the same size and the same modification time (a copy that preserves
+times, or a clock set back) is not detected, and keeps its old key. The cache is read and written
+only under the store lock, written atomically (a temporary file, then a rename), and ignored and
+rebuilt when it is corrupt or unreadable; a write that fails is not fatal (its temporary file is
+removed and the hashes just computed are used). It is not in the manifest.
 
 Layout::
 
     <store>/.lock                        held by one command at a time (host, PID, start time)
+    <store>/inputs-hash-cache.json       the tree files' SHA-256 by path, size and mtime (above)
     <store>/manifest.sha256              every file under runs/ and designs/ (manifest.py's format)
     <store>/designs/<set>.csv            the design rows (mimic_bench.design's columns)
     <store>/designs/<set>.json           its provenance: seed, set index, size, scipy and numpy
@@ -29,23 +48,53 @@ Layout::
                                          or reduction unless a row of that command for the key
                                          says keep
 
-In ``record.json``, ``status`` (the latest attempt's) is authoritative: only ``verified`` means a
-verified run reduced under the reducer sets listed in ``reductions``. The top-level ``verified``
+In ``record.json``, ``status`` is the latest attempt's. A reduction listed in ``reductions`` (with
+its file) is usable when the latest attempt's run passed: its status is ``verified``, or
+``failed`` only by a reduction (``failed_reduction`` set). A reduction is only ever written after
+Mimic's checks passed, so a later reducer set's failure on the same run does not undo it. The
+top-level ``verified``
 (copied from the latest attempt, as are ``wall_time_s``, ``exit_status``, ``failures``,
 ``git_commit``, ``version``, ``hubble_h`` and ``box_size``) means only that the checks of
 :func:`verify_stored_run` passed; a run can pass them and still be ``failed`` (its reduction
-failed, its executable's commit or version differed, or an input changed during it).
-``output_kept`` says whether ``output/<key>/`` was kept.
+failed, its executable's commit or version differed, or an input changed during it). An attempt
+``failed`` only by its reduction names in ``failed_reduction`` the latest reducer-set identity
+whose reduction failed on it (a reduction of its kept output that fails later is recorded on it
+too, its failure appended); one later reduced from kept output under another identity is recorded
+``verified``, its earlier failures appended to the list ``recovered`` (``utc``, ``identity``,
+``failures``). ``failed_reduction`` stays on an attempt after it recovers (the recovering identity
+is in ``recovered[-1]``), so a reader checks ``status`` first. ``reduction_failures`` holds, per
+reducer-set identity, that identity's last reduction failure not since followed by a success under
+it (an entry is removed when that identity's reduction succeeds); it is not a complete history,
+and it decides nothing. ``output_kept`` says whether ``output/<key>/`` was kept.
 
 Rules, for each key a command needs:
 
-* a verified record with the requested reducer set is reused, never re-run;
-* a verified record without it, whose raw output was kept, is reduced from the kept output under
-  the new reducer set's own identity, with no new run;
-* a verified record without it and with no kept output is re-run as a new attempt under the same
-  key (``record.json`` keeps every attempt);
-* a record whose latest attempt did not verify is reported and re-run, once per command; a failed
-  re-run is recorded as ``failed`` and the command exits 2;
+* a record whose latest attempt's run passed (``verified``, or ``failed`` only by a reduction,
+  under whatever identity) and that holds a reduction under the requested reducer set, with its
+  file, is reused, never re-run: a reduction failure under another identity does not undo it;
+* a key that failed for the command (:meth:`StoreCommand.failed_here`, judged from the latest
+  attempt only: it is ``failed``, and either by its run or with ``failed_reduction`` the
+  command's own reducer-set identity) is reported with that attempt's failures and skipped,
+  counted in the summary, and the command exits 2; a skipped key's record is left unchanged
+  (the command's rows are not added to it); only the ``--retry-failed`` flag (``retry_failed``)
+  re-runs it, as a new attempt under the same key;
+* a run whose latest attempt passed Mimic's checks (``verified``, or ``failed`` only because its
+  reduction under another reducer-set identity failed) and whose raw output was kept is verified
+  again (:func:`verify_stored_run`, with the stored exit status and the run file rebuilt as
+  :meth:`StoreCommand._run` builds it) and then reduced from the kept output under the command's
+  identity, with no new run; a kept output that fails that verification is re-run as a new
+  attempt. A reduction that fails is recorded on the latest attempt (``failed``,
+  ``failed_reduction`` the command's identity); a ``failed`` attempt whose reduction now succeeds
+  is recorded ``verified``, with what it failed on appended to ``recovered``;
+* a verified record without the requested reducer set and with no kept output is re-run as a new
+  attempt under the same key (``record.json`` keeps every attempt);
+* a record whose latest attempt is ``unverified`` or ``interrupted`` (or ``failed`` only by a
+  reduction under another identity, with no kept output) is reported and re-run, and a failing
+  re-run exits 2. A re-run that fails its checks is recorded by the previous attempt's status:
+  ``failed`` after an ``unverified`` or a run-failed attempt (``failed`` with no
+  ``failed_reduction``), ``unverified`` after an ``interrupted``, ``verified`` or
+  reduction-only ``failed`` attempt (a first failure of the run). A ``verified`` latest attempt
+  is never skipped, whatever ``reduction_failures`` holds from earlier attempts;
 * a key with no record is run; a leftover ``output/<key>/`` or a ``runs/<key>/`` without a record,
   from an interrupted run, is removed before the key runs, never trusted.
 
@@ -58,10 +107,10 @@ equal those of every other run of the same executable SHA-256 in the store; a di
 command (exit 2).
 
 Before a command the box's tree files are checked (as :func:`mimic_bench.capture.tree_files` and
-:func:`~mimic_bench.capture.tree_state` do) and the executable, the template,
-``simulation_info.yaml`` and Mimic's two helpers are hashed; after each run and after the command
-they are checked again, and any change stops the command (exit 2), so an executable swapped
-mid-command cannot mislabel runs.
+:func:`~mimic_bench.capture.tree_state` do) and hashed, and the executable, the template,
+``simulation_info.yaml``, the scale-factor list and Mimic's two helpers are hashed; after each
+run and after the command they are checked again, and any change stops the command (exit 2),
+so an executable swapped mid-command cannot mislabel runs.
 
 The manifest is written (temp file and rename) after each run and at the end of each command. It
 is not verified when a command starts: a crash can leave it one run behind.
@@ -69,6 +118,10 @@ is not verified when a command starts: a crash can leave it one run behind.
 A command holds ``<store>/.lock``, created with ``O_EXCL``, and removes it when it ends, interrupted
 or not. An existing lock refuses the command (:class:`StoreLockedError`); a stale lock, left only
 by a crash or SIGKILL, is never removed by the instrument.
+
+A design set's name must match :data:`SET_NAME_PATTERN` in full (one path component of ASCII
+letters, digits, ``.``, ``_`` and ``-``, starting with a letter or digit, at most 64 characters);
+any other name is refused before any file is written.
 
 Usage:
     status = run_command(spec_path, repo_root, "design", workers=8, timeout_s=900.0, keep=None)
@@ -81,6 +134,7 @@ import datetime
 import hashlib
 import json
 import os
+import re
 import shutil
 import signal
 import socket
@@ -148,19 +202,34 @@ OUTPUT = "output"
 DESIGNS = "designs"
 RECORD = "record.json"
 REDUCTIONS = "reductions"
-RECORD_VERSION = 1
-"""The ``record.json`` layout version."""
+INPUTS_HASH_CACHE = "inputs-hash-cache.json"
+"""The tree files' hash cache, in the store's top directory (see the module docstring)."""
+INPUTS_HASH_CACHE_VERSION = 1
+"""The hash cache's layout version; a cache of any other version is ignored."""
+HASH_CHUNK_BYTES = 1 << 20
+"""Bytes read at a time when a tree file is hashed."""
+RECORD_VERSION = 2
+"""The ``record.json`` layout version: 2 adds ``inputs_sha256`` to the key fields, and
+``failed_reduction`` and the ``recovered`` list to an attempt."""
+
+SET_NAME_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
+"""What a design set's name must match in full (``re.fullmatch``): it names files in
+``designs/``. The ASCII-only class excludes newlines, control characters and Unicode
+normalization variants."""
 
 VERIFIED = "verified"
 UNVERIFIED = "unverified"
 FAILED = "failed"
 INTERRUPTED = "interrupted"
 """An attempt's ``status``: ``verified`` (and reduced), ``unverified`` (a first failure),
-``failed`` (a failure after an earlier unverified attempt, a reduction error, a commit or version
-mismatch, or inputs changed during the run) or ``interrupted``."""
+``failed`` (a failing re-run after an ``unverified`` or a run-failed attempt, a reduction error, a
+commit or version mismatch, or inputs changed during the run) or ``interrupted``."""
 
 EXIT_OK = 0
 EXIT_ERROR = 2
+
+ACTIONS = ("reused", "reduced", "run", "failed", "skipped")
+"""What a command did with a key (:class:`Outcome`), in the summary's order."""
 
 
 class StoreLockedError(ValueError):
@@ -270,10 +339,12 @@ class StoreInputs:
         mimic_root: The Mimic checkout (the spec's ``repo_root``), absolute.
         template: The run-file template as read with ``BaseLoader``.
         helpers: Mimic's reader and unit conversion.
-        files: Per role (``executable``, ``template``, ``simulation_info``,
+        files: Per role (``executable``, ``template``, ``simulation_info``, ``scale_factors``,
             ``helper:<name>``), the path read and its SHA-256.
         tree_directory: The directory the runs read their tree files from.
         trees: The tree directory and files as :func:`mimic_bench.capture.tree_state` found them.
+        tree_sha256: Each tree file's SHA-256, by file name.
+        inputs_sha256: :func:`inputs_digest` of the tree files and the scale-factor list.
     """
 
     mimic_root: Path
@@ -282,6 +353,8 @@ class StoreInputs:
     files: Mapping[str, Mapping[str, str]]
     tree_directory: Path
     trees: Mapping[str, Any]
+    tree_sha256: Mapping[str, str]
+    inputs_sha256: str
 
     @property
     def executable_sha256(self) -> str:
@@ -297,12 +370,127 @@ def _read(path: Path, what: str) -> bytes:
         raise StoreError(f"{path}: cannot read {what} ({exc.strerror})") from exc
 
 
-def prepare_inputs(spec: CalibrationSpec) -> StoreInputs:
-    """Read, hash and check every Mimic input of a command, before any run and writing nothing.
+def inputs_digest(tree_sha256: Mapping[str, str], scale_factors_sha256: str) -> str:
+    """``inputs_sha256``: the SHA-256 of the canonical JSON ``{"scale_factors": <SHA-256 of the
+    scale-factor list>, "tree_files": {<file name>: <its SHA-256>, ...}}``."""
+    document = {"scale_factors": scale_factors_sha256, "tree_files": dict(tree_sha256)}
+    return sha256_bytes(_canonical(document).encode("utf-8"))
+
+
+def _sha256_file(path: Path) -> str:
+    """A file's SHA-256, read in :data:`HASH_CHUNK_BYTES` chunks."""
+    digest = hashlib.sha256()
+    with open(path, "rb") as handle:
+        while chunk := handle.read(HASH_CHUNK_BYTES):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _read_hash_cache(path: Path) -> dict[str, dict[str, Any]]:
+    """The hash cache's entries by resolved path; empty when the file is absent, unreadable,
+    corrupt or of another version. A malformed entry is dropped, never trusted."""
+    try:
+        document = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(document, dict) or document.get("version") != INPUTS_HASH_CACHE_VERSION:
+        return {}
+    entries = document.get("files")
+    if not isinstance(entries, dict):
+        return {}
+
+    def valid(entry: Any) -> bool:
+        return (
+            isinstance(entry, dict)
+            and all(
+                isinstance(entry.get(name), int) and not isinstance(entry.get(name), bool)
+                for name in ("size", "mtime_ns")
+            )
+            and isinstance(entry.get("sha256"), str)
+            and re.fullmatch(r"[0-9a-f]{64}", entry["sha256"]) is not None
+        )
+
+    return {name: entry for name, entry in entries.items() if valid(entry)}
+
+
+def _hash_tree_files(
+    directory: Path, trees: Mapping[str, Any], cache_path: Path | None
+) -> dict[str, str]:
+    """Each tree file's SHA-256, by file name, through the hash cache when one is given.
+
+    A file is hashed only when the cache has no entry with its resolved path, size and
+    ``st_mtime_ns``; the cache is rewritten (:func:`_write_hash_cache`) when an entry was added or
+    changed. A cache that cannot be written does not stop the command: the hashes just computed
+    are returned all the same, and the next command hashes those files again.
+
+    Raises:
+        StoreError: If a tree file cannot be read, or its size or modification time differs
+            from what :func:`mimic_bench.capture.tree_state` found (it changed as the command
+            started).
+    """
+    cache = _read_hash_cache(cache_path) if cache_path is not None else {}
+    changed = False
+    hashes: dict[str, str] = {}
+    for name, found in trees["files"].items():
+        path = (directory / name).resolve()
+        entry = cache.get(str(path))
+        if entry is not None and [entry["size"], entry["mtime_ns"]] == found:
+            hashes[name] = entry["sha256"]
+            continue
+        try:
+            digest = _sha256_file(path)
+            status = path.stat()
+        except OSError as exc:
+            raise StoreError(f"{path}: cannot read the tree file ({exc.strerror})") from exc
+        if [status.st_size, status.st_mtime_ns] != found:
+            raise StoreError(f"{path}: the tree file changed while the command started")
+        hashes[name] = digest
+        cache[str(path)] = {"size": found[0], "mtime_ns": found[1], "sha256": digest}
+        changed = True
+    if cache_path is not None and changed:
+        _write_hash_cache(
+            cache_path, {"version": INPUTS_HASH_CACHE_VERSION, "files": dict(sorted(cache.items()))}
+        )
+    return hashes
+
+
+def _write_hash_cache(path: Path, document: Mapping[str, Any]) -> bool:
+    """Write the hash cache atomically (a hidden temporary file, then a rename); return whether
+    it was written. An ``OSError`` (an unwritable store, or a directory where the cache should
+    be) is not fatal: the temporary file is removed and False returned, since the cache only
+    saves rereading tree files."""
+    temporary = path.parent / f".{path.name}.{os.getpid()}.{threading.get_ident()}.tmp"
+    try:
+        temporary.write_text(json.dumps(document, indent=2, allow_nan=False) + "\n")
+        os.replace(temporary, path)
+    except OSError:
+        try:
+            temporary.unlink()
+        except OSError:  # never created, or already gone
+            pass
+        return False
+    return True
+
+
+def prepare_inputs(spec: CalibrationSpec, hash_cache: Path | None = None) -> StoreInputs:
+    """Read, hash and check every Mimic input of a command, before any run.
+
+    Every tree file of the box and the scale-factor list are hashed into ``inputs_sha256``
+    (:func:`inputs_digest`). With ``hash_cache`` (the store's :data:`INPUTS_HASH_CACHE`, which the
+    caller passes only while it holds the store lock), a tree file whose resolved path, size and
+    modification time the cache holds is not read again, and the cache is rewritten atomically
+    when a file had to be hashed; it is the only file this writes, and a failure to write it is
+    not fatal (the computed hashes are used). Without it, nothing is written and every tree file
+    is read.
+
+    Args:
+        spec: The loaded calibration spec.
+        hash_cache: The hash cache's path, or None to hash every tree file and write nothing.
 
     Raises:
         StoreError: If the executable is missing, a file cannot be read, the simulation's
-            ``input`` block is unreadable, or a tree file of the box is absent.
+            ``input`` block is unreadable or names no scale-factor list, a tree file of the box is
+            absent, or a tree file changed while it was hashed.
         RunFileError: If the template cannot carry the spec's runs.
         CaptureError: If the run's ``tree_type`` is one whose tree files the bench does not check.
         StatisticError: If Mimic's helpers cannot be imported.
@@ -324,7 +512,8 @@ def prepare_inputs(spec: CalibrationSpec) -> StoreInputs:
         raise StoreError(f"{info_path}: cannot read the simulation's input block ({exc})") from exc
     run_input = dict(template.get("input") or {})
     run_input.update(first_file=str(spec.box.first_file), last_file=str(spec.box.last_file))
-    tree_directory, names = tree_files(mimic_root, {**info_input, **run_input})
+    merged_input = {**info_input, **run_input}
+    tree_directory, names = tree_files(mimic_root, merged_input)
     trees = tree_state(tree_directory, names)
     missing = [name for name, found in trees["files"].items() if found is None]
     if missing:
@@ -332,6 +521,12 @@ def prepare_inputs(spec: CalibrationSpec) -> StoreInputs:
             f"{tree_directory / missing[0]}: {len(missing)} of the {len(names)} tree files of the "
             f"box (files {spec.box.first_file}-{spec.box.last_file}) are absent"
         )
+    a_list = merged_input.get("snapshot_list_file")
+    if not isinstance(a_list, str) or not a_list.strip():
+        raise StoreError(f"{info_path}: input.snapshot_list_file names no scale-factor list")
+    a_list_path = mimic_root / a_list
+    a_list_bytes = _read(a_list_path, "the scale-factor list")
+    tree_sha256 = _hash_tree_files(tree_directory, trees, hash_cache)
     helpers = load_mimic_helpers(mimic_root)
     files = {
         "executable": {
@@ -343,10 +538,14 @@ def prepare_inputs(spec: CalibrationSpec) -> StoreInputs:
             "sha256": sha256_bytes(template_bytes),
         },
         "simulation_info": {"path": str(info_path), "sha256": sha256_bytes(info_bytes)},
+        "scale_factors": {"path": str(a_list_path), "sha256": sha256_bytes(a_list_bytes)},
     }
     for name, path in helpers.paths.items():
         files[f"helper:{name}"] = {"path": str(path), "sha256": helpers.sha256[name]}
-    return StoreInputs(mimic_root, template, helpers, files, tree_directory, trees)
+    inputs_sha256 = inputs_digest(tree_sha256, files["scale_factors"]["sha256"])
+    return StoreInputs(
+        mimic_root, template, helpers, files, tree_directory, trees, tree_sha256, inputs_sha256
+    )
 
 
 def changed_store_inputs(inputs: StoreInputs) -> list[str]:
@@ -396,8 +595,13 @@ class PlannedRun:
     keep: bool
 
 
-def key_fields(document: Mapping[str, Any], executable_sha256: str) -> dict[str, Any]:
+def key_fields(
+    document: Mapping[str, Any], executable_sha256: str, inputs_sha256: str
+) -> dict[str, Any]:
     """The fields a run key hashes, from a run file whose output directory is the placeholder.
+
+    ``substeps`` is the run file's ``SubSteps``: the design row's, or the template's when the spec
+    has no ``substeps``. ``inputs_sha256`` is :attr:`StoreInputs.inputs_sha256`.
 
     Raises:
         StoreError: If ``output.output_directory`` is not :data:`OUTPUT_PLACEHOLDER`.
@@ -414,6 +618,7 @@ def key_fields(document: Mapping[str, Any], executable_sha256: str) -> dict[str,
         "parameters": {str(name): value for name, value in parameters.items()},
         "run_file_sha256": sha256_bytes(dump_calibration_run_file(document).encode("utf-8")),
         "executable_sha256": executable_sha256,
+        "inputs_sha256": inputs_sha256,
     }
 
 
@@ -430,19 +635,23 @@ def row_parameters(spec: CalibrationSpec, row: Any) -> dict[str, float]:
 
 
 def plan_runs(
-    spec: CalibrationSpec, template: Mapping[str, Any], design: SobolDesign, executable_sha256: str
+    spec: CalibrationSpec,
+    template: Mapping[str, Any],
+    design: SobolDesign,
+    executable_sha256: str,
+    inputs_sha256: str,
 ) -> list[PlannedRun]:
-    """Group a design's rows by run key, in the order each key first appears."""
+    """Group a design's rows by run key, in the order each key first appears.
+
+    A spec without ``substeps`` has no SubSteps column; its run files keep the template's.
+    """
     grouped: dict[str, PlannedRun] = {}
     for row in design.rows:
+        substeps = None if spec.substeps is None else int(row.value(SUBSTEPS_COLUMN))
         document = build_calibration_run_file(
-            template,
-            spec,
-            row_parameters(spec, row),
-            int(row.value(SUBSTEPS_COLUMN)),
-            OUTPUT_PLACEHOLDER,
+            template, spec, row_parameters(spec, row), substeps, OUTPUT_PLACEHOLDER
         )
-        fields = key_fields(document, executable_sha256)
+        fields = key_fields(document, executable_sha256, inputs_sha256)
         key = run_key(fields)
         entry = (design.set_name, row.row_id)
         if key in grouped:
@@ -653,6 +862,21 @@ def design_provenance(spec: CalibrationSpec, set_name: str) -> dict[str, Any]:
     }
 
 
+def check_set_name(spec: CalibrationSpec, set_name: str) -> None:
+    """Refuse a design set name that does not match :data:`SET_NAME_PATTERN` in full.
+
+    Raises:
+        SobolDesignError: Naming the spec, the name and the pattern.
+    """
+    if not isinstance(set_name, str) or SET_NAME_PATTERN.fullmatch(set_name) is None:
+        raise SobolDesignError(
+            f"{spec.source}: design set name {set_name!r} cannot name a file in "
+            f"{spec.store / DESIGNS}: it must be one path component matching "
+            f"{SET_NAME_PATTERN.pattern} (an ASCII letter or digit, then at most 63 ASCII "
+            "letters, digits, '.', '_' or '-')"
+        )
+
+
 def store_design(
     spec: CalibrationSpec, set_name: str, keep: int | None, report: Callable[[str], None]
 ) -> SobolDesign:
@@ -665,22 +889,12 @@ def store_design(
     versions, whose rebuilt design is still equal, is recorded in it and not refused.
 
     Raises:
-        SobolDesignError: If the set's name is not a single safe path component (empty, holding a
-            path separator, ``.`` or ``..``, or starting with ``.``), differs only in case from a
-            stored set's (a case-insensitive filesystem, such as macOS's default, would give both
-            one file), the set is unknown, or the stored design differs from the rebuilt one.
+        SobolDesignError: If the set's name does not match :data:`SET_NAME_PATTERN`
+            (:func:`check_set_name`), differs only in case from a stored set's (a
+            case-insensitive filesystem, such as macOS's default, would give both one file), the
+            set is unknown, or the stored design differs from the rebuilt one.
     """
-    separators = {"/", os.sep, *([os.altsep] if os.altsep else [])}
-    if (
-        not set_name
-        or set_name.startswith(".")
-        or any(separator in set_name for separator in separators)
-        or "\0" in set_name
-    ):
-        raise SobolDesignError(
-            f"{spec.source}: design set name {set_name!r} cannot name a file in "
-            f"{spec.store / DESIGNS} (it must be one path component, not starting with '.')"
-        )
+    check_set_name(spec, set_name)
     rebuilt = sobol_design(spec, set_name)
     directory = spec.store / DESIGNS
     if directory.is_dir():
@@ -744,7 +958,8 @@ class Outcome:
 
     Attributes:
         key: The run key.
-        action: ``reused``, ``reduced`` (from kept output), ``run`` or ``failed``.
+        action: One of :data:`ACTIONS`: ``reused``, ``reduced`` (from kept output), ``run``,
+            ``failed`` or ``skipped`` (it failed before and ``--retry-failed`` was not given).
         messages: What to report.
     """
 
@@ -764,14 +979,17 @@ class StoreCommand:
         timeout_s: float,
         runner: CaptureRunner,
         manifest: StoreManifest,
+        retry_failed: bool = False,
     ) -> None:
-        """A command ready to run planned keys."""
+        """A command ready to run planned keys; ``retry_failed`` re-runs a key that failed for it
+        (:meth:`failed_here`) instead of skipping it."""
         self.spec = spec
         self.inputs = inputs
         self.identity = identity
         self.timeout_s = timeout_s
         self.runner = runner
         self.manifest = manifest
+        self.retry_failed = retry_failed
         self.store = spec.store
         self._lock = threading.Lock()
         self.fatal: list[str] = []
@@ -799,33 +1017,71 @@ class StoreCommand:
             self.fatal.append(message)
         self.runner.halt(message, kill=False)
 
+    def failed_here(self, record: Mapping[str, Any]) -> bool:
+        """Whether a key failed for this command, judged from its latest attempt only: that
+        attempt is ``failed`` and either failed by its run (``failed_reduction`` is None) or its
+        ``failed_reduction`` is the command's reducer-set identity. An ``unverified``,
+        ``interrupted`` or ``verified`` latest attempt, and one ``failed`` only by a reduction
+        under another identity, are not failures here; the record-wide ``reduction_failures``
+        map is never consulted."""
+        attempt = record["attempts"][-1]
+        return attempt.get("status") == FAILED and attempt.get("failed_reduction") in (
+            None,
+            self.identity,
+        )
+
+    @staticmethod
+    def _run_passed(record: Mapping[str, Any]) -> bool:
+        """Whether the latest attempt passed Mimic's checks and every other check of the run:
+        ``verified``, or ``failed`` only because its reduction failed."""
+        attempt = record["attempts"][-1]
+        status = attempt.get("status")
+        return status == VERIFIED or (
+            status == FAILED and attempt.get("failed_reduction") is not None
+        )
+
     def process(self, planned: PlannedRun) -> Outcome:
         """Bring one key to a verified run reduced under the command's reducer set."""
         record = read_record(self.store, planned.key)
         status = latest_status(record)
         output = self.store / OUTPUT / planned.key
-        if record is not None and status == VERIFIED:
-            if (
-                self.identity in record.get("reductions", {})
-                and self._reduction_path(planned.key).is_file()
-            ):
-                outcome = Outcome(planned.key, "reused")
-                changed = _add_rows(record, planned.rows)
-                if planned.keep and not record.get("output_kept"):
-                    outcome.messages.append(
-                        f"{planned.key}: --keep has no effect, the run was already reduced and "
-                        "its raw output deleted"
-                    )
-                if changed:
-                    write_record(self.store, record)
-                return outcome
+        if record is None or status is None:
+            return self._run(planned, None, None)
+        failures = "; ".join(record["attempts"][-1].get("failures") or []) or status
+        # Reused whenever the latest attempt's run passed: a reduction is written only after
+        # Mimic's checks passed, and another identity's reduction failure does not undo it.
+        if (
+            self._run_passed(record)
+            and self.identity in record.get("reductions", {})
+            and self._reduction_path(planned.key).is_file()
+        ):
+            outcome = Outcome(planned.key, "reused")
+            changed = _add_rows(record, planned.rows)
+            if planned.keep and not record.get("output_kept"):
+                outcome.messages.append(
+                    f"{planned.key}: --keep has no effect, the run was already reduced and "
+                    "its raw output deleted"
+                )
+            if changed:
+                write_record(self.store, record)
+            return outcome
+        if self.failed_here(record):
+            # The latest attempt's own failures: its run's, or its reduction's when that alone
+            # failed (recorded there as "reduction failed: ..."), never an older attempt's.
+            why = failures
+            if not self.retry_failed:
+                return Outcome(
+                    planned.key,
+                    "skipped",
+                    [f"{planned.key}: failed ({why}); skipped, --retry-failed re-runs it"],
+                )
+            return self._run(planned, record, f"failed ({why}), re-run (--retry-failed)")
+        if self._run_passed(record):
             if record.get("output_kept") and output.is_dir():
                 return self._reduce_kept(planned, record)
-            return self._run(planned, record, "re-run: no kept output for the new reducer set")
-        if record is not None and status is not None:
-            failures = "; ".join(record["attempts"][-1].get("failures") or []) or status
-            return self._run(planned, record, f"previous attempt {status} ({failures}), re-run")
-        return self._run(planned, None, None)
+            if status == VERIFIED:
+                return self._run(planned, record, "re-run: no kept output for the new reducer set")
+        return self._run(planned, record, f"previous attempt {status} ({failures}), re-run")
 
     def _reduction_path(self, key: str) -> Path:
         return self.store / RUNS / key / REDUCTIONS / f"{self.identity}.json"
@@ -851,15 +1107,57 @@ class StoreCommand:
         record["reduction_failures"].pop(self.identity, None)
         return None
 
+    def _stored_run_file(self, planned: PlannedRun, output: Path) -> tuple[dict, bytes]:
+        """The key's run file as :meth:`_run` writes it: the planned document with only the
+        output directory changed, dumped by the alias-free dumper."""
+        document = copy.deepcopy(planned.document)
+        document["output"]["output_directory"] = str(output.resolve())
+        return document, dump_calibration_run_file(document).encode("utf-8")
+
     def _reduce_kept(self, planned: PlannedRun, record: dict) -> Outcome:
-        """Reduce a kept output under a new reducer set, with no new run; then keep the output
-        only when a row of this command marks the key keep. A halted runner (a signal or a fatal
-        check) leaves the kept output and its record untouched."""
+        """Verify a kept output again and reduce it under the command's reducer set, with no new
+        run; then keep the output only when a row of this command marks the key keep.
+
+        The kept output is verified (:func:`verify_stored_run`) with the latest attempt's exit
+        status and the run file rebuilt as :meth:`_run` writes it; one that fails is re-run as a
+        new attempt. A reduction that fails is recorded on the latest attempt (``failed``,
+        ``failed_reduction`` the command's identity, the failure appended to ``failures``). A
+        latest attempt ``failed`` only by a reduction under another identity whose reduction now
+        succeeds is recorded ``verified``, its earlier failures appended to ``recovered``. A
+        halted runner (a signal or a fatal check) leaves the kept output and its
+        record untouched."""
         if self.runner.reason is not None:
             return Outcome(planned.key, "failed", [f"{planned.key}: not run: {self.runner.reason}"])
-        _add_rows(record, planned.rows)
         output = self.store / OUTPUT / planned.key
+        attempt = record["attempts"][-1]
+        document, run_bytes = self._stored_run_file(planned, output)
+        verification = verify_stored_run(
+            output, attempt.get("exit_status"), document, run_bytes, self.inputs.template
+        )
+        if not verification.verified:
+            reason = "; ".join(verification.failures)
+            return self._run(planned, record, f"kept output failed verification ({reason}), re-run")
+        _add_rows(record, planned.rows)
         error = self._reduce(planned, output, record)
+        if error is not None:
+            # Recorded on the latest attempt, as _run records it: failed by its reduction under
+            # this identity, so failed_reduction names the latest identity that failed on it.
+            attempt.update(
+                status=FAILED,
+                failed_reduction=self.identity,
+                failures=[*(attempt.get("failures") or []), f"reduction failed: {error}"],
+            )
+            _summarise(record)
+        elif attempt.get("status") == FAILED:
+            attempt.setdefault("recovered", []).append(
+                {
+                    "utc": _utc_now(),
+                    "identity": self.identity,
+                    "failures": attempt.get("failures") or [],
+                }
+            )
+            attempt.update(status=VERIFIED, failures=[])
+            _summarise(record)
         record["output_kept"] = planned.keep
         if not planned.keep:
             shutil.rmtree(output)
@@ -884,12 +1182,15 @@ class StoreCommand:
         if output.exists():  # never trusted: a leftover or superseded output
             shutil.rmtree(output)
         run_directory.mkdir(parents=True, exist_ok=True)
-        previous = latest_status(record)
+        # Only a previous run failure (unverified, or failed by its run rather than by a reduction)
+        # makes a failing re-run failed; after anything else it is a first failure, unverified.
+        last = record["attempts"][-1] if record["attempts"] else {}
+        previous_run_failed = last.get("status") == UNVERIFIED or (
+            last.get("status") == FAILED and last.get("failed_reduction") is None
+        )
         # The key's document with only the output directory changed, written by the same
         # alias-free dumper, so the stored bytes with the placeholder hash to run_file_sha256.
-        document = copy.deepcopy(planned.document)
-        document["output"]["output_directory"] = str(output.resolve())
-        run_bytes = dump_calibration_run_file(document).encode("utf-8")
+        document, run_bytes = self._stored_run_file(planned, output)
         run_file = run_directory / "run.yaml"
         _write_atomic(run_file, run_bytes)
         attempt: dict[str, Any] = {"started_utc": _utc_now()}
@@ -937,7 +1238,7 @@ class StoreCommand:
         )
         if attempt["verified"]:
             status = VERIFIED
-        elif previous in (UNVERIFIED, FAILED):  # the re-run of an unverified key failed too
+        elif previous_run_failed:  # the re-run of a key whose run failed failed too
             status = FAILED
         else:
             status = UNVERIFIED
@@ -957,6 +1258,8 @@ class StoreCommand:
             if error:
                 failures.append(f"reduction failed: {error}")
                 status = FAILED
+                # Failed only by its reduction: kept output may be reduced under another identity.
+                attempt["failed_reduction"] = self.identity
         attempt["status"] = status
         attempt["failures"] = failures
         # Kept only when a row of this command marks the key keep, and only an output Mimic's
@@ -1009,6 +1312,13 @@ class StoreCommand:
         )
 
 
+def report_held_fixed(spec: CalibrationSpec, report: Callable[[str], None]) -> None:
+    """Report every run-file key the spec holds at the template's value (``held_fixed``)."""
+    report(f"held fixed at the template's values: {len(spec.held_fixed)} key(s)")
+    for held in spec.held_fixed:
+        report(f"  {held.key} = {held.value!r} ({held.reason})")
+
+
 def _check_arguments(workers: int, timeout_s: float, keep: int | None) -> None:
     """Refuse an unusable worker count, timeout or keep count (exit 2, a usage mistake)."""
     if isinstance(workers, bool) or not isinstance(workers, int) or workers < 1:
@@ -1027,9 +1337,12 @@ def run_command(
     workers: int = 8,
     timeout_s: float = RUN_TIMEOUT_S,
     keep: int | None = None,
+    retry_failed: bool = False,
     report: Callable[[str], None] = print,
 ) -> int:
     """Run the ``run`` command: make every row of a design set a verified, reduced stored run.
+
+    The spec's ``held_fixed`` keys (held at the template's values) are reported first.
 
     SIGINT and SIGTERM, handled while this runs in the main thread (installed before the store
     lock is taken, and the previous handlers restored after it is released), halt the runner and
@@ -1043,22 +1356,29 @@ def run_command(
         timeout_s: Seconds one run may take.
         keep: Mark the first ``keep`` rows of the set ``keep`` (raw output kept after reduction);
             None leaves the stored marks.
+        retry_failed: Re-run, as a new attempt, each key that failed for the command
+            (:meth:`StoreCommand.failed_here`) instead of reporting and skipping it.
         report: Where progress lines and the final counts go.
 
     Returns:
         0 when every row of the set has a verified run reduced under the spec's reducer set; 2
-        otherwise (a failed run or reduction, an input changed during the command, a commit or
-        version mismatch, an interruption).
+        otherwise (a failed run or reduction, a failed key skipped without ``retry_failed``, an
+        input changed during the command, a commit or version mismatch, an interruption).
 
     Raises:
         CalibrationSpecError, MetadataError: If the spec or its metadata is refused.
-        SobolDesignError: If the set is unknown or the stored design differs from the rebuilt one.
+        ExtensionError: If an extension file the spec names, or a component it registers, is
+            refused while the spec is loaded.
+        SobolDesignError: If the set's name does not match :data:`SET_NAME_PATTERN` (refused
+            before any file is written), the set is unknown, or the stored design differs from
+            the rebuilt one.
         StoreLockedError: If the store is locked.
         StoreError, RunFileError, CaptureError, StatisticError: If a check before the first run
             fails or an argument is unusable.
     """
     _check_arguments(workers, timeout_s, keep)
     spec = load_calibration_spec(Path(spec_path), Path(repo_root))
+    check_set_name(spec, set_name)
     store = spec.store
     store.mkdir(parents=True, exist_ok=True)
     runner = CaptureRunner()
@@ -1070,7 +1390,9 @@ def run_command(
             previous[signum] = signal.signal(signum, lambda *_: runner.halt(INTERRUPTED, kill=True))
     try:
         with StoreLock(store):
-            return _run_locked(spec, set_name, workers, timeout_s, keep, runner, report)
+            return _run_locked(
+                spec, set_name, workers, timeout_s, keep, retry_failed, runner, report
+            )
     finally:
         for signum, handler in previous.items():
             signal.signal(signum, handler)
@@ -1082,19 +1404,24 @@ def _run_locked(
     workers: int,
     timeout_s: float,
     keep: int | None,
+    retry_failed: bool,
     runner: CaptureRunner,
     report: Callable[[str], None],
 ) -> int:
     """The body of :func:`run_command`, with the store locked."""
-    inputs = prepare_inputs(spec)
+    report_held_fixed(spec, report)
+    inputs = prepare_inputs(spec, spec.store / INPUTS_HASH_CACHE)
     manifest = StoreManifest(spec.store)
     design = store_design(spec, set_name, keep, report)
     identity = reducer_set_identity(spec, inputs.helpers)
-    planned = plan_runs(spec, inputs.template, design, inputs.executable_sha256)
-    command = StoreCommand(spec, inputs, identity, timeout_s, runner, manifest)
+    planned = plan_runs(
+        spec, inputs.template, design, inputs.executable_sha256, inputs.inputs_sha256
+    )
+    command = StoreCommand(spec, inputs, identity, timeout_s, runner, manifest, retry_failed)
     report(
         f"store {spec.store}: set {set_name}, {len(design.rows)} rows, {len(planned)} runs, "
-        f"reducer set {identity[:12]}, snapshots {calibration_snapshots(spec)}"
+        f"reducer set {identity[:12]}, inputs {inputs.inputs_sha256[:12]}, "
+        f"snapshots {calibration_snapshots(spec)}"
     )
     outcomes: list[Outcome] = []
     with ThreadPoolExecutor(max_workers=workers) as pool:
@@ -1113,8 +1440,7 @@ def _run_locked(
         command.fatal.append(f"{', '.join(changed)} changed during the command")
     manifest.write()
     counts = {
-        action: sum(1 for outcome in outcomes if outcome.action == action)
-        for action in ("reused", "reduced", "run", "failed")
+        action: sum(1 for outcome in outcomes if outcome.action == action) for action in ACTIONS
     }
     for message in dict.fromkeys(command.fatal):
         report(f"error: {message}")
@@ -1122,7 +1448,12 @@ def _run_locked(
         report("error: interrupted")
     report(
         f"reused {counts['reused']}, reduced from kept output {counts['reduced']}, "
-        f"run {counts['run']}, failed {counts['failed']}"
+        f"run {counts['run']}, failed {counts['failed']}, skipped failed {counts['skipped']}"
     )
-    ok = counts["failed"] == 0 and not command.fatal and not runner.interrupted
+    ok = (
+        counts["failed"] == 0
+        and counts["skipped"] == 0
+        and not command.fatal
+        and not runner.interrupted
+    )
     return EXIT_OK if ok else EXIT_ERROR

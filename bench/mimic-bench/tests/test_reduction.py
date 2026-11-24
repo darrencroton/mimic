@@ -143,12 +143,12 @@ def extra_density_statistic():
         "kind": "density",
         "property": "MassField",
         "snapshots": [4],
-        "observation": {
+        "target": {
             "table": "fixdensity",
             "y": "log10_sfrd",
             "comparison_window": [0.0, 2.0],
             "matches": [{"snapshot": 4, "rows": [0], "window": [0.0, 0.08]}],
-            "conversion": {"y": none_conversion("h power not stated")},
+            "conversion": {"y": none_conversion("h power not stated", "log10")},
         },
     }
 
@@ -267,7 +267,26 @@ class TestReduceRun(ReductionCase):
         self.assertEqual(median["dropped_no_x"], 1)
         # YField is in 1e10 Msun (no h); converting it with h would shift the median by 0.137.
         self.assertEqual(median["unit_labels"], {"x": "1e10 Msun/h", "y": "1e10 Msun"})
-        self.assertEqual(median["units"], {"edges": "log10(Msun)", "median": "log10(Msun)"})
+        self.assertEqual(
+            median["units"],
+            {
+                "edges": "log10(Msun)",
+                "median": "log10(Msun)",
+                "p16": "log10(Msun)",
+                "p84": "log10(Msun)",
+            },
+        )
+
+    def test_binned_median_percentiles(self):
+        """Bin [9, 10): y 6.0, 6.5, 7.0 (the median's own set: x 9.4's zero y is not in it), so
+        numpy's linear 16th and 84th percentiles are 6.0 + 0.32 x 0.5 = 6.16 and 6.5 + 0.68 x 0.5
+        = 6.84; bin [10, 11] holds one galaxy, below min_count 2, so both are NaN. The values pass
+        through float32 storage, hence the 1e-5 tolerance."""
+        median = self.stats["median"]
+        assert_approx(median["p16"][0], 6.16, rel_tol=1e-5)
+        assert_approx(median["p84"][0], 6.84, rel_tol=1e-5)
+        self.assertTrue(math.isnan(median["p16"][1]))
+        self.assertTrue(math.isnan(median["p84"][1]))
 
     def test_rate_density_per_snapshot(self):
         """Sums 7, 4 and 2 Msun/yr over V_phys, in spec snapshot order 4, 3, 2."""
@@ -275,17 +294,40 @@ class TestReduceRun(ReductionCase):
         self.assertEqual(dens["snapshots"], [4, 3, 2])
         assert_approx(dens["density"], np.array([7.0, 4.0, 2.0]) / VOLUME_PHYS)
         self.assertEqual(dens["n_galaxies"].tolist(), [6, 2, 4])
-        self.assertEqual(dens["units"], {"density": "Msun yr^-1 Mpc^-3 (comoving, h-free)"})
+        self.assertEqual(
+            dens["units"],
+            {
+                "density": "Msun yr^-1 Mpc^-3 (comoving, h-free)",
+                "sum": "Msun/yr",
+                "sum_sq": "(Msun/yr)^2",
+            },
+        )
         # The wrong snapshot's catalogue (3 for 4) gives 4 / V_phys, not 7 / V_phys.
         self.assertNotAlmostEqual(dens["density"][0], 4.0 / VOLUME_PHYS)
+
+    def test_rate_density_raw_sums(self):
+        """The raw h-free sums beside the density, free of the volume: snapshot 4 sums 1 + 2 + 0
+        + 3 + 0.5 + 0.5 = 7 with squares 1 + 4 + 0 + 9 + 0.25 + 0.25 = 14.5; snapshot 3 sums 4 + 0
+        = 4 with squares 16; snapshot 2 sums 0.25 + 0.25 + 0.5 + 1 = 2 with squares 0.0625 +
+        0.0625 + 0.25 + 1 = 1.375 (each exact in float32). Known-bad: dividing by the volume, as
+        the density does, would give 7 / V_phys instead of 7."""
+        dens = self.stats["dens"]
+        self.assertEqual(dens["sum"].tolist(), [7.0, 4.0, 2.0])
+        self.assertEqual(dens["sum_sq"].tolist(), [14.5, 16.0, 1.375])
+        self.assertNotAlmostEqual(dens["sum"][0], 7.0 / VOLUME_PHYS)
 
     def test_mass_density_converts_h(self):
         """Every galaxy's MassField, 1e10 Msun/h times 1e10 / 0.73, summed with its zero."""
         expected = sum(10**m for m in (9.05, 9.105, 9.15, 9.25, 8.5)) / VOLUME_PHYS
         assert_approx(self.stats["mdens"]["density"], [expected])
         self.assertEqual(
-            self.stats["mdens"]["units"], {"density": "Msun Mpc^-3 (comoving, h-free)"}
+            self.stats["mdens"]["units"],
+            {"density": "Msun Mpc^-3 (comoving, h-free)", "sum": "Msun", "sum_sq": "(Msun)^2"},
         )
+        # The raw sums in h-free Msun: the same masses, not divided by the volume, and squared.
+        masses = [10**m for m in (9.05, 9.105, 9.15, 9.25, 8.5)]
+        assert_approx(self.stats["mdens"]["sum"], [sum(masses)])
+        assert_approx(self.stats["mdens"]["sum_sq"], [sum(m * m for m in masses)])
 
     def test_stored_edges_and_volume_are_the_identity_definition(self):
         """The edges binned and the volume divided by are those the identity records."""
@@ -395,8 +437,8 @@ class TestIdentity(ReductionCase):
             return next(s for s in raw["statistics"] if s["name"] == "mf")
 
         def shift_imf(raw):
-            mf(raw)["observation"]["conversion"]["x"]["imf_shift_dex"] = -0.25
-            witness = mf(raw)["observation"]["witnesses"][0]
+            mf(raw)["target"]["conversion"]["x"]["imf_shift_dex"] = -0.25
+            witness = mf(raw)["target"]["witnesses"][0]
             witness["expected"] = witness["expected"] + 0.01
 
         changes = {
@@ -406,8 +448,8 @@ class TestIdentity(ReductionCase):
             "property": lambda raw: median(raw).update(x_property="OtherField"),
             "snapshots": lambda raw: raw["statistics"][-1].update(
                 snapshots=[3],
-                observation={
-                    **raw["statistics"][-1]["observation"],
+                target={
+                    **raw["statistics"][-1]["target"],
                     "matches": [{"snapshot": 3, "rows": [1]}],
                 },
             ),
@@ -428,17 +470,17 @@ class TestIdentity(ReductionCase):
             return next(s for s in raw["statistics"] if s["name"] == name)
 
         changes = {
-            "note": lambda raw: statistic(raw, "dens")["observation"]["conversion"].update(
-                y=none_conversion("another note")
+            "note": lambda raw: statistic(raw, "dens")["target"]["conversion"].update(
+                y=none_conversion("another note", "log10")
             ),
-            "window": lambda raw: statistic(raw, "median")["observation"].update(
+            "window": lambda raw: statistic(raw, "median")["target"].update(
                 comparison_window=[0.0, 0.2]
             ),
-            "match window": lambda raw: statistic(raw, "dens")["observation"]["matches"][0].update(
+            "match window": lambda raw: statistic(raw, "dens")["target"]["matches"][0].update(
                 window=[0.0, 0.1]
             ),
-            "witness order": lambda raw: statistic(raw, "mf")["observation"]["witnesses"].reverse(),
-            "err table_h": lambda raw: statistic(raw, "mf")["observation"]["conversion"]["err"].pop(
+            "witness order": lambda raw: statistic(raw, "mf")["target"]["witnesses"].reverse(),
+            "err table_h": lambda raw: statistic(raw, "mf")["target"]["conversion"]["err"].pop(
                 "table_h"
             ),
         }

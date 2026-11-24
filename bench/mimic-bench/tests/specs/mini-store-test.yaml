@@ -46,7 +46,7 @@ statistics:
               8.7, 8.8, 8.9, 9.0, 9.1, 9.2, 9.3, 9.4, 9.5, 9.6, 9.7, 9.8, 9.9, 10.0, 10.1, 10.2,
               10.3, 10.4, 10.5, 10.6, 10.7, 10.8, 10.9, 11.0, 11.1, 11.2, 11.3, 11.4, 11.5, 11.6,
               11.7, 11.8, 11.9, 12.0]
-    observation:
+    target:
       table: baldry2008_smf
       x: log10_mass
       y: phi
@@ -68,7 +68,7 @@ statistics:
     kind: density
     property: StarFormationRate
     snapshots: [63, 58, 48, 41, 37, 32, 27]
-    observation:
+    target:
       table: driver2018_csfrd
       y: log10_sfrd
       comparison_window: [0.0, 5.0]
@@ -84,6 +84,14 @@ statistics:
         y:
           function: none
           note: "table h power not stated; Driver's cMpc^-3 at h = 0.7 compared without conversion"
+          scale: log10
+      # The three summable error components of log10_sfrd, for an error model to read. Their h
+      # power is not stated, as for y; the log10 scale rests on the table header's "Summable
+      # errors on logSFRD" (the sidecar gives log: not stated).
+      columns:
+        err_sum_1: {function: none, note: "h power not stated, as for y", scale: log10}
+        err_sum_2: {function: none, note: "h power not stated, as for y", scale: log10}
+        err_sum_3: {function: none, note: "h power not stated, as for y", scale: log10}
 
 design:
   seed: 20261124

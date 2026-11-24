@@ -22,6 +22,11 @@ import what they need from here. It holds what a shared fixture module would:
   ``metadata/output_schema.json``) in the layout Mimic's ``hdf5_reader`` reads.
 * :func:`tmp_path` and :func:`module_tmp_path` give a temporary directory removed at the end of
   the test, the class or the module.
+* :func:`write_store_design` and :func:`write_store_run` write a calibration run store by hand (a
+  design set's CSV; a run's ``record.json`` and its reduction under a reducer-set identity), for
+  the tests that read a store without running anything.
+* :func:`save_fixture_emulator` fits an emulator of a spec's inputs to analytic functions of them
+  and saves it in the spec's store, for the tests that need a stored emulator with known inputs.
 """
 
 import copy
@@ -117,7 +122,8 @@ def fake_mimic_root(
     With ``calibration_spec`` (a calibration spec file), it also holds what that spec is loaded
     and run against (:func:`add_calibration_files`): its template, its model's
     ``parameter_ranges.yaml``, its simulation's ``simulation_info.yaml`` and scale-factor list,
-    its statistics' observation tables, and an empty tree file for each file of its box.
+    its statistics' table targets' tables, its extension files, and an empty tree file for each
+    file of its box.
     """
     spec = shipped_spec()
     root = directory / "root"
@@ -145,10 +151,12 @@ def add_calibration_files(root: Path, spec_path: Path) -> None:
     """Copy into ``root`` the repository files a calibration spec is loaded and run against.
 
     The spec's template, ``models/<model>/parameter_ranges.yaml``,
-    ``simulations/<sim>/simulation_info.yaml`` and the scale-factor list it names, and each
-    statistic's observation table (CSV and sidecar) are copied from this repository; an empty
-    file is written for each tree file of the spec's box (``tree_files`` of the simulation's
-    ``input`` block with the box's first and last file).
+    ``simulations/<sim>/simulation_info.yaml`` and the scale-factor list it names, the table (CSV
+    and sidecar) of each statistic whose ``target`` names one (a statistic may have no target, or
+    a target that is not a table), and each extension file the spec's ``extensions`` lists are
+    copied from this repository, at the same paths; an empty file is written for each tree file
+    of the spec's box (``tree_files`` of the simulation's ``input`` block with the box's first and
+    last file).
     """
     raw = yaml.safe_load(Path(spec_path).read_text())
     simulation_info = f"simulations/{raw['simulation']}/simulation_info.yaml"
@@ -160,8 +168,11 @@ def add_calibration_files(root: Path, spec_path: Path) -> None:
         info["snapshot_list_file"],
     ]
     for statistic in raw["statistics"]:
-        table = statistic["observation"]["table"]
-        relatives += [f"observations/{table}.csv", f"observations/{table}.yaml"]
+        target = statistic.get("target")
+        if isinstance(target, dict) and "table" in target:
+            table = target["table"]
+            relatives += [f"observations/{table}.csv", f"observations/{table}.yaml"]
+    relatives += list(raw.get("extensions") or [])
     for relative in relatives:
         (root / relative).parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(REPO_ROOT / relative, root / relative)
@@ -238,7 +249,8 @@ def run_fake_mimic(arguments: list[str]) -> int:
 
     The text of :data:`FAKE_MIMIC_MODE`, when present, selects a fault: ``exit1`` (exit 1, no
     output), ``unverified`` (a wrong parameter MD5), ``bad_unit`` (an unsupported unit label, so
-    the reduction is refused), ``commit=<text>`` (that git commit recorded), ``touch_tree``
+    the reduction is refused), ``commit=<text>`` (that git commit recorded), ``version=<text>``
+    (that version recorded, the commit unchanged), ``touch_tree``
     (append a byte to the first tree file of the box) or ``sleep`` (sleep 60 s first).
     """
     run_file = Path(arguments[-1])
@@ -297,8 +309,9 @@ def run_fake_mimic(arguments: list[str]) -> int:
     if mode == "unverified":
         checksum = "f" * 32
     commit = mode.partition("=")[2] if mode.startswith("commit=") else FAKE_COMMIT
+    version = mode.partition("=")[2] if mode.startswith("version=") else FAKE_VERSION
     version_info = {
-        "version": FAKE_VERSION,
+        "version": version,
         "git_commit": commit,
         "parameters": {"file_path": str(run_file), "parameter_md5_checksum": checksum},
     }
@@ -462,3 +475,112 @@ def write_synthetic_output(
             for number, part in enumerate(np.array_split(galaxies, file_groups)):
                 group.create_group(f"File{number:03d}").create_dataset("Galaxies", data=part)
     return master
+
+
+def write_store_design(store: Path, spec, set_name: str) -> list:
+    """Write ``<store>/designs/<set>.csv``, the design the spec builds for ``set_name``, as the
+    ``run`` command stores it; return its rows."""
+    from mimic_bench.design import sobol_design, sobol_design_text
+
+    design = sobol_design(spec, set_name)
+    path = Path(store) / "designs" / f"{set_name}.csv"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(sobol_design_text(design))
+    return list(design.rows)
+
+
+def write_store_run(
+    store: Path,
+    key: str,
+    rows: list,
+    statistics: dict,
+    identity: str,
+    *,
+    status: str = "verified",
+    failed_reduction: str | None = None,
+) -> None:
+    """Write one stored run by hand: ``<store>/runs/<key>/record.json`` listing ``rows`` (``(set,
+    row id)`` pairs) with one attempt of ``status`` (and ``failed_reduction``), and its reduction
+    under ``identity`` holding ``statistics`` (per statistic name, its stored mapping, NaN written
+    as None), as the store writes them (a record version 2 layout, trimmed to what readers use).
+    """
+    directory = Path(store) / "runs" / key
+    (directory / "reductions").mkdir(parents=True, exist_ok=True)
+    attempt = {"status": status, "failed_reduction": failed_reduction}
+    record = {
+        "record_version": 2,
+        "key": key,
+        "key_fields": {},
+        "rows": sorted([list(row) for row in rows]),
+        "attempts": [attempt],
+        "status": status,
+        "output_kept": False,
+        "reductions": {identity: {"written_utc": "2026-11-24T00:00:00+00:00"}},
+        "reduction_failures": {},
+    }
+    (directory / "record.json").write_text(json.dumps(record, indent=2))
+    reduction = {
+        "identity": identity,
+        "definition": {},
+        "code": {},
+        "run": {},
+        "statistics": statistics,
+    }
+    (directory / "reductions" / f"{identity}.json").write_text(json.dumps(reduction, indent=2))
+
+
+def save_fixture_emulator(
+    spec,
+    functions: dict,
+    *,
+    points: int = 32,
+    seed: int = 0,
+    noise_sd: float = 0.01,
+    reducer_identity: str | None = None,
+) -> str:
+    """Fit an emulator of ``spec``'s inputs to analytic functions and save it in its store.
+
+    The training inputs are ``points`` scrambled Sobol points (``seed``) over the unit cube of
+    :func:`mimic_bench.training.input_names` (the store need hold no run); column ``(statistic,
+    label)`` of ``functions`` is its function of a mapping from input name to the points' values,
+    plus Gaussian noise of standard deviation ``noise_sd`` (declared as V). The emulator records
+    ``reducer_identity`` (the spec's current reducer-set identity when None) and no training
+    runs. Returns its id.
+    """
+    from mimic_bench.component_contracts import TargetColumn
+    from mimic_bench.multi_emulator import FitSettings, fit_emulator, save_emulator
+    from mimic_bench.reduction import reducer_set_identity
+    from mimic_bench.statistics import load_mimic_helpers
+    from mimic_bench.training import TrainingData, input_names
+    from scipy.stats import qmc
+
+    inputs = input_names(spec)
+    X = qmc.Sobol(len(inputs), scramble=True, rng=seed).random(points)
+    values = dict(zip(inputs, X.T, strict=True))
+    rng = np.random.default_rng(seed)
+    names = list(functions)
+    Y = np.column_stack(
+        [functions[name](values) + rng.normal(0.0, noise_sd, points) for name in names]
+    )
+    if reducer_identity is None:
+        reducer_identity = reducer_set_identity(spec, load_mimic_helpers(spec.repo_root))
+    data = TrainingData(
+        sets=("fixture",),
+        inputs=inputs,
+        X=X,
+        Y=Y,
+        V=np.full(Y.shape, noise_sd**2),
+        columns=tuple(
+            TargetColumn(label, statistic, statistic, None, None) for statistic, label in names
+        ),
+        runs=(),
+        excluded=(),
+        supported=(True,) * len(names),
+        unsupported=(),
+        floored=(0,) * len(names),
+        reducer_set_identity=reducer_identity,
+        code={},
+        identity="1" * 64,
+    )
+    Path(spec.store).mkdir(parents=True, exist_ok=True)
+    return save_emulator(fit_emulator(data, FitSettings(restarts=1, seed=seed)), spec.store)
