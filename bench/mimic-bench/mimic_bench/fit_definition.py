@@ -23,11 +23,13 @@ the components' attributes alone: the statistic's target must ``provide`` every 
 model ``requires``, and the table scale (the one scale of the table columns the model resolved by
 name through its context's ``column``, which must equal its parsed ``table_scale``) with the
 statistic's output scale must be one of its ``scales``; each refusal names both. The parsed
-target's ``table_columns``, ``files`` and ``components`` are checked against their contract
-first. It then calls the target kind's ``observed`` for every column of the statistic, and refuses
-a masked column whose target value is NaN (a non-positive linear table value in a log10 output
-space, say) or whose sigma is not finite or is negative (a sparse bootstrap bin, a missing table
-error), naming the column and why.
+target's ``table_columns``, ``files`` and ``components``, the error model's ``requires`` and
+``scales``, and every observed value and sigma (real numbers) are checked against their contracts
+before use; a breach is an ExtensionError naming the component and its file. It then calls the
+target kind's ``observed`` for every column of the statistic, and refuses a masked column whose
+target value is NaN (a non-positive linear table value in a log10 output space, say) or whose
+sigma is not finite or is negative (a sparse bootstrap bin, a missing table error), naming the
+column and why.
 
 The identity (:attr:`FitDefinition.identity`) is the SHA-256 of the canonical JSON of the loaded
 definition, each masked column's observed value, sigma and provenance (which holds the target
@@ -52,6 +54,7 @@ from __future__ import annotations
 
 import hashlib
 import math
+import numbers
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -379,13 +382,14 @@ def _parse_error_model(
         raise _Refusal(f"{path}.kind: must be one of {', '.join(names)}, found {name!r}")
     component = registry.error_model(name)
     model_source = registry.entry(ERROR_MODEL, name).source
+    _check_model_attributes(component, f"{source}: {path}: error model {name!r} ({model_source})")
     target_kind = registry.target_kind(statistic.target_kind)
     target_source = registry.entry(TARGET_KIND, statistic.target_kind).source
     where_target = f"{source}: {path}: target kind {statistic.target_kind!r} ({target_source})"
     provides = _component(
         where_target, "provides()", lambda: target_kind.provides(statistic.target)
     )
-    if not isinstance(provides, (set, frozenset)) or not all(isinstance(p, str) for p in provides):
+    if not _is_name_set(provides):
         raise ExtensionError(f"{where_target}: provides() gave {provides!r}, not a set of names")
     missing = sorted(set(component.requires) - set(provides))
     if missing:
@@ -435,6 +439,42 @@ def _parse_error_model(
             f"(table scale, output scale) {supported}"
         )
     return ErrorModelUse(name=name, source=model_source, component=component, model=model)
+
+
+def _is_name_set(value: Any) -> bool:
+    """True for a set or frozenset of strings."""
+    return isinstance(value, (set, frozenset)) and all(isinstance(item, str) for item in value)
+
+
+def _check_model_attributes(component: Any, where: str) -> None:
+    """Refuse an error model whose ``requires`` is not a set of names or whose ``scales`` is not a
+    set of ``(table scale or None, output scale)`` string pairs (the ErrorModel contract).
+
+    Raises:
+        ExtensionError: Naming ``where`` (the model and the file that registered it).
+    """
+    if not _is_name_set(component.requires):
+        raise ExtensionError(
+            f"{where}: requires is {component.requires!r}, not a set of capability names (the "
+            "ErrorModel contract)"
+        )
+    scales = component.scales
+    if not isinstance(scales, (set, frozenset)) or not all(
+        isinstance(pair, tuple)
+        and len(pair) == 2
+        and (pair[0] is None or isinstance(pair[0], str))
+        and isinstance(pair[1], str)
+        for pair in scales
+    ):
+        raise ExtensionError(
+            f"{where}: scales is {scales!r}, not a set of (table scale or None, output scale) "
+            "string pairs (the ErrorModel contract)"
+        )
+
+
+def _is_real(value: Any) -> bool:
+    """True for a real number (a numpy float included); a boolean is not one."""
+    return isinstance(value, numbers.Real) and not isinstance(value, bool)
 
 
 def _parse_mask(raw: Any, path: str, columns: tuple[TargetColumn, ...]) -> tuple[str, ...]:
@@ -518,6 +558,12 @@ def _observe(
         raise ExtensionError(
             f"{where}: observed() must give one ObservedColumn per target column, in order"
         )
+    for entry in given:
+        if not _is_real(entry.value) or not _is_real(entry.sigma):
+            raise ExtensionError(
+                f"{where}: observed() gave column {entry.column.label!r} the value "
+                f"{entry.value!r} and sigma {entry.sigma!r}; both must be real numbers"
+            )
     chosen = tuple(entry for entry in given if entry.column.label in mask)
     for entry in chosen:
         label = entry.column.label

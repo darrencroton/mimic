@@ -22,7 +22,7 @@ The models and their keys, all required:
   provenance records;
 * ``table_sum`` ``{columns: [...]}``: requires ``table_rows``; components of a ``log10`` error that
   the source table's header states are summable, added linearly (their plain sum), for a ``log10``
-  output space;
+  output space; a negative component cell is refused, naming its column and row;
 * ``bootstrap_median`` ``{n_boot, seed}``: requires ``table_objects``; for a table of objects, the
   standard error of each bin's median: the standard deviation (``ddof=1``) of ``n_boot`` bootstrap
   medians from ``mimic_observations.binned_median`` on the table's converted x and ``log10`` y,
@@ -33,10 +33,12 @@ The models and their keys, all required:
   assumed (``assumed: true`` and its ``label`` in its provenance, so in every report): the declared
   tolerance of an analytic target, or an error a table does not give.
 
-A column a model names must be one the target declares, through a role (``err``, ``err_low``,
-...) or the table target's ``columns:``; the columns one model reads share one scale. A table
-error column matched to several rows, or an empty cell, gives a NaN sigma, which a fit definition
-refuses for a masked column.
+A column a model names must be one the target declares, through an error role (``err``,
+``err_low``, ``err_high``) or the table target's ``columns:``; the statistic's coordinate (role
+``x``) or value (role ``y``) column is refused as an error column (``bootstrap_median`` reads x and
+y as its objects, as it must); the columns one model reads share one scale. A table error column
+matched to several rows, or an empty cell, gives a NaN sigma, which a fit definition refuses for a
+masked column.
 
 Usage:
     register(registry)  # through mimic_bench.builtin_components
@@ -132,6 +134,41 @@ def _single(cells: Any) -> float:
     return float(cells.values[0]) if len(cells.values) == 1 else math.nan
 
 
+VALUE_ROLES = ("x", "y")
+"""The roles of the statistic's coordinate and value, which no table error model takes as an error
+column."""
+
+
+def _error_column(ctx: ErrorModelParseContext, value: Any, key: str) -> TableColumn:
+    """The error column ``value`` names, refusing the target's coordinate or value column."""
+    column = ctx.column(value, key)
+    if column.role in VALUE_ROLES:
+        ctx.refuse(
+            key,
+            f"column {column.name!r} is the target's role {column.role} (its "
+            f"{'coordinate' if column.role == 'x' else 'value'}), not an error column",
+        )
+    return column
+
+
+def _refuse_negative(data: Mapping[str, Any], columns: tuple[str, ...], what: str) -> None:
+    """Refuse a negative cell of ``columns`` in any matched row, naming the column and the row.
+
+    Raises:
+        ObservedError: For the first negative cell.
+    """
+    rows: TableRows = data[TABLE_ROWS]
+    for column in columns:
+        for entry in rows.columns:
+            cells = entry.cells[column]
+            for row, value in zip(entry.rows, cells.values, strict=True):
+                if value < 0:
+                    raise ObservedError(
+                        f"table {rows.table!r} column {column!r} row {row} holds the negative "
+                        f"error {value!r}; {what} are positive magnitudes"
+                    )
+
+
 def _row_values(data: Mapping[str, Any], column: str) -> np.ndarray:
     """Each target column's one cell of a table column (NaN where it has several rows)."""
     rows: TableRows = data[TABLE_ROWS]
@@ -149,7 +186,7 @@ class _TableColumnModel:
         self, entry: Mapping[str, Any], target: Any, ctx: ErrorModelParseContext
     ) -> TableErrorModel:
         ctx.check_keys(entry, ("column",))
-        column = ctx.column(entry["column"], "column")
+        column = _error_column(ctx, entry["column"], "column")
         return TableErrorModel(
             columns=(column.name,),
             table_scale=column.scale,
@@ -230,8 +267,8 @@ class TableLogAsymmetric:
         self, entry: Mapping[str, Any], target: Any, ctx: ErrorModelParseContext
     ) -> TableErrorModel:
         ctx.check_keys(entry, ("low", "high"))
-        low = ctx.column(entry["low"], "low")
-        high = ctx.column(entry["high"], "high")
+        low = _error_column(ctx, entry["low"], "low")
+        high = _error_column(ctx, entry["high"], "high")
         if low.name == high.name:
             ctx.refuse("high", f"names the same column as low ({low.name!r})")
         scale = _same_scale(ctx, [low, high], "high")
@@ -258,16 +295,7 @@ class TableLogAsymmetric:
             ObservedError: If a low or high cell is negative (errors are positive magnitudes),
                 naming the table column and row.
         """
-        rows: TableRows = data[TABLE_ROWS]
-        for column in model.columns:
-            for entry in rows.columns:
-                cells = entry.cells[column]
-                for row, value in zip(entry.rows, cells.values, strict=True):
-                    if value < 0:
-                        raise ObservedError(
-                            f"table {rows.table!r} column {column!r} row {row} holds the negative "
-                            f"error {value!r}; an asymmetric pair's errors are positive magnitudes"
-                        )
+        _refuse_negative(data, model.columns, "an asymmetric pair's errors")
         low, high = (_row_values(data, column) for column in model.columns)
         return np.maximum(low, high)  # NaN when either side is missing
 
@@ -288,7 +316,7 @@ class TableSum:
         ctx.check_keys(entry, ("columns",))
         columns: list[TableColumn] = []
         for index, value in enumerate(ctx.sequence(entry["columns"], "columns")):
-            column = ctx.column(value, f"columns[{index}]")
+            column = _error_column(ctx, value, f"columns[{index}]")
             if any(existing.name == column.name for existing in columns):
                 ctx.refuse(f"columns[{index}]", f"{column.name!r} is repeated")
             columns.append(column)
@@ -310,6 +338,12 @@ class TableSum:
         data: Mapping[str, Any],
         target_columns: tuple[TargetColumn, ...],
     ) -> np.ndarray:
+        """The components' plain sum per column.
+
+        Raises:
+            ObservedError: If a component cell is negative, naming the table column and row.
+        """
+        _refuse_negative(data, model.columns, "summable error components")
         return np.sum([_row_values(data, column) for column in model.columns], axis=0)
 
     def __repr__(self) -> str:

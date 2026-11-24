@@ -187,6 +187,27 @@ class TestTableLinear(ErrorModelCase):
         )
         self.assertEqual(sigma, [0.02, 0.03])
 
+    def test_known_bad_the_value_or_coordinate_column_is_refused(self):
+        """The fixture mf's value column phi (role y) and coordinate log10_mass (role x) are not
+        error columns: table_linear on phi, and table_sum on log10_mass, are refused, naming the
+        column and its role."""
+        self.assert_fit_refused(
+            fixture_spec_raw(),
+            fit_raw(fit_statistic("mf", {"kind": "table_linear", "column": "phi"}, ALL_BINS)),
+            "statistics[0].error_model.column",
+            "column 'phi' is the target's role y (its value), not an error column",
+        )
+        self.assert_fit_refused(
+            fixlog_spec(),
+            fit_raw(
+                fit_statistic(
+                    "mf", {"kind": "table_sum", "columns": ["comp_a", "log10_mass"]}, ALL_BINS
+                )
+            ),
+            "statistics[0].error_model.columns[1]",
+            "column 'log10_mass' is the target's role x (its coordinate)",
+        )
+
     def test_known_bad_a_log10_error_or_value_is_refused(self):
         """A log10 error column (fixlin's sigma_phi declared log10, beside a linear value) is an
         unsupported scale pair; a linear error on a log10 value column cannot be made a log
@@ -309,6 +330,30 @@ class TestTableSum(ErrorModelCase):
         )
         assert_approx(sigma, [0.08, 0.05, 0.11])
 
+    def test_known_bad_a_negative_component_cell_is_refused(self):
+        """fixasym's err_low is -0.3 in row 1: summed with err_up it is refused at load, naming
+        the column and the row, even with row 1's bin left out of the mask."""
+        raw = mf_on(
+            "fixasym",
+            "log10_phi",
+            "log10",
+            err_low=("err_low", "log10"),
+            err_high=("err_up", "log10"),
+        )
+        self.assert_fit_refused(
+            raw,
+            fit_raw(
+                fit_statistic(
+                    "mf",
+                    {"kind": "table_sum", "columns": ["err_up", "err_low"]},
+                    {"centres": [9.05]},
+                )
+            ),
+            "statistics[0]: target kind 'table'",
+            "column 'err_low' row 1 holds the negative error -0.3",
+            "summable error components are positive magnitudes",
+        )
+
     def test_known_bad_an_undeclared_or_repeated_column(self):
         """A column the target does not declare is refused naming both it and the target's
         declared columns; a repeated column is refused."""
@@ -339,17 +384,24 @@ class TestBootstrapMedian(ErrorModelCase):
     MODEL = {"kind": "bootstrap_median", "n_boot": 200, "seed": 7}
 
     def test_known_good_bootstrap_standard_error(self):
-        """Bin [9, 10) holds y 6.0, 6.2, 6.4, 7.0 (x 8.5 is outside the edges and bin [10, 11]
-        holds two, below min_count 3). The documented draws, worked out here without the reader:
-        one numpy default_rng(7), drawn in bin order, 200 resamples of the bin's 4 values with
-        replacement; sigma is the standard deviation (ddof 1) of their medians."""
-        rng = np.random.default_rng(7)
-        values = np.array([6.0, 6.2, 6.4, 7.0])
-        picks = rng.integers(0, 4, size=(200, 4))
-        expected = float(np.std(np.median(values[picks], axis=1), ddof=1))
+        """Bin [9, 10) holds, in table row order, y 6.4, 7.0, 6.0, 6.2 (x 8.5 is outside the edges
+        and bin [10, 11] holds two, below min_count 3). The documented draws, worked out here
+        without the reader: one numpy default_rng(7), drawn in bin order, 200 resamples of the
+        bin's 4 values with replacement, the drawn indices taken into the values in table row
+        order; sigma is the standard deviation (ddof 1) of their medians: 0.2328564. The same
+        draws into the sorted values give 0.2771893, which the fixture's unsorted order tells
+        apart."""
+
+        def bootstrap(values):
+            rng = np.random.default_rng(7)
+            picks = rng.integers(0, 4, size=(200, 4))
+            return float(np.std(np.median(np.array(values)[picks], axis=1), ddof=1))
+
+        expected = bootstrap([6.4, 7.0, 6.0, 6.2])
+        sorted_order = bootstrap([6.0, 6.2, 6.4, 7.0])
+        self.assertGreater(abs(expected - sorted_order), 0.01)
         sigma = self.sigmas(median_on("fixobjects"), "median", self.MODEL, {"columns": ["[9, 10)"]})
         assert_approx(sigma, [expected], rel_tol=1e-12)
-        self.assertGreater(expected, 0.0)
 
     def test_known_good_identical_values_have_no_scatter(self):
         """Three objects all at y 6.0: every bootstrap median is 6.0, so sigma is exactly 0."""

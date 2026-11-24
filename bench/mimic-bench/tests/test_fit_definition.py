@@ -139,10 +139,10 @@ class TestKnownGood(FitCase):
         self.assertEqual(observed[0].provenance["target"]["table"], "fixmf")
 
     def test_median_value_and_sigma(self):
-        """Bin [9, 10) of fixobjects: median of 6.0, 6.2, 6.4, 7.0 = 6.3; sigma from the
-        documented draws of default_rng(7), 200 resamples of the 4 values."""
+        """Bin [9, 10) of fixobjects: median of 6.4, 7.0, 6.0, 6.2 = 6.3; sigma from the
+        documented draws of default_rng(7), 200 resamples of the 4 values in table row order."""
         rng = np.random.default_rng(7)
-        values = np.array([6.0, 6.2, 6.4, 7.0])
+        values = np.array([6.4, 7.0, 6.0, 6.2])
         expected = np.std(np.median(values[rng.integers(0, 4, size=(200, 4))], axis=1), ddof=1)
         (entry,) = self.definition.observed("median")
         assert_approx(entry.value, 6.3)
@@ -442,6 +442,130 @@ class TestMalformedParsedTarget(TargetCase):
                     message,
                 )
                 self.assertIn(fragment, message)
+
+
+MALFORMED_MODEL_SOURCE = """\
+from dataclasses import dataclass
+
+import numpy as np
+
+
+@dataclass(frozen=True)
+class Model:
+    table_scale: None
+    provenance: dict
+
+
+class Malformed:
+    name = "malformed"
+    requires = REQUIRES
+    scales = SCALES
+
+    def parse(self, entry, target, ctx):
+        return Model(None, {})
+
+    def sigma(self, model, data, target_columns):
+        return np.full(len(target_columns), 0.1)
+
+
+def register(registry):
+    registry.register_error_model(Malformed())
+"""
+"""A test error model whose ``requires`` and ``scales`` the test sets."""
+
+TEXT_VALUE_TARGET_SOURCE = """\
+from dataclasses import dataclass, field
+
+from mimic_bench.component_contracts import Observed, ObservedColumn
+
+
+@dataclass(frozen=True)
+class Parsed:
+    table_columns: dict = field(default_factory=dict)
+    files: tuple = ()
+    components: tuple = ()
+
+
+class TextValue:
+    name = "text_value"
+    default = False
+
+    def provides(self, target):
+        return frozenset()
+
+    def parse(self, entry, needs, definition, ctx):
+        return Parsed()
+
+    def model_coordinate(self, target, values, ctx):
+        return tuple(values)
+
+    def observed(self, target, target_columns, error_model):
+        return Observed(
+            tuple(ObservedColumn(c, "0.25", 0.05, {}, None) for c in target_columns), ()
+        )
+
+
+def register(registry):
+    registry.register_target_kind(TextValue())
+"""
+"""A test target kind whose ``observed`` gives a string for a value."""
+
+
+class TestMalformedComponents(TargetCase):
+    """Contract-breaking components are refused as an ExtensionError naming them and their file,
+    never a raw TypeError."""
+
+    def test_known_bad_requires_or_scales_are_refused(self):
+        cases = [
+            ("'table_rows'", "frozenset({(None, 'linear')})", "requires is 'table_rows'"),
+            ("frozenset({1})", "frozenset({(None, 'linear')})", "not a set of capability names"),
+            ("frozenset()", "frozenset({('linear',)})", "scales is frozenset({('linear',)})"),
+            ("frozenset()", "[(None, 'linear')]", "string pairs"),
+            ("frozenset()", "frozenset({(None, 2)})", "string pairs"),
+        ]
+        for requires, scales, fragment in cases:
+            with self.subTest(requires=requires, scales=scales):
+                source = MALFORMED_MODEL_SOURCE.replace("REQUIRES", requires).replace(
+                    "SCALES", scales
+                )
+                raw = analytic_spec_raw()
+                raw["extensions"].append(self.write_extension("ext/malformed.py", source))
+                spec = self.load(raw)
+                path = self.write(
+                    fit_raw(fit_statistic("frac", {"kind": "malformed"}, {"snapshots": [4]})),
+                    "fit.yaml",
+                )
+                with self.assertRaises(ExtensionError) as caught:
+                    load_fit_definition(path, spec)
+                message = str(caught.exception)
+                self.assertTrue(
+                    message.startswith(
+                        f"{path}: statistics[0].error_model: error model 'malformed' "
+                        "(ext/malformed.py): "
+                    ),
+                    message,
+                )
+                self.assertIn(fragment, message)
+
+    def test_known_bad_a_non_numeric_observed_value_is_refused(self):
+        raw = analytic_spec_raw()
+        raw["extensions"].append(
+            self.write_extension("ext/text_value.py", TEXT_VALUE_TARGET_SOURCE)
+        )
+        raw["statistics"][5] = fraction_statistic(target={"kind": "text_value"})
+        spec = self.load(raw)
+        path = self.write(fit_raw(fit_statistic("frac", ASSUMED, {"snapshots": [4]})), "fit.yaml")
+        with self.assertRaises(ExtensionError) as caught:
+            load_fit_definition(path, spec)
+        message = str(caught.exception)
+        self.assertTrue(
+            message.startswith(
+                f"{path}: statistics[0]: target kind 'text_value' (ext/text_value.py): "
+            ),
+            message,
+        )
+        self.assertIn("gave column 'snap004' the value '0.25' and sigma 0.05", message)
+        self.assertIn("both must be real numbers", message)
 
 
 class TestShippedDefinitions(unittest.TestCase):

@@ -90,9 +90,10 @@ EXTRA_TABLES = {
         ),
         "z_min,z_max,frac,err_frac,log_frac\n0.0,0.1,0.3,0.02,-0.5\n0.2,0.3,0.4,0.03,-0.4\n",
     ),
-    # Individual objects for a binned median with min_count 3: bin [9, 10) holds y 6.0, 6.2,
-    # 6.4, 7.0 (x 9.1, 9.3, 9.5, 9.9), bin [10, 11] two objects (x 10.2, 10.6; y 7.5, 7.7), and
-    # x 8.5 (y 5.0) lies outside the edges.
+    # Individual objects for a binned median with min_count 3: bin [9, 10) holds, in table row
+    # order, y 6.4, 7.0, 6.0, 6.2 (x 9.1, 9.3, 9.5, 9.9; deliberately unsorted, since the bootstrap
+    # draws index the bin's values in that order), bin [10, 11] two objects (x 10.2, 10.6; y 7.5,
+    # 7.7), and x 8.5 (y 5.0) lies outside the edges.
     "fixobjects": (
         sidecar(
             [
@@ -101,7 +102,7 @@ EXTRA_TABLES = {
             ],
             table_h="not stated",
         ),
-        "log10_msph,log10_mbh\n9.1,6.0\n9.3,6.2\n9.5,6.4\n9.9,7.0\n10.2,7.5\n10.6,7.7\n8.5,5.0\n",
+        "log10_msph,log10_mbh\n9.1,6.4\n9.3,7.0\n9.5,6.0\n9.9,6.2\n10.2,7.5\n10.6,7.7\n8.5,5.0\n",
     ),
     # A density by redshift row with two summable error components, as the Driver table has.
     "fixdens_err": (
@@ -491,7 +492,7 @@ class TestTableOutputSpace(TargetCase):
         self.assertEqual([e.provenance["rows"] for e in observed], [[2], [1], [0]])
 
     def test_known_good_a_table_of_objects_gives_each_bins_median(self):
-        """fixobjects, min_count 3: bin [9, 10) holds y 6.0, 6.2, 6.4, 7.0, median (6.2 + 6.4) /
+        """fixobjects, min_count 3: bin [9, 10) holds y 6.4, 7.0, 6.0, 6.2, median (6.2 + 6.4) /
         2 = 6.3 from rows 0-3; bin [10, 11] holds two objects, so no value, with a note."""
         raw = fixture_spec_raw()
         median = raw["statistics"][2]
