@@ -61,15 +61,6 @@ HORIZONTAL_TREE_NAME = "snapshot_%03d.h5"
 """The one ``input.tree_name`` Mimic accepts for :data:`HORIZONTAL_TREE_TYPE`: the reader's fixed
 file-name convention (``HORIZONTAL_READER_TREE_NAME``), which Mimic refuses any other value of."""
 
-DATASET_TREE_TYPES = frozenset(
-    {"consistent_trees_ascii", "consistent_trees_hdf5", HORIZONTAL_TREE_TYPE}
-)
-"""The ``input.tree_type`` values whose reader opens a dataset rather than a numbered file range.
-Of them only :data:`HORIZONTAL_TREE_TYPE` has a derivation of its file set; the others, like any
-``tree_type`` in neither this set nor :data:`PER_FILE_TREE_TYPE` (``lhalo_hdf5``, a per-file
-reader that skips a missing file with a warning, for one), are refused
-(:class:`TreeLayoutError`)."""
-
 COMPLETION_MARKER = Path("metadata") / "version_info.json"
 """Written last by a successful run, relative to its output directory."""
 

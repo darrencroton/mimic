@@ -118,22 +118,28 @@ a usage mistake (through argparse), a failure a stage reports, or any unexpected
 verified, reduced run; 1 for a refused input, which stops the command before any run (an invalid
 calibration spec or parameter metadata, a refused extension file, a design set name that is not one
 safe path component, a stored design that differs from the rebuilt one or an unknown set, a locked
-store); 2 otherwise (a failed run or reduction, a failed key skipped without ``--retry-failed``, a
-failed check of the trees, executable, template, simulation metadata or helpers before or during the
-command, a commit or version mismatch, an interruption). ``emulate`` exits 0 when the emulator is
-fitted and saved; 1 for a refused input (an invalid calibration spec or parameter metadata, a
-refused extension file or column transform, an unknown or unstored design set or a stored design
-that differs from the spec's, a statistic without a column transform, no usable run or no supported
-column, a seed above 2**32 - 1, a store that does not exist, a store locked when the training data
-is read; with ``--validate``: a combination of options outside the two forms, an invalid fit
-definition, a held-out set among the training sets, an unknown or altered emulator, an emulator
-whose recorded reducer set differs from the spec's current one, a held-out run that is one of the
-emulator's training runs, no masked column the emulator supports with a held-out value, a store
-locked when the validation starts); 2 otherwise (a usage mistake, a negative seed among them, SIGINT
-or SIGTERM while waiting for a store lock another command took during the fit, so the fitted
-emulator is not saved, SIGINT or SIGTERM during the save, which finishes, so the emulator is saved,
-an unexpected exception). When the validation of a newly fitted emulator is refused, the emulator is
-saved: the message names its id for ``--emulator``. ``sensitivity`` exits 0 when the analysis is
+store, a ``tree_type`` whose tree files the bench cannot name: any but ``lhalo_binary`` and
+``horizontal_hdf5``, or a ``horizontal_hdf5`` ``tree_name`` other than ``snapshot_%03d.h5``
+(:class:`~mimic_bench.capture.TreeLayoutError`)); 2 otherwise (a failed run or reduction, a failed
+key skipped without ``--retry-failed``, a failed check of the trees, executable, template,
+simulation metadata or helpers before or during the command, a commit or version mismatch, an
+interruption). ``emulate`` exits 0 when the emulator is fitted and saved; 1 for a refused input (an
+invalid calibration spec or parameter metadata, a refused extension file or column transform, an
+unknown or unstored design set or a stored design that differs from the spec's, a statistic without
+a column transform, no usable run or no supported column, training rows whose runs were made by more
+than one executable, a seed above 2**32 - 1, a store that does not exist, a store locked when the
+training data is read; with ``--validate``: a combination of options outside the two forms, an
+invalid fit definition, a held-out set among the training sets, an unknown or altered emulator, an
+emulator whose recorded reducer set differs from the spec's current one, a held-out run that is one
+of the emulator's training runs, a held-out set run by another executable than the emulator's
+training runs, a store that no longer shows the emulator's training runs (its recorded training
+sets, read again, give other runs or cannot be read), no masked column the emulator supports with a
+held-out value, a store locked when the validation starts); 2 otherwise (a usage mistake, a negative
+seed among them, SIGINT or SIGTERM while waiting for a store lock another command took during the
+fit, so the fitted emulator is not saved, SIGINT or SIGTERM during the save, which finishes, so the
+emulator is saved, an unexpected exception). When the validation of a newly fitted emulator is
+refused, the emulator is saved: the message names its id for ``--emulator``. ``sensitivity`` exits
+0 when the analysis is
 written; 1 for a refused input (an invalid calibration spec or parameter metadata, a refused
 extension file, a store that does not exist, an unknown or altered emulator, an emulator whose
 recorded reducer set differs from the spec's current one or whose inputs are not the spec's,
@@ -294,8 +300,11 @@ STAGE_ERRORS = (
 )
 """Errors a stage reports as ``error: <message>`` and exit status 2 rather than a traceback: a
 manifest that cannot be used, a run-file template that cannot carry the spec's runs, Mimic's
-helpers or a run's output schema that cannot be read, or a run's tree files that cannot be
-named."""
+helpers or a run's output schema that cannot be read, or a run's tree files that cannot be named
+from its inputs (:class:`~mimic_bench.capture.CaptureError`: an ``input`` key missing, a file range
+that is not two integers, a scale-factor list that cannot be read or lists none). A ``tree_type``
+whose tree files the bench cannot name at all is a refused input instead
+(:class:`~mimic_bench.capture.TreeLayoutError`, in :data:`REFUSED_INPUT_ERRORS`, exit 1)."""
 
 
 REFUSED_INPUT_ERRORS = (

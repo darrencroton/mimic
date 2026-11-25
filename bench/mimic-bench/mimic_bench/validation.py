@@ -86,6 +86,7 @@ from mimic_bench.statistics import StatisticError, load_mimic_helpers
 from mimic_bench.store import StoreLock, _write_json, check_set_name, stored_design
 from mimic_bench.training import (
     ExcludedRun,
+    TrainingData,
     TrainingError,
     TrainingRun,
     column_id,
@@ -110,8 +111,10 @@ NO_HELD_OUT_VALUE = "no held-out run has a value"
 class ValidationError(ValueError):
     """A validation that cannot be made as asked: an emulator of another reducer set, a held-out
     run that is a training run, held-out inputs that are not the emulator's, no usable masked
-    column, a held-out set among the training sets, or thresholds out of range. A refused input
-    (exit 1)."""
+    column, a held-out set among the training sets, thresholds out of range, a held-out set run by
+    another executable than the emulator's training runs, or a store that no longer shows the
+    emulator's training runs (its training sets read again give other runs, or cannot be read). A
+    refused input (exit 1)."""
 
 
 @dataclass(frozen=True)
@@ -603,16 +606,46 @@ def _training_executable(emulator: MultiEmulator, spec: CalibrationSpec, store: 
         ) from exc
     now = [(run.key, run.set, run.row_id) for run in data.runs]
     if now != recorded:
-        changed = sorted({key for key, _, _ in now} ^ {key for key, _, _ in recorded})
         raise ValidationError(
             f"emulator {emulator.identity}: its training sets {sets} now give {len(now)} usable "
-            f"row(s), not its {len(recorded)} recorded training run rows (run key(s) "
-            f"{changed or 'unchanged, rows differ'} added, re-run or removed since the fit), so "
-            "the store no longer shows the runs it was trained on and the executable of its "
-            "training runs cannot be shown: the validation is refused (refit it on the store as "
-            "it stands)"
+            f"row(s), not its {len(recorded)} recorded training run rows "
+            f"({_training_run_changes(recorded, data)}), so the store no longer shows the runs it "
+            "was trained on and the executable of its training runs cannot be shown: the "
+            "validation is refused (refit it on the store as it stands)"
         )
     return data.executable_sha256
+
+
+MAX_NAMED_ROWS = 10
+"""The most rows a refusal of changed training runs names, the rest counted."""
+
+
+def _training_run_changes(recorded: Sequence[tuple[str, str, str]], data: TrainingData) -> str:
+    """Each training row whose run differs between the emulator's record and a re-read of its
+    sets, as ``<set>/<row id>: recorded <key> | none, now <key> | excluded (<reason>: <keys>)``,
+    in the recorded order and then the re-read's; at most :data:`MAX_NAMED_ROWS` named, the rest
+    counted. When no row's run differs (only the order does), it says so."""
+    was = {(set_name, row_id): key for key, set_name, row_id in recorded}
+    runs = {(run.set, run.row_id): run.key for run in data.runs}
+    excluded = {(entry.set, entry.row_id): entry for entry in data.excluded}
+    rows = list(dict.fromkeys([*was, *runs]))
+    lines = []
+    for row in rows:
+        if was.get(row) == runs.get(row):
+            continue
+        if row in runs:
+            now = runs[row]
+        elif row in excluded:
+            entry = excluded[row]
+            now = f"excluded ({entry.reason}: {', '.join(entry.keys) or 'no run'})"
+        else:
+            now = "not a row of the set"
+        lines.append(f"{row[0]}/{row[1]}: recorded {was.get(row, 'none')}, now {now}")
+    if not lines:
+        return "the same runs in another order"
+    named = "; ".join(lines[:MAX_NAMED_ROWS])
+    more = len(lines) - MAX_NAMED_ROWS
+    return named + (f"; and {more} more row(s)" if more > 0 else "")
 
 
 def validate_emulator(

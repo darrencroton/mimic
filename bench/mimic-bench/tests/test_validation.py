@@ -793,6 +793,32 @@ class TestHeldOutExecutable(CommandCase):
             r"not its 3 recorded training run rows",
         )
         self.assertIn("the validation is refused", err)
+        for row, key in (("a-0000", K0), ("a-0001", K0), ("a-0002", K1)):
+            self.assertIn(f"a/{row}: recorded {key}, now excluded (several usable", err)
+        self.assertIn(f"a/a-0003: recorded none, now {rebuilt[2]}", err)
+        self.assertFalse((self.store / EMULATORS / identity / "validation-b.json").exists())
+
+    def test_known_bad_a_row_that_gains_a_second_usable_run_is_refused_naming_it(self):
+        """After the fit on K0 and K1 (EXE_A), another usable run lists a-0002 (EXE_A's too, so
+        no executable differs): the re-read excludes a-0002 as listed by two usable runs, so the
+        store no longer shows its training run. Refused (exit 1), naming the row, its recorded
+        key and the exclusion with both keys; the other rows are not named; nothing written."""
+        self.record(self.EXE_A, self.EXE_A)
+        identity = self.fitted()
+        second = f"{0xC9:064x}"
+        write_store_run(
+            self.store, second, [("a", "a-0002")], stored_k1(), self.identity, executable=self.EXE_A
+        )
+        status, out, err = self.validate(identity)
+        self.assertEqual(status, 1, out + err)
+        self.assertIn(
+            f"a/a-0002: recorded {K1}, now excluded (several usable stored runs list the row: "
+            f"{K1}, {second})",
+            err,
+        )
+        self.assertNotIn("a/a-0000", err)
+        self.assertNotIn("a/a-0001", err)
+        self.assertIn("now give 2 usable row(s), not its 3 recorded training run rows", err)
         self.assertFalse((self.store / EMULATORS / identity / "validation-b.json").exists())
 
     def test_known_bad_training_runs_whose_records_are_gone_are_refused(self):
@@ -804,7 +830,7 @@ class TestHeldOutExecutable(CommandCase):
         status, out, err = self.validate(identity)
         self.assertEqual(status, 1, out + err)
         self.assertIn(f"emulator {identity}: its training sets ['a'] now give 2 usable", err)
-        self.assertIn(K1, err)
+        self.assertIn(f"a/a-0002: recorded {K1}, now excluded (no stored run lists the row", err)
         self.assertFalse((self.store / EMULATORS / identity / "validation-b.json").exists())
 
     def test_known_bad_the_same_refusal_after_a_fit(self):
