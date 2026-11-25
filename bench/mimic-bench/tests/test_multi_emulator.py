@@ -40,9 +40,11 @@ import mimic_bench.cli as cli  # noqa: E402
 import mimic_bench.multi_emulator as multi_emulator  # noqa: E402
 from common import assert_approx, tmp_path  # noqa: E402
 from mimic_bench.component_contracts import TargetColumn  # noqa: E402
+from mimic_bench.environment import _reset_cache, environment  # noqa: E402
 from mimic_bench.multi_emulator import (  # noqa: E402
     EMULATOR_JSON,
     EMULATORS,
+    ENVIRONMENT_JSON,
     EmulatorError,
     FitSettings,
     fit_emulator,
@@ -364,6 +366,90 @@ class TestSaveLoad(AnalyticCase):
         assert_approx(after.var_emu, before.var_emu, rel_tol=1e-6, abs_tol=1e-12)
         for serial, fitted in zip(self.emulator.models, parallel.models, strict=True):
             assert_approx(fitted.model.kernel_.theta, serial.model.kernel_.theta, abs_tol=1e-6)
+
+
+class TestEnvironmentSidecar(AnalyticCase):
+    """``environment.json`` beside a saved emulator: written before the rename, outside the id,
+    kept from the first save of an id, and neither read nor required by a load."""
+
+    OTHER = {"bench": {"commit": "f" * 40, "local_changes": True}, "machine": "another"}
+    """A record another commit, state or machine would write."""
+
+    def setUp(self):
+        _reset_cache()
+        self.addCleanup(_reset_cache)
+        self.store = tmp_path(self)
+
+    def save(self, store, record=None):
+        if record is None:
+            return save_emulator(self.emulator, store)
+        with mock.patch.object(multi_emulator, "environment", lambda: record):
+            return save_emulator(self.emulator, store)
+
+    def test_known_good_the_sidecar_holds_the_environment_and_the_id_is_the_records(self):
+        import hashlib
+
+        identity = self.save(self.store)
+        directory = self.store / EMULATORS / identity
+        self.assertEqual(json.loads((directory / ENVIRONMENT_JSON).read_text()), environment())
+        # The id is computed from emulator.json alone.
+        self.assertEqual(
+            hashlib.sha256((directory / EMULATOR_JSON).read_bytes()).hexdigest(), identity
+        )
+        self.assertNotIn("environment", json.loads((directory / EMULATOR_JSON).read_text()))
+
+    def test_the_sidecar_is_in_the_directory_before_it_becomes_visible(self):
+        real = os.replace
+        seen = []
+
+        def replace(source, target):
+            seen.append(sorted(path.name for path in source.iterdir()))
+            return real(source, target)
+
+        with mock.patch.object(multi_emulator.os, "replace", replace):
+            self.save(self.store)
+        self.assertEqual(len(seen), 1)
+        self.assertIn(ENVIRONMENT_JSON, seen[0])
+        self.assertIn(EMULATOR_JSON, seen[0])
+
+    def test_another_environment_gives_the_same_id_and_emulator_json(self):
+        """The same fit saved by another commit, state or machine (another record): the same
+        id and the same emulator.json bytes; only the sidecar differs."""
+        identity = self.save(self.store)
+        other_store = tmp_path(self)
+        self.assertEqual(self.save(other_store, self.OTHER), identity)
+        first, second = self.store / EMULATORS / identity, other_store / EMULATORS / identity
+        self.assertEqual(
+            (first / EMULATOR_JSON).read_bytes(), (second / EMULATOR_JSON).read_bytes()
+        )
+        self.assertEqual(json.loads((second / ENVIRONMENT_JSON).read_text()), self.OTHER)
+        self.assertNotEqual(
+            (first / ENVIRONMENT_JSON).read_bytes(), (second / ENVIRONMENT_JSON).read_bytes()
+        )
+
+    def test_known_bad_a_second_save_of_the_id_leaves_the_first_sidecar(self):
+        """The second save's sidecar is discarded with its temporary directory."""
+        identity = self.save(self.store)
+        sidecar = self.store / EMULATORS / identity / ENVIRONMENT_JSON
+        before = sidecar.read_bytes()
+        self.assertEqual(self.save(self.store, self.OTHER), identity)
+        self.assertEqual(sidecar.read_bytes(), before)
+        self.assertEqual([p.name for p in (self.store / EMULATORS).iterdir()], [identity])
+
+    def test_an_emulator_without_the_sidecar_loads(self):
+        """An emulator written before the sidecar existed (here: the sidecar removed) loads, and
+        a load never opens the sidecar."""
+        identity = self.save(self.store)
+        sidecar = self.store / EMULATORS / identity / ENVIRONMENT_JSON
+        loaded = load_emulator(self.store, identity)
+        sidecar.unlink()
+        without = load_emulator(self.store, identity)
+        self.assertEqual(without.identity, identity)
+        np.testing.assert_array_equal(
+            without.predict(self.held).mean, loaded.predict(self.held).mean
+        )
+        sidecar.write_text("not JSON")
+        self.assertEqual(load_emulator(self.store, identity).identity, identity)
 
 
 class TestSettingsAndWarnings(AnalyticCase):

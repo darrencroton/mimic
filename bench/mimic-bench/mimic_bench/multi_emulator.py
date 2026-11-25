@@ -27,11 +27,16 @@ inputs, the columns, the supported list, the unsupported columns with their reas
 floored, each model's file, SHA-256, hyperparameters and nugget, the settings with the worker
 count, the record's format version (:data:`FORMAT_VERSION`), the scikit-learn and
 joblib versions, the training identity, sets, run keys and exclusions, and the reducer-set
-identity. The emulator id is the SHA-256 of ``emulator.json``'s bytes, so it changes whenever a
-training value, a transform's code (through the training identity) or a fitted model changes. It
-is exact to the bytes of the fit: refitting the same data gives the same id in one process, but a
-fit in another process (``workers`` above 1, another run) may round its linear algebra differently
-and so give another id for an emulator whose predictions agree to rounding.
+identity. Beside them, ``environment.json`` holds the fitting process's environment record
+(:func:`mimic_bench.environment.environment`: the bench's commit and local changes, the
+libraries', BLAS and LAPACK versions and the interpreter); it is unverified provenance, outside
+the id, the store's manifest and the model files' SHA-256 checks, and :func:`load_emulator`
+neither reads nor requires it (an emulator saved without it loads as before). The emulator id is
+the SHA-256 of ``emulator.json``'s bytes, so it changes whenever a training value, a transform's
+code (through the training identity) or a fitted model changes, and not with the environment
+record. It is exact to the bytes of the fit: refitting the same data gives the same id in one
+process, but a fit in another process (``workers`` above 1, another run) may round its linear
+algebra differently and so give another id for an emulator whose predictions agree to rounding.
 :func:`load_emulator`, before unpickling anything, recomputes the id from ``emulator.json`` and
 requires it to equal both the requested id and the directory's name, then requires the installed
 scikit-learn and joblib versions to equal the recorded ones and every model file's SHA-256 to equal
@@ -85,6 +90,7 @@ import numpy as np
 import sklearn
 from mimic_bench.calibration_spec import load_calibration_spec
 from mimic_bench.component_contracts import TargetColumn
+from mimic_bench.environment import environment
 from mimic_bench.store import LOCK_NAME, StoreLock, StoreLockedError
 from mimic_bench.training import (
     TrainingData,
@@ -104,6 +110,10 @@ EMULATORS = "emulators"
 
 EMULATOR_JSON = "emulator.json"
 """The file in an emulator's directory that its id hashes."""
+
+ENVIRONMENT_JSON = "environment.json"
+"""The sidecar in an emulator's directory holding the fitting process's environment record
+(:func:`mimic_bench.environment.environment`): unverified provenance, outside the id."""
 
 FORMAT_VERSION = 2
 """The version of ``emulator.json``'s layout: 2 records the worker count in ``settings`` (1 did
@@ -611,12 +621,13 @@ def save_emulator(
     store lock).
 
     The files are written to a hidden temporary directory (``.tmp-<pid>-<random>``), which is then
-    renamed to the id. An emulator already stored under the same id (the same fit, byte for byte)
-    is kept, after :func:`load_emulator` verifies it, and the new copy discarded. A save killed
-    before its rename (SIGKILL, a crash) leaves its temporary directory behind; since the caller
-    holds the store lock, no other save is running, so each leftover ``.tmp-*`` directory found is
-    reported through ``report`` (the path, and that it may be removed by hand) and never deleted
-    by the instrument.
+    renamed to the id, so a visible emulator directory always holds its :data:`ENVIRONMENT_JSON`
+    sidecar. An emulator already stored under the same id (the same fit, byte for byte) is kept,
+    after :func:`load_emulator` verifies it, and the new copy (its sidecar too) discarded, so the
+    first fit's environment record stands. A save killed before its rename (SIGKILL, a crash)
+    leaves its temporary directory behind; since the caller holds the store lock, no other save is
+    running, so each leftover ``.tmp-*`` directory found is reported through ``report`` (the path,
+    and that it may be removed by hand) and never deleted by the instrument.
 
     Raises:
         EmulatorError: If an emulator stored under the same id fails verification.
@@ -642,6 +653,8 @@ def save_emulator(
             files.append((name, _sha256(data)))
         text = _json_bytes(_document(emulator, files))
         (temporary / EMULATOR_JSON).write_bytes(text)
+        # Provenance beside the record, not in it, so the id does not depend on the machine.
+        (temporary / ENVIRONMENT_JSON).write_bytes(_json_bytes(environment()))
         identity = _sha256(text)
         target = directory / identity
         if target.exists():

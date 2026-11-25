@@ -38,6 +38,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import mimic_bench.cli as cli  # noqa: E402
+import mimic_bench.environment as environment_module  # noqa: E402
 import mimic_bench.store as store_module  # noqa: E402
 from common import (  # noqa: E402
     FAKE_COMMIT,
@@ -64,6 +65,7 @@ from mimic_bench.design import (  # noqa: E402
     sobol_design,
     sobol_design_text,
 )
+from mimic_bench.environment import LIBRARIES, _reset_cache, environment  # noqa: E402
 from mimic_bench.reduction import reducer_set_identity  # noqa: E402
 from mimic_bench.runfile import (  # noqa: E402
     build_calibration_run_file,
@@ -1726,6 +1728,126 @@ class TestNaN(StoreCase):
             # A bin below min_count (5) has a null median; at or above it, a number.
             for median, count in zip(medians, counts, strict=True):
                 self.assertEqual(median is None, count < 5, (median, count))
+
+
+class TestEnvironmentRecord(StoreCase):
+    """Each stored reduction records the reducing process's environment as its last key,
+    leaving every other key's text, the training columns and the run keys unchanged; a failing
+    source records None and the command still succeeds."""
+
+    def setUp(self):
+        super().setUp()
+        _reset_cache()
+        self.addCleanup(_reset_cache)
+
+    def reduction_files(self) -> dict[str, Path]:
+        files = {}
+        for key in self.keys():
+            (files[key],) = (self.store / "runs" / key / "reductions").iterdir()
+        return files
+
+    def test_known_good_the_key_is_last_and_every_other_key_is_byte_for_byte_unchanged(self):
+        """The file is reduction_json's text with only its closing brace replaced by the
+        appended key: the other keys' bytes are those reduction_json wrote."""
+        written = []
+        real = store_module.reduction_json
+
+        def capture(reduction):
+            text = real(reduction)
+            written.append(text)
+            return text
+
+        with mock.patch.object(store_module, "reduction_json", capture):
+            status, out, err = self.command()
+        self.assertEqual(status, 0, out + err)
+        files = self.reduction_files()
+        self.assertEqual(len(files), 2)
+        self.assertEqual(len(written), 2)
+        for key, path in files.items():
+            text = path.read_text()
+            document = json.loads(text)
+            self.assertEqual(
+                list(document),
+                ["identity", "definition", "code", "run", "statistics", "environment"],
+            )
+            self.assertEqual(document["environment"], environment())
+            self.assertTrue(text.endswith("\n}\n"))
+            # The text before the appended key is one of reduction_json's texts, byte for byte,
+            # without its closing "\n}\n".
+            heads = [original[: -len("\n}\n")] for original in written]
+            self.assertTrue(all(original.endswith("\n}\n") for original in written))
+            matches = [head for head in heads if text.startswith(head + ',\n  "environment": {\n')]
+            self.assertEqual(len(matches), 1, key)
+
+    def test_training_columns_and_run_keys_are_the_same_without_the_key(self):
+        """The same reductions with ``environment`` removed give equal training data (values,
+        variances, training identity) and equal run columns."""
+        from mimic_bench.training import run_columns, training_data
+
+        self.assertEqual(self.command()[0], 0)
+        spec = self.spec()
+        names = [statistic.name for statistic in spec.statistics]
+        keys_before = self.keys()
+        self.assertEqual(sorted(planned.key for planned in self.planned(spec)), keys_before)
+        with_key = training_data(spec, self.store, ["test"])
+        columns_with = {key: repr(run_columns(spec, self.store, key, names)) for key in keys_before}
+        for path in self.reduction_files().values():
+            document = json.loads(path.read_text())
+            del document["environment"]
+            path.write_text(json.dumps(document, indent=2, allow_nan=False) + "\n")
+        without_key = training_data(spec, self.store, ["test"])
+        columns_without = {
+            key: repr(run_columns(spec, self.store, key, names)) for key in keys_before
+        }
+        self.assertEqual(columns_with, columns_without)
+        np.testing.assert_array_equal(with_key.X, without_key.X)
+        np.testing.assert_array_equal(with_key.Y, without_key.Y)
+        np.testing.assert_array_equal(with_key.V, without_key.V)
+        self.assertEqual(with_key.identity, without_key.identity)
+        self.assertEqual(with_key.reducer_set_identity, without_key.reducer_set_identity)
+        self.assertEqual(self.keys(), keys_before)
+
+    def test_a_reused_reduction_keeps_its_record_and_a_new_one_records_its_process(self):
+        self.assertEqual(self.command()[0], 0)
+        files = self.reduction_files()
+        before = {key: path.read_bytes() for key, path in files.items()}
+        other = {"bench": {"commit": "another process"}}
+        with mock.patch.object(store_module, "environment", lambda: other):
+            status, out, err = self.command()
+            self.assertEqual(status, 0, out + err)
+            self.assertIn("reused 2, reduced from kept output 0, run 0, failed 0", out)
+            self.assertEqual({key: path.read_bytes() for key, path in files.items()}, before)
+            # A missing reduction file is re-reduced (here re-run) and rewritten by this process.
+            missing = sorted(files)[0]
+            files[missing].unlink()
+            status, out, err = self.command()
+            self.assertEqual(status, 0, out + err)
+        self.assertEqual(json.loads(files[missing].read_text())["environment"], other)
+        kept = sorted(files)[1]
+        self.assertEqual(files[kept].read_bytes(), before[kept])
+
+    def test_known_bad_failing_sources_record_none_and_the_command_succeeds(self):
+        """git and the package metadata both raising (module-local stand-ins, so the fake
+        Mimic's own processes are untouched): the fields are None and the command exits 0."""
+
+        def fail(*arguments, **options):
+            raise OSError("unavailable")
+
+        broken_subprocess = mock.Mock(run=mock.Mock(side_effect=fail))
+        broken_metadata = mock.Mock(version=mock.Mock(side_effect=fail))
+        with (
+            mock.patch.object(environment_module, "subprocess", broken_subprocess),
+            mock.patch.object(environment_module, "metadata", broken_metadata),
+        ):
+            status, out, err = self.command()
+        self.assertEqual(status, 0, out + err)
+        self.assertTrue(broken_subprocess.run.called)
+        for path in self.reduction_files().values():
+            recorded = json.loads(path.read_text())["environment"]
+            self.assertEqual(
+                (recorded["bench"]["commit"], recorded["bench"]["local_changes"]), (None, None)
+            )
+            self.assertEqual(recorded["libraries"], dict.fromkeys(LIBRARIES))
 
 
 PROVENANCE = {"source": "region.json", "sha256": "a" * 64, "seed": 7, "settings": {"n": 2}}
