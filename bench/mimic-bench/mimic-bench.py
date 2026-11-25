@@ -1,22 +1,15 @@
 #!/usr/bin/env python
 
 """
-Mimic Bench - evaluate a Mimic model over a parameter design, driven by a declared spec;
-history matching with emulators is its first method
+Mimic Bench - calibrate a Mimic model against observations, driven by a declared calibration
+spec: verified, reduced runs in a run store, a multi-output emulator, its sensitivity, the
+non-implausible region and posterior, a benchmark on the real model, a held-back check, a
+confirmation on another box, a rescore under a second fit, and a report
 
 Usage:
   python bench/mimic-bench/mimic-bench.py <stage> [options]
 
 Stages:
-  design          Write the design table of a spec
-                  design --spec <spec> --out <file.csv>
-  capture         Run, verify and count a design's evaluations with this repository's ./mimic
-                  capture --spec <spec> --sets <names> --out <dir> [--workers 8]
-                          [--timeout-s 120] [--design <csv>]
-  select-outputs  Print the core and exploratory outputs the spec selects for a pilot capture
-                  select-outputs --spec <spec> --capture <dir>
-  analyse         Fit the candidate emulators, judge them on the holdout, write the verdict
-                  analyse --spec <spec> --capture <dir> --out <dir>
   run             Run, verify and reduce a calibration design set into the spec's run store,
                   reusing every run the store already holds; it first prints the run-file keys
                   the spec holds at the template's values
@@ -100,7 +93,12 @@ Stages:
                   values within its 68% interval width), and write, holding the store lock,
                   <store>/benchmarks/<fit id>-<settings hash>/benchmark.json (the settings hash
                   also covers the executable, the trees, the reducer set and the scoring code;
-                  after a change to any of them use new --seeds)
+                  after a rebuild or changed trees use new --seeds; after a reducer edit or a
+                  scoring-code change (an edited column transform or the training code) the
+                  region is stale and refused: refit the emulator and recompute the region, since
+                  new --seeds alone would reuse the stale region). Each input file is recorded
+                  by one spelling (resolved, as its directory lists it, relative to the store
+                  when inside it), so naming the same files differently writes the same bytes
                   benchmark --spec <calibration spec> --fit <fit definition> --emulator <id>
                             --region <region directory> [--seeds 1,2,3] [--size N]
                             [--generations 12] [--workers 8] [--score-margin 2]
@@ -163,22 +161,20 @@ Stages:
                          [--width-threshold 0.70]
 
 Options:
-  --spec=<file>     Campaign spec (YAML), for example bench/mimic-bench/specs/sage16-smf.yaml
-  --sets=<names>    Comma-separated design sets, for example 'pilot' or 'train,holdout'; with
-                    --design, the set labels to keep (every row when omitted)
-  --capture=<dir>   Capture directory written by the capture stage
-  --out=<path>      Output file or directory (a directory must not exist)
+  --spec=<file>     Calibration spec (YAML), for example
+                    bench/mimic-bench/specs/sage16-calibration.yaml
+  --out=<dir>       The report directory, which must not exist (report)
   --set=<name>      The calibration spec's design set to run: one path component, an ASCII letter
                     or digit then at most 63 ASCII letters, digits, '.', '_' or '-'
-  --workers=<n>     Runs at once (capture, run, benchmark) [default: 8]; processes fitting
-                    columns at once (emulate) [default: 1]
-  --timeout-s=<s>   Seconds one run may take [default: 120 for capture, 900 for run and confirm]
-  --design=<csv>    A design table to capture instead of the spec's (the columns `design` writes)
+  --workers=<n>     Runs at once (run, benchmark) [default: 8]; processes fitting columns at
+                    once (emulate) [default: 1]
+  --timeout-s=<s>   Seconds one run may take [default: 900] (run, confirm)
   --keep=<n>        Keep the raw output of the set's first n rows after reduction (run)
   --retry-failed    Re-run, as a new attempt, each key whose last attempt failed (a failed run, or a
                     failed reduction under this command's reducer set; a reduction failed only
                     under another reducer set, with kept output, is re-reduced, not skipped);
-                    without it such a key is reported, skipped and counted, and run exits 2 (run)
+                    without it such a key is reported, skipped and counted, and run exits 2; a
+                    key whose record's attempts cannot be read is never re-run (run)
   --train=<names>   Comma-separated design sets the emulator is trained on (emulate)
   --emulator=<id>   The id of a stored emulator to validate, instead of --train (emulate)
   --validate=<set>  The held-out design set to validate the emulator on; needs --fit (emulate)
@@ -245,32 +241,39 @@ Options:
   --version         Show the version
   --help            Show this help message
 
-Exit status: 0 on success or a verdict of pass, 1 on a verdict of fail, 2 on an error (an invalid
-spec, design or constraint table, an unreadable or altered file, a usage mistake, an interrupted
-capture, or an unexpected exception). For run:
+Exit status: 0 on success, 1 for a refused input, 2 on any other error (a usage mistake, a
+failure the command reports, or an unexpected exception). For run:
   0  every row of the set has a verified run reduced under the spec's reducer set
   1  a refused input, which stops the command before any run: an invalid calibration spec or
      parameter metadata, a refused extension file, a set name outside the pattern above, an
-     unknown set, a stored design that differs from the rebuilt one, a locked store
-  2  anything else: a failed run or reduction, a failed key skipped without --retry-failed, a
-     changed input, a commit or version mismatch, an interruption, an internal error
+     unknown set, a stored design that differs from the rebuilt one, a tree_type whose tree files
+     the bench cannot name (any but lhalo_binary and horizontal_hdf5, or a horizontal_hdf5
+     tree_name other than snapshot_%03d.h5), a locked store
+  2  anything else: a failed run or reduction, a failed key skipped without --retry-failed, a key
+     whose record.json holds attempts that cannot be read (reported as "malformed run record:
+     <path>": never re-run, even with --retry-failed, and left unchanged; archive the record by
+     hand to run the key again), a changed input, a commit or version mismatch, an interruption,
+     an internal error
 For emulate:
   0  the emulator is fitted and saved, and validated and its validation written when --validate
      is given
   1  a refused input: an invalid calibration spec or parameter metadata, a refused extension file
      or column transform, a set name outside the pattern above, an unknown set or one the store
      holds no design for, a stored design that differs from the rebuilt one, a statistic whose
-     kind has no column transform, no usable run, no supported column, a seed above 2**32 - 1, a
-     store that does not exist, a store locked when the training data is read; with --validate
-     or --emulator: options outside the two forms above (both or neither of --train and
-     --emulator, --emulator without --validate, --validate without --fit or --fit without
-     --validate, --restarts, --seed or --workers with --emulator), an invalid fit definition, a
-     held-out set among the training sets, an unknown or altered emulator, an emulator whose
-     recorded reducer set differs from the spec's current one (a changed statistic, reduction
-     code or extension file), a held-out run that is one of the emulator's training runs (named),
-     no masked column the emulator supports with a held-out value, no usable held-out run, a
-     store locked when the validation starts. A refused validation of a newly fitted emulator
-     leaves the emulator saved, and the message names its id for --emulator
+     kind has no column transform, no usable run, no supported column, training rows whose runs
+     were made by more than one executable, a seed above 2**32 - 1, a store that does not exist, a
+     store locked when the training data is read; with --validate or --emulator: options outside the
+     two forms above (both or neither of --train and --emulator, --emulator without --validate,
+     --validate without --fit or --fit without --validate, --restarts, --seed or --workers with
+     --emulator), an invalid fit definition, a held-out set among the training sets, an unknown or
+     altered emulator, an emulator whose recorded reducer set differs from the spec's current one (a
+     changed statistic, reduction code or extension file), a held-out run that is one of the
+     emulator's training runs (named), a held-out set run by another executable than the emulator's
+     training runs, a store that no longer shows the emulator's training runs (its recorded training
+     sets, read again, give other runs or cannot be read), no masked column the emulator supports
+     with a held-out value, no usable held-out run, a store locked when the validation starts. A
+     refused validation of a newly fitted emulator leaves the emulator saved, and the message names
+     its id for --emulator
   2  anything else: a usage mistake (a negative seed among them), an interruption while waiting
      for a store lock taken during the fit (the fitted emulator is not saved; a lock that is
      freed is waited for, not refused), an interruption during the save (the save finishes: the
@@ -289,21 +292,23 @@ For region:
   0  the region is written (an empty region included), the wave stored and the posterior written
      when asked (a posterior short of its ESS target or minimum draws included: the shortfall is
      printed per parameter and recorded)
-  1  a refused input: an invalid calibration spec, parameter metadata or fit definition, a refused
-     extension file, a store that does not exist, an unknown or altered emulator, an emulator whose
-     recorded reducer set differs from the spec's current one or whose inputs are not the spec's,
-     training data whose identity is not the emulator's recorded one, no usable masked column,
-     --substeps refused as for sensitivity, --n not a power of two, a seed above 2**32 - 1, --inert
-     outside [0, 1], a region already written with these settings (refused before the sample is
-     computed; a written region is never replaced), a --previous region that is unreadable or of
-     another fit definition or SubSteps, --propose-wave, --runs and --holdout not given together, a
-     wave from an empty region or one with fewer non-implausible points than requested (the region
-     is written), a wave set name refused or already holding a set (also before the sample is
-     computed), the posterior's options without --posterior, --walkers below twice the searched
-     parameters, a --posterior-seed above 2**32 - 1, a --truth file unreadable or not giving every
-     searched parameter a value in its range (each before the sample is computed), fewer distinct
-     starts than walkers (after the sample is computed, before anything is written; the message
-     names a larger --n), a locked store
+  1  a refused input: an invalid calibration spec, parameter metadata or fit definition (a check
+     definition given as the fit definition among them), a refused extension file, a store that
+     does not exist, an unknown or altered emulator, an emulator whose recorded reducer set differs
+     from the spec's current one or whose inputs are not the spec's, training data whose identity
+     is not the emulator's recorded one, no usable masked column, --substeps refused as for
+     sensitivity, --n not a power of two, a seed above 2**32 - 1, --inert outside [0, 1], a region
+     already written with these settings (refused before the sample is computed; a written region
+     is never replaced), a --previous region that is unreadable, of another fit definition or
+     SubSteps, or holds a field that is not finite or out of range (a fraction outside [0, 1], a
+     count below 0, an interval not ordered; refused before anything is written), --propose-wave,
+     --runs and --holdout not given together, a wave from an empty region or one with fewer
+     non-implausible points than requested (the region is written), a wave set name refused or
+     already holding a set (also before the sample is computed), the posterior's options without
+     --posterior, --walkers below twice the searched parameters, a --posterior-seed above 2**32 - 1,
+     a --truth file unreadable or not giving every searched parameter a value in its range (each
+     before the sample is computed), fewer distinct starts than walkers (after the sample is
+     computed, before anything is written; the message names a larger --n), a locked store
   2  anything else: a usage mistake (a negative seed, --n, --runs, --holdout, --substeps,
      --walkers, --ess, --min-draws or --max-steps below 1 among them), an internal error
 For benchmark:
@@ -314,11 +319,13 @@ For benchmark:
      a built ./mimic), a region of another fit definition, emulator, spec file or reducer set or
      of other searched parameters, a region SubSteps value the spec's rows cannot carry, a
      posterior whose recorded region or draws file is not the one on disk, an unknown or altered
-     emulator, posterior levels without 0.68 or 0.9, --seeds not three distinct seeds or one
-     above 9999999999, --generations above 99, a threshold out of range, a locked store, another
-     refusal before any set is stored (its message naming the seed, generation and reason when
-     it came from a swarm, such as a stored first-generation set that differs from the one
-     recomputed now)
+     emulator, a stale emulator (its recorded training identity is not the one its training sets
+     give under the current code: a changed run, reduction, column transform or training code;
+     the identity and both values named), a tree_type whose tree files the bench cannot name,
+     posterior levels without 0.68 or 0.9, --seeds not three distinct seeds or one above 9999999999,
+     --generations above 99, a threshold out of range, a locked store, another refusal before any
+     set is stored (its message naming the seed, generation and reason when it came from a swarm,
+     such as a stored first-generation set that differs from the one recomputed now)
   2  anything else: a run failed or had no reduction (benchmark.json is still written, the run
      listed with its reason; a failed run is reused as a failure on a rerun, never re-run; to
      retry failed runs, run a new benchmark with new --seeds); a store error before any set is
@@ -332,9 +339,12 @@ For benchmark:
      handled); in both benchmark.json is not written (an interruption after it is written says
      so), and the sets and runs stored remain and are reused; a usage mistake (a negative seed,
      --size, --generations or --workers below 1 among them); an internal error
-  A change to what the run keys or scores rest on (a rebuild, changed trees, a reducer edit, an
-  edited column transform) gives a new benchmark directory and needs new --seeds: the same seeds
-  reuse the stored sets and stop, with exit 2, where a generation diverges
+  A change to what the run keys or scores rest on gives a new benchmark directory. After a rebuild
+  or changed trees use new --seeds: the same seeds reuse the stored sets and stop, with exit 2,
+  where a generation diverges. After a reducer edit or a scoring-code change (an edited column
+  transform, or the training code) the region is stale and refused (exit 1): refit the emulator
+  (emulate) and recompute the region with its posterior (region --posterior), since new --seeds
+  alone would reuse the stale region
 For check:
   0  check.json is written, or already holds the same bytes (whatever the statistics' verdicts)
   1  a refused input: an invalid calibration spec, parameter metadata or check definition (a
@@ -355,21 +365,26 @@ For confirm:
      elsewhere included), a recorded point the spec no longer maps to the recorded values, a best
      run key the spec no longer plans for that point on its own box (a rebuild, changed tree files
      or template since the benchmark), a best run not stored, not verified or without a reduction,
-     a confirm-<h>.json already holding a confirmation run planned with another executable, inputs
-     or reducer set (nothing is run), a locked store
-  2  anything else: a usage mistake (--box not two comma-separated non-negative integers among
-     them); a missing executable or an unreadable input of either box; after the set is stored, a
-     store locked between the steps or another refusal of the run command, a failed run or one
-     without a reduction or that cannot be read or compared, a changed input, an interruption, or a
-     confirm-<h>.json already holding another comparison (the set and run stored remain and are
-     reused); an internal error
+     a tree_type whose tree files the bench cannot name, a confirm-<h>.json already holding a
+     confirmation run planned with another executable, inputs or reducer set, or that is not a
+     confirmation file (not JSON, not a JSON object, or without a runs.box mapping; nothing is
+     run), a locked store. The --benchmark file is the store's own by file, whatever its spelling:
+     a relative, symlinked or case-variant path to it is accepted
+  2  anything else: a usage mistake (--box not two comma-separated non-negative integers, or
+     --timeout-s not positive, among them, each before anything is stored); a missing executable or
+     an unreadable input of either box; after the set is stored, a store locked between the steps or
+     another refusal of the run command, a failed run or one without a reduction or that cannot be
+     read or compared, a changed input, an interruption, or a confirm-<h>.json already holding
+     another comparison (the set and run stored remain and are reused); an internal error
 For rescore:
   0  rescore.json is written (no candidate, or an empty region, included); no Mimic run is started
   1  a refused input: an invalid calibration spec, parameter metadata or fit definition, a refused
      extension file, a store that does not exist, an unknown or altered emulator, an emulator of
      another reducer set or inputs, training data whose identity is not the emulator's recorded
-     one, --substeps refused as for sensitivity, --n not a power of two, a seed above 2**32 - 1, a
-     locked store
+     one (a stale emulator), --substeps refused as for sensitivity, --n not a power of two, a seed
+     above 2**32 - 1, a tree_type whose tree files the bench cannot name, a locked store. A stored
+     run whose record holds attempts that cannot be read is counted among the incompatible runs
+     under the store's "malformed run record" reason, and the scan goes on
   2  anything else: a usage mistake (a negative seed, --n or --substeps below 1 among them), a
      missing executable or an unreadable input, the store's run count changed during the rescore
      (nothing written), an internal error

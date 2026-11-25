@@ -34,13 +34,14 @@ Identity. The reducer set is named by :func:`reducer_set_identity`: the SHA-256 
 JSON holding the model-side definition (:func:`reducer_set_definition`) and the SHA-256 of each
 code file the reduction runs (:data:`CODE_FILES`, Mimic's two helpers, and each extension file
 that registered a statistic kind the spec uses, as ``extension:<path>``). The definition holds, per
-statistic, what the core adds whatever the kind (its name, the kind's name, the kind's declared
-``raw_units``, the model-space edges, and the volume with the box size, ``hubble_h``, ``n_files``
-and ``total_files`` it came from) beside the kind's own ``identity``; and the volume once more at
-its top level. Observation-side fields (the target's value and error conversions, windows,
-matches, witnesses, notes) are not in it, so changing them never invalidates a stored reduction; a
-code edit to any hashed file does, and a change to a target kind's ``model_coordinate`` shows in
-the edges although target-kind code is not hashed.
+statistic, what the core adds whatever the kind (its name, the kind's name, its snapshots in spec
+order, the kind's declared ``raw_units``, the model-space edges, and the volume with the box size,
+``hubble_h``, ``n_files`` and ``total_files`` it came from) beside the kind's own ``identity``, so
+a kind whose ``identity`` leaves its snapshots out still cannot reduce other snapshots under the
+same identity; and the volume once more at its top level. Observation-side fields (the target's
+value and error conversions, windows, matches, witnesses, notes) are not in it, so changing them
+never invalidates a stored reduction; a code edit to any hashed file does, and a change to a
+target kind's ``model_coordinate`` shows in the edges although target-kind code is not hashed.
 
 Every problem raises :class:`mimic_bench.reducers.ReductionError`, naming the output and the
 statistic or key at fault.
@@ -241,11 +242,12 @@ def _volume(spec: CalibrationSpec) -> dict[str, Any]:
 def reducer_set_definition(spec: CalibrationSpec) -> dict[str, Any]:
     """The model-side definition of a spec's reducer set, which its identity hashes.
 
-    Per statistic, in spec order, what the core adds whatever the kind: ``name``, ``kind``, the
-    kind's declared ``raw_units``, the model-space ``edges`` (None for an unbinned statistic) and
-    the ``volume`` (with the box size, ``hubble_h``, ``n_files`` and ``total_files`` it is
-    computed from); and, under ``identity``, the kind's own ``identity`` of its definition. The
-    volume again at the top level. Nothing of the observation side.
+    Per statistic, in spec order, what the core adds whatever the kind: ``name``, ``kind``, its
+    ``snapshots`` (the kind's ``snapshots``, in spec order), the kind's declared ``raw_units``,
+    the model-space ``edges`` (None for an unbinned statistic) and the ``volume`` (with the box
+    size, ``hubble_h``, ``n_files`` and ``total_files`` it is computed from); and, under
+    ``identity``, the kind's own ``identity`` of its definition. The volume again at the top level.
+    Nothing of the observation side.
     """
     volume = _volume(spec)
     entries = []
@@ -255,6 +257,7 @@ def reducer_set_definition(spec: CalibrationSpec) -> dict[str, Any]:
             {
                 "name": statistic.name,
                 "kind": statistic.kind,
+                "snapshots": list(statistic.snapshots),
                 "raw_units": list(kind.raw_units(statistic.definition)),
                 "edges": _list_or_none(model_edges(spec, statistic)),
                 "volume": dict(volume),

@@ -109,7 +109,7 @@ from mimic_bench.component_contracts import (
     target_columns,
 )
 from mimic_bench.extensions import COMPONENT_TYPES, ERROR_MODEL, TARGET_KIND, ExtensionError
-from mimic_bench.spec import SpecError, _CoreSchemaLoader
+from mimic_bench.yaml_loading import CoreSchemaLoader, SpecError
 
 TOP_LEVEL_KEYS = ("name", "statistics", "implausibility_cut")
 """A fit definition's keys, all required."""
@@ -237,7 +237,7 @@ def _read_yaml(path: Path, what: str) -> Any:
     except OSError as exc:
         raise FitDefinitionError(f"{path}: cannot read {what} ({exc.strerror})") from exc
     try:
-        return yaml.load(data.decode("utf-8"), Loader=_CoreSchemaLoader)  # a SafeLoader subclass
+        return yaml.load(data.decode("utf-8"), Loader=CoreSchemaLoader)  # a SafeLoader subclass
     except (UnicodeDecodeError, yaml.YAMLError, SpecError) as exc:
         raise FitDefinitionError(f"{path}: not a valid {what} ({exc})") from exc
 

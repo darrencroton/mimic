@@ -54,6 +54,7 @@ from mimic_bench.extensions import (  # noqa: E402
     ExtensionError,
     Registry,
     TargetNeeds,
+    _caseless,
     load_extension_file,
     resolve_extension_path,
 )
@@ -330,6 +331,40 @@ class TestLoader(FixtureCase):
         raw["extensions"] = ["ext/fraction.py"]  # known-good: the spelling on disk
         spec = self.load(raw)
         self.assertEqual([path for path, _ in spec.extension_hashes], ["ext/fraction.py"])
+
+    def test_the_caseless_form_equates_case_and_unicode_normalisation_only(self):
+        """Runs on every filesystem: the NFC and NFD spellings of one accented name, and the two
+        cases, share the caseless form the spelling check matches on (the old ``casefold()``
+        alone did not equate NFC with NFD); another letter does not."""
+        nfc, nfd = "kind_\u00e9.py", "kind_e\u0301.py"
+        self.assertNotEqual(nfc, nfd)
+        self.assertNotEqual(nfc.casefold(), nfd.casefold())
+        self.assertEqual(_caseless(nfc), _caseless(nfd))
+        self.assertEqual(_caseless("KIND_\u00c9.py"), _caseless(nfd))
+        self.assertNotEqual(_caseless(nfc), _caseless("kind_e.py"))
+
+    def test_a_path_in_another_unicode_normalisation_is_refused_naming_the_name_on_disk(self):
+        """Known-bad: the file is stored with an NFD name (``e`` and a combining acute) and the
+        spec spells it NFC (one precomposed ``é``); the message names the NFD name on disk, not
+        the spelling given. Known-good: the on-disk spelling loads. Skipped where the filesystem
+        does not resolve one normalisation to the other."""
+        nfd, nfc = "ext/kind_e\u0301.py", "ext/kind_\u00e9.py"
+        self.write_extension(nfd, FRACTION_SOURCE.read_text())
+        if not (self.root / nfc).is_file() or nfd not in [
+            f"ext/{name}" for name in os.listdir(self.root / "ext")
+        ]:
+            self.skipTest("the filesystem does not keep NFD and resolve NFC to it")
+        raw = with_fraction(fixture_spec_raw())
+        raw["extensions"] = [nfc]
+        self.assert_extension_refused(
+            raw,
+            "extensions[0]",
+            f"{nfc} resolves to {nfc}, whose name on disk is {nfd}",
+            "in case and Unicode normalisation",
+        )
+        raw["extensions"] = [nfd]
+        spec = self.load(raw)
+        self.assertEqual([path for path, _ in spec.extension_hashes], [nfd])
 
     def test_extensions_present_but_not_a_list_is_refused(self):
         """Known-bad: ``extensions: null`` (or a string) is refused under ``extensions``, as
@@ -970,7 +1005,8 @@ class TestIdentity(FixtureCase):
         self.assertEqual(self.identity(self.load(raw)), base)
 
     def test_every_statistic_carries_the_core_fields_with_or_without_a_target(self):
-        """name, kind, raw_units, model-space edges and the volume with its box fields."""
+        """name, kind, snapshots, raw_units, model-space edges and the volume with its box
+        fields."""
         raw = with_fraction(fixture_spec_raw())
         raw["statistics"].append(model_only_statistic())
         definition = reducer_set_definition(self.load(raw))
@@ -983,7 +1019,7 @@ class TestIdentity(FixtureCase):
             "total_files": 8,
         }
         assert_approx(volume["value"], VOLUME_PHYS)
-        core = {"name", "kind", "raw_units", "edges", "volume", "identity"}
+        core = {"name", "kind", "snapshots", "raw_units", "edges", "volume", "identity"}
         for entry in definition["statistics"]:
             with self.subTest(statistic=entry["name"]):
                 self.assertEqual(set(entry), core)
@@ -997,6 +1033,34 @@ class TestIdentity(FixtureCase):
         )
         self.assertEqual(by_name["mf_model"]["edges"], [9.0, 9.1, 9.2, 9.3])
         self.assertEqual(by_name["mf"]["raw_units"], [])
+        self.assertEqual(by_name["frac"]["snapshots"], [4, 3])
+        self.assertEqual(by_name["mf_model"]["snapshots"], [4])
+
+    def test_a_kind_whose_identity_omits_its_snapshots_is_still_keyed_by_them(self):
+        """The fraction kind with ``snapshots`` left out of its own ``identity()``: two specs
+        differing only in the statistic's snapshots give the same kind identity (the known-bad
+        the core guards against: alone, it would reduce other snapshots under one identity), but
+        the core's ``snapshots`` field differs, and so does the reducer-set identity (known-good).
+        """
+        source = FRACTION_SOURCE.read_text()
+        keyed = (
+            '"threshold": definition.threshold,\n'
+            '            "snapshots": list(definition.snapshots),\n'
+        )
+        self.assertEqual(source.count(keyed), 1)
+        unkeyed = source.replace(keyed, '"threshold": definition.threshold,\n')
+        relative = self.write_extension("ext/fraction_unkeyed.py", unkeyed)
+        entries, identities = [], []
+        for snapshots in ([4, 3], [4]):
+            raw = with_fraction(fixture_spec_raw(), snapshots=snapshots)
+            raw["extensions"] = [relative]
+            spec = self.load(raw)
+            entries.append(reducer_set_definition(spec)["statistics"][-1])
+            identities.append(self.identity(spec))
+        self.assertEqual(entries[0]["identity"], {"property": "Type", "threshold": 0.5})
+        self.assertEqual(entries[0]["identity"], entries[1]["identity"])
+        self.assertEqual([entry["snapshots"] for entry in entries], [[4, 3], [4]])
+        self.assertNotEqual(identities[0], identities[1])
 
 
 class TestStatisticWithoutTarget(FixtureCase):

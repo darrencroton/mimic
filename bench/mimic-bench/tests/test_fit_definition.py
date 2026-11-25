@@ -20,6 +20,7 @@ import sys
 import unittest
 
 import numpy as np
+import yaml
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -761,7 +762,9 @@ class TestShippedDefinitions(unittest.TestCase):
         smf_z1p25 bin [9.972, 10.0705) is Muzzin's z_low 1.0 row at log10 M 10.021: log10_phi
         -2.540, errors +0.026 / -0.028, so sigma max(0.026, 0.028) = 0.028. smd snapshot 48 is
         rows 4, 11, 25, 33, 37 of the compilation: log10_rho 8.30 (Drory), 8.37 (Perez-Gonzalez),
-        8.26 (Fontana), 8.17 (Rudnick), 8.37 (Elsner), each with the assumed 0.1."""
+        8.26 (Fontana), 8.17 (Rudnick), 8.37 (Elsner), each with the larger of its table errors
+        (R16: the table's asymmetric error model, err_minus / err_plus): 0.15 / 0.15, 0.04 / 0.04,
+        0.03 / 0.03, 0.27 / 0.05 and 0.03 / 0.03, so 0.15, 0.04, 0.03, 0.27, 0.03."""
         check = load_check_definition(REAL_CHECK, self.spec)
         self.assertEqual([s.name for s in check.statistics], ["smf_z1p25", "smf_z2p25", "smd"])
         counts = {s.name: len(s.points) for s in check.statistics}
@@ -774,8 +777,30 @@ class TestShippedDefinitions(unittest.TestCase):
         smd = [p for p in check.statistic("smd").points if p.column.label == "snap048"]
         self.assertEqual([p.provenance["rows"] for p in smd], [[4], [11], [25], [33], [37]])
         self.assertEqual([p.value for p in smd], [8.3, 8.37, 8.26, 8.17, 8.37])
-        self.assertEqual({p.sigma for p in check.statistic("smd").points}, {0.1})
-        self.assertTrue(check.statistic("smd").error_model.provenance["assumed"])
+        self.assertEqual([p.sigma for p in smd], [0.15, 0.04, 0.03, 0.27, 0.03])
+        model = check.statistic("smd").error_model
+        self.assertEqual(model.name, "table_log_asymmetric")
+        provenance = model.provenance
+        self.assertEqual((provenance["low"], provenance["high"]), ("err_minus", "err_plus"))
+        self.assertNotIn("assumed", provenance)
+
+    def test_known_bad_the_table_error_model_needs_the_declared_columns(self):
+        """R16's known-bad: the shipped spec with the smd target's err_low and err_high (and
+        their conversions) removed, as it was before, leaves the shipped check definition's table
+        error model nothing to read, so the check definition is refused naming the column."""
+        raw = yaml.safe_load(REAL_SPEC.read_text())
+        smd = next(entry for entry in raw["statistics"] if entry["name"] == "smd")
+        for role in ("err_low", "err_high"):
+            del smd["target"][role]
+            del smd["target"]["conversion"][role]
+        path = tmp_path(self) / "spec.yaml"
+        path.write_text(yaml.safe_dump(raw, sort_keys=False))
+        spec = load_calibration_spec(path, REPO_ROOT)
+        with self.assertRaises(FitDefinitionError) as caught:
+            load_check_definition(REAL_CHECK, spec)
+        message = str(caught.exception)
+        self.assertTrue(message.startswith(f"{REAL_CHECK}: statistics[2].error_model"), message)
+        self.assertIn("err_minus", message)
 
 
 if __name__ == "__main__":

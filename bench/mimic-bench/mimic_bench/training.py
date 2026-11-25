@@ -27,10 +27,16 @@ on when exactly one usable run lists it; other runs listing it that are not usab
 unverified or unreduced record of an earlier attempt or executable) do not stand in its way. A row
 is excluded, with its reason, when no stored run lists it, when two or more usable runs do (two
 executables' runs of one row: which to train on is not the instrument's to guess), or when none of
-the runs listing it is usable: ``unverified`` when none passed Mimic's checks, otherwise no
-reduction under the reducer-set identity. When no row is usable, the refusal counts the exclusions
-by reason and says what the operator can do. This module reads the store and changes nothing in it;
-the caller holds the store lock (:mod:`mimic_bench.multi_emulator`).
+the runs listing it is usable: the store's ``malformed run record: <path>`` reason when a record
+listing it holds attempts that cannot be read (:func:`mimic_bench.store.malformed_record`: such a
+run is a failed run, named, never a crash), else ``unverified`` when none passed Mimic's checks,
+otherwise no reduction under the reducer-set identity. When no row is usable, the refusal counts the
+exclusions by reason and says what the operator can do. The rows trained on must all be the runs of
+one executable: when their runs' records (``key_fields.executable_sha256``) name more than one, the
+request is refused (:class:`TrainingError`), naming each executable SHA-256 and its count of runs,
+since an emulator fitted across executables would mix two models; the one executable is
+:attr:`TrainingData.executable_sha256`. This module reads the store and changes nothing in it; the
+caller holds the store lock (:mod:`mimic_bench.multi_emulator`).
 
 Columns. A column transform returns, for one run, one column per target column of its statistic
 (:func:`mimic_bench.component_contracts.target_columns`), in the same order with the same labels:
@@ -97,12 +103,14 @@ from mimic_bench.reduction import reducer_set_identity
 from mimic_bench.statistics import StatisticError, load_mimic_helpers
 from mimic_bench.store import (
     FAILED,
+    MALFORMED_RECORD,
     RECORD,
     REDUCTIONS,
     RUNS,
     VERIFIED,
     SpecSetNotStoredError,
     check_set_name,
+    malformed_record,
     read_record,
     stored_design,
 )
@@ -142,7 +150,7 @@ EXTENSION_PREFIX = "extension:"
 class TrainingError(ValueError):
     """A training request that cannot be served: an unknown or unstored design set, a stored design
     that differs from the spec's, a statistic without a column transform, an unknown fixed column,
-    or no usable run. A refused input (exit 1)."""
+    no usable run, or usable runs of more than one executable. A refused input (exit 1)."""
 
 
 @dataclass(frozen=True)
@@ -169,8 +177,10 @@ class ExcludedRun:
         row_id: The design row's id.
         keys: The run keys behind the reason: the usable runs for :data:`SEVERAL_RUNS`, else
             every run that lists the row (none for :data:`NO_RUN`).
-        reason: :data:`NO_RUN`, :data:`SEVERAL_RUNS`, :data:`UNVERIFIED` (with the latest status)
-            or :data:`NO_REDUCTION`.
+        reason: :data:`NO_RUN`, :data:`SEVERAL_RUNS`, the store's ``malformed run record:
+            <path>`` reason (:func:`mimic_bench.store.malformed_record`) naming each record listing
+            the row whose attempts cannot be read, :data:`UNVERIFIED` (with the latest status) or
+            :data:`NO_REDUCTION`.
     """
 
     set: str
@@ -213,6 +223,9 @@ class TrainingData:
         reducer_set_identity: The spec's reducer-set identity, under which the runs were reduced.
         code: The SHA-256 of each code file the training identity hashes, by name.
         identity: The training identity.
+        executable_sha256: The one executable SHA-256 the rows' runs were made by, as their
+            records' ``key_fields`` give it; None when they give none (a record written by hand,
+            or data not read from a store).
     """
 
     sets: tuple[str, ...]
@@ -229,6 +242,7 @@ class TrainingData:
     reducer_set_identity: str
     code: Mapping[str, str]
     identity: str
+    executable_sha256: str | None = None
 
     @property
     def keys(self) -> tuple[str, ...]:
@@ -282,32 +296,76 @@ def _row_keys(store: Path) -> dict[tuple[str, str], list[str]]:
     return rows
 
 
-def _run_passed(record: Mapping[str, Any]) -> tuple[bool, str | None]:
-    """Whether a record's latest attempt passed Mimic's checks (the store's reuse rule:
-    ``verified``, or ``failed`` only by a reduction), and its status."""
-    attempts = record.get("attempts") or []
-    if not attempts:
+def _run_passed(store: Path, key: str, record: Mapping[str, Any] | None) -> tuple[bool, str | None]:
+    """Whether a stored run's latest attempt passed Mimic's checks (the store's reuse rule:
+    ``verified``, or ``failed`` only by a reduction), and why it did not: its latest status, or
+    the store's ``malformed run record: <path>`` reason (:func:`mimic_bench.store.malformed_record`)
+    for a readable record whose attempts cannot be read, which is a failed run, never a crash. A
+    record that cannot be read at all (None) did not pass, with status None."""
+    if record is None:
         return False, None
-    status = attempts[-1].get("status")
+    malformed = malformed_record(store, key, record)
+    if malformed is not None:
+        return False, malformed
+    attempt = record["attempts"][-1]
+    status = attempt["status"]
     passed = status == VERIFIED or (
-        status == FAILED and attempts[-1].get("failed_reduction") is not None
+        status == FAILED and attempt.get("failed_reduction") is not None
     )
     return passed, status
 
 
 def _usability(store: Path, key: str, identity: str) -> tuple[str | None, dict | None]:
-    """``(status, reduction)`` of a stored run: its latest attempt's status when it did not pass
-    Mimic's checks (else None), and its reduction under ``identity`` when it is usable (else
-    None)."""
-    passed, status = _run_passed(read_record(store, key) or {})
+    """``(status, reduction)`` of a stored run: why it did not pass Mimic's checks (its latest
+    attempt's status, or the malformed-record reason) when it did not (else None), and its
+    reduction under ``identity`` when it is usable (else None)."""
+    passed, status = _run_passed(store, key, read_record(store, key))
     if not passed:
         return str(status), None
     return None, _reduction(store, key, identity)
 
 
+def _executable_of(store: Path, key: str) -> str | None:
+    """The executable SHA-256 a stored run's record gives (``key_fields.executable_sha256``), or
+    None when it gives none."""
+    fields = (read_record(store, key) or {}).get("key_fields")
+    executable = fields.get("executable_sha256") if isinstance(fields, dict) else None
+    return executable if isinstance(executable, str) else None
+
+
+def _one_executable(store: Path, keys: Sequence[str], sets: Sequence[str]) -> str | None:
+    """The one executable SHA-256 of the runs ``keys`` (None when their records give none).
+
+    Raises:
+        TrainingError: If the runs' records give more than one, naming each with its count of
+            runs (a run whose record gives none counted as ``unrecorded``).
+    """
+    counts: dict[str | None, int] = {}
+    for key in keys:
+        executable = _executable_of(store, key)
+        counts[executable] = counts.get(executable, 0) + 1
+    if len(counts) <= 1:
+        return next(iter(counts), None)
+    listed = ", ".join(
+        f"{executable or 'unrecorded'}: {count} run(s)"
+        for executable, count in sorted(counts.items(), key=lambda item: (-item[1], item[0] or ""))
+    )
+    raise TrainingError(
+        f"{store}: the usable runs of set(s) {list(sets)} were made by {len(counts)} executables "
+        f"(executable SHA-256 {listed}); an emulator is trained on one executable's runs, so the "
+        "request is refused: train on sets run by one executable, or re-run the others' rows "
+        "with it"
+    )
+
+
 def _unusable_reason(statuses: Sequence[str | None]) -> str:
-    """The exclusion reason of a row none of whose runs is usable: :data:`UNVERIFIED` with the
-    latest statuses when none passed Mimic's checks, else :data:`NO_REDUCTION`."""
+    """The exclusion reason of a row none of whose runs is usable: the store's malformed-record
+    reason when a run listing it has a record whose attempts cannot be read (naming each such
+    record), else :data:`UNVERIFIED` with the latest statuses when none passed Mimic's checks,
+    else :data:`NO_REDUCTION`."""
+    malformed = [s for s in statuses if s is not None and s.startswith(MALFORMED_RECORD)]
+    if malformed:
+        return "; ".join(dict.fromkeys(malformed))
     if all(status is not None for status in statuses):
         return f"{UNVERIFIED} (latest attempt {', '.join(sorted(set(statuses)))})"
     return NO_REDUCTION
@@ -552,7 +610,8 @@ def training_data(
     Raises:
         TrainingError: If no set is named or one is repeated, a set's design is not stored or
             differs from the spec's, a statistic has no column transform, a fixed column is
-            unknown, a stored reduction is unreadable, or no row has a usable run.
+            unknown, a stored reduction is unreadable, no row has a usable run, or the rows'
+            runs were made by more than one executable.
         SobolDesignError: If a set name is not one safe path component, or neither the spec's
             nor a stored proposed set that the resolver accepts.
         ExtensionError: If a column transform breaks its contract.
@@ -632,6 +691,7 @@ def training_data(
             f"{spec.source} --set <set>` for each set to run or reduce its rows under this "
             "reducer set (with --retry-failed to re-run rows whose runs failed)"
         )
+    executable = _one_executable(store, tuple(dict.fromkeys(run.key for run in runs)), sets)
     X = np.asarray(x_rows, dtype=np.float64)
     Y = np.vstack([outputs[run.key][0] for run in runs])
     V = np.vstack([outputs[run.key][1] for run in runs])
@@ -660,6 +720,7 @@ def training_data(
         reducer_set_identity=reducer_identity,
         code=code,
         identity=identity,
+        executable_sha256=executable,
     )
 
 
@@ -778,8 +839,10 @@ def run_columns(
     record = read_record(store, key)
     if record is None:
         raise TrainingError(f"{store}: no stored run {key}")
-    passed, status = _run_passed(record)
+    passed, status = _run_passed(store, key, record)
     if not passed:
+        if status is not None and status.startswith(MALFORMED_RECORD):
+            raise TrainingError(f"run {key}: {status}")
         raise TrainingError(f"run {key}: not verified (latest attempt {status})")
     document = _reduction(store, key, reducer_identity)
     if document is None:

@@ -1,0 +1,156 @@
+# Mimic sage26 Parameter Ranges
+#
+# The range and sampling scale of each continuous sage26 run-file parameter that the calibration
+# bench (bench/mimic-bench) reads, and whether the bench searches it. Defaults are the run file's
+# values under modules.parameters and are not repeated here.
+#
+# Each entry carries, in this order: name (a modules.parameters key), description (what the
+# parameter does), range ([low, high], containing the run file's value), scale (log or linear),
+# searched (true to vary it; false to hold it at the run file's value) and reason.
+#
+# Second-package check: this file exists so the bench's chain can run on a second package with a
+# small design; no range here is claimed as a calibration choice, and no result is quoted. The
+# rules that made it:
+#
+# * Every continuous parameter whose domain in README.md's parameter table is an interval has an
+#   entry. A setting whose domain is a single value (H2RadialRMaxFactor, 5.0; H2RadialNBins, 25)
+#   and every flag or choice (CGMrecipeOn, EnhancedStarFormationOn, ConcentrationOn,
+#   SFprescription, H2RadialIntegrationOn, StarburstColdGasOn, FIREmodeOn, AGNrecipe,
+#   BulgeSizeOn) has none: a calibration spec declares each under switches.
+# * A parameter sage16 also has takes models/sage16/parameter_ranges.yaml's range and scale and
+#   is searched, unless sage26's value lies outside that range or sage16 holds it; it is then
+#   held, with the smallest range holding both sage16's range and sage26's value. Every sage26
+#   value lies inside sage16's range; sage16 holds GlobalBaryonFraction, so sage26 holds it too.
+# * A parameter sage16 does not have is held, with the range README.md's domain gives. Where
+#   that domain is open, the open end is cut to a finite bound one decade from the run file's
+#   value, as each entry's comment states.
+
+parameters:
+
+  - name: GlobalBaryonFraction
+    description: Cosmic baryon fraction, which reionization suppresses in low-mass halos
+    range: [0.10, 0.20]
+    scale: linear
+    searched: false
+    reason: >-
+      sage16 holds it (a property of the cosmology, not of the galaxy physics); held at
+      the run file's value
+
+  # README domain: positive and finite. Cut to one decade either side of 6.0e11 Msun.
+  - name: MShockMsun
+    description: Shock mass of the regime classifier and the cold streams, in physical Msun
+    range: [6.0e10, 6.0e12]
+    scale: log
+    searched: false
+    reason: "second-package check: no range is claimed"
+
+  - name: EnhancedSFEfficiency
+    description: Star-formation efficiency of a feedback-free burst
+    range: [0.0, 1.0]
+    scale: linear
+    searched: false
+    reason: "second-package check: no range is claimed"
+
+  - name: SfrEfficiency
+    description: Star-formation efficiency
+    range: [0.01, 0.25]
+    scale: log
+    searched: true
+    reason: "sage16's range and scale (second-package check: no range is claimed)"
+
+  - name: StarFormingDiskFactor
+    description: >-
+      Disk scale radii over which stars form; also the factor in the disk-instability
+      critical mass
+    range: [0.6, 10.0]
+    scale: log
+    searched: true
+    reason: "sage16's range and scale (second-package check: no range is claimed)"
+
+  - name: FeedbackReheatingEpsilon
+    description: Supernova reheating efficiency
+    range: [0.6, 10.0]
+    scale: log
+    searched: true
+    reason: "sage16's range and scale (second-package check: no range is claimed)"
+
+  - name: FeedbackEjectionEfficiency
+    description: Supernova ejection efficiency
+    range: [0.06, 1.5]
+    scale: log
+    searched: true
+    reason: "sage16's range and scale (second-package check: no range is claimed)"
+
+  - name: ReIncorporationFactor
+    description: Scales the critical velocity of reincorporation, 354.53 km/s
+    range: [0.03, 0.75]
+    scale: log
+    searched: true
+    reason: "sage16's range and scale (second-package check: no range is claimed)"
+
+  - name: RadioModeEfficiency
+    description: Radio-mode AGN heating efficiency
+    range: [0.016, 0.4]
+    scale: log
+    searched: true
+    reason: "sage16's range and scale (second-package check: no range is claimed)"
+
+  - name: BlackHoleGrowthRate
+    description: Black-hole growth efficiency in mergers and instabilities
+    range: [0.003, 0.075]
+    scale: log
+    searched: true
+    reason: "sage16's range and scale (second-package check: no range is claimed)"
+
+  - name: QuasarModeEfficiency
+    description: Quasar-mode wind efficiency
+    range: [0.001, 0.025]
+    scale: log
+    searched: true
+    reason: "sage16's range and scale (second-package check: no range is claimed)"
+
+  - name: RecycleFraction
+    description: Instantaneous recycling fraction
+    range: [0.2, 0.6]
+    scale: linear
+    searched: true
+    reason: "sage16's range and scale (second-package check: no range is claimed)"
+
+  - name: Yield
+    description: Metal yield per unit stellar mass formed
+    range: [0.01, 0.05]
+    scale: linear
+    searched: true
+    reason: "sage16's range and scale (second-package check: no range is claimed)"
+
+  - name: FracZleaveDisk
+    description: >-
+      Low-mass limit of the fraction of the metal yield sent directly to the FoF
+      central's hot gas
+    range: [0.0, 0.6]
+    scale: linear
+    searched: true
+    reason: "sage16's range and scale (second-package check: no range is claimed)"
+
+  - name: ThresholdMajorMerger
+    description: Mass-ratio threshold of a major merger
+    range: [0.1, 0.5]
+    scale: linear
+    searched: true
+    reason: "sage16's range and scale (second-package check: no range is claimed)"
+
+  - name: ThresholdSatDisruption
+    description: Mvir-to-baryonic mass-ratio threshold of a satellite's merger or disruption
+    range: [0.25, 4.0]
+    scale: log
+    searched: true
+    reason: "sage16's range and scale (second-package check: no range is claimed)"
+
+  # README domain: optional, default 2.0; (0, 1000]. The open lower end is cut to 0.2, one
+  # decade below 2.0; the upper bound is the domain's.
+  - name: MergerTimeFactor
+    description: Scaling of the dynamical-friction merger clock
+    range: [0.2, 1000.0]
+    scale: log
+    searched: false
+    reason: "second-package check: no range is claimed"

@@ -1,0 +1,541 @@
+"""The second-package specs: sage26 and sham, their parameter ranges, the double-Schechter target
+function and the whole-box rule of a horizontal tree type.
+
+Each shipped spec and fit definition (``specs/sage26-calibration.yaml``, ``sage26-fit-core.yaml``,
+``sham-calibration.yaml``, ``sham-fit.yaml``) is loaded against this repository, its parameters,
+switches and statistics checked as the specs state them; ``models/sage26/parameter_ranges.yaml``
+is checked against the rule that made it from ``models/sage16/parameter_ranges.yaml``, and
+``models/sham/parameter_ranges.yaml``'s searched ranges against their stated centres and widths.
+The extension ``specs/extensions/double_schechter.py`` reproduces ``models/sham/README.md``'s
+micro-Uchuu conversion and hand-worked values, and a wrong ``h_sim`` changes its value. A partial
+box on a ``horizontal_hdf5`` simulation is refused, at load and through ``with_box`` (which
+``confirm`` uses), and a partial box on ``lhalo_binary`` is not. ``run`` takes the sage26 spec
+end to end against the fake Mimic of ``tests/common.py``.
+"""
+
+import contextlib
+import importlib.util
+import inspect
+import io
+import json
+import math
+import os
+import sys
+import unittest
+from pathlib import Path
+from unittest import mock
+
+import numpy as np
+import yaml
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+import mimic_bench.cli as cli  # noqa: E402
+from common import (  # noqa: E402
+    BENCH_DIR,
+    REPO_ROOT,
+    fake_calibration_mimic_script,
+    fake_mimic_root,
+    tmp_path,
+)
+from mimic_bench.calibration_spec import (  # noqa: E402
+    HELD_BY_RANGES,
+    HELD_NO_SUBSTEPS,
+    HELD_SWITCH,
+    CalibrationSpecError,
+    HeldValue,
+    load_calibration_spec,
+    with_box,
+)
+from mimic_bench.fit_definition import load_fit_definition  # noqa: E402
+from mimic_bench.metadata import read_parameter_ranges  # noqa: E402
+from mimic_bench.target_kinds import RESERVED_PARAMETERS  # noqa: E402
+
+SPECS = BENCH_DIR / "specs"
+SAGE16_SPEC = SPECS / "sage16-calibration.yaml"
+SAGE16_FIT = SPECS / "sage16-fit-core.yaml"
+SAGE26_SPEC = SPECS / "sage26-calibration.yaml"
+SAGE26_FIT = SPECS / "sage26-fit-core.yaml"
+SHAM_SPEC = SPECS / "sham-calibration.yaml"
+SHAM_FIT = SPECS / "sham-fit.yaml"
+EXTENSION = SPECS / "extensions" / "double_schechter.py"
+WORKSPACE_STORES = Path("/Volumes/Scratch/calibration-campaign/workspace/store")
+
+SAGE26_TEMPLATE = REPO_ROOT / "models/sage26/input/sage26_mini-millennium.yaml"
+SHAM_TEMPLATE = REPO_ROOT / "models/sham/input/sham_micro-uchuu-horizontal.yaml"
+
+SAGE26_SWITCHES = (
+    "CGMrecipeOn",
+    "EnhancedStarFormationOn",
+    "ConcentrationOn",
+    "SFprescription",
+    "H2RadialIntegrationOn",
+    "H2RadialNBins",
+    "H2RadialRMaxFactor",
+    "StarburstColdGasOn",
+    "FIREmodeOn",
+    "AGNrecipe",
+    "BulgeSizeOn",
+)
+"""The sage26 flags and choices, and its single-valued settings (``models/sage26/README.md``)."""
+
+SAGE26_NEW = ("MShockMsun", "EnhancedSFEfficiency", "MergerTimeFactor")
+"""The continuous sage26 parameters sage16 does not have."""
+
+NO_RANGE_CLAIMED = "second-package check: no range is claimed"
+
+SHAM_SEARCHED = {
+    # name: (scale, half-width: in the value for linear, in dex for log)
+    "ShamTargetLogMstar": ("linear", 0.3),
+    "ShamTargetPhi1": ("log", 0.3),
+    "ShamTargetAlpha1": ("linear", 0.3),
+    "ShamTargetPhi2": ("log", 0.3),
+    "ShamTargetAlpha2": ("linear", 0.3),
+}
+SHAM_HELD = (
+    "ShamTargetHubble",
+    "ShamTargetLogMassFloor",
+    "ShamTargetRedshiftMax",
+    "ShamMinVpeak",
+)
+
+
+def template_parameters(path: Path) -> dict:
+    """A template's ``modules.parameters``."""
+    return yaml.safe_load(path.read_text())["modules"]["parameters"]
+
+
+def load_extension_module():
+    """The double-Schechter extension file, imported as a module for its functions."""
+    spec = importlib.util.spec_from_file_location("double_schechter_under_test", EXTENSION)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+class TestSage26Ranges(unittest.TestCase):
+    """``models/sage26/parameter_ranges.yaml`` follows its rule from sage16's ranges."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.sage16 = {
+            r.name: r
+            for r in read_parameter_ranges(
+                REPO_ROOT / "models/sage16",
+                REPO_ROOT / "models/sage16/input/sage16_millennium.yaml",
+            )
+        }
+        cls.sage26 = read_parameter_ranges(REPO_ROOT / "models/sage26", SAGE26_TEMPLATE)
+
+    def test_every_continuous_interval_parameter_and_nothing_else(self):
+        """28 template parameters: 17 ranged (each a number), 11 switches or single values."""
+        parameters = template_parameters(SAGE26_TEMPLATE)
+        ranged = [record.name for record in self.sage26]
+        self.assertEqual(len(parameters), 28)
+        self.assertEqual(len(ranged), 17)
+        self.assertEqual(sorted(ranged + list(SAGE26_SWITCHES)), sorted(parameters))
+        self.assertEqual(ranged, [name for name in parameters if name in ranged])  # file order
+
+    def test_shared_parameters_take_sage16s_range_unless_held(self):
+        """A shared parameter whose value lies in sage16's range and that sage16 searches is
+        searched at sage16's range and scale; GlobalBaryonFraction, which sage16 holds, is held
+        at the smallest range holding sage16's and the value."""
+        shared = [record for record in self.sage26 if record.name in self.sage16]
+        self.assertEqual(len(shared), 14)
+        for record in shared:
+            with self.subTest(name=record.name):
+                other = self.sage16[record.name]
+                inside = other.range[0] <= record.default <= other.range[1]
+                if other.searched and inside:
+                    self.assertTrue(record.searched)
+                    self.assertEqual((record.range, record.scale), (other.range, other.scale))
+                else:
+                    self.assertFalse(record.searched)
+                    hull = (
+                        min(other.range[0], record.default),
+                        max(other.range[1], record.default),
+                    )
+                    self.assertEqual(record.range, hull)
+        held = [record.name for record in shared if not record.searched]
+        self.assertEqual(held, ["GlobalBaryonFraction"])
+
+    def test_parameters_sage16_has_not_are_held_with_the_stated_reason(self):
+        """Known-good: each is held, its reason the fixed text; the README domains, cut where
+        open, contain each template value."""
+        new = {record.name: record for record in self.sage26 if record.name not in self.sage16}
+        self.assertEqual(sorted(new), sorted(SAGE26_NEW))
+        expected = {
+            "MShockMsun": ((6.0e10, 6.0e12), "log"),  # positive and finite: cut one decade
+            "EnhancedSFEfficiency": ((0.0, 1.0), "linear"),  # [0, 1]
+            "MergerTimeFactor": ((0.2, 1000.0), "log"),  # (0, 1000]: lower end cut
+        }
+        for name, (bounds, scale) in expected.items():
+            with self.subTest(name=name):
+                record = new[name]
+                self.assertFalse(record.searched)
+                self.assertEqual(record.reason, NO_RANGE_CLAIMED)
+                self.assertEqual((record.range, record.scale), (bounds, scale))
+
+    def test_a_switch_with_a_range_is_refused(self):
+        """Known-bad: declaring a ranged parameter under the sage26 spec's switches is refused."""
+        raw = yaml.safe_load(SAGE26_SPEC.read_text())
+        raw["switches"]["MShockMsun"] = 6.0e11
+        path = tmp_path(self) / "spec.yaml"
+        path.write_text(yaml.safe_dump(raw, sort_keys=False))
+        with self.assertRaisesRegex(CalibrationSpecError, "cannot also be a switch"):
+            load_calibration_spec(path, REPO_ROOT)
+
+
+class TestSage26Spec(unittest.TestCase):
+    """The shipped sage26 spec and fit load as they state."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.spec = load_calibration_spec(SAGE26_SPEC, REPO_ROOT)
+        cls.sage16 = load_calibration_spec(SAGE16_SPEC, REPO_ROOT)
+
+    def test_what_is_run(self):
+        spec = self.spec
+        self.assertEqual((spec.model, spec.simulation), ("sage26", "mini-millennium"))
+        self.assertEqual(
+            spec.template, REPO_ROOT / "models/sage26/input/sage26_mini-millennium.yaml"
+        )
+        self.assertEqual((spec.box.first_file, spec.box.last_file, spec.box.total_files), (0, 7, 8))
+        self.assertAlmostEqual(spec.box.volume, 62.5**3)
+        self.assertIsNone(spec.substeps)
+        self.assertEqual(spec.held_fixed[0], HeldValue("SubSteps", 10, HELD_NO_SUBSTEPS))
+        self.assertEqual(spec.extensions, ())
+
+    def test_parameters_and_switches(self):
+        """13 searched, the four held by the ranges, every switch at the template's value."""
+        spec = self.spec
+        template = template_parameters(SAGE26_TEMPLATE)
+        self.assertEqual(
+            [p.name for p in spec.parameters.searched],
+            [p.name for p in self.sage16.parameters.searched],
+        )
+        self.assertEqual(
+            [p.name for p in spec.parameters.held],
+            ["GlobalBaryonFraction", "MShockMsun", "EnhancedSFEfficiency", "MergerTimeFactor"],
+        )
+        self.assertEqual(tuple(switch.name for switch in spec.switches), SAGE26_SWITCHES)
+        for switch in spec.switches:
+            self.assertEqual(switch.value, template[switch.name])
+        reasons = {held.key.rpartition(".")[2]: held.reason for held in spec.held_fixed}
+        for name in SAGE26_SWITCHES:
+            self.assertEqual(reasons[name], HELD_SWITCH)
+        for name in ("GlobalBaryonFraction", *SAGE26_NEW):
+            self.assertEqual(reasons[name], HELD_BY_RANGES)
+
+    def test_the_sage16_specs_statistics_and_targets(self):
+        """Every statistic is the sage16 spec's: name, kind, snapshots, edges, target, held back."""
+        self.assertEqual(len(self.spec.statistics), 6)
+        for mine, theirs in zip(self.spec.statistics, self.sage16.statistics, strict=True):
+            with self.subTest(statistic=mine.name):
+                self.assertEqual(mine.name, theirs.name)
+                self.assertEqual(mine.kind, theirs.kind)
+                self.assertEqual(mine.snapshots, theirs.snapshots)
+                self.assertEqual(mine.redshifts, theirs.redshifts)
+                self.assertEqual(mine.edges, theirs.edges)
+                self.assertEqual(mine.target_kind, theirs.target_kind)
+                self.assertEqual(mine.target, theirs.target)
+                self.assertEqual(mine.held_back, theirs.held_back)
+
+    def test_small_design_and_a_workspace_store(self):
+        design = self.spec.design
+        self.assertEqual(
+            [(s.name, s.size) for s in design.sets], [("design", 64), ("validation", 32)]
+        )
+        self.assertEqual(self.spec.store.parent, WORKSPACE_STORES)
+
+    def test_marked_second_package_check(self):
+        for path in (SAGE26_SPEC, SAGE26_FIT):
+            self.assertIn("NO RESULT IS QUOTED", path.read_text())
+
+    def test_the_fit_is_sage16s_restated(self):
+        """The fit definition's statistics, weights, error models and masked columns are the
+        sage16 fit's, with the same observed values and sigmas."""
+        fit = load_fit_definition(SAGE26_FIT, self.spec)
+        theirs = load_fit_definition(SAGE16_FIT, self.sage16)
+        self.assertEqual(fit.name, "sage26-fit-core")
+        self.assertEqual(fit.implausibility_cut, theirs.implausibility_cut)
+        self.assertEqual([s.name for s in fit.statistics], ["smf_z0", "bhbm_z0", "sfrd"])
+        for mine, other in zip(fit.statistics, theirs.statistics, strict=True):
+            with self.subTest(statistic=mine.name):
+                self.assertEqual((mine.name, mine.weight), (other.name, other.weight))
+                self.assertEqual(mine.sigma_disc, other.sigma_disc)
+                self.assertEqual(mine.error_model.provenance, other.error_model.provenance)
+                ours = [(c.column.label, c.value, c.sigma) for c in fit.observed(mine.name)]
+                sixteen = [(c.column.label, c.value, c.sigma) for c in theirs.observed(other.name)]
+                self.assertEqual(ours, sixteen)
+
+
+class TestShamRanges(unittest.TestCase):
+    """``models/sham/parameter_ranges.yaml``: the coefficients searched about the template."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.records = {
+            r.name: r for r in read_parameter_ranges(REPO_ROOT / "models/sham", SHAM_TEMPLATE)
+        }
+
+    def test_searched_ranges_are_centred_with_the_stated_widths(self):
+        for name, (scale, half_width) in SHAM_SEARCHED.items():
+            with self.subTest(name=name):
+                record = self.records[name]
+                self.assertTrue(record.searched)
+                self.assertEqual(record.scale, scale)
+                low, high = record.range
+                if scale == "log":
+                    self.assertGreater(low, 0.0)  # README domain: > 0
+                    low, high, centre = (
+                        math.log10(low),
+                        math.log10(high),
+                        math.log10(record.default),
+                    )
+                else:
+                    centre = record.default
+                self.assertAlmostEqual((low + high) / 2.0, centre, delta=1e-5)
+                self.assertAlmostEqual((high - low) / 2.0, half_width, delta=1e-5)
+
+    def test_the_other_four_are_held_with_a_reason(self):
+        self.assertEqual(sorted(self.records), sorted([*SHAM_SEARCHED, *SHAM_HELD]))
+        for name in SHAM_HELD:
+            with self.subTest(name=name):
+                record = self.records[name]
+                self.assertFalse(record.searched)
+                self.assertTrue(record.reason.strip())
+        self.assertLess(self.records["ShamTargetHubble"].range[1], 2.0)  # README domain (0, 2)
+
+    def test_the_fixture_template_reads_too(self):
+        """The ranges also hold the fixture template's values (ShamTargetRedshiftMax 0.2)."""
+        fixture = REPO_ROOT / "models/sham/input/sham_micro-uchuu-ascii-horizontal.yaml"
+        self.assertEqual(len(read_parameter_ranges(REPO_ROOT / "models/sham", fixture)), 9)
+
+
+class TestShamSpec(unittest.TestCase):
+    """The shipped sham spec and fit load as they state."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.spec = load_calibration_spec(SHAM_SPEC, REPO_ROOT)
+
+    def test_what_is_run(self):
+        spec = self.spec
+        self.assertEqual((spec.model, spec.simulation), ("sham", "micro-uchuu-horizontal"))
+        self.assertEqual((spec.box.first_file, spec.box.last_file), (0, 3))
+        self.assertEqual(spec.box.n_files, spec.box.total_files)  # the whole box
+        self.assertIsNone(spec.substeps)
+        self.assertEqual(spec.held_fixed[0], HeldValue("SubSteps", 1, HELD_NO_SUBSTEPS))
+        self.assertEqual(spec.switches, ())
+        self.assertEqual(
+            spec.extensions, ("bench/mimic-bench/specs/extensions/double_schechter.py",)
+        )
+        self.assertEqual([p.name for p in spec.parameters.searched], list(SHAM_SEARCHED))
+        self.assertEqual([p.name for p in spec.parameters.held], list(SHAM_HELD))
+        design = spec.design
+        self.assertEqual(
+            [(s.name, s.size) for s in design.sets], [("design", 32), ("validation", 16)]
+        )
+        self.assertEqual(spec.store.parent, WORKSPACE_STORES)
+        for path in (SHAM_SPEC, SHAM_FIT):
+            self.assertIn("NO RESULT IS QUOTED", path.read_text())
+
+    def test_the_analytic_target_states_its_h_convention(self):
+        """One stellar mass function at snapshot 49 against ``double_schechter`` with the
+        template's coefficients, h_obs the template's ShamTargetHubble and h_sim the simulation's
+        hubble_h; no parameter is one every target function receives."""
+        (statistic,) = self.spec.statistics
+        self.assertEqual((statistic.name, statistic.kind), ("smf_z0", "mass_function"))
+        self.assertEqual(statistic.snapshots, (49,))
+        self.assertEqual(statistic.target_kind, "analytic")
+        self.assertEqual(statistic.target.function, "double_schechter")
+        params = dict(statistic.target.params)
+        template = template_parameters(SHAM_TEMPLATE)
+        info = yaml.safe_load(
+            (REPO_ROOT / "simulations/micro-uchuu-horizontal/simulation_info.yaml").read_text()
+        )
+        expected = {
+            "log_mstar": template["ShamTargetLogMstar"],
+            "phi1": template["ShamTargetPhi1"],
+            "alpha1": template["ShamTargetAlpha1"],
+            "phi2": template["ShamTargetPhi2"],
+            "alpha2": template["ShamTargetAlpha2"],
+            "h_obs": template["ShamTargetHubble"],
+            "h_sim": info["simulation"]["cosmology"]["hubble_h"],
+        }
+        self.assertEqual(params, expected)
+        self.assertFalse(set(params) & set(RESERVED_PARAMETERS))
+        self.assertIs(
+            self.spec.registry.target_function("double_schechter"), statistic.target.callable
+        )
+
+    def test_the_fit_uses_an_assumed_error_and_the_functions_values(self):
+        fit = load_fit_definition(SHAM_FIT, self.spec)
+        self.assertEqual(fit.name, "sham-fit")
+        (statistic,) = fit.statistics
+        self.assertEqual(statistic.error_model.provenance["assumed"], True)
+        self.assertEqual(statistic.error_model.provenance["sigma"], 0.1)
+        observed = fit.observed("smf_z0")
+        self.assertEqual(len(observed), 14)
+        centres = np.array([column.column.centre for column in observed])
+        module = load_extension_module()
+        expected = module.double_schechter(
+            centres,
+            (49,),
+            self.spec.statistics[0].redshifts,
+            **dict(self.spec.statistics[0].target.params)
+        )
+        np.testing.assert_allclose([c.value for c in observed], expected, rtol=0, atol=1e-12)
+        self.assertTrue(all(c.sigma == 0.1 for c in observed))
+
+
+class TestDoubleSchechter(unittest.TestCase):
+    """The target function: the README's conversion, hand-worked values, a wrong h_sim."""
+
+    PUBLISHED = {
+        "log_mstar": 10.66,
+        "phi1": 3.96e-3,
+        "alpha1": -0.35,
+        "phi2": 0.79e-3,
+        "alpha2": -1.47,
+        "h_obs": 0.7,
+    }
+
+    # log10 phi per dex at log10 M = 9, 10 and 11 h-free Msun, h_sim = 0.6774, worked by hand
+    # with 40-digit decimal arithmetic from the per-mass form ln(10) M Phi(M), Phi(M) =
+    # exp(-M/Ms) [phi1 (M/Ms)^alpha1 + phi2 (M/Ms)^alpha2] / Ms, after the README's conversion.
+    HAND_WORKED = {9.0: -1.9711075587329, 10.0: -2.2813427270003, 11.0: -2.7329836638981}
+
+    @classmethod
+    def setUpClass(cls):
+        cls.module = load_extension_module()
+
+    def test_the_readme_conversion_for_micro_uchuu(self):
+        p = self.PUBLISHED
+        log_ms, phi1, phi2 = self.module.at_simulation_h(
+            p["log_mstar"], p["phi1"], p["phi2"], p["h_obs"], 0.6774
+        )
+        self.assertAlmostEqual(log_ms, 10.68851, delta=5e-6)
+        self.assertAlmostEqual(phi1 / 3.58870e-3, 1.0, delta=2e-6)
+        self.assertAlmostEqual(phi2 / 7.15927e-4, 1.0, delta=2e-6)
+
+    def test_hand_worked_values_at_three_masses(self):
+        centres = np.array(list(self.HAND_WORKED))
+        values = self.module.double_schechter(
+            centres, (49,), (0.0,), **self.PUBLISHED, h_sim=0.6774
+        )
+        np.testing.assert_allclose(values, list(self.HAND_WORKED.values()), rtol=0, atol=1e-10)
+
+    def test_a_wrong_h_sim_gives_a_different_value(self):
+        """Known-bad: h_sim = 0.7 (the conversion skipped) or 0.73 moves every value."""
+        centres = np.array(list(self.HAND_WORKED))
+        right = self.module.double_schechter(centres, (49,), (0.0,), **self.PUBLISHED, h_sim=0.6774)
+        for wrong in (0.7, 0.73):
+            with self.subTest(h_sim=wrong):
+                values = self.module.double_schechter(
+                    centres, (49,), (0.0,), **self.PUBLISHED, h_sim=wrong
+                )
+                self.assertTrue(np.all(np.abs(values - right) > 1e-3))
+
+    def test_the_contracts_signature_and_its_refusals(self):
+        signature = inspect.signature(self.module.double_schechter)
+        self.assertEqual(list(signature.parameters)[:3], ["centres", "snapshots", "redshifts"])
+        keywords = [
+            name
+            for name, parameter in signature.parameters.items()
+            if parameter.kind is inspect.Parameter.KEYWORD_ONLY
+        ]
+        self.assertEqual(keywords, [*self.PUBLISHED, "h_sim"])
+        with self.assertRaisesRegex(ValueError, "binned statistics only"):
+            self.module.double_schechter(None, (49,), (0.0,), **self.PUBLISHED, h_sim=0.6774)
+        with self.assertRaisesRegex(ValueError, "h_sim must be positive"):
+            self.module.double_schechter(
+                np.array([10.0]), (49,), (0.0,), **self.PUBLISHED, h_sim=0.0
+            )
+
+
+class TestHorizontalBoxIsWhole(unittest.TestCase):
+    """A ``horizontal_hdf5`` run reads every snapshot file whatever the file range, so its box
+    must be the simulation's whole file range: at load and through ``with_box``."""
+
+    def test_a_partial_box_on_the_sham_spec_is_refused_at_load(self):
+        """Known-bad: files 0-2 of micro-Uchuu's 0-3."""
+        raw = yaml.safe_load(SHAM_SPEC.read_text())
+        raw["box"] = {"first_file": 0, "last_file": 2}
+        path = tmp_path(self) / "spec.yaml"
+        path.write_text(yaml.safe_dump(raw, sort_keys=False))
+        with self.assertRaises(CalibrationSpecError) as caught:
+            load_calibration_spec(path, REPO_ROOT)
+        message = str(caught.exception)
+        self.assertIn("box: files 0-2 are not the simulation's whole file range 0-3", message)
+        self.assertIn("'horizontal_hdf5'", message)
+
+    def test_with_box_refuses_a_partial_box_and_accepts_the_whole(self):
+        """Known-bad and known-good through ``with_box``, which ``confirm --box`` uses."""
+        spec = load_calibration_spec(SHAM_SPEC, REPO_ROOT)
+        for first, last in ((0, 2), (1, 3), (2, 2)):
+            with self.subTest(box=(first, last)):
+                with self.assertRaisesRegex(CalibrationSpecError, "overriding the box: box: files"):
+                    with_box(spec, first, last)
+        self.assertEqual(with_box(spec, 0, 3).box, spec.box)
+
+    def test_a_partial_box_on_a_per_file_tree_type_is_accepted(self):
+        """Known-good contrast: sage16 on Millennium (lhalo_binary), one file of 512."""
+        spec = load_calibration_spec(SAGE16_SPEC, REPO_ROOT)
+        box = with_box(spec, 0, 0).box
+        self.assertEqual((box.n_files, box.total_files), (1, 512))
+
+    def test_the_templates_tree_type_is_merged_over_the_simulations(self):
+        """A template whose ``input`` block names the horizontal type (in any case) over an
+        lhalo_binary simulation makes a partial box refused; without it, accepted."""
+        base = tmp_path(self)
+        root = fake_mimic_root(base, "#!/bin/sh\nexit 1\n")
+        spec_path = Path(__file__).resolve().parent / "specs" / "mini-store-test.yaml"
+        spec = load_calibration_spec(spec_path, root)
+        self.assertEqual(with_box(spec, 0, 3).box.n_files, 4)
+        template = yaml.safe_load(spec.template.read_text())
+        template["input"] = {**(template.get("input") or {}), "tree_type": "HORIZONTAL_HDF5"}
+        spec.template.write_text(yaml.safe_dump(template, sort_keys=False))
+        with self.assertRaisesRegex(CalibrationSpecError, "'HORIZONTAL_HDF5' reads every"):
+            with_box(spec, 0, 3)
+        self.assertEqual(with_box(spec, 0, 7).box.n_files, 8)
+
+
+class TestSage26RunEndToEnd(unittest.TestCase):
+    """``run`` on the sage26 spec, against the fake Mimic, stores a verified reduction per row."""
+
+    def test_run_reduces_every_statistic_of_every_row(self):
+        base = tmp_path(self)
+        raw = yaml.safe_load(SAGE26_SPEC.read_text())
+        raw["store"] = str(base / "store")
+        raw["design"]["sets"] = [{"name": "design", "size": 4}]  # a smaller set, for speed
+        path = base / "sage26.yaml"
+        path.write_text(yaml.safe_dump(raw, sort_keys=False))
+        root = fake_mimic_root(base, fake_calibration_mimic_script(), calibration_spec=path)
+        arguments = ["run", "--spec", str(path), "--set", "design", "--workers", "2"]
+        out, err = io.StringIO(), io.StringIO()
+        with mock.patch.object(cli, "REPO_ROOT", root):
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                status = cli.main(arguments)
+        self.assertEqual(status, 0, out.getvalue() + err.getvalue())
+        runs = sorted((base / "store" / "runs").iterdir())
+        self.assertEqual(len(runs), 4)
+        names = ["smf_z0", "bhbm_z0", "sfrd", "smf_z1p25", "smf_z2p25", "smd"]
+        template = template_parameters(SAGE26_TEMPLATE)
+        for run in runs:
+            record = json.loads((run / "record.json").read_text())
+            self.assertEqual(record["status"], "verified")
+            (reduction,) = sorted((run / "reductions").glob("*.json"))
+            self.assertEqual(sorted(json.loads(reduction.read_text())["statistics"]), sorted(names))
+            document = yaml.load((run / "run.yaml").read_text(), Loader=yaml.BaseLoader)
+            self.assertEqual(document["model"]["name"], "sage26")
+            self.assertEqual(document["SubSteps"], "10")
+            parameters = document["modules"]["parameters"]
+            for name in (*SAGE26_SWITCHES, "GlobalBaryonFraction", *SAGE26_NEW):
+                self.assertEqual(float(parameters[name]), float(template[name]), name)
+
+
+if __name__ == "__main__":
+    unittest.main()

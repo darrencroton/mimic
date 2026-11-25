@@ -1,44 +1,42 @@
-# Mimic Bench: Evaluating a Model Over a Parameter Design
+# Mimic Bench: Calibrating a Model Against Observations
 
-**Purpose**: The manual for `bench/mimic-bench/`, the offline tool that turns a declared spec (a model, a simulation, a run-file template, parameter ranges, one statistic and one constraint) into a design of Mimic evaluations, runs and verifies them with provenance, and applies the first method built on that boundary: history matching with emulators, which ends in a verdict of pass, fail or error with its evidence. It sits beside `plot/mimic-plot/` and `convert/mimic-convert/` as Mimic's third standalone tool; most Mimic users never need it.
+**Purpose**: The manual for `bench/mimic-bench/`, the offline instrument that calibrates a Mimic model package against observations. A calibration spec declares what is run and what is varied; the bench fills a run store with verified Mimic runs reduced to the spec's statistics, fits an emulator of those statistics, and from it gives the parameters' sensitivities, the region of parameter space consistent with the observations and its posterior, and a best point found and checked on the real model. It sits beside `plot/mimic-plot/` and `convert/mimic-convert/` as Mimic's third standalone tool; most Mimic users never need it.
 
-The bench consumes Mimic through its public interface only: a run file in, an HDF5 output and its metadata out, read with `plot/mimic-plot/hdf5_reader.py` and `plot/mimic-plot/output_schema.py`. It names no model, parameter or galaxy property in code; everything specific to a model lives in a spec under `specs/` and a constraint table under `constraints/`. For the short version in context see the [User Guide](../../docs/USER-GUIDE.md#evaluating-a-model-over-a-parameter-design); for how the bench relates to the rest of the tree, see the [Developer Guide](../../docs/DEVELOPER-GUIDE.md#the-bench).
+The bench consumes Mimic through its public interface only: a run file in, an HDF5 output and its metadata out, read with Mimic's own `plot/mimic-plot/hdf5_reader.py` and `plot/mimic-plot/output_schema.py`. Its code names no model, parameter, galaxy property or paper (a test enforces it): everything specific to a model lives in a calibration spec, a fit or check definition, the model package's `parameter_ranges.yaml` and the tables under `observations/`. For how the bench relates to the rest of the tree, see the [Developer Guide](../../docs/DEVELOPER-GUIDE.md#the-bench).
 
 ## Contents
 
-1. [What it is for, and what it is not](#what-it-is-for-and-what-it-is-not)
+1. [What it is for](#what-it-is-for)
 2. [Setup](#setup)
-3. [The stages](#the-stages)
-4. [What each stage writes](#what-each-stage-writes)
-5. [The spec](#the-spec)
-6. [The noise model](#the-noise-model)
-7. [What binds a capture: the request hash and the manifests](#what-binds-a-capture-the-request-hash-and-the-manifests)
-8. [Worked example](#worked-example)
-9. [Using an external design](#using-an-external-design)
-10. [A spec for another model package](#a-spec-for-another-model-package)
-11. [Controls and tests](#controls-and-tests)
-12. [Limits](#limits)
-13. [Module map](#module-map)
-14. [Documentation Directory](#documentation-directory)
+3. [A calibration, step by step](#a-calibration-step-by-step)
+4. [The calibration spec](#the-calibration-spec)
+5. [Parameter ranges](#parameter-ranges)
+6. [Statistics and targets](#statistics-and-targets)
+7. [Fit and check definitions](#fit-and-check-definitions)
+8. [The run store](#the-run-store)
+9. [Commands](#commands)
+10. [Extension files](#extension-files)
+11. [What invalidates what](#what-invalidates-what)
+12. [Controls and tests](#controls-and-tests)
+13. [Limits](#limits)
+14. [Module map](#module-map)
+15. [Documentation Directory](#documentation-directory)
 
-## What it is for, and what it is not
+## What it is for
 
-**It is a shared evaluation boundary** for methods that need many Mimic runs. The boundary does four things and nothing else. It builds a design (a table of parameter vectors) from a spec. It runs each row with the repository's own `./mimic`, from a run file made from the spec's template, and refuses to trust a run until the run's own record confirms what was asked. It reduces each run to counts of galaxies in the bins of one statistic. And it writes everything with provenance: the inputs it read, the code and libraries that ran, and a two-level SHA-256 manifest over every file. A method then reads a capture and nothing else.
+The bench gives three answers about one model package, one simulation box and a set of observations:
 
-**Its first method is history matching with emulators.** Fitted to a few hundred runs, does an emulator's predictive variance describe its own error well enough that the history-matching rejection rule can be trusted, and how much of the prior box does that rule then remove? Two emulators are fitted per output, named in the spec's `emulators` list in verdict order:
+1. **Which parameters move which statistics.** `sensitivity` gives, for every statistic column the emulator supports, the first-order and total Sobol indices of each searched parameter, its main-effect curve and its direction, and names the inputs that move nothing.
+2. **Which parameter values are consistent with the observations, and how tightly.** `region` gives the non-implausible region of a fit definition (its volume fraction, each parameter's range within it, where the shipped values sit), and with `--posterior` the posterior inside it: each parameter's intervals, whether it is constrained and whether it is degenerate with another.
+3. **The best point on the real model, and whether it holds up.** `benchmark` searches the region with particle swarms whose every evaluation is a real, stored Mimic run, and labels the best run consistent or outside; `check` compares a run with held-back statistics no fit used; `confirm` re-runs the best point on another box of tree files.
 
-- `gaussian_process` (the primary): scikit-learn's `GaussianProcessRegressor` with a constant times an anisotropic squared-exponential kernel plus white noise, on a standardised output, with the spec's declared count noise as a known variance at each training point;
-- `bayes_linear` (the comparator): the PRISM form of a Bayes linear emulator (van der Velden et al. 2019), a polynomial regression up to total order 3 whose terms are chosen by forward stepwise selection under effect heredity, plus a correlated residual with one isotropic Gaussian correlation length over the active inputs and a nugget, in universal-kriging form; the correlation length and nugget come from fixed grids by leave-one-out predictive density.
+`emulate` and its validation stand between the runs and the first two answers, `rescore` asks the third answer again under a second fit definition with no new run, and `report` writes the answers up, every number traced to the file it came from.
 
-The verdict is `pass` when at least one candidate passes every criterion (naming the first that does, and saying whether it is the primary), `fail` when none does, and `error` when the capture or the analysis cannot be trusted.
-
-**It is not a calibrator.** It does not search for best-fit parameters, run an optimiser, or tell you which model is right. A `pass` says that, for this spec's statistic and constraint, the named emulator was calibrated on a holdout of Mimic runs and that its rejection rule removes a stated share of the prior box without discarding runs the simulator keeps. A `fail` says no candidate can yet be trusted to rule space out. Neither says the model reproduces the data.
-
-**What it supports**: one statistic (a mass function of one mass-valued galaxy property at one snapshot), one shape of constraint (a value with a symmetric error per bin), one noise model (`poisson_log10`), continuous parameters only, one wave of design (a pilot, a training set and a holdout set, with no refocusing), and whole-box runs only (every tree file of the simulation). See [Limits](#limits).
+**It is not a general optimiser or a judge of a model's physics.** Every answer is relative to its spec, its fit definition and the runs in its store. The emulator-based answers (1 and 2) describe the emulator, which validation measures against held-out runs; only the benchmark, the check and the confirmation rest on real runs.
 
 ## Setup
 
-Python 3.12+ and the packages pinned in `requirements.txt` at the repository root: `numpy`, `scipy`, `h5py`, `PyYAML`, `matplotlib`, `scikit-learn` and `threadpoolctl`. If you used `scripts/first_run.sh`, `mimic_venv` already holds them; otherwise, from the repository root:
+**Python.** Python 3.12+ and the packages pinned in `requirements.txt` at the repository root; the bench uses `numpy`, `scipy`, `h5py`, `PyYAML`, `matplotlib`, `scikit-learn` and `threadpoolctl` (and `joblib`, scikit-learn's own dependency, which the bench does not pin). If you used `scripts/first_run.sh`, `mimic_venv` already holds them; otherwise, from the repository root:
 
 ```bash
 python3 -m venv mimic_venv
@@ -46,179 +44,379 @@ source mimic_venv/bin/activate
 pip install -r requirements.txt
 ```
 
-`design` and `analyse` need nothing else, and `analyse` needs no Mimic build at all: it reads a capture's small files, the spec and the constraint table. `capture` runs Mimic, so it needs an executable `./mimic` built for the spec's model and simulation, with the simulation's tree files in place. The shipped spec names `sage16` and `mini-millennium`, the build defaults:
+Run every command from the repository root as `mimic_venv/bin/python bench/mimic-bench/mimic-bench.py <command> ...`. The bench's Mimic root is the repository the tool lives in, found from the package's own path; it is never the working directory, and there is no option to point it elsewhere.
+
+**A built executable.** `run`, `benchmark` and `confirm` run `./mimic -q <run file>` from the repository root, so they need `./mimic` built for the spec's model and simulation, with the simulation's tree files in place:
 
 ```bash
-make MODEL=sage16 SIMULATION=mini-millennium
+make MODEL=sage16 SIMULATION=millennium                 # specs/sage16-calibration.yaml
+make MODEL=sage26 SIMULATION=mini-millennium            # specs/sage26-calibration.yaml
+make MODEL=sham SIMULATION=micro-uchuu-horizontal       # specs/sham-calibration.yaml
 ```
 
-The bench's Mimic root is the repository the tool lives in, found from the package's own path; it is never the working directory and there is no option to point it elsewhere. Run every command below from the repository root, with the repository's interpreter. The bench reads Mimic's executable, the spec's run-file template, `simulations/<simulation>/simulation_info.yaml` and the two helper modules under `plot/mimic-plot/`, and writes nothing in the checkout.
+The template's output format must be HDF5. A run of an executable built for another model or simulation fails verification (Mimic records its `ModelName` and `SimulationName`). The executable's SHA-256 is part of every run key, so a rebuild gives new keys: runs of the old build stay in the store but are not reused for the new one, and the training data refuses rows whose runs were made by more than one executable. `emulate`, `sensitivity`, `region`, `check` and `report` start no Mimic run. `rescore` starts none either, but hashes `./mimic` and the tree files to judge which stored runs are compatible, so it needs them present.
 
-## The stages
+**The workspace.** A spec's `store` names the directory where everything the commands write lives (absolute, or relative to the spec file). The shipped specs name paths on the maintainer's scratch volume; copy a spec and point its `store` at a disk with room for the runs, the emulators and the analyses. The bench writes nothing in the checkout.
 
-Four stages, each a subcommand of `mimic-bench.py`:
+## A calibration, step by step
 
-| Stage | Command | What it does |
-|---|---|---|
-| `design` | `mimic_venv/bin/python bench/mimic-bench/mimic-bench.py design --spec <spec> --out <file.csv>` | Writes the spec's design table: one row per evaluation, with its identifier, its set and every parameter value. Deterministic: the same spec gives byte-identical files. |
-| `capture` | `mimic_venv/bin/python bench/mimic-bench/mimic-bench.py capture --spec <spec> --sets <names> --out <dir> [--workers 8] [--timeout-s 120] [--design <csv>]` | The only stage that runs Mimic. Writes a run file per row, runs `./mimic -q` on it, verifies the run from what it recorded, and counts galaxies per bin. Refuses an `--out` that exists and ends with two SHA-256 manifests. |
-| `select-outputs` | `mimic_venv/bin/python bench/mimic-bench/mimic-bench.py select-outputs --spec <spec> --capture <dir>` | Prints the core and exploratory outputs the spec's selection rule gives for a pilot capture, with the counts behind each bin. Writes nothing. |
-| `analyse` | `mimic_venv/bin/python bench/mimic-bench/mimic-bench.py analyse --spec <spec> --capture <dir> --out <dir>` | Fits the spec's emulators on the capture's `train` rows, judges them on its `holdout` rows, applies the rejection rule, and writes `verdict.json`, tables and figures under `--out`, which it refuses if it exists. |
+With the shipped `sage16` spec, its fit definition and its check definition, from the repository root (`B` abbreviates the entry point):
 
-Options:
+```bash
+B="mimic_venv/bin/python bench/mimic-bench/mimic-bench.py"
+SPEC=bench/mimic-bench/specs/sage16-calibration.yaml
+FIT=bench/mimic-bench/specs/sage16-fit-core.yaml
+CHECK=bench/mimic-bench/specs/sage16-check-heldback.yaml
 
-- `--spec <file>`: the campaign spec (YAML). Every stage takes it.
-- `--sets <names>`: comma-separated design sets, `pilot` or `train,holdout`. Required by `capture` for the spec's own design; with `--design`, the set labels to keep (every row when omitted). Rows run in design order, not in the order named.
-- `--design <csv>`: capture this design table instead of the spec's (see [Using an external design](#using-an-external-design)).
-- `--workers <n>`: runs at once during `capture` (default 8). Workers are threads, each waiting on one `./mimic` subprocess, so `capture` also runs inside an OS sandbox that denies the semaphores a process pool needs.
-- `--timeout-s <s>`: seconds one run may take (default 120). A run that exceeds it is killed and counts as failed.
-- `--capture <dir>`: a capture directory written by `capture`. `--out <path>`: for `design`, the CSV to write (an existing file is replaced); for `capture` and `analyse`, a directory that must not exist (`capture` creates missing parents, `analyse` does not create the parent of `--out`).
-- `--version`, `--help`.
+# 1. Fill the store: the spec's design set and its validation set (1280 and 256 runs).
+$B run --spec $SPEC --set design
+$B run --spec $SPEC --set validation
 
-**Exit statuses:**
+# 2. Fit the emulator on the design set and validate it on the held-out set; note the id printed.
+$B emulate --spec $SPEC --train design --validate validation --fit $FIT
 
-- `0`: success; for `analyse`, a verdict of **pass**.
-- `1`: for `analyse`, a verdict of **fail**. No other stage returns 1.
-- `2`: an **error**: an invalid spec, design or constraint table, an unreadable, altered or unwritable file, a usage mistake, a capture with any run that did not verify (it still writes every file and records the failure in `runs.csv`), that was interrupted, whose runs reported differing Mimic versions or commits, `BoxSize` or `Hubble_h`, or whose inputs changed during it (`select-outputs` and `analyse` refuse such a capture), or, for `analyse`, a capture that fails its checks or a verdict that cannot be measured. An unexpected exception also exits 2, with `error: internal error:` and the traceback on stderr, so 1 always means a measured fail.
+# 3. Answer 1: sensitivity.
+$B sensitivity --spec $SPEC --emulator <id>
 
-A capture that cannot start (an existing `--out`, a bad spec or design, a template that cannot carry the design, no executable, a tree file of the run's range absent, for `lhalo_binary` trees, or a `tree_type` whose tree files the bench does not check) exits 2 having written nothing. Neither `capture` nor `analyse` overwrites or resumes: a capture is whole or it is an error, and a second capture of the same spec is a second measurement. Ctrl-C or SIGTERM stops a capture cleanly: no queued run starts, running `./mimic` process groups are terminated, every file is still written with the runs marked `interrupted` and `"interrupted": true` in `context.json`, and the exit status is 2.
+# 4. Answer 2: the region and its posterior, proposing the next wave of runs inside it.
+$B region --spec $SPEC --fit $FIT --emulator <id> --posterior \
+    --propose-wave wave1 --runs 256 --holdout 64
 
-## What each stage writes
+# 5. Optionally refine: run the wave, refit on design + wave1, validate on wave1-holdout, and
+#    compute the next region with a new --seed and --previous to see the volume change.
+$B run --spec $SPEC --set wave1
+$B run --spec $SPEC --set wave1-holdout
+$B emulate --spec $SPEC --train design,wave1 --validate wave1-holdout --fit $FIT
 
-**`design`** writes one CSV: columns `id`, `set`, then one column per real parameter in spec order, then the inert control. Identifiers are `<set>-<index>` with the index counting from zero within the set. Within a set the rows are, as the spec asks: one row with every dimension at its default, the corners of the real parameters' box (the inert control at its default; binary counting order with the first parameter varying slowest, `low` before `high`), then Latin-hypercube points, stratified in each dimension's own scale. Each set draws from its own random stream derived from the spec's seed and the set's name, so resizing one set never changes another.
+# 6. Answer 3: the benchmark on the real model, its held-back check and a confirmation.
+$B benchmark --spec $SPEC --fit $FIT --emulator <id> --region <store>/regions/<dir>
+$B check --spec $SPEC --check $CHECK --benchmark <store>/benchmarks/<dir>/benchmark.json
+$B confirm --spec $SPEC --benchmark <store>/benchmarks/<dir>/benchmark.json --box 0,511
 
-**`capture`** writes, under `--out`:
+# 7. The write-up.
+$B report --spec $SPEC --fit $FIT --sensitivity <file> --region <dir> \
+    --benchmark <benchmark.json> --check <check.json> --confirm <confirm-h.json> --out <new dir>
+```
 
-- `context.json`: the command line and arguments; the package's name, version, git commit and whether its files have local changes; the versions of numpy, scipy, h5py, PyYAML, scikit-learn and matplotlib and the BLAS and LAPACK libraries found; the Python version; the host; start and end times (UTC); the **request hash** (`request_sha256`); the spec's path and SHA-256; the constraint table's path and SHA-256; the design's source (`spec` or the CSV's path) and SHA-256; the Mimic root, the version and commit every run reported (one value, or the distinct values if they differ), the `box_size` (`BoxSize`, Mpc/h) and `hubble_h` (`Hubble_h`) they reported, and the SHA-256 of `./mimic`, of the run-file template, of `simulation_info.yaml` and of the two helper modules; the tree files' identity (`trees`: their directory with every link resolved and, for `lhalo_binary` trees, each file's name and size in bytes); and the outcome (`runs`, `verified`, `fatal`, `interrupted`, `exit_status`).
-- `design.csv`: the rows that were run.
-- `runs.csv`: per run, `id`, `set`, `exit_status`, `wall_time_s`, `verified`, `rows` (galaxy rows at the spec's snapshot) and `failure` (every failed check, joined).
-- `outputs.csv`: per run, the galaxy count in every candidate bin, one column per constraint point, named by its unconverted `log10_mass` as written in the table.
-- `bins.csv`: per `outputs.csv` column, the statistic's property and snapshot, the bin width and the bin's converted centre and edges in log10 solar masses (a galaxy counts in a bin when `low <= log10(mass / Msun) < high`). The centre and edges are empty when the runs reported no single `Hubble_h`.
-- `runs/<id>/`: for each evaluation, the run file, `mimic.log` (stdout and stderr) and Mimic's output under `output/`.
-- `manifest.sha256` and `runs/manifest.sha256`: see [What binds a capture](#what-binds-a-capture-the-request-hash-and-the-manifests).
+Each command prints where it wrote. The shipped fit and check definitions say in their headers that they are provisional starting points, not the record of a calibration; the `sage26` and `sham` specs say that no result from them is quoted.
 
-A run counts as **verified** only when it exited 0, Mimic wrote its completion marker (`metadata/version_info.json`), the marker's run-file MD5 equals that of the run file written (so Mimic read those bytes), and the master file's `RunProperties` records exactly the template's parameter names with the values the design asked for, the spec's model and simulation, the run file's tree-file range and `SubSteps`, and the spec's snapshot. Mimic accepts a misspelled run-file key, so a run is trusted only after it has run.
+## The calibration spec
 
-Before the first run, `capture` checks the run's tree files by `input.tree_type` (the simulation's `simulation_info.yaml`, with the run file's `input` keys over it), compared case-insensitively as Mimic does. For `lhalo_binary`, a per-file reader that only warns about a missing file while the statistic divides by the whole box, it requires every tree file of the run's range, `<simulation_dir>/<tree_name>.<n>` for `n` from `first_file` to `last_file`, to exist. For `consistent_trees_ascii`, `consistent_trees_hdf5` and `horizontal_hdf5`, which open one dataset and stop with an error if it is missing, it records only the resolved tree directory. Any other `tree_type`, `lhalo_hdf5` included (also a per-file reader that skips a missing file with a warning), is refused before any run, because the bench does not check that reader's tree files. After the last run it hashes the template, `simulation_info.yaml` and the helper modules again, and `./mimic` again by the path that is launched (so a symlink retargeted during the capture counts), and looks at the tree directory again, and at each tree file's size and modification time for `lhalo_binary`; any difference makes the capture exit 2, with `fatal` naming each file that changed during the capture.
+A calibration spec is one YAML file declaring what one calibration holds fixed and what it varies. It is read by `mimic_bench.calibration_spec`, against the repository: the template, the package's `parameter_ranges.yaml`, `simulations/<simulation>/simulation_info.yaml` and the scale-factor list it names, the tables under `observations/` and any extension file. The loader is strict: an unknown, missing, repeated or non-scalar key is refused, and so is any value the format leaves room to misread. Every refusal is a `CalibrationSpecError` (exit 1) whose message starts with the spec file and names the dotted key at fault (for example `statistics[0].target.conversion.x.h_power`). Scalars follow the YAML 1.2 core schema: `063` is the integer 63, `1e-2` is a float, only `true` and `false` (in any of the cases `true`, `True`, `TRUE`) are booleans, and `yes`, `on` or a date stay strings.
 
-**`select-outputs`** prints two lists, `core: [...]` and `exploratory: [...]`, in the form the spec's `outputs` section takes, then one line per candidate bin with its converted centre, whether the constraint's error is not below its value, the pilot's default-row count, the smallest Latin-hypercube count, how many Latin-hypercube runs meet the rule's galaxy minimum, and its status and reason. It needs a finished capture with exit status 0 whose every run verified, whose `pilot` rows in `design.csv` are, row for row, those `design` writes for this spec's pilot set (identifiers and set labels equal, each value equal to a relative tolerance of 1e-12, so a last-bit difference between machines is accepted), and in which each of those rows has a record in `runs.csv`.
+Three specs are shipped under `specs/`:
 
-**`analyse`** writes, under `--out`:
+| Spec | Model on simulation | Box | Searched | Statistics | Design sets |
+|---|---|---|---|---|---|
+| `sage16-calibration.yaml` | `sage16` on `millennium` | files 0-7 of 0-511 | 13 parameters; `SubSteps` in [10, 50], log | six (three held back), five observation tables | `design` 1280, `validation` 256 |
+| `sage26-calibration.yaml` | `sage26` on `mini-millennium` | files 0-7, the whole box | 13 parameters; `SubSteps` held at 10 | the `sage16` spec's six | `design` 64, `validation` 32 |
+| `sham-calibration.yaml` | `sham` on `micro-uchuu-horizontal` | files 0-3, the whole box | 5 parameters; `SubSteps` held at 1 | one, against an analytic target from an extension file | `design` 32, `validation` 16 |
 
-- `verdict.json`: the verdict word and the exit status (the same), a message, the passing and primary configurations and whether the primary passed, any errors, the candidates, the noise model's kind and scale, the number of floored values (zero counts set to one), the count scale (`BoxSize`, `Hubble_h`, bin width), the settings used (core outputs, budgets, gate budget, rejection rule, criteria, the box sample's size and seed), every configuration's criteria with the measured value and the threshold of each, and the provenance: the package identity, the library versions, the capture's path and the SHA-256 of its manifest, the SHA-256 of the spec, the request hash and the capture's own package identity. It is written last of the files the verdict depends on, so its word is always the exit status's.
-- `tables/diagnostics.csv` (per configuration and core output: the calibration measures) and `tables/budgets.csv` (per configuration and discrepancy budget: the rejection rule's results): the evidence the verdict is computed from. `tables/fits.csv` records what each fit reports about itself (terms, active inputs, correlation length and nugget, or length scales and white noise; residual variance and whether it is at its floor; whether a grid value is at an end of its grid; the Gaussian process's optimiser warnings). It enters no criterion.
-- Supplementary tables under `tables/`, written after `verdict.json` and entering no criterion and no verdict: `no_noise_diagnostics.csv`, `no_noise_budgets.csv`, `prediction_only_diagnostics.csv` and `prediction_only_budgets.csv` (each family fitted without the noise model, judged with none and with noise at prediction only; named `<family>_no_noise` and `<family>_prediction_only`), `learning_curve.csv`, `count_bands.csv` (calibration by predicted count), `calibration_by_gate.csv`, `holdout_points.csv` (the per-run holdout values), `transformations.csv` (other emulated quantities), `training_loo.csv` (a training leave-one-out diagnostic), `exploratory.csv` (the exploratory outputs' diagnostics) and `profiles.csv` (per-parameter profiles of the non-implausible fraction for the passing configuration, the primary when none passes). `tables/supplementary_status.csv` records, per table and for the figures, whether it was `written` or `failed` and why; a failed supplementary table is a printed warning and changes neither `verdict.json` nor the exit status.
-- `figures/*.png`, drawn only from the tables: `standardised_errors.png`, `predicted_vs_run.png`, `non_implausible_fraction.png`, `learning_curve.png` and `profiles.png`.
+The `sage26` spec is a second-package check and the `sham` spec a second-package and modularity check (a package with no galaxy physics, under the horizontal driver, against an analytic target); each says in its header that no result from it is quoted.
 
-Every table opens with `#` lines naming its title, its role (a verdict table is the evidence behind `verdict.json`; a supplementary table enters no criterion) and one line per column with its description and unit. Tables are written atomically, whole or not at all.
-
-**How the verdict is decided.** A configuration passes when all four hold: it is **calibrated** (at least `criteria.calibrated_min_fraction` of the core outputs are validated, each on its own three per-output criteria); at the gate budget the simulator keeps at least `criteria.false_exclusion_min_kept_runs` holdout runs, so the false-exclusion rate can be measured; that **false-exclusion rate** (among the holdout runs the simulator keeps, the fraction the emulator rejects) is at most `criteria.false_exclusion_max_rate`; and the **non-implausible fraction** of the box (the share of 100,000 Latin-hypercube points over the whole design box that the emulator keeps) is at most `criteria.non_implausible_max_fraction`. The rejection rule is applied over the configuration's validated core outputs only, and a configuration with fewer validated outputs than the rule's `rank` has no implausibility and cannot pass. The verdict is `error`, taking precedence, when the capture fails a check, when a calibrated configuration leaves too few kept holdout runs to measure its false-exclusion rate, or when the analysis itself fails; otherwise `pass` when a configuration passes (naming the first in candidate order) and `fail` when none does.
-
-## The spec
-
-A spec is one YAML file read top to bottom as the statement of a campaign, with units in its comments. `specs/sage16-smf.yaml` is the shipped one. The loader is strict: an unknown key at any level, a missing key, an invalid value and a repeated key are all errors, and each message starts with the dotted path of the key (for example `parameters[2].low`), so a misspelled key is an error and never a silent default. Scalars follow the YAML 1.2 core schema: `063` is the integer 63, `1e-2` is a float, and only `true` and `false` are booleans. Two paths resolve against different bases: `run_file.template` against the Mimic root, and `constraint.table` against the spec file's own directory, so a spec runs from any working directory.
+The top-level keys, all required but `substeps`, `switches` and `extensions`:
 
 | Key | What it declares |
 |---|---|
-| `model`, `simulation` | The model package and simulation package names, as in `model.name` and `simulation.name` of the run file. Verified against what every run records. |
-| `run_file.template` | A run file of that package, relative to the Mimic root. Every scalar the spec does not set is written back exactly as the template has it. |
-| `run_file.overrides` | Dotted run-file paths set before the design's parameters (at least the snapshot list the statistic reads). Each must name a key the template already has. An override may not set what the bench owns: a design parameter, `output.output_directory`, `output.output_filename`, `output.output_format` or the tree-file range `input.first_file` and `input.last_file`. |
-| `parameters` | The real design parameters, each with `name` (a key of the template's `modules.parameters`), `low`, `high`, the template's own value as `default` (which must lie in the range; a default that differs from the template's stops `capture` before any run) and `scale`: `log` (uniform in log10 of the value; bounds positive) or `linear` (uniform in the value, so a parameter may be zero or negative). |
-| `inert_control` | A parameter sampled like the others but carried by no run file, so the analysis must find it unconstrained. It is in every design and among the emulators' inputs. |
-| `design` | `seed` and the three sets `pilot`, `train` and `holdout`, each with `latin_hypercube` (a count of points) and optionally `include_defaults` and `include_corners`. |
-| `statistic` | The measured quantity: `kind: mass_function`, the mass-valued galaxy `property` (converted to solar masses with the run's own output schema and `Hubble_h`), the `snapshot`, `selection: positive` (galaxies of every type whose property exceeds zero), `bin_width_dex` in dex and `bin_centres: constraint` (each bin is centred on the constraint point's converted mass). Only these values of `kind`, `selection` and `bin_centres` exist. |
-| `noise_model` | `kind: poisson_log10` and `scale`, a positive dimensionless multiplier. See [The noise model](#the-noise-model). |
-| `outputs` | `selection_rule` (`min_bin_centre` in log10 Msun; `require_error_below_value`; `min_galaxies` per bin; `min_runs` of the pilot's Latin-hypercube runs, which may not exceed the pilot's count) and the two lists `core` and `exploratory`, in the constraint table's `log10_mass` values. A bin is core when its converted centre is at least `min_bin_centre`, the constraint's error is below its value (when required) and at least `min_runs` pilot Latin-hypercube runs hold at least `min_galaxies` galaxies in it. A bin that meets the first two conditions, fails the third and holds at least `min_galaxies` galaxies in the pilot's default row is exploratory. The lists are empty until `select-outputs` fills them from a pilot. |
-| `constraint` | `table`, a CSV with the header `log10_mass,phi,sigma_phi` (`#` comment lines and blank lines are ignored; each `log10_mass` once), and `conversion`, the declared bringing of the table to the run's conventions: converted log10 mass is `log10_mass + mass_h_power * log10(h) + mass_shift_dex`, converted density is `phi * h ** density_h_power`, and `hubble_h: run` takes h from the run's recorded `Hubble_h` (the only supported value). |
-| `discrepancy` | `budgets_dex`, the model discrepancies scanned in dex, and `gate_budget_dex`, the one of them the criteria are judged at. |
-| `implausibility` | `rank` and `threshold`: a point is rejected when the `rank`-th largest implausibility over the validated core outputs exceeds `threshold` standard deviations. |
-| `criteria` | `per_output` (`within_sigma` with `within_min_fraction`, `beyond_sigma` with `beyond_max_fraction`, and `min_rms`: an output is validated when at least that fraction of its holdout standardised errors lies within the first bound, at most that fraction lies beyond the second, and their root-mean-square is at least `min_rms`) and the campaign-level `calibrated_min_fraction`, `false_exclusion_max_rate`, `false_exclusion_min_kept_runs` and `non_implausible_max_fraction`. |
-| `emulators` | The candidates, in verdict order: the first is the primary. Known: `gaussian_process`, `bayes_linear`; each at most once. |
+| `model`, `simulation` | The package names under `models/` and `simulations/`. The template's `model.name` and `simulation.name` must be these. |
+| `template` | The run-file template, relative to the repository root (an absolute path is refused). Every value the bench does not set is written to each run file exactly as the template writes it. |
+| `box` | `{first_file, last_file}`: the tree files run, within the simulation's file range (`simulation_info.yaml`'s `input.first_file` to `input.last_file`). The volume is `BoxSize^3 x n_files / total_files` in (Mpc/h)^3, with `BoxSize` in Mpc/h. When the runs' tree type is `horizontal_hdf5` (the template's `input` block merged over `simulation_info.yaml`'s, compared case-insensitively), whose reader reads every snapshot file whatever the file range, the box must be the whole file range. |
+| `substeps` | Optional. `{fixed: N}` (N >= 1, a constant design column) or `{range: [low, high], scale: log}` (integers, 1 <= low < high; drawn in log10 and rounded to the nearest integer, a design coordinate the emulator sees). Without it `SubSteps` is held at the template's value, which must be a positive integer written in ASCII digits, and the design has no SubSteps column. |
+| `parameters` | `{from_metadata: true, overrides: [...]}`. The searched and held parameters are the package's [parameter ranges](#parameter-ranges); `from_metadata` must be `true`. Each override is `{name, range?, scale?}`, names a searched parameter and replaces its range, its scale or both (never neither), leaving the template's value inside the range. |
+| `inert_control` | `{name, range: [low, high], scale}`: a design coordinate written to no run file, so any response the emulator finds to it measures the emulator, not the model. Its name must not be a template parameter. |
+| `switches` | Optional. `{<modules.parameters key>: <the template's value>, ...}`: run-file parameters held fixed that the parameter ranges do not list (flags, choices, single-valued settings). Each value must equal the template's, and a switch may not also have a range. With `switches`, every template `modules.parameters` key must be a parameter-ranges entry or a switch; without it, every key the ranges do not list is held at the template's value. |
+| `extensions` | Optional. Extension files, relative to the repository root, whose components the spec uses (see [Extension files](#extension-files)). |
+| `statistics` | What each run is reduced to and what each is compared with: a list of `{name, kind, target?, held_back?, <the kind's own keys>}` (see [Statistics and targets](#statistics-and-targets)). |
+| `design` | `{seed, sets: [{name, size}, ...]}`: the integer seed (>= 0) and the design sets, each a name and a size (>= 1). |
+| `store` | The run store's directory, absolute or relative to the spec file. |
 
-The implausibility of the emulator at output k is `|E_k - z_k| / sqrt(Var_k + v(N_pred) + sigma_k^2 + b^2)`, with E and Var the emulator's mean and own variance, `v(N_pred)` the declared count noise at the predicted count, `z_k` and `sigma_k` the converted constraint value and its error in dex, and b the discrepancy budget in dex. The simulator's own implausibility replaces E by the run's value and drops both Var and the noise. An output whose emulator variance is not finite and positive at every holdout point is not validated, whatever its standardised errors.
+Nothing is held silently: `run` first prints every run-file key held at the template's value (`SubSteps` when it is held, then each `modules.parameters` key that is not searched, in template order) with its value and why it is held.
 
-## The noise model
+**A design set** is a scrambled Sobol sample (`scipy.stats.qmc.Sobol`, seeded from `design.seed` and the set's position in `sets`) over the searched parameters in metadata order, `log10 SubSteps` when SubSteps is a range, and the inert control; the first `size` points of the smallest power-of-two sample are kept. A unit coordinate maps to a parameter's range linearly in its scale (log10 of the value for `log`, the value for `linear`). The design's CSV columns are `row_id` (`<set>-NNNN`, counting from zero), `u_<name>` and `<name>` per searched parameter, `u_SubSteps_drawn`, `u_SubSteps` and `SubSteps` when SubSteps is a range (only `SubSteps` when it is fixed; none when it is held), `u_<inert>` and `<inert>`, and `keep`. A set's name must be one path component: an ASCII letter or digit, then at most 63 ASCII letters, digits, `.`, `_` or `-`.
 
-A bin holding N galaxies has a Poisson count, and the emulated quantity is `log10 phi`, which is `log10 N` plus a constant. The spec declares the variance this gives the emulated value:
+## Parameter ranges
+
+The searched parameters come from the model package, not the spec: `models/<model>/parameter_ranges.yaml` lists, for each run-file parameter the bench may vary, its range and scale and whether it is searched. `sage16`, `sage26` and `sham` ship one. The file is a mapping with one key, `parameters`, a list of entries each holding exactly these keys in this order:
+
+```yaml
+parameters:
+  - name: SfrEfficiency                  # a key under the template's modules.parameters
+    description: Star formation efficiency
+    range: [0.01, 0.25]                  # two finite numbers, low < high
+    scale: log                           # log (low > 0) or linear
+    searched: true                       # false holds it at the template's value
+    reason: why it is searched, or why it is held
+```
+
+Defaults are not repeated: each is the template's value, which must lie inside its closed range (held entries included) and be a number. The reader (`mimic_bench.metadata`) refuses a missing or extra key, keys out of order, a name the template does not carry, a repeated name, a bad range or scale, a non-boolean `searched`, and an empty `description` or `reason`; each refusal is a `MetadataError` (exit 1) naming the file, the entry and the key. The `report` command prints each searched parameter's description and reason from this file.
+
+## Statistics and targets
+
+Each entry of `statistics` names a `kind` (a registered statistic kind), its own keys, and optionally a `target` and `held_back`. The loader reads the common keys `name` (unique), `kind`, `target` and `held_back` (`true` or `false`, false by default) and hands every other key to the kind. A held-back statistic is reduced, emulated and analysed like any other but no fit definition may use it, so it stays an independent check. A statistic without a target is reduced, with its bin edges declared in model coordinates, but is compared with nothing.
+
+**The built-in statistic kinds** (`mimic_bench/statistic_kinds.py`), all their keys required:
+
+| Kind | Keys | Columns and values |
+|---|---|---|
+| `mass_function` | `property` (a mass), `snapshots` (exactly one), `bins: {edges}` in log10 of the declared coordinate | One per bin: log10 phi, phi in comoving h-free Mpc^-3 dex^-1 over galaxies of positive mass. |
+| `binned_median` | `x_property`, `y_property`, `snapshots` (exactly one), `bins: {edges}` in log10 of x, `min_count` (>= 1) | One per bin: the median of log10 y over galaxies with both properties positive (NaN below `min_count`). |
+| `density` | `property`, `snapshots` (one or more) | One per snapshot: log10 of the sum of every galaxy's value over the comoving h-free volume. |
+
+Every galaxy of a snapshot is read, central, satellite and orphan alike. Properties arrive in h-free units: Mimic's four mass labels (`Msun`, `Msun/h`, `1e10 Msun`, `1e10 Msun/h`) are converted to Msun through its `mass_to_msun` at the run's own `Hubble_h`, and `Msun/yr` is taken as it is; a property with any other unit label is refused unless its kind lists the label as one it converts itself. The volume is the spec's (Mpc/h)^3 volume divided by `hubble_h` cubed. Bins are `[lo, hi)`, the last closed.
+
+**The built-in target kinds** (`mimic_bench/target_kinds.py`):
+
+- **`table`** (the default: a `target` without `kind` is a table) reads `observations/<table>.csv` and its YAML sidecar through `observations/mimic_observations.py`. It names the table's columns by role: `x` (the bin coordinate, for binned statistics) and `y`; `err`, or `err_low` and `err_high` together; optionally `label_column` and `label` to select one sample of a table holding several; `comparison_window: [z_low, z_high]`, which must hold every snapshot's redshift; for a `density` statistic, `matches: [{snapshot, rows, window?}, ...]`, the table rows matched to each snapshot (each row's `[z_min, z_max]` must hold the snapshot's redshift unless the match gives its own `window`); and `columns: {<column>: <conversion>}` for further columns an error model reads. For a binned statistic whose table holds one row per bin, the declared edges must be the midpoints of the table's adjacent bin centres, the outer edges mirrored, each bin holding exactly one centre.
+- **`analytic`** (`{kind: analytic, function, params, label, note}`, all required) compares a statistic with a target function an extension file registers. The function is called as `function(centres, snapshots, redshifts, **params)` with the statistic's model-space column centres (None for snapshot columns), its snapshots and their redshifts, and returns one value per column in the statistic's output space; `params` maps each keyword parameter (an identifier other than `centres`, `snapshots` and `redshifts`) to a finite number, a string or a boolean. A statistic with an analytic target declares its edges in model coordinates. `specs/sham-calibration.yaml` uses `double_schechter`, registered by `specs/extensions/double_schechter.py`.
+
+**Conversions and witnesses.** A table target's `conversion` gives one entry per role it names and no other. An entry is `{function, h_power, table_h?, imf_shift_dex?, note?}` with `function` one of `convert_log_mass`, `convert_density` or `convert_log_density`, or `{function: none, note, scale}` with `scale` `linear` or `log10` (the coordinate role `x` takes no `scale`). `convert_density` is linear; the two log functions shift a log10 value, so an error column (`err`, `err_low`, `err_high` or a `columns` entry), being a difference of values, may not take one. `table_h` is required when the sidecar states none, `convert_density` takes no IMF shift, and a conversion whose `h_power` differs from the column's numeric sidecar `h_power` (or `none` on a column whose sidecar `h_power` is a non-zero number) is refused. Every converted column carries one witness, `{row, column, expected}`: a table cell whose converted value the loader recomputes at the simulation's `hubble_h` and refuses unless it agrees. The declared bin edges reach model coordinates through the `x` conversion. See `specs/sage16-calibration.yaml` for each form.
+
+## Fit and check definitions
+
+A **fit definition** (`mimic_bench.fit_definition`) says, for one spec, which statistics a calibration fits, which of their columns, how each column's observational error is made and how much each statistic counts. It is a YAML mapping with three keys, all required:
+
+```yaml
+name: <a name>
+statistics:
+  - name: <a spec statistic with a target, not held back>
+    weight: <a number > 0>
+    sigma_disc: <a number >= 0, in the statistic's output space>
+    error_model: {kind: <a registered error model>, <its keys>}
+    mask: {columns: [<label>, ...]} | {centres: [<centre>, ...]} | {snapshots: [<snap>, ...]}
+implausibility_cut: <a number > 0>
+```
+
+`mask` names the columns used: by label (a bin's `"[lo, hi)"` of its declared edges, a snapshot's `"snapNNN"`), by declared bin centre (bins only; each must match exactly one bin) or by snapshot (snapshot columns only). Every named column must exist, none twice, and each masked column's target value and sigma must be finite. The loader refuses an error model the statistic's target cannot serve, deciding from the components' declared capabilities and scales, never their names. Its identity hashes the loaded definition, every masked column's observed value, sigma and provenance, the SHA-256 of each table and sidecar read, and the fit code (`fit_definition.py`, `target_kinds.py`, `error_models.py`, `component_contracts.py` and each extension file that registered a target kind, target function or error model it uses). Refusals are `FitDefinitionError` (exit 1), naming the file and dotted key. Shipped: `specs/sage16-fit-core.yaml`, `specs/sage26-fit-core.yaml`, `specs/sham-fit.yaml`.
+
+A **check definition** (`load_check_definition`) has the same format for held-back statistics only, with no `weight` and no `implausibility_cut` (each refused by name), and a statistic that is not held back is refused. It is never an objective: nothing that scores or searches accepts one, and a fit definition given where a check definition is needed (or the reverse) is refused. When the statistic's target kind can give one value per matched table row (the `table` kind can), each matched row is its own point, never combined with another. Shipped: `specs/sage16-check-heldback.yaml`.
+
+**The built-in error models** (`mimic_bench/error_models.py`), their keys all required:
+
+| Error model | Keys | Sigma per column |
+|---|---|---|
+| `table_linear` | `column` | A linear table error, converted as its column declares; to a log10 output space `sigma / (value ln 10)`. |
+| `table_log` | `column` | A log10 table error, as the table gives it. |
+| `table_log_asymmetric` | `low`, `high` | The larger of two log10 error magnitudes (a negative cell refused). |
+| `table_sum` | `columns` | The plain sum of log10 error components the table states are summable (a negative cell refused). |
+| `bootstrap_median` | `n_boot`, `seed` | For a table of objects: the standard deviation of `n_boot` bootstrap medians of each bin, NaN in a bin below `min_count`. |
+| `assumed` | `sigma`, `label` | A declared sigma in the output space, the same for every column, labelled assumed in every report; the only built-in model an analytic target can use. |
+
+A table model's columns must be ones the target declares through an error role or its `columns:`; the statistic's own `x` and `y` columns are refused as error columns (`bootstrap_median` reads them as its objects).
+
+## The run store
+
+The run store (`mimic_bench.store`) holds one verified, reduced Mimic run per physical run key, reused by every command that needs it.
+
+**The run key** is the SHA-256 of a canonical JSON of the model, simulation, first and last tree file, `SubSteps`, the run file's parameter vector (every `modules.parameters` value as the run file writes it, a searched one as `repr` of its float), the SHA-256 of the whole run file with its output directory set to a placeholder (so the module pipeline, the snapshot list and every other key are covered), the executable's SHA-256, and `inputs_sha256`. The inert control is not in it, so design rows that differ only there share one run. `inputs_sha256` hashes the SHA-256 of each tree file the runs read and of the scale-factor list: for `lhalo_binary`, files `first_file` to `last_file` of the box; for `horizontal_hdf5`, one `snapshot_NNN.h5` per scale factor (not the dataset's `forests.h5`, which the reader never opens). Any other tree type is refused before any run. Tree-file hashes are cached in `<store>/inputs-hash-cache.json` by resolved path, size and modification time, so a file replaced by one of the same size and modification time keeps its old hash.
+
+**The run files.** Each run file is the template with only these written: the output directory, the tree-file range (the box), `SubSteps` (the design row's, or the template's when held), the snapshot list (the sorted union of the statistics' snapshots) and the searched parameters. The template's output file name is kept and its output format must be HDF5.
+
+**Verification.** Mimic accepts a misspelled run-file key, so a run is trusted only from what it recorded: its exit status, the run-file MD5 in its completion marker (`metadata/version_info.json`) against the bytes written, `RunProperties` (`ModelName`, `SimulationName`, `FirstFile`, `LastFile`, `SubSteps` and the `Parameters` table, the template's names in order with the run file's values) and a group for every snapshot of the snapshot list. Its `Hubble_h` and `BoxSize` must agree with the spec's. Every run of one executable in the store must record the same git commit and version. Before a command, after each run and after the command, the tree files, the executable, the template, `simulation_info.yaml`, the scale-factor list and Mimic's two helper modules are checked; any change stops the command (exit 2).
+
+**Reduction.** A verified run is reduced under the spec's **reducer set**: the statistics' model-side definitions (their kind, snapshots, model-space edges and volume) and the reduction code (see [What invalidates what](#what-invalidates-what)). Its identity names the reduction file, so one run may hold reductions under several reducer sets.
+
+**Reuse.** For each key a command needs:
+
+- a record whose latest attempt passed Mimic's checks and holds a reduction under the requested reducer set is reused, never re-run;
+- a key whose latest attempt failed for this command (its run failed, or its reduction under this reducer set failed) is reported, skipped and counted, and `run` exits 2; `--retry-failed` re-runs it as a new attempt under the same key;
+- a run whose raw output was kept is verified again and reduced from the kept output under a new reducer set, with no new run;
+- a verified run without the requested reduction and with no kept output is re-run as a new attempt (`record.json` keeps every attempt);
+- an `unverified` or `interrupted` latest attempt is re-run;
+- a record whose attempts cannot be read is a failed key, reported as `malformed run record: <path>`, never re-run, even with `--retry-failed`, and left unchanged: archive the record by hand to run the key again;
+- a key with no record is run; leftovers of an interrupted run (an output directory, or a run directory with no readable record) are removed first, never trusted.
+
+**Keep.** Raw output is deleted once a run is reduced unless a row of the command's set for that key is marked `keep`. `run --keep N` marks the set's first N rows (and only them) and rewrites the stored design's `keep` column; without `--keep` the stored marks stand (a new set's rows are all 0).
+
+**Layout.**
 
 ```text
-v(N) = scale * (log10 e)^2 / max(N, 1)        in dex^2, with (log10 e)^2 = 0.18861...
+<store>/.lock                    held by one command at a time (host, PID, start time)
+<store>/inputs-hash-cache.json   the tree files' SHA-256 by path, size and mtime
+<store>/manifest.sha256          every file under runs/ and designs/
+<store>/designs/<set>.csv        a design set's rows (columns above)
+<store>/designs/<set>.json       its provenance (seed, set index, size, scipy and numpy versions;
+                                 for a proposed set, its kind, CSV SHA-256 and the caller's record)
+<store>/runs/<key>/run.yaml      the run file of the latest attempt
+<store>/runs/<key>/mimic.log     its stdout and stderr
+<store>/runs/<key>/record.json   the key's fields, every attempt, the rows mapped to it, the
+                                 reductions present
+<store>/runs/<key>/reductions/<reducer-set id>.json   NaN written as null
+<store>/output/<key>/            raw output while it is reduced; kept only when marked keep
+<store>/emulators/<id>/          emulate, emulate --validate, sensitivity
+<store>/regions/<dir>/           region (and region --posterior)
+<store>/benchmarks/<dir>/        benchmark, confirm
+<store>/checks/<dir>/            check
+<store>/rescores/<fit id>/       rescore
 ```
 
-with `kind: poisson_log10` and `scale: 1.0` for Poisson noise carried to the logarithm, and the same one-galaxy floor the statistic applies to an empty bin (a zero count is set to one galaxy). The scale is declared, not fitted. Each emulator is fitted with `v(N)` of each training run's own captured count as a known variance at that point. At a prediction point the count is not known in advance, so it is taken at the predicted count, `N_pred = 10^E * BoxSize^3 * w / h^3` for a predicted `log10 phi` of E and a bin width of w dex, and the variance of a new run about the prediction is the emulator's own variance plus `v(N_pred)`. That total is the variance in the standardised errors and in the emulator's implausibility. The simulator's own implausibility carries no noise term.
-
-**The unit of `phi`.** `BoxSize` is in Mpc/h, so `phi = N h^3 / (BoxSize^3 w) = N / ((BoxSize/h)^3 w)` is in physical Mpc^-3 dex^-1, and the table and figure labels read `log10 (Mpc^-3 dex^-1)`. The spec's `density_h_power: 3` brings the constraint table, tabulated in h^3 Mpc^-3 dex^-1, to the same unit; the `mass_h_power: -2` and `mass_shift_dex: -0.26` of the shipped spec bring its masses to the run's h and between initial mass functions.
-
-## What binds a capture: the request hash and the manifests
-
-**The request hash** is the SHA-256 of what defines an evaluation: the spec's `model`, `simulation`, `run_file`, `parameters`, `inert_control`, `statistic` and `constraint` sections as validated (so `10` and `10.0`, or a section's keys written in another order, give the same hash), with the constraint's table path replaced by the SHA-256 of the table's bytes. A mapping inside `run_file.overrides` keeps its order, since Mimic can act on it (it runs `modules.phases` in the order written), so a reordered mapping there gives a new hash. `capture` records it in `context.json`; `select-outputs` and `analyse` recompute it from their own spec and refuse a capture whose request differs, with a message naming both files. It does not cover the sections that choose what to run or how to judge it: `design`, `noise_model`, `outputs`, `discrepancy`, `implausibility`, `criteria` and `emulators`. The design is bound by its own SHA-256 in the capture's manifest. So you can change the thresholds, the budgets, the candidates or the output lists and re-analyse the same capture, while an edit to a range, a parameter, the statistic, the template path or the constraint table makes the capture unusable for that spec.
-
-**The two manifests** are in the format `shasum -a 256 -c` reads from inside their own directory (`<sha256>  <relative path>` per line, sorted by path):
-
-- `runs/manifest.sha256` lists every file under `runs/`, paths relative to `runs/`;
-- `manifest.sha256` lists the small files directly in the capture (`context.json`, `design.csv`, `runs.csv`, `outputs.csv`, `bins.csv`) and `runs/manifest.sha256`, so the top level binds the lower one.
-
-Verify a capture in full where it was made:
+**The manifest** (`manifest.sha256`) lists every file under `runs/` and `designs/` in the format `shasum -a 256 -c` reads from inside the store (`<sha256>  <relative path>` per line, sorted by path). It is rewritten after each run and at the end of each command, and is not verified when a command starts (a crash can leave it one run behind). The analyses' directories are outside it; each of their files records the SHA-256 of the files it rests on. Verify the runs and designs by hand with:
 
 ```bash
-cd output/bench/main
-shasum -a 256 -c manifest.sha256
-(cd runs && shasum -a 256 -c manifest.sha256)
+cd <store> && shasum -a 256 -c manifest.sha256
 ```
 
-`analyse` and `select-outputs` check only the top level: every listed file's SHA-256, taken from the bytes that are parsed, must equal its entry, and a capture file the manifest does not list is refused. So a copy of the small files and `runs/manifest.sha256`, without the per-run files (several gigabytes for a few hundred runs), is a capture the analysis accepts. `analyse` also checks that every `train` and `holdout` row has exactly one record in `runs.csv` of the same set, that every run verified, that the capture's exit status is 0, and that the core outputs are not empty; any failure is a verdict of `error` and nothing is fitted.
+**The lock.** A command holds `<store>/.lock`, created exclusively, and removes it when it ends, interrupted or not. An existing lock refuses the command (exit 1). A stale lock, left only by a crash or SIGKILL, is never removed by the bench: check that no command is running, then remove it by hand.
 
-## Worked example
+**Proposed sets.** Besides the spec's own Sobol sets, the store holds proposed sets: rows at points an analysis chose (a `region` wave, a `benchmark` generation, a `confirm` run), stored once and never overwritten. Every reader of a stored set rebuilds a spec set and compares it with its CSV, and checks a proposed set's CSV against its recorded SHA-256 and every row against the spec's current mapping from unit coordinates to values, bit for bit.
 
-The shipped spec asks whether emulators transfer to `sage16` on mini-Millennium, constrained by the Baldry et al. (2008) stellar mass function. Five `sage16` parameters (`SfrEfficiency`, `FeedbackReheatingEpsilon`, `FeedbackEjectionEfficiency`, `ReIncorporationFactor` and `RadioModeEfficiency`) vary over logarithmic ranges around their defaults, with the inert control as a sixth dimension; the statistic is the `StellarMass` mass function at snapshot 63 in 0.1 dex bins. Build Mimic first (see [Setup](#setup)), then, from the repository root:
+## Commands
 
-```bash
-# 1. Inspect the design without running anything (rows: pilot 133, train 400, holdout 200).
-mimic_venv/bin/python bench/mimic-bench/mimic-bench.py design \
-    --spec bench/mimic-bench/specs/sage16-smf.yaml --out output/bench/design.csv
+Every command takes `--spec <calibration spec>` and reports a refusal as `error: <message>` on stderr. **Exit status: 0 on success, 1 for a refused input (an input you can fix: an invalid spec, metadata, fit or check definition, a refused extension file, a locked store, and the refusals listed per command), 2 for any other error** (a usage mistake, which argparse reports; a failure the command reports; an unexpected exception, printed as `error: internal error:` with the traceback). The full exit-status lists are in the module docstrings of `bench/mimic-bench/mimic-bench.py` and `mimic_bench/cli.py`; the main cases follow.
 
-# 2. Pilot capture: the default row, the 32 corners and 100 Latin-hypercube points.
-mimic_venv/bin/python bench/mimic-bench/mimic-bench.py capture \
-    --spec bench/mimic-bench/specs/sage16-smf.yaml --sets pilot --out output/bench/pilot
+### run
 
-# 3. Which bins does the selection rule judge, given the pilot's counts?
-mimic_venv/bin/python bench/mimic-bench/mimic-bench.py select-outputs \
-    --spec bench/mimic-bench/specs/sage16-smf.yaml --capture output/bench/pilot
-
-# 4. Training and holdout capture (one capture holding both sets).
-mimic_venv/bin/python bench/mimic-bench/mimic-bench.py capture \
-    --spec bench/mimic-bench/specs/sage16-smf.yaml --sets train,holdout --out output/bench/main
-
-# 5. Fit, judge and write the verdict; the exit status is the verdict (0 pass, 1 fail, 2 error).
-mimic_venv/bin/python bench/mimic-bench/mimic-bench.py analyse \
-    --spec bench/mimic-bench/specs/sage16-smf.yaml \
-    --capture output/bench/main --out output/bench/analysis
-echo "verdict exit status: $?"
+```text
+run --spec S --set NAME [--workers 8] [--timeout-s 900] [--keep N] [--retry-failed]
 ```
 
-Step 3 prints the lists the spec's `outputs.core` and `outputs.exploratory` should hold; the shipped spec already carries its lists, and for a new spec you paste the printed lists into it before step 5. Editing `outputs` does not change the request hash, so the captures stay valid. Each capture runs `./mimic` once per row, `--workers` at a time; a run that fails verification makes the capture exit 2 with the failure in `runs.csv`, and a rerun needs a new `--out`. Read `output/bench/analysis/verdict.json` for the verdict and every criterion's measured value and threshold, `tables/` for the evidence and `figures/` for the pictures. `output/` is git-ignored.
+Makes every row of a design set (one of the spec's, or a stored proposed set) a verified run reduced under the spec's reducer set, running `./mimic` only for what the store lacks (see [The run store](#the-run-store)). `--workers`: runs at once; `--timeout-s`: seconds one run may take; `--keep N`: keep the raw output of the set's first N rows; `--retry-failed`: re-run each key whose latest attempt failed. It prints the held-fixed keys first and the counts at the end. SIGINT or SIGTERM stops it cleanly: no run starts, running Mimic process groups are terminated, and what is finished is recorded.
 
-## Using an external design
+- **0**: every row has a verified run reduced under the spec's reducer set.
+- **1**, before any run: a set name outside the pattern, an unknown set, a stored design that differs from the rebuilt one, a tree type whose files the bench cannot name (any but `lhalo_binary` and `horizontal_hdf5`, or a `horizontal_hdf5` `tree_name` other than `snapshot_%03d.h5`), a locked store.
+- **2**: a failed run or reduction, a failed key skipped without `--retry-failed`, a malformed run record, a changed input, a commit or version mismatch, an interruption, a `--workers`, `--timeout-s` or `--keep` out of range.
 
-`design` writes a table that another sampler or an optimiser can replace. `capture --design <csv>` runs a design made elsewhere, held to the same table the bench writes:
+### emulate
 
-- the columns are exactly those `design` writes: `id`, `set`, every real parameter in spec order, then the inert control;
-- each `id` is unique and can name a directory (it matches `[A-Za-z0-9][A-Za-z0-9._-]*`), and each `set` label is non-empty and free-form;
-- every value is a finite number inside its parameter's `[low, high]`, the inert control's included.
+```text
+emulate --spec S --train SET[,SET] [--restarts 1] [--seed 0] [--workers 1] [--validate SET --fit F]
+emulate --spec S --emulator ID --validate SET --fit F
+```
 
-With `--design`, `--sets` filters the rows by label (every row runs when it is omitted). The capture records the table's source and SHA-256 in `context.json` and its rows in `design.csv`. `analyse` needs rows labelled `train` and rows labelled `holdout`, in any number: a design made outside the spec is analysed as one made from it. `select-outputs` needs the spec's own `pilot` rows (the default row, the corners and the Latin-hypercube points, as `design` writes them) and refuses any other, so make the pilot from the spec.
+The first form fits the multi-output emulator to the store's verified runs of the named sets, reduced under the spec's reducer set: one scikit-learn Gaussian process per supported column (a constant times an anisotropic Matern 5/2 kernel plus a fitted white-noise nugget, on the unit-cube inputs, each training run's own noise variance declared at its point), hyperparameters by maximum marginal likelihood with `--restarts` extra starts drawn with `--seed`, columns fitted over `--workers` processes. A column is supported when it is finite in enough training rows and not constant; the others are listed with their reasons. It saves `<store>/emulators/<id>/` (`emulator.json` and one `model-NNNN.joblib` per column) and prints the id (the SHA-256 of `emulator.json`) and the supported and unsupported columns. The training data is read holding the store lock; the fit runs with it released, and the save waits for a lock another command took meanwhile.
 
-## A spec for another model package
+With `--validate SET --fit F`, or in the second form for a stored emulator, it validates the emulator on a held-out set (never one it was trained on) over the fit definition's masked columns: per statistic group, the coverage (the fraction of pairs with `|z| < 2`, `z` the residual over the predictive sd) and the sharpness (the median predictive sd over the RMS residual), the false exclusion joint over the masked columns (the fraction of held-out runs implausible against their own values), the masked columns dropped with their reasons, and per-bin failures and widths, each with its denominator. It writes `<store>/emulators/<id>/validation-<set>.json`, replacing an earlier validation of that set. No pass/fail thresholds are applied.
 
-The code names no model, so a spec for another Mimic model package is a new YAML file, copied from the shipped one. It must declare:
+- **0**: fitted and saved (and validated and written, with `--validate`).
+- **1**: options outside the two forms; an unknown set or one not stored; no usable run or no supported column; a statistic whose kind has no column transform; training runs made by more than one executable; a seed above 2^32 - 1; a store that does not exist; with `--validate`: a held-out set among the training sets or holding a training run, run by another executable, an unknown or altered emulator, one of another reducer set, a store that no longer shows the emulator's training runs, no masked column it supports with a held-out value. A refused validation of a newly fitted emulator leaves it saved, and the message names its id.
+- **2**: a usage mistake (a negative seed among them); an interruption while waiting for the lock (the emulator is not saved) or during the save (it is saved).
 
-- `model`, `simulation` and `run_file.template`: a run file of that package, with `run_file.overrides` setting at least the snapshot the statistic is taken at. A template that sets `input.first_file` or `input.last_file` must read the simulation's whole file range (from `simulations/<simulation>/simulation_info.yaml`); `capture` refuses a subset before any run, since the statistic's volume is the whole box.
-- `parameters`: names under the template's `modules.parameters`, with the template's own value as `default`, and a scale each. Integer switches and the structure of a pipeline stay out of the design vector.
-- `statistic.property`: a galaxy property that is mass-valued in that package's output schema (`mass_to_msun` must know its unit label); a property that is not a mass is not supported.
-- `constraint`: a table of `log10_mass`, `phi` and `sigma_phi`, and the conversion that brings it to the run's conventions.
-- `design`, `noise_model`, `outputs` (empty `core` and `exploratory` lists until a pilot fills them), `discrepancy`, `implausibility`, `criteria` and `emulators`.
+### sensitivity
 
-Then run the stages above on it. The loader's strictness is the checklist: a wrong or missing key fails with its path before anything runs. Keep the model's names in the spec, the constraint table and this worked example only; the package's independence from any model is tested.
+```text
+sensitivity --spec S --emulator ID [--substeps N] [--n 4096] [--draws 100] [--seed 0]
+```
+
+Per supported column of a stored emulator, over the searched box with SubSteps conditioned at one value (`--substeps`, by default the template's; refused for an emulator without a SubSteps input, whose fixed value is used): the first-order and total Sobol indices of the emulator mean (Saltelli design of base sample `--n`, a power of two), the main-effect curve of each input, its classification (moves it: total index >= 0.05; acts only together: total minus first-order >= 0.05 with first-order < 0.05; its range in output units; rising, falling, flat or non-monotonic), and each index's spread over `--draws` joint posterior draws of the latent function (no nugget) on a capped design of at most 2048 points. An input whose total index is below 0.01 in every supported column is inert. Writes `<store>/emulators/<id>/sensitivity-ss<SubSteps>-<settings hash>.json` and a Markdown table per statistic beside it (`.md`), and prints the inert inputs.
+
+- **0**: the analysis is written.
+- **1**: an unknown or altered emulator, one of another reducer set or other inputs, `--substeps` outside the spec's range or given without a SubSteps input, no template `SubSteps`, `--n` not a power of two, a seed above 2^32 - 1, a store that does not exist, a locked store.
+- **2**: a usage mistake (a negative seed, `--draws` below 2, `--n` or `--substeps` below 1).
+
+### region
+
+```text
+region --spec S --fit F --emulator ID [--n 131072] [--seed 0] [--substeps N] [--inert 0.5]
+       [--previous <region.json>] [--propose-wave NAME --runs N --holdout N]
+       [--posterior [--walkers N] [--ess 1000] [--min-draws 200000] [--max-steps 20000]
+                    [--posterior-seed 0] [--truth FILE]]
+```
+
+Re-reads the emulator's training data (refused unless its identity is the recorded one) and evaluates, on a scrambled Sobol sample of `--n` points of the searched parameters (SubSteps conditioned as for `sensitivity`, the inert coordinate at `--inert`), the implausibility of every usable masked column:
+
+```text
+I_k = |E_k - z_k| / sqrt(var_emu_k + nugget_k + V_k + sigma_obs_k^2 + sigma_disc_k^2)
+```
+
+with the emulator's mean, latent variance and nugget, the target's value and sigma, the statistic's discrepancy sigma, and `V_k` the noise variance of the nearest training run in the searched coordinates (an approximation every output states). A point is non-implausible when its second-largest `I_k` is below the fit's `implausibility_cut` (its one `I` with one column). It writes `<store>/regions/<fit id>-<emulator id>-ss<SubSteps>-<settings hash>/region.json` and `region.npz` and prints the volume fraction with its 95% Clopper-Pearson interval, the declared, emulated and usable columns, each parameter's non-implausible range, the shipped point's verdict, the best attainable point when the region is empty (with the `3 / n` upper bound) and, with `--previous`, the relative volume change. A written region is never replaced: a rerun with the same settings is refused before the sample is computed.
+
+- `--propose-wave NAME --runs N --holdout N` stores the proposed sets `NAME` and `NAME-holdout`, drawn from the non-implausible sample, for `run --set` and `emulate --validate`; a refused wave stores neither. Give it in the call that writes the region, and give each wave's region a new `--seed`, since the same seed draws the same points and can repeat earlier waves' run keys.
+- `--posterior` also samples the posterior inside the region (a Gaussian likelihood with the implausibility's variances, each statistic's weight on its chi^2 term; a flat prior in the unit coordinates on the non-implausible region, the whole box when it is empty) with an affine-invariant ensemble sampler (stretch move), until every parameter's effective sample size reaches `--ess` and the retained draws `--min-draws`, or `--max-steps`. It writes `posterior.json` and `posterior-draws.npz` beside `region.json` and prints each parameter's ESS, mean, mode and central intervals (0.68, 0.9, 0.9974), the pairs with `|r| > 0.5`, any shortfall and, with `--truth` (each searched parameter's value in physical units, YAML or JSON), its CDF value on the whole chain and each half. `benchmark`, and `report --region`, need the posterior.
+
+- **0**: the region is written (an empty one included), the wave stored and the posterior written when asked (a posterior short of its targets included, its shortfall printed and recorded).
+- **1**: a check definition given as the fit definition, an unknown, altered or stale emulator, one of another reducer set or inputs, no usable masked column, an invalid `--substeps`, `--n`, seed, `--inert`, `--walkers`, `--posterior-seed` or `--truth`, a region already written with these settings, a `--previous` region unreadable, of another fit or SubSteps, or holding a field that is not finite or in range (refused before anything is written), wave or posterior options outside their form, a wave from an empty region or one with too few points, a wave set name refused or already stored, fewer distinct starts than walkers, a locked store.
+- **2**: a usage mistake (a negative seed, or a count below 1).
+
+### benchmark
+
+```text
+benchmark --spec S --fit F --emulator ID --region DIR [--seeds 1,2,3] [--size N]
+          [--generations 12] [--workers 8] [--score-margin 2] [--score-fraction 0.05]
+          [--width-threshold 0.70] [--r-threshold 0.5]
+```
+
+Runs three particle swarms, one after another, on the real model inside the region's bounding box (the whole box when the region is empty), started from the posterior's draws. Each generation is stored as the proposed set `sw-<hash>-s<seed>-gNN` and run through the store (stored keys reused, a failed one reused as a failure), and each run is scored on its stored reduction:
+
+```text
+score = sum_s w_s sum_{k in mask(s)} (y_k - z_k)^2 / (sigma_obs_k^2 + sigma_disc_s^2 + V_k)
+```
+
+An empty mass-function bin is scored at its count floored at 1; any other column without a value scores `+inf`. The best run of all is labelled consistent or outside by the fit's cut applied to the second-largest implausibility of its real values (no emulator variance), its score is broken down per statistic, and the swarms' agreement is judged: the best scores within `--score-margin` plus `--score-fraction` times the lowest, and each constrained parameter's best values within its posterior 68% interval width (a parameter is constrained when its posterior 90% width is at most `--width-threshold` of its searched range, degenerate when its `|r|` with another exceeds `--r-threshold`). It writes `<store>/benchmarks/<fit id>-<settings hash>/benchmark.json`, whose settings hash also covers the executable, the trees, the reducer set and the scoring code. Its content is deterministic in its inputs, and each input file is recorded by one canonical spelling, so a rerun naming the same files differently writes the same bytes.
+
+- **0**: every run succeeded and `benchmark.json` is written.
+- **1**, before any set is stored: a region directory without `region.json`, `posterior.json` or `posterior-draws.npz`, a region of another fit, emulator, spec file, reducer set or searched parameters, a posterior that is not its region's, an unknown or altered emulator, a stale emulator (its recorded training identity is not the one its training sets give under the current code), a tree type the bench cannot name, `--seeds` not three distinct seeds up to 9999999999, `--generations` above 99, a threshold out of range, a locked store.
+- **2**: a run failed or had no reduction (`benchmark.json` is still written, listing it; to retry, run a new benchmark with new `--seeds`); a swarm stopped after a set is stored (a lock taken between steps, a stored generation that differs from the one recomputed now, a fatal run error, or a rebuild, changed trees or reducer edit between generations), with the seed, generation and reason named; an interruption. In those `benchmark.json` is not written; stored sets and runs remain and are reused.
+
+### check
+
+```text
+check --spec S --check C (--run KEY | --benchmark <benchmark.json>)
+```
+
+Compares one stored run, named by its key or as the best run of a `benchmark.json` of the same spec file, with a check definition's held-back statistics. Per observed point `p` (every matched table row its own point), the residual `(y - z_p) / sqrt(sigma_p^2 + sigma_disc^2 + V)` and its chi^2 (a point whose column has no run value, after the count floor, has chi^2 `+inf`); per statistic, the chi^2 per point and the points beyond 3 sigma against the thresholds (chi^2 per point at most 1.5, no point beyond 3 sigma), and the masked columns without real data. It writes `<store>/checks/<check id>-<run key>/check.json`, never replaced: a rerun giving the same content but for the source paths writes nothing, and one giving other content is refused.
+
+- **0**: `check.json` is written or already holds the same content, whatever the verdicts.
+- **1**: a fit definition given as the check definition, a `--run` that is not 64 lowercase hex digits, a `--benchmark` unreadable, of another layout or spec file or without a best run, a run not stored, verified and reduced under the spec's reducer set, a `check.json` holding other content, a locked store.
+- **2**: a usage mistake (both or neither of `--run` and `--benchmark`).
+
+### confirm
+
+```text
+confirm --spec S --benchmark <benchmark.json> --box FIRST,LAST [--timeout-s 900]
+```
+
+Re-runs a benchmark's best point on another box of tree files (the whole Millennium box, `0,511`, say) and compares it, column by column, with its run on the spec's box. The `benchmark.json` must be the one the store holds in its directory (any spelling of that file is accepted). The point is checked to map to the recorded values and, on the spec's box, to the benchmark's best run key, then stored as the one-row proposed set `cf-<h>` and run on the spec with its box replaced (its own run key and reducer set; a failed earlier attempt is retried). Each column's difference is given in units of the larger noise sigma and written to `<store>/benchmarks/<the benchmark's directory>/confirm-<h>.json`, never replaced: a rerun giving the same comparison writes nothing.
+
+- **0**: the run is verified and reduced, and `confirm-<h>.json` is written or already holds the same comparison.
+- **1**, before the set is stored: a box outside the simulation's files or equal to the spec's own, a `--benchmark` file unreadable, of another layout or spec file, without a best point or not the store's own, a point the spec no longer maps to the recorded values or no longer plans to the best run key (a rebuild, changed tree files or template since the benchmark), a best run not stored, verified and reduced, a tree type the bench cannot name, a `confirm-<h>.json` of another executable, inputs or reducer set or not a confirmation file, a locked store.
+- **2**: a usage mistake (`--box` not two comma-separated non-negative integers, or `--timeout-s` not positive, each before anything is stored); a missing executable or unreadable input; after the set is stored, a failed or unreadable run, a lock or refusal between steps, a changed input, an interruption, or a `confirm-<h>.json` holding another comparison.
+
+### rescore
+
+```text
+rescore --spec S --fit F2 --emulator ID [--n 131072] [--seed 0] [--substeps N]
+```
+
+Answers the benchmark's question again for a second fit definition with no new Mimic run: it recomputes F2's region on the emulator in memory (nothing written under `regions/`), scores every stored run compatible with F2 (every run-key field but the searched parameters' values as the spec gives them now: the model and simulation, the box, the SubSteps value, the executable, the inputs, every held-fixed run-file value; and a reduction under the spec's reducer set), counts the incompatible runs by reason, chooses the best candidate and labels it by F2's consistency rule. It writes `<store>/rescores/<fit id>/rescore.json`, which a rerun replaces (its content changes as the store gains runs), with the store's run count before and after.
+
+- **0**: `rescore.json` is written (no candidate, or an empty region, included).
+- **1**: an unknown or altered emulator, one of another reducer set or inputs, a stale emulator, an invalid `--substeps`, `--n` or seed, a tree type the bench cannot name, a locked store. A run whose record's attempts cannot be read is counted among the incompatible runs, and the scan goes on.
+- **2**: a usage mistake; a missing executable or unreadable input; the store's run count changed during the rescore (nothing written).
+
+### report
+
+```text
+report --spec S --fit F --out DIR [--sensitivity FILE] [--region DIR] [--benchmark FILE]
+       [--check FILE] [--confirm FILE] [--width-threshold 0.70]
+```
+
+Writes up the stored outputs, with no emulator fit and no Mimic run: `report.md` (the parameter table, with each searched parameter's description and reason from the package's `parameter_ranges.yaml`, its range and scale, its posterior 68% and 90% intervals, non-implausible range, 90% width as a fraction of its searched range and its constrained and degenerate flags, and the held values; the shipped point's implausibility and posterior CDF values; the sensitivity tables; the region and a corner figure; the benchmark's label, score breakdown, consistency, agreement and one figure per fitted statistic; the held-back check, with one figure per held-back statistic; the confirmation), `figures/*.png` and `report.json`, under `--out`, which must not exist and may not lie inside the store. Every number is followed by the tag of the one file it comes from, which the report's Sources table resolves to the file's path relative to the store and its SHA-256.
+
+- **0**: `report.md`, `report.json` and the figures are written.
+- **1**, before anything is written: an `--out` that exists or lies inside the store, a `--width-threshold` outside (0, 1], an input file unreadable or not of its command's layout, an input whose spec SHA-256, fit-definition identity, reducer-set identity or searched parameters are not the spec's and fit definition's, a region directory without its four files or whose archives are not the ones its JSON records, inputs that do not belong together (a benchmark of another region, posterior or emulator, a sensitivity analysis of another emulator or not under the store's directory of its emulator, a check of another run than the benchmark's best, a confirmation without `--benchmark` or of another benchmark), a locked store.
+- **2**: a usage mistake; an internal error, a fault in rendering included.
+
+## Extension files
+
+Statistic kinds, target kinds, error models, target functions and column transforms are components, registered by name in a registry built for each spec load: first the built-in modules (`statistic_kinds.py`, `target_kinds.py`, `error_models.py`, `statistic_columns.py`, in the order of `builtin_components.py`), then each file the spec's `extensions` list names, in order. A spec can use only what is built in or what its own extension files register. The core decides everything from a component's declared attributes, never from its name.
+
+An extension file is a Python file inside the repository that defines `register(registry)`. The loader refuses a path that does not resolve to a `.py` file inside the repository or whose spelling differs from the names on disk, hashes the file's bytes, executes those bytes, and calls `register`; an exception, a missing `register` or a file that registers nothing is refused (`ExtensionError`, exit 1). An extension file may import the standard library, numpy, scipy and `mimic_bench`, and nothing else (the hash covers only its own bytes). A file that registers a statistic kind may register nothing else, so only reduction-side files reach the reducer-set identity. `specs/extensions/double_schechter.py` is the shipped example: it registers the target function `double_schechter` used by `specs/sham-calibration.yaml`.
+
+The contracts each component is written against are the module docstrings of `mimic_bench/extensions.py` (the registry, the loader, and the statistic-kind contract with its units boundary) and `mimic_bench/component_contracts.py` (target kinds, error models, target functions and column transforms). This manual does not teach writing a component; those docstrings are the reference.
+
+## What invalidates what
+
+Each stored output is keyed or checked by identities that hash what it rests on, so a change invalidates exactly what depends on it:
+
+| Change | Invalidates | What to do |
+|---|---|---|
+| A rebuilt `./mimic`, or changed tree files or scale-factor list | Every run key (the executable's and the inputs' SHA-256 are in it); a benchmark's directory | New runs (`run` makes them); a benchmark needs new `--seeds`, since the same seeds reuse the stored sets and stop where a generation diverges; `confirm` refuses a benchmark whose best key the spec no longer plans. |
+| The template, a switch, a held parameter, a snapshot added to any statistic | Every run key (the run file's SHA-256 is in it) | New runs. |
+| A statistic's model-side definition, or the reduction code (`reducers.py`, `reduction.py`, `statistics.py`, `statistic_kinds.py`, `extensions.py`, `observations/mimic_observations.py`, Mimic's two helpers, an extension file registering a statistic kind used) | The reducer-set identity, so every stored reduction, every emulator trained on it and everything built on them | `run` re-reduces kept output or re-runs; then refit the emulator and recompute the region. |
+| A column transform or the training code (`statistic_columns.py`, `training.py`, `component_contracts.py`, an extension file registering a transform used) | The training identity (not the reducer set) and the scoring code's SHA-256 | Refit the emulator (`emulate`) and recompute the region with its posterior (`region --posterior`): `region`, `benchmark` and `rescore` refuse an emulator whose recorded training identity is not the one its training sets give now, and new `--seeds` alone would reuse the stale region. |
+| The fit definition, a target, a table or sidecar, or the fit code (`fit_definition.py`, `target_kinds.py`, `error_models.py`, `component_contracts.py`, an extension file registering a target kind, target function or error model used) | The fit-definition identity, so its regions and benchmarks | Recompute the region; a benchmark refuses a region of another fit-definition identity. No new run is needed: none of these is in the reducer-set identity, so no stored reduction changes. |
+| A new run in a training set | The training identity of an emulator trained on that set | Refit; `region`, `benchmark` and `rescore` refuse the old emulator. |
+
+A written `region.json`, `posterior.json`, `check.json` or `confirm-<h>.json` is never replaced: a rerun that would change its content is refused, or (for a region) writes to a new directory. `benchmark.json` is deterministic in its inputs, so a rerun rewrites the same bytes, and a change to what its runs or scores rest on gives a new directory. `validation-<set>.json` and `rescore.json` are replaced by a rerun.
 
 ## Controls and tests
 
@@ -228,29 +426,23 @@ Run the suite from the repository root:
 make tests-bench
 ```
 
-It runs the unittest suite under `bench/mimic-bench/tests/` through `tests/framework/unittest_runner.py`, so each test case emits a Mimic result marker, exactly as `make tests-converter` does; it takes about 5 minutes, is manual and is not part of `make tests` (CI runs it). It uses `mimic_venv/bin/python3` when present. Run it when a change touches `bench/`, the run-file keys the bench writes or verifies, the `RunProperties` or `metadata/version_info.json` fields a run records, the output schema, or `plot/mimic-plot/hdf5_reader.py` or `plot/mimic-plot/output_schema.py`.
+It runs the unittest suite under `bench/mimic-bench/tests/` through `tests/framework/unittest_runner.py`, so each test case emits a Mimic result marker, as `make tests-converter` does. It is manual and not part of `make tests` (CI runs it), and is independent of `MODEL` and `SIMULATION`. Run it when a change touches `bench/`, the run-file keys the bench writes or verifies, the `RunProperties` or `metadata/version_info.json` fields a run records, the output schema, or `plot/mimic-plot/hdf5_reader.py` or `plot/mimic-plot/output_schema.py`.
 
-Most tests need no Mimic run: they use synthetic captures, and the few that read a Mimic file (a run-file template, the helper modules) read the files of the checkout they live in. **The tests that run `./mimic` skip, with their reason, when it is not built or the simulation's tree files are absent**: the capture tests of `test_capture.py` skip as a class unless `./mimic` is an executable file and every `<tree_name>.<n>` file of the shipped spec's simulation exists. A skip is not a pass for those paths; build Mimic for the spec's model and simulation first to exercise them. A test that needs `shasum` skips if it is not installed.
+Most tests run no Mimic: they drive the commands with a fake Mimic (a stand-in repository root whose `./mimic` is a test script), synthetic stores and the test spec `tests/specs/mini-store-test.yaml`, and read the checkout's own templates, metadata and tables. **Two classes run the real `./mimic`**: `TestVerificationWithMimic` (`tests/test_capture.py`) and `TestStoreWithMimic` (`tests/test_store.py`). They skip, with their reason, unless `./mimic` is an executable built for `sage16` on `mini-millennium` and the test spec's mini-Millennium tree files exist. A skip is not a pass for those paths: build `make MODEL=sage16 SIMULATION=mini-millennium` first to exercise them.
 
-Three kinds of control run through the same `analyse` stage on synthetic captures whose counts are Poisson draws about a smooth expected count, so that the declared noise model is true of them:
-
-- a **known-good** capture that must pass for both emulators;
-- a **known-bad** capture, whose holdout is corrupted by a smooth multiplicative error, that must fail calibration for both;
-- **planted defects** on the known-good fits that no verdict may pass: a predictive variance scaled by 0.5 or by 10 must be a `fail`, and a constraint left without its h^3 conversion, or with two distant outputs swapped, must be an `error`. The criteria judge the emulators, not the constraint's labels, so a swap of two adjacent outputs, or a scaling of the emulator's own variance alone where the declared count noise dominates the predictive variance, can still pass; the test documents both. The known-good capture with one run marked unverified must also be an `error`.
-
-The emulators have their own known-good control, a smooth six-input function with five active inputs and one inert one, and a count-noise control that checks the declared Poisson term makes them calibrated across counts. A second-model dry run generates a design and a run file, without running it, from another package's template.
+The tests pair known-good with known-bad controls: for example, a refused input exits 1 beside a correct one that is accepted, a stored run is reused beside a changed input that re-keys it, and a held-back statistic is refused by a fit definition beside its acceptance by a check definition. `tests/test_package.py` checks that no file under `mimic_bench/` names a model, parameter, property or paper, and `tests/test_removed.py` that no module imports, and no command offers, a feature the bench no longer has.
 
 ## Limits
 
-- **One kind of statistic.** A mass function of one mass-valued property at one snapshot over every galaxy where that property is positive, with no other selection. A model constrained by clustering, halo occupation or a scaling relation, or by a property that is not a mass, needs another statistic function. Mimic's `hod` package, for example, has no stellar mass.
-- **One shape of constraint.** A value with a symmetric error per bin. Asymmetric errors and upper limits are not read.
-- **One noise model.** `poisson_log10` is the only kind; a statistic whose noise is not a count's needs another.
-- **Continuous parameters only.** A package with nothing continuous to vary has nothing to emulate; one emulator is fitted per structure of a pipeline.
-- **One wave.** One pilot, one training set and one holdout set; no refocusing over several waves, no constraint set shared with Mimic's figures and no comparison between model structures.
-- **Whole-box runs only.** Every tree file of the simulation, because the statistic's volume is the whole box. `capture` checks the per-file layout only for `lhalo_binary` trees; `consistent_trees_ascii`, `consistent_trees_hdf5` and `horizontal_hdf5` rest on Mimic's reader and the run file's range, and any other `tree_type` (`lhalo_hdf5`, a per-file reader the bench does not check) is refused.
-- **No second model has been run.** The tool's independence from the model rests on the absence of model names in the code and on the test that builds a design and a run file for another package without running it.
-- **Not bit-for-bit reproducible across machines.** The linear-algebra library can return results that differ in the last bits for identical calls, so a reanalysis is expected to agree with an earlier one to within that, not to the last digit; `context.json` and `verdict.json` record the library versions in use.
-- **A verdict is relative to its spec.** A `pass` is relative to the spec's criteria on one holdout; it judges the emulators' variance, not the model's agreement with the data, and a capture is a measurement of one Mimic build (its commit is recorded in `context.json`).
+- **Two tree types.** The store can name the tree files of `lhalo_binary` and `horizontal_hdf5` runs only; any other `tree_type` is refused before any run. A `horizontal_hdf5` spec runs the simulation's whole file range.
+- **Three built-in statistic kinds.** A mass function, a binned median and a density, of properties in mass or `Msun/yr` units; anything else needs an extension file.
+- **The emulator's answers describe the emulator.** Sensitivity, the region and the posterior are computed on the emulator, whose validation is reported but judged against no built-in threshold. In the region and the posterior, a point's noise variance is the nearest training run's, an approximation every output states; the likelihood is therefore piecewise constant in it.
+- **An emulator is exact to the bytes of its fit.** The same data refitted in another process (more `--workers`, another machine) may round differently and give another id for an emulator whose predictions agree to rounding.
+- **Loading an emulator unpickles code.** The bench checks the scikit-learn and joblib versions and every model file's SHA-256 first, but load only emulators the bench wrote into a store you trust.
+- **The hash cache trusts size and modification time.** A tree file replaced by one of the same size and modification time keeps its cached SHA-256.
+- **A stale lock stays.** A lock left by a crash or SIGKILL is never removed by the bench.
+- **The manifest covers runs and designs only**, and is not verified when a command starts; the analyses' files record the SHA-256 of what they rest on instead.
+- **The shipped fit and check definitions are provisional**, and the `sage26` and `sham` specs are checks of the bench, not calibrations; their headers say so.
 
 ## Module map
 
@@ -258,20 +450,37 @@ All modules are in `bench/mimic-bench/mimic_bench/`; `mimic-bench.py` is a thin 
 
 | Module | Role |
 |---|---|
-| `cli.py` | The stages' argument parser, exit statuses and error reporting. |
-| `spec.py` | Spec loading and strict validation, YAML 1.2 scalars, the noise model's variance. |
-| `constraints.py` | The constraint table and its conversion to the comparison space. |
-| `design.py` | The design: defaults, corners, Latin-hypercube points; external design tables. |
-| `runfile.py` | Run files from the template, the overrides and a design row; the template checks. |
-| `capture.py` | Running, verifying and counting evaluations; `context.json` and the CSVs; output selection. |
-| `statistics.py` | The statistic's counts per bin, the selection rule, and the import of Mimic's helpers. |
-| `provenance.py` | Hashing of the inputs, the request hash, the package and library records. |
-| `manifest.py` | The two manifests and the capture's CSV and JSON readers. |
-| `emulator.py` | The two emulators (`gaussian_process`, `bayes_linear`) behind one interface. |
-| `diagnostics.py` | Predictions with their noise, standardised errors and the per-output criteria. |
-| `implausibility.py` | Implausibility, the rejection rule, the false-exclusion rate and the non-implausible fraction. |
-| `analyse.py` | The `analyse` stage: capture checks, fits, judgement, verdict and verdict tables. |
-| `supplementary.py`, `tables.py`, `figures.py` | The supplementary tables, every table's schema, and the figures drawn from the tables. |
+| `cli.py` | The commands' argument parser, exit statuses and error reporting. |
+| `calibration_spec.py` | Loading and validating a calibration spec; the box, SubSteps, parameters, switches, statistics and targets; `with_box`. |
+| `yaml_loading.py` | The strict YAML 1.2 core-schema loader and the parameter scales. |
+| `metadata.py` | A package's `parameter_ranges.yaml`. |
+| `design.py` | Sobol design sets, their CSV, and proposed sets. |
+| `runfile.py` | Run files from the template and a design row; the template checks. |
+| `store.py` | The run store and the `run` command: run keys, inputs, reuse, records, proposed sets, the manifest and the lock. |
+| `capture.py` | Verifying a run, naming its tree files, and running `./mimic` in process groups. |
+| `manifest.py` | The SHA-256 manifest format, writer, parser and checker. |
+| `provenance.py` | The SHA-256 of the bytes read. |
+| `statistics.py` | Mimic's `hdf5_reader` and `output_schema`, imported from their hashed bytes; a property's unit label. |
+| `reduction.py` | Reducing a run to the spec's statistics; the reducer-set identity. |
+| `reducers.py` | The pure reducers (mass function, binned median, density, sums) and their units. |
+| `extensions.py` | The component registry, the extension loader and the statistic-kind contract. |
+| `component_contracts.py` | The target-kind, error-model, target-function and column-transform contracts; a statistic's columns. |
+| `builtin_components.py` | The built-in component modules, in registration order. |
+| `statistic_kinds.py` | The built-in statistic kinds. |
+| `target_kinds.py` | The built-in `table` and `analytic` targets, conversions and witnesses. |
+| `error_models.py` | The built-in error models. |
+| `statistic_columns.py` | The built-in column transforms: a stored reduction as training values and noise variances. |
+| `fit_definition.py` | Fit and check definitions and their identities. |
+| `training.py` | Training data from the store; the training identity; one run's columns. |
+| `multi_emulator.py` | The multi-output Gaussian-process emulator, its storage and the `emulate` command. |
+| `validation.py` | Validating an emulator on a held-out set (`emulate --validate`). |
+| `sensitivity.py` | Sobol indices, main effects and their posterior spread (`sensitivity`). |
+| `region.py` | Implausibility, the non-implausible region and waves (`region`). |
+| `posterior.py` | The likelihood, prior, ensemble sampler and summaries (`region --posterior`). |
+| `swarm.py` | The particle swarm. |
+| `benchmark.py` | The score, the consistency label, the benchmark, the held-back check and the confirmation (`benchmark`, `check`, `confirm`). |
+| `rescore.py` | Rescoring the stored runs under a second fit definition (`rescore`). |
+| `report.py` | The report, its figures and its sources (`report`). |
 
 ## Documentation Directory
 
@@ -279,6 +488,7 @@ All modules are in `bench/mimic-bench/mimic_bench/`; `mimic-bench.py` is a thin 
 - [docs/USER-GUIDE.md](../../docs/USER-GUIDE.md): installation, run configuration, output analysis, plotting, and troubleshooting
 - [docs/DEVELOPER-GUIDE.md](../../docs/DEVELOPER-GUIDE.md): extending models, modules, simulations, properties, tests, and generated metadata
 - [docs/STYLE-GUIDE.md](../../docs/STYLE-GUIDE.md): naming, comments, documentation, metadata, tests, and review conventions
+- [observations/README.md](../../observations/README.md): the observational tables and their reader
 - [plot/mimic-plot/README.md](../../plot/mimic-plot/README.md): plotting manual
 - [convert/mimic-convert/README.md](../../convert/mimic-convert/README.md): merger-tree converter manual
 - [tests/README.md](../../tests/README.md): test-suite quick reference

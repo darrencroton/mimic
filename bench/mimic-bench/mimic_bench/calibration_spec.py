@@ -71,11 +71,20 @@ replaces a searched parameter's range, scale or both (never neither) and must le
 default inside a valid range; a switch may not also have a declared range; the simulation's box
 size must be in Mpc/h; each kind and target kind refuses what its own documentation lists.
 
-YAML scalars resolve by the YAML 1.2 core schema, and a repeated or non-scalar key is refused, by
-the bench's strict loader (:class:`mimic_bench.spec._CoreSchemaLoader`).
+The box must lie within the simulation's file range (``simulation_info.yaml``'s
+``input.first_file`` to ``input.last_file``). When the runs' tree type (``input.tree_type`` of the
+template's ``input`` block merged over ``simulation_info.yaml``'s, the block the run files resolve
+to; compared case-insensitively) is :data:`~mimic_bench.capture.HORIZONTAL_TREE_TYPE`, whose reader
+derives its file set from the scale-factor list and ignores the file range, the box must be the
+simulation's whole file range: a partial box would compute a volume that is a fraction of what the
+runs read.
 
-A loaded spec's box can be replaced in memory (:func:`with_box`), validated and its volume computed
-as the spec's own box is; the ``confirm`` command runs a benchmark's best point so on another box.
+YAML scalars resolve by the YAML 1.2 core schema, and a repeated or non-scalar key is refused, by
+the bench's strict loader (:class:`mimic_bench.yaml_loading.CoreSchemaLoader`).
+
+A loaded spec's box can be replaced in memory (:func:`with_box`), validated (the whole-range rule
+above included) and its volume computed as the spec's own box is; the ``confirm`` command runs a
+benchmark's best point so on another box.
 
 Every problem raises :class:`CalibrationSpecError`, a ``ValueError`` whose message starts with the
 spec file and names the dotted key at fault (for example ``statistics[0].target.conversion.x
@@ -102,6 +111,7 @@ from types import ModuleType
 from typing import Any, Callable, NoReturn, Sequence
 
 import yaml
+from mimic_bench.capture import HORIZONTAL_TREE_TYPE
 from mimic_bench.component_contracts import CoordinateContext, target_columns
 from mimic_bench.extensions import (
     STATISTIC_KIND,
@@ -115,7 +125,7 @@ from mimic_bench.extensions import (
     resolve_extension_path,
 )
 from mimic_bench.metadata import MetadataError, ParameterRange, read_parameter_ranges
-from mimic_bench.spec import SCALES, SpecError, _CoreSchemaLoader
+from mimic_bench.yaml_loading import SCALES, CoreSchemaLoader, SpecError
 
 OBSERVATIONS_MODULE = Path(__file__).resolve().parents[3] / "observations" / "mimic_observations.py"
 """The repository's observations reader, imported from where it lives (never copied)."""
@@ -384,7 +394,12 @@ class CalibrationSpec:
 
 @dataclass(frozen=True)
 class _SimulationInfo:
-    """What the loader reads from a simulation package's metadata."""
+    """What the loader reads from a simulation package's metadata.
+
+    ``tree_type`` is ``input.tree_type`` as ``simulation_info.yaml`` gives it (None when absent);
+    the runs' tree type is the template's, when its ``input`` block gives one, over it
+    (:func:`_tree_type`).
+    """
 
     first_file: int
     last_file: int
@@ -393,6 +408,7 @@ class _SimulationInfo:
     scale_factors: tuple[float, ...]
     info_path: Path
     a_list_path: Path
+    tree_type: Any = None
 
 
 def load_calibration_spec(path: Path, repo_root: Path) -> CalibrationSpec:
@@ -423,7 +439,7 @@ def load_calibration_spec(path: Path, repo_root: Path) -> CalibrationSpec:
             f"{path}: cannot read calibration spec ({exc.strerror})"
         ) from exc
     try:
-        raw = yaml.load(data.decode("utf-8"), Loader=_CoreSchemaLoader)  # a SafeLoader subclass
+        raw = yaml.load(data.decode("utf-8"), Loader=CoreSchemaLoader)  # a SafeLoader subclass
     except (UnicodeDecodeError, yaml.YAMLError, SpecError) as exc:
         raise CalibrationSpecError(f"{path}: not a valid calibration spec ({exc})") from exc
     from mimic_bench.builtin_components import register_builtins  # here, so no import loop
@@ -438,21 +454,29 @@ def with_box(spec: CalibrationSpec, first_file: Any, last_file: Any) -> Calibrat
     """A loaded spec with its box replaced by tree files ``first_file`` to ``last_file``.
 
     Everything else is the spec's own. The new box is validated against the simulation's file
-    range and its volume computed from the simulation's metadata exactly as a spec's ``box`` is
-    (re-read from ``<repo_root>/simulations/<sim>/simulation_info.yaml``), so the run file's
+    range and the runs' tree type, and its volume computed from the simulation's metadata, exactly
+    as a spec's ``box`` is (re-read from ``<repo_root>/simulations/<sim>/simulation_info.yaml``
+    and the template), so the run file's
     ``input`` block, the run key (which hashes the first and last file) and the reducer-set
     identity (whose definition records the volume) all follow the new box. The spec's
     ``source`` is unchanged: the result is a spec built in memory, not a file.
 
     Raises:
-        CalibrationSpecError: If either file is not a non-negative integer or the box is not
+        CalibrationSpecError: If either file is not a non-negative integer, the box is not
             within the simulation's files (``first_file <= last_file`` inside its
-            ``input.first_file`` to ``input.last_file``), naming the spec and the simulation's
-            metadata.
+            ``input.first_file`` to ``input.last_file``), or the runs' tree type is
+            :data:`~mimic_bench.capture.HORIZONTAL_TREE_TYPE` and the box is not the whole file
+            range (the template and the simulation's metadata re-read for its tree type), naming
+            the spec and the simulation's metadata.
     """
     try:
         simulation = _read_simulation(Path(spec.repo_root), spec.simulation)
-        box = _parse_box({"first_file": first_file, "last_file": last_file}, simulation)
+        content = _read_yaml(Path(spec.template), "run-file template", "template")
+        box = _parse_box(
+            {"first_file": first_file, "last_file": last_file},
+            simulation,
+            _tree_type(content, simulation),
+        )
     except _Refusal as exc:
         raise CalibrationSpecError(f"{spec.source}: overriding the box: {exc}") from exc
     return dataclasses.replace(spec, box=box)
@@ -556,7 +580,7 @@ def _read_yaml(path: Path, what: str, key: str) -> Any:
     """Read one repository YAML file with the strict loader, refusing under ``key``."""
     try:
         text = path.read_bytes().decode("utf-8")
-        return yaml.load(text, Loader=_CoreSchemaLoader)  # a SafeLoader subclass
+        return yaml.load(text, Loader=CoreSchemaLoader)  # a SafeLoader subclass
     except OSError as exc:
         raise _Refusal(f"{key}: cannot read {what} {path} ({exc.strerror})") from exc
     except (UnicodeDecodeError, yaml.YAMLError, SpecError) as exc:
@@ -592,8 +616,11 @@ def _observations() -> ModuleType:
 # The repository side: template, simulation metadata and tables.
 
 
-def _read_template(raw: Any, repo_root: Path, model: str, simulation: str) -> tuple[Path, dict]:
-    """Resolve the template, check its model and simulation, and return it with its parameters."""
+def _read_template(
+    raw: Any, repo_root: Path, model: str, simulation: str
+) -> tuple[Path, dict, dict]:
+    """Resolve the template, check its model and simulation, and return it with its parameters
+    and its whole content (as the strict loader reads it)."""
     text = _text(raw, "template")
     if Path(text).is_absolute():
         raise _Refusal(f"template: must be relative to the repository root, found {text!r}")
@@ -609,7 +636,17 @@ def _read_template(raw: Any, repo_root: Path, model: str, simulation: str) -> tu
     parameters = _dig(content, ("modules", "parameters"))
     if not isinstance(parameters, dict):
         raise _Refusal(f"template: {template} has no modules.parameters mapping")
-    return template, parameters
+    return template, parameters, content
+
+
+def _tree_type(template_content: Any, simulation: _SimulationInfo) -> Any:
+    """The runs' ``input.tree_type``: the template's ``input`` block merged over the simulation's
+    (the template's value when it gives one, else ``simulation_info.yaml``'s; None when neither
+    does), as the run files resolve it."""
+    template_input = _dig(template_content, ("input",))
+    if isinstance(template_input, dict) and "tree_type" in template_input:
+        return template_input["tree_type"]
+    return simulation.tree_type
 
 
 def _read_simulation(repo_root: Path, simulation: str) -> _SimulationInfo:
@@ -674,14 +711,21 @@ def _read_simulation(repo_root: Path, simulation: str) -> _SimulationInfo:
         scale_factors=tuple(scale_factors),
         info_path=info_path,
         a_list_path=a_list_path,
+        tree_type=_dig(info, ("input", "tree_type")),
     )
 
 
 # Sections.
 
 
-def _parse_box(raw: Any, simulation: _SimulationInfo) -> Box:
-    """Validate ``box`` against the simulation's file range and compute its volume."""
+def _parse_box(raw: Any, simulation: _SimulationInfo, tree_type: Any) -> Box:
+    """Validate ``box`` against the simulation's file range and compute its volume.
+
+    ``tree_type`` is the runs' tree type (:func:`_tree_type`): for
+    :data:`~mimic_bench.capture.HORIZONTAL_TREE_TYPE` (compared case-insensitively), whose reader
+    reads every snapshot file of the scale-factor list whatever the file range, the box must be
+    the simulation's whole file range.
+    """
     raw = _mapping(raw, "box")
     _check_keys(raw, "box", ("first_file", "last_file"))
     first = _integer(raw["first_file"], "box.first_file", minimum=0)
@@ -690,6 +734,18 @@ def _parse_box(raw: Any, simulation: _SimulationInfo) -> Box:
         raise _Refusal(
             f"box: files {first}-{last} must satisfy {simulation.first_file} <= first_file <= "
             f"last_file <= {simulation.last_file} ({simulation.info_path} input block)"
+        )
+    whole = (simulation.first_file, simulation.last_file)
+    if (
+        isinstance(tree_type, str)
+        and tree_type.lower() == HORIZONTAL_TREE_TYPE
+        and (first, last) != whole
+    ):
+        raise _Refusal(
+            f"box: files {first}-{last} are not the simulation's whole file range "
+            f"{whole[0]}-{whole[1]} ({simulation.info_path} input block); the runs' tree type "
+            f"{tree_type!r} reads every snapshot file of the scale-factor list whatever the file "
+            "range, so a partial box would give a volume that is not the one the runs read"
         )
     n_files = last - first + 1
     total_files = simulation.last_file - simulation.first_file + 1
@@ -1319,11 +1375,11 @@ def _parse(
         )
     model = _text(raw["model"], "model")
     simulation_name = _text(raw["simulation"], "simulation")
-    template, template_parameters = _read_template(
+    template, template_parameters, template_content = _read_template(
         raw["template"], repo_root, model, simulation_name
     )
     simulation = _read_simulation(repo_root, simulation_name)
-    box = _parse_box(raw["box"], simulation)
+    box = _parse_box(raw["box"], simulation, _tree_type(template_content, simulation))
     held_fixed: list[HeldValue] = []
     substeps = None
     if "substeps" in raw:

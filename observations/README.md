@@ -55,4 +55,4 @@ Every table's sidecar has `checked: "not checked: the paper was not consulted"`:
 
 The SAGEswarm CSVs were converted from whitespace-delimited text with the values unchanged; each CSV's comment lines say so.
 
-`bench/mimic-bench/constraints/baldry2008_smf.csv` and `bench/mimic-bench/specs/sage16-smf.yaml` hold a separate copy of the Baldry table and conversion. The bench keeps that copy until it is rebuilt: the bench's package and spec do not read this directory, and a bench test checks the bench's copy against the Baldry values held elsewhere in the repository.
+The bench (`bench/mimic-bench/`) reads its observation tables from this directory, through `mimic_observations.py`: a calibration spec's table target names a table by its stem and declares, with its witnesses, the conversion it applies.

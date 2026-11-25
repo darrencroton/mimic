@@ -33,7 +33,10 @@ The ``table`` target reads ``observations/<table>.csv`` and its sidecar with
   error role (``y``, ``err``, ``err_low``, ``err_high``) and every further column has a scale
   (:attr:`Conversion.scale`): ``linear`` for ``convert_density``, ``log10`` for
   ``convert_log_density`` or ``convert_log_mass``, and, for ``none``, the required ``scale:
-  linear | log10``. The coordinate role ``x`` takes no ``scale``;
+  linear | log10``. The coordinate role ``x`` takes no ``scale``. An error column (``err``,
+  ``err_low``, ``err_high`` or a ``columns`` entry) is a difference of values, which a log
+  function's shift (:data:`LOG_FUNCTIONS`) does not convert, so one given a log function is
+  refused; ``none`` and ``convert_density`` are accepted;
 * further columns: the optional ``columns: {<column>: <conversion entry>}`` declares further table
   columns (error columns an error model reads), each converted as a role is, ``scale`` required
   for ``none``; a column already named by a role is refused;
@@ -145,7 +148,12 @@ CONVERSION_FUNCTIONS = ("convert_log_mass", "convert_density", "convert_log_dens
 """The conversions a table column may declare (``none`` leaves it as the table has it)."""
 
 LOG_FUNCTIONS = ("convert_log_mass", "convert_log_density")
-"""The conversions of a log10 column; their witnesses agree to an absolute tolerance."""
+"""The conversions of a log10 column, which shift its value; their witnesses agree to an absolute
+tolerance. An error column may not take one (:data:`ERROR_ROLES`)."""
+
+ERROR_ROLES = ("err", "err_low", "err_high")
+"""The roles naming an error column. They, and every further column (``columns``, role
+``columns.<name>``), hold differences of values, which a log function's shift does not convert."""
 
 FUNCTION_SCALES = {
     "convert_density": "linear",
@@ -378,6 +386,13 @@ def _parse_conversion(
         ctx.refuse(
             f"{key}.function",
             f"must be one of {', '.join(CONVERSION_FUNCTIONS)}, found {function!r}",
+        )
+    if function in LOG_FUNCTIONS and (role in ERROR_ROLES or role.startswith("columns.")):
+        ctx.refuse(
+            f"{key}.function",
+            f"{function} shifts a log10 value, but column {column!r} is an error column, a "
+            "difference of values, which a shift does not convert; an error column takes none "
+            "or convert_density",
         )
     sidecar_h_power = next(e["h_power"] for e in meta["columns"] if e["name"] == column)
     numeric_sidecar = _is_number(sidecar_h_power)

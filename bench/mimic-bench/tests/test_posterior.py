@@ -43,7 +43,7 @@ import mimic_bench.cli as cli  # noqa: E402
 import mimic_bench.region as region_module  # noqa: E402
 from common import assert_approx  # noqa: E402
 from mimic_bench.component_contracts import ObservedColumn  # noqa: E402
-from mimic_bench.fit_definition import FitDefinition, FitStatistic  # noqa: E402
+from mimic_bench.fit_definition import CheckDefinition, FitDefinition, FitStatistic  # noqa: E402
 from mimic_bench.posterior import (  # noqa: E402
     ABOVE,
     AGREE,
@@ -63,6 +63,7 @@ from mimic_bench.posterior import (  # noqa: E402
     autocorrelation,
     choose_starts,
     classify,
+    column_weights,
     default_split_bounds,
     log_likelihood,
     log_prior,
@@ -203,6 +204,33 @@ class DiscPosteriorCase(AnalyticCase):
     def disc(self, var_emu=1.0, n=1024):
         emulator = FakeEmulator(self.inputs, self.columns, disc_mean, [var_emu] * 2, [0.0, 0.0])
         return emulator, region(emulator, self.training, self.fit, n, 7, 20, 0.25)
+
+
+class TestCheckDefinitionRefused(DiscPosteriorCase):
+    """R12: the likelihood, the prior and the weights refuse a check definition passed where a fit
+    definition is needed (PosteriorError, exit 1 through the command line), naming the type found,
+    before anything is predicted; the same calls with the fit definition are the known-good."""
+
+    def test_known_bad_a_check_definition_is_refused_by_name(self):
+        emulator, result = self.disc()
+        check = CheckDefinition(Path("held.yaml"), "held", (), "c" * 64, {}, self.spec)
+        emulator.predicted.clear()
+        point = [[0.5, 0.5, U_SUBSTEPS_20, 0.25]]
+        calls = (
+            ("the likelihood", lambda: log_likelihood(emulator, self.training, check, point)),
+            ("the posterior's prior", lambda: prior_region(emulator, self.training, check, result)),
+            ("the posterior's weights", lambda: column_weights(check, None)),
+        )
+        for what, call in calls:
+            with self.subTest(what=what):
+                with self.assertRaises(PosteriorError) as caught:
+                    call()
+                message = str(caught.exception)
+                self.assertIn(f"{what} needs a fit definition, found a CheckDefinition", message)
+                self.assertIn("'held' (held.yaml)", message)
+        self.assertEqual(emulator.predicted, [])
+        self.assertTrue(np.isfinite(log_likelihood(emulator, self.training, self.fit, point)[0]))
+        self.assertFalse(prior_region(emulator, self.training, self.fit, result).empty)
 
 
 class TestLogPrior(DiscPosteriorCase):

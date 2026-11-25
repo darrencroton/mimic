@@ -17,6 +17,7 @@ The stored values (:func:`stored_k0`, :func:`stored_k1`) are chosen so that each
 can be worked out by hand: ``LOG10E^2`` = log10(e)^2 = 0.4342944819032518^2 = 0.18861169701161387.
 """
 
+import json
 import math
 import os
 import shutil
@@ -31,8 +32,10 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import mimic_bench.training as training  # noqa: E402
 from common import (  # noqa: E402
+    MALFORMED_ATTEMPTS,
     REPO_ROOT,
     assert_approx,
+    malform_record,
     tmp_path,
     write_proposed_design,
     write_store_design,
@@ -46,6 +49,7 @@ from mimic_bench.reduction import CODE_FILES as REDUCTION_CODE_FILES  # noqa: E4
 from mimic_bench.reduction import reducer_set_identity  # noqa: E402
 from mimic_bench.statistic_columns import LOG10E, MEDIAN_EFFICIENCY  # noqa: E402
 from mimic_bench.statistics import load_mimic_helpers  # noqa: E402
+from mimic_bench.store import MALFORMED_RECORD  # noqa: E402
 from mimic_bench.training import (  # noqa: E402
     NO_REDUCTION,
     NO_RUN,
@@ -264,7 +268,37 @@ class TestRowsAndRuns(StoreCase):
             record = {"attempts": [{"status": "verified"}, attempt]}
             with self.subTest(attempt=attempt):
                 self.assertEqual(StoreCommand._run_passed(record), passed)
-                self.assertEqual(training._run_passed(record), (passed, attempt["status"]))
+                self.assertEqual(
+                    training._run_passed(self.store, K1, record), (passed, attempt["status"])
+                )
+        # A record that cannot be read at all: not passed, with no status (None, as before R13).
+        self.assertEqual(training._run_passed(self.store, K1, None), (False, None))
+
+    def test_known_bad_a_malformed_record_is_excluded_and_named(self):
+        """R13: K1's record (verified; it lists a-0002) with its attempts in each shape no reader
+        can read is a failed run, never a crash: training excludes a-0002 naming the record (the
+        other rows still train), run_columns refuses it naming the record, and the record's bytes
+        are unchanged. The known-good control is K1 as written, trained on."""
+        self.assertIn(TrainingRun(K1, "a", "a-0002"), self.data(sets=("a",)).runs)
+        path = self.store / "runs" / K1 / "record.json"
+        named = f"{MALFORMED_RECORD}: {path}"
+        original = path.read_bytes()
+        for shape in MALFORMED_ATTEMPTS:
+            with self.subTest(shape=shape):
+                written = malform_record(self.store, K1, shape)
+                passed, reason = training._run_passed(self.store, K1, json.loads(path.read_text()))
+                self.assertFalse(passed)
+                self.assertTrue(reason.startswith(named), reason)
+                self.assertIn("archive", reason)
+                data = self.data(sets=("a",))
+                entry = next(e for e in data.excluded if e.row_id == "a-0002")
+                self.assertEqual(entry.keys, (K1,))
+                self.assertTrue(entry.reason.startswith(named), entry.reason)
+                self.assertIn(TrainingRun(K0, "a", "a-0000"), data.runs)
+                with self.assertRaisesRegex(TrainingError, f"run {K1}: {MALFORMED_RECORD}: "):
+                    training.run_columns(self.spec, self.store, K1, ["frac"])
+                self.assertEqual(path.read_bytes(), written)
+                path.write_bytes(original)
 
     def test_known_bad_refused_requests(self):
         """No set, a repeated set, an unknown set, a set the store holds no design for, a stored
@@ -302,6 +336,78 @@ class TestRowsAndRuns(StoreCase):
             "--retry-failed",
         ):
             self.assertIn(fragment, message)
+
+
+class TestOneExecutable(StoreCase):
+    """The rows trained on are the runs of one executable (R13): runs of two executables across
+    rows are refused, naming each with its count of runs."""
+
+    EXE_A = "a" * 64
+    EXE_B = "b" * 64
+
+    def write_runs(self, k0=None, k1=None, executables=(None, None)):
+        """The fixture's runs, K0 and K1 (the usable ones) recorded with ``executables``."""
+        identity = self.identity
+        write_store_run(
+            self.store,
+            K0,
+            [("a", "a-0000"), ("a", "a-0001")],
+            k0 or stored_k0(),
+            identity,
+            executable=executables[0],
+        )
+        write_store_run(
+            self.store,
+            K1,
+            [("a", "a-0002")],
+            k1 or stored_k1(),
+            identity,
+            executable=executables[1],
+        )
+
+    def test_known_good_one_executable_is_recorded(self):
+        """K0 and K1 both by EXE_A: the data names it."""
+        self.write_runs(executables=(self.EXE_A, self.EXE_A))
+        self.assertEqual(self.data(sets=("a",)).executable_sha256, self.EXE_A)
+
+    def test_records_naming_no_executable_give_none(self):
+        """Hand-written records with empty key_fields (the other tests' fixture): None."""
+        self.assertIsNone(self.data(sets=("a",)).executable_sha256)
+
+    def test_known_bad_runs_of_two_executables_across_rows_are_refused(self):
+        """K0 (rows a-0000, a-0001) by EXE_A and K1 (a-0002) by EXE_B: each row has one usable
+        run, but across rows the runs are of two executables, so training is refused, naming both
+        with one run each."""
+        self.write_runs(executables=(self.EXE_A, self.EXE_B))
+        with self.assertRaises(TrainingError) as caught:
+            self.data(sets=("a",))
+        message = str(caught.exception)
+        self.assertIn("were made by 2 executables", message)
+        self.assertIn(f"{self.EXE_A}: 1 run(s)", message)
+        self.assertIn(f"{self.EXE_B}: 1 run(s)", message)
+
+    def test_known_bad_a_run_with_no_recorded_executable_beside_one_with_one(self):
+        """An unrecorded executable is not taken to equal a recorded one."""
+        self.write_runs(executables=(self.EXE_A, None))
+        with self.assertRaisesRegex(TrainingError, "unrecorded: 1 run"):
+            self.data(sets=("a",))
+
+    def test_the_refusal_exits_1_through_emulate(self):
+        """``emulate --train a`` on the mixed store prints the refusal and exits 1."""
+        import contextlib
+        import io
+        from unittest import mock
+
+        import mimic_bench.cli as cli
+
+        self.write_runs(executables=(self.EXE_A, self.EXE_B))
+        out, err = io.StringIO(), io.StringIO()
+        argv = ["emulate", "--spec", str(self.spec_path), "--train", "a", "--restarts", "0"]
+        with mock.patch.object(cli, "REPO_ROOT", self.root):
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                status = cli.main(argv)
+        self.assertEqual(status, 1, out.getvalue() + err.getvalue())
+        self.assertRegex(err.getvalue(), r"^error: .*were made by 2 executables")
 
 
 K6 = f"{0xA6:064x}"

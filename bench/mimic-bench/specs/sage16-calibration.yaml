@@ -189,6 +189,10 @@ statistics:
     target:
       table: smd_marchesini2009_compilation
       y: log10_rho
+      # The table's asymmetric errors on log10_rho (its rows give "-err, +err"), for an error
+      # model to read.
+      err_low: err_minus
+      err_high: err_plus
       comparison_window: [0.0, 4.0]
       # Each snapshot to every row (of every survey) whose [z_min, z_max] holds its redshift, so
       # no survey is chosen over another.
@@ -201,6 +205,10 @@ statistics:
         - {snapshot: 27, rows: [9, 19, 32, 36, 42]}
       conversion:
         y: {function: none, note: "h power not stated; the figure applies none", scale: log10}
+        # Their h power is not stated, as for y; the log10 scale is y's (an error on log10_rho is
+        # in dex; the sidecar gives log: not stated).
+        err_low: {function: none, note: "h power not stated, as for y", scale: log10}
+        err_high: {function: none, note: "h power not stated, as for y", scale: log10}
 
 # --- The design and the store --------------------------------------------------------------
 design:

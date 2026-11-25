@@ -44,7 +44,7 @@ from pathlib import Path
 from typing import Any
 
 import yaml
-from mimic_bench.spec import SCALES, SpecError, _CoreSchemaLoader
+from mimic_bench.yaml_loading import SCALES, CoreSchemaLoader, SpecError
 
 RANGES_FILENAME = "parameter_ranges.yaml"
 """The file, in a model package's directory, that declares the parameter ranges."""
@@ -100,7 +100,7 @@ def _load_yaml(path: Path, what: str) -> Any:
     except OSError as exc:
         raise MetadataError(f"{path}: cannot read {what} ({exc.strerror})") from exc
     try:
-        return yaml.load(data.decode("utf-8"), Loader=_CoreSchemaLoader)  # a SafeLoader subclass
+        return yaml.load(data.decode("utf-8"), Loader=CoreSchemaLoader)  # a SafeLoader subclass
     except (UnicodeDecodeError, yaml.YAMLError, SpecError) as exc:
         raise MetadataError(f"{path}: not valid YAML ({exc})") from exc
 

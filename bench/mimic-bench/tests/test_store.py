@@ -43,12 +43,15 @@ from common import (  # noqa: E402
     FAKE_COMMIT,
     FAKE_MIMIC_MODE,
     FAKE_MIMIC_RUNS,
+    MALFORMED_ATTEMPTS,
     class_tmp_path,
     design_units,
     fake_calibration_mimic_script,
     fake_mimic_root,
+    malform_record,
     require_mimic_executable,
     tmp_path,
+    use_horizontal_fixture,
     write_proposed_design,
 )
 from mimic_bench.calibration_spec import load_calibration_spec  # noqa: E402
@@ -65,12 +68,12 @@ from mimic_bench.reduction import reducer_set_identity  # noqa: E402
 from mimic_bench.runfile import (  # noqa: E402
     build_calibration_run_file,
     dump_calibration_run_file,
-    dump_run_file,
     parse_template,
 )
 from mimic_bench.statistics import load_mimic_helpers  # noqa: E402
 from mimic_bench.store import (  # noqa: E402
     INPUTS_HASH_CACHE,
+    MALFORMED_RECORD,
     OUTPUT_PLACEHOLDER,
     SET_NAME_PATTERN,
     StoreLock,
@@ -247,7 +250,7 @@ class TestRunKey(StoreCase):
         self.assertEqual(key, run_key(key_fields(document, "e" * 64, "i" * 64)))
         self.assertNotEqual(key, run_key(key_fields(document, "f" * 64, "i" * 64)))
         self.assertNotEqual(key, run_key(key_fields(document, "e" * 64, "j" * 64)))
-        self.assertNotIn("InertControl", dump_run_file(document))
+        self.assertNotIn("InertControl", dump_calibration_run_file(document))
 
     def test_a_changed_byte_outside_the_owned_paths_changes_every_key(self):
         """An owned path (output directory, snapshot list, SubSteps) in the template leaves the
@@ -684,6 +687,81 @@ class TestStoreChecks(StoreCase):
             self.assertEqual(self.record(key)["status"], "interrupted")
         self.assertIs(signal.getsignal(signal.SIGINT), signal.default_int_handler)
 
+    def test_sigterm_stops_the_command_and_leaves_no_child_process(self):
+        """Each ``./mimic`` (a shell that starts a background ``sleep``, then becomes ``sleep``)
+        writes its PIDs; once both runs started, SIGTERM arrives. Known-bad control: every PID is
+        alive just before the signal, so the probe can see a live process. Known-good: after the
+        command, no PID is alive (each run's process group was terminated), the command exited 2
+        as interrupted, the records say so and the handler is restored."""
+        pids = self.root / "pids"
+        pids.mkdir()
+        executable = self.root / "mimic"
+        executable.write_text(
+            '#!/bin/sh\nsleep 60 &\necho $! > "pids/$$-child"\necho $$ > "pids/$$"\nexec sleep 60\n'
+        )
+        before: dict[int, bool] = {}
+
+        def alive(pid: int) -> bool:
+            try:
+                os.kill(pid, 0)
+            except ProcessLookupError:
+                return False
+            return True
+
+        def written() -> list[int]:
+            return [int(path.read_text()) for path in pids.iterdir() if path.read_text().strip()]
+
+        def interrupt():
+            deadline = time.monotonic() + 30
+            while len(written()) < 4 and time.monotonic() < deadline:
+                time.sleep(0.05)
+            time.sleep(0.2)
+            before.update({pid: alive(pid) for pid in written()})
+            os.kill(os.getpid(), signal.SIGTERM)
+
+        previous = signal.getsignal(signal.SIGTERM)
+        threading.Thread(target=interrupt, daemon=True).start()
+        started = time.monotonic()
+        status, out, _ = self.command()
+        self.assertLess(time.monotonic() - started, 40)
+        self.assertEqual(len(before), 4, before)
+        self.assertTrue(all(before.values()), before)
+        deadline = time.monotonic() + 10
+        while any(alive(pid) for pid in before) and time.monotonic() < deadline:
+            time.sleep(0.05)
+        self.assertEqual([pid for pid in before if alive(pid)], [])
+        self.assertEqual(status, 2)
+        self.assertIn("error: interrupted", out)
+        self.assertFalse((self.store / ".lock").exists())
+        for key in self.keys():
+            self.assertEqual(self.record(key)["status"], "interrupted")
+        self.assertIs(signal.getsignal(signal.SIGTERM), previous)
+
+    def test_a_symlinked_executable_retargeted_during_the_command_stops_it(self):
+        """``./mimic`` is a link to binary A. Known-good: A runs the fake Mimic, and the command
+        succeeds (a link alone is not a change). Known-bad: A's run repoints the link at binary B,
+        which has other bytes; the check after the run reads what is launched, not the target
+        found at the start, so the command stops (exit 2) naming ``./mimic``."""
+        executable = self.root / "mimic"
+        executable.rename(self.root / "mimic-a")
+        executable.symlink_to("mimic-a")
+        status, out, err = self.command("--workers", "1")
+        self.assertEqual(status, 0, out + err)
+        self.assertNotIn("changed during the command", out + err)
+
+        self.store = self.base / "store-retargeted"
+        raw = raw_mini_spec()
+        raw["store"] = str(self.store)
+        spec = self.write_spec(raw, "retargeted.yaml")
+        (self.root / "mimic-a").write_text("#!/bin/sh\nln -sf mimic-b mimic\nexit 1\n")
+        (self.root / "mimic-b").write_text("#!/bin/sh\n# binary B\nexit 1\n")
+        (self.root / "mimic-b").chmod(0o755)
+        status, out, err = self.command("--workers", "1", spec=spec)
+        self.assertEqual(status, 2, out + err)
+        self.assertIn(f"{executable} changed during the command", out)
+        self.assertEqual(len(self.keys()), 1)  # no run starts after the change
+        self.assertEqual(self.record(self.keys()[0])["status"], "failed")
+
     def test_a_stored_design_that_differs_is_refused_with_exit_1(self):
         self.assertEqual(self.command()[0], 0)
         path = self.store / "designs" / "test.csv"
@@ -1009,6 +1087,16 @@ class TestInputsHash(StoreCase):
             digests.pop(), {self.record(k)["key_fields"]["inputs_sha256"] for k in before}
         )
 
+    def test_an_absent_tree_file_is_refused_naming_the_type_and_the_files(self):
+        """Known-bad: trees_063.3 absent; the refusal names lhalo_binary and the box's range."""
+        self.tree("trees_063.3").unlink()
+        with self.assertRaisesRegex(
+            store_module.StoreError,
+            r"trees_063\.3: 1 of the 8 tree files the runs read \(lhalo_binary files 0-7\) are "
+            r"absent$",
+        ):
+            store_module.prepare_inputs(self.spec())
+
     def test_a_changed_scale_factor_list_changes_every_key(self):
         """A comment appended to the scale-factor list (the loader skips it, the bytes differ)."""
         self.assertEqual(self.command()[0], 0)
@@ -1091,6 +1179,169 @@ class TestInputsHash(StoreCase):
         self.assertNotEqual(
             store_module.prepare_inputs(self.spec()).inputs_sha256, cached.inputs_sha256
         )
+
+
+class TestHorizontalInputs(StoreCase):
+    """``inputs_sha256`` of a ``horizontal_hdf5`` dataset: the snapshot files its reader opens,
+    hashed through the cache and checked as the per-file trees are (the refusal of every tree type
+    the bench cannot name is :class:`TestTreeTypeRefusals`). The simulation is pointed at a copy of
+    the committed fixture after the spec is loaded (:func:`common.use_horizontal_fixture`), so the
+    spec keeps its own snapshots."""
+
+    SNAPSHOTS = [f"snapshot_{n:03d}.h5" for n in range(5)]
+    """The fixture's snapshot files: one per scale factor of its five-line list."""
+
+    def setUp(self):
+        super().setUp()
+        self.loaded = self.spec()
+        self.trees = use_horizontal_fixture(self.root, "mini-millennium")
+
+    def test_the_snapshot_files_are_named_and_hashed_and_forests_h5_is_not(self):
+        """Known-good: the five snapshot files, each by its own bytes' SHA-256, with the fixture's
+        scale-factor list, give ``inputs_sha256``; the cache holds the five files and nothing
+        else, and a second read takes every digest from it."""
+        cache = self.base / INPUTS_HASH_CACHE
+        inputs = store_module.prepare_inputs(self.loaded, cache)
+        self.assertEqual(inputs.tree_directory, self.trees)
+        self.assertEqual(list(inputs.trees["files"]), self.SNAPSHOTS)
+        digests = {name: sha256((self.trees / name).read_bytes()) for name in self.SNAPSHOTS}
+        self.assertEqual(dict(inputs.tree_sha256), digests)
+        a_list = sha256((self.trees / "worked_graph.a_list").read_bytes())
+        self.assertEqual(inputs.files["scale_factors"]["sha256"], a_list)
+        document = {"scale_factors": a_list, "tree_files": digests}
+        expected = sha256(json.dumps(document, sort_keys=True, separators=(",", ":")).encode())
+        self.assertEqual(inputs.inputs_sha256, expected)
+        cached = json.loads(cache.read_text())["files"]
+        self.assertEqual(
+            sorted(cached), sorted(str((self.trees / name).resolve()) for name in self.SNAPSHOTS)
+        )
+        with mock.patch.object(store_module, "_sha256_file", side_effect=AssertionError("read")):
+            again = store_module.prepare_inputs(self.loaded, cache)
+        self.assertEqual(again.inputs_sha256, expected)
+
+    def test_a_changed_snapshot_file_changes_inputs_sha256(self):
+        """Known-bad: one byte appended to snapshot_002.h5 gives another ``inputs_sha256``, and
+        the tree-file check names the file when it changes after the inputs were read."""
+        before = store_module.prepare_inputs(self.loaded)
+        snapshot = self.trees / "snapshot_002.h5"
+        snapshot.write_bytes(snapshot.read_bytes() + b"\0")
+        self.assertEqual(store_module.changed_store_inputs(before), [str(snapshot)])
+        after = store_module.prepare_inputs(self.loaded)
+        self.assertNotEqual(after.inputs_sha256, before.inputs_sha256)
+        self.assertNotEqual(
+            after.tree_sha256["snapshot_002.h5"], before.tree_sha256["snapshot_002.h5"]
+        )
+
+    def test_a_changed_forests_h5_does_not_change_inputs_sha256(self):
+        """Known-good: the reader never opens forests.h5, so changing it changes neither
+        ``inputs_sha256`` nor the tree-file check."""
+        before = store_module.prepare_inputs(self.loaded)
+        forests = self.trees / "forests.h5"
+        forests.write_bytes(forests.read_bytes() + b"\0")
+        self.assertEqual(store_module.changed_store_inputs(before), [])
+        self.assertEqual(
+            store_module.prepare_inputs(self.loaded).inputs_sha256, before.inputs_sha256
+        )
+
+    def test_an_absent_snapshot_file_is_refused(self):
+        """Known-bad: the reader would stop at a missing snapshot file; the store refuses first."""
+        (self.trees / "snapshot_004.h5").unlink()
+        with self.assertRaisesRegex(
+            store_module.StoreError,
+            r"snapshot_004\.h5: 1 of the 5 tree files the runs read \(horizontal_hdf5\) are absent",
+        ):
+            store_module.prepare_inputs(self.loaded)
+
+
+class TestTreeTypeRefusals(StoreCase):
+    """A tree type whose files the bench cannot name stops ``run`` with exit 1 (R1)."""
+
+    def test_a_consistent_trees_or_unknown_tree_type_is_refused_with_exit_1(self):
+        """Known-bad: ``run`` on a consistent-trees type, lhalo_hdf5 or an unknown type prints
+        ``error: <message>`` naming the type and exits 1, before any run. Known-good: the
+        simulation's own lhalo_binary runs (exit 0)."""
+        info = self.root / "simulations" / "mini-millennium" / "simulation_info.yaml"
+        text = info.read_text()
+        self.assertIn("tree_type: lhalo_binary", text)
+        for tree_type in ("consistent_trees_ascii", "consistent_trees_hdf5", "lhalo_hdf5", "foo"):
+            with self.subTest(tree_type=tree_type):
+                info.write_text(text.replace("tree_type: lhalo_binary", f"tree_type: {tree_type}"))
+                status, out, err = self.command()
+                self.assertEqual(status, 1, out + err)
+                self.assertRegex(
+                    err, rf"^error: input\.tree_type '{tree_type}': the bench cannot name"
+                )
+                self.assertNotIn("Traceback", err)
+                self.assertEqual(self.runs_logged(), 0)
+        info.write_text(text)
+        status, out, err = self.command()
+        self.assertEqual(status, 0, out + err)
+        self.assertEqual(self.runs_logged(), 2)
+
+
+class TestMalformedRecords(StoreCase):
+    """R13: a readable record whose attempts cannot be read is a failed key, named, at every read
+    of the run command: never re-run (with or without --retry-failed), its record byte-unchanged,
+    the command exiting 2; a record that cannot be read at all stays a partial run, cleared and
+    run (test_a_leftover_output_and_a_partial_run_directory_are_replaced)."""
+
+    def test_known_bad_each_shape_is_a_failed_key_never_rerun(self):
+        status, out, _ = self.command()
+        self.assertEqual(status, 0, out)  # the known-good: both keys run and verified
+        bad, good = self.keys()
+        path = self.store / "runs" / bad / "record.json"
+        original = path.read_bytes()
+        runs = self.runs_logged()
+        for shape in MALFORMED_ATTEMPTS:
+            written = malform_record(self.store, bad, shape)
+            for extra in ((), ("--retry-failed",)):
+                with self.subTest(shape=shape, extra=extra):
+                    status, out, err = self.command(*extra)
+                    self.assertEqual(status, 2, out + err)
+                    self.assertIn(f"{bad}: {MALFORMED_RECORD}: {path} (", out)
+                    self.assertIn(f"archive {path.parent} by hand", out)
+                    self.assertIn("reused 1, reduced from kept output 0, run 0, failed 1", out)
+                    self.assertNotIn("internal error", err)
+                    self.assertEqual(path.read_bytes(), written)
+                    self.assertEqual(self.runs_logged(), runs)
+                    self.assertEqual(self.record(good)["attempts"][-1]["status"], "verified")
+        path.write_bytes(original)
+        status, out, _ = self.command()
+        self.assertEqual(status, 0, out)
+        self.assertIn("reused 2", out)
+
+    def test_known_bad_the_scan_of_every_record_survives_a_malformed_one(self):
+        """A malformed record of a key the command does not plan (another set's) is skipped by
+        the executor's scan of every record (its builds not trusted), never a crash: the set's
+        own keys run, then are reused; the stranger's record is left byte-unchanged."""
+        stranger = "e" * 64
+        (self.store / "runs" / stranger).mkdir(parents=True)
+        record = {"key": stranger, "key_fields": {}, "rows": [], "attempts": ["verified"]}
+        path = self.store / "runs" / stranger / "record.json"
+        path.write_text(json.dumps(record))
+        written = path.read_bytes()
+        status, out, err = self.command()
+        self.assertEqual(status, 0, out + err)
+        self.assertIn("run 2, failed 0", out)
+        status, out, err = self.command()
+        self.assertEqual(status, 0, out + err)
+        self.assertIn("reused 2", out)
+        self.assertEqual(path.read_bytes(), written)
+
+    def test_the_store_readers_agree_on_every_shape(self):
+        """attempts_problem names each shape; latest_status, failed_here and _run_passed read a
+        malformed record without raising: no status, a failure here, not passed."""
+        for shape, attempts in MALFORMED_ATTEMPTS.items():
+            record = {"key": "k"} if shape == "missing" else {"key": "k", "attempts": attempts}
+            with self.subTest(shape=shape):
+                self.assertIsNotNone(store_module.attempts_problem(record))
+                self.assertIsNone(store_module.latest_status(record))
+                self.assertFalse(store_module.StoreCommand._run_passed(record))
+                command = mock.Mock(identity="i")
+                self.assertTrue(store_module.StoreCommand.failed_here(command, record))
+        good = {"attempts": [{"status": "verified", "failures": []}]}
+        self.assertIsNone(store_module.attempts_problem(good))
+        self.assertEqual(store_module.latest_status(good), "verified")
 
 
 class TestFailedKeys(StoreCase):
@@ -1904,7 +2155,7 @@ class TestVerification(StoreCase):
     def run_fake(self, document: dict) -> tuple[Path, bytes]:
         output = self.base / "verify-output"
         document["output"]["output_directory"] = str(output)
-        data = dump_run_file(document).encode()
+        data = dump_calibration_run_file(document).encode()
         run_file = self.base / "verify.yaml"
         run_file.write_bytes(data)
         subprocess.run(
@@ -1997,7 +2248,7 @@ class TestStoreWithMimic(unittest.TestCase):
         template["output"]["snapshot_list"] = ["63"]
         template["input"] = {"first_file": "0", "last_file": "0"}
         run_file = cls.base / "probe.yaml"
-        run_file.write_text(dump_run_file(template))
+        run_file.write_text(dump_calibration_run_file(template))
         result = subprocess.run(
             ["./mimic", "-q", str(run_file)],
             cwd=cls.root,
