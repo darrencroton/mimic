@@ -1,21 +1,16 @@
-"""Shared helpers of the bench's unittest suite: paths, the shipped spec, the Mimic checkout.
+"""Shared helpers of the bench's unittest suite: paths, the test calibration spec, Mimic roots.
 
 Helper module, not a test module. Test modules put the package directory on ``sys.path`` and
 import what they need from here. It holds what a shared fixture module would:
 
-* :data:`BENCH_DIR` is ``bench/mimic-bench`` (where the shipped spec and constraint table
-  live); :data:`REPO_ROOT` is the Mimic repository the bench lives in.
-* :func:`shipped_spec` loads the shipped spec once; :func:`raw_spec` gives a fresh mutable copy of
-  its parsed YAML.
+* :data:`BENCH_DIR` is ``bench/mimic-bench`` (where the shipped specs live); :data:`REPO_ROOT` is
+  the Mimic repository the bench lives in; :data:`MINI_STORE_SPEC` is the test calibration spec,
+  ``tests/specs/mini-store-test.yaml``.
 * :func:`require_mimic_executable` skips a test, naming the reason, when ``./mimic`` is not built
-  or the simulation's tree files are absent; :func:`fake_mimic_root` builds a stand-in Mimic root
-  for the tests that must run without them, optionally carrying a calibration spec's files
-  (:func:`add_calibration_files`); :func:`fake_calibration_mimic_script` is a ``./mimic`` for it
+  or the tree files of a calibration spec's box are absent; :func:`fake_mimic_root` builds a
+  stand-in Mimic root carrying a calibration spec's files (:func:`add_calibration_files`) for the
+  tests that must run without them; :func:`fake_calibration_mimic_script` is a ``./mimic`` for it
   that writes a synthetic verified output (:func:`run_fake_mimic`).
-* :func:`load_template` and :func:`load_constraint_table` read a run-file template or a constraint
-  table from a path, as the package parses them from bytes.
-* :class:`BenchTestCase` switches the ``analyse`` stage's figure rendering off for every test
-  except one decorated with :func:`renders_figures`.
 * :func:`assert_approx` compares numbers to a relative and an absolute tolerance, whichever is
   larger.
 * :func:`write_synthetic_output` writes a Mimic HDF5 output (master file, ``RunProperties`` and
@@ -29,8 +24,6 @@ import what they need from here. It holds what a shared fixture module would:
   and saves it in the spec's store, for the tests that need a stored emulator with known inputs.
 """
 
-import copy
-import functools
 import hashlib
 import json
 import os
@@ -39,7 +32,6 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
-from unittest import mock
 
 import h5py
 import numpy as np
@@ -48,9 +40,6 @@ import yaml
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from mimic_bench.capture import CaptureError, tree_files  # noqa: E402
-from mimic_bench.constraints import ConstraintTable, parse_constraint_table  # noqa: E402
-from mimic_bench.runfile import parse_template  # noqa: E402
-from mimic_bench.spec import Spec, load_spec  # noqa: E402
 from mimic_bench.statistics import HELPER_DIRECTORY, HELPER_MODULES  # noqa: E402
 
 BENCH_DIR = Path(__file__).resolve().parents[1]
@@ -59,19 +48,8 @@ BENCH_DIR = Path(__file__).resolve().parents[1]
 REPO_ROOT = Path(__file__).resolve().parents[3]
 """The Mimic repository the bench lives in (``bench/mimic-bench/tests/common.py``)."""
 
-SHIPPED_SPEC = BENCH_DIR / "specs" / "sage16-smf.yaml"
-"""The spec the bench ships."""
-
-
-@functools.cache
-def shipped_spec() -> Spec:
-    """The shipped spec, loaded and validated once per process."""
-    return load_spec(SHIPPED_SPEC)
-
-
-def raw_spec() -> dict:
-    """A fresh, mutable copy of the shipped spec as parsed YAML."""
-    return copy.deepcopy(yaml.safe_load(SHIPPED_SPEC.read_text()))
+MINI_STORE_SPEC = Path(__file__).resolve().parent / "specs" / "mini-store-test.yaml"
+"""The test calibration spec: sage16 on mini-Millennium files 0-7, ``smf_z0`` and ``sfrd``."""
 
 
 def mimic_root() -> Path:
@@ -79,12 +57,12 @@ def mimic_root() -> Path:
     return REPO_ROOT
 
 
-def require_mimic_executable() -> Path:
+def require_mimic_executable(calibration_spec: Path = MINI_STORE_SPEC) -> Path:
     """Return the Mimic root, or skip the calling test when it cannot run ``./mimic`` here.
 
     Skips, with the reason, when ``<root>/mimic`` is not an executable file or when a tree file
-    of the shipped spec's simulation (:func:`mimic_bench.capture.tree_files` of its
-    ``simulation_info.yaml``) is absent.
+    of the calibration spec's box (:func:`mimic_bench.capture.tree_files` of its simulation's
+    ``simulation_info.yaml`` input block with the box's first and last file) is absent.
 
     Raises:
         unittest.SkipTest: Always, when the executable or the tree files are missing.
@@ -92,10 +70,12 @@ def require_mimic_executable() -> Path:
     executable = REPO_ROOT / "mimic"
     if not (executable.is_file() and os.access(executable, os.X_OK)):
         raise unittest.SkipTest(f"{executable} is not built (run make): this test runs it")
-    info_path = REPO_ROOT / "simulations" / shipped_spec().simulation / "simulation_info.yaml"
+    raw = yaml.safe_load(Path(calibration_spec).read_text())
+    info_path = REPO_ROOT / "simulations" / raw["simulation"] / "simulation_info.yaml"
+    box = {"first_file": str(raw["box"]["first_file"]), "last_file": str(raw["box"]["last_file"])}
     try:
         info = yaml.load(info_path.read_text(), Loader=yaml.BaseLoader)["input"]
-        directory, names = tree_files(REPO_ROOT, info)
+        directory, names = tree_files(REPO_ROOT, {**info, **box})
     except (OSError, yaml.YAMLError, KeyError, TypeError, CaptureError) as exc:
         raise unittest.SkipTest(
             f"{info_path}: cannot read the simulation's file range ({exc})"
@@ -111,36 +91,30 @@ def require_mimic_executable() -> Path:
 
 
 def fake_mimic_root(
-    directory: Path, script: str, template_extra: str = "", *, calibration_spec: Path | None = None
+    directory: Path, script: str, *, calibration_spec: Path = MINI_STORE_SPEC
 ) -> Path:
     """A stand-in Mimic root under ``directory``, with ``script`` as ``./mimic``.
 
-    It holds copies of the files ``prepare`` reads (the shipped spec's template, with
-    ``template_extra`` appended, the simulation's ``simulation_info.yaml`` and Mimic's helper
-    modules) and an empty file for each tree file of the simulation's range.
-
-    With ``calibration_spec`` (a calibration spec file), it also holds what that spec is loaded
-    and run against (:func:`add_calibration_files`): its template, its model's
-    ``parameter_ranges.yaml``, its simulation's ``simulation_info.yaml`` and scale-factor list,
-    its statistics' table targets' tables, its extension files, and an empty tree file for each
-    file of its box.
+    It holds copies of Mimic's helper modules, an empty file for each tree file of the calibration
+    spec's simulation's whole file range (``simulation_info.yaml``'s ``first_file`` to
+    ``last_file``), and what the calibration spec is loaded and run against
+    (:func:`add_calibration_files`): its template, its model's ``parameter_ranges.yaml``, its
+    simulation's ``simulation_info.yaml`` and scale-factor list, its statistics' table targets'
+    tables, its extension files, and an empty tree file for each file of its box.
     """
-    spec = shipped_spec()
     root = directory / "root"
-    helpers = [(HELPER_DIRECTORY / f"{name}.py").as_posix() for name in HELPER_MODULES]
-    simulation_info = f"simulations/{spec.simulation}/simulation_info.yaml"
-    for relative in (spec.run_file.template, simulation_info, *helpers):
+    for name in HELPER_MODULES:
+        relative = HELPER_DIRECTORY / f"{name}.py"
         (root / relative).parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(REPO_ROOT / relative, root / relative)
-    template = root / spec.run_file.template
-    template.write_text(template.read_text() + template_extra)
-    info = yaml.load((root / simulation_info).read_text(), Loader=yaml.BaseLoader)["input"]
+    raw = yaml.safe_load(Path(calibration_spec).read_text())
+    simulation_info = REPO_ROOT / "simulations" / raw["simulation"] / "simulation_info.yaml"
+    info = yaml.load(simulation_info.read_text(), Loader=yaml.BaseLoader)["input"]
     trees, names = tree_files(root, info)
     trees.mkdir(parents=True)
     for name in names:
         (trees / name).write_bytes(b"")
-    if calibration_spec is not None:
-        add_calibration_files(root, Path(calibration_spec))
+    add_calibration_files(root, Path(calibration_spec))
     executable = root / "mimic"
     executable.write_text(script)
     executable.chmod(0o755)
@@ -317,44 +291,6 @@ def run_fake_mimic(arguments: list[str]) -> int:
     }
     (output / "metadata" / "version_info.json").write_text(json.dumps(version_info, indent=2))
     return 0
-
-
-def load_template(path: Path) -> dict:
-    """A run-file template read from ``path`` (``parse_template`` of its bytes)."""
-    return parse_template(Path(path).read_bytes(), Path(path))
-
-
-def load_constraint_table(path: Path) -> ConstraintTable:
-    """A constraint table read from ``path`` (``parse_constraint_table`` of its bytes)."""
-    return parse_constraint_table(Path(path).read_bytes(), Path(path))
-
-
-def renders_figures(test):
-    """Mark a test method as one that draws the ``analyse`` stage's figures for real."""
-    test.renders_figures = True
-    return test
-
-
-class BenchTestCase(unittest.TestCase):
-    """A TestCase that skips the ``analyse`` stage's figures unless the test asks for them.
-
-    Drawing the figures starts a subprocess that builds matplotlib's font cache in a fresh
-    configuration directory, which takes seconds a run; the stage's tests that are not about the
-    figures would pay it each time. A method decorated with :func:`renders_figures` gets the real
-    rendering. Fixtures built in ``setUpClass`` or ``setUpModule`` run before this patch and so
-    render for real, which is where their tests expect it.
-    """
-
-    def setUp(self) -> None:
-        """Replace ``mimic_bench.figures.render_figures`` with a no-op unless the test is marked."""
-        super().setUp()
-        method = getattr(self, self._testMethodName)
-        if not getattr(method, "renders_figures", False):
-            import mimic_bench.figures as figures
-
-            patcher = mock.patch.object(figures, "render_figures", lambda tables, directory: [])
-            patcher.start()
-            self.addCleanup(patcher.stop)
 
 
 def _new_directory() -> tuple[tempfile.TemporaryDirectory, Path]:

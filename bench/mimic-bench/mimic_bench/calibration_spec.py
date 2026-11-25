@@ -72,7 +72,7 @@ default inside a valid range; a switch may not also have a declared range; the s
 size must be in Mpc/h; each kind and target kind refuses what its own documentation lists.
 
 YAML scalars resolve by the YAML 1.2 core schema, and a repeated or non-scalar key is refused, by
-the bench's strict loader (:class:`mimic_bench.spec._CoreSchemaLoader`).
+the bench's strict loader (:class:`mimic_bench.yaml_loading.CoreSchemaLoader`).
 
 A loaded spec's box can be replaced in memory (:func:`with_box`), validated and its volume computed
 as the spec's own box is; the ``confirm`` command runs a benchmark's best point so on another box.
@@ -115,7 +115,7 @@ from mimic_bench.extensions import (
     resolve_extension_path,
 )
 from mimic_bench.metadata import MetadataError, ParameterRange, read_parameter_ranges
-from mimic_bench.spec import SCALES, SpecError, _CoreSchemaLoader
+from mimic_bench.yaml_loading import SCALES, CoreSchemaLoader, SpecError
 
 OBSERVATIONS_MODULE = Path(__file__).resolve().parents[3] / "observations" / "mimic_observations.py"
 """The repository's observations reader, imported from where it lives (never copied)."""
@@ -423,7 +423,7 @@ def load_calibration_spec(path: Path, repo_root: Path) -> CalibrationSpec:
             f"{path}: cannot read calibration spec ({exc.strerror})"
         ) from exc
     try:
-        raw = yaml.load(data.decode("utf-8"), Loader=_CoreSchemaLoader)  # a SafeLoader subclass
+        raw = yaml.load(data.decode("utf-8"), Loader=CoreSchemaLoader)  # a SafeLoader subclass
     except (UnicodeDecodeError, yaml.YAMLError, SpecError) as exc:
         raise CalibrationSpecError(f"{path}: not a valid calibration spec ({exc})") from exc
     from mimic_bench.builtin_components import register_builtins  # here, so no import loop
@@ -556,7 +556,7 @@ def _read_yaml(path: Path, what: str, key: str) -> Any:
     """Read one repository YAML file with the strict loader, refusing under ``key``."""
     try:
         text = path.read_bytes().decode("utf-8")
-        return yaml.load(text, Loader=_CoreSchemaLoader)  # a SafeLoader subclass
+        return yaml.load(text, Loader=CoreSchemaLoader)  # a SafeLoader subclass
     except OSError as exc:
         raise _Refusal(f"{key}: cannot read {what} {path} ({exc.strerror})") from exc
     except (UnicodeDecodeError, yaml.YAMLError, SpecError) as exc:

@@ -14,7 +14,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import mimic_bench  # noqa: E402
 import mimic_bench.cli as cli  # noqa: E402
-from common import BENCH_DIR, SHIPPED_SPEC, tmp_path  # noqa: E402
+from common import BENCH_DIR, MINI_STORE_SPEC  # noqa: E402
 
 FORBIDDEN = re.compile(r"sage16|SfrEfficiency|baldry|StellarMass", re.IGNORECASE)
 
@@ -55,14 +55,12 @@ class TestPackage(unittest.TestCase):
     def test_an_unexpected_exception_exits_2_with_its_traceback(self):
         """Any exception a stage does not expect is an error (2), never a fail (1)."""
 
-        def broken(spec):
+        def broken(*args, **kwargs):
             raise RuntimeError("broken on purpose")
 
         stderr = io.StringIO()
-        with mock.patch.object(cli, "build_design", broken), contextlib.redirect_stderr(stderr):
-            status = cli.main(
-                ["design", "--spec", str(SHIPPED_SPEC), "--out", str(tmp_path(self) / "d.csv")]
-            )
+        with mock.patch.object(cli, "run_command", broken), contextlib.redirect_stderr(stderr):
+            status = cli.main(["run", "--spec", str(MINI_STORE_SPEC), "--set", "test"])
         self.assertEqual(status, 2)
         self.assertIn("error: internal error:", stderr.getvalue())
         self.assertIn("RuntimeError: broken on purpose", stderr.getvalue())

@@ -65,7 +65,6 @@ from mimic_bench.reduction import reducer_set_identity  # noqa: E402
 from mimic_bench.runfile import (  # noqa: E402
     build_calibration_run_file,
     dump_calibration_run_file,
-    dump_run_file,
     parse_template,
 )
 from mimic_bench.statistics import load_mimic_helpers  # noqa: E402
@@ -247,7 +246,7 @@ class TestRunKey(StoreCase):
         self.assertEqual(key, run_key(key_fields(document, "e" * 64, "i" * 64)))
         self.assertNotEqual(key, run_key(key_fields(document, "f" * 64, "i" * 64)))
         self.assertNotEqual(key, run_key(key_fields(document, "e" * 64, "j" * 64)))
-        self.assertNotIn("InertControl", dump_run_file(document))
+        self.assertNotIn("InertControl", dump_calibration_run_file(document))
 
     def test_a_changed_byte_outside_the_owned_paths_changes_every_key(self):
         """An owned path (output directory, snapshot list, SubSteps) in the template leaves the
@@ -1904,7 +1903,7 @@ class TestVerification(StoreCase):
     def run_fake(self, document: dict) -> tuple[Path, bytes]:
         output = self.base / "verify-output"
         document["output"]["output_directory"] = str(output)
-        data = dump_run_file(document).encode()
+        data = dump_calibration_run_file(document).encode()
         run_file = self.base / "verify.yaml"
         run_file.write_bytes(data)
         subprocess.run(
@@ -1997,7 +1996,7 @@ class TestStoreWithMimic(unittest.TestCase):
         template["output"]["snapshot_list"] = ["63"]
         template["input"] = {"first_file": "0", "last_file": "0"}
         run_file = cls.base / "probe.yaml"
-        run_file.write_text(dump_run_file(template))
+        run_file.write_text(dump_calibration_run_file(template))
         result = subprocess.run(
             ["./mimic", "-q", str(run_file)],
             cwd=cls.root,

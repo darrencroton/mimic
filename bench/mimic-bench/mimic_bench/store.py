@@ -577,10 +577,10 @@ def prepare_inputs(spec: CalibrationSpec, hash_cache: Path | None = None) -> Sto
 
 
 def changed_store_inputs(inputs: StoreInputs) -> list[str]:
-    """The inputs that differ from what :func:`prepare_inputs` found, as
-    :func:`mimic_bench.capture.changed_inputs` judges them: each hashed file whose SHA-256 differs
-    or that cannot be read (the executable at the launched path, through a symlink), and the tree
-    directory or each tree file whose resolved directory, size or modification time differs."""
+    """The inputs that differ from what :func:`prepare_inputs` found: each hashed file whose
+    SHA-256 differs or that cannot be read (the executable at the launched path, through a
+    symlink), and the tree directory or each tree file whose resolved directory, size or
+    modification time differs (:func:`mimic_bench.capture.tree_state`)."""
     changed = []
     for recorded in inputs.files.values():
         path = Path(recorded["path"])

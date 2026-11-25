@@ -1,19 +1,6 @@
 """Command-line entry point of the bench: ``mimic-bench.py <stage>``.
 
 Stages:
-    design          Write the design table of a spec: ``design --spec <spec> --out <file.csv>``.
-    capture         Run the evaluations of a design with the ``./mimic`` of the repository the
-                    bench lives in, verify each and record its counts:
-                    ``capture --spec <spec> --sets <names> --out <dir> [--workers 8]
-                    [--timeout-s 120] [--design <csv>]``. ``--sets`` is comma-separated and
-                    required for the spec's design; with ``--design`` it filters the CSV's rows
-                    by set label, and every row runs when it is omitted.
-    select-outputs  Print the core and exploratory outputs the spec's rule gives for a pilot
-                    capture, with the per-bin counts behind them: ``select-outputs --spec <spec>
-                    --capture <dir>``. It writes nothing.
-    analyse         Fit the candidate emulators to a capture, judge them on its holdout and
-                    write the verdict and tables: ``analyse --spec <spec> --capture <dir>
-                    --out <dir>``; exits 0, 1 or 2 for a verdict of pass, fail or error.
     run             Make every row of a design set (one of the calibration spec's sets, or a
                     proposed set stored in its run store) a verified run reduced under the
                     spec's reducer set, in the spec's run store, running ``./mimic`` only for
@@ -125,9 +112,9 @@ Stages:
                     relative to the store and its SHA-256; an input whose identities do not match
                     the spec and fit definition is refused.
 
-Exit status is 0 on success, 1 when a stage's verdict is a fail (stages that give one) and 2
-on an error: an invalid spec, design or constraint table, an unreadable or altered file, a
-usage mistake, an interrupted capture, or any unexpected exception (``error: internal error:``
+Exit status is 0 on success, 1 for a refused input (``error: <message>``) and 2 on any other
+error: a usage mistake (through argparse), a failure a stage reports, or any unexpected
+exception (``error: internal error:``
 and the traceback on stderr). ``run`` exits 0 when every row has a verified, reduced run; 1 for
 a refused input, which stops the command before any run (an invalid calibration spec or parameter
 metadata, a refused extension file, a design set name that is not one safe path component, a
@@ -247,7 +234,6 @@ from pathlib import Path
 from typing import Callable, Sequence
 
 from mimic_bench import __version__
-from mimic_bench.analyse import AnalyseError, run_analyse
 from mimic_bench.benchmark import (
     DEFAULT_GENERATIONS,
     DEFAULT_R_THRESHOLD,
@@ -264,14 +250,8 @@ from mimic_bench.benchmark import (
     confirm_command,
 )
 from mimic_bench.calibration_spec import CalibrationSpecError
-from mimic_bench.capture import (
-    CaptureError,
-    format_selection,
-    run_capture,
-    select_from_capture,
-)
-from mimic_bench.constraints import ConstraintError
-from mimic_bench.design import DesignError, SobolDesignError, build_design, write_design
+from mimic_bench.capture import CaptureError
+from mimic_bench.design import SobolDesignError
 from mimic_bench.extensions import ExtensionError
 from mimic_bench.fit_definition import FitDefinitionError
 from mimic_bench.manifest import ManifestError
@@ -284,7 +264,6 @@ from mimic_bench.posterior import (
     PosteriorError,
     SamplerSettings,
 )
-from mimic_bench.provenance import read_spec_inputs
 from mimic_bench.region import DEFAULT_INERT, DEFAULT_N, RegionError, region_command
 from mimic_bench.report import DEFAULT_WIDTH_THRESHOLD as REPORT_WIDTH_THRESHOLD
 from mimic_bench.report import ReportError, report_command
@@ -295,7 +274,6 @@ from mimic_bench.sensitivity import (
     SensitivitySettings,
     sensitivity_command,
 )
-from mimic_bench.spec import SpecError, load_spec
 from mimic_bench.statistics import StatisticError
 from mimic_bench.store import RUN_TIMEOUT_S, StoreError, StoreLockedError, run_command
 from mimic_bench.training import TrainingError
@@ -310,57 +288,16 @@ EXIT_FAIL = 1
 EXIT_ERROR = 2
 
 
-def _run_design(args: argparse.Namespace) -> int:
-    """Run the ``design`` stage: load and validate the spec, then write its design table."""
-    spec = load_spec(args.spec)
-    rows = build_design(spec)
-    write_design(rows, spec, args.out)
-    print(f"wrote {len(rows)} rows to {args.out}")
-    return EXIT_OK
-
-
 STAGE_ERRORS = (
-    SpecError,
-    ConstraintError,
-    DesignError,
     ManifestError,
     RunFileError,
     StatisticError,
     CaptureError,
-    AnalyseError,
 )
-"""Errors a stage reports as ``error: <message>`` and exit status 2."""
-
-
-def _run_capture(args: argparse.Namespace) -> int:
-    """Run the ``capture`` stage; a capture that cannot start exits 2 having written nothing."""
-    sets = None
-    if args.sets is not None:
-        sets = [name.strip() for name in args.sets.split(",") if name.strip()]
-    status = run_capture(
-        args.spec,
-        REPO_ROOT,
-        sets,
-        args.out,
-        workers=args.workers,
-        timeout_s=args.timeout_s,
-        design_path=args.design,
-    )
-    verdict = "complete" if status == EXIT_OK else "FAILED (see runs.csv)"
-    print(f"capture {verdict}: {args.out}")
-    return status
-
-
-def _run_select_outputs(args: argparse.Namespace) -> int:
-    """Run the ``select-outputs`` stage: print the rule's result for a pilot capture."""
-    selections = select_from_capture(read_spec_inputs(args.spec), args.capture)
-    print(format_selection(selections), end="")
-    return EXIT_OK
-
-
-def _run_analyse(args: argparse.Namespace) -> int:
-    """Run the ``analyse`` stage; an output directory that exists is refused, writing nothing."""
-    return run_analyse(args.spec, args.capture, args.out)
+"""Errors a stage reports as ``error: <message>`` and exit status 2 rather than a traceback: a
+manifest that cannot be used, a run-file template that cannot carry the spec's runs, Mimic's
+helpers or a run's output schema that cannot be read, or a run's tree files that cannot be
+named."""
 
 
 REFUSED_INPUT_ERRORS = (
@@ -713,43 +650,6 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="mimic-bench.py", description=__doc__.split("\n")[0])
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     stages = parser.add_subparsers(dest="stage", required=True, metavar="<stage>")
-    design = stages.add_parser("design", help="write the design table of a spec")
-    design.add_argument("--spec", type=Path, required=True, help="campaign spec (YAML)")
-    design.add_argument("--out", type=Path, required=True, help="design table to write (CSV)")
-    design.set_defaults(handler=_run_design)
-    capture = stages.add_parser("capture", help="run, verify and count a spec's evaluations")
-    capture.add_argument("--spec", type=Path, required=True, help="campaign spec (YAML)")
-    capture.add_argument(
-        "--sets",
-        help="comma-separated design sets, e.g. 'pilot' or 'train,holdout' (with --design: set "
-        "labels to keep, all rows when omitted)",
-    )
-    capture.add_argument(
-        "--out", type=Path, required=True, help="capture directory (must not exist)"
-    )
-    capture.add_argument("--workers", type=int, default=8, help="runs at once (default 8)")
-    capture.add_argument(
-        "--timeout-s", type=float, default=120.0, help="seconds one run may take (default 120)"
-    )
-    capture.add_argument(
-        "--design", type=Path, help="design CSV to run instead of the spec's design"
-    )
-    capture.set_defaults(handler=_run_capture)
-    select = stages.add_parser(
-        "select-outputs", help="print the core and exploratory outputs of a pilot capture"
-    )
-    select.add_argument("--spec", type=Path, required=True, help="campaign spec (YAML)")
-    select.add_argument("--capture", type=Path, required=True, help="pilot capture directory")
-    select.set_defaults(handler=_run_select_outputs)
-    analyse = stages.add_parser(
-        "analyse", help="fit, judge and write the verdict for a train and holdout capture"
-    )
-    analyse.add_argument("--spec", type=Path, required=True, help="campaign spec (YAML)")
-    analyse.add_argument("--capture", type=Path, required=True, help="capture directory")
-    analyse.add_argument(
-        "--out", type=Path, required=True, help="analysis directory (must not exist)"
-    )
-    analyse.set_defaults(handler=_run_analyse)
     run = stages.add_parser(
         "run", help="run, verify and reduce a calibration design set into the run store"
     )
@@ -1112,7 +1012,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         argv: The command line without the program name; ``sys.argv[1:]`` when None.
 
     Returns:
-        The stage's status: 0 on success, 1 for a verdict of fail, 2 on any error, an
+        The stage's status: 0 on success, 1 for a refused input, 2 on any other error, an
         unexpected exception included. A usage mistake exits 2 through argparse.
     """
     args = build_parser().parse_args(argv)
