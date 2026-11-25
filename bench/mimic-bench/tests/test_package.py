@@ -53,7 +53,7 @@ class TestPackage(unittest.TestCase):
         self.assertEqual(nothing.returncode, 2)
 
     def test_an_unexpected_exception_exits_2_with_its_traceback(self):
-        """Any exception a stage does not expect is an error (2), never a fail (1)."""
+        """Any exception a stage does not expect is an error (2), never a refused input (1)."""
 
         def broken(*args, **kwargs):
             raise RuntimeError("broken on purpose")

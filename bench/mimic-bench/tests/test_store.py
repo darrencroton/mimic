@@ -683,6 +683,81 @@ class TestStoreChecks(StoreCase):
             self.assertEqual(self.record(key)["status"], "interrupted")
         self.assertIs(signal.getsignal(signal.SIGINT), signal.default_int_handler)
 
+    def test_sigterm_stops_the_command_and_leaves_no_child_process(self):
+        """Each ``./mimic`` (a shell that starts a background ``sleep``, then becomes ``sleep``)
+        writes its PIDs; once both runs started, SIGTERM arrives. Known-bad control: every PID is
+        alive just before the signal, so the probe can see a live process. Known-good: after the
+        command, no PID is alive (each run's process group was terminated), the command exited 2
+        as interrupted, the records say so and the handler is restored."""
+        pids = self.root / "pids"
+        pids.mkdir()
+        executable = self.root / "mimic"
+        executable.write_text(
+            '#!/bin/sh\nsleep 60 &\necho $! > "pids/$$-child"\necho $$ > "pids/$$"\nexec sleep 60\n'
+        )
+        before: dict[int, bool] = {}
+
+        def alive(pid: int) -> bool:
+            try:
+                os.kill(pid, 0)
+            except ProcessLookupError:
+                return False
+            return True
+
+        def written() -> list[int]:
+            return [int(path.read_text()) for path in pids.iterdir() if path.read_text().strip()]
+
+        def interrupt():
+            deadline = time.monotonic() + 30
+            while len(written()) < 4 and time.monotonic() < deadline:
+                time.sleep(0.05)
+            time.sleep(0.2)
+            before.update({pid: alive(pid) for pid in written()})
+            os.kill(os.getpid(), signal.SIGTERM)
+
+        previous = signal.getsignal(signal.SIGTERM)
+        threading.Thread(target=interrupt, daemon=True).start()
+        started = time.monotonic()
+        status, out, _ = self.command()
+        self.assertLess(time.monotonic() - started, 40)
+        self.assertEqual(len(before), 4, before)
+        self.assertTrue(all(before.values()), before)
+        deadline = time.monotonic() + 10
+        while any(alive(pid) for pid in before) and time.monotonic() < deadline:
+            time.sleep(0.05)
+        self.assertEqual([pid for pid in before if alive(pid)], [])
+        self.assertEqual(status, 2)
+        self.assertIn("error: interrupted", out)
+        self.assertFalse((self.store / ".lock").exists())
+        for key in self.keys():
+            self.assertEqual(self.record(key)["status"], "interrupted")
+        self.assertIs(signal.getsignal(signal.SIGTERM), previous)
+
+    def test_a_symlinked_executable_retargeted_during_the_command_stops_it(self):
+        """``./mimic`` is a link to binary A. Known-good: A runs the fake Mimic, and the command
+        succeeds (a link alone is not a change). Known-bad: A's run repoints the link at binary B,
+        which has other bytes; the check after the run reads what is launched, not the target
+        found at the start, so the command stops (exit 2) naming ``./mimic``."""
+        executable = self.root / "mimic"
+        executable.rename(self.root / "mimic-a")
+        executable.symlink_to("mimic-a")
+        status, out, err = self.command("--workers", "1")
+        self.assertEqual(status, 0, out + err)
+        self.assertNotIn("changed during the command", out + err)
+
+        self.store = self.base / "store-retargeted"
+        raw = raw_mini_spec()
+        raw["store"] = str(self.store)
+        spec = self.write_spec(raw, "retargeted.yaml")
+        (self.root / "mimic-a").write_text("#!/bin/sh\nln -sf mimic-b mimic\nexit 1\n")
+        (self.root / "mimic-b").write_text("#!/bin/sh\n# binary B\nexit 1\n")
+        (self.root / "mimic-b").chmod(0o755)
+        status, out, err = self.command("--workers", "1", spec=spec)
+        self.assertEqual(status, 2, out + err)
+        self.assertIn(f"{executable} changed during the command", out)
+        self.assertEqual(len(self.keys()), 1)  # no run starts after the change
+        self.assertEqual(self.record(self.keys()[0])["status"], "failed")
+
     def test_a_stored_design_that_differs_is_refused_with_exit_1(self):
         self.assertEqual(self.command()[0], 0)
         path = self.store / "designs" / "test.csv"
