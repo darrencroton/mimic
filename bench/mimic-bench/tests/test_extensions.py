@@ -28,6 +28,7 @@ import yaml
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
+import mimic_bench.benchmark as benchmark_module  # noqa: E402
 import mimic_bench.cli as cli  # noqa: E402
 import mimic_bench.reduction as reduction_module  # noqa: E402
 from common import (  # noqa: E402
@@ -54,7 +55,10 @@ from mimic_bench.extensions import (  # noqa: E402
     ExtensionError,
     Registry,
     TargetNeeds,
+    UnlistableDirectoryError,
     _caseless,
+    _check_spelling,
+    listed_spelling,
     load_extension_file,
     resolve_extension_path,
 )
@@ -1210,6 +1214,119 @@ class TestTargets(FixtureCase):
             {**model_only_statistic(), "bins": {"edges": [9.0, 9.0000000001, 9.0000000002]}}
         )
         self.assert_spec_refused(raw, "statistics[5]", "not unique")
+
+
+def fake_listdir(listings):
+    """An ``os.listdir`` stand-in answering from ``listings`` (a directory's string to its names,
+    or to the ``OSError`` listing it raises), so the spelling controls run on any volume."""
+
+    def listdir(parent):
+        names = listings[str(parent)]
+        if isinstance(names, OSError):
+            raise names
+        return list(names)
+
+    return listdir
+
+
+class TestListedSpelling(unittest.TestCase):
+    """n09-R2: the one caseless-spelling rule (:func:`listed_spelling`) and its two callers, the
+    extension loader's spelling check and the benchmark's canonical spelling, with the directory
+    listings patched. NFD is ``e`` and a combining acute, NFC the precomposed ``é``."""
+
+    NFC, NFD = "kind_\u00e9.py", "kind_e\u0301.py"
+
+    def spell(self, names, component):
+        with mock.patch("mimic_bench.extensions.os.listdir", fake_listdir({"/r": names})):
+            return listed_spelling(Path("/r"), component)
+
+    def test_a_listed_name_or_a_unique_caseless_match_gives_the_name_on_disk(self):
+        """Known-good: a listed component is its own spelling and listed as given; a case variant,
+        another Unicode normalisation, or both, give the one listed name it matches caselessly,
+        not listed as given."""
+        names = ["fit.yaml", self.NFD, "spec.yaml"]
+        self.assertEqual(self.spell(names, "fit.yaml"), ("fit.yaml", True))
+        self.assertEqual(self.spell(names, self.NFD), (self.NFD, True))
+        self.assertEqual(self.spell(names, "FIT.YAML"), ("fit.yaml", False))
+        self.assertEqual(self.spell(names, self.NFC), (self.NFD, False))
+        self.assertEqual(self.spell(names, self.NFC.upper()), (self.NFD, False))
+
+    def test_no_caseless_match_or_several_give_the_component_as_given(self):
+        """Known-bad: with no listed name of the same caseless form, or two (a case-sensitive
+        directory holding ``fit.yaml`` and ``FIT.yaml``), the component is returned as given and
+        not listed as given."""
+        self.assertEqual(self.spell(["spec.yaml"], "Fit.yaml"), ("Fit.yaml", False))
+        self.assertEqual(self.spell([], "Fit.yaml"), ("Fit.yaml", False))
+        self.assertEqual(self.spell(["fit.yaml", "FIT.yaml"], "Fit.yaml"), ("Fit.yaml", False))
+        self.assertEqual(
+            self.spell([self.NFC, self.NFD], self.NFC.upper()), (self.NFC.upper(), False)
+        )
+
+    def test_an_unlistable_parent_is_reported_distinctly(self):
+        """Known-bad: a parent ``os.listdir`` refuses raises :class:`UnlistableDirectoryError`
+        (an ``OSError`` carrying the listing error's ``errno`` and ``strerror``, the directory and
+        the error as its cause); a listable one does not."""
+        refused = PermissionError(13, "Permission denied")
+        with mock.patch("mimic_bench.extensions.os.listdir", fake_listdir({"/r": refused})):
+            with self.assertRaises(UnlistableDirectoryError) as caught:
+                listed_spelling(Path("/r"), "fit.yaml")
+        self.assertIsInstance(caught.exception, OSError)
+        self.assertEqual(caught.exception.errno, 13)
+        self.assertEqual(caught.exception.strerror, "Permission denied")
+        self.assertEqual(caught.exception.filename, "/r")
+        self.assertIs(caught.exception.__cause__, refused)
+        self.assertEqual(self.spell(["fit.yaml"], "fit.yaml"), ("fit.yaml", True))
+
+    def callers(self, listings, relative):
+        """The loader's check of ``/r/<relative>`` against the root ``/r`` (``None`` when it
+        passes, else the refusal's message) and the benchmark's spelling of that path."""
+        path = Path("/r") / relative
+        listings = {"/": ["r"], **listings}
+        with mock.patch("mimic_bench.extensions.os.listdir", fake_listdir(listings)):
+            spelled = benchmark_module._listed_spelling(path)
+            try:
+                _check_spelling(Path("/r"), path, relative)
+                refusal = None
+            except ExtensionError as exc:
+                refusal = str(exc)
+        return refusal, spelled.as_posix()
+
+    def test_an_unmatched_component_is_refused_by_the_loader_and_kept_by_the_benchmark(self):
+        """Known-bad: ``ext/Kind.py`` where the directory lists no name of its caseless form, or
+        two: the loader refuses it (the name on disk given as the component, as before) and the
+        benchmark keeps it as given. Known-good: an exact spelling passes the loader and keeps its
+        spelling; a unique case variant is refused naming the name on disk, which the benchmark
+        spells."""
+        mismatch = (
+            "ext/Kind.py resolves to ext/Kind.py, whose name on disk is ext/Kind.py; the path's "
+            "components must match the names on disk exactly (in case and Unicode normalisation)"
+        )
+        for names in (["other.py"], ["kind.py", "KIND.py"]):
+            with self.subTest(names=names):
+                listings = {"/r": ["ext"], "/r/ext": names}
+                self.assertEqual(
+                    self.callers(listings, "ext/Kind.py"), (mismatch, "/r/ext/Kind.py")
+                )
+        listings = {"/r": ["ext"], "/r/ext": ["kind.py"]}
+        self.assertEqual(self.callers(listings, "ext/kind.py"), (None, "/r/ext/kind.py"))
+        refusal, spelled = self.callers(listings, "ext/Kind.py")
+        self.assertIn(
+            "ext/Kind.py resolves to ext/Kind.py, whose name on disk is ext/kind.py", refusal
+        )
+        self.assertEqual(spelled, "/r/ext/kind.py")
+
+    def test_an_unlistable_parent_is_refused_by_the_loader_and_kept_by_the_benchmark(self):
+        """The callers' difference: an unlistable ``/r/ext`` makes the loader refuse with "cannot
+        list", the listing error's text in parentheses, and leaves the benchmark's spelling of
+        that component as given while it goes on spelling the components below it."""
+        listings = {
+            "/r": ["ext"],
+            "/r/ext": PermissionError(13, "Permission denied"),
+            "/r/ext/Sub": ["kind.py"],
+        }
+        refusal, spelled = self.callers(listings, "ext/Sub/KIND.py")
+        self.assertEqual(refusal, "ext/Sub/KIND.py: cannot list /r/ext (Permission denied)")
+        self.assertEqual(spelled, "/r/ext/Sub/kind.py")
 
 
 class TestRunCommand(unittest.TestCase):
