@@ -1,0 +1,115 @@
+# Mimic sham Parameter Ranges
+#
+# The range and sampling scale of each sham run-file parameter that the calibration bench
+# (bench/mimic-bench) reads, and whether the bench searches it. Defaults are the run file's
+# values under modules.parameters and are not repeated here.
+#
+# Each entry carries, in this order: name (a modules.parameters key), description (what the
+# parameter does), range ([low, high], containing the run file's value), scale (log or linear),
+# searched (true to vary it; false to hold it at the run file's value) and reason.
+#
+# Second-package and modularity check (D9): this file exists so the bench's chain can run on a
+# package with no galaxy physics, whose only free numbers are its target stellar mass function's
+# coefficients; no range here is claimed as a calibration choice, and no result is quoted.
+#
+# * The five coefficients of the Baldry et al. (2012) double Schechter function are searched,
+#   each range centred on the run file's value: +-0.3 in log10 Ms, a factor 10^0.3 (0.3 dex, on a
+#   log scale) either way in each normalisation, and +-0.3 in each slope. Each range lies inside
+#   the domain README.md's parameter table states (finite for Ms and the slopes, > 0 for the
+#   normalisations).
+# * The other four parameters say where and on what the target is applied, not what it is, and
+#   are held. Where README.md's domain is open, the range is cut to finite bounds around the run
+#   file's value, as each entry's comment states.
+
+parameters:
+
+  - name: ShamTargetLogMstar
+    description: Schechter mass log10 Ms, in log10(Msun) at the published fit's h
+    range: [10.36, 10.96]
+    scale: linear
+    searched: true
+    reason: >-
+      second-package and modularity check (D9): a target coefficient, +-0.3 about the
+      published value
+
+  - name: ShamTargetPhi1
+    description: First normalisation phi1, in Mpc^-3 at the published fit's h
+    range: [1.98470e-3, 7.90124e-3]
+    scale: log
+    searched: true
+    reason: >-
+      second-package and modularity check (D9): a target coefficient, 0.3 dex either side
+      of the published value
+
+  - name: ShamTargetAlpha1
+    description: First faint-end slope alpha1
+    range: [-0.65, -0.05]
+    scale: linear
+    searched: true
+    reason: >-
+      second-package and modularity check (D9): a target coefficient, +-0.3 about the
+      published value
+
+  - name: ShamTargetPhi2
+    description: Second normalisation phi2, in Mpc^-3 at the published fit's h
+    range: [3.95938e-4, 1.57626e-3]
+    scale: log
+    searched: true
+    reason: >-
+      second-package and modularity check (D9): a target coefficient, 0.3 dex either side
+      of the published value
+
+  - name: ShamTargetAlpha2
+    description: Second faint-end slope alpha2
+    range: [-1.77, -1.17]
+    scale: linear
+    searched: true
+    reason: >-
+      second-package and modularity check (D9): a target coefficient, +-0.3 about the
+      published value
+
+  # README domain: (0, 2), open at both ends. Cut to [0.5, 1.0], which holds the h of every
+  # published fit's cosmology.
+  - name: ShamTargetHubble
+    description: >-
+      h_obs, the Hubble parameter the published fit's masses and densities are stated at
+    range: [0.5, 1.0]
+    scale: linear
+    searched: false
+    reason: >-
+      a property of the published fit (the h its numbers are stated at), not a
+      coefficient; varying it only rescales Ms and the normalisations, which are searched
+
+  # README domain: 10^x < 120 Ms_sim (x < 12.77 at micro-Uchuu's h), open below. Cut to one
+  # decade either side of 8.0.
+  - name: ShamTargetLogMassFloor
+    description: >-
+      Lowest assignable stellar mass, log10(Msun) at the simulation's h; denser ranks are
+      masked
+    range: [7.0, 9.0]
+    scale: linear
+    searched: false
+    reason: >-
+      a completeness choice (ranks denser than the target's lowest fitted mass are
+      masked), not a coefficient of the target
+
+  # README domain: finite. Cut to [0.0, 0.2], 0.1 either side of the real-data run file's 0.1,
+  # which also holds the fixture run file's 0.2.
+  - name: ShamTargetRedshiftMax
+    description: Largest output-snapshot redshift the target may be applied at
+    range: [0.0, 0.2]
+    scale: linear
+    searched: false
+    reason: >-
+      a guard on where the cross-sectional target may be applied (startup fails for an
+      output snapshot above it), not a coefficient of the target
+
+  # README domain: > 0, open at both ends. Cut to one decade either side of 80 km/s.
+  - name: ShamMinVpeak
+    description: Candidate completeness floor on ShamVpeak, in km/s
+    range: [8.0, 800.0]
+    scale: log
+    searched: false
+    reason: >-
+      a resolution choice (halos below about 100 particles are unreliable), not a
+      coefficient of the target
