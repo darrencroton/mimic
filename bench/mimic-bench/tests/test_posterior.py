@@ -41,6 +41,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import mimic_bench.cli as cli  # noqa: E402
 import mimic_bench.region as region_module  # noqa: E402
+import test_region  # noqa: E402
 from common import assert_approx  # noqa: E402
 from mimic_bench.component_contracts import ObservedColumn  # noqa: E402
 from mimic_bench.fit_definition import CheckDefinition, FitDefinition, FitStatistic  # noqa: E402
@@ -60,6 +61,7 @@ from mimic_bench.posterior import (  # noqa: E402
     PosteriorError,
     SamplerSettings,
     Summary,
+    _terms,
     autocorrelation,
     choose_starts,
     classify,
@@ -76,8 +78,10 @@ from mimic_bench.provenance import sha256_bytes  # noqa: E402
 from mimic_bench.region import (  # noqa: E402
     REGION_JSON,
     REGIONS,
+    NoiseLookup,
     implausibility,
     region,
+    usable_columns,
 )
 from test_region import (  # noqa: E402
     C0,
@@ -184,6 +188,45 @@ class TestLogLikelihood(AnalyticCase):
         )
         assert_approx(moved, expected, rel_tol=1e-12)
         self.assertNotEqual(moved, same)
+
+
+class TestTermsHandWorked(unittest.TestCase):
+    """:func:`posterior._terms`'s second-largest ``I`` on test_region's hand-worked case, built by
+    :class:`test_region.TestHandWorked`'s own fixture (its setUp: the :class:`FakeEmulator`, the
+    training data, and its ``fit_of``), the noise lookup and usable columns built from them as
+    :func:`log_likelihood` builds them. At POINT, as TestHandWorked works it out:
+
+        c0: |1 - 0|   / sqrt(0.05 + 0.01 + 0.04 + 0.01 + 0.04) = 1 / sqrt(0.15) = 2.5819889
+        c1: |2.5-0.5| / sqrt(0.04 + 0    + 0.16 + 0.09 + 0.04) = 2 / sqrt(0.33) = 3.4815531
+        c2: |3 - 2|   / sqrt(0.10 + 0.05 + 0.01 + 0.04 + 0)    = 1 / sqrt(0.20) = 2.2360680
+
+    (var_emu + nugget + V + sigma_obs^2 + sigma_disc^2), so the second-largest is c0's 1 /
+    sqrt(0.15). Without c0's nugget 0.01 it would be 1 / sqrt(0.14) = 2.6726124."""
+
+    def setUp(self):
+        case = test_region.TestHandWorked("test_known_good_every_term_and_the_nearest_run")
+        case.setUp()
+        self.addCleanup(case.doCleanups)
+        fit_ = case.fit_of(C0, C1, C2)
+        self.emulator = case.emulator
+        self.columns = usable_columns(fit_, case.emulator, case.training)
+        self.lookup = NoiseLookup(case.training, self.columns.columns)
+        self.weights = column_weights(fit_, self.columns)
+
+    def second(self) -> float:
+        terms = _terms(self.emulator, self.lookup, self.columns, self.weights, np.array([POINT]))
+        return float(terms.second[0])
+
+    def test_known_good_the_second_largest_is_c0s(self):
+        self.assertEqual([c.column.label for c in self.columns.columns], ["c0", "c1", "c2"])
+        assert_approx(1 / math.sqrt(0.15), 2.5819889, rel_tol=1e-7)
+        assert_approx(self.second(), 1 / math.sqrt(0.15), rel_tol=1e-12)
+
+    def test_known_bad_the_nugget_is_not_omitted(self):
+        """1 / sqrt(0.14), the value with c0's nugget 0.01 left out of its denominator, is not
+        what _terms gives."""
+        assert_approx(1 / math.sqrt(0.14), 2.6726124, rel_tol=1e-7)
+        self.assertFalse(math.isclose(self.second(), 1 / math.sqrt(0.14), rel_tol=1e-6))
 
 
 # The prior and the shared prediction.
@@ -528,6 +571,38 @@ class TestFlatLikelihood(AnalyticCase):
         self.assertEqual(summary.parameters[0].non_implausible, result.ranges[0])
 
 
+class TestAcceptanceFraction(unittest.TestCase):
+    """The sampler's acceptance fraction (accepted proposals over steps x walkers) at its two ends,
+    one parameter, the minimum two walkers, four steps (eight proposals: each step moves each half
+    of one walker once)."""
+
+    STARTS = [[0.25], [0.75]]
+    SETTINGS = SamplerSettings(ess=1, min_draws=1, max_steps=4, chunk=4)
+
+    def test_known_good_a_constant_log_prob_accepts_every_proposal(self):
+        """A proposal is accepted when ln u < (D - 1) ln z + ln p(Y) - ln p(X_k), u uniform on [0,
+        1). With D = 1 and a constant ln p the right side is 0 exactly, and ln u < 0 for every u in
+        [0, 1) (ln 0 = -inf): every proposal is accepted, 8 of 8, so the fraction is 1.0."""
+        chain = stretch_sampler(lambda X: np.zeros(len(X)), self.STARTS, 2, 0, self.SETTINGS)
+        self.assertEqual(chain.steps, 4)
+        self.assertEqual(chain.accepted, 1.0)
+
+    def test_known_bad_a_log_prob_of_minus_infinity_accepts_none(self):
+        """A log_prob finite (0) on its first call, the walkers' starts (a start without density is
+        refused), and -inf on every later call, the proposals: the right side is -inf and ln u <
+        -inf never holds, so no proposal is accepted, 0 of 8, and no walker moves."""
+        calls = []
+
+        def first_call_only(X):
+            calls.append(len(X))
+            return np.zeros(len(X)) if len(calls) == 1 else np.full(len(X), -np.inf)
+
+        chain = stretch_sampler(first_call_only, self.STARTS, 2, 0, self.SETTINGS)
+        self.assertEqual(chain.accepted, 0.0)
+        self.assertEqual(calls, [2] + [1] * 8)
+        self.assertTrue(np.all(chain.chain == np.array(self.STARTS)[None, :, :]))
+
+
 # The summaries.
 
 LINEAR = SimpleNamespace(name="P", scale="linear", range=(0.0, 10.0))
@@ -685,6 +760,15 @@ class TestClassify(unittest.TestCase):
         above 0.9)."""
         result = classify(fixture_summary((0.5, 0.9, 0.7), self.CORRELATION), 0.4, 0.9)
         self.assertEqual([(e.constrained, e.degenerate) for e in result], [(False, False)] * 3)
+
+    def test_known_bad_an_r_below_the_threshold_is_not_degenerate(self):
+        """r(A, B) 0.4 in place of 0.8, the threshold 0.5 unchanged: |r| 0.4 is not above it, so
+        A has no partner and is not degenerate, its max |r| 0.4 (0.4 > 0.1); B likewise (0.4 >
+        0.2)."""
+        correlation = [[1.0, 0.4, 0.1], [0.4, 1.0, -0.2], [0.1, -0.2, 1.0]]
+        a, b, _ = classify(fixture_summary((0.5, 0.9, 0.7), correlation), 0.70, 0.5)
+        self.assertEqual((a.degenerate, a.partners, a.max_abs_r), (False, (), 0.4))
+        self.assertEqual((b.degenerate, b.partners, b.max_abs_r), (False, (), 0.4))
 
     def test_known_bad_a_summary_without_a_90_percent_interval(self):
         summary = fixture_summary((0.5, 0.9, 0.7), self.CORRELATION)

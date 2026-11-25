@@ -240,7 +240,10 @@ The run store (`mimic_bench.store`) holds one verified, reduced Mimic run per ph
 <store>/runs/<key>/mimic.log     its stdout and stderr
 <store>/runs/<key>/record.json   the key's fields, every attempt, the rows mapped to it, the
                                  reductions present
-<store>/runs/<key>/reductions/<reducer-set id>.json   NaN written as null
+<store>/runs/<key>/reductions/<reducer-set id>.json   NaN written as null; its last key,
+                                 environment, records the reducing process (the bench's commit
+                                 and local changes, library, BLAS/LAPACK and Python versions),
+                                 so the manifests of the same runs reduced on two machines differ
 <store>/output/<key>/            raw output while it is reduced; kept only when marked keep
 <store>/emulators/<id>/          emulate, emulate --validate, sensitivity
 <store>/regions/<dir>/           region (and region --posterior)
@@ -282,7 +285,7 @@ emulate --spec S --train SET[,SET] [--restarts 1] [--seed 0] [--workers 1] [--va
 emulate --spec S --emulator ID --validate SET --fit F
 ```
 
-The first form fits the multi-output emulator to the store's verified runs of the named sets, reduced under the spec's reducer set: one scikit-learn Gaussian process per supported column (a constant times an anisotropic Matern 5/2 kernel plus a fitted white-noise nugget, on the unit-cube inputs, each training run's own noise variance declared at its point), hyperparameters by maximum marginal likelihood with `--restarts` extra starts drawn with `--seed`, columns fitted over `--workers` processes. A column is supported when it is finite in enough training rows and not constant; the others are listed with their reasons. It saves `<store>/emulators/<id>/` (`emulator.json` and one `model-NNNN.joblib` per column) and prints the id (the SHA-256 of `emulator.json`) and the supported and unsupported columns. The training data is read holding the store lock; the fit runs with it released, and the save waits for a lock another command took meanwhile.
+The first form fits the multi-output emulator to the store's verified runs of the named sets, reduced under the spec's reducer set: one scikit-learn Gaussian process per supported column (a constant times an anisotropic Matern 5/2 kernel plus a fitted white-noise nugget, on the unit-cube inputs, each training run's own noise variance declared at its point), hyperparameters by maximum marginal likelihood with `--restarts` extra starts drawn with `--seed`, columns fitted over `--workers` processes. A column is supported when it is finite in enough training rows and not constant; the others are listed with their reasons. It saves `<store>/emulators/<id>/` (`emulator.json`, one `model-NNNN.joblib` per column, and `environment.json`, the fitting process's bench commit, library, BLAS/LAPACK and Python versions, unverified provenance outside the id that a load neither reads nor requires) and prints the id (the SHA-256 of `emulator.json`) and the supported and unsupported columns. The training data is read holding the store lock; the fit runs with it released, and the save waits for a lock another command took meanwhile.
 
 With `--validate SET --fit F`, or in the second form for a stored emulator, it validates the emulator on a held-out set (never one it was trained on) over the fit definition's masked columns: per statistic group, the coverage (the fraction of pairs with `|z| < 2`, `z` the residual over the predictive sd) and the sharpness (the median predictive sd over the RMS residual), the false exclusion joint over the masked columns (the fraction of held-out runs implausible against their own values), the masked columns dropped with their reasons, and per-bin failures and widths, each with its denominator. It writes `<store>/emulators/<id>/validation-<set>.json`, replacing an earlier validation of that set. No pass/fail thresholds are applied.
 

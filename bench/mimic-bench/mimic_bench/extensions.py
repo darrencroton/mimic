@@ -685,9 +685,9 @@ def _check_spelling(root: Path, path: Path, relative: str) -> None:
     of a name), so the recorded source, and with it the identity key ``extension:<source>``,
     would depend on how the spec spells the path. Each resolved component below the root is
     compared with the names ``os.listdir`` gives for its parent; a component not among them is
-    looked up among them by its canonical caseless form (:func:`_caseless`), so the message names
-    the name on disk whether the mismatch is in case, in Unicode normalisation (NFC against NFD)
-    or both.
+    looked up among them by its canonical caseless form (:func:`listed_spelling`), so the message
+    names the name on disk whether the mismatch is in case, in Unicode normalisation (NFC against
+    NFD) or both.
 
     Raises:
         ExtensionError: Naming the path as given, the resolved spelling it was compared with, and
@@ -698,16 +698,10 @@ def _check_spelling(root: Path, path: Path, relative: str) -> None:
     mismatch = False
     for component in path.relative_to(root).parts:
         try:
-            names = os.listdir(parent)
-        except OSError as exc:
+            on_disk, listed = listed_spelling(parent, component)
+        except UnlistableDirectoryError as exc:
             raise ExtensionError(f"{relative}: cannot list {parent} ({exc.strerror})") from exc
-        if component in names:
-            on_disk = component
-        else:
-            wanted = _caseless(component)
-            matches = [name for name in names if _caseless(name) == wanted]
-            on_disk = matches[0] if len(matches) == 1 else component
-            mismatch = True
+        mismatch = mismatch or not listed
         found.append(on_disk)
         parent = parent / on_disk
     if mismatch:
@@ -717,6 +711,46 @@ def _check_spelling(root: Path, path: Path, relative: str) -> None:
             "path's components must match the names on disk exactly (in case and Unicode "
             "normalisation)"
         )
+
+
+class UnlistableDirectoryError(OSError):
+    """A directory :func:`listed_spelling` could not list (``os.listdir`` raised); it carries that
+    error's ``errno`` and ``strerror``, the directory as its ``filename``, and the error as its
+    ``__cause__``. Each caller decides what an unlistable parent means."""
+
+
+def listed_spelling(parent: Path, component: str) -> tuple[str, bool]:
+    """A path component's spelling in its parent directory's listing: the one caseless-spelling
+    rule the extension loader (:func:`resolve_extension_path`) and the benchmark's canonical
+    spelling (:func:`mimic_bench.benchmark.canonical_spelling`) share.
+
+    The component is looked up among the names ``os.listdir(parent)`` gives: the component itself
+    when listed; else the one listed name with the same canonical caseless form
+    (:func:`_caseless`), which settles case and Unicode normalisation on a filesystem that ignores
+    them; else (no such name, or several) the component as given.
+
+    Args:
+        parent: The directory whose listing is searched.
+        component: One path component (a single name, no separator).
+
+    Returns:
+        ``(spelling, listed)``: the spelling to use, and whether ``component`` itself is among the
+        listed names. ``listed`` is false whenever the spelling had to be looked up, including when
+        no unique caseless match exists and the component is returned as given, so a caller that
+        requires an exact spelling tests ``listed`` rather than comparing the spellings.
+
+    Raises:
+        UnlistableDirectoryError: ``parent`` cannot be listed.
+    """
+    try:
+        names = os.listdir(parent)
+    except OSError as exc:
+        raise UnlistableDirectoryError(exc.errno, exc.strerror, str(parent)) from exc
+    if component in names:
+        return component, True
+    wanted = _caseless(component)
+    matches = [name for name in names if _caseless(name) == wanted]
+    return (matches[0] if len(matches) == 1 else component), False
 
 
 def _caseless(name: str) -> str:

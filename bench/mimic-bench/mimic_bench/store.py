@@ -50,10 +50,22 @@ Layout::
     <store>/runs/<key>/mimic.log         its stdout and stderr
     <store>/runs/<key>/record.json       the key's fields, every attempt, the rows mapped to it,
                                          the reductions present (see RECORD_VERSION)
-    <store>/runs/<key>/reductions/<reducer-set id>.json   NaN written as null
+    <store>/runs/<key>/reductions/<reducer-set id>.json   NaN written as null; ``environment``
+                                         last (below)
     <store>/output/<key>/                raw output while it is reduced; deleted after each run
                                          or reduction unless a row of that command for the key
                                          says keep
+
+A stored reduction is :func:`mimic_bench.reduction.reduction_json`'s text re-dumped with its own
+arguments and one key appended last, ``environment``: the record
+(:func:`mimic_bench.environment.environment`) of the process that reduced it (the bench's version,
+commit and local changes, the libraries', BLAS and LAPACK versions and the interpreter), so every
+other key's text is unchanged. It is provenance only: no command reads it, and neither the
+reducer-set identity (definitions and code) nor training (the ``statistics`` entries) depends on
+it. It is written each time the key is reduced; a reused reduction keeps its record. Because it
+describes the machine, two stores holding the same runs reduced on different machines (or under
+other library versions or bench states) have different ``manifest.sha256`` files: such a
+difference is not a difference of content.
 
 In ``record.json``, ``status`` is the latest attempt's. A reduction listed in ``reductions`` (with
 its file) is usable when the latest attempt's run passed: its status is ``verified``, or
@@ -206,6 +218,7 @@ from mimic_bench.design import (
     spec_set_names,
     with_keep,
 )
+from mimic_bench.environment import environment
 from mimic_bench.manifest import MANIFEST
 from mimic_bench.provenance import sha256_bytes
 from mimic_bench.reducers import ReductionError
@@ -1625,7 +1638,11 @@ class StoreCommand:
         except ReductionError as exc:
             record["reduction_failures"][self.identity] = str(exc)
             return str(exc)
-        _write_atomic(self._reduction_path(planned.key), reduction_json(reduction).encode("utf-8"))
+        # The reducing process's environment is appended last, as provenance, by re-dumping the
+        # finished text with reduction_json's own arguments: every other key's text is unchanged.
+        document = json.loads(reduction_json(reduction))
+        document["environment"] = environment()
+        _write_json(self._reduction_path(planned.key), document)
         record["reductions"][self.identity] = {
             "written_utc": _utc_now(),
             "volume": reduction.definition["volume"],

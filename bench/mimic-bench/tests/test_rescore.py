@@ -290,6 +290,51 @@ class TestRescore(RescoreCase):
         self.assertAlmostEqual(scores[self.candidates["B"]], 4.25, places=9)
         self.assertAlmostEqual(scores[self.candidates["C"]], 2.5, places=9)
 
+    def c_chi2_from_literals(self, sigma_obs: float) -> float:
+        """C's chi^2 under F2 (weight 2, the bin [10, 10.1) only) from its stored phi and the
+        literal target: weight (log10 phi - z)^2 / (sigma_obs^2 + sigma_disc^2 + V)."""
+        key = self.candidates["C"]
+        path = self.store / "runs" / key / "reductions" / f"{self.identity}.json"
+        stored = json.loads(path.read_text())["statistics"]["smf_z0"]
+        index = 30  # stored model edges: declared 10 and 10.1 each - 2 log10 0.73 - 0.26
+        shift = -2 * math.log10(0.73) - 0.26
+        self.assertAlmostEqual(shift, 0.0133543, places=7)
+        edges = stored["edges"][index : index + 2]
+        self.assertEqual(
+            [round(e, 9) for e in edges], [round(10.0 + shift, 9), round(10.1 + shift, 9)]
+        )
+        self.assertEqual(stored["counts"][index], 1.0e6)
+        y = math.log10(stored["phi"][index])
+        z = math.log10(1.8865e-2 * 0.73**3)
+        variance = 0.4342944819032518**2 / 1.0e6
+        return 2.0 * (y - z) ** 2 / (sigma_obs**2 + 0.1**2 + variance)
+
+    def test_known_good_a_candidates_chi2_from_literal_sigmas(self):
+        """C's score under F2 against literal constants, not fit.observed: the bin [10, 10.1) is
+        Baldry's row 30 (log10 M 10.05; phi 1.8865e-2 and sigma_phi 2.4624e-3 per (Mpc/h)^3, h^3
+        = 0.73^3 = 0.389017 for both), so z = log10(1.8865e-2 x 0.389017) = -2.1343746 and
+        sigma_obs = 2.4624e-3 / (1.8865e-2 ln 10) = 0.0566873 (the h^3 cancels); sigma_disc 0.1;
+        V = LOG10E^2 / 10^6 = 1.886e-7 (count 10^6). C's stored value is y = log10 phi of its
+        reduction; weight 2. The value is 2 x 0.5^2 = 0.5 (C was written 0.5 denominators from
+        the target), and the document's score is it."""
+        sigma_obs = 2.4624e-3 / (1.8865e-2 * math.log(10.0))
+        self.assertEqual(round(sigma_obs, 7), 0.0566873)
+        self.assertAlmostEqual(math.log10(1.8865e-2 * 0.73**3), -2.1343746, places=7)
+        expected = self.c_chi2_from_literals(sigma_obs)
+        self.assertAlmostEqual(expected, 0.5, places=9)
+        scores = {c["key"]: c["score"] for c in self.f2["document"]["candidates"]["runs"]}
+        self.assertAlmostEqual(scores[self.candidates["C"]], expected, places=9)
+
+    def test_known_bad_a_doubled_sigma_changes_the_chi2(self):
+        """sigma_obs doubled (0.1133747): the denominator 0.0032135 + 0.01 + 1.9e-7 = 0.0132136
+        becomes 0.0128538 + 0.01 + 1.9e-7 = 0.0228540, so the chi^2 falls to 0.5 x 0.0132136 /
+        0.0228540 = 0.289; the document's score is not it."""
+        sigma_obs = 2.4624e-3 / (1.8865e-2 * math.log(10.0))
+        doubled = self.c_chi2_from_literals(2.0 * sigma_obs)
+        self.assertAlmostEqual(doubled, 0.289, places=3)
+        scores = {c["key"]: c["score"] for c in self.f2["document"]["candidates"]["runs"]}
+        self.assertNotAlmostEqual(scores[self.candidates["C"]], doubled, places=3)
+
     def test_known_bad_incompatible_runs_counted_by_reason(self):
         document = self.f2["document"]
         candidates = {c["key"] for c in document["candidates"]["runs"]}

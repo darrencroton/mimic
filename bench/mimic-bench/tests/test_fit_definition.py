@@ -756,6 +756,61 @@ class TestShippedDefinitions(unittest.TestCase):
         self.assertEqual(sfrd["snap048"].value, -1.73)
         assert_approx(sfrd["snap048"].sigma, 0.13)
 
+    def test_known_good_a_bhbm_bin_by_hand(self):
+        """bhbm_z0's bin [9.5, 9.75): its conversions are ``none``, so the observed value is the
+        raw median of log10_mbh over the table's objects whose log10_msph lies in the bin. The
+        bins are half-open, [lo, hi) (the last, [11.75, 12], closed), as
+        ``mimic_observations.binned_median`` takes the median and the target kind assigns rows
+        (``reducers._bin_index``); no log10_msph in the table is 9.50 or 9.75, so no value lies on
+        either edge. From observations/bhbm_scott13_davis19_sahu19.csv, rows 9 to 18 (file lines
+        13 to 22; the row before, 9.4600, and the row after, 9.7600, lie outside):
+
+            log10_msph 9.5076 9.5500 9.5546 9.5970 9.6263 9.6300 9.6700 9.7117 9.7400 9.7489
+            log10_mbh  7.1396 6.0700 7.1097 6.7417 8.1097 6.4900 7.6300 7.5546 6.9500 6.9636
+
+        Ten objects (at least min_count 5). Sorted, log10_mbh is 6.0700, 6.4900, 6.7417, 6.9500,
+        6.9636, 7.1097, 7.1396, 7.5546, 7.6300, 8.1097; the median of ten is the mean of the fifth
+        and sixth, (6.9636 + 7.1097) / 2 = 14.0733 / 2 = 7.03665."""
+        fit = load_fit_definition(REAL_FIT, self.spec)
+        bhbm = {e.column.label: e for e in fit.observed("bhbm_z0")}
+        entry = bhbm["[9.5, 9.75)"]
+        assert_approx(entry.value, 7.03665, rel_tol=1e-12)
+        self.assertEqual(entry.provenance["rows"], list(range(9, 19)))
+        self.assertEqual(len(entry.provenance["rows"]), 10)
+        self.assertIsNone(entry.note)
+
+    def test_known_bad_the_bhbm_bin_shifted_by_one_width(self):
+        """The shipped spec with bhbm_z0's edges shifted by one bin width (0.25), and a fit of its
+        second bin, the shifted [9.5, 9.75): [9.75, 10). It holds rows 19 to 44 (file lines 23 to
+        48, log10_msph 9.7600 to 9.9800), 26 objects, not 10, and its median is not 7.03665."""
+        raw = yaml.safe_load(REAL_SPEC.read_text())
+        bhbm = next(entry for entry in raw["statistics"] if entry["name"] == "bhbm_z0")
+        bhbm["bins"]["edges"] = [edge + 0.25 for edge in bhbm["bins"]["edges"]]
+        base = tmp_path(self)
+        spec_path = base / "spec.yaml"
+        spec_path.write_text(yaml.safe_dump(raw, sort_keys=False))
+        fit_path = base / "fit.yaml"
+        shifted_fit = {
+            "name": "shifted",
+            "statistics": [
+                {
+                    "name": "bhbm_z0",
+                    "weight": 1,
+                    "sigma_disc": 0,
+                    "error_model": {"kind": "bootstrap_median", "n_boot": 1000, "seed": 1},
+                    "mask": {"centres": [9.875]},
+                }
+            ],
+            "implausibility_cut": 3,
+        }
+        fit_path.write_text(yaml.safe_dump(shifted_fit, sort_keys=False))
+        fit = load_fit_definition(fit_path, load_calibration_spec(spec_path, REPO_ROOT))
+        [entry] = fit.observed("bhbm_z0")
+        self.assertEqual(entry.column.label, "[9.75, 10)")
+        self.assertEqual(entry.provenance["rows"], list(range(19, 45)))
+        self.assertNotEqual(len(entry.provenance["rows"]), 10)
+        self.assertFalse(math.isclose(entry.value, 7.03665, rel_tol=1e-6))
+
     def test_the_provisional_check_definition_loads(self):
         """The held-back statistics, every column with a target masked: smf_z1p25's 24 bins,
         smf_z2p25's 13, smd's six snapshots as 31 points (1 + 5 + 7 + 7 + 6 + 5 matched rows).

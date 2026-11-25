@@ -229,9 +229,7 @@ from __future__ import annotations
 import hashlib
 import json
 import math
-import os
 import re
-import unicodedata
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Mapping, Sequence
@@ -252,7 +250,7 @@ from mimic_bench.design import (
     proposed_cells,
     proposed_design,
 )
-from mimic_bench.extensions import ExtensionError
+from mimic_bench.extensions import ExtensionError, UnlistableDirectoryError, listed_spelling
 from mimic_bench.fit_definition import (
     CheckDefinition,
     FitDefinition,
@@ -2031,27 +2029,17 @@ def _file_sha256(path: Path) -> str:
     return sha256_bytes(_read_bytes(Path(path)))
 
 
-def _caseless(name: str) -> str:
-    """A name's canonical caseless form (NFD, case fold, NFD): equal for two spellings that
-    differ only in case or Unicode normalisation (the rule
-    :mod:`mimic_bench.extensions` applies to an extension file's path)."""
-    return unicodedata.normalize("NFD", unicodedata.normalize("NFD", name).casefold())
-
-
 def _listed_spelling(path: Path) -> Path:
     """An absolute path with each component replaced by its spelling in its parent directory's
-    listing: the component itself when listed, else the one listed name it matches caselessly
-    (:func:`_caseless`), else the component as given (a parent that cannot be listed, or no
-    single match)."""
+    listing (:func:`mimic_bench.extensions.listed_spelling`: the component itself when listed,
+    else the one listed name it matches caselessly, else the component as given); a component
+    whose parent cannot be listed is kept as given."""
     parent = Path(path.anchor)
     for component in path.parts[1:]:
         try:
-            names = os.listdir(parent)
-        except OSError:
-            names = []
-        if component not in names:
-            matches = [name for name in names if _caseless(name) == _caseless(component)]
-            component = matches[0] if len(matches) == 1 else component
+            component, _ = listed_spelling(parent, component)
+        except UnlistableDirectoryError:
+            pass
         parent = parent / component
     return parent
 

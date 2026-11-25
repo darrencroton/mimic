@@ -783,6 +783,43 @@ def change_document(fraction, interval=(0.1, 0.3), fit_identity="f" * 64, subste
     }
 
 
+class TestVolumeInterval(unittest.TestCase):
+    """The volume fraction's interval (:func:`region._interval`, two-sided exact Clopper-Pearson at
+    :data:`region.CONFIDENCE` 0.95, so alpha / 2 = 0.025 in each tail), at the two counts where it
+    has a closed form. With 0 of n the lower bound is 0 and the upper p solves P(X = 0) = (1 -
+    p)^n = 0.025, so p = 1 - 0.025^(1/n); with n of n the upper bound is 1 and the lower p solves
+    P(X = n) = p^n = 0.025, so p = 0.025^(1/n). For n = 256: 0.025^(1/256) = exp(ln 0.025 / 256) =
+    exp(-3.6888794541 / 256) = exp(-0.0144096854) = 0.98569364, so the zero count's upper bound
+    is 0.01430636 and the full count's lower bound 0.98569364."""
+
+    N = 256
+
+    def test_known_good_the_closed_forms_at_0_and_n_of_256(self):
+        self.assertEqual(region_module.CONFIDENCE, 0.95)
+        upper = 1 - 0.025 ** (1 / 256)
+        lower = 0.025 ** (1 / 256)
+        assert_approx(upper, 0.01430636, abs_tol=1e-8)
+        assert_approx(lower, 0.98569364, abs_tol=1e-8)
+        zero_low, zero_high = region_module._interval(0, self.N)
+        full_low, full_high = region_module._interval(self.N, self.N)
+        self.assertEqual((zero_low, full_high), (0.0, 1.0))
+        self.assertLessEqual(abs(zero_high - upper), 1e-12)
+        self.assertLessEqual(abs(full_low - lower), 1e-12)
+
+    def test_known_bad_the_zero_count_upper_bound_is_not_walds(self):
+        """A Wald interval, p_hat +- 1.96 sqrt(p_hat (1 - p_hat) / n), collapses to (0, 0) at a
+        zero count (and to (1, 1) at a full one): the exact interval does not."""
+        p_hat = 0.0
+        half = 1.96 * math.sqrt(p_hat * (1 - p_hat) / self.N)
+        wald = (p_hat - half, p_hat + half)
+        self.assertEqual(wald, (0.0, 0.0))
+        _, zero_high = region_module._interval(0, self.N)
+        self.assertNotEqual(zero_high, wald[1])
+        self.assertGreater(zero_high, 0.01)
+        full_low, _ = region_module._interval(self.N, self.N)
+        self.assertLess(full_low, 0.99)
+
+
 class TestRegionChange(unittest.TestCase):
     def test_known_good_relative_change(self):
         """0.2 to 0.25: (0.25 - 0.2) / 0.2 = +0.25, beside both intervals."""
