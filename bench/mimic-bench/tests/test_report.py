@@ -35,6 +35,7 @@ import shutil
 import sys
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 import numpy as np
@@ -875,6 +876,135 @@ class TestHelpers(unittest.TestCase):
             _format("3")
         with self.assertRaises(TypeError):
             _format(True)
+
+
+def posterior_record(r_ab: float) -> report_module.Record:
+    """``posterior.json`` with the fields the parameter table reads: three linear parameters A, B,
+    C on [0, 1], each with 68% and 90% intervals, and the correlation r(A, B) = ``r_ab``, r(A, C)
+    = 0.1, r(B, C) = 0."""
+    intervals = [
+        {"level": level, "unit": pair, "scale_coordinate": pair, "physical": pair}
+        for level, pair in ((0.68, [0.4, 0.6]), (0.9, [0.3, 0.7]))
+    ]
+    parameters = [
+        {"name": name, "scale": "linear", "searched_range": [0.0, 1.0], "intervals": intervals}
+        for name in "ABC"
+    ]
+    r = [[1.0, r_ab, 0.1], [r_ab, 1.0, 0.0], [0.1, 0.0, 1.0]]
+    summary = {
+        "levels": [0.68, 0.9],
+        "parameters": parameters,
+        "correlation": {"r": r},
+        "r_threshold": 0.5,
+        "draws": 400,
+    }
+    return report_module.Record({"summary": summary}, Path("posterior.json"))
+
+
+def sensitivity_record(entries) -> report_module.Record:
+    """A sensitivity analysis of one column ``c0`` of statistic ``s`` with one input per entry
+    ``(input, acts_only_together, moves)``, the fields the report's table reads."""
+    inputs = [
+        {
+            "input": name,
+            "first": 0.0,
+            "total": 0.5,
+            "total_draws": {"sd": 0.0},
+            "acts_only_together": together,
+            "moves": moves,
+            "range": 0.1,
+            "direction": "flat",
+        }
+        for name, together, moves in entries
+    ]
+    document = {
+        "emulator": "e" * 64,
+        "settings": {"substeps": 10, "n": 64, "draws": 2},
+        "inert_inputs": [],
+        "statistics": [
+            {
+                "name": "s",
+                "kind": "mass_function",
+                "range_units": "dex",
+                "columns": [{"label": "c0", "inputs": inputs}],
+            }
+        ],
+    }
+    return report_module.Record(document, Path("sensitivity.json"))
+
+
+class TestDerivedFields(unittest.TestCase):
+    """The fields the report derives rather than copies, each through the report's own code. Read
+    from report.py: the parameter table's *degenerate* cell (``_parameters_section``: the summary
+    rebuilt from ``posterior.json`` by ``summary_of``, then ``posterior.classify`` at the report's
+    thresholds, then the flag, ``max abs r`` and partners written into one cell) and the
+    sensitivity table's *role* (``_sensitivity_section``: "acts only together" when the entry's
+    ``acts_only_together`` flag is set, else "moves it" when ``moves`` is, else empty). Every
+    other field of those tables is a value copied from its file."""
+
+    def writer(self) -> report_module.Writer:
+        sources = report_module.Sources(Path("store"))
+        for tag in ("posterior", "settings", "ranges", "region", "sensitivity"):
+            sources.add(tag, Path(f"{tag}.json"), b"", tag)
+        return report_module.Writer(sources)
+
+    def degenerate_cells(self, r_ab: float) -> dict:
+        """Each parameter's last cell of the parameter table, by name."""
+        searched = tuple(
+            SimpleNamespace(name=n, description="d", reason="r", range=[0.0, 1.0], scale="linear")
+            for n in "ABC"
+        )
+        spec = SimpleNamespace(
+            parameters=SimpleNamespace(overrides=(), searched=searched), held_fixed=()
+        )
+        inputs = SimpleNamespace(
+            spec=spec,
+            posterior=posterior_record(r_ab),
+            region=report_module.Record({"ranges": []}, Path("region.json")),
+            width_threshold=0.7,
+            r_threshold=0.5,
+        )
+        w = self.writer()
+        report_module._parameters_section(w, inputs)
+        cells = {}
+        for name in "ABC":
+            [row] = [line for line in w.lines if line.startswith(f"| `{name}` |")]
+            cells[name] = row[2:-2].split(" | ")[-1]
+        return cells
+
+    def roles(self, entries) -> dict:
+        """Each input's role cell of the sensitivity table, by input."""
+        w = self.writer()
+        report_module._sensitivity_section(
+            w, SimpleNamespace(sensitivity=sensitivity_record(entries))
+        )
+        rows = [line[2:-2].split(" | ") for line in w.lines if line.startswith("| `c0` |")]
+        return {cells[1].strip("`"): cells[5] for cells in rows}
+
+    def test_known_good_degenerate_partner_and_max_abs_r(self):
+        """r(A, B) 0.8 > 0.5: A is degenerate with partner B, its max |r| max(0.8, 0.1) = 0.8; B
+        likewise with A (max(0.8, 0)); C's max |r| is max(0.1, 0) = 0.1, not degenerate."""
+        cells = self.degenerate_cells(0.8)
+        self.assertEqual(cells["A"], "yes (max abs r 0.8 [posterior]; with `B`)")
+        self.assertEqual(cells["B"], "yes (max abs r 0.8 [posterior]; with `A`)")
+        self.assertEqual(cells["C"], "no (max abs r 0.1 [posterior])")
+
+    def test_known_bad_an_r_of_0_4_is_not_degenerate(self):
+        """r(A, B) 0.4 is not above 0.5: A is not degenerate and has no partner, max |r| 0.4."""
+        cells = self.degenerate_cells(0.4)
+        self.assertEqual(cells["A"], "no (max abs r 0.4 [posterior])")
+        self.assertEqual(cells["B"], "no (max abs r 0.4 [posterior])")
+
+    def test_known_good_an_input_acting_only_together_shows_that_role(self):
+        """An input acting only together also moves the column (its total is at least its total
+        minus first-order, 0.05): the role shown is "acts only together", not "moves it"."""
+        roles = self.roles([("x1", True, True)])
+        self.assertEqual(roles, {"x1": "acts only together"})
+
+    def test_known_bad_a_mover_alone_is_not_shown_acting_only_together(self):
+        """The same entry without the flag shows "moves it", and one with neither flag no role."""
+        roles = self.roles([("x2", False, True), ("x3", False, False)])
+        self.assertEqual(roles, {"x2": "moves it", "x3": ""})
 
 
 if __name__ == "__main__":

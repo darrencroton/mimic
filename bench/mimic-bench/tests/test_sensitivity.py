@@ -48,6 +48,7 @@ import math
 import os
 import sys
 import unittest
+from fractions import Fraction
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
@@ -330,6 +331,128 @@ class TestInteraction(unittest.TestCase):
                 self.assertTrue(entry.acts_only_together)
                 self.assertEqual(entry.role, "acts only together")
                 self.assertLess(entry.first, MOVES)
+        self.assertEqual(result.inert, ("x3",))
+
+
+def below(value: float) -> float:
+    """The largest double below ``value``."""
+    return float(np.nextafter(value, -math.inf))
+
+
+def above(value: float) -> float:
+    """The smallest double above ``value``."""
+    return float(np.nextafter(value, math.inf))
+
+
+class TestClassificationThresholds(unittest.TestCase):
+    """The classification's three rules at their boundaries, with the module's own constants
+    (:data:`MOVES` 0.05, ``TOGETHER`` 0.05, :data:`INERT` 0.01): moves when the total index is at
+    least MOVES; acts only together when total minus first-order is at least TOGETHER and the
+    first-order is below MOVES; inert when the total is below INERT in every supported column.
+
+    The rules are inline in :func:`analyse_sensitivity`, so it is driven whole, on an exact
+    emulator of two supported columns (c0 and c1, the inert rule's "every supported column"), with
+    :func:`sensitivity.saltelli_indices` replaced: its first call (the main design's indices, one
+    row per column) returns the chosen first-order and total indices, every later call (one per
+    column, the posterior draws', two draws each) first-order 0.25 and total 0.75 per draw, so
+    each input's draws' means show the draws were not given the chosen values. Every difference
+    total - first-order the rules take is exact in binary floating point: a first-order index of
+    0 (the difference is the total), or dyadic values (checked here with :class:`Fraction`)."""
+
+    def classified(self, first, total):
+        """The result for ``first`` and ``total`` (rows c0, c1; one column per input)."""
+        first, total = np.array(first, dtype=float), np.array(total, dtype=float)
+        d = first.shape[1]
+        columns = {("s", "c0"): (lambda U: U[:, 0], 0.0), ("s", "c1"): (lambda U: U[:, 0], 0.0)}
+        emulator = FunctionEmulator(tuple(f"x{i}" for i in range(d)), columns)
+        calls = []
+
+        def indices(values, n, dimensions):
+            calls.append(np.shape(values))
+            if len(calls) == 1:
+                return first.copy(), total.copy()
+            return np.full((2, dimensions), 0.25), np.full((2, dimensions), 0.75)
+
+        settings = SensitivitySettings(n=8, draws=2, grid=2, effect_sample=8)
+        with mock.patch.object(sensitivity, "saltelli_indices", side_effect=indices):
+            result = analyse_sensitivity(emulator, {}, settings)
+        self.assertEqual(len(calls), 3)  # the main design's, then each column's draws
+        for column, row in zip(result.columns, range(2), strict=True):
+            for i, entry in enumerate(column.inputs):
+                self.assertEqual((entry.first, entry.total), (first[row, i], total[row, i]))
+                self.assertEqual((entry.first_draws.mean, entry.total_draws.mean), (0.25, 0.75))
+        return result
+
+    def flags(self, first, total, flag):
+        """``flag`` of every input in column c0."""
+        result = self.classified([first, first], [total, total])
+        return [getattr(entry, flag) for entry in result.columns[0].inputs]
+
+    def assertExact(self, first, total):
+        self.assertEqual(Fraction(total) - Fraction(first), Fraction(total - first))
+
+    def test_known_good_moves_on_and_above_its_boundary(self):
+        """total = MOVES (on it) and the next double above: both move."""
+        self.assertEqual(MOVES, 0.05)
+        self.assertEqual(self.flags([0.0, 0.0], [MOVES, above(MOVES)], "moves"), [True, True])
+
+    def test_known_bad_moves_below_its_boundary(self):
+        """total = the double just below MOVES: it does not move."""
+        self.assertEqual(self.flags([0.0], [below(MOVES)], "moves"), [False])
+
+    def test_known_good_together_difference_on_and_above_its_boundary(self):
+        """first-order 0, so total - first-order = total exactly: total = TOGETHER (on it) and the
+        next double above both act only together (first-order 0 < MOVES)."""
+        self.assertEqual(sensitivity.TOGETHER, 0.05)
+        totals = [sensitivity.TOGETHER, above(sensitivity.TOGETHER)]
+        for total in totals:
+            self.assertExact(0.0, total)
+        flags = self.flags([0.0, 0.0], totals, "acts_only_together")
+        self.assertEqual(flags, [True, True])
+
+    def test_known_bad_together_difference_below_its_boundary(self):
+        """first-order 0, total the double just below TOGETHER: it does not act only together."""
+        total = below(sensitivity.TOGETHER)
+        self.assertExact(0.0, total)
+        self.assertEqual(self.flags([0.0], [total], "acts_only_together"), [False])
+
+    def test_known_good_together_first_order_below_moves(self):
+        """first-order 3/64 = 0.046875 < 0.05 with total 7/64 = 0.109375 (difference 4/64 =
+        0.0625 >= 0.05, exact); and first-order the double just below MOVES with total 2 MOVES
+        (the double below MOVES is MOVES - 2^-57 and 2 MOVES is MOVES doubled exactly, so the
+        difference is MOVES + 2^-57, itself a double: the spacing of doubles in [2^-5, 2^-4) is
+        2^-57): both act only together."""
+        firsts, totals = [3 / 64, below(MOVES)], [7 / 64, 2 * MOVES]
+        for first, total in zip(firsts, totals, strict=True):
+            self.assertExact(first, total)
+            self.assertGreaterEqual(total - first, sensitivity.TOGETHER)
+        self.assertEqual(Fraction(7 / 64) - Fraction(3 / 64), Fraction(1, 16))
+        self.assertEqual(self.flags(firsts, totals, "acts_only_together"), [True, True])
+
+    def test_known_bad_together_first_order_on_moves(self):
+        """first-order MOVES (on the strict boundary) with total 2 MOVES: the difference is MOVES
+        exactly, at least TOGETHER, but the first-order is not below MOVES, so it does not act
+        only together (it moves)."""
+        self.assertExact(MOVES, 2 * MOVES)
+        self.assertEqual(2 * MOVES - MOVES, sensitivity.TOGETHER)
+        result = self.classified([[MOVES], [MOVES]], [[2 * MOVES], [2 * MOVES]])
+        entry = result.columns[0].inputs[0]
+        self.assertEqual((entry.acts_only_together, entry.moves), (False, True))
+
+    def test_known_good_inert_below_its_boundary_in_every_column(self):
+        """x0: totals 0 (c0) and the double just below INERT (c1); x1: just below INERT in both:
+        both inert."""
+        self.assertEqual(INERT, 0.01)
+        just = below(INERT)
+        result = self.classified([[0.0, 0.0], [0.0, 0.0]], [[0.0, just], [just, just]])
+        self.assertEqual(result.inert, ("x0", "x1"))
+
+    def test_known_bad_one_column_on_the_inert_boundary_is_not_inert(self):
+        """x0: total INERT (on the strict boundary) in c1 only; x1: INERT in c0 only; x2: the
+        double just above INERT in c1: none is inert; x3, below it in both, is."""
+        just = below(INERT)
+        total = [[0.0, INERT, 0.0, just], [INERT, 0.0, above(INERT), just]]
+        result = self.classified([[0.0] * 4, [0.0] * 4], total)
         self.assertEqual(result.inert, ("x3",))
 
 

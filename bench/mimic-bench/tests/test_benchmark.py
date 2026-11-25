@@ -74,9 +74,10 @@ from mimic_bench.benchmark import (  # noqa: E402
     swarm_set_name,
 )
 from mimic_bench.calibration_spec import load_calibration_spec, with_box  # noqa: E402
-from mimic_bench.component_contracts import TargetColumn, column_of  # noqa: E402
+from mimic_bench.component_contracts import ObservedColumn, TargetColumn, column_of  # noqa: E402
 from mimic_bench.fit_definition import (  # noqa: E402
     FitDefinitionError,
+    FitStatistic,
     load_check_definition,
     load_fit_definition,
 )
@@ -356,6 +357,73 @@ class TestScore(ScoreCase):
         self.assertTrue(result.unmasked[1].floored)
         self.assertEqual(score(fit, other).total, result.total)
         self.assertNotEqual(score(everything, other).total, score(everything, run).total)
+
+
+def weighted_fit_of(weight_a: float, weight_b: float) -> SimpleNamespace:
+    """A fit built directly: statistic ``a`` masked at a0 and a1 (weight ``weight_a``), ``b`` at
+    b0 (weight ``weight_b``); every column's target 1, sigma_obs 0.5, sigma_disc 0.5."""
+    statistics = []
+    for name, labels, weight in (("a", ("a0", "a1"), weight_a), ("b", ("b0",), weight_b)):
+        observed = tuple(
+            ObservedColumn(TargetColumn(label, name, name, None, None), 1.0, 0.5, {}, None)
+            for label in labels
+        )
+        statistics.append(FitStatistic(name, float(weight), 0.5, None, labels, observed, ()))
+    return SimpleNamespace(name="weighted", statistics=tuple(statistics))
+
+
+def weighted_run() -> RunColumns:
+    """a0 = 2, a1 = 3, b0 = 1.5, each with the noise variance 0.5."""
+    values = {"a": (("a0", 2.0), ("a1", 3.0)), "b": (("b0", 1.5),)}
+    return RunColumns(
+        key="c" * 64,
+        reducer_set_identity="0" * 64,
+        statistics={
+            name: tuple(
+                column_of(TargetColumn(label, name, name, None, None), y, 0.5)
+                for label, y in entries
+            )
+            for name, entries in values.items()
+        },
+        floored={"a": None, "b": None},
+        volumes={"a": None, "b": None},
+    )
+
+
+class TestWeightedScore(unittest.TestCase):
+    """The weighted chi^2 per statistic (``chi2 = weight x residual^2``), on a fit and a run built
+    directly. Every column's denominator is sigma_obs^2 + sigma_disc^2 + V = 0.25 + 0.25 + 0.5 = 1
+    exactly (V 0.5 is above the variance floor), so the standardised residuals are y - 1:
+
+        a: (2 - 1) / 1 = 1, (3 - 1) / 1 = 2;   b: (1.5 - 1) / 1 = 0.5.
+
+    With weights 1 (a) and 3 (b): a 1 x (1^2 + 2^2) = 5, b 3 x 0.5^2 = 0.75, total 5.75; every
+    value is dyadic, so the sums are exact. The unmasked columns' information is not what is
+    tested here and reads the fit's spec, which a fit built directly has not:
+    :func:`benchmark._unmasked` is replaced by one returning none."""
+
+    def scored(self, weight_a, weight_b):
+        with mock.patch.object(benchmark_module, "_unmasked", return_value=()):
+            return score(weighted_fit_of(weight_a, weight_b), weighted_run())
+
+    def test_known_good_the_weighted_chi2_per_statistic(self):
+        result = self.scored(1, 3)
+        self.assertEqual([c.residual for c in result.columns], [1.0, 2.0, 0.5])
+        self.assertEqual(result.per_statistic(), {"a": 5.0, "b": 0.75})
+        self.assertEqual(
+            result.as_json()["statistics"],
+            [
+                {"statistic": "a", "weighted_chi2": 5.0},
+                {"statistic": "b", "weighted_chi2": 0.75},
+            ],
+        )
+        self.assertEqual(result.total, 5.75)
+
+    def test_known_bad_the_weights_swapped_do_not_give_it(self):
+        """Weights 3 (a) and 1 (b): a 3 x 5 = 15, b 1 x 0.25 = 0.25, not 5 and 0.75."""
+        result = self.scored(3, 1)
+        self.assertNotEqual(result.per_statistic(), {"a": 5.0, "b": 0.75})
+        self.assertEqual(result.per_statistic(), {"a": 15.0, "b": 0.25})
 
 
 def dens_stored(density=(10**-1.9, 10**-1.75, 10**-0.9), total=(100, 100, 100)) -> dict:
@@ -1581,6 +1649,76 @@ class TestCompareRuns(unittest.TestCase):
         box = run_columns_of("b" * 64, {"z": (1.0, 0.1)})
         with self.assertRaisesRegex(BenchmarkError, "other columns"):
             benchmark_module.compare_runs(spec_box, box)
+
+
+def compared_of(statistic: str, differences: dict) -> list:
+    """:class:`ComparedColumn` entries built by hand: per label its difference in sigma (NaN for
+    a column either run has no value in, its larger sigma then NaN too)."""
+    value = benchmark_module.RunValue(0.0, 1.0, False)
+    return [
+        benchmark_module.ComparedColumn(
+            statistic, label, value, value, math.nan if math.isnan(d) else 1.0, d
+        )
+        for label, d in differences.items()
+    ]
+
+
+class TestConfirmSummary(unittest.TestCase):
+    """``confirm_document``'s per-statistic summary on compared columns built by hand (the spec,
+    the declared box's spec and the best point are stand-ins: only the summary is read)."""
+
+    def document(self, compared) -> dict:
+        base = tmp_path(self)
+        source = base / "spec.yaml"
+        source.write_text("stand-in\n")
+        box = SimpleNamespace(first_file=0, last_file=3, n_files=4, total_files=8, volume=1.0)
+        spec = SimpleNamespace(parameters=SimpleNamespace(searched=()), source=source, box=box)
+        best = benchmark_module.BenchmarkBest(
+            base / "benchmark.json", "0" * 64, "a" * 64, (), (), 10, base
+        )
+        return benchmark_module.confirm_document(spec, spec, best, "cf-x", {}, "0" * 64, compared)
+
+    def test_known_good_counts_and_largest_by_hand(self):
+        """p: differences (0.5, -2, NaN): 3 columns, 2 compared (the NaN has no value), the
+        largest |d| is |-2| = 2 at p1. q: (1, NaN): 2 columns, 1 compared, the largest |1| = 1 at
+        q0."""
+        nan = math.nan
+        compared = compared_of("p", {"p0": 0.5, "p1": -2.0, "p2": nan})
+        compared += compared_of("q", {"q0": 1.0, "q1": nan})
+        summary = self.document(compared)["statistics"]
+        self.assertEqual(
+            summary,
+            [
+                {
+                    "statistic": "p",
+                    "columns": 3,
+                    "compared": 2,
+                    "largest_abs_difference_sigma": 2.0,
+                    "largest_column": "p1",
+                },
+                {
+                    "statistic": "q",
+                    "columns": 2,
+                    "compared": 1,
+                    "largest_abs_difference_sigma": 1.0,
+                    "largest_column": "q0",
+                },
+            ],
+        )
+
+    def test_known_bad_a_nan_column_is_neither_compared_nor_largest(self):
+        """A NaN first in its statistic, where ``max`` over every column would keep it (each
+        comparison with NaN is false), and a statistic of NaN only: neither NaN is counted as
+        compared, chosen as largest or written as a largest value."""
+        nan = math.nan
+        compared = compared_of("r", {"r0": nan, "r1": 0.5, "r2": -2.0})
+        compared += compared_of("s", {"s0": nan})
+        r, s = self.document(compared)["statistics"]
+        self.assertEqual((r["columns"], r["compared"]), (3, 2))
+        self.assertEqual((r["largest_column"], r["largest_abs_difference_sigma"]), ("r2", 2.0))
+        self.assertEqual((s["columns"], s["compared"]), (1, 0))
+        self.assertIsNone(s["largest_column"])
+        self.assertIsNone(s["largest_abs_difference_sigma"])
 
 
 class TestFailureReason(unittest.TestCase):
