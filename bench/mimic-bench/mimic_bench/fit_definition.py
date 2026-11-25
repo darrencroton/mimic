@@ -38,6 +38,27 @@ the code it depends on (:data:`CODE_FILES` and each extension file that register
 target function or error model it uses). So an edit to a table, its sidecar or the spec's target
 block changes it.
 
+A check definition (:func:`load_check_definition`) is the same format for held-back statistics
+only, judged against a run and never an objective (nothing that scores or searches accepts one)::
+
+    name: <a name>
+    statistics:
+      - name: <a spec statistic with a target, held back>
+        sigma_disc: <a number >= 0>
+        error_model: {kind: <a registered error model>, <its keys>}
+        mask: <as above>
+
+``weight`` and ``implausibility_cut`` are refused by name, and so is a statistic that is not held
+back (the converse of the fit definition's rule). A statistic whose target kind has the optional
+``observed_rows`` capability (:data:`~mimic_bench.component_contracts.OBSERVED_ROWS`, found through
+the registry by attribute) gives one point per table row matched to a masked column, each computed
+as for a column matched to that row alone and every one kept (a masked point whose value or sigma
+is not finite is refused); one whose kind lacks it is observed through ``observed``, where a masked
+column without a value (a column matched to several rows) is kept and reported as having no
+observed value. Its identity (:attr:`CheckDefinition.identity`) is made as a fit definition's,
+over the same fields: the definition, every point's value, sigma and provenance (naming its row),
+the columns without a value, the targets' files and the code.
+
 The YAML is read by the bench's strict loader (YAML 1.2 core-schema scalars; a repeated or
 non-scalar key refused). Every refusal raises :class:`FitDefinitionError`, a ``ValueError`` whose
 message starts with the fit-definition file and names the dotted key at fault; a component that
@@ -48,6 +69,9 @@ Usage:
     fit = load_fit_definition(Path("specs/x-fit.yaml"), spec)
     for column in fit.observed("some_statistic"):
         column.column.label, column.value, column.sigma
+    check = load_check_definition(Path("specs/x-check.yaml"), spec)
+    for point in check.statistic("some_held_back_statistic").points:
+        point.column.label, point.provenance["rows"], point.value, point.sigma
 """
 
 from __future__ import annotations
@@ -75,6 +99,7 @@ from mimic_bench.calibration_spec import (
     _text,
 )
 from mimic_bench.component_contracts import (
+    OBSERVED_ROWS,
     ErrorModelUse,
     ObservedColumn,
     ObservedError,
@@ -194,18 +219,27 @@ def load_fit_definition(path: Path, spec: CalibrationSpec) -> FitDefinition:
             ``path``.
     """
     path = Path(path)
-    try:
-        data = path.read_bytes()
-    except OSError as exc:
-        raise FitDefinitionError(f"{path}: cannot read fit definition ({exc.strerror})") from exc
-    try:
-        raw = yaml.load(data.decode("utf-8"), Loader=_CoreSchemaLoader)  # a SafeLoader subclass
-    except (UnicodeDecodeError, yaml.YAMLError, SpecError) as exc:
-        raise FitDefinitionError(f"{path}: not a valid fit definition ({exc})") from exc
+    raw = _read_yaml(path, "fit definition")
     try:
         return _parse(raw, path, spec)
     except _Refusal as exc:
         raise FitDefinitionError(f"{path}: {exc}") from exc
+
+
+def _read_yaml(path: Path, what: str) -> Any:
+    """Read ``path`` with the bench's strict YAML loader; ``what`` names the file in a refusal.
+
+    Raises:
+        FitDefinitionError: If the file cannot be read or is not valid YAML.
+    """
+    try:
+        data = path.read_bytes()
+    except OSError as exc:
+        raise FitDefinitionError(f"{path}: cannot read {what} ({exc.strerror})") from exc
+    try:
+        return yaml.load(data.decode("utf-8"), Loader=_CoreSchemaLoader)  # a SafeLoader subclass
+    except (UnicodeDecodeError, yaml.YAMLError, SpecError) as exc:
+        raise FitDefinitionError(f"{path}: not a valid {what} ({exc})") from exc
 
 
 def _join(path: str, key: str) -> str:
@@ -346,15 +380,27 @@ def _component(where: str, method: str, call: Callable[[], Any]) -> Any:
         raise ExtensionError(f"{where}: {method} raised {type(exc).__name__}: {exc}") from exc
 
 
-def _find_statistic(raw: Any, path: str, spec: CalibrationSpec) -> Statistic:
-    """The spec statistic ``raw`` names, refusing one without a target or held back."""
+def _find_statistic(
+    raw: Any, path: str, spec: CalibrationSpec, *, check: bool = False
+) -> Statistic:
+    """The spec statistic ``raw`` names, refusing one without a target, and one held back (for a
+    fit) or not held back (for a check, ``check`` True)."""
     name = _text(raw, path)
     statistic = next((s for s in spec.statistics if s.name == name), None)
     if statistic is None:
         names = ", ".join(s.name for s in spec.statistics)
         raise _Refusal(f"{path}: {name!r} is not a statistic of {spec.source} ({names})")
+    what = "a check definition" if check else "a fit"
     if statistic.target_kind is None:
-        raise _Refusal(f"{path}: statistic {name!r} has no target, so it cannot enter a fit")
+        raise _Refusal(f"{path}: statistic {name!r} has no target, so it cannot enter {what}")
+    if check:
+        if not statistic.held_back:
+            raise _Refusal(
+                f"{path}: statistic {name!r} is not held back (no held_back: true in "
+                f"{spec.source}), so it cannot enter a check definition; a fitted statistic is "
+                "judged by its fit definition"
+            )
+        return statistic
     if statistic.held_back:
         raise _Refusal(
             f"{path}: statistic {name!r} is held back (held_back: true in {spec.source}), so it "
@@ -529,20 +575,67 @@ def _parse_mask(raw: Any, path: str, columns: tuple[TargetColumn, ...]) -> tuple
     return tuple(column.label for column in columns if column in chosen)
 
 
-def _observe(
+def _target_where(statistic: Statistic, spec: CalibrationSpec, source: Path, path: str) -> str:
+    """How a refusal names a statistic's target kind: the file, the key, the kind and its file."""
+    target_source = spec.registry.entry(TARGET_KIND, statistic.target_kind).source
+    return f"{source}: {path}: target kind {statistic.target_kind!r} ({target_source})"
+
+
+def _check_real(entry: ObservedColumn, where: str, method: str) -> None:
+    """Refuse an observed value or sigma that is not a real number (a broken component)."""
+    if not _is_real(entry.value) or not _is_real(entry.sigma):
+        raise ExtensionError(
+            f"{where}: {method} gave column {entry.column.label!r} the value "
+            f"{entry.value!r} and sigma {entry.sigma!r}; both must be real numbers"
+        )
+
+
+def _check_point(
+    entry: ObservedColumn,
+    statistic: Statistic,
+    use: ErrorModelUse,
+    path: str,
+    where: str,
+    method: str,
+    rows: Any = None,
+) -> None:
+    """Refuse a masked column's (or, ``rows`` given, one of its matched rows') observed value
+    unless its value is finite, its sigma finite and non-negative and its provenance canonical
+    JSON-able data."""
+    label = entry.column.label
+    why = f" ({entry.note})" if entry.note else ""
+    at = f"column {label!r}" if rows is None else f"column {label!r} (table rows {rows!r})"
+    if not math.isfinite(entry.value):
+        raise _Refusal(
+            f"{path}.mask: {at} of statistic {statistic.name!r} has no target value (it is "
+            f"{entry.value!r}){why}"
+        )
+    if not math.isfinite(entry.sigma) or entry.sigma < 0:
+        raise _Refusal(
+            f"{path}.mask: {at} of statistic {statistic.name!r} has the sigma "
+            f"{entry.sigma!r} from error model {use.name!r}, not a finite non-negative "
+            f"number{why}"
+        )
+    try:
+        canonical_json(dict(entry.provenance))
+    except (TypeError, ValueError):
+        raise ExtensionError(
+            f"{where}: {method} gave column {label!r} a provenance that is not canonical "
+            "JSON-able data"
+        ) from None
+
+
+def _observed_columns(
     statistic: Statistic,
     use: ErrorModelUse,
     columns: tuple[TargetColumn, ...],
-    mask: tuple[str, ...],
-    path: str,
     spec: CalibrationSpec,
-    source: Path,
+    where: str,
 ) -> tuple[tuple[ObservedColumn, ...], tuple[str, ...]]:
-    """The masked columns' observed values, each refused unless its value is finite and its
-    sigma finite and non-negative."""
+    """Every column's observed value through the target kind's ``observed``, checked against its
+    contract (one ObservedColumn per target column, in order, value and sigma real numbers); with
+    the statistic-level notes."""
     target_kind = spec.registry.target_kind(statistic.target_kind)
-    target_source = spec.registry.entry(TARGET_KIND, statistic.target_kind).source
-    where = f"{source}: {path}: target kind {statistic.target_kind!r} ({target_source})"
     observed = _component(
         where, "observed()", lambda: target_kind.observed(statistic.target, columns, use)
     )
@@ -559,34 +652,27 @@ def _observe(
             f"{where}: observed() must give one ObservedColumn per target column, in order"
         )
     for entry in given:
-        if not _is_real(entry.value) or not _is_real(entry.sigma):
-            raise ExtensionError(
-                f"{where}: observed() gave column {entry.column.label!r} the value "
-                f"{entry.value!r} and sigma {entry.sigma!r}; both must be real numbers"
-            )
+        _check_real(entry, where, "observed()")
+    return given, tuple(str(note) for note in getattr(observed, "notes", ()))
+
+
+def _observe(
+    statistic: Statistic,
+    use: ErrorModelUse,
+    columns: tuple[TargetColumn, ...],
+    mask: tuple[str, ...],
+    path: str,
+    spec: CalibrationSpec,
+    source: Path,
+) -> tuple[tuple[ObservedColumn, ...], tuple[str, ...]]:
+    """The masked columns' observed values, each refused unless its value is finite and its
+    sigma finite and non-negative."""
+    where = _target_where(statistic, spec, source, path)
+    given, notes = _observed_columns(statistic, use, columns, spec, where)
     chosen = tuple(entry for entry in given if entry.column.label in mask)
     for entry in chosen:
-        label = entry.column.label
-        why = f" ({entry.note})" if entry.note else ""
-        if not math.isfinite(entry.value):
-            raise _Refusal(
-                f"{path}.mask: column {label!r} of statistic {statistic.name!r} has no target "
-                f"value (it is {entry.value!r}){why}"
-            )
-        if not math.isfinite(entry.sigma) or entry.sigma < 0:
-            raise _Refusal(
-                f"{path}.mask: column {label!r} of statistic {statistic.name!r} has the sigma "
-                f"{entry.sigma!r} from error model {use.name!r}, not a finite non-negative "
-                f"number{why}"
-            )
-        try:
-            canonical_json(dict(entry.provenance))
-        except (TypeError, ValueError):
-            raise ExtensionError(
-                f"{where}: observed() gave column {label!r} a provenance that is not canonical "
-                "JSON-able data"
-            ) from None
-    return chosen, tuple(str(note) for note in getattr(observed, "notes", ()))
+        _check_point(entry, statistic, use, path, where, "observed()")
+    return chosen, notes
 
 
 def _parse_statistic(
@@ -621,23 +707,43 @@ def _sha256(path: Path) -> str:
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 
 
-def _identity_document(
-    name: str, statistics: tuple[FitStatistic, ...], cut: float, spec: CalibrationSpec
-) -> dict[str, Any]:
-    """The document the fit-definition identity hashes (see the module docstring)."""
+def _files_and_code(
+    statistics: Sequence[FitStatistic | CheckStatistic], spec: CalibrationSpec
+) -> tuple[dict[str, str], dict[str, str]]:
+    """The SHA-256 of each table CSV and sidecar the statistics' targets read, and of the code
+    the identity depends on (:data:`CODE_FILES` and each extension file that registered a target
+    kind, target function or error model they use), each sorted by name."""
     registry = spec.registry
     extension_hashes = dict(spec.extension_hashes)
     files: dict[str, str] = {}
     code = {label: _sha256(path) for label, path in CODE_FILES.items()}
-    for fit in statistics:
-        statistic = next(s for s in spec.statistics if s.name == fit.name)
+    for entry in statistics:
+        statistic = next(s for s in spec.statistics if s.name == entry.name)
         files.update(dict(statistic.target.files))
-        used = [(TARGET_KIND, statistic.target_kind), (ERROR_MODEL, fit.error_model.name)]
+        used = [(TARGET_KIND, statistic.target_kind), (ERROR_MODEL, entry.error_model.name)]
         used += list(statistic.target.components)
         for type_, component in used:
             origin = registry.entry(type_, component).source
             if origin in extension_hashes:
                 code[origin] = extension_hashes[origin]
+    return dict(sorted(files.items())), dict(sorted(code.items()))
+
+
+def _point_json(entry: ObservedColumn) -> dict[str, Any]:
+    """One observed value as the identity document records it."""
+    return {
+        "label": entry.column.label,
+        "value": entry.value,
+        "sigma": entry.sigma,
+        "provenance": dict(entry.provenance),
+    }
+
+
+def _identity_document(
+    name: str, statistics: tuple[FitStatistic, ...], cut: float, spec: CalibrationSpec
+) -> dict[str, Any]:
+    """The document the fit-definition identity hashes (see the module docstring)."""
+    files, code = _files_and_code(statistics, spec)
     return {
         "definition": {
             "name": name,
@@ -654,19 +760,10 @@ def _identity_document(
             ],
         },
         "observed": {
-            fit.name: [
-                {
-                    "label": entry.column.label,
-                    "value": entry.value,
-                    "sigma": entry.sigma,
-                    "provenance": dict(entry.provenance),
-                }
-                for entry in fit.observed
-            ]
-            for fit in statistics
+            fit.name: [_point_json(entry) for entry in fit.observed] for fit in statistics
         },
-        "files": dict(sorted(files.items())),
-        "code": dict(sorted(code.items())),
+        "files": files,
+        "code": code,
     }
 
 
@@ -686,3 +783,255 @@ def _parse(raw: Any, source: Path, spec: CalibrationSpec) -> FitDefinition:
     document = _identity_document(name, statistics, cut, spec)
     identity = hashlib.sha256(canonical_json(document).encode("utf-8")).hexdigest()
     return FitDefinition(source, name, statistics, cut, identity, document, spec)
+
+
+# Check definitions: held-back statistics, never an objective.
+
+
+@dataclass(frozen=True)
+class CheckStatistic:
+    """One held-back statistic of a check definition.
+
+    Attributes:
+        name: The spec statistic (held back).
+        sigma_disc: The model-discrepancy sigma, in the statistic's output space (>= 0).
+        error_model: The error model parsed for it.
+        mask: The labels of the columns used, in the statistic's column order.
+        points: Every observed point of the masked columns, in column order and, within a column,
+            in its matched rows' order: one per matched table row when the target kind has
+            ``observed_rows`` (each row its own point, never combined), else one per column
+            with an observed value. Each value is finite and each sigma finite and non-negative.
+        without_value: The masked columns without an observed value, as the target kind's
+            ``observed`` gives them (NaN, with its note): only for a target kind without
+            ``observed_rows`` (a column matched to several rows, say). Reported, never compared.
+        by_rows: Whether the points came from the target kind's ``observed_rows``.
+        notes: The target's statistic-level reports.
+    """
+
+    name: str
+    sigma_disc: float
+    error_model: ErrorModelUse
+    mask: tuple[str, ...]
+    points: tuple[ObservedColumn, ...]
+    without_value: tuple[ObservedColumn, ...]
+    by_rows: bool
+    notes: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class CheckDefinition:
+    """A loaded check definition: held-back statistics, judged against a run and never an
+    objective (nothing that scores or searches accepts one).
+
+    Attributes:
+        source: The check-definition file.
+        name: Its name.
+        statistics: Its statistics, in file order.
+        identity: The SHA-256 of :attr:`identity_document`, made as a fit definition's.
+        identity_document: The canonical JSON-able document :attr:`identity` hashes.
+        spec: The calibration spec it was read against.
+    """
+
+    source: Path
+    name: str
+    statistics: tuple[CheckStatistic, ...]
+    identity: str
+    identity_document: Mapping[str, Any] = field(compare=False, repr=False)
+    spec: CalibrationSpec = field(compare=False, repr=False)
+
+    def statistic(self, name: str) -> CheckStatistic:
+        """The check's statistic called ``name``.
+
+        Raises:
+            KeyError: If the check has no such statistic.
+        """
+        for statistic in self.statistics:
+            if statistic.name == name:
+                return statistic
+        raise KeyError(f"check definition {self.name!r} has no statistic {name!r}")
+
+
+CHECK_TOP_LEVEL_KEYS = ("name", "statistics")
+"""A check definition's keys, both required."""
+
+CHECK_STATISTIC_KEYS = ("name", "sigma_disc", "error_model", "mask")
+"""The keys of each check ``statistics`` entry, all required."""
+
+
+def load_check_definition(path: Path, spec: CalibrationSpec) -> CheckDefinition:
+    """Read and validate a check definition against a loaded calibration spec.
+
+    The fit-definition format for held-back statistics only: ``name`` and ``statistics``, each
+    statistic ``{name, sigma_disc, error_model, mask}`` read as a fit definition's (the error
+    model's compatibility, the mask's forms and the parsed target's contract alike), with no
+    ``weight`` and no ``implausibility_cut`` (each refused by name if present: a check is never an
+    objective) and every statistic held back (one that is not is refused: the converse of the fit
+    definition's rule). A statistic whose target kind has the optional ``observed_rows``
+    capability (:data:`mimic_bench.component_contracts.OBSERVED_ROWS`, found through the spec's
+    registry by attribute, never by the kind's name) gives one point per matched table row, every
+    point kept and each refused unless its value is finite and its sigma finite and non-negative;
+    one whose kind lacks it is observed through ``observed``, a masked column without a value then
+    kept and reported as having no observed value (a column it observes with a value is refused
+    for a sigma that is not finite and non-negative, as in a fit). The identity is made as a fit
+    definition's (:func:`load_fit_definition`) over the same fields: the definition, every point's
+    value, sigma and provenance, the columns without a value, the targets' files and the code.
+
+    Args:
+        path: The check-definition file.
+        spec: The calibration spec whose statistics, targets and registry it uses.
+
+    Raises:
+        FitDefinitionError: On any refusal; the message starts with ``path`` and names the dotted
+            key at fault.
+        ExtensionError: If a component raises or breaks its contract; the message starts with
+            ``path``.
+    """
+    path = Path(path)
+    raw = _read_yaml(path, "check definition")
+    try:
+        return _parse_check(raw, path, spec)
+    except _Refusal as exc:
+        raise FitDefinitionError(f"{path}: {exc}") from exc
+
+
+def _refuse_objective_key(raw: Mapping[str, Any], path: str, key: str) -> None:
+    """Refuse a fit-definition key that makes an objective (``weight``, ``implausibility_cut``)."""
+    if key in raw:
+        raise _Refusal(
+            f"{_join(path, key) if path else key}: a check definition takes no {key}: its "
+            "held-back statistics are never an objective (a fit definition carries weights and "
+            "the cut)"
+        )
+
+
+def _observe_rows(
+    statistic: Statistic,
+    use: ErrorModelUse,
+    columns: tuple[TargetColumn, ...],
+    mask: tuple[str, ...],
+    path: str,
+    spec: CalibrationSpec,
+    source: Path,
+) -> tuple[tuple[ObservedColumn, ...], tuple[ObservedColumn, ...], bool, tuple[str, ...]]:
+    """A held-back statistic's points, the masked columns without an observed value, whether the
+    target kind's ``observed_rows`` served it, and the notes (see :func:`load_check_definition`)."""
+    where = _target_where(statistic, spec, source, path)
+    target_kind = spec.registry.target_kind(statistic.target_kind)
+    method = getattr(target_kind, OBSERVED_ROWS, None)
+    if not callable(method):
+        given, notes = _observed_columns(statistic, use, columns, spec, where)
+        points, without = [], []
+        for entry in given:
+            if entry.column.label not in mask:
+                continue
+            if math.isnan(entry.value):
+                without.append(entry)
+                continue
+            _check_point(entry, statistic, use, path, where, "observed()")
+            points.append(entry)
+        return tuple(points), tuple(without), False, notes
+    name = f"{OBSERVED_ROWS}()"
+    answer = _component(where, name, lambda: method(statistic.target, columns, use))
+    given = getattr(answer, "columns", None)
+    if (
+        not isinstance(given, tuple)
+        or len(given) != len(columns)
+        or any(
+            not isinstance(entries, tuple)
+            or not entries
+            or any(
+                not isinstance(entry, ObservedColumn) or entry.column != column for entry in entries
+            )
+            for entries, column in zip(given, columns, strict=True)
+        )
+    ):
+        raise ExtensionError(
+            f"{where}: {name} must give, per target column in order, a non-empty tuple of "
+            "ObservedColumn of that column"
+        )
+    points = []
+    for entries in given:
+        for entry in entries:
+            _check_real(entry, where, name)
+        if entries[0].column.label not in mask:
+            continue
+        for entry in entries:
+            rows = entry.provenance.get("rows") if isinstance(entry.provenance, Mapping) else None
+            _check_point(entry, statistic, use, path, where, name, rows)
+            points.append(entry)
+    return tuple(points), (), True, tuple(str(note) for note in getattr(answer, "notes", ()))
+
+
+def _parse_check_statistic(
+    raw: Any, index: int, spec: CalibrationSpec, source: Path, seen: set[str]
+) -> CheckStatistic:
+    """Validate one check ``statistics`` entry."""
+    path = f"statistics[{index}]"
+    raw = _mapping(raw, path)
+    _refuse_objective_key(raw, path, "weight")
+    _check_keys(raw, path, CHECK_STATISTIC_KEYS)
+    statistic = _find_statistic(raw["name"], f"{path}.name", spec, check=True)
+    if statistic.name in seen:
+        raise _Refusal(f"{path}.name: {statistic.name!r} is repeated")
+    seen.add(statistic.name)
+    sigma_disc = _number(raw["sigma_disc"], f"{path}.sigma_disc")
+    if sigma_disc < 0:
+        raise _Refusal(f"{path}.sigma_disc: must not be negative, found {sigma_disc!r}")
+    columns_of_target = _parsed_target(statistic, spec, source, path)
+    use = _parse_error_model(
+        raw["error_model"], f"{path}.error_model", statistic, spec, source, columns_of_target
+    )
+    columns = target_columns(statistic)
+    mask = _parse_mask(raw["mask"], f"{path}.mask", columns)
+    points, without, by_rows, notes = _observe_rows(
+        statistic, use, columns, mask, path, spec, source
+    )
+    return CheckStatistic(statistic.name, sigma_disc, use, mask, points, without, by_rows, notes)
+
+
+def _check_identity_document(
+    name: str, statistics: tuple[CheckStatistic, ...], spec: CalibrationSpec
+) -> dict[str, Any]:
+    """The document the check-definition identity hashes (see :func:`load_check_definition`)."""
+    files, code = _files_and_code(statistics, spec)
+    return {
+        "definition": {
+            "name": name,
+            "statistics": [
+                {
+                    "name": check.name,
+                    "sigma_disc": check.sigma_disc,
+                    "error_model": check.error_model.provenance,
+                    "mask": list(check.mask),
+                }
+                for check in statistics
+            ],
+        },
+        "observed": {
+            check.name: [_point_json(entry) for entry in check.points] for check in statistics
+        },
+        "without_value": {
+            check.name: [
+                {"label": entry.column.label, "note": entry.note} for entry in check.without_value
+            ]
+            for check in statistics
+        },
+        "files": files,
+        "code": code,
+    }
+
+
+def _parse_check(raw: Any, source: Path, spec: CalibrationSpec) -> CheckDefinition:
+    """Validate a parsed check definition against ``spec``."""
+    raw = _mapping(raw, "the check definition")
+    _refuse_objective_key(raw, "", "implausibility_cut")
+    _check_keys(raw, "", CHECK_TOP_LEVEL_KEYS)
+    name = _one_line(raw["name"], "name")
+    seen: set[str] = set()
+    statistics = tuple(
+        _parse_check_statistic(entry, index, spec, source, seen)
+        for index, entry in enumerate(_list(raw["statistics"], "statistics"))
+    )
+    document = _check_identity_document(name, statistics, spec)
+    identity = hashlib.sha256(canonical_json(document).encode("utf-8")).hexdigest()
+    return CheckDefinition(source, name, statistics, identity, document, spec)

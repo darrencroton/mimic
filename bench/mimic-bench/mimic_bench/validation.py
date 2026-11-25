@@ -1,10 +1,11 @@
 """The emulator's validation measures on a held-out set of real runs, through a fit definition.
 
 A saved emulator (:mod:`mimic_bench.multi_emulator`) is judged on runs it was never fitted to: a
-design set of the spec whose verified runs, reduced under the emulator's reducer set, are read by
-:func:`mimic_bench.training.training_data` with the emulator's fixed column list (its supported
-columns; no support screening). Only the columns a fit definition masks are judged
-(:mod:`mimic_bench.fit_definition`), each pooled into its statistic group (``Column.group``).
+design set (one of the spec's, or a stored proposed set) whose verified runs, reduced under the
+emulator's reducer set, are read by :func:`mimic_bench.training.training_data` with the
+emulator's fixed column list (its supported columns; no support screening). Only the columns a
+fit definition masks are judged (:mod:`mimic_bench.fit_definition`), each pooled into its
+statistic group (``Column.group``).
 
 Rows, pairs and missing values. A held-out *run* below is one row of the held-out data: a design
 row with its run's values (rows that share a run key differ in the inert coordinate, so each is its
@@ -72,12 +73,12 @@ from typing import Any, Callable, Sequence
 import numpy as np
 from mimic_bench.calibration_spec import CalibrationSpec, load_calibration_spec
 from mimic_bench.component_contracts import TargetColumn
-from mimic_bench.design import sobol_design
+from mimic_bench.design import sobol_design, spec_set_names
 from mimic_bench.fit_definition import FitDefinition, load_fit_definition
 from mimic_bench.multi_emulator import EMULATORS, MultiEmulator, load_emulator
 from mimic_bench.reduction import reducer_set_identity
 from mimic_bench.statistics import StatisticError, load_mimic_helpers
-from mimic_bench.store import StoreLock, _write_json, check_set_name
+from mimic_bench.store import StoreLock, _write_json, check_set_name, stored_design
 from mimic_bench.training import (
     ExcludedRun,
     TrainingError,
@@ -735,18 +736,28 @@ def check_validation_request(
     spec_path: Path, repo_root: Path, held_out_set: str, fit_path: Path, train_sets: Sequence[str]
 ) -> None:
     """Refuse, before a fit, a validation that cannot be made: an invalid spec or fit definition,
-    a held-out set that is not one of the spec's, or one among the training sets.
+    a held-out set that is neither one of the spec's nor a stored proposed set the store's
+    resolver accepts (:func:`mimic_bench.store.stored_design`, read holding the store lock), or
+    one among the training sets.
 
     Raises:
         CalibrationSpecError, MetadataError, ExtensionError: If the spec is refused.
         FitDefinitionError: If the fit definition is refused.
-        SobolDesignError: If the held-out set name is not the spec's.
+        SobolDesignError: If the held-out set name is neither the spec's nor an accepted stored
+            proposed set.
+        StoreLockedError: If a proposed set must be read and the store is locked.
         ValidationError: If the held-out set is a training set.
     """
     spec = load_calibration_spec(Path(spec_path), Path(repo_root))
     load_fit_definition(Path(fit_path), spec)
     check_set_name(spec, held_out_set)
-    sobol_design(spec, held_out_set)  # refuses a set that is not the spec's
+    if held_out_set in spec_set_names(spec):
+        sobol_design(spec, held_out_set)  # a spec set is checked as it always was: rebuilt
+    elif spec.store.is_dir():
+        with StoreLock(spec.store):
+            stored_design(spec, spec.store, held_out_set)
+    else:
+        stored_design(spec, spec.store, held_out_set)  # refuses: the store holds nothing
     if held_out_set in set(train_sets):
         raise ValidationError(
             f"held-out set {held_out_set!r} is among the training sets {list(train_sets)}; a "
@@ -771,7 +782,9 @@ def validate_command(
         CalibrationSpecError, MetadataError, ExtensionError: If the spec is refused.
         FitDefinitionError: If the fit definition is refused.
         EmulatorError: If the emulator is unknown or fails verification.
-        SobolDesignError, TrainingError: If the held-out set or its data is refused.
+        SobolDesignError, TrainingError: If the held-out set or its data is refused; the set is
+            resolved by :func:`mimic_bench.training.training_data` through the store's resolver
+            (:func:`mimic_bench.store.stored_design`), so a stored proposed set is accepted.
         ValidationError: As :func:`validate_emulator`.
         StoreLockedError: If the store is locked.
     """

@@ -7,6 +7,11 @@ its second mass function held back and its mass density without a target. The id
 be stable, and to change with a table's bytes, its sidecar's, the spec's target block and the
 definition itself. The shipped ``specs/sage16-fit-core.yaml`` loads against the shipped spec, and
 the shipped spec's three held-back statistics cannot enter a fit.
+
+Check definitions (:func:`~mimic_bench.fit_definition.load_check_definition`) are shown keeping
+every matched row as its own point, refusing a fitted statistic, a weight, a cut and a masked point
+without a finite sigma; the shipped ``specs/sage16-check-heldback.yaml`` loads against the shipped
+spec, its values checked by hand against the tables.
 """
 
 import math
@@ -24,7 +29,9 @@ from mimic_bench.calibration_spec import load_calibration_spec  # noqa: E402
 from mimic_bench.extensions import ExtensionError  # noqa: E402
 from mimic_bench.fit_definition import (  # noqa: E402
     CENTRE_TOLERANCE,
+    CheckDefinition,
     FitDefinitionError,
+    load_check_definition,
     load_fit_definition,
 )
 from test_calibration_spec import none_conversion, sidecar  # noqa: E402
@@ -32,11 +39,15 @@ from test_extensions import fraction_statistic  # noqa: E402
 from test_reduction import fixture_spec_raw  # noqa: E402
 from test_target_kinds import (  # noqa: E402
     ASSUMED,
+    TABLE_SUM,
     TargetCase,
     analytic_spec_raw,
     analytic_target,
+    check_raw,
+    check_statistic,
     fit_raw,
     fit_statistic,
+    rows_spec_raw,
 )
 
 H3 = 0.73**3
@@ -50,6 +61,9 @@ REAL_SPEC = BENCH_DIR / "specs" / "sage16-calibration.yaml"
 
 REAL_FIT = BENCH_DIR / "specs" / "sage16-fit-core.yaml"
 """The shipped provisional fit definition."""
+
+REAL_CHECK = BENCH_DIR / "specs" / "sage16-check-heldback.yaml"
+"""The shipped provisional check definition of the held-back statistics."""
 
 BOOTSTRAP = {"kind": "bootstrap_median", "n_boot": 200, "seed": 7}
 """The binned median's error model."""
@@ -568,6 +582,136 @@ class TestMalformedComponents(TargetCase):
         self.assertIn("both must be real numbers", message)
 
 
+class TestCheckDefinition(FitCase):
+    """Check definitions: held-back statistics only, every matched row its own point, never an
+    objective (no weight, no cut)."""
+
+    def good_check(self, **changes) -> dict:
+        return check_raw(check_statistic("dens", TABLE_SUM, {"snapshots": [4, 3, 2]}, **changes))
+
+    def assert_check_refused(self, spec_raw: dict, check: dict, *fragments: str) -> str:
+        spec = self.load(spec_raw)
+        path = self.write(check, "check.yaml")
+        with self.assertRaises(FitDefinitionError) as caught:
+            load_check_definition(path, spec)
+        message = str(caught.exception)
+        self.assertTrue(message.startswith(f"{path}: "), message)
+        for fragment in fragments:
+            self.assertIn(fragment, message)
+        return message
+
+    def test_known_good_every_row_kept_and_the_identity(self):
+        """dens held back, snapshot 3 matched to rows 1, 2, 3: five points in column then row
+        order (rows 0; 1, 2, 3; 4), values -1.9; -1.8, -1.7, -1.6; -1.3 and sigmas err_a + err_b
+        0.08; 0.05, 0.06, 0.09; 0.11. The identity is stable, records every point and the code
+        and table files a fit definition's records, and changes with a matched row's cell."""
+        check = self.check(rows_spec_raw(), self.good_check(sigma_disc=0.02))
+        self.assertIsInstance(check, CheckDefinition)
+        dens = check.statistic("dens")
+        self.assertTrue(dens.by_rows)
+        self.assertEqual((dens.sigma_disc, dens.mask), (0.02, ("snap004", "snap003", "snap002")))
+        self.assertEqual([p.value for p in dens.points], [-1.9, -1.8, -1.7, -1.6, -1.3])
+        assert_approx([p.sigma for p in dens.points], [0.08, 0.05, 0.06, 0.09, 0.11])
+        self.assertEqual([p.provenance["rows"] for p in dens.points], [[0], [1], [2], [3], [4]])
+        self.assertEqual(dens.without_value, ())
+        again = self.check(rows_spec_raw(), self.good_check(sigma_disc=0.02))
+        self.assertEqual(again.identity, check.identity)
+        document = check.identity_document
+        self.assertEqual(len(document["observed"]["dens"]), 5)
+        self.assertNotIn("weight", document["definition"]["statistics"][0])
+        self.assertNotIn("implausibility_cut", document["definition"])
+        self.assertEqual(
+            sorted(document["code"]),
+            ["component_contracts.py", "error_models.py", "fit_definition.py", "target_kinds.py"],
+        )
+        self.assertEqual(
+            sorted(document["files"]),
+            ["observations/fixdens_rows.csv", "observations/fixdens_rows.yaml"],
+        )
+        table = self.root / "observations" / "fixdens_rows.csv"
+        text = table.read_text()
+        table.write_text(text.replace("0.2,0.4,-1.7", "0.2,0.4,-1.71"))
+        try:
+            edited = self.check(rows_spec_raw(), self.good_check(sigma_disc=0.02))
+        finally:
+            table.write_text(text)
+        self.assertNotEqual(edited.identity, check.identity)
+        self.assertEqual(edited.statistic("dens").points[2].value, -1.71)
+
+    def test_known_bad_a_fitted_statistic_is_refused(self):
+        """A statistic that is not held back cannot enter a check definition (the converse of the
+        fit definition's rule), nor can one without a target."""
+        self.assert_check_refused(
+            rows_spec_raw(held_back=False),
+            self.good_check(),
+            "statistics[0].name: statistic 'dens' is not held back",
+            "cannot enter a check definition",
+        )
+        self.assert_check_refused(
+            rows_spec_raw(),
+            check_raw(
+                check_statistic(
+                    "mf", {"kind": "table_linear", "column": "sigma_phi"}, {"centres": [9.05]}
+                )
+            ),
+            "statistics[0].name: statistic 'mf' is not held back",
+        )
+        raw = rows_spec_raw()
+        del raw["statistics"][4]["target"]
+        raw["statistics"][4]["held_back"] = True
+        self.assert_check_refused(
+            raw,
+            check_raw(check_statistic("mdens", ASSUMED, {"snapshots": [4]})),
+            "'mdens' has no target, so it cannot enter a check definition",
+        )
+
+    def test_known_bad_a_weight_or_a_cut_is_refused(self):
+        """No weight and no implausibility cut: a check definition is never an objective."""
+        self.assert_check_refused(
+            rows_spec_raw(),
+            self.good_check(weight=1),
+            "statistics[0].weight: a check definition takes no weight",
+            "never an objective",
+        )
+        check = self.good_check()
+        check["implausibility_cut"] = 3
+        self.assert_check_refused(
+            rows_spec_raw(), check, "implausibility_cut: a check definition takes no"
+        )
+
+    def test_known_bad_a_fit_and_a_check_definition_are_not_interchangeable(self):
+        """A fit definition's file is refused as a check definition (its weight), and a check
+        definition's as a fit definition (a held-back statistic, no weight, no cut)."""
+        fit = fit_raw(
+            fit_statistic(
+                "mf", {"kind": "table_linear", "column": "sigma_phi"}, {"centres": [9.05]}
+            )
+        )
+        message = self.assert_check_refused(
+            rows_spec_raw(), fit, "implausibility_cut: a check definition takes no"
+        )
+        self.assertNotIn(".implausibility_cut", message)
+        del fit["implausibility_cut"]
+        self.assert_check_refused(rows_spec_raw(), fit, "statistics[0].weight: a check definition")
+        self.assert_fit_refused(rows_spec_raw(), self.good_check(), "", "required key is missing")
+
+    def test_known_bad_a_masked_point_without_a_finite_sigma_is_refused(self):
+        """Snapshot 3 matched to rows 1 and 5; row 5's err_b is empty, so its point's sigma is NaN:
+        refused, naming the column and the row, though row 1's point is good."""
+        self.assert_check_refused(
+            rows_spec_raw(rows=(1, 5)),
+            self.good_check(),
+            "statistics[0].mask: column 'snap003' (table rows [5]) of statistic 'dens' has the "
+            "sigma nan",
+        )
+        # Unmasked, the same column is not judged.
+        check = self.check(
+            rows_spec_raw(rows=(1, 5)),
+            check_raw(check_statistic("dens", TABLE_SUM, {"snapshots": [4, 2]})),
+        )
+        self.assertEqual(len(check.statistic("dens").points), 2)
+
+
 class TestShippedDefinitions(unittest.TestCase):
     """The shipped spec and provisional fit definition."""
 
@@ -610,6 +754,28 @@ class TestShippedDefinitions(unittest.TestCase):
         sfrd = {e.column.label: e for e in fit.observed("sfrd")}
         self.assertEqual(sfrd["snap048"].value, -1.73)
         assert_approx(sfrd["snap048"].sigma, 0.13)
+
+    def test_the_provisional_check_definition_loads(self):
+        """The held-back statistics, every column with a target masked: smf_z1p25's 24 bins,
+        smf_z2p25's 13, smd's six snapshots as 31 points (1 + 5 + 7 + 7 + 6 + 5 matched rows).
+        smf_z1p25 bin [9.972, 10.0705) is Muzzin's z_low 1.0 row at log10 M 10.021: log10_phi
+        -2.540, errors +0.026 / -0.028, so sigma max(0.026, 0.028) = 0.028. smd snapshot 48 is
+        rows 4, 11, 25, 33, 37 of the compilation: log10_rho 8.30 (Drory), 8.37 (Perez-Gonzalez),
+        8.26 (Fontana), 8.17 (Rudnick), 8.37 (Elsner), each with the assumed 0.1."""
+        check = load_check_definition(REAL_CHECK, self.spec)
+        self.assertEqual([s.name for s in check.statistics], ["smf_z1p25", "smf_z2p25", "smd"])
+        counts = {s.name: len(s.points) for s in check.statistics}
+        self.assertEqual(counts, {"smf_z1p25": 24, "smf_z2p25": 13, "smd": 31})
+        self.assertTrue(all(s.by_rows and not s.without_value for s in check.statistics))
+        self.assertTrue(all(s.sigma_disc == 0 for s in check.statistics))
+        smf = {p.column.label: p for p in check.statistic("smf_z1p25").points}
+        self.assertEqual(smf["[9.972, 10.0705)"].value, -2.540)
+        self.assertEqual(smf["[9.972, 10.0705)"].sigma, 0.028)
+        smd = [p for p in check.statistic("smd").points if p.column.label == "snap048"]
+        self.assertEqual([p.provenance["rows"] for p in smd], [[4], [11], [25], [33], [37]])
+        self.assertEqual([p.value for p in smd], [8.3, 8.37, 8.26, 8.17, 8.37])
+        self.assertEqual({p.sigma for p in check.statistic("smd").points}, {0.1})
+        self.assertTrue(check.statistic("smd").error_model.provenance["assumed"])
 
 
 if __name__ == "__main__":

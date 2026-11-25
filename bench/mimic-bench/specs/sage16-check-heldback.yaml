@@ -1,0 +1,54 @@
+# Check definition: the held-back statistics of specs/sage16-calibration.yaml. PROVISIONAL: the
+# check definition a calibration against real observations uses is recorded before that
+# calibration, and its error models and masks are pinned when it is frozen; this file is the
+# starting point, not that record.
+#
+# Read by mimic_bench.fit_definition.load_check_definition against the spec, which checks every
+# statistic (it must have a target and be held back), every error model (its requirements and
+# scales against the statistic's target) and every masked point (its target value and sigma must
+# be finite). A check definition has no weight and no implausibility cut: its statistics are never
+# an objective, only compared with a run (mimic-bench.py check). Each column the table target
+# matches to several rows (each smd snapshot to every survey's row holding its redshift) is
+# compared row by row, the rows never combined. Scalars follow YAML 1.2.
+name: sage16-check-heldback
+
+statistics:
+  # The z = 1.25 stellar mass function of Muzzin et al. (2013), every one of its 24 bins (each has a
+  # table row), with the larger of the table's upper and lower log10 errors per bin.
+  - name: smf_z1p25
+    sigma_disc: 0
+    error_model: {kind: table_log_asymmetric, low: err_low_log10_phi, high: err_up_log10_phi}
+    mask:
+      columns: ["[9.4795, 9.5785)", "[9.5785, 9.677)", "[9.677, 9.775)", "[9.775, 9.8735)",
+                "[9.8735, 9.972)", "[9.972, 10.0705)", "[10.0705, 10.169)", "[10.169, 10.2675)",
+                "[10.2675, 10.366)", "[10.366, 10.464)", "[10.464, 10.5625)",
+                "[10.5625, 10.661)", "[10.661, 10.7595)", "[10.7595, 10.858)",
+                "[10.858, 10.956)", "[10.956, 11.0545)", "[11.0545, 11.153)",
+                "[11.153, 11.2515)", "[11.2515, 11.35)", "[11.35, 11.4485)",
+                "[11.4485, 11.547)", "[11.547, 11.645)", "[11.645, 11.7435)",
+                "[11.7435, 11.8425)"]
+
+  # The z = 2.25 stellar mass function of Muzzin et al. (2013), every one of its 13 bins, with the
+  # same error model.
+  - name: smf_z2p25
+    sigma_disc: 0
+    error_model: {kind: table_log_asymmetric, low: err_low_log10_phi, high: err_up_log10_phi}
+    mask:
+      columns: ["[10.5425, 10.6355)", "[10.6355, 10.7285)", "[10.7285, 10.8215)",
+                "[10.8215, 10.9145)", "[10.9145, 11.008)", "[11.008, 11.1015)",
+                "[11.1015, 11.1945)", "[11.1945, 11.2875)", "[11.2875, 11.3805)",
+                "[11.3805, 11.4735)", "[11.4735, 11.5665)", "[11.5665, 11.6595)",
+                "[11.6595, 11.7525)"]
+
+  # The stellar mass density at its six snapshots, each matched row its own point (31 points over
+  # 28 distinct rows). The spec's smd target declares no error column (only y: log10_rho), so no
+  # table error model can read the table's err_minus/err_plus: the error is assumed, 0.1 dex, about
+  # the median (0.11 dex) of the larger table error of the rows the snapshots match. PROVISIONAL.
+  - name: smd
+    sigma_disc: 0
+    error_model:
+      kind: assumed
+      sigma: 0.1
+      label: "provisional assumed error: the spec's smd target declares no error column; about the median (0.11 dex) of the larger table error of the rows it matches"
+    mask:
+      snapshots: [63, 48, 41, 37, 32, 27]

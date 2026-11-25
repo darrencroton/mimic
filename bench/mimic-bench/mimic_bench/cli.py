@@ -14,9 +14,10 @@ Stages:
     analyse         Fit the candidate emulators to a capture, judge them on its holdout and
                     write the verdict and tables: ``analyse --spec <spec> --capture <dir>
                     --out <dir>``; exits 0, 1 or 2 for a verdict of pass, fail or error.
-    run             Make every row of a calibration spec's design set a verified run reduced
-                    under the spec's reducer set, in the spec's run store, running ``./mimic``
-                    only for what the store lacks: ``run --spec <calibration spec> --set <name>
+    run             Make every row of a design set (one of the calibration spec's sets, or a
+                    proposed set stored in its run store) a verified run reduced under the
+                    spec's reducer set, in the spec's run store, running ``./mimic`` only for
+                    what the store lacks: ``run --spec <calibration spec> --set <name>
                     [--workers 8] [--timeout-s 900] [--keep N] [--retry-failed]``
                     (:mod:`mimic_bench.store`). It first prints the run-file keys the spec holds
                     at the template's values. A key that failed before is reported and skipped
@@ -48,6 +49,81 @@ Stages:
                     must lie in the spec's ``substeps`` range; it is refused when the emulator has
                     no SubSteps input (the spec's ``substeps`` fixed or absent), whose fixed value
                     is then used.
+    region          Compute the non-implausible region of a fit definition on a stored emulator
+                    and, optionally, propose the next wave of runs inside it:
+                    ``region --spec <calibration spec> --fit <fit definition> --emulator <id>
+                    [--n 131072] [--seed 0] [--substeps N] [--inert 0.5] [--previous <region.json>]
+                    [--propose-wave NAME --runs N --holdout N]`` (:mod:`mimic_bench.region`). It
+                    re-reads the emulator's training data (refused unless its identity is the
+                    recorded one), evaluates the implausibility of every usable masked column on a
+                    scrambled Sobol sample of the searched parameters (SubSteps conditioned at the
+                    template's value or ``--substeps``, the inert coordinate at ``--inert``),
+                    writes ``<store>/regions/<fit id>-<emulator id>-ss<SubSteps>-<settings
+                    hash>/region.json`` and ``region.npz``, and prints the volume fraction with
+                    its interval, the denominators, the non-implausible ranges, the shipped
+                    point's verdict and, with ``--previous``, the relative volume change. With
+                    ``--propose-wave`` it stores the proposed sets ``NAME`` (``--runs`` rows) and
+                    ``NAME-holdout`` (``--holdout`` rows) drawn from the non-implausible sample,
+                    for ``run --set`` and ``emulate --validate``. A written region is never
+                    replaced: a rerun with the same settings is refused before the sample is
+                    computed, so ``--propose-wave`` is given in the call that writes the region (a
+                    wave from a region already written needs a new ``--seed``), and each wave's
+                    region should use a new ``--seed`` (the same seed draws the same sample points,
+                    which can repeat earlier waves' run keys). A refused wave stores neither set.
+                    With ``--posterior [--walkers N] [--ess 1000] [--min-draws 200000]
+                    [--max-steps 20000] [--posterior-seed 0] [--truth FILE]`` it also samples the
+                    posterior inside the region with an affine-invariant ensemble (stretch-move)
+                    sampler (:mod:`mimic_bench.posterior`), writes ``posterior.json`` and
+                    ``posterior-draws.npz`` beside ``region.json``, and prints each parameter's
+                    ESS, intervals, any shortfall and, with ``--truth``, its CDF value on the whole
+                    chain and each half.
+    benchmark       Run three particle swarms on the real model inside a region and write the
+                    best point with its consistency label, score breakdown and agreement:
+                    ``benchmark --spec <calibration spec> --fit <fit definition> --emulator <id>
+                    --region <region directory> [--seeds 1,2,3] [--size N] [--generations 12]
+                    [--workers 8] [--score-margin 2] [--score-fraction 0.05]
+                    [--width-threshold 0.70] [--r-threshold 0.5]`` (:mod:`mimic_bench.benchmark`).
+                    Every evaluation is a stored run: each generation is a proposed set run
+                    through the store, reusing stored keys. It writes
+                    ``<store>/benchmarks/<fit id>-<settings hash>/benchmark.json``.
+    check           Compare one stored run with a check definition's held-back statistics:
+                    ``check --spec <calibration spec> --check <check definition> --run <key> |
+                    --benchmark <benchmark.json>`` (:func:`mimic_bench.benchmark.check_command`).
+                    The run is named by its key or as the best run of a ``benchmark.json`` of the
+                    same spec file. Per statistic and per observed point (each matched table row
+                    its own point, never combined) it gives the residual and chi^2, and per
+                    statistic the chi^2 per point and the points beyond 3 sigma against D4's
+                    thresholds (1.5, 3) and the masked columns without real data; it writes
+                    ``<store>/checks/<check id>-<run key>/check.json``, never replaced.
+    confirm         Re-run a benchmark's best point on another box of tree files and compare it,
+                    column by column, with its run on the spec's box: ``confirm --spec
+                    <calibration spec> --benchmark <benchmark.json> --box FIRST,LAST
+                    [--timeout-s 900]`` (:func:`mimic_bench.benchmark.confirm_command`). The point
+                    is stored as the one-row proposed set ``cf-<h>`` and run through the store on
+                    the spec with its box replaced (its own run key and reducer set); each column's
+                    difference is given in units of the larger noise sigma, written to
+                    ``<store>/benchmarks/<the benchmark's directory>/confirm-<h>.json``, never
+                    replaced.
+    rescore         Score every stored run compatible with a second fit definition by its score,
+                    with no new Mimic run: ``rescore --spec <calibration spec> --fit <fit
+                    definition> --emulator <id> [--n 131072] [--seed 0] [--substeps N]``
+                    (:mod:`mimic_bench.rescore`). It recomputes the fit's region on the emulator
+                    in memory, counts the incompatible runs by reason, chooses the best candidate
+                    with its consistency label and writes
+                    ``<store>/rescores/<fit id>/rescore.json`` (a rerun replaces it).
+    report          Write a report of the stored outputs, with no emulator fit and no Mimic run:
+                    ``report --spec <calibration spec> --fit <fit definition> [--sensitivity FILE]
+                    [--region DIR] [--benchmark FILE] [--check FILE] [--confirm FILE]
+                    [--width-threshold 0.70] --out DIR`` (:mod:`mimic_bench.report`). It writes
+                    ``report.md`` (the parameter table with each parameter's description, reason,
+                    range, posterior intervals, non-implausible range, width and its constrained
+                    and degenerate flags; the held values; the shipped point's implausibility and
+                    posterior CDF values; the sensitivity tables; the region; the benchmark; the
+                    held-back check; the confirmation), ``figures/*.png`` and ``report.json``
+                    under ``--out``, which must not exist. Every number is followed by the tag of
+                    the file it comes from, resolved in its Sources table to the file's path
+                    relative to the store and its SHA-256; an input whose identities do not match
+                    the spec and fit definition is refused.
 
 Exit status is 0 on success, 1 when a stage's verdict is a fail (stages that give one) and 2
 on an error: an invalid spec, design or constraint table, an unreadable or altered file, a
@@ -78,7 +154,87 @@ recorded reducer set differs from the spec's current one or whose inputs are not
 ``--substeps`` outside the spec's range or given for an emulator without a SubSteps input, no
 template ``SubSteps`` to default to, ``--n`` not a power of two, a seed above 2**32 - 1, a locked
 store); 2 otherwise (a usage mistake, a negative seed, ``--draws`` below 2 or ``--n`` or
-``--substeps`` below 1 among them, an unexpected exception).
+``--substeps`` below 1 among them, an unexpected exception). ``region`` exits 0 when the region is
+written (and the wave stored and the posterior written when asked), an empty region and a posterior
+short of its ESS target or minimum draws included; 1 for a refused input (an
+invalid calibration spec, parameter metadata or fit definition, a refused extension file, a store
+that does not exist, an unknown or altered emulator, an emulator whose recorded reducer set
+differs from the spec's current one or whose inputs are not the spec's, training data whose
+identity is not the emulator's recorded one, no usable masked column, ``--substeps`` refused as for
+``sensitivity``, ``--n`` not a power of two, a seed above 2**32 - 1, ``--inert`` outside [0, 1], a
+region already written with these settings (refused before the sample is computed), a ``--previous``
+region that is unreadable or of another fit definition or SubSteps, wave options outside their form,
+a wave from an empty region or one with fewer non-implausible points than requested (the region is
+written), a wave set name refused or already holding a set (also before the sample is computed),
+the posterior's options without ``--posterior``, ``--walkers`` below twice the searched parameters,
+a ``--posterior-seed`` above 2**32 - 1, a ``--truth`` file unreadable or not giving every searched
+parameter a value in its range (each before the sample is computed), fewer distinct starts than
+walkers (after it, before anything is written; the message names a larger ``--n``), a locked
+store); 2 otherwise (a usage mistake, a negative seed or ``--n``, ``--runs``, ``--holdout``,
+``--substeps``, ``--walkers``, ``--ess``, ``--min-draws`` or ``--max-steps`` below 1 among them, an
+unexpected exception). ``benchmark`` exits 0 when every run succeeded and ``benchmark.json`` is
+written; 1 for a refused input, before any set is stored (an invalid calibration spec, parameter
+metadata or fit definition, a refused extension file, a store that does not exist, a region
+directory without ``region.json``, ``posterior.json`` or ``posterior-draws.npz``, a region of
+another fit definition, emulator, spec file or reducer set or of other searched parameters, a region
+SubSteps value the spec's rows cannot carry, a posterior whose recorded region or draws file is not
+the one on disk, an unknown or altered emulator, posterior levels without 0.68 or 0.9, ``--seeds``
+not three distinct seeds or one above 9999999999, ``--generations`` above 99, a threshold out of
+range, a locked store, another refusal before any set is stored, its message naming the seed,
+generation and reason when it came from a swarm, such as a stored first-generation set that differs
+from the one recomputed now); 2 otherwise (a run that failed or had no reduction, with
+``benchmark.json`` still written and the run listed; a store error before any set is stored, such as
+a missing executable or unreadable inputs, as for ``run``; a swarm stopped after a set is stored, by
+a store locked between its steps, a stored generation set that differs from the one recomputed now
+(the swarm's inputs or an earlier generation's stored run outcomes changed since it was stored; use
+new ``--seeds``), another refusal, a fatal error of the run command or a generation whose run keys
+would be planned with another executable, inputs or reducer set (refused before its runs), with the
+seed, generation and reason named; an interruption (SIGINT or Ctrl-C at any step, SIGTERM during a
+run command; SIGTERM outside one is not handled); in those three ``benchmark.json`` is not written
+(an interruption after it is written says so), and the sets and runs stored remain and are reused; a
+change to what the run keys or scores rest on (a rebuild, changed trees, a reducer edit, an edited
+column transform) gives a new benchmark directory and needs new ``--seeds``, since the same seeds
+reuse the stored sets and stop where a generation diverges; a usage mistake; an unexpected
+exception). ``check`` exits 0 when ``check.json`` is written or already holds the same bytes,
+whatever the statistics' verdicts; 1 for a refused input (an invalid calibration spec, parameter
+metadata or check definition, a refused extension file, a fit definition given as a check
+definition, a ``--run`` that is not a run key, a ``--benchmark`` file unreadable, of another layout
+or spec file or without a best run key, a store that does not exist, a run not stored, not verified
+or without a reduction under the spec's reducer set, a ``check.json`` already holding other
+content, a locked store); 2 otherwise (a usage mistake, both or neither of ``--run`` and
+``--benchmark`` among them, an unexpected exception). ``confirm`` exits 0 when the confirmation run
+is verified and reduced and ``confirm-<h>.json`` is written or already holds the same comparison; 1
+for a refused input, before its set is stored (an invalid calibration spec or parameter metadata, a
+refused extension file, a store that does not exist, a box outside the simulation's files or equal
+to the spec's own, a ``--benchmark`` file unreadable, of another layout or spec file, without a best
+point, or not the ``benchmark.json`` the store holds in its directory (a copy elsewhere included), a
+recorded point the spec no longer maps to the recorded values, a best run key the spec no longer
+plans for that point on its own box (a rebuild, changed tree files or template since the benchmark),
+a best run not stored, not verified or without a reduction, a ``confirm-<h>.json`` already holding a
+confirmation run planned with another executable, inputs or reducer set, a locked store); 2
+otherwise (a usage mistake, ``--box`` not two comma-separated non-negative integers among them; a
+missing executable or an unreadable input of either box; after the set is stored, a store locked
+between the steps or another refusal of the run command, a failed run or one without a reduction or
+that cannot be read or compared, a changed input, an interruption, or a ``confirm-<h>.json`` already
+holding another comparison; an unexpected exception). ``rescore`` exits 0 when ``rescore.json`` is
+written, no candidate or an empty region included; 1 for a refused input (an invalid calibration
+spec, parameter metadata or fit definition, a refused extension file, a store that does not exist,
+an unknown or altered emulator, an emulator of another reducer set or inputs, training data whose
+identity is not the emulator's recorded one, ``--substeps`` refused as for ``sensitivity``, ``--n``
+not a power of two, a seed above 2**32 - 1, a locked store); 2 otherwise (a usage mistake, a missing
+executable or an unreadable input, the store's run count changed during the rescore, an unexpected
+exception). ``report`` exits 0 when the report is written; 1 for a refused input, before anything is
+written (an invalid calibration spec, parameter metadata or fit definition, a refused extension
+file, a store that does not exist, an ``--out`` that exists or lies inside the store, a
+``--width-threshold`` outside (0, 1], an input file unreadable or not of its command's layout (a
+missing field, or not a number or a flag where the report reads one), an input whose spec
+SHA-256, fit-definition identity, reducer-set identity or searched parameters are not the spec's
+and fit definition's, a region directory without its four files or whose archives are not the
+ones its JSON records, a benchmark of another region, posterior or emulator, a sensitivity
+analysis not under the store's directory of its emulator or of another emulator or other inputs,
+a check of another run than the benchmark's best, a confirmation without ``--benchmark`` or of
+another benchmark or best run, a locked store); 2 otherwise (a usage mistake, an unexpected
+exception, a fault in rendering included).
 """
 
 from __future__ import annotations
@@ -92,6 +248,21 @@ from typing import Callable, Sequence
 
 from mimic_bench import __version__
 from mimic_bench.analyse import AnalyseError, run_analyse
+from mimic_bench.benchmark import (
+    DEFAULT_GENERATIONS,
+    DEFAULT_R_THRESHOLD,
+    DEFAULT_SCORE_FRACTION,
+    DEFAULT_SCORE_MARGIN,
+    DEFAULT_SEEDS,
+    DEFAULT_WIDTH_THRESHOLD,
+    MAX_GENERATIONS,
+    BenchmarkError,
+    BenchmarkInterrupted,
+    BenchmarkStopped,
+    benchmark_command,
+    check_command,
+    confirm_command,
+)
 from mimic_bench.calibration_spec import CalibrationSpecError
 from mimic_bench.capture import (
     CaptureError,
@@ -106,7 +277,18 @@ from mimic_bench.fit_definition import FitDefinitionError
 from mimic_bench.manifest import ManifestError
 from mimic_bench.metadata import MetadataError
 from mimic_bench.multi_emulator import EmulatorError, emulate_command
+from mimic_bench.posterior import (
+    DEFAULT_ESS,
+    DEFAULT_MAX_STEPS,
+    DEFAULT_MIN_DRAWS,
+    PosteriorError,
+    SamplerSettings,
+)
 from mimic_bench.provenance import read_spec_inputs
+from mimic_bench.region import DEFAULT_INERT, DEFAULT_N, RegionError, region_command
+from mimic_bench.report import DEFAULT_WIDTH_THRESHOLD as REPORT_WIDTH_THRESHOLD
+from mimic_bench.report import ReportError, report_command
+from mimic_bench.rescore import RescoreError, RescoreStopped, rescore_command
 from mimic_bench.runfile import RunFileError
 from mimic_bench.sensitivity import (
     SensitivityError,
@@ -192,16 +374,27 @@ REFUSED_INPUT_ERRORS = (
     FitDefinitionError,
     ValidationError,
     SensitivityError,
+    RegionError,
+    PosteriorError,
+    BenchmarkError,
+    RescoreError,
+    ReportError,
 )
-"""Errors the ``run``, ``emulate`` and ``sensitivity`` stages report as ``error: <message>`` and
-exit status 1: an input the user can fix (only those stages raise them; an
-:class:`~mimic_bench.extensions.ExtensionError` is a refused extension file or a component breaking
-its contract, raised as a spec is loaded or a column transform is called; a
+"""Errors the ``run``, ``emulate``, ``sensitivity``, ``region``, ``benchmark``, ``check``,
+``confirm``, ``rescore`` and ``report`` stages
+report as ``error: <message>`` and exit status 1: an input the user can fix (only those stages
+raise them; an :class:`~mimic_bench.extensions.ExtensionError` is a refused extension file or a
+component breaking its contract, raised as a spec is loaded or a column transform is called; a
 :class:`~mimic_bench.training.TrainingError` or
 :class:`~mimic_bench.multi_emulator.EmulatorError` is training data or an emulator that cannot be
 made as asked; a :class:`~mimic_bench.fit_definition.FitDefinitionError` or
 :class:`~mimic_bench.validation.ValidationError` is a fit definition or a validation that cannot
 be made as asked; a :class:`~mimic_bench.sensitivity.SensitivityError` is a sensitivity analysis
+that cannot be made as asked; a :class:`~mimic_bench.region.RegionError` is a region or wave that
+cannot be made as asked; a :class:`~mimic_bench.posterior.PosteriorError` is a posterior that
+cannot be made as asked; a :class:`~mimic_bench.benchmark.BenchmarkError` is a benchmark, a
+check or a confirmation that cannot be made as asked; a :class:`~mimic_bench.rescore.RescoreError`
+is a rescore that cannot be made as asked; a :class:`~mimic_bench.report.ReportError` is a report
 that cannot be made as asked)."""
 
 
@@ -317,6 +510,189 @@ def _run_sensitivity(args: argparse.Namespace) -> int:
         return EXIT_FAIL
 
 
+POSTERIOR_OPTIONS = ("walkers", "ess", "min_draws", "max_steps", "posterior_seed", "truth")
+"""The ``region`` options that only go with ``--posterior``."""
+
+
+def region_form_error(args: argparse.Namespace) -> str | None:
+    """Why the ``region`` options are outside their form (a refused input), or None: none of
+    ``--propose-wave``, ``--runs`` and ``--holdout``, or all three; the posterior's options only
+    with ``--posterior``."""
+    given = [args.propose_wave is not None, args.runs is not None, args.holdout is not None]
+    if any(given) and not all(given):
+        return "--propose-wave NAME, --runs N and --holdout N go together (all three or none)"
+    if not args.posterior:
+        extra = [name for name in POSTERIOR_OPTIONS if getattr(args, name) is not None]
+        if extra:
+            options = ", ".join(f"--{name.replace('_', '-')}" for name in extra)
+            return f"{options} only go with --posterior"
+    return None
+
+
+def posterior_settings(args: argparse.Namespace) -> SamplerSettings | None:
+    """The ``region`` command's posterior settings, or None without ``--posterior``."""
+    if not args.posterior:
+        return None
+    defaults = SamplerSettings()
+    return SamplerSettings(
+        walkers=args.walkers,
+        ess=defaults.ess if args.ess is None else args.ess,
+        min_draws=defaults.min_draws if args.min_draws is None else args.min_draws,
+        max_steps=defaults.max_steps if args.max_steps is None else args.max_steps,
+        seed=defaults.seed if args.posterior_seed is None else args.posterior_seed,
+    )
+
+
+def _run_region(args: argparse.Namespace) -> int:
+    """Run the ``region`` stage: compute and write the region, and propose a wave when asked."""
+    problem = region_form_error(args)
+    if problem is not None:
+        print(f"error: region: {problem}", file=sys.stderr)
+        return EXIT_FAIL
+    try:
+        return region_command(
+            args.spec,
+            REPO_ROOT,
+            args.fit,
+            args.emulator,
+            n=args.n,
+            seed=args.seed,
+            substeps=args.substeps,
+            inert=args.inert,
+            previous=args.previous,
+            wave=args.propose_wave,
+            runs=args.runs,
+            holdout=args.holdout,
+            posterior=posterior_settings(args),
+            truth=args.truth,
+        )
+    except REFUSED_INPUT_ERRORS as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return EXIT_FAIL
+
+
+def _run_benchmark(args: argparse.Namespace) -> int:
+    """Run the ``benchmark`` stage: three swarms through the store, the best point and its
+    agreement, written to ``benchmark.json``."""
+    try:
+        return benchmark_command(
+            args.spec,
+            REPO_ROOT,
+            args.fit,
+            args.emulator,
+            args.region,
+            seeds=args.seeds,
+            size=args.size,
+            generations=args.generations,
+            workers=args.workers,
+            score_margin=args.score_margin,
+            score_fraction=args.score_fraction,
+            width_threshold=args.width_threshold,
+            r_threshold=args.r_threshold,
+        )
+    except REFUSED_INPUT_ERRORS as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return EXIT_FAIL
+    except (BenchmarkInterrupted, BenchmarkStopped, StoreError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return EXIT_ERROR
+    except KeyboardInterrupt:
+        # Outside a run command (whose own handler halts its runs): the same interruption.
+        print(
+            "error: interrupted; benchmark.json is not written (the sets and runs stored remain "
+            "and are reused)",
+            file=sys.stderr,
+        )
+        return EXIT_ERROR
+
+
+def _run_check(args: argparse.Namespace) -> int:
+    """Run the ``check`` stage: one stored run against a check definition, written to
+    ``check.json``."""
+    try:
+        return check_command(
+            args.spec, REPO_ROOT, args.check, run_key=args.run, benchmark_file=args.benchmark
+        )
+    except REFUSED_INPUT_ERRORS as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return EXIT_FAIL
+
+
+def _run_confirm(args: argparse.Namespace) -> int:
+    """Run the ``confirm`` stage: the benchmark's best point on another box, compared with its
+    run on the spec's box and written to ``confirm-<h>.json``."""
+    first, last = args.box
+    try:
+        return confirm_command(
+            args.spec, REPO_ROOT, args.benchmark, first, last, timeout_s=args.timeout_s
+        )
+    except REFUSED_INPUT_ERRORS as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return EXIT_FAIL
+    except (BenchmarkInterrupted, BenchmarkStopped, StoreError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return EXIT_ERROR
+    except KeyboardInterrupt:
+        print("error: interrupted (the set and run stored remain and are reused)", file=sys.stderr)
+        return EXIT_ERROR
+
+
+def _run_rescore(args: argparse.Namespace) -> int:
+    """Run the ``rescore`` stage: the stored runs compatible with a second fit definition, scored
+    by it, with no new Mimic run."""
+    try:
+        return rescore_command(
+            args.spec,
+            REPO_ROOT,
+            args.fit,
+            args.emulator,
+            n=args.n,
+            seed=args.seed,
+            substeps=args.substeps,
+        )
+    except REFUSED_INPUT_ERRORS as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return EXIT_FAIL
+    except (RescoreStopped, StoreError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return EXIT_ERROR
+
+
+def _run_report(args: argparse.Namespace) -> int:
+    """Run the ``report`` stage: the stored outputs written up as ``report.md`` and figures."""
+    try:
+        return report_command(
+            args.spec,
+            REPO_ROOT,
+            args.fit,
+            out=args.out,
+            sensitivity=args.sensitivity,
+            region=args.region,
+            benchmark=args.benchmark,
+            check=args.check,
+            confirm=args.confirm,
+            width_threshold=args.width_threshold,
+        )
+    except REFUSED_INPUT_ERRORS as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return EXIT_FAIL
+
+
+def _box(text: str) -> tuple[int, int]:
+    """An argparse type: ``FIRST,LAST``, two non-negative integers (a usage mistake otherwise)."""
+    parts = text.split(",")
+    if len(parts) != 2:
+        raise argparse.ArgumentTypeError(f"{text!r} is not FIRST,LAST")
+    parse = _count(0)
+    return parse(parts[0].strip()), parse(parts[1].strip())
+
+
+def _seeds(text: str) -> tuple[int, ...]:
+    """An argparse type: comma-separated non-negative integers (a usage mistake otherwise)."""
+    parse = _count(0)
+    return tuple(parse(part.strip()) for part in text.split(","))
+
+
 def _count(minimum: int) -> Callable[[str], int]:
     """An argparse type: an integer of at least ``minimum`` (a usage mistake otherwise)."""
 
@@ -378,7 +754,9 @@ def build_parser() -> argparse.ArgumentParser:
         "run", help="run, verify and reduce a calibration design set into the run store"
     )
     run.add_argument("--spec", type=Path, required=True, help="calibration spec (YAML)")
-    run.add_argument("--set", required=True, help="the spec's design set to run")
+    run.add_argument(
+        "--set", required=True, help="the design set to run: a spec set or a stored proposed set"
+    )
     run.add_argument("--workers", type=int, default=8, help="runs at once (default 8)")
     run.add_argument(
         "--timeout-s",
@@ -468,6 +846,262 @@ def build_parser() -> argparse.ArgumentParser:
         "usage mistake, one above 2**32 - 1 a refused input)",
     )
     sensitivity.set_defaults(handler=_run_sensitivity)
+    region = stages.add_parser(
+        "region",
+        help="the non-implausible region of a fit definition on a stored emulator, and the next "
+        "wave inside it",
+    )
+    region.add_argument("--spec", type=Path, required=True, help="calibration spec (YAML)")
+    region.add_argument("--fit", type=Path, required=True, help="fit definition (YAML)")
+    region.add_argument("--emulator", required=True, help="the id of a stored emulator")
+    region.add_argument(
+        "--n",
+        type=_count(1),
+        default=DEFAULT_N,
+        help=f"sample size, a power of two (default {DEFAULT_N})",
+    )
+    region.add_argument(
+        "--seed",
+        type=_count(0),
+        default=0,
+        help="seed of the sample and the wave, 0 to 2**32 - 1 (default 0; a negative seed is a "
+        "usage mistake, one above 2**32 - 1 a refused input). Give each wave's region a new seed: "
+        "the same seed draws the same sample points, which can repeat earlier waves' run keys, "
+        "and a region already written with the same settings is refused, never replaced",
+    )
+    region.add_argument(
+        "--substeps",
+        type=_count(1),
+        help="the SubSteps value to condition on (default the template's; only for an emulator "
+        "with a SubSteps input, within the spec's range)",
+    )
+    region.add_argument(
+        "--inert",
+        type=float,
+        default=DEFAULT_INERT,
+        help=f"the inert coordinate's unit value, in [0, 1] (default {DEFAULT_INERT:g})",
+    )
+    region.add_argument(
+        "--previous",
+        type=Path,
+        help="the previous wave's region.json (same fit definition and SubSteps), to report the "
+        "relative volume change",
+    )
+    region.add_argument(
+        "--propose-wave",
+        metavar="NAME",
+        help="store the proposed sets NAME and NAME-holdout drawn from the non-implausible "
+        "sample (needs --runs and --holdout); given in the call that writes the region, since a "
+        "written region is never replaced (a wave from one already written needs a new --seed)",
+    )
+    region.add_argument("--runs", type=_count(1), help="training rows of the wave")
+    region.add_argument("--holdout", type=_count(1), help="hold-out rows of the wave")
+    region.add_argument(
+        "--posterior",
+        action="store_true",
+        help="also sample the posterior inside the region and write posterior.json and "
+        "posterior-draws.npz beside region.json",
+    )
+    region.add_argument(
+        "--walkers",
+        type=_count(1),
+        help="ensemble walkers, at least twice the searched parameters (default 4 x their number; "
+        "--posterior only)",
+    )
+    region.add_argument(
+        "--ess",
+        type=_count(1),
+        help=f"effective-sample-size target per parameter (default {DEFAULT_ESS}; --posterior "
+        "only)",
+    )
+    region.add_argument(
+        "--min-draws",
+        type=_count(1),
+        help=f"minimum retained draws (default {DEFAULT_MIN_DRAWS}; --posterior only)",
+    )
+    region.add_argument(
+        "--max-steps",
+        type=_count(1),
+        help=f"step limit; reaching it reports any shortfall and still exits 0 (default "
+        f"{DEFAULT_MAX_STEPS}; --posterior only)",
+    )
+    region.add_argument(
+        "--posterior-seed",
+        type=_count(0),
+        help="seed of the starts' choice and the sampler, separate from --seed, 0 to 2**32 - 1 "
+        "(default 0; --posterior only)",
+    )
+    region.add_argument(
+        "--truth",
+        type=Path,
+        help="planted values (YAML or JSON: each searched parameter to its value in physical "
+        "units), whose CDF value q is reported on the whole chain and each half (--posterior only)",
+    )
+    region.set_defaults(handler=_run_region)
+
+    bench = stages.add_parser(
+        "benchmark",
+        help="three particle swarms on the real model inside a region, every evaluation a stored "
+        "run, and the best point with its label, score breakdown and agreement",
+    )
+    bench.add_argument("--spec", type=Path, required=True, help="calibration spec (YAML)")
+    bench.add_argument("--fit", type=Path, required=True, help="fit definition (YAML)")
+    bench.add_argument("--emulator", required=True, help="the id of the region's stored emulator")
+    bench.add_argument(
+        "--region",
+        type=Path,
+        required=True,
+        help="a region directory holding region.json, posterior.json and posterior-draws.npz "
+        "(written by region --posterior)",
+    )
+    bench.add_argument(
+        "--seeds",
+        type=_seeds,
+        default=DEFAULT_SEEDS,
+        help="the three swarms' seeds, comma-separated, distinct, 0 to 9999999999 (default "
+        f"{','.join(str(seed) for seed in DEFAULT_SEEDS)})",
+    )
+    bench.add_argument(
+        "--size",
+        type=_count(1),
+        help="particles per swarm (default ceil(10 + 2 sqrt(D)), D the searched parameters)",
+    )
+    bench.add_argument(
+        "--generations",
+        type=_count(1),
+        default=DEFAULT_GENERATIONS,
+        help=f"batches per swarm, the start batch counted as the first, at most "
+        f"{MAX_GENERATIONS} (default {DEFAULT_GENERATIONS})",
+    )
+    bench.add_argument("--workers", type=_count(1), default=8, help="runs at once (default 8)")
+    bench.add_argument(
+        "--score-margin",
+        type=float,
+        default=DEFAULT_SCORE_MARGIN,
+        help=f"the best scores agree within margin + fraction x the lowest (default "
+        f"{DEFAULT_SCORE_MARGIN:g})",
+    )
+    bench.add_argument(
+        "--score-fraction",
+        type=float,
+        default=DEFAULT_SCORE_FRACTION,
+        help=f"see --score-margin (default {DEFAULT_SCORE_FRACTION:g})",
+    )
+    bench.add_argument(
+        "--width-threshold",
+        type=float,
+        default=DEFAULT_WIDTH_THRESHOLD,
+        help="a parameter is constrained when its posterior 90%% width is at most this fraction "
+        f"of its searched range (default {DEFAULT_WIDTH_THRESHOLD:g})",
+    )
+    bench.add_argument(
+        "--r-threshold",
+        type=float,
+        default=DEFAULT_R_THRESHOLD,
+        help=f"a parameter is degenerate above this |r| (default {DEFAULT_R_THRESHOLD:g})",
+    )
+    bench.set_defaults(handler=_run_benchmark)
+
+    check = stages.add_parser(
+        "check",
+        help="one stored run against a check definition's held-back statistics, every matched "
+        "table row its own point",
+    )
+    check.add_argument("--spec", type=Path, required=True, help="calibration spec (YAML)")
+    check.add_argument(
+        "--check", type=Path, required=True, help="check definition (YAML, held-back statistics)"
+    )
+    named = check.add_mutually_exclusive_group(required=True)
+    named.add_argument("--run", help="the run key (64 lowercase hex digits)")
+    named.add_argument(
+        "--benchmark", type=Path, help="a benchmark.json of the same spec file: its best run"
+    )
+    check.set_defaults(handler=_run_check)
+
+    confirm = stages.add_parser(
+        "confirm",
+        help="the benchmark's best point re-run on another box and compared, column by column, "
+        "with its run on the spec's box",
+    )
+    confirm.add_argument("--spec", type=Path, required=True, help="calibration spec (YAML)")
+    confirm.add_argument(
+        "--benchmark",
+        type=Path,
+        required=True,
+        help="the benchmark.json (of the same spec file, held in its store) whose best point runs",
+    )
+    confirm.add_argument(
+        "--box",
+        type=_box,
+        required=True,
+        help="the tree files FIRST,LAST to run on, within the simulation's files (0,511 for the "
+        "whole Millennium box)",
+    )
+    confirm.add_argument(
+        "--timeout-s",
+        type=float,
+        default=RUN_TIMEOUT_S,
+        help=f"seconds the run may take (default {RUN_TIMEOUT_S:g})",
+    )
+    confirm.set_defaults(handler=_run_confirm)
+
+    rescore = stages.add_parser(
+        "rescore",
+        help="every stored run compatible with a second fit definition scored by it, the best "
+        "labelled, with no new Mimic run",
+    )
+    rescore.add_argument("--spec", type=Path, required=True, help="calibration spec (YAML)")
+    rescore.add_argument("--fit", type=Path, required=True, help="the second fit definition (YAML)")
+    rescore.add_argument("--emulator", required=True, help="the id of a stored emulator")
+    rescore.add_argument(
+        "--n",
+        type=_count(1),
+        default=DEFAULT_N,
+        help=f"the region's sample size, a power of two (default {DEFAULT_N})",
+    )
+    rescore.add_argument(
+        "--seed", type=_count(0), default=0, help="the region's sample seed (default 0)"
+    )
+    rescore.add_argument(
+        "--substeps",
+        type=_count(1),
+        help="the SubSteps value of the region and of the compatible runs (default the "
+        "template's)",
+    )
+    rescore.set_defaults(handler=_run_rescore)
+
+    written = stages.add_parser(
+        "report",
+        help="the stored outputs written up as report.md and figures, every number traced to its "
+        "file, with no emulator fit and no Mimic run",
+    )
+    written.add_argument("--spec", type=Path, required=True, help="calibration spec (YAML)")
+    written.add_argument("--fit", type=Path, required=True, help="fit definition (YAML)")
+    written.add_argument(
+        "--sensitivity", type=Path, help="a sensitivity-ss<N>-<hash>.json of the emulator"
+    )
+    written.add_argument(
+        "--region",
+        type=Path,
+        help="a region directory holding region.json, region.npz, posterior.json and "
+        "posterior-draws.npz (written by region --posterior)",
+    )
+    written.add_argument("--benchmark", type=Path, help="a benchmark.json")
+    written.add_argument("--check", type=Path, help="a check.json of the benchmark's best run")
+    written.add_argument(
+        "--confirm", type=Path, help="a confirm-<h>.json of the benchmark (needs --benchmark)"
+    )
+    written.add_argument(
+        "--width-threshold",
+        type=float,
+        default=REPORT_WIDTH_THRESHOLD,
+        help="a parameter is constrained when its posterior 90%% width is at most this fraction "
+        f"of its searched range (default {REPORT_WIDTH_THRESHOLD:g})",
+    )
+    written.add_argument(
+        "--out", type=Path, required=True, help="the report directory (must not exist)"
+    )
+    written.set_defaults(handler=_run_report)
     return parser
 
 

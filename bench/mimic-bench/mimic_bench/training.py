@@ -14,9 +14,10 @@ holds reduced under the spec's reducer-set identity and returns:
   their reasons, the columns supported and unsupported with their reasons, the variances floored
   per column, and the training identity.
 
-Rows and runs. The design rows are read from ``<store>/designs/<set>.csv``
-(:func:`mimic_bench.design.parse_sobol_design`), which must equal the design the spec builds, and
-mapped to runs through each ``<store>/runs/<key>/record.json``'s ``(set, row id)`` list
+Rows and runs. The design rows are read from ``<store>/designs/<set>.csv`` through the store's
+resolver (:func:`mimic_bench.store.stored_design`): a spec set's must equal the design the spec
+builds, and a proposed set's must pass the resolver's checks. They are mapped to runs through
+each ``<store>/runs/<key>/record.json``'s ``(set, row id)`` list
 (:func:`mimic_bench.store.read_record`). A run key excludes the inert coordinate, so several design
 rows may share one run: each gives its own X row (its own inert coordinate) with the run's outputs.
 A run is usable for training when its latest attempt passed Mimic's checks (the store's reuse
@@ -48,6 +49,14 @@ training rows and its finite values have a standard deviation (population, ddof 
 set read for a stored emulator's columns), exactly those columns are read, the variance floor
 applied, and no support screening done.
 
+One run. :func:`run_columns` reads any stored run's columns (whether or not a row of a named set
+lists it), refusing a run that did not pass Mimic's checks or has no reduction under the spec's
+reducer set; beside each statistic's columns it gives, when the column transform has the optional
+``floored_columns`` capability (:data:`~mimic_bench.component_contracts.FLOORED_COLUMNS`), the
+columns with each empty one floored, passing the volume the reduction document records for the
+statistic under its top-level ``definition``. Scores and consistency labels read runs through it
+(:mod:`mimic_bench.benchmark`); training never uses the floored columns.
+
 Identity. The training identity is the SHA-256 of the canonical JSON of the reducer-set identity;
 the SHA-256 of :data:`CODE_FILES` (``statistic_columns.py``, ``training.py``,
 ``component_contracts.py``) and of each extension file that registered a column transform the
@@ -68,33 +77,34 @@ import json
 import math
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Mapping, Sequence
+from typing import Any, Callable, Mapping, Sequence
 
 import mimic_bench.component_contracts as component_contracts
 import mimic_bench.statistic_columns as statistic_columns
 import numpy as np
 from mimic_bench.calibration_spec import CalibrationSpec, Statistic
-from mimic_bench.component_contracts import Column, TargetColumn, canonical_json, target_columns
-from mimic_bench.design import (
-    SUBSTEPS_UNIT_COLUMN,
-    SobolDesign,
-    parse_sobol_design,
-    same_design,
-    sobol_design,
+from mimic_bench.component_contracts import (
+    FLOORED_COLUMNS,
+    Column,
+    TargetColumn,
+    canonical_json,
+    target_columns,
 )
+from mimic_bench.design import SUBSTEPS_UNIT_COLUMN, SobolDesign
 from mimic_bench.extensions import COLUMN_TRANSFORM, ExtensionError
 from mimic_bench.provenance import sha256_bytes
 from mimic_bench.reduction import reducer_set_identity
 from mimic_bench.statistics import StatisticError, load_mimic_helpers
 from mimic_bench.store import (
-    DESIGNS,
     FAILED,
     RECORD,
     REDUCTIONS,
     RUNS,
     VERIFIED,
+    SpecSetNotStoredError,
     check_set_name,
     read_record,
+    stored_design,
 )
 
 VARIANCE_FLOOR = 1e-10
@@ -242,22 +252,16 @@ def input_names(spec: CalibrationSpec) -> tuple[str, ...]:
 
 
 def _stored_design(spec: CalibrationSpec, store: Path, set_name: str) -> SobolDesign:
-    """A set's stored design, refused unless it equals the one the spec builds."""
+    """A set's stored design through the store's resolver (:func:`mimic_bench.store.stored_design`):
+    a spec set's must equal the one the spec builds, a proposed set's must pass the resolver's
+    checks. A spec set's design that is not stored or differs is a :class:`TrainingError`, as it
+    always was; every other refusal stays the resolver's
+    :class:`~mimic_bench.design.SobolDesignError`."""
     check_set_name(spec, set_name)
-    rebuilt = sobol_design(spec, set_name)  # refuses a set that is not the spec's
-    path = store / DESIGNS / f"{set_name}.csv"
-    if not path.is_file():
-        raise TrainingError(
-            f"{path}: the store holds no design for set {set_name!r} (run `run --set "
-            f"{set_name}` first)"
-        )
-    stored = parse_sobol_design(path)
-    if not same_design(stored, rebuilt):
-        raise TrainingError(
-            f"{path}: the stored design differs from the one the spec builds for set "
-            f"{set_name!r}; its runs are not this spec's"
-        )
-    return stored
+    try:
+        return stored_design(spec, store, set_name)
+    except SpecSetNotStoredError as exc:
+        raise TrainingError(str(exc)) from exc
 
 
 def _row_keys(store: Path) -> dict[tuple[str, str], list[str]]:
@@ -351,12 +355,67 @@ def statistic_columns_of(
     entry = spec.registry.entry(COLUMN_TRANSFORM, statistic.kind)
     where = f"statistic {statistic.name!r}: column transform of {statistic.kind!r} ({entry.source})"
     expected = target_columns(statistic)
+    return _checked_columns(
+        where,
+        "columns()",
+        lambda: entry.component.columns(statistic.definition, reduction, expected),
+        expected,
+    )
+
+
+def statistic_floored_columns_of(
+    spec: CalibrationSpec,
+    statistic: Statistic,
+    reduction: Mapping[str, Any],
+    volume: float | None,
+) -> list[Column] | None:
+    """One run's columns of one statistic with each empty column floored, through its column
+    transform's optional ``floored_columns`` capability
+    (:data:`~mimic_bench.component_contracts.FLOORED_COLUMNS`), checked as
+    :func:`statistic_columns_of` checks ``columns``; None when the transform lacks it.
+
+    Args:
+        spec: The loaded calibration spec.
+        statistic: The statistic.
+        reduction: Its stored result for one run.
+        volume: Its volume as the reduction document records it (:func:`run_columns`), or None.
+
+    Raises:
+        TrainingError: If the statistic's kind has no column transform.
+        ExtensionError: As :func:`statistic_columns_of`, for ``floored_columns()``.
+    """
+    if not spec.registry.has(COLUMN_TRANSFORM, statistic.kind):
+        raise TrainingError(
+            f"statistic {statistic.name!r}: its kind {statistic.kind!r} has no column transform"
+        )
+    entry = spec.registry.entry(COLUMN_TRANSFORM, statistic.kind)
+    floored = getattr(entry.component, FLOORED_COLUMNS, None)
+    if floored is None:
+        return None
+    where = f"statistic {statistic.name!r}: column transform of {statistic.kind!r} ({entry.source})"
+    expected = target_columns(statistic)
+    return _checked_columns(
+        where,
+        f"{FLOORED_COLUMNS}()",
+        lambda: floored(statistic.definition, reduction, expected, volume),
+        expected,
+    )
+
+
+def _checked_columns(
+    where: str,
+    method: str,
+    call: Callable[[], Sequence[Column]],
+    expected: tuple[TargetColumn, ...],
+) -> list[Column]:
+    """A transform method's answer, checked against the statistic's target columns (see
+    :func:`statistic_columns_of`)."""
     try:
-        answer = list(entry.component.columns(statistic.definition, reduction, expected))
+        answer = list(call())
     except (KeyboardInterrupt, MemoryError):
         raise
     except BaseException as exc:  # a transform's own fault, refused as a broken component
-        raise ExtensionError(f"{where}: columns() raised {type(exc).__name__}: {exc}") from exc
+        raise ExtensionError(f"{where}: {method} raised {type(exc).__name__}: {exc}") from exc
     if len(answer) != len(expected):
         raise ExtensionError(
             f"{where}: gave {len(answer)} columns for the statistic's {len(expected)} target "
@@ -425,6 +484,17 @@ def training_identity(reducer_identity: str, code: Mapping[str, str], data: str)
     return sha256_bytes(canonical_json(document).encode("utf-8"))
 
 
+def code_sha256(spec: CalibrationSpec, statistics: Sequence[Statistic]) -> dict[str, str]:
+    """The SHA-256 of each code file that turns a stored reduction of ``statistics`` into columns:
+    :data:`CODE_FILES` and each extension file that registered one of their column transforms
+    (what the training identity hashes as its code; a score of a run rests on the same files).
+
+    Raises:
+        TrainingError: If a code file cannot be read.
+    """
+    return _code_sha256(spec, statistics)
+
+
 def _code_sha256(spec: CalibrationSpec, statistics: Sequence[Statistic]) -> dict[str, str]:
     digests = {}
     for name, path in CODE_FILES.items():
@@ -483,7 +553,8 @@ def training_data(
         TrainingError: If no set is named or one is repeated, a set's design is not stored or
             differs from the spec's, a statistic has no column transform, a fixed column is
             unknown, a stored reduction is unreadable, or no row has a usable run.
-        SobolDesignError: If a set name is not one safe path component or not the spec's.
+        SobolDesignError: If a set name is not one safe path component, or neither the spec's
+            nor a stored proposed set that the resolver accepts.
         ExtensionError: If a column transform breaks its contract.
     """
     store = Path(store)
@@ -612,3 +683,123 @@ def _run_outputs(
     y = np.array([values[column_id(column)][0] for column in selected], dtype=np.float64)
     v = np.array([values[column_id(column)][1] for column in selected], dtype=np.float64)
     return y, v
+
+
+@dataclass(frozen=True)
+class RunColumns:
+    """One stored run's columns (:func:`run_columns`).
+
+    Attributes:
+        key: The run key.
+        reducer_set_identity: The reducer-set identity its reduction was read under.
+        statistics: Per statistic name, its columns (``columns()``), in the target columns'
+            order: the run's values (NaN where it has none) and noise variances as the transform
+            gives them (not yet floored at :data:`VARIANCE_FLOOR`).
+        floored: Per statistic name, its columns with each empty one floored
+            (``floored_columns()``), or None when its transform lacks the capability.
+        volumes: Per statistic name, the volume the reduction document records for it, or None.
+    """
+
+    key: str
+    reducer_set_identity: str
+    statistics: Mapping[str, tuple[Column, ...]]
+    floored: Mapping[str, tuple[Column, ...] | None]
+    volumes: Mapping[str, float | None]
+
+
+def _recorded_volumes(document: Mapping[str, Any], where: str) -> dict[str, float | None]:
+    """Per statistic name, the volume a reduction document records under its top-level
+    ``definition`` (``definition.statistics[i].volume.value``, matched by name); a statistic
+    without one is absent.
+
+    Raises:
+        TrainingError: If a recorded volume is not a finite positive number.
+    """
+    definition = document.get("definition")
+    entries = definition.get("statistics") if isinstance(definition, dict) else None
+    volumes: dict[str, float | None] = {}
+    for entry in entries if isinstance(entries, list) else []:
+        if not isinstance(entry, dict) or not isinstance(entry.get("volume"), dict):
+            continue
+        value = entry["volume"].get("value")
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            raise TrainingError(f"{where}: statistic {entry.get('name')!r} volume {value!r}")
+        if not (math.isfinite(value) and value > 0):
+            raise TrainingError(
+                f"{where}: statistic {entry.get('name')!r} records the volume {value!r}, not a "
+                "finite positive number"
+            )
+        volumes[str(entry.get("name"))] = float(value)
+    return volumes
+
+
+def run_columns(
+    spec: CalibrationSpec,
+    store: Path,
+    key: str,
+    statistics: Sequence[str],
+    *,
+    reducer_identity: str | None = None,
+) -> RunColumns:
+    """One stored run's columns of the named statistics: its reduction under the spec's reducer
+    set, through each statistic's column transform (and its optional ``floored_columns``, given
+    the volume the reduction document records for the statistic; never back-computed from a
+    filled bin), for any stored run, whether or not a row of a named set lists it. The caller
+    holds the store lock. Scores, consistency labels, checks and rescores read runs through it.
+
+    Args:
+        spec: The loaded calibration spec.
+        store: The run store (normally ``spec.store``).
+        key: The run key.
+        statistics: The names of spec statistics, none repeated.
+        reducer_identity: The spec's reducer-set identity, when the caller has computed it (it
+            is computed when None).
+
+    Raises:
+        TrainingError: If the run is not stored, its latest attempt did not pass Mimic's checks
+            (the store's reuse rule: ``verified``, or ``failed`` only by a reduction), it has no
+            reduction under the reducer-set identity, a statistic is unknown, repeated, has no
+            column transform or no stored result, or a recorded volume is not a positive number.
+        ExtensionError: If a column transform breaks its contract.
+    """
+    store = Path(store)
+    names = [str(name) for name in statistics]
+    if len(set(names)) != len(names):
+        raise TrainingError(f"statistics {names} name one more than once")
+    by_name = {statistic.name: statistic for statistic in spec.statistics}
+    unknown = [name for name in names if name not in by_name]
+    if unknown:
+        raise TrainingError(f"{spec.source}: statistic(s) {unknown} are not the spec's")
+    if reducer_identity is None:
+        try:
+            reducer_identity = reducer_set_identity(spec, load_mimic_helpers(spec.repo_root))
+        except StatisticError as exc:
+            raise TrainingError(str(exc)) from exc
+    record = read_record(store, key)
+    if record is None:
+        raise TrainingError(f"{store}: no stored run {key}")
+    passed, status = _run_passed(record)
+    if not passed:
+        raise TrainingError(f"run {key}: not verified (latest attempt {status})")
+    document = _reduction(store, key, reducer_identity)
+    if document is None:
+        raise TrainingError(f"run {key}: {NO_REDUCTION} {reducer_identity}")
+    where = str(store / RUNS / key / REDUCTIONS / f"{reducer_identity}.json")
+    volumes = _recorded_volumes(document, where)
+    columns: dict[str, tuple[Column, ...]] = {}
+    floored: dict[str, tuple[Column, ...] | None] = {}
+    for name in names:
+        statistic = by_name[name]
+        stored = document["statistics"].get(name)
+        if not isinstance(stored, dict):
+            raise TrainingError(f"{where}: no stored result for statistic {name!r}")
+        columns[name] = tuple(statistic_columns_of(spec, statistic, stored))
+        answer = statistic_floored_columns_of(spec, statistic, stored, volumes.get(name))
+        floored[name] = None if answer is None else tuple(answer)
+    return RunColumns(
+        key=key,
+        reducer_set_identity=reducer_identity,
+        statistics=columns,
+        floored=floored,
+        volumes={name: volumes.get(name) for name in names},
+    )

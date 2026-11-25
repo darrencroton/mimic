@@ -1,0 +1,1661 @@
+"""The benchmark (:mod:`mimic_bench.benchmark`): a run's columns under the zero-count rule, its
+score, residuals and consistency label, the swarms' agreement, and the ``benchmark`` command end to
+end.
+
+The score controls use test_fit_definition's fixture repository with the outside statistic
+``frac`` (an analytic target 0.25 with the assumed sigma 0.05; its transform gives ``y = above /
+n`` and the binomial variance ``y (1 - y) / n``) and runs written into a store by hand
+(:func:`common.write_store_run`), each reduction's definition recording a volume of
+:data:`VOLUME` for the mass function ``mf`` (bins [9, 9.1), [9.1, 9.2), [9.2, 9.3)).
+
+The command runs on a fake Mimic root (:func:`common.fake_mimic_root`) carrying the test spec
+``tests/specs/mini-store-test.yaml``, an emulator fitted to analytic functions
+(:func:`common.save_fixture_emulator`) and a region directory written here with the fields
+``region --posterior`` writes and the benchmark reads (:func:`write_region_directory`).
+
+The held-back check controls use test_target_kinds' :func:`rows_spec_raw` (the density ``dens``
+held back, snapshot 3 matched to three rows of ``fixdens_rows``) with runs written by hand: the
+residuals and chi^2 per point worked out here, every row its own point; a column without a model
+value; the thresholds passed in; a target kind without ``observed_rows`` (its multi-row column
+counted without real data); a check definition refused by every objective; and the ``check``
+command's ``check.json``, never replaced, and its exits.
+"""
+
+import contextlib
+import dataclasses
+import io
+import json
+import math
+import os
+import re
+import sys
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
+
+import numpy as np
+import yaml
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+import mimic_bench.benchmark as benchmark_module  # noqa: E402
+import mimic_bench.cli as cli  # noqa: E402
+from common import (  # noqa: E402
+    FAKE_MIMIC_MODE,
+    FAKE_MIMIC_RUNS,
+    fake_calibration_mimic_script,
+    fake_mimic_root,
+    save_fixture_emulator,
+    tmp_path,
+    write_proposed_design,
+    write_store_design,
+    write_store_run,
+)
+from mimic_bench.benchmark import (  # noqa: E402
+    CONSISTENT,
+    OUTSIDE,
+    BenchmarkError,
+    agreement,
+    check,
+    check_command,
+    check_region_substeps,
+    checks_directory,
+    consistency,
+    default_size,
+    load_region_inputs,
+    run_swarm,
+    score,
+    swarm_hash,
+    swarm_set_name,
+)
+from mimic_bench.calibration_spec import load_calibration_spec, with_box  # noqa: E402
+from mimic_bench.component_contracts import TargetColumn, column_of  # noqa: E402
+from mimic_bench.fit_definition import (  # noqa: E402
+    FitDefinitionError,
+    load_check_definition,
+    load_fit_definition,
+)
+from mimic_bench.posterior import Interval, ParameterSummary, Summary  # noqa: E402
+from mimic_bench.provenance import sha256_bytes  # noqa: E402
+from mimic_bench.reduction import reducer_set_identity  # noqa: E402
+from mimic_bench.statistic_columns import LOG10E  # noqa: E402
+from mimic_bench.statistics import load_mimic_helpers  # noqa: E402
+from mimic_bench.store import (  # noqa: E402
+    INPUTS_HASH_CACHE,
+    SET_NAME_PATTERN,
+    StoreLock,
+    plan_runs,
+    prepare_inputs,
+    read_record,
+    stored_design,
+)
+from mimic_bench.training import (  # noqa: E402
+    VARIANCE_FLOOR,
+    RunColumns,
+    TrainingError,
+    run_columns,
+)
+from test_extensions import FRACTION_FILE, fraction_statistic  # noqa: E402
+from test_fit_definition import BOOTSTRAP, FitCase, fit_spec_raw  # noqa: E402
+from test_store import raw_mini_spec  # noqa: E402
+from test_target_kinds import (  # noqa: E402
+    ASSUMED,
+    COLUMNS_FILE,
+    ROWLESS_TARGET_SOURCE,
+    TABLE_SUM,
+    analytic_target,
+    check_raw,
+    check_statistic,
+    fit_raw,
+    fit_statistic,
+    rows_spec_raw,
+)
+
+VOLUME = 1.0e6
+"""The mass function's volume the fixture reductions record (Mpc^3)."""
+
+EDGES = [9.0, 9.1, 9.2, 9.3]
+"""The mass function's stored model edges."""
+
+TABLE_LINEAR = {"kind": "table_linear", "column": "sigma_phi"}
+
+
+def spec_raw() -> dict:
+    """test_fit_definition's fit spec with the outside kind and ``frac`` (analytic 0.25)."""
+    raw = fit_spec_raw()
+    raw["extensions"] = [FRACTION_FILE, COLUMNS_FILE]
+    raw["statistics"].append(fraction_statistic(target=analytic_target()))
+    return raw
+
+
+def definition(volume=VOLUME) -> dict:
+    """A reduction document's definition recording ``volume`` for ``mf`` (and nothing for the
+    others, which do not use one)."""
+    return {"statistics": [{"name": "mf", "volume": {"value": volume}}], "volume": {}}
+
+
+def stored(mf_counts=(778, 5, 5), median=(6.3, 5), frac=((25, 12.5), (4, 0))) -> dict:
+    """A run's stored statistics: mf's counts (phi = count / (VOLUME x 0.1)), the median's value
+    and count in [9, 10) (the bin [10, 11) empty), and frac's (n, above) at snapshots 4 and 3."""
+    counts = list(mf_counts)
+    value, count = median
+    return {
+        "mf": {
+            "edges": EDGES,
+            "counts": counts,
+            "phi": [c / (VOLUME * 0.1) for c in counts],
+        },
+        "median": {
+            "median": [value if count >= 3 else None, None],
+            "p16": [value - 0.2 if count >= 3 else None, None],
+            "p84": [value + 0.2 if count >= 3 else None, None],
+            "count": [count, 0],
+        },
+        "frac": {"n": [frac[0][0], frac[1][0]], "above": [frac[0][1], frac[1][1]]},
+    }
+
+
+class ScoreCase(FitCase):
+    """The fixture spec, its store and a writer of hand-made runs."""
+
+    STATISTICS = ("mf", "median", "frac")
+
+    def setUp(self):
+        super().setUp()
+        self.spec_path = self.write(spec_raw(), "spec.yaml")
+        self.spec = load_calibration_spec(self.spec_path, self.root)
+        self.store = self.spec.store
+        self.identity = reducer_set_identity(self.spec, load_mimic_helpers(self.root))
+        write_store_design(self.store, self.spec, "a")
+
+    def run_of(self, key_number: int, statistics: dict, **keywords):
+        """Write run ``key_number`` with ``statistics`` and read its columns."""
+        key = f"{key_number:064x}"
+        keywords.setdefault("definition", definition())
+        write_store_run(self.store, key, [], statistics, self.identity, **keywords)
+        with StoreLock(self.store):
+            return run_columns(self.spec, self.store, key, self.STATISTICS)
+
+    def load_fit(self, *statistics, cut=3):
+        return load_fit_definition(self.write(fit_raw(*statistics, cut=cut), "fit.yaml"), self.spec)
+
+
+class TestRunColumns(ScoreCase):
+    def test_known_good_floored_mass_function_against_the_closed_form(self):
+        """An empty mf bin (count 0, stored phi 0) has no value; its floored value is log10 of phi
+        with the count floored at 1: log10(1 / (VOLUME x width)), the width from the stored edges
+        (9.1 - 9.0) and the volume the reduction records, so log10(1 / (1e6 x 0.1)) = -5 to
+        rounding; its variance is LOG10E^2 / 1. A filled bin is the same in both answers."""
+        run = self.run_of(1, stored(mf_counts=(0, 5, 5)))
+        raw, floored = run.statistics["mf"], run.floored["mf"]
+        self.assertTrue(math.isnan(raw[0].y))
+        expected = math.log10(1.0 / (VOLUME * (EDGES[1] - EDGES[0])))
+        self.assertAlmostEqual(expected, -5.0, places=12)
+        self.assertEqual(floored[0].y, expected)
+        self.assertAlmostEqual(floored[0].variance, LOG10E**2, places=15)
+        self.assertEqual((floored[1].y, floored[1].variance), (raw[1].y, raw[1].variance))
+        self.assertAlmostEqual(raw[1].y, math.log10(5 / (VOLUME * 0.1)), places=12)
+        self.assertEqual(run.volumes["mf"], VOLUME)
+
+    def test_known_bad_the_volume_is_read_not_back_computed(self):
+        """Every bin empty: the floored values still come from the recorded volume (a volume
+        back-computed from counts / phi would have no filled bin to use); with another volume
+        recorded they move by log10 of the ratio; with none recorded, nothing is floored."""
+        run = self.run_of(1, stored(mf_counts=(0, 0, 0)))
+        self.assertEqual([round(c.y, 9) for c in run.floored["mf"]], [-5.0, -5.0, -5.0])
+        other = self.run_of(2, stored(mf_counts=(0, 0, 0)), definition=definition(1.0e3))
+        self.assertEqual([round(c.y, 9) for c in other.floored["mf"]], [-2.0, -2.0, -2.0])
+        none = self.run_of(3, stored(mf_counts=(0, 0, 0)), definition={})
+        self.assertTrue(all(math.isnan(c.y) for c in none.floored["mf"]))
+        self.assertIsNone(none.volumes["mf"])
+
+    def test_a_transform_without_the_capability_has_no_floored_columns(self):
+        run = self.run_of(1, stored())
+        self.assertIsNone(run.floored["median"])
+        self.assertIsNone(run.floored["frac"])
+
+    def test_known_bad_refusals(self):
+        """Not verified, no reduction under the spec's identity, an unknown statistic, a bad
+        recorded volume and no stored run are refused (TrainingError)."""
+        write_store_run(self.store, "1" * 64, [], stored(), self.identity, status="unverified")
+        write_store_run(self.store, "2" * 64, [], stored(), "f" * 64)
+        write_store_run(
+            self.store, "3" * 64, [], stored(), self.identity, definition=definition(-1.0)
+        )
+        cases = (
+            ("1" * 64, self.STATISTICS, "not verified"),
+            ("2" * 64, self.STATISTICS, "no reduction"),
+            ("3" * 64, self.STATISTICS, "not a finite positive number"),
+            ("4" * 64, self.STATISTICS, "no stored run"),
+            ("2" * 64, ("nothing",), "not the spec's"),
+        )
+        for key, statistics, fragment in cases:
+            with self.subTest(fragment=fragment), StoreLock(self.store):
+                with self.assertRaisesRegex(TrainingError, fragment):
+                    run_columns(self.spec, self.store, key, statistics)
+
+    def test_a_run_of_no_named_set_is_read(self):
+        """run_columns reads any stored run, whether or not a design row lists it."""
+        run = self.run_of(1, stored())
+        self.assertEqual(run.key, f"{1:064x}")
+        self.assertEqual(run.reducer_set_identity, self.identity)
+
+
+class TestScore(ScoreCase):
+    def frac_fit(self, cut=3):
+        return self.load_fit(
+            fit_statistic("frac", ASSUMED, {"snapshots": [4, 3]}, weight=2), cut=cut
+        )
+
+    def test_known_good_score_residuals_and_consistency_by_hand(self):
+        """frac, weight 2, target 0.25, sigma_obs 0.05 (sigma_obs^2 = 0.0025), sigma_disc 0:
+
+        * snapshot 4, 12.5 of 25: y = 0.5, V = 0.5 x 0.5 / 25 = 0.01; r = 0.25 / sqrt(0.0125) =
+          sqrt(5) = 2.2360680, weighted chi^2 = 2 x 5 = 10;
+        * snapshot 3, 0 of 4: y = 0, V = 0 floored at 1e-10; r = -0.25 / sqrt(0.0025 + 1e-10) =
+          -4.9999999, weighted chi^2 = 2 x 0.0625 / 0.0025000001 = 49.999998.
+
+        Score 59.999998; the largest |r| is snapshot 3's. Consistency (no weight): I = (2.236,
+        5.000), second-largest 2.236 below the cut 3: consistent; above a cut of 2: outside."""
+        run = self.run_of(1, stored())
+        result = score(self.frac_fit(), run)
+        expected_chi2 = [10.0, 2.0 * 0.0625 / (0.0025 + VARIANCE_FLOOR)]
+        self.assertAlmostEqual(expected_chi2[1], 49.999998, places=6)
+        self.assertEqual([c.label for c in result.columns], ["snap004", "snap003"])
+        for column, chi2 in zip(result.columns, expected_chi2, strict=True):
+            self.assertAlmostEqual(column.chi2, chi2, places=9)
+        self.assertAlmostEqual(result.columns[0].residual, math.sqrt(5.0), places=12)
+        self.assertAlmostEqual(result.columns[1].residual, -0.25 / math.sqrt(0.0025 + 1e-10))
+        self.assertEqual(result.columns[1].variance, VARIANCE_FLOOR)
+        self.assertAlmostEqual(result.total, sum(expected_chi2), places=9)
+        # Known-bad: without the weight the score would be half; it is not.
+        self.assertNotAlmostEqual(result.total, sum(expected_chi2) / 2.0, places=3)
+        self.assertEqual(result.largest.label, "snap003")
+        self.assertEqual((result.floored, result.missing), ((), ()))
+        self.assertEqual(result.per_statistic(), {"frac": result.total})
+        judged = consistency(self.frac_fit(), run)
+        self.assertAlmostEqual(judged.largest, 4.9999999, places=6)
+        self.assertAlmostEqual(judged.second, math.sqrt(5.0), places=12)
+        self.assertEqual(judged.largest_column, ("frac", "snap003"))
+        self.assertEqual(judged.label, CONSISTENT)
+        self.assertEqual(consistency(self.frac_fit(cut=2), run).label, OUTSIDE)
+
+    def test_known_bad_a_fit_with_no_masked_column_is_refused(self):
+        """Nothing to score or judge: a refusal, not a score of 0 or an IndexError."""
+        empty = SimpleNamespace(name="empty", statistics=(SimpleNamespace(observed=()),))
+        run = self.run_of(1, stored())
+        for judge in (score, consistency):
+            with self.subTest(judge=judge.__name__):
+                with self.assertRaisesRegex(TrainingError, "no masked column"):
+                    judge(empty, run)
+
+    def test_one_column_uses_its_own_implausibility(self):
+        fit = self.load_fit(fit_statistic("frac", ASSUMED, {"snapshots": [4]}))
+        judged = consistency(fit, self.run_of(1, stored()))
+        self.assertEqual(judged.largest, judged.second)
+        self.assertAlmostEqual(judged.second, math.sqrt(5.0), places=12)
+
+    def test_known_bad_an_empty_mass_function_bin_is_floored_and_never_wins(self):
+        """mf masked at [9, 9.1), target -2.1090014 with sigma_obs 0.0434294 (its table): a run
+        with 778 galaxies there (log10(778 / 1e5) = -2.1090) fills it near the target; a run that
+        empties it is scored at the floored -5 with the variance LOG10E^2: r = (-5 + 2.1090) /
+        sqrt(0.0434294^2 + 0.1886117) = -6.62, so it scores worse, and is listed as floored."""
+        fit = self.load_fit(fit_statistic("mf", TABLE_LINEAR, {"centres": [9.05]}))
+        [observed] = fit.observed("mf")
+        filled = score(fit, self.run_of(1, stored(mf_counts=(778, 5, 5))))
+        empty = score(fit, self.run_of(2, stored(mf_counts=(0, 5, 5))))
+        self.assertEqual(empty.floored, (("mf", "[9, 9.1)"),))
+        self.assertEqual(empty.missing, ())
+        denominator = observed.sigma**2 + LOG10E**2
+        expected = (-5.0 - observed.value) / math.sqrt(denominator)
+        self.assertAlmostEqual(empty.columns[0].residual, expected, places=9)
+        self.assertAlmostEqual(expected, -6.62, places=2)
+        self.assertGreater(empty.total, filled.total)
+        self.assertLess(filled.total, 0.01)
+
+    def test_known_bad_an_empty_median_bin_scores_inf_and_never_wins(self):
+        """The median's transform has no floored value: an empty fitted bin (count 1 below
+        min_count 3) has no value, scores +inf, labels the run outside with the column named."""
+        fit = self.load_fit(fit_statistic("median", BOOTSTRAP, {"columns": ["[9, 10)"]}))
+        filled = score(fit, self.run_of(1, stored(median=(6.3, 5))))
+        empty_run = self.run_of(2, stored(median=(6.3, 1)))
+        empty = score(fit, empty_run)
+        self.assertEqual(empty.total, math.inf)
+        self.assertEqual(empty.missing, (("median", "[9, 10)"),))
+        self.assertTrue(math.isfinite(filled.total))
+        self.assertLess(filled.total, empty.total)
+        judged = consistency(fit, empty_run)
+        self.assertEqual((judged.second, judged.label), (math.inf, OUTSIDE))
+        self.assertEqual(judged.missing, (("median", "[9, 10)"),))
+        self.assertIsNone(empty.as_json()["score"])
+
+    def test_unmasked_columns_are_reported_and_not_scored(self):
+        """mf masked at [9, 9.1) only: [9.1, 9.2) and [9.2, 9.3) have targets and are reported with
+        the residuals a fit masking all three gives them, and changing them leaves the score."""
+        fit = self.load_fit(fit_statistic("mf", TABLE_LINEAR, {"centres": [9.05]}))
+        everything = self.load_fit(
+            fit_statistic("mf", TABLE_LINEAR, {"centres": [9.05, 9.15, 9.25]})
+        )
+        run = self.run_of(1, stored(mf_counts=(778, 5, 0)))
+        other = self.run_of(2, stored(mf_counts=(778, 400, 300)))
+        result = score(fit, run)
+        self.assertEqual([c.label for c in result.columns], ["[9, 9.1)"])
+        self.assertEqual([c.label for c in result.unmasked], ["[9.1, 9.2)", "[9.2, 9.3)"])
+        reference = score(everything, run).columns
+        for unmasked, scored in zip(result.unmasked, reference[1:], strict=True):
+            self.assertAlmostEqual(unmasked.residual, scored.residual, places=12)
+            self.assertEqual(unmasked.floored, scored.floored)
+        self.assertTrue(result.unmasked[1].floored)
+        self.assertEqual(score(fit, other).total, result.total)
+        self.assertNotEqual(score(everything, other).total, score(everything, run).total)
+
+
+def dens_stored(density=(10**-1.9, 10**-1.75, 10**-0.9), total=(100, 100, 100)) -> dict:
+    """A run's stored density at snapshots 4, 3, 2: ``y = log10 density`` where the sum is
+    positive, ``V = LOG10E^2 sum_sq / sum^2`` (sum_sq = sum, so LOG10E^2 / 100 = 0.00188612)."""
+    return {"dens": {"density": list(density), "sum": list(total), "sum_sq": list(total)}}
+
+
+CHECK_V = LOG10E**2 / 100
+"""The fixture density's noise variance at every snapshot (sum = sum_sq = 100)."""
+
+
+class CheckCase(FitCase):
+    """A store of hand-made runs under :func:`test_target_kinds.rows_spec_raw`'s spec (``dens``
+    held back, snapshot 3 matched to rows 1, 2, 3 of ``fixdens_rows``) and its check definitions."""
+
+    def setUp(self):
+        super().setUp()
+        self.spec_path = self.write(self.spec_raw(), "spec.yaml")
+        self.spec = load_calibration_spec(self.spec_path, self.root)
+        self.store = self.spec.store
+        self.store.mkdir(parents=True, exist_ok=True)
+        self.identity = reducer_set_identity(self.spec, load_mimic_helpers(self.root))
+        self.check_path = self.write(self.check_raw(), "check.yaml")
+
+    def spec_raw(self) -> dict:
+        return rows_spec_raw()
+
+    def check_raw(self, **changes) -> dict:
+        return check_raw(check_statistic("dens", TABLE_SUM, {"snapshots": [4, 3, 2]}, **changes))
+
+    def load_check(self, **changes):
+        return load_check_definition(self.write(self.check_raw(**changes), "c.yaml"), self.spec)
+
+    def run_of(self, key_number: int, statistics: dict):
+        key = f"{key_number:064x}"
+        write_store_run(self.store, key, [], statistics, self.identity)
+        with StoreLock(self.store):
+            return run_columns(self.spec, self.store, key, ("dens",))
+
+
+class TestCheck(CheckCase):
+    def test_known_good_residuals_and_chi2_by_hand_every_row_its_own_point(self):
+        """The run: y = -1.9, -1.75, -0.9 at snapshots 4, 3, 2, V = LOG10E^2 / 100 = 0.00188612;
+        sigma_disc 0. r = (y - z) / sqrt(sigma^2 + V) per point:
+
+        * snap004, row 0 (z -1.9, sigma 0.08): 0;
+        * snap003, row 1 (-1.8, 0.05): 0.05 / sqrt(0.0025 + 0.00188612) = 0.754970;
+        * snap003, row 2 (-1.7, 0.06): -0.05 / sqrt(0.0036 + 0.00188612) = -0.675052;
+        * snap003, row 3 (-1.6, 0.09): -0.15 / sqrt(0.0081 + 0.00188612) = -1.501042;
+        * snap002, row 4 (-1.3, 0.11): 0.4 / sqrt(0.0121 + 0.00188612) = 3.382294.
+
+        chi^2 = 0 + 0.569980 + 0.455695 + 2.253127 + 11.439913 = 14.718720 over 5 points: 2.943744
+        per point, above 1.5; one point beyond 3 sigma: fails. Known-bad: the rows were never
+        combined into one snap003 point (three points, five in all, each with its own target)."""
+        result = check(
+            self.load_check(),
+            self.run_of(1, dens_stored()),
+            chi2_per_point_limit=1.5,
+            sigma_limit=3,
+        )
+        (dens,) = result.statistics
+        expected = [0.0, 0.754970, -0.675052, -1.501042, 3.382294]
+        self.assertEqual(len(dens.points), 5)
+        self.assertEqual(
+            [p.label for p in dens.points], ["snap004", "snap003", "snap003", "snap003", "snap002"]
+        )
+        self.assertEqual([p.rows for p in dens.points], [(0,), (1,), (2,), (3,), (4,)])
+        self.assertEqual([p.target for p in dens.points], [-1.9, -1.8, -1.7, -1.6, -1.3])
+        for point, residual in zip(dens.points, expected, strict=True):
+            self.assertAlmostEqual(point.residual, residual, places=6)
+            self.assertAlmostEqual(point.chi2, point.residual**2, places=15)
+            self.assertAlmostEqual(point.variance, CHECK_V, places=15)
+        self.assertAlmostEqual(dens.chi2, 14.718720, places=5)
+        self.assertAlmostEqual(dens.chi2_per_point, 2.943744, places=5)
+        self.assertEqual((dens.beyond, dens.passes), (1, False))
+        self.assertEqual((dens.declared, dens.masked, dens.without_real_data), (3, 3, ()))
+        document = result.as_json()["statistics"][0]
+        self.assertEqual(document["denominators"]["points"], 5)
+        self.assertEqual(document["points_from"], "observed_rows")
+        self.assertEqual(document["points_beyond_sigma_limit"], 1)
+
+    def test_sigma_disc_enters_every_point(self):
+        """sigma_disc 0.1 adds 0.01 to each denominator: snap003 row 1 r = 0.05 / sqrt(0.0025 +
+        0.01 + 0.00188612) = 0.416868; snap002 0.4 / sqrt(0.0121 + 0.01 + 0.00188612) = 2.582736."""
+        result = check(
+            self.load_check(sigma_disc=0.1),
+            self.run_of(1, dens_stored()),
+            chi2_per_point_limit=1.5,
+            sigma_limit=3,
+        )
+        points = result.statistics[0].points
+        self.assertAlmostEqual(points[1].residual, 0.416868, places=6)
+        self.assertAlmostEqual(points[4].residual, 2.582736, places=6)
+        self.assertEqual(result.statistics[0].beyond, 0)
+
+    def test_the_thresholds_are_passed_in(self):
+        """The same run passes with limits 3.0 and 3.5 (2.943744 <= 3, 3.382294 <= 3.5); no
+        threshold is built in, and an invalid one is refused."""
+        run = self.run_of(1, dens_stored())
+        loose = check(self.load_check(), run, chi2_per_point_limit=3.0, sigma_limit=3.5)
+        self.assertEqual((loose.statistics[0].beyond, loose.statistics[0].passes), (0, True))
+        for limits in ((0, 3), (1.5, math.nan), (True, 3), (1.5, -1)):
+            with self.subTest(limits=limits):
+                with self.assertRaisesRegex(BenchmarkError, "finite positive"):
+                    check(
+                        self.load_check(),
+                        run,
+                        chi2_per_point_limit=limits[0],
+                        sigma_limit=limits[1],
+                    )
+
+    def test_known_bad_a_column_without_a_model_value_is_inf_and_beyond(self):
+        """Snapshot 3's sum 0: no run value, and the density transform has no floored value, so
+        each of its three points has chi^2 +inf, counts beyond the limit and is listed."""
+        run = self.run_of(1, dens_stored(total=(100, 0, 100)))
+        result = check(self.load_check(), run, chi2_per_point_limit=1.5, sigma_limit=3)
+        dens = result.statistics[0]
+        self.assertEqual(dens.without_model_value, ("snap003",) * 3)
+        self.assertEqual((dens.chi2, dens.beyond, dens.passes), (math.inf, 4, False))
+        self.assertTrue(all(math.isnan(p.residual) for p in dens.points[1:4]))
+        self.assertIsNone(result.as_json()["statistics"][0]["chi2"])
+
+    def test_known_bad_a_check_definition_never_reaches_an_objective(self):
+        """score, consistency and run_swarm refuse a check definition; check refuses a fit
+        definition."""
+        check_definition = self.load_check()
+        run = self.run_of(1, dens_stored())
+        for judge in (score, consistency):
+            with self.subTest(judge=judge.__name__):
+                with self.assertRaisesRegex(BenchmarkError, "never an objective"):
+                    judge(check_definition, run)
+        with self.assertRaisesRegex(BenchmarkError, "never an objective"):
+            run_swarm(self.spec, self.store, check_definition, None, None, 1)
+        raw = rows_spec_raw(held_back=False)
+        spec = load_calibration_spec(self.write(raw, "spec.yaml"), self.root)
+        fit = load_fit_definition(
+            self.write(fit_raw(fit_statistic("dens", TABLE_SUM, {"snapshots": [4]})), "f.yaml"),
+            spec,
+        )
+        with self.assertRaisesRegex(BenchmarkError, "takes a check definition"):
+            check(fit, run, chi2_per_point_limit=1.5, sigma_limit=3)
+
+
+class TestCheckWithoutRows(CheckCase):
+    """A target kind without ``observed_rows``: the multi-row column has no observed value and is
+    counted among the columns without real data; the others are compared."""
+
+    def spec_raw(self) -> dict:
+        raw = rows_spec_raw(kind="rowless")
+        raw["extensions"] = [self.write_extension("ext/rowless.py", ROWLESS_TARGET_SOURCE)]
+        return raw
+
+    def test_known_bad_the_multi_row_column_is_reported_without_real_data(self):
+        result = check(
+            self.load_check(),
+            self.run_of(1, dens_stored()),
+            chi2_per_point_limit=1.5,
+            sigma_limit=3,
+        )
+        dens = result.statistics[0]
+        self.assertEqual([p.label for p in dens.points], ["snap004", "snap002"])
+        self.assertEqual([label for label, _ in dens.without_real_data], ["snap003"])
+        self.assertIn("matched to 3 table rows", dens.without_real_data[0][1])
+        # chi^2 per point over the two points with data: (0 + 3.382294^2) / 2 = 5.719957.
+        self.assertAlmostEqual(dens.chi2_per_point, 3.382294**2 / 2, places=4)
+        denominators = result.as_json()["statistics"][0]["denominators"]
+        self.assertEqual(
+            denominators,
+            {
+                "declared_columns": 3,
+                "masked_columns": 3,
+                "columns_with_real_data": 2,
+                "columns_without_real_data": 1,
+                "points": 2,
+            },
+        )
+
+
+class TestCheckCommand(CheckCase):
+    def setUp(self):
+        super().setUp()
+        self.key = f"{1:064x}"
+        self.run_of(1, dens_stored())
+
+    def main(self, *arguments):
+        argv = ["check", "--spec", str(self.spec_path), "--check", str(self.check_path)]
+        argv += list(arguments)
+        out, err = io.StringIO(), io.StringIO()
+        with mock.patch.object(cli, "REPO_ROOT", self.root):
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                status = cli.main(argv)
+        return status, out.getvalue(), err.getvalue()
+
+    def path(self) -> Path:
+        identity = load_check_definition(self.check_path, self.spec).identity
+        return checks_directory(self.store, identity, self.key) / "check.json"
+
+    def test_known_good_writes_check_json_with_every_identity(self):
+        status, out, err = self.main("--run", self.key)
+        self.assertEqual(status, 0, err)
+        path = self.path()
+        self.assertEqual(path.parent.name, f"{path.parent.name[:64]}-{self.key}")
+        document = json.loads(path.read_text())
+        check_definition = load_check_definition(self.check_path, self.spec)
+        self.assertEqual(document["run"], self.key)
+        self.assertEqual(document["spec"]["sha256"], sha256_bytes(self.spec_path.read_bytes()))
+        self.assertEqual(document["reducer_set_identity"], self.identity)
+        self.assertEqual(document["check_definition"]["identity"], check_definition.identity)
+        self.assertEqual(
+            document["check_definition"]["sha256"], sha256_bytes(self.check_path.read_bytes())
+        )
+        self.assertRegex(document["scoring_code_sha256"], r"^[0-9a-f]{64}$")
+        statistic = document["check"]["statistics"][0]
+        self.assertEqual(
+            (document["check"]["chi2_per_point_limit"], document["check"]["sigma_limit"]),
+            (1.5, 3.0),
+        )
+        self.assertAlmostEqual(statistic["chi2_per_point"], 2.943744, places=5)
+        self.assertEqual([p["rows"] for p in statistic["points"]], [[0], [1], [2], [3], [4]])
+        self.assertIn("wrote", out)
+        self.assertIn("dens: 5 points", out)
+
+    def test_a_rerun_writes_nothing_and_other_content_is_refused(self):
+        """The same check again: the same bytes, nothing rewritten (exit 0). A check.json of other
+        content under the name is refused (exit 1) and kept: a written check is never replaced."""
+        self.assertEqual(self.main("--run", self.key)[0], 0)
+        path = self.path()
+        before = path.stat().st_mtime_ns
+        status, out, _ = self.main("--run", self.key)
+        self.assertEqual(status, 0)
+        self.assertIn("unchanged", out)
+        self.assertEqual(path.stat().st_mtime_ns, before)
+        document = json.loads(path.read_text())
+        document["scoring_code_sha256"] = "0" * 64
+        document["check"]["sigma_limit"] = 2.0
+        path.write_text(json.dumps(document, indent=2) + "\n")
+        altered = path.read_bytes()
+        status, _, err = self.main("--run", self.key)
+        self.assertEqual(status, 1)
+        self.assertIn("it differs in check, scoring_code_sha256", err)
+        self.assertIn("never replaced", err)
+        self.assertEqual(path.read_bytes(), altered)
+
+    def test_paths_spelled_otherwise_are_the_same_check(self):
+        """The same check run with relative paths from one working directory and with absolute
+        paths from another exits 0 both times and leaves check.json byte-unchanged (the paths are
+        recorded resolved). A written file whose recorded paths differ from this run's (the same
+        files, identified by their SHA-256, recorded elsewhere) is the same check: unchanged, not
+        rewritten."""
+        here = Path.cwd()
+        self.addCleanup(os.chdir, here)
+        os.chdir(self.spec_path.parent)
+        argv = ["check", "--spec", self.spec_path.name]
+        argv += ["--check", os.path.relpath(self.check_path), "--run", self.key]
+        with mock.patch.object(cli, "REPO_ROOT", self.root):
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(
+                io.StringIO()
+            ):
+                self.assertEqual(cli.main(argv), 0)
+        path = self.path()
+        written, before = path.read_bytes(), path.stat().st_mtime_ns
+        document = json.loads(written)
+        self.assertEqual(document["spec"]["source"], str(self.spec_path.resolve()))
+        self.assertEqual(document["check_definition"]["source"], str(self.check_path.resolve()))
+        os.chdir(tmp_path(self))
+        status, out, err = self.main("--run", self.key)  # absolute paths
+        self.assertEqual(status, 0, err)
+        self.assertIn("unchanged", out)
+        self.assertEqual((path.read_bytes(), path.stat().st_mtime_ns), (written, before))
+        document["spec"]["source"] = "/elsewhere/spec.yaml"
+        document["check_definition"]["source"] = "relative/check.yaml"
+        path.write_text(json.dumps(document, indent=2) + "\n")
+        recorded = path.read_bytes()
+        status, out, err = self.main("--run", self.key)
+        self.assertEqual(status, 0, err)
+        self.assertIn("unchanged", out)
+        self.assertEqual(path.read_bytes(), recorded)
+
+    def test_the_benchmarks_best_run_gives_the_same_file(self):
+        """--benchmark names the best run a benchmark.json of the same spec file records; the file
+        is the one --run writes (how the run was named is not part of it)."""
+        self.assertEqual(self.main("--run", self.key)[0], 0)
+        written = self.path().read_bytes()
+        benchmark = tmp_path(self) / "benchmark.json"
+        spec_sha = sha256_bytes(self.spec_path.read_bytes())
+        benchmark.write_text(
+            json.dumps(
+                {"format_version": 1, "spec": {"sha256": spec_sha}, "best": {"key": self.key}}
+            )
+        )
+        status, out, err = self.main("--benchmark", str(benchmark))
+        self.assertEqual(status, 0, err)
+        self.assertIn(f"the best run of {benchmark}", out)
+        self.assertEqual(self.path().read_bytes(), written)
+
+    def test_known_bad_refused_inputs_exit_1(self):
+        other_spec = tmp_path(self) / "other.json"
+        other_spec.write_text(
+            json.dumps(
+                {"format_version": 1, "spec": {"sha256": "0" * 64}, "best": {"key": self.key}}
+            )
+        )
+        no_key = tmp_path(self) / "nokey.json"
+        no_key.write_text(
+            json.dumps(
+                {
+                    "format_version": 1,
+                    "spec": {"sha256": sha256_bytes(self.spec_path.read_bytes())},
+                    "best": {"key": None},
+                }
+            )
+        )
+        cases = (
+            (("--run", "ABC"), "is not a run key"),
+            (("--run", "2" * 64), "no stored run"),
+            (("--benchmark", str(other_spec)), "another spec file"),
+            (("--benchmark", str(no_key)), "records no best run key"),
+            (("--benchmark", str(tmp_path(self) / "absent.json")), "unreadable"),
+        )
+        for arguments, fragment in cases:
+            with self.subTest(fragment=fragment):
+                status, _, err = self.main(*arguments)
+                self.assertEqual(status, 1, err)
+                self.assertIn(fragment, err)
+        self.assertFalse((self.store / "checks").exists())
+
+    def test_known_bad_a_fit_definition_is_not_a_check(self):
+        """A fit definition given as --check is refused (exit 1); the check command function also
+        refuses both or neither of a run and a benchmark."""
+        raw = fit_raw(fit_statistic("mf", TABLE_LINEAR, {"centres": [9.05]}))
+        self.check_path = self.write(raw, "fit.yaml")
+        status, _, err = self.main("--run", self.key)
+        self.assertEqual(status, 1)
+        self.assertIn("a check definition takes no implausibility_cut", err)
+        for keywords in ({}, {"run_key": self.key, "benchmark_file": Path("x")}):
+            with self.subTest(keywords=keywords):
+                with self.assertRaisesRegex(BenchmarkError, "exactly one of --run and --benchmark"):
+                    check_command(self.spec_path, self.root, self.check_path, **keywords)
+
+    def test_usage_mistakes_exit_2(self):
+        for arguments in ((), ("--run", self.key, "--benchmark", "x.json")):
+            with self.subTest(arguments=arguments):
+                with self.assertRaises(SystemExit) as caught:
+                    with contextlib.redirect_stderr(io.StringIO()):
+                        self.main(*arguments)
+                self.assertEqual(caught.exception.code, 2)
+
+    def test_known_bad_a_check_definition_given_to_benchmark_is_refused(self):
+        """``benchmark --fit <check definition>`` exits 1 before anything is read from the store:
+        the fit-definition loader refuses the file (no implausibility_cut)."""
+        argv = ["benchmark", "--spec", str(self.spec_path), "--fit", str(self.check_path)]
+        argv += ["--emulator", "0" * 64, "--region", str(tmp_path(self))]
+        err = io.StringIO()
+        with mock.patch.object(cli, "REPO_ROOT", self.root):
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err):
+                status = cli.main(argv)
+        self.assertEqual(status, 1)
+        self.assertIn("implausibility_cut: required key is missing", err.getvalue())
+        with self.assertRaises(FitDefinitionError):
+            load_fit_definition(self.check_path, self.spec)
+
+
+def summary_of(widths: dict) -> Summary:
+    """A posterior summary with, per parameter, a ``log`` scale on [1, 100] (scale coordinates
+    0 to 2) and its 68% interval of the given width in the scale coordinate, starting at 0.5."""
+    parameters = tuple(
+        ParameterSummary(
+            name,
+            "log",
+            (1.0, 100.0),
+            (
+                Interval(
+                    0.68,
+                    (0.25, 0.25 + width / 2.0),
+                    (0.5, 0.5 + width),
+                    (10**0.5, 10 ** (0.5 + width)),
+                ),
+            ),
+            (0.5, 1.0, 10.0),
+            (0.5, 1.0, 10.0),
+            None,
+        )
+        for name, width in widths.items()
+    )
+    return Summary((0.68,), parameters, np.eye(len(widths)), 0.5, (), (), np.zeros(0), 0)
+
+
+def swarms_of(scores, units):
+    """Stand-in swarms: only each best point's score and unit coordinates are read."""
+    return [
+        SimpleNamespace(best=SimpleNamespace(score=s, unit=u))
+        for s, u in zip(scores, units, strict=True)
+    ]
+
+
+class TestAgreement(unittest.TestCase):
+    def test_known_good_agreement_with_the_values(self):
+        """Scores 10, 11, 12.4: spread 2.4 against 2 + 0.05 x 10 = 2.5, agree. Parameter A (68%
+        width 0.5 in log10) best at unit 0.3, 0.4, 0.45: scale 2u = 0.6, 0.8, 0.9, spread 0.3 <=
+        0.5, agree; B is not passed as constrained, so it is not judged."""
+        result = agreement(
+            swarms_of([10.0, 11.0, 12.4], [(0.3, 0.0), (0.4, 1.0), (0.45, 0.5)]),
+            summary_of({"A": 0.5, "B": 0.1}),
+            ["A"],
+            score_margin=2.0,
+            score_fraction=0.05,
+        )
+        self.assertAlmostEqual(result.spread, 2.4, places=12)
+        self.assertEqual((result.lowest, result.allowed), (10.0, 2.5))
+        self.assertTrue(result.scores_agree)
+        [a] = result.parameters
+        np.testing.assert_allclose(a.values, [0.6, 0.8, 0.9])
+        self.assertAlmostEqual(a.spread, 0.3, places=12)
+        self.assertEqual(a.width, 0.5)
+        self.assertTrue(a.agree and result.agree)
+
+    def test_known_bad_disagreement_both_ways_and_thresholds_passed_in(self):
+        """Scores 10, 12.6: spread 2.6 > 2.5; parameter A at unit 0.1 and 0.45: spread 0.7 > 0.5.
+        A margin of 3 passes the scores; an infinite best score never agrees."""
+        swarms = swarms_of([10.0, 12.6], [(0.1,), (0.45,)])
+        summary = summary_of({"A": 0.5})
+        result = agreement(swarms, summary, ["A"], score_margin=2.0, score_fraction=0.05)
+        self.assertFalse(result.scores_agree)
+        self.assertAlmostEqual(result.parameters[0].spread, 0.7, places=12)
+        self.assertFalse(result.parameters[0].agree)
+        self.assertFalse(result.agree)
+        wider = agreement(swarms, summary, ["A"], score_margin=3.0, score_fraction=0.05)
+        self.assertTrue(wider.scores_agree)
+        infinite = agreement(
+            swarms_of([10.0, math.inf], [(0.1,), (0.1,)]), summary, [], score_margin=100.0
+        )
+        self.assertFalse(infinite.scores_agree)
+        self.assertEqual(infinite.spread, math.inf)
+
+
+# The command, end to end.
+
+SUBSTEPS = 14
+"""The region's SubSteps value (the test spec's range is [10, 20])."""
+
+BOX = (0.3, 0.7)
+"""Every searched parameter's unit range in the fixture region."""
+
+
+def mini_fit() -> dict:
+    """A fit definition on the test spec: smf_z0 at two bins of Baldry et al.'s table."""
+    return {
+        "name": "mini fit",
+        "statistics": [
+            {
+                "name": "smf_z0",
+                "weight": 1,
+                "sigma_disc": 0.1,
+                "error_model": TABLE_LINEAR,
+                "mask": {"centres": [9.55, 10.05]},
+            }
+        ],
+        "implausibility_cut": 3,
+    }
+
+
+def write_region_directory(
+    directory: Path,
+    spec,
+    fit,
+    emulator: str,
+    *,
+    empty: bool = False,
+    seed: int = 0,
+    substeps: int = SUBSTEPS,
+    changes: dict | None = None,
+) -> Path:
+    """A region directory with the fields ``region --posterior`` writes and the benchmark reads:
+    ``region.json`` (the spec file's SHA-256 and current reducer-set identity, SubSteps
+    ``substeps``, each parameter's unit range :data:`BOX`, or none when ``empty``; ``changes``
+    replaces top-level fields), ``posterior-draws.npz`` (a chain of 50 steps x 8 walkers uniform
+    in the box) and ``posterior.json`` recording the region's and the draws' SHA-256."""
+    names = [parameter.name for parameter in spec.parameters.searched]
+    identity = reducer_set_identity(spec, load_mimic_helpers(spec.repo_root))
+    ranges = None
+    if not empty:
+        ranges = [{"name": name, "scale": "linear", "unit": list(BOX)} for name in names]
+    region = {
+        "format_version": 1,
+        "fit_definition": {"identity": fit.identity},
+        "emulator": emulator,
+        "searched": names,
+        "settings": {"n": 256, "seed": seed, "substeps": substeps, "inert": 0.5},
+        "spec": {"source": str(spec.source), "sha256": sha256_bytes(spec.source.read_bytes())},
+        "reducer_set_identity": identity,
+        "training": {"identity": "1" * 64, "sets": ["fixture"]},
+        "volume": {"fraction": 0.0 if empty else 0.1, "interval": [0.0, 0.2]},
+        "ranges": ranges,
+        **(changes or {}),
+    }
+    directory.mkdir(parents=True, exist_ok=True)
+    region_bytes = (json.dumps(region, indent=2) + "\n").encode()
+    (directory / "region.json").write_bytes(region_bytes)
+    low, high = (0.0, 1.0) if empty else BOX
+    chain = np.random.default_rng(seed).uniform(low, high, size=(50, 8, len(names)))
+    buffer = io.BytesIO()
+    np.savez(buffer, chain=chain)
+    (directory / "posterior-draws.npz").write_bytes(buffer.getvalue())
+    posterior = {
+        "region": {"file": str(directory / "region.json"), "sha256": sha256_bytes(region_bytes)},
+        "npz": {"file": "posterior-draws.npz", "sha256": sha256_bytes(buffer.getvalue())},
+        "levels": [0.68, 0.9, 0.9974],
+        "settings": {"walkers": 8},
+    }
+    (directory / "posterior.json").write_text(json.dumps(posterior, indent=2) + "\n")
+    return directory
+
+
+class BenchmarkCase(unittest.TestCase):
+    """A fake Mimic root with the test spec, a fixture emulator, a fit and a region directory."""
+
+    QUICK = ("--size", "3", "--generations", "2", "--workers", "3")
+
+    BOX = None
+    """The spec's box ``(first, last)``, or None for the test spec's own (files 0-7)."""
+
+    def setUp(self):
+        self.base = tmp_path(self)
+        raw = raw_mini_spec()
+        raw["store"] = str(self.base / "store")
+        if self.BOX is not None:
+            raw["box"] = {"first_file": self.BOX[0], "last_file": self.BOX[1]}
+        self.spec_path = self.base / "spec.yaml"
+        self.spec_path.write_text(yaml.safe_dump(raw, sort_keys=False))
+        self.root = fake_mimic_root(
+            self.base, fake_calibration_mimic_script(), calibration_spec=self.spec_path
+        )
+        self.spec = load_calibration_spec(self.spec_path, self.root)
+        self.store = self.spec.store
+        self.fit_path = self.base / "fit.yaml"
+        self.fit_path.write_text(yaml.safe_dump(mini_fit(), sort_keys=False))
+        self.fit = load_fit_definition(self.fit_path, self.spec)
+        label = [o.column.label for o in self.fit.observed("smf_z0")][0]
+        self.emulator = save_fixture_emulator(
+            self.spec, {("smf_z0", label): lambda v: v["u_SubSteps"]}, points=16
+        )
+        self.region = write_region_directory(
+            self.store / "regions" / "fixture", self.spec, self.fit, self.emulator
+        )
+        self.identity = reducer_set_identity(self.spec, load_mimic_helpers(self.root))
+
+    def main(self, *arguments, region=None):
+        argv = ["benchmark", "--spec", str(self.spec_path), "--fit", str(self.fit_path)]
+        argv += ["--emulator", self.emulator, "--region", str(region or self.region), *arguments]
+        out, err = io.StringIO(), io.StringIO()
+        with mock.patch.object(cli, "REPO_ROOT", self.root):
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                status = cli.main(argv)
+        return status, out.getvalue(), err.getvalue()
+
+    def runs_logged(self) -> int:
+        path = self.root / FAKE_MIMIC_RUNS
+        return len(path.read_text().splitlines()) if path.exists() else 0
+
+    def designs(self) -> dict:
+        directory = self.store / "designs"
+        if not directory.is_dir():
+            return {}
+        return {path.name: path.read_bytes() for path in sorted(directory.iterdir())}
+
+    def benchmark_files(self) -> list:
+        return sorted((self.store / "benchmarks").glob("*/benchmark.json"))
+
+    def set_names(self) -> set:
+        return {name[:-4] for name in self.designs() if name.endswith(".csv")}
+
+
+class TestRunSwarm(BenchmarkCase):
+    def test_known_good_one_swarm_through_the_store(self):
+        """Size 2, 2 batches: the starts are two of the posterior's draws (chosen by the seed,
+        inside the box), each batch a stored set run at the region's SubSteps, every point a
+        stored run scored by its reduction, and the best the lowest score."""
+        with StoreLock(self.store):
+            region, posterior = load_region_inputs(
+                self.region, self.spec, self.fit, self.emulator, self.identity
+            )
+        result = run_swarm(
+            self.spec, self.store, self.fit, region, posterior, 7, 2, 2, workers=2, report=str
+        )
+        draws = {tuple(point) for point in posterior.samples.tolist()}
+        self.assertEqual(len(result.starts), 2)
+        for start in result.starts:
+            self.assertIn(start, draws)
+        self.assertEqual([p.unit for p in result.history[:2]], list(result.starts))
+        self.assertEqual(len(result.history), 4)
+        self.assertEqual([p.generation for p in result.history], [1, 1, 2, 2])
+        self.assertEqual(result.sets, tuple(swarm_set_name(result.hash, 7, g) for g in (1, 2)))
+        self.assertEqual({p.substeps for p in result.history}, {SUBSTEPS})
+        self.assertEqual(result.best.score, min(p.score for p in result.history))
+        with StoreLock(self.store):
+            for point in result.history:
+                columns = run_columns(self.spec, self.store, point.key, ["smf_z0"])
+                self.assertEqual(score(self.fit, columns).total, point.score)
+        self.assertEqual(result.failed, ())
+
+
+class TestBenchmarkCommand(BenchmarkCase):
+    def test_known_good_end_to_end_then_every_run_reused(self):
+        """Three swarms of 3 particles and 2 batches: 18 evaluations, every one a stored, verified
+        run reduced under the spec's reducer set, in six proposed sets named sw-<h>-s<seed>-gNN,
+        every row inside the region's box at its SubSteps; benchmark.json holds every identity,
+        setting and seed and the best run. A second invocation runs nothing, stores no new set
+        and rewrites the same bytes."""
+        status, out, err = self.main(*self.QUICK)
+        self.assertEqual(status, 0, err + out)
+        [path] = self.benchmark_files()
+        document = json.loads(path.read_text())
+        identity = reducer_set_identity(self.spec, load_mimic_helpers(self.root))
+        names = self.set_names()
+        self.assertEqual(len(names), 6)
+        for name in names:
+            self.assertIsNotNone(SET_NAME_PATTERN.fullmatch(name), name)
+            self.assertRegex(name, r"^sw-[0-9a-f]{12}-s[123]-g0[12]$")
+            self.assertLessEqual(len(name), 31)
+        history = [point for swarm in document["swarms"] for point in swarm["history"]]
+        self.assertEqual(len(history), 18)
+        for point in history:
+            record = read_record(self.store, point["key"])
+            self.assertEqual(record["status"], "verified")
+            self.assertIn(identity, record["reductions"])
+            self.assertIn([point["set"], point["row_id"]], record["rows"])
+            self.assertEqual(point["substeps"], SUBSTEPS)
+            for value in point["unit"].values():
+                self.assertTrue(BOX[0] <= value <= BOX[1], value)
+            self.assertTrue(math.isfinite(point["score"]))
+        keys = {point["key"] for point in history}
+        self.assertEqual(self.runs_logged(), len(keys))
+        for name, data in self.designs().items():
+            if name.endswith(".csv"):
+                rows = data.decode().splitlines()
+                column = rows[0].split(",").index("SubSteps")
+                self.assertEqual({row.split(",")[column] for row in rows[1:]}, {str(SUBSTEPS)})
+        best = document["best"]
+        self.assertEqual(best["score"], min(point["score"] for point in history))
+        self.assertIn(best["key"], keys)
+        self.assertEqual(set(best["unit"]), {p.name for p in self.spec.parameters.searched})
+        self.assertIn(best["label"], (CONSISTENT, OUTSIDE))
+        self.assertEqual(best["consistency"]["label"], best["label"])
+        self.assertEqual(best["score_breakdown"]["score"], best["score"])
+        largest = best["score_breakdown"]["largest_abs_residual_column"]
+        self.assertEqual(largest["abs_residual"], abs(largest["signed_residual"]))
+        self.assertEqual(
+            largest["abs_residual"],
+            max(abs(c["residual"]) for c in best["score_breakdown"]["columns"]),
+        )
+        self.assertEqual(
+            set(document["settings"]["run_keys_from"]),
+            {"executable_sha256", "inputs_sha256", "reducer_set_identity", "scoring_code_sha256"},
+        )
+        self.assertEqual(
+            [s["statistic"] for s in best["score_breakdown"]["statistics"]], ["smf_z0"]
+        )
+        self.assertEqual(document["fit_definition"]["identity"], self.fit.identity)
+        self.assertEqual(document["emulator"], self.emulator)
+        self.assertEqual(document["reducer_set_identity"], identity)
+        region_bytes = (self.region / "region.json").read_bytes()
+        self.assertEqual(document["region"]["sha256"], sha256_bytes(region_bytes))
+        self.assertEqual(
+            document["posterior"]["sha256"],
+            sha256_bytes((self.region / "posterior.json").read_bytes()),
+        )
+        self.assertEqual(document["spec"]["sha256"], sha256_bytes(self.spec_path.read_bytes()))
+        settings = document["settings"]
+        self.assertEqual(
+            (settings["seeds"], settings["size"], settings["generations"]), ([1, 2, 3], 3, 2)
+        )
+        self.assertEqual(
+            {k: settings[k] for k in ("score_margin", "score_fraction")},
+            {"score_margin": 2.0, "score_fraction": 0.05},
+        )
+        self.assertEqual(path.parent.name, f"{self.fit.identity}-{settings['settings_sha256_12']}")
+        self.assertEqual([s["seed"] for s in document["swarms"]], [1, 2, 3])
+        self.assertEqual(document["failed_runs"]["count"], 0)
+        self.assertIn("agreement", document)
+        self.assertIn(f"wrote {path}", out)
+        self.assertFalse((self.store / ".lock").exists())
+
+        before = (self.runs_logged(), self.designs(), path.read_bytes())
+        status, out, err = self.main(*self.QUICK)
+        self.assertEqual(status, 0, err + out)
+        self.assertEqual((self.runs_logged(), self.designs(), path.read_bytes()), before)
+        self.assertIn("reused 3", out)
+
+    def test_two_benchmarks_with_other_settings_store_disjoint_sets(self):
+        """The same seeds with another size store other sets (the swarm hash covers the
+        settings); both run. The hash of a known document is worked out here too."""
+        status, _, err = self.main("--size", "2", "--generations", "1", "--seeds", "1,2,3")
+        self.assertEqual(status, 0, err)
+        first = self.set_names()
+        status, _, err = self.main("--size", "3", "--generations", "1", "--seeds", "1,2,3")
+        self.assertEqual(status, 0, err)
+        second = self.set_names() - first
+        self.assertEqual((len(first), len(second)), (3, 3))
+        self.assertEqual(len(self.benchmark_files()), 2)
+        for name in first | second:
+            self.assertIsNotNone(SET_NAME_PATTERN.fullmatch(name), name)
+        # The swarm hash: SHA-256 of the canonical JSON, first 12 hex digits.
+        h = swarm_hash("f" * 64, "a" * 64, "b" * 64, 3, 2, [(0.0, 1.0)])
+        text = (
+            '{"fit_identity":"' + "f" * 64 + '","posterior_sha256":"' + "b" * 64 + '",'
+            '"region_sha256":"' + "a" * 64 + '","settings":{"bounds":[[0.0,1.0]],'
+            '"generations":2,"size":3}}'
+        )
+        self.assertEqual(h, sha256_bytes(text.encode())[:12])
+        self.assertEqual(swarm_set_name(h, 9999999999, 12), f"sw-{h}-s9999999999-g12")
+        self.assertEqual(len(swarm_set_name(h, 9999999999, 12)), 31)
+
+    def test_known_bad_failed_runs_are_listed_scored_inf_and_exit_2(self):
+        """Every run fails (the fake Mimic exits 1): each scores +inf and is listed with its key
+        and reason, the swarm goes on to its second batch, benchmark.json is written and the
+        command exits 2."""
+        (self.root / FAKE_MIMIC_MODE).write_text("exit1")
+        status, out, err = self.main("--size", "2", "--generations", "2", "--seeds", "4,5,6")
+        self.assertEqual(status, 2, err + out)
+        [path] = self.benchmark_files()
+        document = json.loads(path.read_text())
+        self.assertEqual(len(self.set_names()), 6)
+        failed = document["failed_runs"]
+        history = [point for swarm in document["swarms"] for point in swarm["history"]]
+        self.assertEqual(len(history), 12)
+        self.assertEqual(failed["count"], 12)
+        for point in history:
+            self.assertIsNone(point["score"])
+            self.assertIn("exit status 1", point["reason"])
+        self.assertIn("failed: run", out)
+        self.assertIsNone(document["best"]["score_breakdown"])
+        self.assertFalse(document["agreement"]["scores_agree"])
+
+    def test_known_bad_a_rerun_after_failures_reuses_them_and_reproduces_the_benchmark(self):
+        """PM decision D2: the fake Mimic fails only seed 1's second batch (its fault set for that
+        one run command); with the fault cleared, a rerun runs nothing (an unverified key is
+        reused as a failure, never re-run), stores no new set, rewrites the same bytes and exits 2
+        again with the same failures listed."""
+        real = benchmark_module.run_set
+        calls = []
+
+        def faulty(spec, name, **keywords):
+            calls.append(name)
+            mode = self.root / FAKE_MIMIC_MODE
+            if len(calls) == 2:
+                mode.write_text("exit1")
+            try:
+                return real(spec, name, **keywords)
+            finally:
+                if mode.exists():
+                    mode.unlink()
+
+        with mock.patch.object(benchmark_module, "run_set", faulty):
+            status, out, err = self.main(*self.QUICK)
+        self.assertEqual(status, 2, err + out)
+        [path] = self.benchmark_files()
+        document = json.loads(path.read_text())
+        failed = document["failed_runs"]["runs"]
+        self.assertEqual(len(failed), 3)
+        self.assertEqual({entry["set"] for entry in failed}, {calls[1]})
+        for entry in failed:
+            self.assertTrue(entry["reason"].startswith("unverified: exit status 1"), entry)
+        before = (self.runs_logged(), self.designs(), path.read_bytes())
+        status, out, err = self.main(*self.QUICK)
+        self.assertEqual(status, 2, err + out)
+        self.assertEqual((self.runs_logged(), self.designs(), path.read_bytes()), before)
+        self.assertIn("reused as a failure, not re-run", out)
+
+    def test_known_bad_a_differing_stored_generation_set_stops_with_exit_2(self):
+        """A set already stored under seed 1's second generation name with other points (as if
+        the swarm's inputs had changed since): the first generation is stored and run, then the
+        benchmark stops, exit 2, naming the seed, the generation and why; no benchmark.json."""
+        with StoreLock(self.store):
+            region, posterior = load_region_inputs(
+                self.region, self.spec, self.fit, self.emulator, self.identity
+            )
+        h = swarm_hash(self.fit.identity, region.sha256, posterior.sha256, 3, 2, region.bounds)
+        name = swarm_set_name(h, 1, 2)
+        dimension = len(self.spec.parameters.searched) + 1
+        write_proposed_design(self.spec, name, [[0.5] * dimension] * 3, 0)
+        status, out, err = self.main(*self.QUICK)
+        self.assertEqual(status, 2, err + out)
+        self.assertIn("swarm seed 1 stopped at generation 2", err)
+        self.assertIn(
+            "the swarm's inputs or an earlier generation's stored run outcomes changed since "
+            "that set was stored; use new --seeds",
+            err,
+        )
+        self.assertIn(swarm_set_name(h, 1, 1), self.set_names())
+        self.assertEqual(self.benchmark_files(), [])
+
+    def test_known_bad_a_lock_taken_between_steps_exits_2_and_before_any_set_exits_1(self):
+        """Another command's lock taken after seed 1's first set is run: the swarm stops when it
+        next takes the lock, exit 2, naming seed 1 generation 1. The same lock held before the
+        benchmark starts is a refusal before any set is stored: exit 1, nothing stored."""
+        lock = self.store / ".lock"
+        real = benchmark_module.run_set
+
+        def then_locked(spec, name, **keywords):
+            result = real(spec, name, **keywords)
+            lock.write_text("host: other\n")
+            return result
+
+        with mock.patch.object(benchmark_module, "run_set", then_locked):
+            status, out, err = self.main(*self.QUICK)
+        self.assertEqual(status, 2, err + out)
+        self.assertIn("swarm seed 1 stopped at generation 1: StoreLockedError", err)
+        self.assertEqual(self.benchmark_files(), [])
+        self.assertEqual(len(self.set_names()), 1)
+        lock.unlink()
+        for path in (self.store / "designs").iterdir():
+            path.unlink()
+        lock.write_text("host: other\n")
+        status, _, err = self.main(*self.QUICK)
+        self.assertEqual(status, 1, err)
+        self.assertIn("the store is locked", err)
+        self.assertEqual(self.designs(), {})
+        lock.unlink()
+
+    def test_known_bad_a_fatal_run_command_error_without_failed_keys_exits_2(self):
+        """The run command reports a fatal error (an input changed, say) with every key verified:
+        the benchmark stops, exit 2, with the run command's message."""
+        real = benchmark_module.run_set
+
+        def fatal(spec, name, **keywords):
+            result = real(spec, name, **keywords)
+            return dataclasses.replace(result, status=2, errors=("simulated input change",))
+
+        with mock.patch.object(benchmark_module, "run_set", fatal):
+            status, out, err = self.main(*self.QUICK)
+        self.assertEqual(status, 2, err + out)
+        self.assertIn("swarm seed 1 stopped at generation 1", err)
+        self.assertIn("simulated input change", err)
+        self.assertEqual(self.benchmark_files(), [])
+
+    def test_a_rebuilt_executable_writes_a_new_benchmark_directory(self):
+        """The settings hash covers the executable's SHA-256 (and the trees and reducer set): a
+        changed ./mimic gives other run keys and a new directory, the first benchmark.json left
+        as it was."""
+        status, _, err = self.main("--size", "2", "--generations", "1")
+        self.assertEqual(status, 0, err)
+        [first] = self.benchmark_files()
+        first_bytes = first.read_bytes()
+        executable = self.root / "mimic"
+        executable.write_text(executable.read_text() + "# rebuilt\n")
+        status, _, err = self.main("--size", "2", "--generations", "1")
+        self.assertEqual(status, 0, err)
+        files = self.benchmark_files()
+        self.assertEqual(len(files), 2)
+        self.assertEqual(first.read_bytes(), first_bytes)
+        [second] = [path for path in files if path != first]
+        keys = json.loads(second.read_text())["settings"]["run_keys_from"]
+        self.assertEqual(keys["executable_sha256"], sha256_bytes(executable.read_bytes()))
+        old = json.loads(first_bytes)["settings"]["run_keys_from"]
+        self.assertNotEqual(keys["executable_sha256"], old["executable_sha256"])
+        self.assertEqual(keys["inputs_sha256"], old["inputs_sha256"])
+
+    def test_an_empty_region_searches_the_whole_box(self):
+        region = write_region_directory(
+            self.store / "regions" / "empty", self.spec, self.fit, self.emulator, empty=True
+        )
+        status, _, err = self.main("--size", "2", "--generations", "1", region=region)
+        self.assertEqual(status, 0, err)
+        [path] = self.benchmark_files()
+        document = json.loads(path.read_text())
+        self.assertTrue(document["region"]["empty"])
+        self.assertEqual(document["swarms"][0]["bounds"][0], [0.0, 1.0])
+
+    def test_known_bad_refused_before_any_run(self):
+        """A region directory without posterior.json or posterior-draws.npz, a region of another
+        emulator, altered draws, two seeds and 100 generations are refused (exit 1) before any set
+        is stored or run."""
+        cases = []
+        for missing in ("posterior.json", "posterior-draws.npz"):
+            directory = write_region_directory(
+                self.base / f"no-{missing}", self.spec, self.fit, self.emulator
+            )
+            (directory / missing).unlink()
+            cases.append(((), directory, missing))
+        other = write_region_directory(self.base / "other", self.spec, self.fit, "e" * 64)
+        cases.append(((), other, "not " + self.emulator))
+        altered = write_region_directory(self.base / "altered", self.spec, self.fit, self.emulator)
+        with (altered / "posterior-draws.npz").open("ab") as handle:
+            handle.write(b"x")
+        cases.append(((), altered, "SHA-256"))
+        other_spec = write_region_directory(
+            self.base / "other-spec",
+            self.spec,
+            self.fit,
+            self.emulator,
+            changes={"spec": {"source": "x", "sha256": "0" * 64}},
+        )
+        cases.append(((), other_spec, "records spec SHA-256"))
+        other_reducer = write_region_directory(
+            self.base / "other-reducer",
+            self.spec,
+            self.fit,
+            self.emulator,
+            changes={"reducer_set_identity": "f" * 64},
+        )
+        cases.append(((), other_reducer, "records reducer set"))
+        cases.append((("--seeds", "1,2"), self.region, "three distinct seeds"))
+        cases.append((("--generations", "100"), self.region, "generations"))
+        for arguments, region, fragment in cases:
+            with self.subTest(fragment=fragment):
+                status, _, err = self.main(*arguments, region=region)
+                self.assertEqual(status, 1, err)
+                self.assertIn(fragment, err)
+        self.assertEqual(self.designs(), {})
+        self.assertEqual(self.runs_logged(), 0)
+
+    def test_known_bad_a_region_substeps_the_rows_cannot_carry_is_refused(self):
+        """A spec holding SubSteps fixed at 12 cannot run a region judged at 14: refused, exit 1,
+        before any set is stored."""
+        raw = raw_mini_spec()
+        raw["store"] = str(self.store)
+        raw["substeps"] = {"fixed": 12}
+        path = self.base / "fixed.yaml"
+        path.write_text(yaml.safe_dump(raw, sort_keys=False))
+        spec = load_calibration_spec(path, self.root)
+        fit = load_fit_definition(self.fit_path, spec)
+        region = write_region_directory(self.base / "fixed-region", spec, fit, self.emulator)
+        argv = ["benchmark", "--spec", str(path), "--fit", str(self.fit_path)]
+        argv += ["--emulator", self.emulator, "--region", str(region), *self.QUICK]
+        err = io.StringIO()
+        with mock.patch.object(cli, "REPO_ROOT", self.root):
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err):
+                status = cli.main(argv)
+        self.assertEqual(status, 1, err.getvalue())
+        self.assertIn("judged at SubSteps 14, but the spec's rows run at 12", err.getvalue())
+        self.assertEqual(self.designs(), {})
+
+    def test_known_bad_a_differing_first_generation_set_is_refused_with_its_reason(self):
+        """A set already stored under seed 1's first generation name with other points: nothing
+        is stored by the benchmark, so it is a refused input (exit 1), its message naming the seed,
+        the generation and why."""
+        with StoreLock(self.store):
+            region, posterior = load_region_inputs(
+                self.region, self.spec, self.fit, self.emulator, self.identity
+            )
+        h = swarm_hash(self.fit.identity, region.sha256, posterior.sha256, 3, 2, region.bounds)
+        dimension = len(self.spec.parameters.searched) + 1
+        write_proposed_design(self.spec, swarm_set_name(h, 1, 1), [[0.5] * dimension] * 3, 0)
+        status, out, err = self.main(*self.QUICK)
+        self.assertEqual(status, 1, err + out)
+        self.assertIn("swarm seed 1 stopped at generation 1", err)
+        self.assertIn("the stored set under its name holds other points", err)
+        self.assertIn("use new --seeds", err)
+        self.assertEqual(self.runs_logged(), 0)
+
+    def test_known_bad_a_rebuild_between_generations_stops_with_exit_2(self):
+        """./mimic rebuilt after seed 1's first set is run: the second generation's run command
+        would plan with another executable SHA-256, so it is refused before any of its runs and
+        the benchmark stops, exit 2, naming it and the remedy (new --seeds)."""
+        real = benchmark_module.run_set
+        executable = self.root / "mimic"
+
+        def then_rebuilt(spec, name, **keywords):
+            result = real(spec, name, **keywords)
+            executable.write_text(executable.read_text() + "# rebuilt\n")
+            return result
+
+        with mock.patch.object(benchmark_module, "run_set", then_rebuilt):
+            status, out, err = self.main(*self.QUICK)
+        self.assertEqual(status, 2, err + out)
+        self.assertIn("swarm seed 1 stopped at generation 2", err)
+        self.assertIn("would be planned with another executable_sha256", err)
+        self.assertIn("nothing was run", err)
+        self.assertIn("needs new --seeds", err)
+        self.assertEqual(self.runs_logged(), 3)  # the first generation's runs only
+        self.assertEqual(self.benchmark_files(), [])
+
+    def test_known_bad_ctrl_c_outside_a_run_command_is_the_interruption(self):
+        """Ctrl-C while a set is stored (outside the run command's own handler): exit 2, the
+        documented interruption, benchmark.json not written."""
+        with mock.patch.object(
+            benchmark_module, "store_proposed_set", side_effect=KeyboardInterrupt
+        ):
+            status, _, err = self.main(*self.QUICK)
+        self.assertEqual(status, 2, err)
+        self.assertIn("interrupted; benchmark.json is not written", err)
+        self.assertEqual(self.benchmark_files(), [])
+
+    def test_known_bad_region_substeps_against_a_spec_without_substeps(self):
+        """A spec without ``substeps`` runs at the template's held SubSteps: a region judged
+        there is accepted, one judged at another value is refused."""
+        raw = raw_mini_spec()
+        del raw["substeps"]
+        raw["store"] = str(self.store)
+        path = self.base / "plain.yaml"
+        path.write_text(yaml.safe_dump(raw, sort_keys=False))
+        spec = load_calibration_spec(path, self.root)
+        [held] = [int(h.value) for h in spec.held_fixed if h.key == "SubSteps"]
+        check_region_substeps(spec, held, "region.json")
+        with self.assertRaisesRegex(
+            BenchmarkError, f"judged at SubSteps {held + 1}, but the spec's rows run at {held}"
+        ):
+            check_region_substeps(spec, held + 1, "region.json")
+
+    def test_known_bad_a_region_without_posterior_files_is_refused_without_mimic(self):
+        """The region's refusals come before the inputs are hashed: with no ./mimic at all, a
+        region directory without posterior.json is still refused, exit 1."""
+        (self.root / "mimic").unlink()
+        (self.region / "posterior.json").unlink()
+        status, _, err = self.main(*self.QUICK)
+        self.assertEqual(status, 1, err)
+        self.assertIn("no posterior.json", err)
+
+    def test_edited_scoring_code_writes_a_new_benchmark_directory(self):
+        """The settings hash covers the scoring code: other column-transform code hashes give a
+        second directory, the first benchmark.json left as it was."""
+        status, _, err = self.main("--size", "2", "--generations", "1")
+        self.assertEqual(status, 0, err)
+        [first] = self.benchmark_files()
+        first_bytes = first.read_bytes()
+        with mock.patch.object(
+            benchmark_module, "code_sha256", lambda spec, statistics: {"edited": "0" * 64}
+        ):
+            status, _, err = self.main("--size", "2", "--generations", "1")
+        self.assertEqual(status, 0, err)
+        self.assertEqual(len(self.benchmark_files()), 2)
+        self.assertEqual(first.read_bytes(), first_bytes)
+
+    def test_ctrl_c_after_the_file_is_written_says_so(self):
+        """Ctrl-C while the report prints (benchmark.json already written): exit 2, the message
+        says the file was written, and it is there."""
+        with mock.patch.object(benchmark_module, "_report", side_effect=KeyboardInterrupt):
+            status, _, err = self.main("--size", "2", "--generations", "1")
+        self.assertEqual(status, 2, err)
+        [path] = self.benchmark_files()
+        self.assertIn(f"interrupted after {path} was written", err)
+        self.assertNotIn("is not written", err)
+
+    def test_default_size(self):
+        self.assertEqual(default_size(len(self.spec.parameters.searched)), 18)
+        self.assertEqual(len(self.spec.parameters.searched), 13)
+        self.assertTrue(re.fullmatch(r"[0-9a-f]{64}", self.emulator))
+
+
+# The confirm command.
+
+
+def run_columns_of(key: str, columns: dict, floored: dict | None = None) -> RunColumns:
+    """A :class:`RunColumns` of statistic ``s`` built by hand: per label ``(y, variance)``."""
+
+    def made(entries):
+        return tuple(
+            column_of(TargetColumn(label, "s", "s", None, None), y, v)
+            for label, (y, v) in entries.items()
+        )
+
+    return RunColumns(
+        key=key,
+        reducer_set_identity="0" * 64,
+        statistics={"s": made(columns)},
+        floored={"s": None if floored is None else made(floored)},
+        volumes={"s": None},
+    )
+
+
+class TestCompareRuns(unittest.TestCase):
+    def test_known_good_differences_in_units_of_the_larger_sigma(self):
+        """Worked by hand: a: (-1.9 - -2.0) / sqrt(max(0.01, 0.04)) = 0.1 / 0.2 = 0.5; b: (0.4 -
+        1.0) / sqrt(max(0.09, 0.01)) = -0.6 / 0.3 = -2; c: the spec-box run has no value and no
+        floored one, so no difference; d: the spec-box run's empty bin takes its floored value
+        -3.0 (variance 0.25), (-2.0 - -3.0) / sqrt(max(0.25, 0.04)) = 1 / 0.5 = 2."""
+        nan = math.nan
+        spec_box = run_columns_of(
+            "a" * 64,
+            {"a": (-2.0, 0.01), "b": (1.0, 0.09), "c": (nan, nan), "d": (nan, 0.25)},
+            floored={"a": (-2.0, 0.01), "b": (1.0, 0.09), "c": (nan, nan), "d": (-3.0, 0.25)},
+        )
+        box = run_columns_of(
+            "b" * 64, {"a": (-1.9, 0.04), "b": (0.4, 0.01), "c": (1.0, 0.04), "d": (-2.0, 0.04)}
+        )
+        compared = benchmark_module.compare_runs(spec_box, box)
+        self.assertEqual([c.label for c in compared], ["a", "b", "c", "d"])
+        a, b, c, d = compared
+        self.assertAlmostEqual(a.larger_sigma, 0.2, places=15)
+        self.assertAlmostEqual(a.difference, 0.5, places=12)
+        self.assertAlmostEqual(b.larger_sigma, 0.3, places=15)
+        self.assertAlmostEqual(b.difference, -2.0, places=12)
+        self.assertTrue(math.isnan(c.difference) and math.isnan(c.larger_sigma))
+        self.assertIsNone(c.as_json()["difference_sigma"])
+        self.assertAlmostEqual(d.difference, 2.0, places=12)
+        self.assertTrue(d.spec_box.floored)
+        self.assertFalse(d.box.floored)
+
+    def test_known_bad_other_columns_are_refused(self):
+        spec_box = run_columns_of("a" * 64, {"a": (1.0, 0.1)})
+        box = run_columns_of("b" * 64, {"z": (1.0, 0.1)})
+        with self.assertRaisesRegex(BenchmarkError, "other columns"):
+            benchmark_module.compare_runs(spec_box, box)
+
+
+class ConfirmCase(BenchmarkCase):
+    """BenchmarkCase on tree files 0-3, so a confirmation can run on the whole box, 0-7."""
+
+    BOX = (0, 3)
+
+    def benchmark(self) -> Path:
+        status, out, err = self.main("--size", "2", "--generations", "1", "--workers", "2")
+        self.assertEqual(status, 0, err + out)
+        [path] = self.benchmark_files()
+        return path
+
+    def confirm(self, benchmark: Path, box: str = "0,7"):
+        argv = ["confirm", "--spec", str(self.spec_path), "--benchmark", str(benchmark)]
+        argv += ["--box", box]
+        out, err = io.StringIO(), io.StringIO()
+        with mock.patch.object(cli, "REPO_ROOT", self.root):
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                status = cli.main(argv)
+        return status, out.getvalue(), err.getvalue()
+
+    def confirmations(self) -> list:
+        return sorted((self.store / "benchmarks").glob("*/confirm-*.json"))
+
+
+class TestConfirm(ConfirmCase):
+    def test_known_good_the_best_point_on_the_declared_box(self):
+        """The benchmark's best point, stored as the one-row set cf-<h> with physical values
+        equal to the benchmark run's bit for bit (and, on the spec's box 0-3, its key), runs on
+        files 0-7 as a run of its own key and reducer set; confirm-<h>.json compares every
+        column. A rerun runs nothing and writes nothing."""
+        path = self.benchmark()
+        best = json.loads(path.read_text())["best"]
+        runs = self.runs_logged()
+        status, out, err = self.confirm(path)
+        self.assertEqual(status, 0, err + out)
+        self.assertEqual(self.runs_logged(), runs + 1)
+
+        # <h>: the SHA-256 of the canonical JSON of the benchmark file's SHA-256 and the box.
+        digest = sha256_bytes(path.read_bytes())
+        text = '{"benchmark_sha256":"' + digest + '","box":[0,7]}'
+        h = sha256_bytes(text.encode())[:12]
+        self.assertEqual(benchmark_module.confirm_hash(digest, 0, 7), h)
+        name = f"cf-{h}"
+        self.assertIn(name, self.set_names())
+        self.assertIsNotNone(SET_NAME_PATTERN.fullmatch(name))
+        [written] = self.confirmations()
+        self.assertEqual(written, path.parent / f"confirm-{h}.json")
+        document = json.loads(written.read_text())
+
+        with StoreLock(self.store):
+            design = stored_design(self.spec, self.store, name)
+            inputs = prepare_inputs(self.spec, self.store / INPUTS_HASH_CACHE)
+            [planned] = plan_runs(
+                self.spec, inputs.template, design, inputs.executable_sha256, inputs.inputs_sha256
+            )
+        [row] = design.rows
+        for parameter in self.spec.parameters.searched:
+            value = float(row.value(parameter.name))
+            self.assertEqual(value.hex(), float(best["physical"][parameter.name]).hex())
+        self.assertEqual(int(row.value("SubSteps")), SUBSTEPS)
+        self.assertEqual(planned.key, best["key"])  # its key on the spec's box
+
+        box_key = document["runs"]["box"]["key"]
+        self.assertNotEqual(box_key, best["key"])
+        record = read_record(self.store, box_key)
+        self.assertEqual(record["status"], "verified")
+        fields = record["key_fields"]
+        self.assertEqual((fields["first_file"], fields["last_file"]), (0, 7))
+        spec_fields = read_record(self.store, best["key"])["key_fields"]
+        self.assertEqual((spec_fields["first_file"], spec_fields["last_file"]), (0, 3))
+        run_file = yaml.safe_load((self.store / "runs" / box_key / "run.yaml").read_text())
+        self.assertEqual(run_file["input"]["first_file"], 0)
+        self.assertEqual(run_file["input"]["last_file"], 7)
+        box_spec = with_box(self.spec, 0, 7)
+        box_identity = reducer_set_identity(box_spec, load_mimic_helpers(self.root))
+        self.assertNotEqual(box_identity, self.identity)
+        self.assertEqual(document["runs"]["box"]["reducer_set_identity"], box_identity)
+        self.assertEqual(document["runs"]["spec_box"]["reducer_set_identity"], self.identity)
+        self.assertIn(box_identity, record["reductions"])
+        # The whole box holds twice the volume of files 0-3 (8 of 8 files against 4 of 8).
+        self.assertEqual(document["box"]["volume_mpc3_h3"], 62.5**3)
+        self.assertEqual(document["spec_box"]["volume_mpc3_h3"], 62.5**3 * 4 / 8)
+        self.assertEqual(document["benchmark"]["sha256"], digest)
+        self.assertEqual(document["set"], name)
+
+        # Each column against its two runs' values, read again here.
+        statistics = [statistic.name for statistic in self.spec.statistics]
+        with StoreLock(self.store):
+            first = run_columns(self.spec, self.store, best["key"], statistics)
+            second = run_columns(box_spec, self.store, box_key, statistics)
+        columns = {(c["statistic"], c["label"]): c for c in document["columns"]}
+        self.assertEqual(len(columns), sum(len(v) for v in first.statistics.values()))
+        compared = 0
+        for statistic in statistics:
+            pairs = zip(first.statistics[statistic], second.statistics[statistic], strict=True)
+            for a, b in pairs:
+                entry = columns[(statistic, a.label)]
+                if math.isfinite(a.y) and math.isfinite(b.y):
+                    larger = max(a.variance, b.variance, VARIANCE_FLOOR)
+                    expected = (b.y - a.y) / math.sqrt(larger)
+                    self.assertAlmostEqual(entry["difference_sigma"], expected, places=9)
+                    compared += 1
+        self.assertGreater(compared, 0)
+        self.assertIn(f"wrote {written}", out)
+
+        before = (self.runs_logged(), self.designs(), written.read_bytes())
+        respelled = path.parent / ".." / path.parent.name / path.name
+        status, out, err = self.confirm(respelled)
+        self.assertEqual(status, 0, err + out)
+        self.assertEqual((self.runs_logged(), self.designs(), written.read_bytes()), before)
+        self.assertIn("unchanged (already written)", out)
+        self.assertFalse((self.store / ".lock").exists())
+
+    def test_known_bad_refused_before_any_set_is_stored(self):
+        """A box outside the simulation's files (0-7), the spec's own box, a benchmark file the
+        store does not hold, and a rebuilt Mimic (the point's key on the spec's box is no longer
+        the benchmark's) exit 1, storing no set and running nothing; a malformed --box is a
+        usage mistake (2)."""
+        path = self.benchmark()
+        before = (self.runs_logged(), self.designs())
+        copy = self.base / "elsewhere.json"
+        copy.write_bytes(path.read_bytes() + b"\n")
+        exact = self.base / "exact-copy.json"
+        exact.write_bytes(path.read_bytes())
+        for arguments, fragment in (
+            ((path, "0,8"), "box: files 0-8"),
+            ((path, "3,1"), "box: files 3-1"),
+            ((path, "0,3"), "the spec's own box"),
+            ((copy, "0,7"), "not the benchmark.json the spec's store holds"),
+            ((exact, "0,7"), "not the benchmark.json the spec's store holds"),
+        ):
+            status, _, err = self.confirm(*arguments)
+            self.assertEqual(status, 1, err)
+            self.assertIn(fragment, err)
+        for box in ("0", "a,b", "0,-1"):
+            with self.subTest(box=box):
+                with self.assertRaises(SystemExit) as caught:
+                    self.confirm(path, box)
+                self.assertEqual(caught.exception.code, 2)
+        executable = self.root / "mimic"
+        executable.write_text(executable.read_text() + "# rebuilt\n")
+        status, _, err = self.confirm(path)
+        self.assertEqual(status, 1, err)
+        self.assertIn("is not the run the spec plans for its point", err)
+        self.assertEqual((self.runs_logged(), self.designs()), before)
+        self.assertEqual(self.confirmations(), [])
+
+    def test_known_bad_a_failed_run_exits_2_and_a_rerun_retries_it(self):
+        path = self.benchmark()
+        (self.root / FAKE_MIMIC_MODE).write_text("exit1")
+        status, _, err = self.confirm(path)
+        self.assertEqual(status, 2, err)
+        self.assertIn("failed", err)
+        self.assertEqual(self.confirmations(), [])
+        (self.root / FAKE_MIMIC_MODE).unlink()
+        runs = self.runs_logged()
+        status, out, err = self.confirm(path)
+        self.assertEqual(status, 0, err + out)
+        self.assertEqual(self.runs_logged(), runs + 1)
+        self.assertEqual(len(self.confirmations()), 1)
+
+    def test_known_bad_a_comparison_failure_after_the_run_exits_2(self):
+        """A failure after the set is stored and run (here the comparison) is never a refused
+        input: exit 2, the run made, no file written."""
+        path = self.benchmark()
+        runs = self.runs_logged()
+        failing = mock.patch.object(
+            benchmark_module, "compare_runs", side_effect=BenchmarkError("other columns")
+        )
+        with failing:
+            status, _, err = self.confirm(path)
+        self.assertEqual(status, 2, err)
+        self.assertIn("is stored but its comparison failed: BenchmarkError: other columns", err)
+        self.assertEqual(self.runs_logged(), runs + 1)
+        self.assertEqual(self.confirmations(), [])
+
+    def test_known_bad_a_confirmation_of_other_inputs_is_refused_before_any_run(self):
+        """A written confirm-<h>.json whose run was planned with other inputs is refused (exit 1)
+        before the set is run, the file untouched and nothing run."""
+        path = self.benchmark()
+        status, _, err = self.confirm(path)
+        self.assertEqual(status, 0, err)
+        [written] = self.confirmations()
+        document = json.loads(written.read_text())
+        document["runs"]["box"]["inputs_sha256"] = "0" * 64
+        edited = (json.dumps(document, indent=2) + "\n").encode()
+        written.write_bytes(edited)
+        runs = self.runs_logged()
+        with mock.patch.object(benchmark_module, "run_set") as run_set:
+            status, _, err = self.confirm(path)
+        self.assertEqual(status, 1, err)
+        self.assertIn("planned with another inputs_sha256", err)
+        run_set.assert_not_called()
+        self.assertEqual(self.runs_logged(), runs)
+        self.assertEqual(written.read_bytes(), edited)
+
+    def test_known_bad_a_written_confirmation_of_other_content_is_never_replaced(self):
+        path = self.benchmark()
+        status, _, err = self.confirm(path)
+        self.assertEqual(status, 0, err)
+        [written] = self.confirmations()
+        document = json.loads(written.read_text())
+        document["columns"][0]["difference_sigma"] = 99.0
+        edited = (json.dumps(document, indent=2) + "\n").encode()
+        written.write_bytes(edited)
+        status, _, err = self.confirm(path)
+        self.assertEqual(status, 2, err)
+        self.assertIn("already holds a confirmation of other content (it differs in columns)", err)
+        self.assertEqual(written.read_bytes(), edited)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -74,6 +74,9 @@ size must be in Mpc/h; each kind and target kind refuses what its own documentat
 YAML scalars resolve by the YAML 1.2 core schema, and a repeated or non-scalar key is refused, by
 the bench's strict loader (:class:`mimic_bench.spec._CoreSchemaLoader`).
 
+A loaded spec's box can be replaced in memory (:func:`with_box`), validated and its volume computed
+as the spec's own box is; the ``confirm`` command runs a benchmark's best point so on another box.
+
 Every problem raises :class:`CalibrationSpecError`, a ``ValueError`` whose message starts with the
 spec file and names the dotted key at fault (for example ``statistics[0].target.conversion.x
 .h_power``), or, for an extension file or a component breaking its contract,
@@ -83,6 +86,7 @@ Usage:
     spec = load_calibration_spec(Path("specs/x.yaml"), repo_root=Path("."))
     spec.box.volume, [statistic.snapshots for statistic in spec.statistics]
     spec.registry.statistic_kind(spec.statistics[0].kind)
+    whole = with_box(spec, 0, 511)  # the same spec on another box (a confirmation run)
 """
 
 from __future__ import annotations
@@ -428,6 +432,30 @@ def load_calibration_spec(path: Path, repo_root: Path) -> CalibrationSpec:
         return _parse(raw, path, repo_root, register_builtins)
     except _Refusal as exc:
         raise CalibrationSpecError(f"{path}: {exc}") from exc
+
+
+def with_box(spec: CalibrationSpec, first_file: Any, last_file: Any) -> CalibrationSpec:
+    """A loaded spec with its box replaced by tree files ``first_file`` to ``last_file``.
+
+    Everything else is the spec's own. The new box is validated against the simulation's file
+    range and its volume computed from the simulation's metadata exactly as a spec's ``box`` is
+    (re-read from ``<repo_root>/simulations/<sim>/simulation_info.yaml``), so the run file's
+    ``input`` block, the run key (which hashes the first and last file) and the reducer-set
+    identity (whose definition records the volume) all follow the new box. The spec's
+    ``source`` is unchanged: the result is a spec built in memory, not a file.
+
+    Raises:
+        CalibrationSpecError: If either file is not a non-negative integer or the box is not
+            within the simulation's files (``first_file <= last_file`` inside its
+            ``input.first_file`` to ``input.last_file``), naming the spec and the simulation's
+            metadata.
+    """
+    try:
+        simulation = _read_simulation(Path(spec.repo_root), spec.simulation)
+        box = _parse_box({"first_file": first_file, "last_file": last_file}, simulation)
+    except _Refusal as exc:
+        raise CalibrationSpecError(f"{spec.source}: overriding the box: {exc}") from exc
+    return dataclasses.replace(spec, box=box)
 
 
 # Scalar helpers. Each raises _Refusal naming the dotted key.

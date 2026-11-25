@@ -27,6 +27,9 @@ A calibration spec (:mod:`mimic_bench.calibration_spec`) has its own design besi
 SubSteps`` when SubSteps is a range, and the inert control (with no SubSteps column when the spec
 has no ``substeps``, which holds it at the template's value), and :func:`parse_sobol_design` reads
 its CSV back so a stored design can be compared with the rebuilt one (:func:`same_design`).
+:func:`proposed_design` builds a *proposed* set in the same columns from given unit points (new
+runs placed by an analysis rather than a Sobol draw), mapped exactly as a Sobol point is
+(:func:`proposed_cells`); :mod:`mimic_bench.store` stores and verifies it.
 
 Usage:
     spec = load_spec(Path("specs/example.yaml"))
@@ -431,6 +434,168 @@ def sobol_design(spec: CalibrationSpec, set_name: str) -> SobolDesign:
     return SobolDesign(set_name, columns, tuple(rows))
 
 
+def spec_set_names(spec: CalibrationSpec) -> tuple[str, ...]:
+    """The names of the spec's own (Sobol) design sets, in spec order."""
+    return tuple(entry.name for entry in spec.design.sets)
+
+
+def refuse_spec_set_name(spec: CalibrationSpec, set_name: str) -> None:
+    """Refuse a proposed set name that is a spec set's, or differs from one only in case.
+
+    A case-insensitive filesystem (macOS's default) would give a proposed ``Test`` and the spec
+    set ``test`` one file, so a name whose casefold equals a spec set's is refused as the spec
+    set's own name is.
+
+    Raises:
+        SobolDesignError: Naming the spec set.
+    """
+    names = spec_set_names(spec)
+    for name in names:
+        if name == set_name:
+            raise SobolDesignError(
+                f"{spec.source}: {set_name!r} is one of the spec's design sets {list(names)}; a "
+                "proposed set needs a name of its own"
+            )
+        if name.casefold() == set_name.casefold():
+            raise SobolDesignError(
+                f"{spec.source}: proposed set name {set_name!r} differs only in case from the "
+                f"spec's design set {name!r}; a case-insensitive filesystem would give both one "
+                "file, so it is refused"
+            )
+
+
+def proposed_dimension(spec: CalibrationSpec) -> int:
+    """The dimension of a proposed design's unit points: one coordinate per searched parameter,
+    plus the drawn SubSteps coordinate when SubSteps is a range (the inert control is drawn)."""
+    drawn_substeps = spec.substeps is not None and spec.substeps.range is not None
+    return len(spec.parameters.searched) + (1 if drawn_substeps else 0)
+
+
+def proposed_cells(
+    spec: CalibrationSpec, units: Sequence[float], inert_unit: float
+) -> tuple[tuple[str, float | int], ...]:
+    """One proposed row's cells (every column between ``row_id`` and ``keep``) from its unit point.
+
+    The mapping is :func:`sobol_design`'s, coordinate for coordinate: a searched parameter's unit
+    value maps to its range linearly in its scale; a drawn SubSteps coordinate maps to
+    ``10**(log10 low + u (log10 high - log10 low))``, rounded to the nearest integer (half up) and
+    clipped to the range, with ``u_SubSteps`` the unit coordinate of that integer; a fixed SubSteps
+    is its constant; the inert control's unit value maps to its range in its scale.
+    :func:`mimic_bench.store.stored_design` recomputes a stored proposed row through this function.
+
+    Args:
+        spec: The loaded calibration spec.
+        units: The searched parameters' unit coordinates in metadata order, then the drawn
+            SubSteps coordinate when SubSteps is a range (:func:`proposed_dimension` values).
+        inert_unit: The inert control's unit coordinate.
+
+    Raises:
+        SobolDesignError: If ``units`` does not hold :func:`proposed_dimension` coordinates.
+    """
+    dimension = proposed_dimension(spec)
+    if len(units) != dimension:
+        raise SobolDesignError(
+            f"{spec.source}: a proposed row has {len(units)} unit coordinate(s), the spec's varied "
+            f"inputs need {dimension}"
+        )
+    searched = spec.parameters.searched
+    substeps = spec.substeps
+    cells: list[tuple[str, float | int]] = []
+    for parameter, unit in zip(searched, units[: len(searched)], strict=True):
+        cells += [
+            (f"u_{parameter.name}", float(unit)),
+            (parameter.name, _from_unit(float(unit), parameter.range, parameter.scale)),
+        ]
+    if substeps is not None and substeps.range is not None:
+        drawn = float(units[len(searched)])
+        low, high = substeps.range
+        value = math.floor(_from_unit(drawn, (float(low), float(high)), "log") + 0.5)
+        value = min(max(value, low), high)
+        run_unit = (math.log10(value) - math.log10(low)) / (math.log10(high) - math.log10(low))
+        cells += [
+            (SUBSTEPS_DRAWN_COLUMN, drawn),
+            (SUBSTEPS_UNIT_COLUMN, float(run_unit)),
+            (SUBSTEPS_COLUMN, int(value)),
+        ]
+    elif substeps is not None:
+        cells.append((SUBSTEPS_COLUMN, int(substeps.fixed)))
+    inert = spec.inert_control
+    cells += [
+        (f"u_{inert.name}", float(inert_unit)),
+        (inert.name, _from_unit(float(inert_unit), inert.range, inert.scale)),
+    ]
+    return tuple(cells)
+
+
+def proposed_design(
+    spec: CalibrationSpec, set_name: str, unit_points: Sequence[Sequence[float]], seed: int
+) -> SobolDesign:
+    """Build a proposed design set: rows at given points rather than a Sobol draw.
+
+    The set has :func:`sobol_columns`'s columns and row ids ``<set>-NNNN`` (counting from zero),
+    and each point is mapped to values exactly as :func:`sobol_design` maps a Sobol point
+    (:func:`proposed_cells`). A point holds the unit coordinates of the varied inputs other than
+    the inert control, in :func:`mimic_bench.training.input_names` order: the searched parameters,
+    then, when SubSteps is a range, the *drawn* SubSteps coordinate (``u_SubSteps_drawn``), which
+    is rounded to an integer SubSteps as there. A caller that must run one integer SubSteps
+    exactly passes that integer's ``u_SubSteps`` as the drawn coordinate, which maps back to the
+    same integer. The inert control's unit coordinate of row i is the i-th value of
+    ``numpy.random.Generator(numpy.random.PCG64(seed)).random(n)``, uniform on [0, 1); the caller
+    records ``seed`` (in the provenance :func:`mimic_bench.store.store_proposed_design` stores).
+    Every ``keep`` is 0.
+
+    Args:
+        spec: The loaded calibration spec.
+        set_name: The proposed set's name, which must not be one of the spec's sets, nor differ
+            from one only in case.
+        unit_points: One point per row, each of :func:`proposed_dimension` finite coordinates in
+            [0, 1].
+        seed: A non-negative integer seeding the inert control's draw.
+
+    Returns:
+        The design set, deterministic in its arguments and the spec.
+
+    Raises:
+        SobolDesignError: If ``set_name`` is one of the spec's sets or differs from one only in
+            case (:func:`refuse_spec_set_name`), there are no points, a point has the wrong
+            dimension or a coordinate outside the unit cube (or not finite), the seed is not a
+            non-negative integer, or a column name collides (:func:`sobol_columns`).
+    """
+    refuse_spec_set_name(spec, set_name)
+    if isinstance(seed, bool) or not isinstance(seed, (int, np.integer)) or seed < 0:
+        raise SobolDesignError(
+            f"proposed set {set_name!r}: seed {seed!r} is not a non-negative integer"
+        )
+    columns = tuple(sobol_columns(spec))
+    dimension = proposed_dimension(spec)
+    points = [list(point) for point in unit_points]
+    if not points:
+        raise SobolDesignError(f"proposed set {set_name!r}: no points given")
+    for number, point in enumerate(points):
+        if len(point) != dimension:
+            raise SobolDesignError(
+                f"proposed set {set_name!r}: point {number} has {len(point)} coordinate(s), the "
+                f"spec's varied inputs need {dimension}"
+            )
+        for coordinate in point:
+            value = float(coordinate)
+            if not 0.0 <= value <= 1.0:  # also refuses NaN
+                raise SobolDesignError(
+                    f"proposed set {set_name!r}: point {number} has coordinate {value!r} outside "
+                    "the unit cube [0, 1]"
+                )
+    inert_units = np.random.Generator(np.random.PCG64(int(seed))).random(len(points))
+    rows = tuple(
+        SobolRow(
+            f"{set_name}-{number:04d}",
+            proposed_cells(spec, [float(c) for c in point], float(inert_units[number])),
+            0,
+        )
+        for number, point in enumerate(points)
+    )
+    return SobolDesign(set_name, columns, rows)
+
+
 def with_keep(design: SobolDesign, keep: int) -> SobolDesign:
     """The design with ``keep`` 1 on its first ``keep`` rows and 0 on every other row."""
     rows = tuple(
@@ -457,12 +622,16 @@ def sobol_design_text(design: SobolDesign) -> str:
     writer = csv.writer(buffer, lineterminator="\n")
     writer.writerow(design.columns)
     for row in design.rows:
-        writer.writerow([row.row_id, *(_cell_text(value) for _, value in row.cells), str(row.keep)])
+        writer.writerow([row.row_id, *(cell_text(value) for _, value in row.cells), str(row.keep)])
     return buffer.getvalue()
 
 
-def _cell_text(value: float | int) -> str:
-    """A design value as CSV text: ``repr`` for a float, ``str`` for an integer."""
+def cell_text(value: float | int) -> str:
+    """A design value as CSV text: ``repr`` for a float, ``str`` for an integer.
+
+    The one formatter of design cells: :func:`sobol_design_text` writes every cell with it, and
+    :mod:`mimic_bench.store` compares cells through it, so that equal text is equal bits.
+    """
     return str(value) if isinstance(value, int) else repr(float(value))
 
 
