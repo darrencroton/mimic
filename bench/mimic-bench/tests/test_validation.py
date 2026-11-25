@@ -768,6 +768,45 @@ class TestHeldOutExecutable(CommandCase):
         status, out, err = self.validate(identity)
         self.assertEqual(status, 0, out + err)
 
+    def test_known_bad_a_store_rebuilt_since_the_fit_is_refused(self):
+        """Trained on EXE_A's runs (K0, K1); then the executable is rebuilt and ``run --set a``
+        runs every row of a again by EXE_B, a-0003 (whose K2 was unverified) included. Re-read
+        now, a-0000 to a-0002 each have two usable runs (excluded) and a-0003 only EXE_B's, so the
+        sets would give EXE_B, the held-out runs' executable. The store no longer shows the runs
+        the emulator was trained on, so the validation is refused (exit 1), nothing written."""
+        self.record(self.EXE_A, self.EXE_B)
+        identity = self.fitted()
+        rebuilt = [f"{n:064x}" for n in (0xC0, 0xC1, 0xC2)]
+        for key, rows in zip(
+            rebuilt,
+            ([("a", "a-0000"), ("a", "a-0001")], [("a", "a-0002")], [("a", "a-0003")]),
+            strict=True,
+        ):
+            write_store_run(
+                self.store, key, rows, stored_k1(), self.identity, executable=self.EXE_B
+            )
+        status, out, err = self.validate(identity)
+        self.assertEqual(status, 1, out + err)
+        self.assertRegex(
+            err,
+            rf"^error: emulator {identity}: its training sets \['a'\] now give 1 usable row\(s\), "
+            r"not its 3 recorded training run rows",
+        )
+        self.assertIn("the validation is refused", err)
+        self.assertFalse((self.store / EMULATORS / identity / "validation-b.json").exists())
+
+    def test_known_bad_training_runs_whose_records_are_gone_are_refused(self):
+        """K1's record removed after the fit: the store cannot show that training run, so the
+        validation is refused (exit 1) rather than taking the executable from K0 alone."""
+        self.record(self.EXE_A, self.EXE_A)
+        identity = self.fitted()
+        (self.store / "runs" / K1 / "record.json").unlink()
+        status, out, err = self.validate(identity)
+        self.assertEqual(status, 1, out + err)
+        self.assertIn(f"emulator {identity}: its training sets ['a'] now give 2 usable", err)
+        self.assertIn(K1, err)
+        self.assertFalse((self.store / EMULATORS / identity / "validation-b.json").exists())
+
     def test_known_bad_the_same_refusal_after_a_fit(self):
         """``--train a --validate b``: the emulator is saved, the validation refused (exit 1)."""
         self.record(self.EXE_A, self.EXE_B)

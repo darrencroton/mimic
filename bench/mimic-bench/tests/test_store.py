@@ -1084,6 +1084,16 @@ class TestInputsHash(StoreCase):
             digests.pop(), {self.record(k)["key_fields"]["inputs_sha256"] for k in before}
         )
 
+    def test_an_absent_tree_file_is_refused_naming_the_type_and_the_files(self):
+        """Known-bad: trees_063.3 absent; the refusal names lhalo_binary and the box's range."""
+        self.tree("trees_063.3").unlink()
+        with self.assertRaisesRegex(
+            store_module.StoreError,
+            r"trees_063\.3: 1 of the 8 tree files the runs read \(lhalo_binary files 0-7\) are "
+            r"absent$",
+        ):
+            store_module.prepare_inputs(self.spec())
+
     def test_a_changed_scale_factor_list_changes_every_key(self):
         """A comment appended to the scale-factor list (the loader skips it, the bytes differ)."""
         self.assertEqual(self.command()[0], 0)
@@ -1236,7 +1246,8 @@ class TestHorizontalInputs(StoreCase):
         """Known-bad: the reader would stop at a missing snapshot file; the store refuses first."""
         (self.trees / "snapshot_004.h5").unlink()
         with self.assertRaisesRegex(
-            store_module.StoreError, r"snapshot_004\.h5: 1 of the 5 tree files the runs read"
+            store_module.StoreError,
+            r"snapshot_004\.h5: 1 of the 5 tree files the runs read \(horizontal_hdf5\) are absent",
         ):
             store_module.prepare_inputs(self.loaded)
 

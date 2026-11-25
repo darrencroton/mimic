@@ -54,6 +54,7 @@ from mimic_bench.extensions import (  # noqa: E402
     ExtensionError,
     Registry,
     TargetNeeds,
+    _caseless,
     load_extension_file,
     resolve_extension_path,
 )
@@ -330,6 +331,17 @@ class TestLoader(FixtureCase):
         raw["extensions"] = ["ext/fraction.py"]  # known-good: the spelling on disk
         spec = self.load(raw)
         self.assertEqual([path for path, _ in spec.extension_hashes], ["ext/fraction.py"])
+
+    def test_the_caseless_form_equates_case_and_unicode_normalisation_only(self):
+        """Runs on every filesystem: the NFC and NFD spellings of one accented name, and the two
+        cases, share the caseless form the spelling check matches on (the old ``casefold()``
+        alone did not equate NFC with NFD); another letter does not."""
+        nfc, nfd = "kind_\u00e9.py", "kind_e\u0301.py"
+        self.assertNotEqual(nfc, nfd)
+        self.assertNotEqual(nfc.casefold(), nfd.casefold())
+        self.assertEqual(_caseless(nfc), _caseless(nfd))
+        self.assertEqual(_caseless("KIND_\u00c9.py"), _caseless(nfd))
+        self.assertNotEqual(_caseless(nfc), _caseless("kind_e.py"))
 
     def test_a_path_in_another_unicode_normalisation_is_refused_naming_the_name_on_disk(self):
         """Known-bad: the file is stored with an NFD name (``e`` and a combining acute) and the

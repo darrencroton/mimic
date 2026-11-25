@@ -41,7 +41,7 @@ import yaml
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from mimic_bench.capture import CaptureError, tree_files  # noqa: E402
+from mimic_bench.capture import CaptureError, TreeLayoutError, tree_files  # noqa: E402
 from mimic_bench.statistics import HELPER_DIRECTORY, HELPER_MODULES  # noqa: E402
 
 BENCH_DIR = Path(__file__).resolve().parents[1]
@@ -82,7 +82,7 @@ def require_mimic_executable(calibration_spec: Path = MINI_STORE_SPEC) -> Path:
     try:
         info = yaml.load(info_path.read_text(), Loader=yaml.BaseLoader)["input"]
         directory, names = tree_files(REPO_ROOT, {**info, **box})
-    except (OSError, yaml.YAMLError, KeyError, TypeError, CaptureError) as exc:
+    except (OSError, yaml.YAMLError, KeyError, TypeError, CaptureError, TreeLayoutError) as exc:
         raise unittest.SkipTest(
             f"{info_path}: cannot read the simulation's file range ({exc})"
         ) from exc

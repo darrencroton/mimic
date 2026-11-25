@@ -174,6 +174,7 @@ import yaml
 from mimic_bench.calibration_spec import CalibrationSpec, load_calibration_spec
 from mimic_bench.capture import (
     EXECUTABLE,
+    PER_FILE_TREE_TYPE,
     CaptureRunner,
     ExpectedRun,
     Verification,
@@ -504,6 +505,15 @@ def _write_hash_cache(path: Path, document: Mapping[str, Any]) -> bool:
     return True
 
 
+def _tree_files_read(merged_input: Mapping[str, Any], spec: CalibrationSpec) -> str:
+    """What the runs' tree files are, for a message: the tree type, with the box's file range
+    only for ``lhalo_binary`` (the one type whose files are a range)."""
+    tree_type = str(merged_input.get("tree_type"))
+    if tree_type.lower() == PER_FILE_TREE_TYPE:
+        return f"{tree_type} files {spec.box.first_file}-{spec.box.last_file}"
+    return tree_type
+
+
 def prepare_inputs(spec: CalibrationSpec, hash_cache: Path | None = None) -> StoreInputs:
     """Read, hash and check every Mimic input of a command, before any run.
 
@@ -553,8 +563,7 @@ def prepare_inputs(spec: CalibrationSpec, hash_cache: Path | None = None) -> Sto
     if missing:
         raise StoreError(
             f"{tree_directory / missing[0]}: {len(missing)} of the {len(names)} tree files the "
-            f"runs read ({merged_input.get('tree_type')}; for lhalo_binary, files "
-            f"{spec.box.first_file}-{spec.box.last_file}) are absent"
+            f"runs read ({_tree_files_read(merged_input, spec)}) are absent"
         )
     a_list = merged_input.get("snapshot_list_file")
     if not isinstance(a_list, str) or not a_list.strip():

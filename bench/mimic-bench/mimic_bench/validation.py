@@ -55,8 +55,9 @@ emulator, refuses an emulator whose recorded reducer-set identity differs from t
 current one, a held-out run whose key is among the emulator's recorded training keys, and a
 held-out set run by another executable than the emulator's training runs (the training executable
 is read from the store records of the runs of the emulator's recorded training sets, through
-:func:`mimic_bench.training.training_data`, since the emulator file records the sets, not the
-executable), computes
+:func:`mimic_bench.training.training_data`, since the emulator file records the sets and runs, not
+the executable; a store whose re-read no longer gives exactly the recorded training runs is
+refused rather than read for other runs' executable), computes
 the measures, writes them to ``<store>/emulators/<id>/validation-<SET>.json`` (replacing an earlier
 validation of the same set, atomically) and prints them per group with their denominators.
 
@@ -77,7 +78,7 @@ from typing import Any, Callable, Sequence
 import numpy as np
 from mimic_bench.calibration_spec import CalibrationSpec, load_calibration_spec
 from mimic_bench.component_contracts import TargetColumn
-from mimic_bench.design import sobol_design, spec_set_names
+from mimic_bench.design import SobolDesignError, sobol_design, spec_set_names
 from mimic_bench.fit_definition import FitDefinition, load_fit_definition
 from mimic_bench.multi_emulator import EMULATORS, MultiEmulator, load_emulator
 from mimic_bench.reduction import reducer_set_identity
@@ -562,21 +563,56 @@ def _current_reducer_identity(spec: CalibrationSpec) -> str:
 
 
 def _training_executable(emulator: MultiEmulator, spec: CalibrationSpec, store: Path) -> str | None:
-    """The executable SHA-256 of an emulator's training runs: the one
-    :func:`mimic_bench.training.training_data` finds in the store records of the runs of the
-    emulator's recorded training sets (None when the records give none).
+    """The executable SHA-256 of the runs an emulator was trained on, from their store records.
+
+    The emulator's recorded training sets are read again through
+    :func:`mimic_bench.training.training_data`, and the runs that read gives (key, set and row id,
+    in order) must be exactly the emulator's recorded training runs: only then is its one
+    executable (None when the records give none) theirs. A store changed since the fit (a run
+    added, re-run or removed, so a row now has another usable run or none) is refused rather than
+    read for another run's executable.
 
     Raises:
-        ValidationError: If the emulator records no training set.
-        TrainingError, SobolDesignError: If those sets' data is refused.
+        ValidationError: If the emulator records no training set or runs, its training sets can
+            no longer be read (a :class:`~mimic_bench.training.TrainingError` or
+            :class:`~mimic_bench.design.SobolDesignError` of the re-read, named), or the re-read
+            gives other runs than the recorded ones.
     """
-    sets = [str(name) for name in emulator.training.get("sets") or []]
-    if not sets:
+    record = emulator.training
+    sets = [str(name) for name in record.get("sets") or []]
+    runs = record.get("runs")
+    if not sets or not isinstance(runs, list) or not runs:
         raise ValidationError(
-            f"emulator {emulator.identity} records no training set, so the executable of its "
-            "training runs cannot be read and the validation is refused"
+            f"emulator {emulator.identity} records no training sets and runs, so the executable "
+            "of its training runs cannot be read and the validation is refused"
         )
-    return training_data(spec, store, sets, columns=list(emulator.supported)).executable_sha256
+    try:
+        recorded = [(str(run["key"]), str(run["set"]), str(run["row_id"])) for run in runs]
+    except (KeyError, TypeError) as exc:
+        raise ValidationError(
+            f"emulator {emulator.identity}: a recorded training run is malformed ({exc!r}), so "
+            "the executable of its training runs cannot be read and the validation is refused"
+        ) from exc
+    try:
+        data = training_data(spec, store, sets, columns=list(emulator.supported))
+    except (TrainingError, SobolDesignError) as exc:
+        raise ValidationError(
+            f"emulator {emulator.identity}: its training sets {sets} can no longer be read from "
+            f"the store ({exc}), so the executable of its training runs cannot be shown and the "
+            "validation is refused"
+        ) from exc
+    now = [(run.key, run.set, run.row_id) for run in data.runs]
+    if now != recorded:
+        changed = sorted({key for key, _, _ in now} ^ {key for key, _, _ in recorded})
+        raise ValidationError(
+            f"emulator {emulator.identity}: its training sets {sets} now give {len(now)} usable "
+            f"row(s), not its {len(recorded)} recorded training run rows (run key(s) "
+            f"{changed or 'unchanged, rows differ'} added, re-run or removed since the fit), so "
+            "the store no longer shows the runs it was trained on and the executable of its "
+            "training runs cannot be shown: the validation is refused (refit it on the store as "
+            "it stands)"
+        )
+    return data.executable_sha256
 
 
 def validate_emulator(
@@ -593,12 +629,11 @@ def validate_emulator(
     Raises:
         ValidationError: If the emulator's recorded reducer-set identity differs from the spec's
             current one, the held-out inputs are not the emulator's, a held-out run's key is among
-            the emulator's training keys (naming it), the emulator records no training set, the
-            held-out runs were made by another executable than its training runs (naming both),
-            or no masked column is usable.
+            the emulator's training keys (naming it), the store no longer shows the emulator's
+            training runs (:func:`_training_executable`), the held-out runs were made by another
+            executable than its training runs (naming both), or no masked column is usable.
         TrainingError, SobolDesignError: If the held-out set or its data is refused (no usable
-            row, or runs of more than one executable, say), or the emulator's training sets'
-            data is (read again for their executable).
+            row, or runs of more than one executable, say).
         ExtensionError: If a column transform breaks its contract.
     """
     current = _current_reducer_identity(spec)
