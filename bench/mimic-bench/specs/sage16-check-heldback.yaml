@@ -41,14 +41,10 @@ statistics:
                 "[11.6595, 11.7525)"]
 
   # The stellar mass density at its six snapshots, each matched row its own point (31 points over
-  # 28 distinct rows). The spec's smd target declares no error column (only y: log10_rho), so no
-  # table error model can read the table's err_minus/err_plus: the error is assumed, 0.1 dex, about
-  # the median (0.11 dex) of the larger table error of the rows the snapshots match. PROVISIONAL.
+  # 28 distinct rows), with the larger of the row's lower and upper log10 errors (the spec's smd
+  # target declares the table's err_minus and err_plus as err_low and err_high).
   - name: smd
     sigma_disc: 0
-    error_model:
-      kind: assumed
-      sigma: 0.1
-      label: "provisional assumed error: the spec's smd target declares no error column; about the median (0.11 dex) of the larger table error of the rows it matches"
+    error_model: {kind: table_log_asymmetric, low: err_minus, high: err_plus}
     mask:
       snapshots: [63, 48, 41, 37, 32, 27]

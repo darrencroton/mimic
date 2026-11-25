@@ -76,8 +76,14 @@ any key is planned or run, so a rebuild, changed tree files or a reducer edit be
 stops the benchmark, naming what changed, without spending a generation of runs or mixing
 builds. Any change to ``run_keys_from`` (a rebuild, changed trees, a reducer edit, an edited
 column transform) gives the benchmark a new directory but not new set names (the swarm hash does
-not cover it): the same seeds reuse the stored sets and stop where a generation diverges, so such
-a benchmark needs new ``--seeds``.
+not cover it). After a rebuild or changed trees the same seeds reuse the stored sets and stop where
+a generation diverges, so such a benchmark needs new ``--seeds``. A reducer edit or a change to
+the scoring code (an edited column transform, or the training code) also makes the region stale:
+its reducer set is not the spec's, or its emulator's recorded training identity (which hashes the
+transforms' and the training code) is not the one its training sets give under the current code,
+and the benchmark refuses it before any run. The remedy is to refit the emulator (``emulate``) and
+recompute the region with its posterior (``region --posterior``); new ``--seeds`` alone would
+reuse the stale region.
 
 A swarm that cannot go on stops the benchmark (:class:`BenchmarkStopped`, exit 2, naming the seed,
 the generation and why, ``benchmark.json`` not written; the sets and runs stored so far remain and
@@ -110,7 +116,12 @@ region directory without ``region.json``, ``posterior.json`` and ``posterior-dra
 --posterior`` writes them), a region of another fit definition or emulator, a posterior whose
 recorded region or draws file is not the one on disk, a region recorded for another spec file (its
 SHA-256) or another reducer-set identity than the spec now gives, a region SubSteps value the spec's
-rows cannot carry, and an emulator that is not stored and verified. It runs three swarms one after
+rows cannot carry, an emulator that is not stored and verified, and a stale emulator: one whose
+recorded training identity is not the one its recorded training sets give now under the current
+code (:func:`mimic_bench.region.emulator_training`, the check a region applies when it is computed:
+a changed run, reduction, column transform or training code), the identity and both values named
+(the region's fit-definition identity is checked against the current one, which hashes the fit
+code, too). It runs three swarms one after
 another (the store lock is exclusive and not re-entrant), chooses the best of all (the lowest score;
 the earlier on a tie), labels it by the consistency rule, breaks its score down over the fit's
 statistics, and judges agreement over the parameters :func:`mimic_bench.posterior.classify` flags
@@ -122,7 +133,12 @@ thresholds, and what fixes its runs and scores (``run_keys_from``): the executab
 ``inputs_sha256`` (the tree files and scale factors), the reducer-set identity and the scoring
 code's SHA-256 (:func:`settings_hash`), so a rebuilt Mimic, changed trees, a reducer edit or an
 edited column transform write a new directory rather than replacing a ``benchmark.json`` of other
-runs or scores; such a change needs new ``--seeds`` too (see above). ``benchmarks/`` is outside the
+runs or scores; a rebuild or changed trees then need new ``--seeds``, and a reducer edit or an
+edited column transform a refitted emulator and a recomputed region (see above). Each input file
+(the spec, fit-definition, region, posterior and draws files) is recorded beside its SHA-256 by
+one canonical spelling (:func:`canonical_spelling`: resolved, each component as its parent
+directory lists it, relative to the store when inside it), so a rerun naming the same files through
+other spellings writes the same bytes. ``benchmarks/`` is outside the
 store's manifest (which covers ``runs/`` and ``designs/``): the file records the SHA-256 of the
 spec, fit-definition, region, posterior and draws files. Its content is deterministic in its inputs
 (no wall time, no worker count, no per-invocation outcome), so a rerun rewrites the same bytes and a
@@ -169,8 +185,9 @@ The confirm command (:func:`confirm_command`, ``mimic-bench.py confirm --spec S 
 The spec is loaded and its box replaced in memory (:func:`mimic_bench.calibration_spec.with_box`,
 refused, exit 1, when the box is not within the simulation's files or is the spec's own). The point
 is the one ``benchmark.json`` records (:func:`read_benchmark_best`: the file must be the
-``benchmark.json`` the spec's store holds in its directory, by resolved path and bytes, of the same
-spec file): a one-row proposed set ``cf-<h>`` (:func:`confirm_set_name`, ``<h>`` the first 12 hex
+``benchmark.json`` the spec's store holds in its directory, the same file however it is spelled
+(:meth:`pathlib.Path.samefile`) and the same bytes, of the same spec file): a one-row proposed set
+``cf-<h>`` (:func:`confirm_set_name`, ``<h>`` the first 12 hex
 digits of the SHA-256 of the canonical JSON of the benchmark file's SHA-256 and the box,
 :func:`confirm_hash`) built from its recorded unit coordinates at the benchmark's SubSteps
 (:func:`confirm_design`), so its physical values are the benchmark run's bit for bit (checked) and,
@@ -180,8 +197,10 @@ the declared box the run has its own key (the box is in the key) and its own red
 (the volume is in it). Before the set is stored, the best run's columns on the spec's box are read
 (refused, exit 1, when it is not stored, verified and reduced) and the declared box's inputs are
 hashed; a ``confirm-<h>.json`` already written for a run planned with another executable, inputs or
-reducer set is refused then (exit 1, nothing run), not after the run. The set is stored
-(:func:`~mimic_bench.store.store_proposed_set`) and run through the store
+reducer set, or one that is not a confirmation file (not JSON, not a JSON object, or without a
+``runs.box`` mapping), is refused then (exit 1, nothing run), not after the run. ``--timeout-s`` is
+checked as the run command checks it (positive; exit 2, a usage mistake) before anything else. The
+set is stored (:func:`~mimic_bench.store.store_proposed_set`) and run through the store
 (:func:`~mimic_bench.store.run_set` on the box-overridden spec, checked to plan its key with the
 executable, inputs and reducer set hashed before), with the same lock sequence as a swarm's
 generation; a stored run is reused, and a key whose latest attempt failed is run again as a new
@@ -210,7 +229,9 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+import os
 import re
+import unicodedata
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Mapping, Sequence
@@ -251,7 +272,8 @@ from mimic_bench.posterior import (
 )
 from mimic_bench.provenance import sha256_bytes
 from mimic_bench.reduction import reducer_set_identity
-from mimic_bench.region import REGION_JSON, read_region
+from mimic_bench.region import REGION_JSON, RegionError, emulator_training, read_region
+from mimic_bench.sensitivity import SensitivityError
 from mimic_bench.store import (
     DESIGNS,
     EXIT_OK,
@@ -264,6 +286,8 @@ from mimic_bench.store import (
     StoreLock,
     StoreLockedError,
     _write_atomic,
+    check_run_arguments,
+    malformed_record,
     plan_runs,
     prepare_inputs,
     read_record,
@@ -1145,6 +1169,31 @@ def check_region_reducer(region: RegionRecord, reducer_identity: str) -> None:
     _check_reducer(str(region.path), region.document.get("reducer_set_identity"), reducer_identity)
 
 
+def check_emulator_current(spec: CalibrationSpec, region: RegionRecord, emulator: Any) -> None:
+    """Refuse a region whose emulator is stale under the current code: its recorded training
+    identity is not the one its recorded training sets give now
+    (:func:`mimic_bench.region.emulator_training`, the check a region applies when it is
+    computed), or it was fitted under another reducer set or inputs. The caller holds the store
+    lock.
+
+    Raises:
+        BenchmarkError: Naming the region, the identity and both values (the
+            :class:`~mimic_bench.region.RegionError` or
+            :class:`~mimic_bench.sensitivity.SensitivityError` it comes from kept as its cause),
+            and the remedy: refit the emulator and recompute the region, since new ``--seeds``
+            alone would reuse the stale region.
+        TrainingError, SobolDesignError: If the emulator's training sets cannot be read.
+    """
+    try:
+        emulator_training(spec, spec.store, emulator)
+    except (RegionError, SensitivityError) as exc:
+        raise BenchmarkError(
+            f"{region.path}: the region's emulator is stale under the current code ({exc}); "
+            "refit the emulator (emulate) and recompute the region with its posterior (region "
+            "--posterior): new --seeds alone would reuse the stale region"
+        ) from exc
+
+
 def load_region_inputs(
     directory: Path,
     spec: CalibrationSpec,
@@ -1462,13 +1511,18 @@ def _drawn_substeps(spec: CalibrationSpec, substeps: int) -> list[float]:
 
 def _failure_reason(store: Path, key: str, fallback: str | None) -> str:
     """A failed key's reason from the store's record of its latest attempt (the same text on a
-    rerun, where the key is skipped), else the run command's own."""
+    rerun, where the key is skipped), else the run command's own. A record whose attempts cannot
+    be read gives the store's ``malformed run record: <path>`` reason
+    (:func:`mimic_bench.store.malformed_record`), as the run command reports it."""
     record = read_record(store, key)
-    attempts = (record or {}).get("attempts") or []
-    if attempts:
-        failures = "; ".join(attempts[-1].get("failures") or []) or "no failure recorded"
-        return f"{attempts[-1].get('status')}: {failures}"
-    return fallback or "failed"
+    if record is None:
+        return fallback or "failed"
+    malformed = malformed_record(store, key, record)
+    if malformed is not None:
+        return malformed
+    attempt = record["attempts"][-1]
+    failures = "; ".join(attempt.get("failures") or []) or "no failure recorded"
+    return f"{attempt['status']}: {failures}"
 
 
 KEY_FIELDS = ("executable_sha256", "inputs_sha256", "reducer_set_identity")
@@ -1491,6 +1545,8 @@ def planned_keys(spec: CalibrationSpec) -> dict[str, str]:
 
     Raises:
         StoreError, RunFileError, CaptureError, StatisticError: As ``prepare_inputs``.
+        TreeLayoutError: If the run's ``tree_type`` is one whose tree files the bench cannot
+            name (a refused input, exit 1).
     """
     inputs = prepare_inputs(spec, spec.store / INPUTS_HASH_CACHE)
     return {
@@ -1905,8 +1961,11 @@ def settings_hash(
     executable's SHA-256, ``inputs_sha256``, the reducer-set identity and the scoring code's
     SHA-256), so a rebuilt Mimic, changed tree files, a reducer edit or an edited column transform
     give a new directory rather than replacing a ``benchmark.json``. The swarm hash, and so the set
-    names, does not cover them: after any such change the same seeds would reuse the stored sets
-    and stop where a generation diverges, so such a benchmark needs new ``--seeds``."""
+    names, does not cover them: after a rebuild or changed trees the same seeds would reuse the
+    stored sets and stop where a generation diverges, so such a benchmark needs new ``--seeds``;
+    after a reducer edit or an edited column transform the region itself is stale (the benchmark
+    refuses it), so refit the emulator and recompute the region, since new ``--seeds`` alone would
+    reuse the stale region."""
     document = {
         "keys": dict(keys),
         "region_sha256": region_sha256,
@@ -1963,6 +2022,45 @@ def _file_sha256(path: Path) -> str:
     return sha256_bytes(_read_bytes(Path(path)))
 
 
+def _caseless(name: str) -> str:
+    """A name's canonical caseless form (NFD, case fold, NFD): equal for two spellings that
+    differ only in case or Unicode normalisation (the rule
+    :mod:`mimic_bench.extensions` applies to an extension file's path)."""
+    return unicodedata.normalize("NFD", unicodedata.normalize("NFD", name).casefold())
+
+
+def _listed_spelling(path: Path) -> Path:
+    """An absolute path with each component replaced by its spelling in its parent directory's
+    listing: the component itself when listed, else the one listed name it matches caselessly
+    (:func:`_caseless`), else the component as given (a parent that cannot be listed, or no
+    single match)."""
+    parent = Path(path.anchor)
+    for component in path.parts[1:]:
+        try:
+            names = os.listdir(parent)
+        except OSError:
+            names = []
+        if component not in names:
+            matches = [name for name in names if _caseless(name) == _caseless(component)]
+            component = matches[0] if len(matches) == 1 else component
+        parent = parent / component
+    return parent
+
+
+def canonical_spelling(path: Path, store: Path) -> str:
+    """The one spelling ``benchmark.json`` records an input file by: the path resolved
+    (:meth:`pathlib.Path.resolve`, which settles a relative path and symlinks), then each
+    component replaced by its spelling in its parent directory's listing (which settles case and
+    Unicode normalisation on a filesystem that ignores them), then made relative to the store
+    (spelled the same way) when it lies inside it, as a POSIX path. Two spellings of one file give
+    one string, so a rerun naming the same files differently writes the same bytes."""
+    spelled = _listed_spelling(Path(path).resolve())
+    base = _listed_spelling(Path(store).resolve())
+    if spelled.is_relative_to(base):
+        return spelled.relative_to(base).as_posix()
+    return spelled.as_posix()
+
+
 def benchmark_document(
     spec: CalibrationSpec,
     fit: FitDefinition,
@@ -1978,23 +2076,28 @@ def benchmark_document(
     classes: Sequence[ParameterClass],
     agreed: Agreement,
 ) -> dict[str, Any]:
-    """``benchmark.json``'s content (deterministic in its inputs; see the module docstring)."""
+    """``benchmark.json``'s content (deterministic in its inputs; see the module docstring): each
+    input file by its :func:`canonical_spelling` beside its SHA-256."""
     names = region.names
     failed = [point for swarm in swarms for point in swarm.failed]
+
+    def spelled(path: Path) -> str:
+        return canonical_spelling(path, spec.store)
+
     return {
         "format_version": FORMAT_VERSION,
-        "spec": {"source": str(spec.source), "sha256": _file_sha256(spec.source)},
+        "spec": {"source": spelled(spec.source), "sha256": _file_sha256(spec.source)},
         "reducer_set_identity": reducer_identity,
         "fit_definition": {
             "name": fit.name,
-            "source": str(fit.source),
+            "source": spelled(fit.source),
             "sha256": _file_sha256(fit.source),
             "identity": fit.identity,
             "implausibility_cut": float(fit.implausibility_cut),
         },
         "emulator": emulator,
         "region": {
-            "file": str(region.path),
+            "file": spelled(region.path),
             "sha256": region.sha256,
             "settings": region.document.get("settings"),
             "training": region.document.get("training"),
@@ -2004,9 +2107,9 @@ def benchmark_document(
             },
         },
         "posterior": {
-            "file": str(posterior.path),
+            "file": spelled(posterior.path),
             "sha256": posterior.sha256,
-            "draws": {"file": str(posterior.draws_path), "sha256": posterior.draws_sha256},
+            "draws": {"file": spelled(posterior.draws_path), "sha256": posterior.draws_sha256},
             "levels": list(posterior.levels),
             "settings": posterior.document.get("settings"),
         },
@@ -2070,8 +2173,9 @@ def benchmark_command(
     Raises:
         CalibrationSpecError, MetadataError, ExtensionError: If the spec is refused.
         FitDefinitionError: If the fit definition is refused.
-        BenchmarkError: If a setting, the region directory or its files are refused (before any
-            run).
+        BenchmarkError: If a setting, the region directory or its files are refused, or the
+            region's emulator is stale under the current code (:func:`check_emulator_current`;
+            all before any run).
         RegionError: If ``region.json`` is not a region record.
         EmulatorError: If the emulator is unknown or fails verification.
         PosteriorError: If the posterior's levels lack the 68% or 90% interval.
@@ -2095,7 +2199,7 @@ def benchmark_command(
         keys = planned_keys(spec)
         identity = keys["reducer_set_identity"]
         check_region_reducer(region, identity)
-        load_emulator(store, emulator_id)
+        check_emulator_current(spec, region, load_emulator(store, emulator_id))
     keys["scoring_code_sha256"] = scoring_code_sha256(spec, fit)
     parameters = spec.parameters.searched
     size = default_size(len(parameters)) if size is None else size
@@ -2542,7 +2646,9 @@ def read_benchmark_best(path: Path, spec: CalibrationSpec) -> BenchmarkBest:
             search the spec's parameters, records no unit coordinate in [0, 1], finite physical
             value or positive SubSteps for each, names no benchmark directory (its fit identity
             and settings hash), or is not the ``benchmark.json`` the spec's store holds in that
-            directory (its resolved path and its bytes compared: a copy elsewhere is refused).
+            directory (the same file, whatever its spelling: :meth:`pathlib.Path.samefile`, so a
+            relative, symlinked or case-variant path to it is accepted; and its bytes compared:
+            a copy elsewhere is refused).
     """
     path = Path(path)
     key, digest = _benchmark_best_key(path, spec)
@@ -2577,7 +2683,10 @@ def read_benchmark_best(path: Path, spec: CalibrationSpec) -> BenchmarkBest:
         raise BenchmarkError(f"{path}: records no fit identity and settings hash")
     directory = benchmark_directory(spec.store, fit_identity, digest12)
     held = directory / BENCHMARK_JSON
-    same_file = held.is_file() and path.resolve() == held.resolve()
+    try:
+        same_file = held.is_file() and path.samefile(held)
+    except OSError:
+        same_file = False
     if not same_file or _file_sha256(held) != digest:
         raise BenchmarkError(
             f"{path}: not the benchmark.json the spec's store holds at {held} (a confirmation "
@@ -2817,16 +2926,26 @@ def _refuse_other_confirmation(path: Path, expected: Mapping[str, str]) -> None:
     ``expected`` (its comparison would differ, and a written confirmation is never replaced).
 
     Raises:
-        BenchmarkError: If the file exists and is not a confirmation, or records another value.
+        BenchmarkError: If the file exists and is not a confirmation file (not JSON, not a JSON
+            object, or without a ``runs.box`` mapping), or records another value.
     """
     if not path.exists():
         return
     try:
-        recorded = json.loads(_read_bytes(path).decode("utf-8"))["runs"]["box"]
-        if not isinstance(recorded, dict):
-            raise TypeError("runs.box is not a mapping")
-    except (UnicodeDecodeError, ValueError, KeyError, TypeError) as exc:
-        raise BenchmarkError(f"{path}: exists and is not a confirmation file ({exc!r})") from exc
+        document = json.loads(_read_bytes(path).decode("utf-8"))
+    except (UnicodeDecodeError, ValueError) as exc:
+        raise BenchmarkError(
+            f"{path}: exists and is not a confirmation file (not JSON: {exc})"
+        ) from exc
+    if not isinstance(document, dict):
+        raise BenchmarkError(
+            f"{path}: exists and is not a confirmation file (not a JSON object but a "
+            f"{type(document).__name__})"
+        )
+    runs = document.get("runs")
+    recorded = runs.get("box") if isinstance(runs, dict) else None
+    if not isinstance(recorded, dict):
+        raise BenchmarkError(f"{path}: exists and is not a confirmation file (no runs.box mapping)")
     differing = [name for name, value in expected.items() if recorded.get(name) != value]
     if differing:
         raise BenchmarkError(
@@ -2866,14 +2985,17 @@ def confirm_command(
         TrainingError: If the benchmark's best run is not stored, not verified or has no
             reduction under the spec's reducer set (before any set is stored).
         StoreLockedError: If the store is locked before the set is stored.
-        StoreError: If the executable is missing or an input of either box cannot be read, or
-            the run command stops on a changed input (``PlannedKeysChanged`` among them).
+        StoreError: If ``timeout_s`` is not positive (a usage mistake, checked first, before
+            anything is stored), the executable is missing or an input of either box cannot be
+            read, or the run command stops on a changed input (``PlannedKeysChanged`` among
+            them).
         BenchmarkStopped: If, after the set is stored, the store is locked between the steps or
             the run command refuses the set, the run fails, has no reduction or cannot be read or
             compared (a column transform's refusal among them), or ``confirm-<h>.json`` already
             holds a comparison of other content (exit 2).
         BenchmarkInterrupted: If SIGINT or SIGTERM halted the run.
     """
+    check_run_arguments(1, timeout_s, None)  # the run's own check, before anything is stored
     spec = load_calibration_spec(Path(spec_path), Path(repo_root))
     store = spec.store
     if not store.is_dir():

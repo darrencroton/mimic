@@ -102,7 +102,14 @@ Rules, for each key a command needs:
   ``failed_reduction``), ``unverified`` after an ``interrupted``, ``verified`` or
   reduction-only ``failed`` attempt (a first failure of the run). A ``verified`` latest attempt
   is never skipped, whatever ``reduction_failures`` holds from earlier attempts;
+* a readable record whose attempts cannot be read (``attempts`` missing, empty or not a list, or
+  an entry that is not a mapping, has no string ``status`` or has ``failures`` that are not a list
+  of strings; :func:`malformed_record`) is a failed key, reported as ``malformed run record:
+  <path>`` with the remedy (archive the record by hand), and the command exits 2; it is never
+  re-run, even with ``--retry-failed``, and its record is left byte-unchanged, since a new attempt
+  would append to, or overwrite, a history that cannot be read;
 * a key with no record is run; a leftover ``output/<key>/`` or a ``runs/<key>/`` without a record,
+  or with a ``record.json`` that cannot be read at all (not JSON, not an object, another key's),
   from an interrupted run, is removed before the key runs, never trusted.
 
 Each key is run at most once per command, by one worker, so two workers never write the same
@@ -284,13 +291,18 @@ def _canonical(document: Any) -> str:
     return json.dumps(document, sort_keys=True, separators=(",", ":"), allow_nan=False)
 
 
-def _write_atomic(path: Path, data: bytes) -> None:
+def write_atomic(path: Path, data: bytes) -> None:
     """Write ``data`` to ``path`` through a hidden temporary file in the same directory and a
     rename, so a reader (or a crash) never sees a partial file."""
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.parent / f".{path.name}.{os.getpid()}.{threading.get_ident()}.tmp"
     temporary.write_bytes(data)
     os.replace(temporary, path)
+
+
+_write_atomic = write_atomic
+"""The name this module's own writes, and the other modules that import it, use for
+:func:`write_atomic`."""
 
 
 def _write_json(path: Path, document: Any) -> None:
@@ -772,7 +784,10 @@ def verify_stored_run(
 
 
 def read_record(store: Path, key: str) -> dict | None:
-    """A key's ``record.json``, or None when it is absent or unreadable (a partial run)."""
+    """A key's ``record.json``, or None when it is absent or cannot be read at all (not a file,
+    not JSON, not an object, or another key's): a partial run, which the ``run`` command clears
+    and runs (:meth:`StoreCommand._run`). A record it returns may still hold attempts that cannot
+    be read (:func:`malformed_record`), which is another case: never cleared, never re-run."""
     path = Path(store) / RUNS / key / RECORD
     try:
         record = json.loads(path.read_text())
@@ -783,10 +798,58 @@ def read_record(store: Path, key: str) -> dict | None:
     return record
 
 
+MALFORMED_RECORD = "malformed run record"
+"""The reason a readable record whose attempts cannot be read is a failed key
+(:func:`malformed_record`)."""
+
+
+def attempts_problem(record: Mapping[str, Any]) -> str | None:
+    """Why a readable record's ``attempts`` cannot be read, or None when they can: missing, not
+    a list, empty, or holding an entry that is not a mapping, has no string ``status`` or has
+    ``failures`` that are not a list of strings (the fields every reader of an attempt reads).
+    Every attempt is checked, not only the latest: the run executor reads them all."""
+    if "attempts" not in record:
+        return "it has no attempts"
+    attempts = record["attempts"]
+    if not isinstance(attempts, list):
+        return f"its attempts are a {type(attempts).__name__}, not a list"
+    if not attempts:
+        return "its attempts are empty"
+    for number, attempt in enumerate(attempts):
+        if not isinstance(attempt, Mapping):
+            return f"attempt {number} is a {type(attempt).__name__}, not a mapping"
+        if not isinstance(attempt.get("status"), str):
+            return f"attempt {number} has no status"
+        failures = attempt.get("failures")
+        if failures is not None and (
+            not isinstance(failures, list) or not all(isinstance(f, str) for f in failures)
+        ):
+            return f"attempt {number}'s failures are not a list of strings"
+    return None
+
+
+def malformed_record(store: Path, key: str, record: Mapping[str, Any]) -> str | None:
+    """The failure reason of a readable record whose attempts cannot be read
+    (:func:`attempts_problem`), or None when they can. The reason starts ``malformed run record:
+    <path>`` and states the remedy: such a key is a failed key wherever a record's attempts are
+    read, and never re-run, even with ``--retry-failed``, since a new attempt would append to (or
+    overwrite) a history that cannot be read; the record is archived by hand."""
+    problem = attempts_problem(record)
+    if problem is None:
+        return None
+    path = Path(store) / RUNS / key / RECORD
+    return (
+        f"{MALFORMED_RECORD}: {path} ({problem}); its history cannot be read, so the key is "
+        f"never re-run: archive {path.parent} by hand (move it out of the store) to run it again"
+    )
+
+
 def latest_status(record: Mapping[str, Any] | None) -> str | None:
-    """The status of a record's latest attempt, or None when it has none."""
-    attempts = (record or {}).get("attempts") or []
-    return attempts[-1].get("status") if attempts else None
+    """The status of a record's latest attempt, or None when it has none or its attempts cannot
+    be read (:func:`attempts_problem`; the callers that act on a record check that first)."""
+    if not record or attempts_problem(record) is not None:
+        return None
+    return record["attempts"][-1]["status"]
 
 
 def _new_record(planned: PlannedRun) -> dict[str, Any]:
@@ -1137,6 +1200,95 @@ def stored_design(spec: CalibrationSpec, store: Path, set_name: str) -> SobolDes
     return stored
 
 
+def check_proposed_name(spec: CalibrationSpec, set_name: str) -> None:
+    """Refuse a name a proposed set cannot be stored under, writing nothing: one outside
+    :data:`SET_NAME_PATTERN` (:func:`check_set_name`), a spec set's name or one differing from a
+    spec set's only in case (:func:`~mimic_bench.design.refuse_spec_set_name`), or one differing
+    only in case from a set stored in the spec's store (a case-insensitive filesystem would give
+    both one file). The name refusals of :func:`check_proposed_set`, for a caller that has no
+    design yet (a wave's names, checked before its region is computed).
+
+    Raises:
+        SobolDesignError: Naming the rule.
+    """
+    check_set_name(spec, set_name)
+    refuse_spec_set_name(spec, set_name)
+    _refuse_case_variant(spec.store, set_name)
+
+
+@dataclass(frozen=True)
+class ProposedSetCheck:
+    """What :func:`check_proposed_set` found for a proposed set it accepts.
+
+    Attributes:
+        record: The ``<set>.json`` the set is stored with (:func:`_proposed_record`).
+        stored: The set already stored under the name with its JSON, equal to the new one but for
+            ``keep`` (nothing is to be written), or None.
+        left: A CSV left without its JSON (an interrupted store), in the form the store writes and
+            equal to the new set but for ``keep`` (only the JSON is to be written), or None.
+    """
+
+    record: dict[str, Any]
+    stored: SobolDesign | None
+    left: SobolDesign | None
+
+
+def check_proposed_set(
+    spec: CalibrationSpec,
+    set_name: str,
+    design: SobolDesign,
+    provenance: Mapping[str, Any],
+) -> ProposedSetCheck:
+    """Every refusal :func:`store_proposed_design` applies to a proposed set, writing nothing (the
+    caller holds the store lock): the name (:func:`check_proposed_name`, and the design's own
+    name), the rows (:func:`_check_proposed_rows`: the ones the spec maps their unit coordinates
+    to, bit for bit), the provenance (:func:`_proposed_record`: a mapping canonical JSON can
+    write), and a set already stored under the name: accepted only when its CSV equals the new
+    one but for ``keep``; a CSV left without its JSON only when it is also in the form the store
+    writes. The one home of these rules: the store and a wave's check before either of its sets is
+    stored (:func:`mimic_bench.region.check_storable`) both call it.
+
+    Returns:
+        The record to write, and the set already stored or the CSV left without its JSON.
+
+    Raises:
+        SobolDesignError: Naming the rule that refuses the set or its provenance.
+    """
+    check_proposed_name(spec, set_name)
+    if design.set_name != set_name:
+        raise SobolDesignError(
+            f"proposed design {design.set_name!r} cannot be stored as set {set_name!r}"
+        )
+    _check_proposed_rows(spec, design, f"proposed set {set_name!r}")
+    record = _proposed_record(spec, design, provenance)
+    directory = spec.store / DESIGNS
+    csv_path = directory / f"{set_name}.csv"
+    json_path = directory / f"{set_name}.json"
+    new = _keep_zero_bytes(design)
+    if json_path.exists():
+        existing = stored_design(spec, spec.store, set_name)
+        if _keep_zero_bytes(existing) != new:
+            raise SobolDesignError(
+                f"{csv_path}: a different proposed set is already stored as {set_name!r}; a "
+                "proposed set is never overwritten, so give the new one another name"
+            )
+        return ProposedSetCheck(record, existing, None)
+    if csv_path.exists():
+        left = parse_sobol_design(csv_path)
+        if csv_path.read_bytes() != sobol_design_text(left).encode("utf-8"):
+            raise SobolDesignError(
+                f"{csv_path}: is left without its provenance {json_path.name} and is not in the "
+                "form the store writes (an edited file), so it is refused"
+            )
+        if _keep_zero_bytes(left) != new:
+            raise SobolDesignError(
+                f"{csv_path}: holds another design without its provenance {json_path.name}; a "
+                "proposed set is never overwritten, so it is refused"
+            )
+        return ProposedSetCheck(record, None, left)
+    return ProposedSetCheck(record, None, None)
+
+
 def store_proposed_design(
     spec: CalibrationSpec,
     set_name: str,
@@ -1151,8 +1303,9 @@ def store_proposed_design(
     every ``keep`` 0, the spec's source and design seed, ``provenance`` as canonical JSON (the
     caller records there the file and SHA-256 the points were drawn from, the seed given to
     :func:`~mimic_bench.design.proposed_design` and the settings), and the numpy and scipy
-    versions). The design must be the one the spec maps its unit coordinates to
-    (:func:`_check_proposed_rows`). A set already stored under the name is accepted only when its
+    versions). Every refusal is :func:`check_proposed_set`'s, made before anything is written:
+    the design must be the one the spec maps its unit coordinates to
+    (:func:`_check_proposed_rows`); a set already stored under the name is accepted only when its
     CSV bytes equal the new ones but for ``keep``, and nothing is written; otherwise it is
     refused: a proposed set is never overwritten. A CSV left without its JSON (an interrupted
     store) is completed only when it is in the form the store writes and equals the new set but
@@ -1173,47 +1326,19 @@ def store_proposed_design(
     Raises:
         SobolDesignError: If any rule above refuses the set or its provenance.
     """
-    check_set_name(spec, set_name)
-    refuse_spec_set_name(spec, set_name)
-    if design.set_name != set_name:
-        raise SobolDesignError(
-            f"proposed design {design.set_name!r} cannot be stored as set {set_name!r}"
-        )
-    _refuse_case_variant(spec.store, set_name)
-    _check_proposed_rows(spec, design, f"proposed set {set_name!r}")
-    record = _proposed_record(spec, design, provenance)
-    directory = spec.store / DESIGNS
-    csv_path = directory / f"{set_name}.csv"
-    json_path = directory / f"{set_name}.json"
-    new = _keep_zero_bytes(design)
-    if json_path.exists():
-        existing = stored_design(spec, spec.store, set_name)
-        if _keep_zero_bytes(existing) != new:
-            raise SobolDesignError(
-                f"{csv_path}: a different proposed set is already stored as {set_name!r}; a "
-                "proposed set is never overwritten, so give the new one another name"
-            )
+    checked = check_proposed_set(spec, set_name, design, provenance)
+    if checked.stored is not None:
         report(f"design {set_name}: the proposed set is already stored, unchanged")
-        return existing
-    if csv_path.exists():
-        stored = parse_sobol_design(csv_path)
-        if csv_path.read_bytes() != sobol_design_text(stored).encode("utf-8"):
-            raise SobolDesignError(
-                f"{csv_path}: is left without its provenance {json_path.name} and is not in the "
-                "form the store writes (an edited file), so it is refused"
-            )
-        if _keep_zero_bytes(stored) != new:
-            raise SobolDesignError(
-                f"{csv_path}: holds another design without its provenance {json_path.name}; a "
-                "proposed set is never overwritten, so it is refused"
-            )
-        design = stored
+        return checked.stored
+    directory = spec.store / DESIGNS
+    if checked.left is not None:
+        design = checked.left
     else:
-        _write_atomic(csv_path, sobol_design_text(design).encode("utf-8"))
-    _write_json(json_path, record)
+        write_atomic(directory / f"{set_name}.csv", sobol_design_text(design).encode("utf-8"))
+    _write_json(directory / f"{set_name}.json", checked.record)
     report(
         f"design {set_name}: stored proposed set, {len(design.rows)} rows, CSV SHA-256 "
-        f"{record['csv_sha256'][:12]}"
+        f"{checked.record['csv_sha256'][:12]}"
     )
     return design
 
@@ -1366,8 +1491,12 @@ class StoreCommand:
         self.fatal: list[str] = []
         self._builds: dict[str, tuple[Any, Any, str]] = {}
         for record in self._records():
-            fields = record.get("key_fields") or {}
-            for attempt in record.get("attempts") or []:
+            if malformed_record(self.store, record["key"], record) is not None:
+                # Its builds are not trusted; its key is a failed key when a command plans it.
+                continue
+            fields = record.get("key_fields")
+            fields = fields if isinstance(fields, Mapping) else {}
+            for attempt in record["attempts"]:
                 if attempt.get("status") == VERIFIED:
                     self._builds.setdefault(
                         fields.get("executable_sha256"),
@@ -1394,7 +1523,10 @@ class StoreCommand:
         ``failed_reduction`` is the command's reducer-set identity. An ``unverified``,
         ``interrupted`` or ``verified`` latest attempt, and one ``failed`` only by a reduction
         under another identity, are not failures here; the record-wide ``reduction_failures``
-        map is never consulted."""
+        map is never consulted. A record whose attempts cannot be read (:func:`malformed_record`)
+        is a failure here."""
+        if attempts_problem(record) is not None:
+            return True
         attempt = record["attempts"][-1]
         return attempt.get("status") == FAILED and attempt.get("failed_reduction") in (
             None,
@@ -1404,7 +1536,10 @@ class StoreCommand:
     @staticmethod
     def _run_passed(record: Mapping[str, Any]) -> bool:
         """Whether the latest attempt passed Mimic's checks and every other check of the run:
-        ``verified``, or ``failed`` only because its reduction failed."""
+        ``verified``, or ``failed`` only because its reduction failed. A record whose attempts
+        cannot be read (:func:`malformed_record`) did not pass."""
+        if attempts_problem(record) is not None:
+            return False
         attempt = record["attempts"][-1]
         status = attempt.get("status")
         return status == VERIFIED or (
@@ -1412,12 +1547,21 @@ class StoreCommand:
         )
 
     def process(self, planned: PlannedRun) -> Outcome:
-        """Bring one key to a verified run reduced under the command's reducer set."""
+        """Bring one key to a verified run reduced under the command's reducer set.
+
+        A record :func:`read_record` cannot read at all is a partial run, cleared and run
+        (:meth:`_run`). A readable record whose attempts cannot be read
+        (:func:`malformed_record`) is a failed key, reported with its reason, never re-run (with
+        ``--retry-failed`` too) and left byte-unchanged: a new attempt would append to, or
+        overwrite, a history that cannot be read."""
         record = read_record(self.store, planned.key)
+        if record is None:
+            return self._run(planned, None, None)
+        malformed = malformed_record(self.store, planned.key, record)
+        if malformed is not None:
+            return Outcome(planned.key, "failed", [f"{planned.key}: {malformed}"])
         status = latest_status(record)
         output = self.store / OUTPUT / planned.key
-        if record is None or status is None:
-            return self._run(planned, None, None)
         failures = "; ".join(record["attempts"][-1].get("failures") or []) or status
         # Reused whenever the latest attempt's run passed: a reduction is written only after
         # Mimic's checks passed, and another identity's reduction failure does not undo it.
@@ -1504,7 +1648,11 @@ class StoreCommand:
         latest attempt ``failed`` only by a reduction under another identity whose reduction now
         succeeds is recorded ``verified``, its earlier failures appended to ``recovered``. A
         halted runner (a signal or a fatal check) leaves the kept output and its
-        record untouched."""
+        record untouched, as is a record whose attempts cannot be read (:func:`malformed_record`;
+        the key failed)."""
+        malformed = malformed_record(self.store, planned.key, record)
+        if malformed is not None:
+            return Outcome(planned.key, "failed", [f"{planned.key}: {malformed}"])
         if self.runner.reason is not None:
             return Outcome(planned.key, "failed", [f"{planned.key}: not run: {self.runner.reason}"])
         output = self.store / OUTPUT / planned.key
@@ -1547,8 +1695,16 @@ class StoreCommand:
         return Outcome(planned.key, "reduced")
 
     def _run(self, planned: PlannedRun, record: dict | None, reason: str | None) -> Outcome:
-        """Run Mimic for a key as a new attempt, then verify, check, reduce and record it."""
+        """Run Mimic for a key as a new attempt, then verify, check, reduce and record it.
+
+        ``record`` None is a key with no readable record: a leftover run directory is cleared
+        first. A record whose attempts cannot be read (:func:`malformed_record`) is never run
+        here (:meth:`process` reports it failed); this refuses it again, writing nothing."""
         key = planned.key
+        if record is not None:
+            malformed = malformed_record(self.store, key, record)
+            if malformed is not None:
+                return Outcome(key, "failed", [f"{key}: {malformed}"])
         messages = [f"{key}: {reason}"] if reason else []
         if self.runner.reason is not None:
             return Outcome(key, "failed", [*messages, f"{key}: not run: {self.runner.reason}"])
@@ -1674,7 +1830,12 @@ class StoreCommand:
         keep_output: bool,
         messages: list[str],
     ) -> Outcome:
-        """Record an attempt, delete or keep the raw output, and write the manifest."""
+        """Record an attempt, delete or keep the raw output, and write the manifest. A record
+        whose attempts cannot be read (:func:`malformed_record`) is left unchanged, the key
+        failed."""
+        if record.get("attempts") != [] and attempts_problem(record) is not None:
+            malformed = malformed_record(self.store, planned.key, record)
+            return Outcome(planned.key, "failed", [*messages, f"{planned.key}: {malformed}"])
         _add_rows(record, planned.rows)
         record["attempts"].append(attempt)
         _summarise(record)
@@ -1698,8 +1859,13 @@ def report_held_fixed(spec: CalibrationSpec, report: Callable[[str], None]) -> N
         report(f"  {held.key} = {held.value!r} ({held.reason})")
 
 
-def _check_arguments(workers: int, timeout_s: float, keep: int | None) -> None:
-    """Refuse an unusable worker count, timeout or keep count (exit 2, a usage mistake)."""
+def check_run_arguments(workers: int, timeout_s: float, keep: int | None) -> None:
+    """Refuse an unusable worker count, timeout or keep count (exit 2, a usage mistake); a caller
+    that runs a set later (``confirm``) checks its arguments with it before storing anything.
+
+    Raises:
+        StoreError: Naming the option and the value.
+    """
     if isinstance(workers, bool) or not isinstance(workers, int) or workers < 1:
         raise StoreError(f"--workers: must be a positive integer, found {workers!r}")
     if not timeout_s > 0:
@@ -1758,7 +1924,7 @@ def run_command(
         StoreError, RunFileError, CaptureError, StatisticError: If a check before the first run
             fails or an argument is unusable.
     """
-    _check_arguments(workers, timeout_s, keep)
+    check_run_arguments(workers, timeout_s, keep)
     spec = load_calibration_spec(Path(spec_path), Path(repo_root))
     return run_set(
         spec,
@@ -1857,7 +2023,7 @@ def run_set(
     Raises:
         As :func:`run_command`, but for the spec's loading.
     """
-    _check_arguments(workers, timeout_s, keep)
+    check_run_arguments(workers, timeout_s, keep)
     check_set_name(spec, set_name)
     store = spec.store
     store.mkdir(parents=True, exist_ok=True)

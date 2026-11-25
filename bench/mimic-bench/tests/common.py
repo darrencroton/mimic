@@ -21,7 +21,9 @@ import what they need from here. It holds what a shared fixture module would:
   the test, the class or the module.
 * :func:`write_store_design` and :func:`write_store_run` write a calibration run store by hand (a
   design set's CSV; a run's ``record.json`` and its reduction under a reducer-set identity), for
-  the tests that read a store without running anything.
+  the tests that read a store without running anything; :func:`malform_record` rewrites a
+  stored record's ``attempts`` into one of the shapes no reader can read
+  (:data:`MALFORMED_ATTEMPTS`).
 * :func:`save_fixture_emulator` fits an emulator of a spec's inputs to analytic functions of them
   and saves it in the spec's store, for the tests that need a stored emulator with known inputs.
 """
@@ -526,6 +528,31 @@ def write_store_run(
         "statistics": statistics,
     }
     (directory / "reductions" / f"{identity}.json").write_text(json.dumps(reduction, indent=2))
+
+
+MALFORMED_ATTEMPTS = {
+    "missing": None,
+    "empty": [],
+    "not a list": {"status": "verified"},
+    "a non-mapping entry": ["verified"],
+    "an entry without a status": [{"failed_reduction": None}],
+}
+"""The shapes of a record's ``attempts`` that cannot be read, by name (``missing`` deletes the
+key); each is a failed key, named, wherever a record's attempts are read."""
+
+
+def malform_record(store: Path, key: str, shape: str) -> bytes:
+    """Rewrite ``<store>/runs/<key>/record.json`` with its ``attempts`` in the named
+    :data:`MALFORMED_ATTEMPTS` shape, every other field kept; return the bytes written."""
+    path = Path(store) / "runs" / key / "record.json"
+    record = json.loads(path.read_text())
+    if shape == "missing":
+        record.pop("attempts")
+    else:
+        record["attempts"] = json.loads(json.dumps(MALFORMED_ATTEMPTS[shape]))
+    data = (json.dumps(record, indent=2) + "\n").encode("utf-8")
+    path.write_bytes(data)
+    return data
 
 
 def save_fixture_emulator(

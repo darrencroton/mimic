@@ -42,11 +42,14 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import mimic_bench.benchmark as benchmark_module  # noqa: E402
 import mimic_bench.cli as cli  # noqa: E402
+import mimic_bench.region as region_module  # noqa: E402
 from common import (  # noqa: E402
     FAKE_MIMIC_MODE,
     FAKE_MIMIC_RUNS,
+    MALFORMED_ATTEMPTS,
     fake_calibration_mimic_script,
     fake_mimic_root,
+    malform_record,
     save_fixture_emulator,
     tmp_path,
     write_proposed_design,
@@ -80,10 +83,12 @@ from mimic_bench.fit_definition import (  # noqa: E402
 from mimic_bench.posterior import Interval, ParameterSummary, Summary  # noqa: E402
 from mimic_bench.provenance import sha256_bytes  # noqa: E402
 from mimic_bench.reduction import reducer_set_identity  # noqa: E402
+from mimic_bench.sensitivity import SensitivityError  # noqa: E402
 from mimic_bench.statistic_columns import LOG10E  # noqa: E402
 from mimic_bench.statistics import load_mimic_helpers  # noqa: E402
 from mimic_bench.store import (  # noqa: E402
     INPUTS_HASH_CACHE,
+    LOCK_NAME,
     SET_NAME_PATTERN,
     StoreLock,
     plan_runs,
@@ -842,7 +847,12 @@ def write_region_directory(
         "spec": {"source": str(spec.source), "sha256": sha256_bytes(spec.source.read_bytes())},
         "reducer_set_identity": identity,
         "training": {"identity": "1" * 64, "sets": ["fixture"]},
-        "volume": {"fraction": 0.0 if empty else 0.1, "interval": [0.0, 0.2]},
+        "volume": {
+            "fraction": 0.0 if empty else 0.1,
+            "interval": [0.0, 0.2],
+            "non_implausible": 0 if empty else 26,
+            "sample": 256,
+        },
         "ranges": ranges,
         **(changes or {}),
     }
@@ -865,7 +875,17 @@ def write_region_directory(
 
 
 class BenchmarkCase(unittest.TestCase):
-    """A fake Mimic root with the test spec, a fixture emulator, a fit and a region directory."""
+    """A fake Mimic root with the test spec, a fixture emulator, a fit and a region directory.
+
+    The fixture emulator records training set ``fixture`` with training identity
+    :data:`FIXTURE_TRAINING` and is fitted to analytic functions, so no stored run gives it
+    training data: the training identity its sets give now under the current code (what
+    :func:`mimic_bench.region.emulator_training` reads) is simulated, as
+    ``self.current_training`` (the recorded one unless a test changes it, to simulate a stale
+    emulator)."""
+
+    FIXTURE_TRAINING = "1" * 64
+    """The training identity :func:`common.save_fixture_emulator` records."""
 
     QUICK = ("--size", "3", "--generations", "2", "--workers", "3")
 
@@ -896,6 +916,16 @@ class BenchmarkCase(unittest.TestCase):
             self.store / "regions" / "fixture", self.spec, self.fit, self.emulator
         )
         self.identity = reducer_set_identity(self.spec, load_mimic_helpers(self.root))
+        self.current_training = self.FIXTURE_TRAINING
+        self.training_reads = []
+
+        def training_now(spec, store, sets):
+            self.training_reads.append(list(sets))
+            return SimpleNamespace(identity=self.current_training)
+
+        patcher = mock.patch.object(region_module, "training_data", side_effect=training_now)
+        patcher.start()
+        self.addCleanup(patcher.stop)
 
     def main(self, *arguments, region=None):
         argv = ["benchmark", "--spec", str(self.spec_path), "--fit", str(self.fit_path)]
@@ -1359,6 +1389,106 @@ class TestBenchmarkCommand(BenchmarkCase):
         self.assertEqual(status, 1, err)
         self.assertIn("no posterior.json", err)
 
+    def test_known_bad_a_stale_emulator_is_refused_before_any_run(self):
+        """R9: the region's emulator records training identity 1...1, but its training sets now
+        give 2...2 under the current code (a changed run, reduction, column transform or training
+        code, simulated): refused (exit 1) before any set is stored or run, naming the identity,
+        both values and the remedy; the read is made holding the store lock. The known-good: the
+        current identity, accepted and run."""
+        locked = []
+        real = region_module.training_data.side_effect
+
+        def read(spec, store, sets):
+            locked.append((Path(store) / LOCK_NAME).exists())
+            return real(spec, store, sets)
+
+        region_module.training_data.side_effect = read
+        self.current_training = "2" * 64
+        status, _, err = self.main(*self.QUICK)
+        self.assertEqual(status, 1, err)
+        for fragment in (
+            "the region's emulator is stale under the current code",
+            f"training identity {'2' * 64}, not the recorded {self.FIXTURE_TRAINING}",
+            "refit the emulator (emulate) and recompute the region",
+            "new --seeds alone would reuse the stale region",
+        ):
+            self.assertIn(fragment, err)
+        self.assertEqual((self.designs(), self.runs_logged()), ({}, 0))
+        self.assertEqual(self.benchmark_files(), [])
+        self.current_training = self.FIXTURE_TRAINING
+        status, _, err = self.main("--size", "2", "--generations", "1")
+        self.assertEqual(status, 0, err)
+        self.assertEqual(len(self.benchmark_files()), 1)
+        self.assertEqual(locked, [True, True])
+
+    def test_known_bad_an_emulator_of_another_reducer_set_is_stale_too(self):
+        """R9: the check is region.emulator_training's whole check: a SensitivityError (an
+        emulator fitted under another reducer set) becomes a BenchmarkError (exit 1), its message
+        kept."""
+        with mock.patch.object(region_module, "check_emulator") as check_emulator:
+            check_emulator.side_effect = SensitivityError("fitted under reducer set x")
+            status, _, err = self.main(*self.QUICK)
+        self.assertEqual(status, 1, err)
+        self.assertIn("stale under the current code (fitted under reducer set x)", err)
+        self.assertEqual((self.designs(), self.runs_logged()), ({}, 0))
+
+    def test_two_spellings_of_the_inputs_write_the_same_bytes(self):
+        """R11: the same spec, fit and region files named through a symlinked directory and a
+        '..' component (and, on a case-insensitive filesystem, a case variant) write a
+        byte-identical benchmark.json, each input recorded by one canonical spelling (the region's
+        files relative to the store). The known-bad control: the spellings given differ."""
+        status, _, err = self.main("--size", "2", "--generations", "1")
+        self.assertEqual(status, 0, err)
+        [path] = self.benchmark_files()
+        first = path.read_bytes()
+        document = json.loads(first)
+        self.assertEqual(document["region"]["file"], "regions/fixture/region.json")
+        self.assertEqual(document["posterior"]["file"], "regions/fixture/posterior.json")
+        self.assertEqual(
+            document["posterior"]["draws"]["file"], "regions/fixture/posterior-draws.npz"
+        )
+        canonical = benchmark_module.canonical_spelling
+        self.assertEqual(document["spec"]["source"], canonical(self.spec_path, self.store))
+        self.assertTrue(Path(document["spec"]["source"]).is_absolute())
+        link = self.base.parent / f"{self.base.name}-link"
+        link.symlink_to(self.base, target_is_directory=True)
+        self.addCleanup(link.unlink)
+        spellings = {
+            "spec": link / "spec.yaml",
+            "fit": self.base / "store" / ".." / "fit.yaml",
+            "region": link / "store" / "regions" / "fixture",
+        }
+        if (self.base / "FIT.YAML").exists():  # a case-insensitive filesystem
+            spellings["fit"] = self.base / "store" / ".." / "FIT.YAML"
+        self.assertNotEqual(str(spellings["spec"]), str(self.spec_path))
+        self.assertNotEqual(str(spellings["fit"]), str(self.fit_path))
+        self.spec_path, self.fit_path = spellings["spec"], spellings["fit"]
+        status, _, err = self.main("--size", "2", "--generations", "1", region=spellings["region"])
+        self.assertEqual(status, 0, err)
+        self.assertEqual(self.benchmark_files(), [path])
+        self.assertEqual(path.read_bytes(), first)
+
+    def test_canonical_spelling_settles_symlinks_case_and_the_store(self):
+        """R11 by unit: a file through a symlinked directory, '..' and (where the filesystem
+        ignores case) a case variant gives one spelling; a file in the store is relative to it;
+        another file gives another spelling."""
+        canonical = benchmark_module.canonical_spelling
+        link = self.base.parent / f"{self.base.name}-alias"
+        link.symlink_to(self.base, target_is_directory=True)
+        self.addCleanup(link.unlink)
+        expected = canonical(self.fit_path, self.store)
+        self.assertEqual(expected, (self.base.resolve() / "fit.yaml").as_posix())
+        for spelled in (link / "fit.yaml", self.base / "store" / ".." / "fit.yaml"):
+            self.assertEqual(canonical(spelled, self.store), expected)
+        if (self.base / "FIT.YAML").exists():
+            self.assertEqual(canonical(self.base / "FIT.YAML", self.store), expected)
+            upper = self.base / "STORE" / "regions" / "fixture" / "REGION.JSON"
+            self.assertEqual(canonical(upper, link / "store"), "regions/fixture/region.json")
+        self.assertEqual(
+            canonical(self.region / "region.json", link / "store"), "regions/fixture/region.json"
+        )
+        self.assertNotEqual(canonical(self.spec_path, self.store), expected)
+
     def test_edited_scoring_code_writes_a_new_benchmark_directory(self):
         """The settings hash covers the scoring code: other column-transform code hashes give a
         second directory, the first benchmark.json left as it was."""
@@ -1446,6 +1576,29 @@ class TestCompareRuns(unittest.TestCase):
             benchmark_module.compare_runs(spec_box, box)
 
 
+class TestFailureReason(unittest.TestCase):
+    """R13: the benchmark's failure-reason formatter reads a run record's attempts as the store
+    does: a malformed record (each shape) gives the store's named reason, never an exception."""
+
+    def test_known_good_and_known_bad_records(self):
+        store = tmp_path(self) / "store"
+        key = "a" * 64
+        reason = benchmark_module._failure_reason
+        self.assertEqual(reason(store, key, "the run's own"), "the run's own")
+        write_store_run(store, key, [("s", "s-0000")], {}, "f" * 64, status="unverified")
+        self.assertEqual(reason(store, key, None), "unverified: no failure recorded")
+        original = (store / "runs" / key / "record.json").read_bytes()
+        for shape in MALFORMED_ATTEMPTS:
+            with self.subTest(shape=shape):
+                written = malform_record(store, key, shape)
+                text = reason(store, key, "fallback")
+                self.assertTrue(
+                    text.startswith(f"malformed run record: {store / 'runs' / key}"), text
+                )
+                self.assertEqual((store / "runs" / key / "record.json").read_bytes(), written)
+                (store / "runs" / key / "record.json").write_bytes(original)
+
+
 class ConfirmCase(BenchmarkCase):
     """BenchmarkCase on tree files 0-3, so a confirmation can run on the whole box, 0-7."""
 
@@ -1457,9 +1610,9 @@ class ConfirmCase(BenchmarkCase):
         [path] = self.benchmark_files()
         return path
 
-    def confirm(self, benchmark: Path, box: str = "0,7"):
+    def confirm(self, benchmark: Path, box: str = "0,7", *extra):
         argv = ["confirm", "--spec", str(self.spec_path), "--benchmark", str(benchmark)]
-        argv += ["--box", box]
+        argv += ["--box", box, *extra]
         out, err = io.StringIO(), io.StringIO()
         with mock.patch.object(cli, "REPO_ROOT", self.root):
             with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
@@ -1655,6 +1808,77 @@ class TestConfirm(ConfirmCase):
         self.assertEqual(status, 2, err)
         self.assertIn("already holds a confirmation of other content (it differs in columns)", err)
         self.assertEqual(written.read_bytes(), edited)
+
+    def test_any_spelling_of_the_stores_benchmark_file_is_accepted(self):
+        """R14: the store's own benchmark.json named through a symlinked directory and (on a
+        case-insensitive filesystem) a case variant is the same file (Path.samefile): accepted,
+        the same confirmation (written once, then unchanged). The known-bad controls (a copy
+        elsewhere, exact or not) are test_known_bad_refused_before_any_set_is_stored."""
+        path = self.benchmark()
+        link = self.base.parent / f"{self.base.name}-link"
+        link.symlink_to(self.base, target_is_directory=True)
+        self.addCleanup(link.unlink)
+        symlinked = link / path.relative_to(self.base)
+        status, out, err = self.confirm(symlinked)
+        self.assertEqual(status, 0, err + out)
+        [written] = self.confirmations()
+        first = written.read_bytes()
+        spellings = [path]
+        if (path.parent / "BENCHMARK.JSON").exists():  # a case-insensitive filesystem
+            spellings.append(path.parent / "BENCHMARK.JSON")
+        for spelled in spellings:
+            with self.subTest(spelled=spelled):
+                status, out, err = self.confirm(spelled)
+                self.assertEqual(status, 0, err + out)
+                self.assertIn("unchanged (already written)", out)
+        self.assertEqual(written.read_bytes(), first)
+
+    def test_known_bad_a_confirm_file_that_is_not_a_confirmation_is_refused(self):
+        """R14: an existing confirm-<h>.json that is not JSON, or is JSON but not an object, or
+        an object without runs.box, exits 1 with the documented message before the set is run,
+        the file untouched. The known-good: the written confirmation, accepted unchanged."""
+        path = self.benchmark()
+        status, _, err = self.confirm(path)
+        self.assertEqual(status, 0, err)
+        [written] = self.confirmations()
+        good = written.read_bytes()
+        runs = self.runs_logged()
+        for content, fragment in (
+            (b"not json\n", "not JSON"),
+            (b"[1, 2]\n", "not a JSON object but a list"),
+            (b'"text"\n', "not a JSON object but a str"),
+            (b'{"runs": []}\n', "no runs.box mapping"),
+        ):
+            written.write_bytes(content)
+            with self.subTest(content=content):
+                with mock.patch.object(benchmark_module, "run_set") as run_set:
+                    status, _, err = self.confirm(path)
+                self.assertEqual(status, 1, err)
+                self.assertIn(f"{written}: exists and is not a confirmation file", err)
+                self.assertIn(fragment, err)
+                run_set.assert_not_called()
+                self.assertEqual(written.read_bytes(), content)
+        self.assertEqual(self.runs_logged(), runs)
+        written.write_bytes(good)
+        status, out, err = self.confirm(path)
+        self.assertEqual(status, 0, err)
+        self.assertIn("unchanged (already written)", out)
+
+    def test_known_bad_a_timeout_that_is_not_positive_is_refused_before_anything(self):
+        """R14: --timeout-s 0, -5 or nan is the run command's own usage mistake (exit 2), refused
+        before the spec is read, so no set is stored and nothing run; --timeout-s 60 runs."""
+        path = self.benchmark()
+        before = (self.runs_logged(), self.designs())
+        for value in ("0", "-5", "nan"):
+            with self.subTest(value=value):
+                status, _, err = self.confirm(path, "0,7", "--timeout-s", value)
+                self.assertEqual(status, 2, err)
+                self.assertIn("--timeout-s: must be positive", err)
+        self.assertEqual((self.runs_logged(), self.designs()), before)
+        self.assertEqual(self.confirmations(), [])
+        status, out, err = self.confirm(path, "0,7", "--timeout-s", "60")
+        self.assertEqual(status, 0, err + out)
+        self.assertEqual(len(self.confirmations()), 1)
 
 
 if __name__ == "__main__":

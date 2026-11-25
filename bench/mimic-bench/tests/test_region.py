@@ -25,12 +25,14 @@ emulator fitted on set ``a`` by ``emulate``, its region written and printed, a p
 change, a wave stored and validated on, and every refusal exiting 1.
 """
 
+import ast
 import contextlib
 import io
 import json
 import math
 import os
 import sys
+import traceback
 import unittest
 from dataclasses import replace
 from pathlib import Path
@@ -44,11 +46,12 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import mimic_bench.cli as cli  # noqa: E402
 import mimic_bench.region as region_module  # noqa: E402
+import mimic_bench.store as store_module  # noqa: E402
 from common import assert_approx, write_proposed_design, write_store_run  # noqa: E402
 from mimic_bench.calibration_spec import load_calibration_spec  # noqa: E402
 from mimic_bench.component_contracts import ObservedColumn, TargetColumn  # noqa: E402
 from mimic_bench.design import SobolDesignError, _from_unit, proposed_design  # noqa: E402
-from mimic_bench.fit_definition import FitDefinition, FitStatistic  # noqa: E402
+from mimic_bench.fit_definition import CheckDefinition, FitDefinition, FitStatistic  # noqa: E402
 from mimic_bench.multi_emulator import (  # noqa: E402
     EMULATOR_JSON,
     EMULATORS,
@@ -566,6 +569,91 @@ class TestProposeWave(DiscCase):
         self.assertFalse((Path(self.spec.store) / "designs").exists())
 
 
+class TestOneStoreRefusal(DiscCase):
+    """R5: a wave's proposed-set refusals are the store's own, raised once, from the store."""
+
+    def setUp(self):
+        super().setUp()
+        Path(self.spec.store).mkdir(parents=True, exist_ok=True)
+        self.design = proposed_design(self.spec, "w1", [[0.5, 0.5, 0.5]], 9)
+
+    def test_region_uses_no_private_store_name(self):
+        tree = ast.parse(Path(region_module.__file__).read_text())
+        imported = [
+            alias.name
+            for node in ast.walk(tree)
+            if isinstance(node, ast.ImportFrom) and node.module == "mimic_bench.store"
+            for alias in node.names
+        ]
+        self.assertIn("check_proposed_set", imported)
+        self.assertEqual([name for name in imported if name.startswith("_")], [])
+        attributes = [
+            node.attr
+            for node in ast.walk(tree)
+            if isinstance(node, ast.Attribute) and node.attr.startswith("_store")
+        ]
+        self.assertEqual(attributes, [])
+
+    def checked(self, provenance):
+        """check_storable on the design, counting the store's check and returning the refusal."""
+        counted = mock.Mock(wraps=store_module.check_proposed_set)
+        with mock.patch.object(region_module, "check_proposed_set", counted):
+            with StoreLock(self.spec.store):
+                try:
+                    region_module.check_storable(self.spec, self.design, provenance)
+                except SobolDesignError as exc:
+                    return counted, exc
+        return counted, None
+
+    def test_known_good_a_storable_set_passes_once_writing_nothing(self):
+        counted, refusal = self.checked({"source": "x"})
+        self.assertIsNone(refusal)
+        self.assertEqual(counted.call_count, 1)
+        self.assertFalse((Path(self.spec.store) / "designs").exists())
+
+    def test_known_bad_a_refusal_raised_once_from_the_store(self):
+        """Provenance that canonical JSON cannot write (a NaN): the refusal through the region's
+        check is raised in store.py, by the one store check, called once, and is the message
+        store_proposed_design gives for the same set; nothing is written."""
+        counted, refusal = self.checked({"source": "x", "value": math.nan})
+        self.assertIsNotNone(refusal)
+        self.assertEqual(counted.call_count, 1)
+        frames = traceback.extract_tb(refusal.__traceback__)
+        self.assertEqual(Path(frames[-1].filename).name, "store.py")
+        self.assertIn("check_proposed_set", [frame.name for frame in frames])
+        with StoreLock(self.spec.store):
+            with self.assertRaises(SobolDesignError) as caught:
+                store_proposed_design(
+                    self.spec, "w1", self.design, {"source": "x", "value": math.nan}, print_none
+                )
+        self.assertEqual(str(caught.exception), str(refusal))
+        self.assertFalse((Path(self.spec.store) / "designs").exists())
+
+
+class TestCheckDefinitionRefused(DiscCase):
+    """R12 through the Python API: region, implausibility and usable_columns refuse a check
+    definition (RegionError), naming the type found; the known-good is the same call with the fit
+    definition (TestDiscRegion)."""
+
+    def test_known_bad_a_check_definition_is_refused_by_name(self):
+        check = CheckDefinition(Path("held.yaml"), "held", (), "c" * 64, {}, self.spec)
+        emulator = self.emulator()
+        calls = (
+            ("a region", lambda: region(emulator, self.training, check, 64, 7, 20, 0.25)),
+            ("the implausibility", lambda: implausibility(emulator, self.training, check, [POINT])),
+            ("the usable columns", lambda: usable_columns(check, emulator, self.training)),
+        )
+        for what, call in calls:
+            with self.subTest(what=what):
+                with self.assertRaises(RegionError) as caught:
+                    call()
+                message = str(caught.exception)
+                self.assertIn(f"{what} needs a fit definition, found a CheckDefinition", message)
+                self.assertIn("'held' (held.yaml)", message)
+        self.assertEqual(emulator.predicted, [])
+        region(emulator, self.training, self.fit, 64, 7, 20, 0.25)  # the known-good
+
+
 class TestWithoutSubStepsInput(TargetCase):
     """A spec with a fixed SubSteps, and one without ``substeps`` (SubSteps held at the template's
     value): the emulator has no ``u_SubSteps`` input, the region is at that one value (a requested
@@ -686,7 +774,12 @@ def change_document(fraction, interval=(0.1, 0.3), fit_identity="f" * 64, subste
         "format_version": 1,
         "fit_definition": {"identity": fit_identity},
         "settings": {"substeps": substeps},
-        "volume": {"fraction": fraction, "interval": list(interval)},
+        "volume": {
+            "fraction": fraction,
+            "interval": list(interval),
+            "non_implausible": round(fraction * 1024),
+            "sample": 1024,
+        },
     }
 
 
@@ -710,6 +803,25 @@ class TestRegionChange(unittest.TestCase):
             region_change(change_document(0.2), change_document(0.2, substeps=30))
         with self.assertRaisesRegex(RegionError, "not a region record"):
             region_change({"format_version": 1}, change_document(0.2))
+
+    def test_known_bad_a_region_record_with_fields_not_finite_or_out_of_range(self):
+        """R7: a fraction NaN, infinite or outside [0, 1], an interval end NaN or reversed, a
+        count below 0 are each refused, naming the field; the known-good is the documents
+        above."""
+        cases = []
+        for value in (math.nan, math.inf, -0.1, 1.5):
+            cases.append(("volume.fraction", lambda d, v=value: d["volume"].update(fraction=v)))
+        cases.append(("volume.interval[0]", lambda d: d["volume"].update(interval=[math.nan, 0.3])))
+        cases.append(("not ordered", lambda d: d["volume"].update(interval=[0.3, 0.1])))
+        cases.append(("volume.non_implausible", lambda d: d["volume"].update(non_implausible=-1)))
+        cases.append(("volume.sample", lambda d: d["volume"].update(sample=-1)))
+        for fragment, change in cases:
+            document = change_document(0.2)
+            change(document)
+            with self.subTest(fragment=fragment, volume=document["volume"]):
+                with self.assertRaisesRegex(RegionError, "not a usable region record") as caught:
+                    region_change(document, change_document(0.2))
+                self.assertIn(fragment, str(caught.exception))
 
 
 # The command.
@@ -915,6 +1027,64 @@ class TestRegionRefusals(RegionCommandCase):
         self.assertEqual(status, 1, err)
         self.assertIn("not a region record", err)
         self.assertEqual(self.region_files(), [first])
+
+    def test_known_bad_a_previous_region_not_finite_or_out_of_range_writes_nothing(self):
+        """R7: a --previous region.json (a copy of a written one) whose volume fraction is NaN, 1.5,
+        whose count is below 0 or whose interval is reversed exits 1 naming the field, before any
+        file is written: no region.json and no orphan region.npz appear under regions/. The
+        known-good control is test_previous_reports_the_change."""
+        status, _, err = self.region()
+        self.assertEqual(status, 0, err)
+        [first] = self.region_files()
+        regions = self.store / REGIONS
+
+        def listing():
+            return sorted(p.relative_to(regions).as_posix() for p in regions.rglob("*"))
+
+        before = listing()
+        for fragment, change in (
+            ("volume.fraction", lambda v: v.update(fraction=math.nan)),
+            ("volume.fraction", lambda v: v.update(fraction=1.5)),
+            ("volume.non_implausible", lambda v: v.update(non_implausible=-1)),
+            ("not ordered", lambda v: v.update(interval=list(reversed(v["interval"])))),
+        ):
+            document = json.loads(first.read_text())
+            change(document["volume"])
+            if document["volume"]["interval"][0] == document["volume"]["interval"][1]:
+                document["volume"]["interval"] = [0.5, 0.25]
+            bad = first.parent.parent / "bad-previous.json"
+            bad.write_text(json.dumps(document))  # NaN written as the NaN literal json reads
+            with self.subTest(fragment=fragment):
+                status, out, err = self.region("--seed", "1", "--previous", str(bad))
+                self.assertEqual(status, 1, err)
+                self.assertIn(f"{bad}: not a usable region record", err)
+                self.assertIn(fragment, err)
+                self.assertNotIn("region of fit definition", out)
+            bad.unlink()
+            self.assertEqual(listing(), before)
+
+    def test_known_bad_a_check_definition_as_the_fit_definition(self):
+        """R12 through the command line: a check definition's file given as --fit exits 1 (the
+        fit-definition loader refuses it: no weight, no implausibility cut) and writes nothing.
+        The Python API's refusal is TestCheckDefinitionRefused."""
+        check = self.write(
+            {
+                "name": "held",
+                "statistics": [
+                    {
+                        "name": "mf",
+                        "sigma_disc": 0,
+                        "error_model": {"kind": "table_linear", "column": "sigma_phi"},
+                        "mask": {"centres": [9.05]},
+                    }
+                ],
+            },
+            "check.yaml",
+        )
+        status, _, err = self.region(fit=check)
+        self.assertEqual(status, 1, err)
+        self.assertIn(str(check), err)
+        self.assertEqual(self.region_files(), [])
 
     def test_known_bad_a_wave_from_an_empty_or_too_small_region(self):
         """An implausibility everywhere above the cut (every I multiplied by 1e6): the region is

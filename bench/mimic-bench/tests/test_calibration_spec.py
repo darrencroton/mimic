@@ -1076,6 +1076,25 @@ class TestSage16Spec(LoaderCase):
             spec.design, Design(20261124, (DesignSet("design", 1280), DesignSet("validation", 256)))
         )
 
+    def test_real_spec_smd_declares_the_tables_asymmetric_errors(self):
+        """R16: the smd target declares the table's err_minus and err_plus as err_low and
+        err_high (the keys the Muzzin targets use), each a log10 ``none`` conversion; the
+        statistic's snapshots, its value column and its matches are unchanged. Known-bad: the
+        same declaration naming a column the table lacks is refused."""
+        spec = load_calibration_spec(REAL_SPEC, REPO_ROOT)
+        smd = next(statistic for statistic in spec.statistics if statistic.name == "smd")
+        target = smd.target
+        self.assertEqual((target.err_low, target.err_high), ("err_minus", "err_plus"))
+        self.assertEqual((target.y, target.err), ("log10_rho", None))
+        self.assertEqual(list(smd.snapshots), [63, 48, 41, 37, 32, 27])
+        muzzin = next(s for s in spec.statistics if s.name == "smf_z1p25").target
+        self.assertEqual(
+            (muzzin.err_low, muzzin.err_high), ("err_low_log10_phi", "err_up_log10_phi")
+        )
+        raw = self.real()
+        self.statistic(raw, "smd")["target"]["err_low"] = "err_lower"
+        self.assert_refused(raw, "statistics[5].target", "err_lower", repo_root=REPO_ROOT)
+
     def test_real_spec_witnesses(self):
         """The Baldry witnesses at row 30 (log10_mass 10.05), recomputed here at h = 0.73."""
         spec = load_calibration_spec(REAL_SPEC, REPO_ROOT)

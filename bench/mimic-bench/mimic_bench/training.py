@@ -27,8 +27,11 @@ on when exactly one usable run lists it; other runs listing it that are not usab
 unverified or unreduced record of an earlier attempt or executable) do not stand in its way. A row
 is excluded, with its reason, when no stored run lists it, when two or more usable runs do (two
 executables' runs of one row: which to train on is not the instrument's to guess), or when none of
-the runs listing it is usable: ``unverified`` when none passed Mimic's checks, otherwise no
-reduction under the reducer-set identity. When no row is usable, the refusal counts the exclusions
+the runs listing it is usable: the store's ``malformed run record: <path>`` reason when a record
+listing it holds attempts that cannot be read (:func:`mimic_bench.store.malformed_record`: such a
+run is a failed run, named, never a crash), else ``unverified`` when none passed Mimic's checks,
+otherwise no reduction under the reducer-set identity. When no row is usable, the refusal counts the
+exclusions
 by reason and says what the operator can do. The rows trained on must all be the runs of one
 executable: when their runs' records (``key_fields.executable_sha256``) name more than one, the
 request is refused (:class:`TrainingError`), naming each executable SHA-256 and its count of runs,
@@ -101,12 +104,14 @@ from mimic_bench.reduction import reducer_set_identity
 from mimic_bench.statistics import StatisticError, load_mimic_helpers
 from mimic_bench.store import (
     FAILED,
+    MALFORMED_RECORD,
     RECORD,
     REDUCTIONS,
     RUNS,
     VERIFIED,
     SpecSetNotStoredError,
     check_set_name,
+    malformed_record,
     read_record,
     stored_design,
 )
@@ -173,8 +178,10 @@ class ExcludedRun:
         row_id: The design row's id.
         keys: The run keys behind the reason: the usable runs for :data:`SEVERAL_RUNS`, else
             every run that lists the row (none for :data:`NO_RUN`).
-        reason: :data:`NO_RUN`, :data:`SEVERAL_RUNS`, :data:`UNVERIFIED` (with the latest status)
-            or :data:`NO_REDUCTION`.
+        reason: :data:`NO_RUN`, :data:`SEVERAL_RUNS`, the store's ``malformed run record:
+            <path>`` reason (:func:`mimic_bench.store.malformed_record`) naming each record listing
+            the row whose attempts cannot be read, :data:`UNVERIFIED` (with the latest status) or
+            :data:`NO_REDUCTION`.
     """
 
     set: str
@@ -290,26 +297,32 @@ def _row_keys(store: Path) -> dict[tuple[str, str], list[str]]:
     return rows
 
 
-def _run_passed(record: Mapping[str, Any]) -> tuple[bool, str | None]:
-    """Whether a record's latest attempt passed Mimic's checks (the store's reuse rule:
-    ``verified``, or ``failed`` only by a reduction), and its status."""
-    attempts = record.get("attempts") or []
-    if not attempts:
-        return False, None
-    status = attempts[-1].get("status")
+def _run_passed(store: Path, key: str, record: Mapping[str, Any] | None) -> tuple[bool, str]:
+    """Whether a stored run's latest attempt passed Mimic's checks (the store's reuse rule:
+    ``verified``, or ``failed`` only by a reduction), and why it did not: its latest status, or
+    the store's ``malformed run record: <path>`` reason (:func:`mimic_bench.store.malformed_record`)
+    for a readable record whose attempts cannot be read, which is a failed run, never a crash. A
+    record that cannot be read at all (None) did not pass, with status ``None``."""
+    if record is None:
+        return False, "None"
+    malformed = malformed_record(store, key, record)
+    if malformed is not None:
+        return False, malformed
+    attempt = record["attempts"][-1]
+    status = attempt["status"]
     passed = status == VERIFIED or (
-        status == FAILED and attempts[-1].get("failed_reduction") is not None
+        status == FAILED and attempt.get("failed_reduction") is not None
     )
     return passed, status
 
 
 def _usability(store: Path, key: str, identity: str) -> tuple[str | None, dict | None]:
-    """``(status, reduction)`` of a stored run: its latest attempt's status when it did not pass
-    Mimic's checks (else None), and its reduction under ``identity`` when it is usable (else
-    None)."""
-    passed, status = _run_passed(read_record(store, key) or {})
+    """``(status, reduction)`` of a stored run: why it did not pass Mimic's checks (its latest
+    attempt's status, or the malformed-record reason) when it did not (else None), and its
+    reduction under ``identity`` when it is usable (else None)."""
+    passed, status = _run_passed(store, key, read_record(store, key))
     if not passed:
-        return str(status), None
+        return status, None
     return None, _reduction(store, key, identity)
 
 
@@ -347,8 +360,13 @@ def _one_executable(store: Path, keys: Sequence[str], sets: Sequence[str]) -> st
 
 
 def _unusable_reason(statuses: Sequence[str | None]) -> str:
-    """The exclusion reason of a row none of whose runs is usable: :data:`UNVERIFIED` with the
-    latest statuses when none passed Mimic's checks, else :data:`NO_REDUCTION`."""
+    """The exclusion reason of a row none of whose runs is usable: the store's malformed-record
+    reason when a run listing it has a record whose attempts cannot be read (naming each such
+    record), else :data:`UNVERIFIED` with the latest statuses when none passed Mimic's checks,
+    else :data:`NO_REDUCTION`."""
+    malformed = [s for s in statuses if s is not None and s.startswith(MALFORMED_RECORD)]
+    if malformed:
+        return "; ".join(dict.fromkeys(malformed))
     if all(status is not None for status in statuses):
         return f"{UNVERIFIED} (latest attempt {', '.join(sorted(set(statuses)))})"
     return NO_REDUCTION
@@ -822,8 +840,10 @@ def run_columns(
     record = read_record(store, key)
     if record is None:
         raise TrainingError(f"{store}: no stored run {key}")
-    passed, status = _run_passed(record)
+    passed, status = _run_passed(store, key, record)
     if not passed:
+        if status.startswith(MALFORMED_RECORD):
+            raise TrainingError(f"run {key}: {status}")
         raise TrainingError(f"run {key}: not verified (latest attempt {status})")
     document = _reduction(store, key, reducer_identity)
     if document is None:

@@ -73,7 +73,9 @@ region with the lock released; then, holding the lock again, it writes
 ``region.npz`` (each sample point's second-largest ``I``, its largest, the columns that gave both,
 the non-implausible mask, and the pair grids), stores the wave's two sets when asked and rewrites
 the store's manifest, and prints the volume fraction, the denominators, the ranges, the shipped
-point's verdict and, with ``--previous``, the change. ``regions/`` is outside the store's manifest
+point's verdict and, with ``--previous``, the change (the previous region is read and checked first,
+every field finite and in range, so a malformed one is refused before anything is written).
+``regions/`` is outside the store's manifest
 (which covers ``runs/`` and ``designs/``): ``region.json`` records ``region.npz``'s SHA-256 and the
 SHA-256 of the spec and fit-definition files, and the wave's sets record ``region.json``'s. The
 settings hash is the first 12 hex digits of the SHA-256 of the canonical JSON of ``n``, ``seed``,
@@ -131,14 +133,10 @@ from mimic_bench.component_contracts import TargetColumn
 from mimic_bench.design import (
     SUBSTEPS_UNIT_COLUMN,
     SobolDesign,
-    SobolDesignError,
     _from_unit,
-    parse_sobol_design,
     proposed_design,
-    refuse_spec_set_name,
-    sobol_design_text,
 )
-from mimic_bench.fit_definition import FitDefinition, load_fit_definition
+from mimic_bench.fit_definition import CheckDefinition, FitDefinition, load_fit_definition
 from mimic_bench.multi_emulator import load_emulator
 from mimic_bench.provenance import sha256_bytes
 from mimic_bench.sensitivity import check_emulator, resolve_substeps
@@ -146,14 +144,11 @@ from mimic_bench.store import (
     DESIGNS,
     StoreLock,
     StoreManifest,
-    _check_proposed_rows,
-    _keep_zero_bytes,
-    _proposed_record,
-    _refuse_case_variant,
-    _write_atomic,
+    check_proposed_name,
+    check_proposed_set,
     check_set_name,
     store_proposed_design,
-    stored_design,
+    write_atomic,
 )
 from mimic_bench.training import TrainingData, column_id, training_data
 from mimic_bench.validation import NOT_EMULATED, NOT_SUPPORTED, DroppedColumn
@@ -205,10 +200,29 @@ NEAREST_RUN_NOTE = (
 
 
 class RegionError(ValueError):
-    """A region or wave that cannot be made as asked: an emulator whose training data no longer
-    has its recorded identity, no usable column, settings out of range, a previous region of
-    another fit definition or SubSteps, or a wave from an empty or too small region. A refused
-    input (exit 1)."""
+    """A region or wave that cannot be made as asked: a check definition where a fit definition is
+    needed, an emulator whose training data no longer has its recorded identity, no usable column,
+    settings out of range, a previous region of another fit definition or SubSteps or holding a
+    field that is not finite or out of range, or a wave from an empty or too small region. A
+    refused input (exit 1)."""
+
+
+def refuse_check_definition(fit: Any, what: str, error: type[ValueError] = RegionError) -> None:
+    """Refuse a check definition passed where a fit definition is needed (a region, an
+    implausibility, a likelihood or a prior): its held-back statistics are never an objective, and
+    it has no weights and no implausibility cut. Through the Python API as through the command
+    line, whose ``--fit`` loader refuses a check definition's file.
+
+    Raises:
+        error: :class:`RegionError` by default (:class:`~mimic_bench.posterior.PosteriorError` from
+            the posterior), naming ``what``, the type found and the definition.
+    """
+    if isinstance(fit, CheckDefinition):
+        raise error(
+            f"{what} needs a fit definition, found a {type(fit).__name__} {fit.name!r} "
+            f"({fit.source}): a check definition's held-back statistics are never an objective; "
+            "give a fit definition"
+        )
 
 
 # Columns.
@@ -287,8 +301,9 @@ def usable_columns(fit: FitDefinition, emulator: Any, training: TrainingData) ->
     denominators (see the module docstring).
 
     Raises:
-        RegionError: If no masked column is usable.
+        RegionError: If ``fit`` is a check definition, or no masked column is usable.
     """
+    refuse_check_definition(fit, "the usable columns")
     known = {column_id(column) for column in emulator.columns}
     supported = set(emulator.supported)
     unsupported = {column_id(entry.column): entry.reason for entry in emulator.unsupported}
@@ -430,8 +445,9 @@ def implausibility(
     input, and the inert coordinate), over the usable columns (see the module docstring).
 
     Raises:
-        RegionError: If no masked column is usable.
+        RegionError: If ``fit`` is a check definition, or no masked column is usable.
     """
+    refuse_check_definition(fit, "the implausibility")
     columns = usable_columns(fit, emulator, training)
     lookup = NoiseLookup(training, columns.columns)
     I, nearest = _evaluate(emulator, lookup, columns, np.atleast_2d(X))
@@ -662,10 +678,11 @@ def region(
         inert: The inert coordinate's unit value.
 
     Raises:
-        RegionError: If a setting is out of range, the emulator's searched inputs are not the
-            spec's searched parameters, or no masked column is usable.
+        RegionError: If ``fit`` is a check definition, a setting is out of range, the emulator's
+            searched inputs are not the spec's searched parameters, or no masked column is usable.
         SensitivityError: If the SubSteps value is refused.
     """
+    refuse_check_definition(fit, "a region")
     check_settings(n, seed, inert)
     spec = fit.spec
     value, conditioned = resolve_substeps(spec, emulator, substeps)
@@ -843,25 +860,58 @@ class RegionChange:
         }
 
 
+def _count(value: Any, name: str) -> int:
+    """A region record's count field: an integer, not a bool, at least 0."""
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise RegionError(f"{name} {value!r} is not an integer")
+    if value < 0:
+        raise RegionError(f"{name} {value!r} is below 0")
+    return value
+
+
+def _fraction(value: Any, name: str) -> float:
+    """A region record's fraction field: a finite number in [0, 1]."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise RegionError(f"{name} {value!r} is not a number")
+    if not (math.isfinite(value) and 0.0 <= value <= 1.0):
+        raise RegionError(f"{name} {value!r} is not a finite fraction in [0, 1]")
+    return float(value)
+
+
 def _region_fields(document: Any, where: str) -> tuple[str, int, float, tuple[float, float]]:
-    """A region document's fit identity, SubSteps, fraction and interval."""
+    """A region document's fit identity, SubSteps, fraction and interval, checked: the fraction
+    and both interval ends finite and in [0, 1], the interval ordered, the non-implausible count
+    and the sample size integers at least 0, SubSteps an integer at least 1. So a ``--previous``
+    region holding NaN, a fraction outside [0, 1], a negative count or a reversed interval is
+    refused when it is read, before anything is computed or written.
+
+    Raises:
+        RegionError: Naming ``where`` and the field.
+    """
     try:
         if document["format_version"] != FORMAT_VERSION:
             raise RegionError(
-                f"{where}: region format version {document['format_version']!r}, this "
-                f"instrument reads {FORMAT_VERSION}"
+                f"region format version {document['format_version']!r}, this instrument reads "
+                f"{FORMAT_VERSION}"
             )
         volume = document["volume"]
-        low, high = volume["interval"]
-        return (
-            str(document["fit_definition"]["identity"]),
-            int(document["settings"]["substeps"]),
-            float(volume["fraction"]),
-            (float(low), float(high)),
-        )
+        interval = volume["interval"]
+        if not isinstance(interval, list) or len(interval) != 2:
+            raise RegionError(f"volume.interval {interval!r} is not a pair")
+        fraction = _fraction(volume["fraction"], "volume.fraction")
+        low = _fraction(interval[0], "volume.interval[0]")
+        high = _fraction(interval[1], "volume.interval[1]")
+        if low > high:
+            raise RegionError(f"volume.interval [{low!r}, {high!r}] is not ordered")
+        _count(volume["non_implausible"], "volume.non_implausible")
+        _count(volume["sample"], "volume.sample")
+        substeps = _count(document["settings"]["substeps"], "settings.substeps")
+        if substeps < 1:
+            raise RegionError(f"settings.substeps {substeps!r} is below 1")
+        return str(document["fit_definition"]["identity"]), substeps, fraction, (low, high)
+    except RegionError as exc:
+        raise RegionError(f"{where}: not a usable region record: {exc}") from exc
     except (KeyError, TypeError, ValueError) as exc:
-        if isinstance(exc, RegionError):
-            raise
         raise RegionError(f"{where}: not a region record ({exc!r})") from exc
 
 
@@ -1056,10 +1106,10 @@ def write_region(directory: Path, document: Mapping[str, Any], npz: bytes) -> tu
         RegionError: If ``region.json`` is already written (:func:`refuse_written`).
     """
     refuse_written(directory)
-    _write_atomic(Path(directory) / REGION_NPZ, npz)
+    write_atomic(Path(directory) / REGION_NPZ, npz)
     data = (json.dumps(document, indent=2, allow_nan=False) + "\n").encode("utf-8")
     path = Path(directory) / REGION_JSON
-    _write_atomic(path, data)
+    write_atomic(path, data)
     return path, sha256_bytes(data)
 
 
@@ -1174,9 +1224,7 @@ def check_wave_names(spec: CalibrationSpec, name: str) -> None:
         RegionError: For a set already stored under either name.
     """
     for set_name in (name, f"{name}{HOLDOUT_SUFFIX}"):
-        check_set_name(spec, set_name)
-        refuse_spec_set_name(spec, set_name)
-        _refuse_case_variant(spec.store, set_name)
+        check_proposed_name(spec, set_name)
         directory = spec.store / DESIGNS
         for path in (directory / f"{set_name}.json", directory / f"{set_name}.csv"):
             if path.exists():
@@ -1191,42 +1239,17 @@ def check_storable(
     spec: CalibrationSpec, design: SobolDesign, provenance: Mapping[str, Any]
 ) -> None:
     """Refuse, writing nothing, a proposed set that
-    :func:`~mimic_bench.store.store_proposed_design` would refuse: a name outside the pattern, a
-    spec set's name or one differing from a spec set's or a stored set's only in case, rows the
-    spec does not map to, provenance that is not canonical JSON, or another set already stored
-    under the name (with its JSON, or as a CSV left without it). The caller holds the store lock.
+    :func:`~mimic_bench.store.store_proposed_design` would refuse: every refusal is the store's
+    own (:func:`~mimic_bench.store.check_proposed_set`, the one function both call): a name
+    outside the pattern, a spec set's name or one differing from a spec set's or a stored set's
+    only in case, rows the spec does not map to, provenance that is not canonical JSON, or another
+    set already stored under the name (with its JSON, or as a CSV left without it). The caller
+    holds the store lock.
 
     Raises:
-        SobolDesignError: As :func:`~mimic_bench.store.store_proposed_design` would.
+        SobolDesignError: As :func:`~mimic_bench.store.check_proposed_set` raises it.
     """
-    name = design.set_name
-    where = f"proposed set {name!r}"
-    check_set_name(spec, name)
-    refuse_spec_set_name(spec, name)
-    _refuse_case_variant(spec.store, name)
-    _check_proposed_rows(spec, design, where)
-    _proposed_record(spec, design, provenance)
-    directory = spec.store / DESIGNS
-    csv_path, json_path = directory / f"{name}.csv", directory / f"{name}.json"
-    new = _keep_zero_bytes(design)
-    if json_path.exists():
-        if _keep_zero_bytes(stored_design(spec, spec.store, name)) != new:
-            raise SobolDesignError(
-                f"{csv_path}: a different proposed set is already stored as {name!r}; a proposed "
-                "set is never overwritten, so give the new one another name"
-            )
-    elif csv_path.exists():
-        stored = parse_sobol_design(csv_path)
-        if csv_path.read_bytes() != sobol_design_text(stored).encode("utf-8"):
-            raise SobolDesignError(
-                f"{csv_path}: is left without its provenance {json_path.name} and is not in the "
-                "form the store writes (an edited file), so it is refused"
-            )
-        if _keep_zero_bytes(stored) != new:
-            raise SobolDesignError(
-                f"{csv_path}: holds another design without its provenance {json_path.name}; a "
-                "proposed set is never overwritten, so it is refused"
-            )
+    check_proposed_set(spec, design.set_name, design, provenance)
 
 
 # The command.
@@ -1327,9 +1350,11 @@ def region_command(
         SensitivityError: If the emulator is of another reducer set or inputs, or SubSteps is
             refused.
         RegionError: If the settings, the training data's identity, the columns, the previous
-            region or the wave are refused (a refused wave leaves the region written), or a
-            region with these settings is already written or a wave's names are refused (both
-            before the sample is computed).
+            region (unreadable, of another fit definition or SubSteps, or holding a field that
+            is not finite or out of range: refused before anything is written) or the wave are
+            refused (a refused wave leaves the region written), or a region with these settings
+            is already written or a wave's names are refused (both before the sample is
+            computed).
         TrainingError, SobolDesignError: If the training sets or a wave's set are refused.
         StoreLockedError: If the store is locked.
         PosteriorError: If the posterior's settings or truth file are refused (before the sample

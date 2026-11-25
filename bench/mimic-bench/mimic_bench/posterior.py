@@ -95,6 +95,7 @@ from mimic_bench.region import (
     UsableColumns,
     _ranked,
     _unit_of,
+    refuse_check_definition,
     searched_inputs,
     usable_columns,
 )
@@ -185,7 +186,12 @@ class PosteriorError(ValueError):
 
 
 def column_weights(fit: FitDefinition, columns: UsableColumns) -> np.ndarray:
-    """The weight of each usable column's statistic, in the columns' order."""
+    """The weight of each usable column's statistic, in the columns' order.
+
+    Raises:
+        PosteriorError: If ``fit`` is a check definition (it has no weights).
+    """
+    refuse_check_definition(fit, "the posterior's weights", PosteriorError)
     weights = {statistic.name: float(statistic.weight) for statistic in fit.statistics}
     return np.array([weights[column.column.statistic] for column in columns.columns])
 
@@ -237,8 +243,10 @@ def log_likelihood(emulator: Any, training: TrainingData, fit: FitDefinition, X:
     likelihood piecewise constant in ``V_k``, jumping between runs' cells).
 
     Raises:
+        PosteriorError: If ``fit`` is a check definition.
         RegionError: If no masked column is usable.
     """
+    refuse_check_definition(fit, "the likelihood", PosteriorError)
     columns = usable_columns(fit, emulator, training)
     lookup = NoiseLookup(training, columns.columns)
     weights = column_weights(fit, columns)
@@ -286,8 +294,10 @@ def prior_region(
     SubSteps and inert coordinate, and whether it is empty).
 
     Raises:
+        PosteriorError: If ``fit`` is a check definition.
         RegionError: If no masked column is usable.
     """
+    refuse_check_definition(fit, "the posterior's prior", PosteriorError)
     columns = usable_columns(fit, emulator, training)
     return PriorRegion(
         emulator=emulator,

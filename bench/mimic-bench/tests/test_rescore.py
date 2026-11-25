@@ -34,6 +34,7 @@ import os
 import re
 import sys
 import unittest
+from types import SimpleNamespace
 from unittest import mock
 
 import numpy as np
@@ -43,13 +44,16 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import mimic_bench.cli as cli  # noqa: E402
+import mimic_bench.region as region_module  # noqa: E402
 import mimic_bench.rescore as rescore_module  # noqa: E402
 from common import (  # noqa: E402
     FAKE_MIMIC_MODE,
     FAKE_MIMIC_RUNS,
+    MALFORMED_ATTEMPTS,
     class_tmp_path,
     fake_calibration_mimic_script,
     fake_mimic_root,
+    malform_record,
     write_proposed_design,
 )
 from mimic_bench.calibration_spec import load_calibration_spec, with_box  # noqa: E402
@@ -66,6 +70,7 @@ from mimic_bench.rescore import (  # noqa: E402
 )
 from mimic_bench.statistic_columns import LOG10E  # noqa: E402
 from mimic_bench.statistics import load_mimic_helpers  # noqa: E402
+from mimic_bench.store import MALFORMED_RECORD  # noqa: E402
 from mimic_bench.store import StoreLock, prepare_inputs, run_set, stored_design  # noqa: E402
 from mimic_bench.training import run_columns  # noqa: E402
 from test_store import raw_mini_spec  # noqa: E402
@@ -384,6 +389,79 @@ class TestRescore(RescoreCase):
         self.assertEqual(status, 2, err)
         self.assertIn("another command stored runs meanwhile", err)
         self.assertEqual(self.f1["path"].read_bytes(), before)
+
+    def test_known_bad_a_stale_emulator_is_refused(self):
+        """R9: rescore recomputes its region through region.region after
+        region.emulator_training, so an emulator whose training sets now give another training
+        identity than its recorded one (a changed run, reduction, column transform or training
+        code, simulated) is refused (exit 1), naming both, and nothing is written. The known-good
+        is every other rescore here."""
+        before = self.f2["path"].read_bytes()
+        stale = SimpleNamespace(identity="2" * 64)
+        with mock.patch.object(region_module, "training_data", return_value=stale):
+            status, _, err = self.main(
+                "rescore",
+                "--spec",
+                str(self.spec_path),
+                "--fit",
+                str(self.f2_path),
+                "--emulator",
+                self.emulator,
+                "--n",
+                "256",
+            )
+        self.assertEqual(status, 1, err)
+        self.assertIn(f"now give training identity {'2' * 64}, not the recorded", err)
+        self.assertEqual(self.f2["path"].read_bytes(), before)
+        self.assertEqual(self.runs_logged(), self.logged)
+
+    def test_known_bad_a_malformed_record_is_counted_and_the_scan_goes_on(self):
+        """R13: candidate B's record with its attempts in each shape no reader can read is
+        counted among the incompatible runs under the store's malformed-record reason (the key
+        written <key>), the scan goes on (C is still the best under F2, A, C and the training runs
+        still candidates), and the record's bytes are unchanged; then B is restored."""
+        key = self.candidates["B"]
+        path = self.store / "runs" / key / "record.json"
+        original = path.read_bytes()
+        try:
+            for shape in MALFORMED_ATTEMPTS:
+                with self.subTest(shape=shape):
+                    written = malform_record(self.store, key, shape)
+                    result = self.rescore(self.f2_path)
+                    document = result["document"]
+                    reasons = {e["key"]: e["reason"] for e in document["incompatible"]["runs"]}
+                    where = str(path).replace(key, "<key>")
+                    self.assertTrue(
+                        reasons[key].startswith(f"{MALFORMED_RECORD}: {where} ("), reasons[key]
+                    )
+                    self.assertEqual(document["incompatible"]["by_reason"][reasons[key]], 1)
+                    self.assertEqual(document["best"]["key"], self.candidates["C"])
+                    candidates = {c["key"] for c in document["candidates"]["runs"]}
+                    self.assertNotIn(key, candidates)
+                    self.assertIn(self.candidates["A"], candidates)
+                    self.assertEqual(path.read_bytes(), written)
+        finally:
+            path.write_bytes(original)
+        self.assertEqual(self.runs_logged(), self.logged)
+
+    def test_an_empty_region_is_rescored(self):
+        """R14: under F2 with an implausibility cut of 1e-9 the recomputed region is empty (no
+        sample point's I is below it): the rescore still exits 0, records the empty region with
+        its best attainable point, and scores every compatible run (the score does not depend on
+        the cut), C still the best."""
+        raw = fit_of(CENTRES[1:], 2)
+        raw["implausibility_cut"] = 1e-9
+        path = self.base / "f2-empty.yaml"
+        path.write_text(yaml.safe_dump(raw, sort_keys=False))
+        result = self.rescore(path)
+        region = result["document"]["region"]
+        self.assertTrue(region["empty"])
+        self.assertEqual(region["volume"]["non_implausible"], 0)
+        self.assertIsNotNone(region["best_attainable"])
+        self.assertEqual(result["document"]["best"]["key"], self.candidates["C"])
+        self.assertEqual(
+            result["document"]["candidates"]["count"], self.f2["document"]["candidates"]["count"]
+        )
 
     def test_known_bad_refused_inputs_exit_1(self):
         base = ["rescore", "--spec", str(self.spec_path), "--fit", str(self.f2_path)]

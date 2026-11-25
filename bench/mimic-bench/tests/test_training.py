@@ -17,6 +17,7 @@ The stored values (:func:`stored_k0`, :func:`stored_k1`) are chosen so that each
 can be worked out by hand: ``LOG10E^2`` = log10(e)^2 = 0.4342944819032518^2 = 0.18861169701161387.
 """
 
+import json
 import math
 import os
 import shutil
@@ -31,8 +32,10 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import mimic_bench.training as training  # noqa: E402
 from common import (  # noqa: E402
+    MALFORMED_ATTEMPTS,
     REPO_ROOT,
     assert_approx,
+    malform_record,
     tmp_path,
     write_proposed_design,
     write_store_design,
@@ -46,6 +49,7 @@ from mimic_bench.reduction import CODE_FILES as REDUCTION_CODE_FILES  # noqa: E4
 from mimic_bench.reduction import reducer_set_identity  # noqa: E402
 from mimic_bench.statistic_columns import LOG10E, MEDIAN_EFFICIENCY  # noqa: E402
 from mimic_bench.statistics import load_mimic_helpers  # noqa: E402
+from mimic_bench.store import MALFORMED_RECORD  # noqa: E402
 from mimic_bench.training import (  # noqa: E402
     NO_REDUCTION,
     NO_RUN,
@@ -264,7 +268,35 @@ class TestRowsAndRuns(StoreCase):
             record = {"attempts": [{"status": "verified"}, attempt]}
             with self.subTest(attempt=attempt):
                 self.assertEqual(StoreCommand._run_passed(record), passed)
-                self.assertEqual(training._run_passed(record), (passed, attempt["status"]))
+                self.assertEqual(
+                    training._run_passed(self.store, K1, record), (passed, attempt["status"])
+                )
+
+    def test_known_bad_a_malformed_record_is_excluded_and_named(self):
+        """R13: K1's record (verified; it lists a-0002) with its attempts in each shape no reader
+        can read is a failed run, never a crash: training excludes a-0002 naming the record (the
+        other rows still train), run_columns refuses it naming the record, and the record's bytes
+        are unchanged. The known-good control is K1 as written, trained on."""
+        self.assertIn(TrainingRun(K1, "a", "a-0002"), self.data(sets=("a",)).runs)
+        path = self.store / "runs" / K1 / "record.json"
+        named = f"{MALFORMED_RECORD}: {path}"
+        original = path.read_bytes()
+        for shape in MALFORMED_ATTEMPTS:
+            with self.subTest(shape=shape):
+                written = malform_record(self.store, K1, shape)
+                passed, reason = training._run_passed(self.store, K1, json.loads(path.read_text()))
+                self.assertFalse(passed)
+                self.assertTrue(reason.startswith(named), reason)
+                self.assertIn("archive", reason)
+                data = self.data(sets=("a",))
+                entry = next(e for e in data.excluded if e.row_id == "a-0002")
+                self.assertEqual(entry.keys, (K1,))
+                self.assertTrue(entry.reason.startswith(named), entry.reason)
+                self.assertIn(TrainingRun(K0, "a", "a-0000"), data.runs)
+                with self.assertRaisesRegex(TrainingError, f"run {K1}: {MALFORMED_RECORD}: "):
+                    training.run_columns(self.spec, self.store, K1, ["frac"])
+                self.assertEqual(path.read_bytes(), written)
+                path.write_bytes(original)
 
     def test_known_bad_refused_requests(self):
         """No set, a repeated set, an unknown set, a set the store holds no design for, a stored

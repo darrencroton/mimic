@@ -43,10 +43,12 @@ from common import (  # noqa: E402
     FAKE_COMMIT,
     FAKE_MIMIC_MODE,
     FAKE_MIMIC_RUNS,
+    MALFORMED_ATTEMPTS,
     class_tmp_path,
     design_units,
     fake_calibration_mimic_script,
     fake_mimic_root,
+    malform_record,
     require_mimic_executable,
     tmp_path,
     use_horizontal_fixture,
@@ -71,6 +73,7 @@ from mimic_bench.runfile import (  # noqa: E402
 from mimic_bench.statistics import load_mimic_helpers  # noqa: E402
 from mimic_bench.store import (  # noqa: E402
     INPUTS_HASH_CACHE,
+    MALFORMED_RECORD,
     OUTPUT_PLACEHOLDER,
     SET_NAME_PATTERN,
     StoreLock,
@@ -1180,9 +1183,10 @@ class TestInputsHash(StoreCase):
 
 class TestHorizontalInputs(StoreCase):
     """``inputs_sha256`` of a ``horizontal_hdf5`` dataset: the snapshot files its reader opens,
-    hashed through the cache and checked as the per-file trees are; every other dataset tree type
-    refused with exit 1. The simulation is pointed at a copy of the committed fixture after the
-    spec is loaded (:func:`common.use_horizontal_fixture`), so the spec keeps its own snapshots."""
+    hashed through the cache and checked as the per-file trees are (the refusal of every tree type
+    the bench cannot name is :class:`TestTreeTypeRefusals`). The simulation is pointed at a copy of
+    the committed fixture after the spec is loaded (:func:`common.use_horizontal_fixture`), so the
+    spec keeps its own snapshots."""
 
     SNAPSHOTS = [f"snapshot_{n:03d}.h5" for n in range(5)]
     """The fixture's snapshot files: one per scale factor of its five-line list."""
@@ -1191,9 +1195,6 @@ class TestHorizontalInputs(StoreCase):
         super().setUp()
         self.loaded = self.spec()
         self.trees = use_horizontal_fixture(self.root, "mini-millennium")
-
-    def info(self) -> Path:
-        return self.root / "simulations" / "mini-millennium" / "simulation_info.yaml"
 
     def test_the_snapshot_files_are_named_and_hashed_and_forests_h5_is_not(self):
         """Known-good: the five snapshot files, each by its own bytes' SHA-256, with the fixture's
@@ -1276,6 +1277,71 @@ class TestTreeTypeRefusals(StoreCase):
         status, out, err = self.command()
         self.assertEqual(status, 0, out + err)
         self.assertEqual(self.runs_logged(), 2)
+
+
+class TestMalformedRecords(StoreCase):
+    """R13: a readable record whose attempts cannot be read is a failed key, named, at every read
+    of the run command: never re-run (with or without --retry-failed), its record byte-unchanged,
+    the command exiting 2; a record that cannot be read at all stays a partial run, cleared and
+    run (test_a_leftover_output_and_a_partial_run_directory_are_replaced)."""
+
+    def test_known_bad_each_shape_is_a_failed_key_never_rerun(self):
+        status, out, _ = self.command()
+        self.assertEqual(status, 0, out)  # the known-good: both keys run and verified
+        bad, good = self.keys()
+        path = self.store / "runs" / bad / "record.json"
+        original = path.read_bytes()
+        runs = self.runs_logged()
+        for shape in MALFORMED_ATTEMPTS:
+            written = malform_record(self.store, bad, shape)
+            for extra in ((), ("--retry-failed",)):
+                with self.subTest(shape=shape, extra=extra):
+                    status, out, err = self.command(*extra)
+                    self.assertEqual(status, 2, out + err)
+                    self.assertIn(f"{bad}: {MALFORMED_RECORD}: {path} (", out)
+                    self.assertIn(f"archive {path.parent} by hand", out)
+                    self.assertIn("reused 1, reduced from kept output 0, run 0, failed 1", out)
+                    self.assertNotIn("internal error", err)
+                    self.assertEqual(path.read_bytes(), written)
+                    self.assertEqual(self.runs_logged(), runs)
+                    self.assertEqual(self.record(good)["attempts"][-1]["status"], "verified")
+        path.write_bytes(original)
+        status, out, _ = self.command()
+        self.assertEqual(status, 0, out)
+        self.assertIn("reused 2", out)
+
+    def test_known_bad_the_scan_of_every_record_survives_a_malformed_one(self):
+        """A malformed record of a key the command does not plan (another set's) is skipped by
+        the executor's scan of every record (its builds not trusted), never a crash: the set's
+        own keys run, then are reused; the stranger's record is left byte-unchanged."""
+        stranger = "e" * 64
+        (self.store / "runs" / stranger).mkdir(parents=True)
+        record = {"key": stranger, "key_fields": {}, "rows": [], "attempts": ["verified"]}
+        path = self.store / "runs" / stranger / "record.json"
+        path.write_text(json.dumps(record))
+        written = path.read_bytes()
+        status, out, err = self.command()
+        self.assertEqual(status, 0, out + err)
+        self.assertIn("run 2, failed 0", out)
+        status, out, err = self.command()
+        self.assertEqual(status, 0, out + err)
+        self.assertIn("reused 2", out)
+        self.assertEqual(path.read_bytes(), written)
+
+    def test_the_store_readers_agree_on_every_shape(self):
+        """attempts_problem names each shape; latest_status, failed_here and _run_passed read a
+        malformed record without raising: no status, a failure here, not passed."""
+        for shape, attempts in MALFORMED_ATTEMPTS.items():
+            record = {"key": "k"} if shape == "missing" else {"key": "k", "attempts": attempts}
+            with self.subTest(shape=shape):
+                self.assertIsNotNone(store_module.attempts_problem(record))
+                self.assertIsNone(store_module.latest_status(record))
+                self.assertFalse(store_module.StoreCommand._run_passed(record))
+                command = mock.Mock(identity="i")
+                self.assertTrue(store_module.StoreCommand.failed_here(command, record))
+        good = {"attempts": [{"status": "verified", "failures": []}]}
+        self.assertIsNone(store_module.attempts_problem(good))
+        self.assertEqual(store_module.latest_status(good), "verified")
 
 
 class TestFailedKeys(StoreCase):
