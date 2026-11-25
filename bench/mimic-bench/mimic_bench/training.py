@@ -29,8 +29,12 @@ is excluded, with its reason, when no stored run lists it, when two or more usab
 executables' runs of one row: which to train on is not the instrument's to guess), or when none of
 the runs listing it is usable: ``unverified`` when none passed Mimic's checks, otherwise no
 reduction under the reducer-set identity. When no row is usable, the refusal counts the exclusions
-by reason and says what the operator can do. This module reads the store and changes nothing in it;
-the caller holds the store lock (:mod:`mimic_bench.multi_emulator`).
+by reason and says what the operator can do. The rows trained on must all be the runs of one
+executable: when their runs' records (``key_fields.executable_sha256``) name more than one, the
+request is refused (:class:`TrainingError`), naming each executable SHA-256 and its count of runs,
+since an emulator fitted across executables would mix two models; the one executable is
+:attr:`TrainingData.executable_sha256`. This module reads the store and changes nothing in it; the
+caller holds the store lock (:mod:`mimic_bench.multi_emulator`).
 
 Columns. A column transform returns, for one run, one column per target column of its statistic
 (:func:`mimic_bench.component_contracts.target_columns`), in the same order with the same labels:
@@ -142,7 +146,7 @@ EXTENSION_PREFIX = "extension:"
 class TrainingError(ValueError):
     """A training request that cannot be served: an unknown or unstored design set, a stored design
     that differs from the spec's, a statistic without a column transform, an unknown fixed column,
-    or no usable run. A refused input (exit 1)."""
+    no usable run, or usable runs of more than one executable. A refused input (exit 1)."""
 
 
 @dataclass(frozen=True)
@@ -213,6 +217,9 @@ class TrainingData:
         reducer_set_identity: The spec's reducer-set identity, under which the runs were reduced.
         code: The SHA-256 of each code file the training identity hashes, by name.
         identity: The training identity.
+        executable_sha256: The one executable SHA-256 the rows' runs were made by, as their
+            records' ``key_fields`` give it; None when they give none (a record written by hand,
+            or data not read from a store).
     """
 
     sets: tuple[str, ...]
@@ -229,6 +236,7 @@ class TrainingData:
     reducer_set_identity: str
     code: Mapping[str, str]
     identity: str
+    executable_sha256: str | None = None
 
     @property
     def keys(self) -> tuple[str, ...]:
@@ -303,6 +311,39 @@ def _usability(store: Path, key: str, identity: str) -> tuple[str | None, dict |
     if not passed:
         return str(status), None
     return None, _reduction(store, key, identity)
+
+
+def _executable_of(store: Path, key: str) -> str | None:
+    """The executable SHA-256 a stored run's record gives (``key_fields.executable_sha256``), or
+    None when it gives none."""
+    fields = (read_record(store, key) or {}).get("key_fields")
+    executable = fields.get("executable_sha256") if isinstance(fields, dict) else None
+    return executable if isinstance(executable, str) else None
+
+
+def _one_executable(store: Path, keys: Sequence[str], sets: Sequence[str]) -> str | None:
+    """The one executable SHA-256 of the runs ``keys`` (None when their records give none).
+
+    Raises:
+        TrainingError: If the runs' records give more than one, naming each with its count of
+            runs (a run whose record gives none counted as ``unrecorded``).
+    """
+    counts: dict[str | None, int] = {}
+    for key in keys:
+        executable = _executable_of(store, key)
+        counts[executable] = counts.get(executable, 0) + 1
+    if len(counts) <= 1:
+        return next(iter(counts), None)
+    listed = ", ".join(
+        f"{executable or 'unrecorded'}: {count} run(s)"
+        for executable, count in sorted(counts.items(), key=lambda item: (-item[1], item[0] or ""))
+    )
+    raise TrainingError(
+        f"{store}: the usable runs of set(s) {list(sets)} were made by {len(counts)} executables "
+        f"(executable SHA-256 {listed}); an emulator is trained on one executable's runs, so the "
+        "request is refused: train on sets run by one executable, or re-run the others' rows "
+        "with it"
+    )
 
 
 def _unusable_reason(statuses: Sequence[str | None]) -> str:
@@ -552,7 +593,8 @@ def training_data(
     Raises:
         TrainingError: If no set is named or one is repeated, a set's design is not stored or
             differs from the spec's, a statistic has no column transform, a fixed column is
-            unknown, a stored reduction is unreadable, or no row has a usable run.
+            unknown, a stored reduction is unreadable, no row has a usable run, or the rows'
+            runs were made by more than one executable.
         SobolDesignError: If a set name is not one safe path component, or neither the spec's
             nor a stored proposed set that the resolver accepts.
         ExtensionError: If a column transform breaks its contract.
@@ -632,6 +674,7 @@ def training_data(
             f"{spec.source} --set <set>` for each set to run or reduce its rows under this "
             "reducer set (with --retry-failed to re-run rows whose runs failed)"
         )
+    executable = _one_executable(store, tuple(dict.fromkeys(run.key for run in runs)), sets)
     X = np.asarray(x_rows, dtype=np.float64)
     Y = np.vstack([outputs[run.key][0] for run in runs])
     V = np.vstack([outputs[run.key][1] for run in runs])
@@ -660,6 +703,7 @@ def training_data(
         reducer_set_identity=reducer_identity,
         code=code,
         identity=identity,
+        executable_sha256=executable,
     )
 
 

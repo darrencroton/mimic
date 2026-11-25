@@ -100,8 +100,9 @@ reducer-set identity hashes (``identity``), and reduces a run's galaxies to its 
   values, which a target reads instead of the kind's name;
 * ``identity(definition)``: the model-side fields of the definition as canonical JSON-able data
   (mappings with string keys, lists, strings, finite numbers, booleans, None). The core adds, for
-  every statistic, its name, the kind's name, ``raw_units``, the model-space edges and the volume
-  with the box fields it came from, so a kind cannot leave them out;
+  every statistic, its name, the kind's name, its ``snapshots``, ``raw_units``, the model-space
+  edges and the volume with the box fields it came from, so a kind cannot leave them out (one that
+  omits its snapshots from ``identity`` still cannot reduce other snapshots under one identity);
 * ``reduce(definition, fields, ctx)``: the statistic's result for one run, a JSON-able mapping
   (numpy arrays and scalars allowed; NaN is written as null) stored as that statistic's entry in
   the reduction file. ``fields`` maps each of :meth:`snapshots` to a mapping from each of
@@ -152,6 +153,7 @@ import hashlib
 import math
 import os
 import sys
+import unicodedata
 import uuid
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -167,7 +169,9 @@ ERROR_MODEL = "error model"
 TARGET_FUNCTION = "target function"
 COLUMN_TRANSFORM = "column transform"
 COMPONENT_TYPES = (STATISTIC_KIND, TARGET_KIND, ERROR_MODEL, TARGET_FUNCTION, COLUMN_TRANSFORM)
-"""The five types of component a registry holds, in the order :meth:`Registry.names` keeps."""
+"""The five types of component a registry holds. Nothing is ordered by this tuple:
+:meth:`Registry.names` gives one type's names, and :meth:`Registry.entries` every entry, in
+registration order."""
 
 STATISTIC_KIND_ATTRIBUTES = (
     "name",
@@ -217,10 +221,14 @@ class TargetNeeds:
             or ``snapshots``, one column per snapshot (``declared_edges`` is None).
         value_scale: ``log10`` or ``linear``: the scale of the statistic's training values, its
             output space.
-        rows: ``one_per_column``: a table target holds one row per column, a bin's row matched by
-            its coordinate equal to the bin's declared centre (to the table target's bin tolerance,
-            1e-9) and a snapshot's rows by the target's per-snapshot ``matches``; or ``objects``: a
-            table target holds one row per object, which the target bins itself.
+        rows: ``one_per_column``: a table target holds one row per column; a bin's row is the
+            row whose coordinate lies in the bin, ``[low, high)`` (the last bin closed), in the
+            table's own coordinates (bin membership: the loader has checked that each declared
+            edge is the midpoint of adjacent table centres, or the outer mirror, to the table
+            target's bin tolerance, 1e-9, and that each bin holds exactly one centre), and a
+            snapshot's rows are those the target's per-snapshot ``matches`` names; or
+            ``objects``: a table target holds one row per object, which the target bins
+            itself.
 
     Raises:
         ExtensionError: If a field is not one of :data:`LAYOUTS`, :data:`VALUE_SCALES` or
@@ -640,10 +648,12 @@ def resolve_extension_path(repo_root: Path, relative: Any) -> Path:
         The resolved path (symlinks followed).
 
     Raises:
-        ExtensionError: If the path is not a non-empty relative string, cannot be resolved (an
-            ``OSError`` or ``ValueError``, such as an embedded NUL), does not resolve to an existing
-            ``.py`` file inside the resolved repository root, or differs in case from the names
-            on disk (so the recorded source never depends on the spelling).
+        ExtensionError: If the path is not a non-empty string, is absolute, cannot be resolved (an
+            ``OSError`` or ``ValueError``, such as an embedded NUL), resolves outside the resolved
+            repository root, is not an existing file, is not a ``.py`` file, has a component
+            whose parent directory cannot be listed, or has a component that differs from the
+            name on disk in case or Unicode normalisation (so the recorded source never depends
+            on the spelling; :func:`_check_spelling`).
     """
     if not isinstance(relative, str) or not relative.strip():
         raise ExtensionError(f"expected a path relative to the repository root, found {relative!r}")
@@ -674,11 +684,14 @@ def _check_spelling(root: Path, path: Path, relative: str) -> None:
     spelling it was given (and a filesystem that normalises Unicode accepts another normalisation
     of a name), so the recorded source, and with it the identity key ``extension:<source>``,
     would depend on how the spec spells the path. Each resolved component below the root is
-    compared with the names ``os.listdir`` gives for its parent.
+    compared with the names ``os.listdir`` gives for its parent; a component not among them is
+    looked up among them by its canonical caseless form (:func:`_caseless`), so the message names
+    the name on disk whether the mismatch is in case, in Unicode normalisation (NFC against NFD)
+    or both.
 
     Raises:
         ExtensionError: Naming the path as given, the resolved spelling it was compared with, and
-            the spelling on disk.
+            the spelling on disk; or a parent directory that cannot be listed.
     """
     parent = root
     found: list[str] = []
@@ -691,7 +704,8 @@ def _check_spelling(root: Path, path: Path, relative: str) -> None:
         if component in names:
             on_disk = component
         else:
-            matches = [name for name in names if name.casefold() == component.casefold()]
+            wanted = _caseless(component)
+            matches = [name for name in names if _caseless(name) == wanted]
             on_disk = matches[0] if len(matches) == 1 else component
             mismatch = True
         found.append(on_disk)
@@ -703,6 +717,12 @@ def _check_spelling(root: Path, path: Path, relative: str) -> None:
             "path's components must match the names on disk exactly (in case and Unicode "
             "normalisation)"
         )
+
+
+def _caseless(name: str) -> str:
+    """A name's canonical caseless form (Unicode's canonical caseless match: NFD, case fold, NFD),
+    equal for two spellings that differ only in case or in Unicode normalisation."""
+    return unicodedata.normalize("NFD", unicodedata.normalize("NFD", name).casefold())
 
 
 def load_extension_file(registry: Registry, repo_root: Path, relative: Any) -> tuple[str, str]:

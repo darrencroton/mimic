@@ -49,6 +49,7 @@ from common import (  # noqa: E402
     fake_mimic_root,
     require_mimic_executable,
     tmp_path,
+    use_horizontal_fixture,
     write_proposed_design,
 )
 from mimic_bench.calibration_spec import load_calibration_spec  # noqa: E402
@@ -1165,6 +1166,105 @@ class TestInputsHash(StoreCase):
         self.assertNotEqual(
             store_module.prepare_inputs(self.spec()).inputs_sha256, cached.inputs_sha256
         )
+
+
+class TestHorizontalInputs(StoreCase):
+    """``inputs_sha256`` of a ``horizontal_hdf5`` dataset: the snapshot files its reader opens,
+    hashed through the cache and checked as the per-file trees are; every other dataset tree type
+    refused with exit 1. The simulation is pointed at a copy of the committed fixture after the
+    spec is loaded (:func:`common.use_horizontal_fixture`), so the spec keeps its own snapshots."""
+
+    SNAPSHOTS = [f"snapshot_{n:03d}.h5" for n in range(5)]
+    """The fixture's snapshot files: one per scale factor of its five-line list."""
+
+    def setUp(self):
+        super().setUp()
+        self.loaded = self.spec()
+        self.trees = use_horizontal_fixture(self.root, "mini-millennium")
+
+    def info(self) -> Path:
+        return self.root / "simulations" / "mini-millennium" / "simulation_info.yaml"
+
+    def test_the_snapshot_files_are_named_and_hashed_and_forests_h5_is_not(self):
+        """Known-good: the five snapshot files, each by its own bytes' SHA-256, with the fixture's
+        scale-factor list, give ``inputs_sha256``; the cache holds the five files and nothing
+        else, and a second read takes every digest from it."""
+        cache = self.base / INPUTS_HASH_CACHE
+        inputs = store_module.prepare_inputs(self.loaded, cache)
+        self.assertEqual(inputs.tree_directory, self.trees)
+        self.assertEqual(list(inputs.trees["files"]), self.SNAPSHOTS)
+        digests = {name: sha256((self.trees / name).read_bytes()) for name in self.SNAPSHOTS}
+        self.assertEqual(dict(inputs.tree_sha256), digests)
+        a_list = sha256((self.trees / "worked_graph.a_list").read_bytes())
+        self.assertEqual(inputs.files["scale_factors"]["sha256"], a_list)
+        document = {"scale_factors": a_list, "tree_files": digests}
+        expected = sha256(json.dumps(document, sort_keys=True, separators=(",", ":")).encode())
+        self.assertEqual(inputs.inputs_sha256, expected)
+        cached = json.loads(cache.read_text())["files"]
+        self.assertEqual(
+            sorted(cached), sorted(str((self.trees / name).resolve()) for name in self.SNAPSHOTS)
+        )
+        with mock.patch.object(store_module, "_sha256_file", side_effect=AssertionError("read")):
+            again = store_module.prepare_inputs(self.loaded, cache)
+        self.assertEqual(again.inputs_sha256, expected)
+
+    def test_a_changed_snapshot_file_changes_inputs_sha256(self):
+        """Known-bad: one byte appended to snapshot_002.h5 gives another ``inputs_sha256``, and
+        the tree-file check names the file when it changes after the inputs were read."""
+        before = store_module.prepare_inputs(self.loaded)
+        snapshot = self.trees / "snapshot_002.h5"
+        snapshot.write_bytes(snapshot.read_bytes() + b"\0")
+        self.assertEqual(store_module.changed_store_inputs(before), [str(snapshot)])
+        after = store_module.prepare_inputs(self.loaded)
+        self.assertNotEqual(after.inputs_sha256, before.inputs_sha256)
+        self.assertNotEqual(
+            after.tree_sha256["snapshot_002.h5"], before.tree_sha256["snapshot_002.h5"]
+        )
+
+    def test_a_changed_forests_h5_does_not_change_inputs_sha256(self):
+        """Known-good: the reader never opens forests.h5, so changing it changes neither
+        ``inputs_sha256`` nor the tree-file check."""
+        before = store_module.prepare_inputs(self.loaded)
+        forests = self.trees / "forests.h5"
+        forests.write_bytes(forests.read_bytes() + b"\0")
+        self.assertEqual(store_module.changed_store_inputs(before), [])
+        self.assertEqual(
+            store_module.prepare_inputs(self.loaded).inputs_sha256, before.inputs_sha256
+        )
+
+    def test_an_absent_snapshot_file_is_refused(self):
+        """Known-bad: the reader would stop at a missing snapshot file; the store refuses first."""
+        (self.trees / "snapshot_004.h5").unlink()
+        with self.assertRaisesRegex(
+            store_module.StoreError, r"snapshot_004\.h5: 1 of the 5 tree files the runs read"
+        ):
+            store_module.prepare_inputs(self.loaded)
+
+
+class TestTreeTypeRefusals(StoreCase):
+    """A tree type whose files the bench cannot name stops ``run`` with exit 1 (R1)."""
+
+    def test_a_consistent_trees_or_unknown_tree_type_is_refused_with_exit_1(self):
+        """Known-bad: ``run`` on a consistent-trees type, lhalo_hdf5 or an unknown type prints
+        ``error: <message>`` naming the type and exits 1, before any run. Known-good: the
+        simulation's own lhalo_binary runs (exit 0)."""
+        info = self.root / "simulations" / "mini-millennium" / "simulation_info.yaml"
+        text = info.read_text()
+        self.assertIn("tree_type: lhalo_binary", text)
+        for tree_type in ("consistent_trees_ascii", "consistent_trees_hdf5", "lhalo_hdf5", "foo"):
+            with self.subTest(tree_type=tree_type):
+                info.write_text(text.replace("tree_type: lhalo_binary", f"tree_type: {tree_type}"))
+                status, out, err = self.command()
+                self.assertEqual(status, 1, out + err)
+                self.assertRegex(
+                    err, rf"^error: input\.tree_type '{tree_type}': the bench cannot name"
+                )
+                self.assertNotIn("Traceback", err)
+                self.assertEqual(self.runs_logged(), 0)
+        info.write_text(text)
+        status, out, err = self.command()
+        self.assertEqual(status, 0, out + err)
+        self.assertEqual(self.runs_logged(), 2)
 
 
 class TestFailedKeys(StoreCase):

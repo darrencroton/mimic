@@ -17,16 +17,20 @@ any statistic changes ``output.snapshot_list`` and so re-keys every run: new out
 it.
 
 ``inputs_sha256`` (:func:`inputs_digest`) is the SHA-256 of the canonical JSON of the SHA-256 of
-each tree file the box reads (files ``first_file`` to ``last_file`` as ``simulation_info.yaml``
-names them, by file name) and of the scale-factor list the runs read, so a tree file or scale-factor
-list replaced between commands changes every key. It is computed once per command, in
-:func:`prepare_inputs`. A tree type that reads one dataset rather than per-file trees has no
-per-file names (:func:`mimic_bench.capture.tree_files`), so only its scale-factor list is hashed.
+each tree file the runs read, by file name, and of the scale-factor list they read, so a tree file
+or scale-factor list replaced between commands changes every key. The tree files are those
+:func:`mimic_bench.capture.tree_files` names for the ``tree_type`` the run's ``input`` block
+resolves to (``simulation_info.yaml``'s, with the template's over it): for ``lhalo_binary``, files
+``first_file`` to ``last_file`` of the box; for ``horizontal_hdf5``, one ``snapshot_NNN.h5`` per
+scale factor of the list (not the dataset's ``forests.h5``, which the reader never opens). Every
+other tree type is refused (:class:`~mimic_bench.capture.TreeLayoutError`, exit 1) before any
+run. It is computed once per command, in :func:`prepare_inputs`.
 
-Hashing every tree file is costly for a large box (the whole-box confirmation hashes 512 files),
-so :func:`prepare_inputs` may use a cache, ``<store>/inputs-hash-cache.json``: per tree file, by
-its resolved path, the size, ``st_mtime_ns`` and SHA-256 last hashed. A file whose size and
-modification time equal the cached ones takes the cached SHA-256 without being read. The trade-off:
+Hashing every tree file is costly for a large box (the whole-box confirmation hashes 512 files; a
+``horizontal_hdf5`` dataset's snapshot files can hold gigabytes), so :func:`prepare_inputs` may
+use a cache, ``<store>/inputs-hash-cache.json``: per tree file, by its resolved path, the size,
+``st_mtime_ns`` and SHA-256 last hashed. A file whose size and modification time equal the cached
+ones takes the cached SHA-256 without being read. The trade-off:
 a file replaced by one of the same size and the same modification time (a copy that preserves
 times, or a clock set back) is not detected, and keeps its old key. The cache is read and written
 only under the store lock, written atomically (a temporary file, then a rename), and ignored and
@@ -109,11 +113,11 @@ it a failed run. The git commit and version a run records in ``metadata/version_
 equal those of every other run of the same executable SHA-256 in the store; a difference stops the
 command (exit 2).
 
-Before a command the box's tree files are checked (as :func:`mimic_bench.capture.tree_files` and
-:func:`~mimic_bench.capture.tree_state` do) and hashed, and the executable, the template,
-``simulation_info.yaml``, the scale-factor list and Mimic's two helpers are hashed; after each
-run and after the command they are checked again, and any change stops the command (exit 2),
-so an executable swapped mid-command cannot mislabel runs.
+Before a command the tree files the runs read are checked (as
+:func:`mimic_bench.capture.tree_files` and :func:`~mimic_bench.capture.tree_state` do) and hashed,
+and the executable, the template, ``simulation_info.yaml``, the scale-factor list and Mimic's two
+helpers are hashed; after each run and after the command they are checked again, and any change
+stops the command (exit 2), so an executable swapped mid-command cannot mislabel runs.
 
 The manifest is written (temp file and rename) after each run and at the end of each command. It
 is not verified when a command starts: a crash can leave it one run behind.
@@ -503,13 +507,13 @@ def _write_hash_cache(path: Path, document: Mapping[str, Any]) -> bool:
 def prepare_inputs(spec: CalibrationSpec, hash_cache: Path | None = None) -> StoreInputs:
     """Read, hash and check every Mimic input of a command, before any run.
 
-    Every tree file of the box and the scale-factor list are hashed into ``inputs_sha256``
-    (:func:`inputs_digest`). With ``hash_cache`` (the store's :data:`INPUTS_HASH_CACHE`, which the
-    caller passes only while it holds the store lock), a tree file whose resolved path, size and
-    modification time the cache holds is not read again, and the cache is rewritten atomically
-    when a file had to be hashed; it is the only file this writes, and a failure to write it is
-    not fatal (the computed hashes are used). Without it, nothing is written and every tree file
-    is read.
+    Every tree file the runs read (:func:`mimic_bench.capture.tree_files`) and the scale-factor
+    list are hashed into ``inputs_sha256`` (:func:`inputs_digest`). With ``hash_cache`` (the
+    store's :data:`INPUTS_HASH_CACHE`, which the caller passes only while it holds the store
+    lock), a tree file whose resolved path, size and modification time the cache holds is not read
+    again, and the cache is rewritten atomically when a file had to be hashed; it is the only file
+    this writes, and a failure to write it is not fatal (the computed hashes are used). Without
+    it, nothing is written and every tree file is read.
 
     Args:
         spec: The loaded calibration spec.
@@ -517,10 +521,12 @@ def prepare_inputs(spec: CalibrationSpec, hash_cache: Path | None = None) -> Sto
 
     Raises:
         StoreError: If the executable is missing, a file cannot be read, the simulation's
-            ``input`` block is unreadable or names no scale-factor list, a tree file of the box is
-            absent, or a tree file changed while it was hashed.
+            ``input`` block is unreadable or names no scale-factor list, a tree file the runs read
+            is absent, or a tree file changed while it was hashed.
         RunFileError: If the template cannot carry the spec's runs.
-        CaptureError: If the run's ``tree_type`` is one whose tree files the bench does not check.
+        TreeLayoutError: If the run's ``tree_type`` is one whose tree files the bench cannot name
+            (:func:`mimic_bench.capture.tree_files`).
+        CaptureError: If an ``input`` key the tree files are named from is missing or unusable.
         StatisticError: If Mimic's helpers cannot be imported.
     """
     mimic_root = Path(spec.repo_root).resolve()
@@ -546,8 +552,9 @@ def prepare_inputs(spec: CalibrationSpec, hash_cache: Path | None = None) -> Sto
     missing = [name for name, found in trees["files"].items() if found is None]
     if missing:
         raise StoreError(
-            f"{tree_directory / missing[0]}: {len(missing)} of the {len(names)} tree files of the "
-            f"box (files {spec.box.first_file}-{spec.box.last_file}) are absent"
+            f"{tree_directory / missing[0]}: {len(missing)} of the {len(names)} tree files the "
+            f"runs read ({merged_input.get('tree_type')}; for lhalo_binary, files "
+            f"{spec.box.first_file}-{spec.box.last_file}) are absent"
         )
     a_list = merged_input.get("snapshot_list_file")
     if not isinstance(a_list, str) or not a_list.strip():
@@ -1737,6 +1744,8 @@ def run_command(
             the stored design differs from the rebuilt one, or a proposed set is refused by
             :func:`stored_design`.
         StoreLockedError: If the store is locked.
+        TreeLayoutError: If the run's ``tree_type`` is one whose tree files the bench cannot
+            name.
         StoreError, RunFileError, CaptureError, StatisticError: If a check before the first run
             fails or an argument is unusable.
     """

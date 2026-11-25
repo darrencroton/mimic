@@ -58,7 +58,7 @@ from mimic_bench.validation import (  # noqa: E402
 )
 from test_extensions import FRACTION_FILE  # noqa: E402
 from test_target_kinds import ASSUMED, fit_raw, fit_statistic  # noqa: E402
-from test_training import K0, StoreCase, stored_k0, stored_k1  # noqa: E402
+from test_training import K0, K1, StoreCase, stored_k0, stored_k1  # noqa: E402
 
 P_COVERED = math.erf(2 / math.sqrt(2))
 """P(|Z| < 2) for a standard normal Z: 0.9544997361036416."""
@@ -709,6 +709,73 @@ class TestValidateRefusals(CommandCase):
         status, _, err = self.main("--emulator", identity, "--validate", "b", "--fit", fit)
         self.assertEqual(status, 1)
         self.assertIn("the store is locked", err)
+
+
+class TestHeldOutExecutable(CommandCase):
+    """A held-out set run by another executable than the emulator's training runs is refused
+    (R13); the training executable is read from the store records of the runs of the emulator's
+    recorded training sets."""
+
+    EXE_A = "a" * 64
+    EXE_B = "b" * 64
+
+    def record(self, training: str, held_out: str) -> None:
+        """K0 and K1 (set a, the training runs) by ``training``; K5 (set b) by ``held_out``."""
+        write_store_run(
+            self.store,
+            K0,
+            [("a", "a-0000"), ("a", "a-0001")],
+            stored_k0(),
+            self.identity,
+            executable=training,
+        )
+        write_store_run(
+            self.store, K1, [("a", "a-0002")], stored_k1(), self.identity, executable=training
+        )
+        write_store_run(
+            self.store, K5, [("b", "b-0001")], stored_k5(), self.identity, executable=held_out
+        )
+
+    def validate(self, identity: str):
+        return self.main("--emulator", identity, "--validate", "b", "--fit", str(self.fit_path))
+
+    def test_known_good_one_executable_validates(self):
+        self.record(self.EXE_A, self.EXE_A)
+        identity = self.fitted()
+        status, out, err = self.validate(identity)
+        self.assertEqual(status, 0, out + err)
+        self.assertEqual(self.validation_file(identity)["held_out"]["keys"], [K5])
+
+    def test_known_bad_a_held_out_set_of_another_executable_is_refused(self):
+        """Trained on EXE_A's runs, validated on EXE_B's: exit 1 naming both; nothing written.
+        The emulator file records no executable, so the refusal follows the store records: with
+        K5 re-recorded as EXE_A's run, the same emulator validates."""
+        self.record(self.EXE_A, self.EXE_B)
+        identity = self.fitted()
+        status, out, err = self.validate(identity)
+        self.assertEqual(status, 1, out + err)
+        self.assertRegex(
+            err,
+            rf"^error: held-out set 'b': its runs were made by executable SHA-256 {self.EXE_B}, "
+            rf"but emulator {identity}'s training runs by {self.EXE_A}",
+        )
+        self.assertFalse((self.store / EMULATORS / identity / "validation-b.json").exists())
+        emulator_file = (self.store / EMULATORS / identity / EMULATOR_JSON).read_text()
+        self.assertNotIn(self.EXE_A, emulator_file)
+        write_store_run(
+            self.store, K5, [("b", "b-0001")], stored_k5(), self.identity, executable=self.EXE_A
+        )
+        status, out, err = self.validate(identity)
+        self.assertEqual(status, 0, out + err)
+
+    def test_known_bad_the_same_refusal_after_a_fit(self):
+        """``--train a --validate b``: the emulator is saved, the validation refused (exit 1)."""
+        self.record(self.EXE_A, self.EXE_B)
+        status, out, err = self.main(
+            "--train", "a", "--restarts", "0", "--validate", "b", "--fit", str(self.fit_path)
+        )
+        self.assertEqual(status, 1, out + err)
+        self.assertIn(f"its runs were made by executable SHA-256 {self.EXE_B}", err)
 
 
 K7 = f"{0xA7:064x}"

@@ -11,12 +11,14 @@ in it, the ``RunProperties/Parameters`` names and values, the model, simulation,
 
 :func:`tree_files` names the tree files a run reads by ``input.tree_type``, compared
 case-insensitively as Mimic does: for ``lhalo_binary``, a per-file reader that skips a missing
-file with a warning, every tree file of the run's range, for the caller to check; for
-``consistent_trees_ascii``, ``consistent_trees_hdf5`` and ``horizontal_hdf5``, which open one
-dataset and stop with a fatal error when it is missing, none; any other ``tree_type``
-(``lhalo_hdf5`` is a per-file reader the bench does not check) is refused, because a partial box
-could pass. :func:`tree_state` records the tree directory, resolved, and each file's size and
-modification time, so a later look can tell whether they changed.
+file with a warning, every tree file of the run's range; for ``horizontal_hdf5``, every snapshot
+file the reader opens (``snapshot_NNN.h5`` for each snapshot of the scale-factor list, but not the
+``forests.h5`` sidecar, which it never opens). The caller checks and hashes them. Any other
+``tree_type`` (``consistent_trees_ascii``, ``consistent_trees_hdf5``, ``lhalo_hdf5`` or one the
+bench does not know) is refused (:class:`TreeLayoutError`), because no derivation of its file set
+exists, so its bytes could not reach a run's key. :func:`tree_state` records the tree directory,
+resolved, and each file's size and modification time, so a later look can tell whether they
+changed.
 
 :class:`CaptureRunner` starts each ``./mimic`` in its own process group and, on SIGINT or SIGTERM,
 starts no more and terminates every group it started.
@@ -49,21 +51,39 @@ PER_FILE_TREE_TYPE = "lhalo_binary"
 missing file with a warning, and whose files the bench checks. Mimic's file extension for it is
 empty."""
 
+HORIZONTAL_TREE_TYPE = "horizontal_hdf5"
+"""The ``input.tree_type`` whose reader opens one ``snapshot_NNN.h5`` file under
+``simulation_dir`` per snapshot of the scale-factor list (``snap < snapshot_count``, the count of
+the list's scale factors), and stops with a fatal error when one is missing. The dataset's
+``forests.h5`` is a provenance sidecar the reader never opens, so it is not among the files."""
+
+HORIZONTAL_TREE_NAME = "snapshot_%03d.h5"
+"""The one ``input.tree_name`` Mimic accepts for :data:`HORIZONTAL_TREE_TYPE`: the reader's fixed
+file-name convention (``HORIZONTAL_READER_TREE_NAME``), which Mimic refuses any other value of."""
+
 DATASET_TREE_TYPES = frozenset(
-    {"consistent_trees_ascii", "consistent_trees_hdf5", "horizontal_hdf5"}
+    {"consistent_trees_ascii", "consistent_trees_hdf5", HORIZONTAL_TREE_TYPE}
 )
-"""The ``input.tree_type`` values whose reader opens one dataset and stops with a fatal error when
-it is missing, so the bench records only the tree directory for them. Any ``tree_type`` in neither
-this set nor :data:`PER_FILE_TREE_TYPE` is refused: ``lhalo_hdf5``, for one, is a per-file reader
-that skips a missing file with a warning, and the bench does not check its files."""
+"""The ``input.tree_type`` values whose reader opens a dataset rather than a numbered file range.
+Of them only :data:`HORIZONTAL_TREE_TYPE` has a derivation of its file set; the others, like any
+``tree_type`` in neither this set nor :data:`PER_FILE_TREE_TYPE` (``lhalo_hdf5``, a per-file
+reader that skips a missing file with a warning, for one), are refused
+(:class:`TreeLayoutError`)."""
 
 COMPLETION_MARKER = Path("metadata") / "version_info.json"
 """Written last by a successful run, relative to its output directory."""
 
 
 class CaptureError(ValueError):
-    """A run's tree files that cannot be named: a missing ``input`` key, a file range that is not
-    two integers, or a ``tree_type`` whose files the bench does not check."""
+    """A run's tree files that cannot be named from readable inputs: a missing ``input`` key, a
+    file range that is not two integers, or a scale-factor list that cannot be read or lists no
+    scale factor. Reported with exit status 2."""
+
+
+class TreeLayoutError(ValueError):
+    """A ``tree_type`` whose tree files the bench cannot name (every type but ``lhalo_binary`` and
+    ``horizontal_hdf5``), or a ``horizontal_hdf5`` ``tree_name`` other than
+    :data:`HORIZONTAL_TREE_NAME`. A refused input (exit 1)."""
 
 
 @dataclass(frozen=True)
@@ -130,11 +150,14 @@ def tree_files(mimic_root: Path, input_section: Mapping[str, Any]) -> tuple[Path
     ``tree_type`` is compared case-insensitively, as Mimic does. ``lhalo_binary`` is a per-file
     reader: it reads ``<simulation_dir>/<tree_name>.<n>`` for n from ``first_file`` to
     ``last_file``, skipping a missing file with a warning, so those names are returned for the
-    caller to check. ``consistent_trees_ascii``, ``consistent_trees_hdf5`` and ``horizontal_hdf5``
-    open one dataset and stop with a fatal error when it is missing, so their names are empty.
-    Any other ``tree_type``, ``lhalo_hdf5`` included, is refused: the bench does not check that
-    reader's tree files, so a run of a partial box could pass. A relative ``simulation_dir``
-    is relative to the Mimic root, the runs' working directory.
+    caller to check. ``horizontal_hdf5`` reads ``<simulation_dir>/snapshot_NNN.h5`` for each
+    snapshot NNN from 0 below the number of scale factors in ``snapshot_list_file`` (relative to
+    the Mimic root; blank lines and lines starting with ``#`` are skipped, as the spec loader
+    reads the list), whatever ``first_file`` and ``last_file`` say, and stops when one is missing;
+    those names are returned, and its ``forests.h5`` sidecar, which the reader never opens, is
+    not. Any other ``tree_type`` is refused: no derivation of its file set exists, so its bytes
+    could not be checked or hashed. A relative ``simulation_dir`` is relative to the Mimic root,
+    the runs' working directory.
 
     Args:
         mimic_root: The Mimic checkout.
@@ -142,29 +165,59 @@ def tree_files(mimic_root: Path, input_section: Mapping[str, Any]) -> tuple[Path
             values, with the run file's over them.
 
     Raises:
-        CaptureError: If a key is missing, the ``tree_type`` is one whose tree files the bench
-            does not check or, for ``lhalo_binary``, the file range is not two integers.
+        TreeLayoutError: If the ``tree_type`` is neither ``lhalo_binary`` nor ``horizontal_hdf5``
+            (naming it), or a ``horizontal_hdf5`` ``tree_name`` is not
+            :data:`HORIZONTAL_TREE_NAME`.
+        CaptureError: If a key is missing; for ``lhalo_binary``, if the file range is not two
+            integers; for ``horizontal_hdf5``, if the scale-factor list cannot be read or lists
+            no scale factor.
     """
     try:
         directory = Path(mimic_root) / str(input_section["simulation_dir"])
         tree_type = str(input_section["tree_type"])
         kind = tree_type.lower()
-        if kind in DATASET_TREE_TYPES:
-            return directory, []
-        if kind != PER_FILE_TREE_TYPE:
-            raise CaptureError(
-                f"input.tree_type {tree_type!r}: the bench does not check that reader's tree "
-                f"files; it checks {PER_FILE_TREE_TYPE} and accepts "
-                f"{', '.join(sorted(DATASET_TREE_TYPES))}"
+        if kind not in (PER_FILE_TREE_TYPE, HORIZONTAL_TREE_TYPE):
+            raise TreeLayoutError(
+                f"input.tree_type {tree_type!r}: the bench cannot name that reader's tree files, "
+                "so their bytes could not reach the run key; it supports "
+                f"{PER_FILE_TREE_TYPE} and {HORIZONTAL_TREE_TYPE}"
             )
         tree_name = str(input_section["tree_name"])
+        if kind == HORIZONTAL_TREE_TYPE:
+            a_list = str(input_section["snapshot_list_file"])
     except KeyError as exc:
         raise CaptureError(
             f"input.{exc.args[0]}: set by neither the simulation nor the run file"
         ) from exc
+    if kind == HORIZONTAL_TREE_TYPE:
+        if tree_name != HORIZONTAL_TREE_NAME:
+            raise TreeLayoutError(
+                f"input.tree_name {tree_name!r}: {HORIZONTAL_TREE_TYPE} reads only "
+                f"{HORIZONTAL_TREE_NAME!r} files"
+            )
+        count = _scale_factor_count(Path(mimic_root) / a_list)
+        return directory, [HORIZONTAL_TREE_NAME % snapshot for snapshot in range(count)]
     first = _integer_text(input_section.get("first_file"), "input.first_file")
     last = _integer_text(input_section.get("last_file"), "input.last_file")
     return directory, [f"{tree_name}.{n}" for n in range(first, last + 1)]
+
+
+def _scale_factor_count(path: Path) -> int:
+    """The number of scale factors a scale-factor list holds: its lines that are neither blank
+    nor start with ``#`` (after surrounding whitespace is stripped), as the spec loader counts
+    them.
+
+    Raises:
+        CaptureError: If the list cannot be read as UTF-8 text or holds no scale factor.
+    """
+    try:
+        lines = Path(path).read_text(encoding="utf-8").splitlines()
+    except (OSError, UnicodeDecodeError) as exc:
+        raise CaptureError(f"input.snapshot_list_file: cannot read {path} ({exc})") from exc
+    count = sum(1 for line in lines if line.strip() and not line.strip().startswith("#"))
+    if not count:
+        raise CaptureError(f"input.snapshot_list_file: {path} lists no scale factors")
+    return count
 
 
 def tree_state(directory: Path, names: Sequence[str]) -> dict[str, Any]:

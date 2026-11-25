@@ -52,7 +52,11 @@ or below theirs. Without thresholds (the ``emulate`` command passes none) every 
 The command side (:func:`validate_command`, ``mimic-bench.py emulate --validate SET --fit F``)
 loads the spec and the fit definition, then, holding the store lock, loads and verifies the
 emulator, refuses an emulator whose recorded reducer-set identity differs from the reloaded spec's
-current one and a held-out run whose key is among the emulator's recorded training keys, computes
+current one, a held-out run whose key is among the emulator's recorded training keys, and a
+held-out set run by another executable than the emulator's training runs (the training executable
+is read from the store records of the runs of the emulator's recorded training sets, through
+:func:`mimic_bench.training.training_data`, since the emulator file records the sets, not the
+executable), computes
 the measures, writes them to ``<store>/emulators/<id>/validation-<SET>.json`` (replacing an earlier
 validation of the same set, atomically) and prints them per group with their denominators.
 
@@ -557,6 +561,24 @@ def _current_reducer_identity(spec: CalibrationSpec) -> str:
         raise ValidationError(str(exc)) from exc
 
 
+def _training_executable(emulator: MultiEmulator, spec: CalibrationSpec, store: Path) -> str | None:
+    """The executable SHA-256 of an emulator's training runs: the one
+    :func:`mimic_bench.training.training_data` finds in the store records of the runs of the
+    emulator's recorded training sets (None when the records give none).
+
+    Raises:
+        ValidationError: If the emulator records no training set.
+        TrainingError, SobolDesignError: If those sets' data is refused.
+    """
+    sets = [str(name) for name in emulator.training.get("sets") or []]
+    if not sets:
+        raise ValidationError(
+            f"emulator {emulator.identity} records no training set, so the executable of its "
+            "training runs cannot be read and the validation is refused"
+        )
+    return training_data(spec, store, sets, columns=list(emulator.supported)).executable_sha256
+
+
 def validate_emulator(
     emulator: MultiEmulator,
     spec: CalibrationSpec,
@@ -571,9 +593,12 @@ def validate_emulator(
     Raises:
         ValidationError: If the emulator's recorded reducer-set identity differs from the spec's
             current one, the held-out inputs are not the emulator's, a held-out run's key is among
-            the emulator's training keys (naming it), or no masked column is usable.
+            the emulator's training keys (naming it), the emulator records no training set, the
+            held-out runs were made by another executable than its training runs (naming both),
+            or no masked column is usable.
         TrainingError, SobolDesignError: If the held-out set or its data is refused (no usable
-            row, say).
+            row, or runs of more than one executable, say), or the emulator's training sets'
+            data is (read again for their executable).
         ExtensionError: If a column transform breaks its contract.
     """
     current = _current_reducer_identity(spec)
@@ -620,6 +645,14 @@ def validate_emulator(
             f"held-out set {held_out_set!r}: run(s) {overlap} are among emulator "
             f"{emulator.identity}'s training runs; a held-out run is never one the emulator was "
             "fitted to, so the validation is refused"
+        )
+    trained_with = _training_executable(emulator, spec, store)
+    if data.executable_sha256 != trained_with:
+        raise ValidationError(
+            f"held-out set {held_out_set!r}: its runs were made by executable SHA-256 "
+            f"{data.executable_sha256 or 'unrecorded'}, but emulator {emulator.identity}'s "
+            f"training runs by {trained_with or 'unrecorded'}; an emulator is validated only on "
+            "runs of the executable it was trained on, so the validation is refused"
         )
     index = {column_id(column): k for k, column in enumerate(data.columns)}
     usable = []

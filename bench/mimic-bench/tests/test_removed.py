@@ -6,8 +6,8 @@ text of every file under ``mimic_bench/``, of ``mimic-bench.py`` and of every ot
 no match for :data:`REMOVED_NAMES`; that ``mimic-bench.py --help`` lists exactly the kept commands
 and a removed one exits as an unknown command (argparse's exit 2). It also holds the controls of
 the error handling and the manifest the removal kept: ``run`` meeting a
-:class:`~mimic_bench.capture.CaptureError` prints ``error: <message>`` and exits 2, not a
-traceback, and a run store's written manifest verifies with
+:class:`~mimic_bench.capture.CaptureError` (an ``input`` key missing) prints ``error: <message>``
+and exits 2, not a traceback, and a run store's written manifest verifies with
 :func:`~mimic_bench.manifest.check_manifest` while a changed stored file is reported.
 """
 
@@ -255,17 +255,19 @@ class TestKeptBehaviour(unittest.TestCase):
         assert status == 0, out + err
 
     def test_run_meeting_a_capture_error_prints_it_and_exits_2(self):
-        """Known-good: a tree type whose files the bench does not check stops ``run`` with
-        ``error: <message>`` and exit 2, before any run, and no traceback."""
+        """Known-good: an ``input`` key the tree files are named from (``tree_name``), set by
+        neither the simulation nor the template, stops ``run`` with ``error: <message>`` and exit
+        2, before any run, and no traceback."""
         base = tmp_path(self)
         root = fake_mimic_root(base, fake_calibration_mimic_script())
         info = root / "simulations" / "mini-millennium" / "simulation_info.yaml"
-        text = info.read_text()
-        self.assertIn("tree_type: lhalo_binary", text)
-        info.write_text(text.replace("tree_type: lhalo_binary", "tree_type: lhalo_hdf5"))
+        lines = info.read_text().splitlines(keepends=True)
+        kept = [line for line in lines if not line.strip().startswith("tree_name:")]
+        self.assertEqual(len(lines) - len(kept), 1)
+        info.write_text("".join(kept))
         status, out, err = run(root, write_spec(base, base / "store"))
         self.assertEqual(status, 2, out + err)
-        self.assertRegex(err, r"^error: input\.tree_type 'lhalo_hdf5': the bench does not check")
+        self.assertRegex(err, r"^error: input\.tree_name: set by neither the simulation nor")
         self.assertNotIn("Traceback", err)
         self.assertFalse((root / "fake_mimic_runs.log").exists())
 

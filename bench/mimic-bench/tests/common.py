@@ -11,6 +11,8 @@ import what they need from here. It holds what a shared fixture module would:
   stand-in Mimic root carrying a calibration spec's files (:func:`add_calibration_files`) for the
   tests that must run without them; :func:`fake_calibration_mimic_script` is a ``./mimic`` for it
   that writes a synthetic verified output (:func:`run_fake_mimic`).
+* :func:`use_horizontal_fixture` points a fake root's simulation at a copy of the committed
+  ``horizontal_hdf5`` fixture (:data:`HORIZONTAL_FIXTURE`), for the tree-file and input-hash tests.
 * :func:`assert_approx` compares numbers to a relative and an absolute tolerance, whichever is
   larger.
 * :func:`write_synthetic_output` writes a Mimic HDF5 output (master file, ``RunProperties`` and
@@ -50,6 +52,10 @@ REPO_ROOT = Path(__file__).resolve().parents[3]
 
 MINI_STORE_SPEC = Path(__file__).resolve().parent / "specs" / "mini-store-test.yaml"
 """The test calibration spec: sage16 on mini-Millennium files 0-7, ``smf_z0`` and ``sfrd``."""
+
+HORIZONTAL_FIXTURE = REPO_ROOT / "simulations/micro-uchuu-horizontal/_tests/data/worked_graph"
+"""The committed ``horizontal_hdf5`` fixture: ``snapshot_000.h5`` to ``snapshot_004.h5``, the
+``forests.h5`` sidecar and ``worked_graph.a_list`` (five scale factors)."""
 
 
 def mimic_root() -> Path:
@@ -155,6 +161,33 @@ def add_calibration_files(root: Path, spec_path: Path) -> None:
     trees.mkdir(parents=True, exist_ok=True)
     for name in names:
         (trees / name).write_bytes(b"")
+
+
+def use_horizontal_fixture(root: Path, simulation: str) -> Path:
+    """Point ``root``'s simulation at a copy of :data:`HORIZONTAL_FIXTURE`, read as
+    ``horizontal_hdf5``; return the copy's directory.
+
+    The fixture is copied to ``simulations/<simulation>/horizontal/`` under ``root``, and the
+    ``input`` block of ``simulations/<simulation>/simulation_info.yaml`` gets the reader's keys
+    (``tree_type: horizontal_hdf5``, ``tree_name: snapshot_%03d.h5``, ``processing_order:
+    horizontal``, ``simulation_dir`` the copy and ``snapshot_list_file`` its
+    ``worked_graph.a_list``, both relative to ``root``); its other keys and the ``simulation``
+    block are kept. A spec loaded before this call keeps its own scale factors (the fixture's list
+    has five).
+    """
+    relative = Path("simulations") / simulation / "horizontal"
+    shutil.copytree(HORIZONTAL_FIXTURE, root / relative)
+    info_path = root / "simulations" / simulation / "simulation_info.yaml"
+    info = yaml.safe_load(info_path.read_text())
+    info["input"].update(
+        tree_type="horizontal_hdf5",
+        tree_name="snapshot_%03d.h5",
+        processing_order="horizontal",
+        simulation_dir=str(relative),
+        snapshot_list_file=str(relative / "worked_graph.a_list"),
+    )
+    info_path.write_text(yaml.safe_dump(info, sort_keys=False))
+    return root / relative
 
 
 FAKE_MIMIC_MODE = "fake_mimic_mode"
@@ -461,12 +494,14 @@ def write_store_run(
     status: str = "verified",
     failed_reduction: str | None = None,
     definition: dict | None = None,
+    executable: str | None = None,
 ) -> None:
     """Write one stored run by hand: ``<store>/runs/<key>/record.json`` listing ``rows`` (``(set,
     row id)`` pairs) with one attempt of ``status`` (and ``failed_reduction``), and its reduction
     under ``identity`` holding ``statistics`` (per statistic name, its stored mapping, NaN written
     as None) and ``definition`` (the reducer set's definition; empty when None), as the store
-    writes them (a record version 2 layout, trimmed to what readers use).
+    writes them (a record version 2 layout, trimmed to what readers use). ``executable``, when
+    given, is the record's ``key_fields.executable_sha256``; otherwise ``key_fields`` is empty.
     """
     directory = Path(store) / "runs" / key
     (directory / "reductions").mkdir(parents=True, exist_ok=True)
@@ -474,7 +509,7 @@ def write_store_run(
     record = {
         "record_version": 2,
         "key": key,
-        "key_fields": {},
+        "key_fields": {} if executable is None else {"executable_sha256": executable},
         "rows": sorted([list(row) for row in rows]),
         "attempts": [attempt],
         "status": status,

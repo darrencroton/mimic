@@ -248,7 +248,7 @@ from mimic_bench.benchmark import (
     confirm_command,
 )
 from mimic_bench.calibration_spec import CalibrationSpecError
-from mimic_bench.capture import CaptureError
+from mimic_bench.capture import CaptureError, TreeLayoutError
 from mimic_bench.design import SobolDesignError
 from mimic_bench.extensions import ExtensionError
 from mimic_bench.fit_definition import FitDefinitionError
@@ -314,6 +314,7 @@ REFUSED_INPUT_ERRORS = (
     BenchmarkError,
     RescoreError,
     ReportError,
+    TreeLayoutError,
 )
 """Errors the ``run``, ``emulate``, ``sensitivity``, ``region``, ``benchmark``, ``check``,
 ``confirm``, ``rescore`` and ``report`` stages
@@ -330,7 +331,8 @@ cannot be made as asked; a :class:`~mimic_bench.posterior.PosteriorError` is a p
 cannot be made as asked; a :class:`~mimic_bench.benchmark.BenchmarkError` is a benchmark, a
 check or a confirmation that cannot be made as asked; a :class:`~mimic_bench.rescore.RescoreError`
 is a rescore that cannot be made as asked; a :class:`~mimic_bench.report.ReportError` is a report
-that cannot be made as asked)."""
+that cannot be made as asked; a :class:`~mimic_bench.capture.TreeLayoutError` is a run's
+``tree_type`` whose tree files the bench cannot name)."""
 
 
 def _run_run(args: argparse.Namespace) -> int:

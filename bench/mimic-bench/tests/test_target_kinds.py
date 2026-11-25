@@ -493,6 +493,102 @@ class TestAnalyticTarget(TargetCase):
                 self.assertNotIn(name, text, f"{path.name} names {name}")
 
 
+class TestErrorColumnConversions(TargetCase):
+    """An error column (``err``, ``err_low``, ``err_high`` or a ``columns`` entry) holds a
+    difference of values, which a log function's shift does not convert (R10)."""
+
+    LOG_ERR = {"function": "convert_log_density", "h_power": 3, "table_h": 1}
+    """A log function on the fixture mass function's ``sigma_phi``."""
+
+    def assert_refused(self, raw: dict, key: str, function: str, column: str) -> None:
+        path = self.write(raw, "spec.yaml")
+        with self.assertRaises(CalibrationSpecError) as caught:
+            load_calibration_spec(path, self.root)
+        message = str(caught.exception)
+        self.assertTrue(message.startswith(f"{path}: {key}: {function} shifts a log10 value"))
+        self.assertIn(f"column {column!r} is an error column", message)
+
+    def test_known_good_a_linear_or_no_conversion_on_an_error_column_is_accepted(self):
+        """The fixture's err takes convert_density (linear), and rows_spec_raw's further columns
+        take none; both load."""
+        raw = fixture_spec_raw()
+        self.assertEqual(
+            raw["statistics"][0]["target"]["conversion"]["err"]["function"], "convert_density"
+        )
+        spec = self.load(raw)
+        conversions = {c.role: c.function for c in spec.statistics[0].target.conversions}
+        self.assertEqual(conversions["err"], "convert_density")
+        spec = self.load(rows_spec_raw())
+        functions = {c.column: c.function for c in spec.statistics[3].target.conversions}
+        self.assertEqual((functions["err_a"], functions["err_b"]), ("none", "none"))
+
+    def test_known_bad_a_log_function_on_an_error_role_is_refused(self):
+        """convert_log_density and convert_log_mass on err are each refused, naming the key."""
+        for function in ("convert_log_density", "convert_log_mass"):
+            with self.subTest(function=function):
+                raw = fixture_spec_raw()
+                raw["statistics"][0]["target"]["conversion"]["err"] = {
+                    **self.LOG_ERR,
+                    "function": function,
+                }
+                self.assert_refused(
+                    raw, "statistics[0].target.conversion.err.function", function, "sigma_phi"
+                )
+
+    def test_known_bad_a_log_function_on_err_low_and_err_high_is_refused(self):
+        """err_low and err_high (sigma_phi twice) with a log function on err_low: refused."""
+        raw = fixture_spec_raw()
+        target = raw["statistics"][0]["target"]
+        error = target.pop("err")
+        conversion = target["conversion"]
+        linear = conversion.pop("err")
+        target.update(err_low=error, err_high=error)
+        conversion.update(err_low=dict(self.LOG_ERR), err_high=dict(linear))
+        self.assert_refused(
+            raw,
+            "statistics[0].target.conversion.err_low.function",
+            "convert_log_density",
+            "sigma_phi",
+        )
+        conversion.update(err_low=dict(linear))
+        self.load(raw)  # known-good: both linear
+
+    def test_known_bad_a_log_function_on_a_further_column_is_refused(self):
+        """A ``columns`` entry is an error column an error model reads: refused too."""
+        raw = rows_spec_raw()
+        raw["statistics"][3]["target"]["columns"]["err_a"] = {
+            "function": "convert_log_mass",
+            "h_power": 0,
+            "table_h": 1,
+        }
+        self.assert_refused(
+            raw, "statistics[3].target.columns.err_a.function", "convert_log_mass", "err_a"
+        )
+
+    def test_known_bad_the_refusal_exits_1_through_the_cli(self):
+        """``run`` on a spec with a log function on err prints the refusal and exits 1."""
+        import contextlib
+        import io
+        from unittest import mock
+
+        import mimic_bench.cli as cli
+
+        raw = fixture_spec_raw()
+        raw["statistics"][0]["target"]["conversion"]["err"] = dict(self.LOG_ERR)
+        path = self.write(raw, "spec.yaml")
+        out, err = io.StringIO(), io.StringIO()
+        with mock.patch.object(cli, "REPO_ROOT", self.root):
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                status = cli.main(["run", "--spec", str(path), "--set", "design"])
+        self.assertEqual(status, 1, out.getvalue() + err.getvalue())
+        self.assertRegex(
+            err.getvalue(),
+            r"^error: .*statistics\[0\]\.target\.conversion\.err\.function: "
+            r"convert_log_density shifts a log10 value",
+        )
+        self.assertNotIn("Traceback", err.getvalue())
+
+
 class TestTableOutputSpace(TargetCase):
     """The ``table`` kind's values in the statistic's output space."""
 
