@@ -91,6 +91,7 @@ from mimic_bench.store import (  # noqa: E402
     LOCK_NAME,
     SET_NAME_PATTERN,
     StoreLock,
+    malformed_record,
     plan_runs,
     prepare_inputs,
     read_record,
@@ -1423,13 +1424,19 @@ class TestBenchmarkCommand(BenchmarkCase):
 
     def test_known_bad_an_emulator_of_another_reducer_set_is_stale_too(self):
         """R9: the check is region.emulator_training's whole check: a SensitivityError (an
-        emulator fitted under another reducer set) becomes a BenchmarkError (exit 1), its message
-        kept."""
+        emulator fitted under another reducer set, or with inputs that are not the spec's) becomes
+        a BenchmarkError (exit 1), its message kept and worded as a mismatch with the spec, not as
+        staleness."""
         with mock.patch.object(region_module, "check_emulator") as check_emulator:
             check_emulator.side_effect = SensitivityError("fitted under reducer set x")
             status, _, err = self.main(*self.QUICK)
         self.assertEqual(status, 1, err)
-        self.assertIn("stale under the current code (fitted under reducer set x)", err)
+        self.assertIn(
+            "the region's emulator does not fit the spec now: another reducer set or other inputs "
+            "(fitted under reducer set x)",
+            err,
+        )
+        self.assertNotIn("stale under the current code", err)
         self.assertEqual((self.designs(), self.runs_logged()), ({}, 0))
 
     def test_two_spellings_of_the_inputs_write_the_same_bytes(self):
@@ -1578,25 +1585,39 @@ class TestCompareRuns(unittest.TestCase):
 
 class TestFailureReason(unittest.TestCase):
     """R13: the benchmark's failure-reason formatter reads a run record's attempts as the store
-    does: a malformed record (each shape) gives the store's named reason, never an exception."""
+    does: a malformed record (each shape) gives the store's named reason, never an exception. The
+    reason, which benchmark.json records, names the record relative to the store, so it is the same
+    however the store's path is spelled; the run command's own message keeps the full path."""
 
     def test_known_good_and_known_bad_records(self):
-        store = tmp_path(self) / "store"
+        base = tmp_path(self)
+        store = base / "store"
+        link = base / "link"
+        link.symlink_to(base, target_is_directory=True)
+        spellings = (store, link / "store", store / ".." / "store")
         key = "a" * 64
         reason = benchmark_module._failure_reason
         self.assertEqual(reason(store, key, "the run's own"), "the run's own")
         write_store_run(store, key, [("s", "s-0000")], {}, "f" * 64, status="unverified")
-        self.assertEqual(reason(store, key, None), "unverified: no failure recorded")
-        original = (store / "runs" / key / "record.json").read_bytes()
+        for spelled in spellings:
+            self.assertEqual(reason(spelled, key, None), "unverified: no failure recorded")
+        path = store / "runs" / key / "record.json"
+        original = path.read_bytes()
         for shape in MALFORMED_ATTEMPTS:
             with self.subTest(shape=shape):
                 written = malform_record(store, key, shape)
-                text = reason(store, key, "fallback")
+                texts = {reason(spelled, key, "fallback") for spelled in spellings}
+                self.assertEqual(len(texts), 1, texts)
+                [text] = texts
                 self.assertTrue(
-                    text.startswith(f"malformed run record: {store / 'runs' / key}"), text
+                    text.startswith(f"malformed run record: runs/{key}/record.json ("), text
                 )
-                self.assertEqual((store / "runs" / key / "record.json").read_bytes(), written)
-                (store / "runs" / key / "record.json").write_bytes(original)
+                self.assertIn(f"archive runs/{key} by hand", text)
+                self.assertNotIn(str(base), text)
+                full = malformed_record(store, key, json.loads(path.read_text()))
+                self.assertTrue(full.startswith(f"malformed run record: {path} ("), full)
+                self.assertEqual(path.read_bytes(), written)
+                path.write_bytes(original)
 
 
 class ConfirmCase(BenchmarkCase):

@@ -142,111 +142,107 @@ fit, so the fitted emulator is not saved, SIGINT or SIGTERM during the save, whi
 emulator is saved, an unexpected exception). When the validation of a newly fitted emulator is
 refused, the emulator is saved: the message names its id for ``--emulator``. ``sensitivity`` exits
 0 when the analysis is written; 1 for a refused input (an invalid calibration spec or parameter
-metadata, a refused
-extension file, a store that does not exist, an unknown or altered emulator, an emulator whose
-recorded reducer set differs from the spec's current one or whose inputs are not the spec's,
-``--substeps`` outside the spec's range or given for an emulator without a SubSteps input, no
-template ``SubSteps`` to default to, ``--n`` not a power of two, a seed above 2**32 - 1, a locked
+metadata, a refused extension file, a store that does not exist, an unknown or altered emulator, an
+emulator whose recorded reducer set differs from the spec's current one or whose inputs are not the
+spec's, ``--substeps`` outside the spec's range or given for an emulator without a SubSteps input,
+no template ``SubSteps`` to default to, ``--n`` not a power of two, a seed above 2**32 - 1, a locked
 store); 2 otherwise (a usage mistake, a negative seed, ``--draws`` below 2 or ``--n`` or
 ``--substeps`` below 1 among them, an unexpected exception). ``region`` exits 0 when the region is
 written (and the wave stored and the posterior written when asked), an empty region and a posterior
 short of its ESS target or minimum draws included; 1 for a refused input (an invalid calibration
 spec, parameter metadata or fit definition, a check definition given as the fit definition among
-them, a refused extension file, a store that does not exist,
-an unknown or altered emulator, an emulator whose recorded reducer set differs from the spec's
-current one or whose inputs are not the spec's, training data whose identity is not the emulator's
-recorded one, no usable masked column, ``--substeps`` refused as for ``sensitivity``, ``--n`` not a
-power of two, a seed above 2**32 - 1, ``--inert`` outside [0, 1], a region already written with
-these settings (refused before the sample is computed), a ``--previous`` region that is unreadable,
-of another fit definition or SubSteps, or holds a field that is not finite or out of range (a
-fraction outside [0, 1], a count below 0, an interval not ordered; refused before anything is
-written), wave options outside their form, a wave from an empty
-region or one with fewer non-implausible points than requested (the region is written), a wave set
-name refused or already holding a set (also before the sample is computed), the posterior's options
-without ``--posterior``, ``--walkers`` below twice the searched parameters, a ``--posterior-seed``
-above 2**32 - 1, a ``--truth`` file unreadable or not giving every searched parameter a value in its
-range (each before the sample is computed), fewer distinct starts than walkers (after it, before
-anything is written; the message names a larger ``--n``), a locked store); 2 otherwise (a usage
-mistake, a negative seed or ``--n``, ``--runs``, ``--holdout``, ``--substeps``, ``--walkers``,
-``--ess``, ``--min-draws`` or ``--max-steps`` below 1 among them, an unexpected exception).
-``benchmark`` exits 0 when every run succeeded and ``benchmark.json`` is written; 1 for a refused
-input, before any set is stored (an invalid calibration spec, parameter metadata or fit definition,
-a refused extension file, a store that does not exist, a region directory without ``region.json``,
-``posterior.json`` or ``posterior-draws.npz``, a region of another fit definition, emulator, spec
-file or reducer set or of other searched parameters, a region SubSteps value the spec's rows cannot
-carry, a posterior whose recorded region or draws file is not the one on disk, an unknown or altered
-emulator, a stale emulator (its recorded training identity is not the one its training sets give
-under the current code: a changed run, reduction, column transform or training code; the message
-names the identity and both values), a ``tree_type`` whose tree files the bench cannot name
-(:class:`~mimic_bench.capture.TreeLayoutError`), posterior levels without 0.68 or 0.9, ``--seeds``
-not three distinct seeds or one above
-9999999999, ``--generations`` above 99, a threshold out of range, a locked store, another refusal
-before any set is stored, its message naming the seed, generation and reason when it came from a
-swarm, such as a stored first-generation set that differs from the one recomputed now); 2 otherwise
-(a run that failed or had no reduction, with ``benchmark.json`` still written and the run listed; a
-store error before any set is stored, such as a missing executable or unreadable inputs, as for
-``run``; a swarm stopped after a set is stored, by a store locked between its steps, a stored
-generation set that differs from the one recomputed now (the swarm's inputs or an earlier
-generation's stored run outcomes changed since it was stored; use new ``--seeds``), another refusal,
-a fatal error of the run command or a generation whose run keys would be planned with another
-executable, inputs or reducer set (refused before its runs), with the seed, generation and reason
-named; an interruption (SIGINT or Ctrl-C at any step, SIGTERM during a run command; SIGTERM outside
-one is not handled); in those three ``benchmark.json`` is not written (an interruption after it is
-written says so), and the sets and runs stored remain and are reused; a change to what the run keys
-or scores rest on gives a new benchmark directory: after a rebuild or changed trees use new
-``--seeds``, since the same seeds reuse the stored sets and stop where a generation diverges; after
-a reducer edit or a change to the scoring code (an edited column transform, or the training code)
-the region is stale and refused (exit 1): refit the emulator and recompute the region with its
-posterior, since new ``--seeds`` alone would reuse the stale region; a usage mistake; an unexpected
-exception). ``check`` exits 0 when
-``check.json`` is written or already holds the same bytes, whatever the statistics' verdicts; 1 for
-a refused input (an invalid calibration spec, parameter metadata or check definition, a refused
-extension file, a fit definition given as a check definition, a ``--run`` that is not a run key, a
-``--benchmark`` file unreadable, of another layout or spec file or without a best run key, a store
-that does not exist, a run not stored, not verified or without a reduction under the spec's reducer
-set, a ``check.json`` already holding other content, a locked store); 2 otherwise (a usage mistake,
-both or neither of ``--run`` and ``--benchmark`` among them, an unexpected exception). ``confirm``
-exits 0 when the confirmation run is verified and reduced and ``confirm-<h>.json`` is written or
-already holds the same comparison; 1 for a refused input, before its set is stored (an invalid
-calibration spec or parameter metadata, a refused extension file, a store that does not exist, a box
-outside the simulation's files or equal to the spec's own, a ``--benchmark`` file unreadable, of
-another layout or spec file, without a best point, or not the ``benchmark.json`` the store holds in
-its directory (a copy elsewhere included), a recorded point the spec no longer maps to the recorded
-values, a best run key the spec no longer plans for that point on its own box (a rebuild, changed
-tree files or template since the benchmark), a best run not stored, not verified or without a
-reduction, a ``tree_type`` whose tree files the bench cannot name
+them, a refused extension file, a store that does not exist, an unknown or altered emulator, an
+emulator whose recorded reducer set differs from the spec's current one or whose inputs are not the
+spec's, training data whose identity is not the emulator's recorded one, no usable masked column,
+``--substeps`` refused as for ``sensitivity``, ``--n`` not a power of two, a seed above 2**32 - 1,
+``--inert`` outside [0, 1], a region already written with these settings (refused before the sample
+is computed), a ``--previous`` region that is unreadable, of another fit definition or SubSteps, or
+holds a field that is not finite or out of range (a fraction outside [0, 1], a count below 0, an
+interval not ordered; refused before anything is written), wave options outside their form, a wave
+from an empty region or one with fewer non-implausible points than requested (the region is
+written), a wave set name refused or already holding a set (also before the sample is computed), the
+posterior's options without ``--posterior``, ``--walkers`` below twice the searched parameters, a
+``--posterior-seed`` above 2**32 - 1, a ``--truth`` file unreadable or not giving every searched
+parameter a value in its range (each before the sample is computed), fewer distinct starts than
+walkers (after it, before anything is written; the message names a larger ``--n``), a locked store);
+2 otherwise (a usage mistake, a negative seed or ``--n``, ``--runs``, ``--holdout``, ``--substeps``,
+``--walkers``, ``--ess``, ``--min-draws`` or ``--max-steps`` below 1 among them, an unexpected
+exception). ``benchmark`` exits 0 when every run succeeded and ``benchmark.json`` is written; 1 for
+a refused input, before any set is stored (an invalid calibration spec, parameter metadata or fit
+definition, a refused extension file, a store that does not exist, a region directory without
+``region.json``, ``posterior.json`` or ``posterior-draws.npz``, a region of another fit definition,
+emulator, spec file or reducer set or of other searched parameters, a region SubSteps value the
+spec's rows cannot carry, a posterior whose recorded region or draws file is not the one on disk, an
+unknown or altered emulator, a stale emulator (its recorded training identity is not the one its
+training sets give under the current code: a changed run, reduction, column transform or training
+code; the message names the identity and both values), a ``tree_type`` whose tree files the bench
+cannot name (:class:`~mimic_bench.capture.TreeLayoutError`), posterior levels without 0.68 or 0.9,
+``--seeds`` not three distinct seeds or one above 9999999999, ``--generations`` above 99, a
+threshold out of range, a locked store, another refusal before any set is stored, its message naming
+the seed, generation and reason when it came from a swarm, such as a stored first-generation set
+that differs from the one recomputed now); 2 otherwise (a run that failed or had no reduction, with
+``benchmark.json`` still written and the run listed; a store error before any set is stored, such as
+a missing executable or unreadable inputs, as for ``run``; a swarm stopped after a set is stored, by
+a store locked between its steps, a stored generation set that differs from the one recomputed now
+(the swarm's inputs or an earlier generation's stored run outcomes changed since it was stored; use
+new ``--seeds``), another refusal, a fatal error of the run command or a generation whose run keys
+would be planned with another executable, inputs or reducer set (refused before its runs), with the
+seed, generation and reason named; an interruption (SIGINT or Ctrl-C at any step, SIGTERM during a
+run command; SIGTERM outside one is not handled); in those three ``benchmark.json`` is not written
+(an interruption after it is written says so), and the sets and runs stored remain and are reused; a
+change to what the run keys or scores rest on gives a new benchmark directory: after a rebuild or
+changed trees use new ``--seeds``, since the same seeds reuse the stored sets and stop where a
+generation diverges; after a reducer edit or a change to the scoring code (an edited column
+transform, or the training code) the region is stale and refused (exit 1): refit the emulator and
+recompute the region with its posterior, since new ``--seeds`` alone would reuse the stale region; a
+usage mistake; an unexpected exception). ``check`` exits 0 when ``check.json`` is written or already
+holds the same bytes, whatever the statistics' verdicts; 1 for a refused input (an invalid
+calibration spec, parameter metadata or check definition, a refused extension file, a fit definition
+given as a check definition, a ``--run`` that is not a run key, a ``--benchmark`` file unreadable,
+of another layout or spec file or without a best run key, a store that does not exist, a run not
+stored, not verified or without a reduction under the spec's reducer set, a ``check.json`` already
+holding other content, a locked store); 2 otherwise (a usage mistake, both or neither of ``--run``
+and ``--benchmark`` among them, an unexpected exception). ``confirm`` exits 0 when the confirmation
+run is verified and reduced and ``confirm-<h>.json`` is written or already holds the same
+comparison; 1 for a refused input, before its set is stored (an invalid calibration spec or
+parameter metadata, a refused extension file, a store that does not exist, a box outside the
+simulation's files or equal to the spec's own, a ``--benchmark`` file unreadable, of another layout
+or spec file, without a best point, or not the ``benchmark.json`` the store holds in its directory
+(a copy elsewhere included), a recorded point the spec no longer maps to the recorded values, a best
+run key the spec no longer plans for that point on its own box (a rebuild, changed tree files or
+template since the benchmark), a best run not stored, not verified or without a reduction, a
+``tree_type`` whose tree files the bench cannot name
 (:class:`~mimic_bench.capture.TreeLayoutError`), a ``confirm-<h>.json`` already holding a
 confirmation run planned with another executable, inputs or reducer set or that is not a
 confirmation file (not JSON, not a JSON object, or without a ``runs.box`` mapping), a locked store;
 the ``--benchmark`` file is the store's own by file, whatever its spelling: a relative, symlinked or
 case-variant path to it is accepted); 2 otherwise (a usage mistake, ``--box`` not two
 comma-separated non-negative integers and ``--timeout-s`` not positive among them, each before
-anything is stored; a missing executable or an unreadable input of
-either box; after the set is stored, a store locked between the steps or another refusal of the run
-command, a failed run or one without a reduction or that cannot be read or compared, a changed
-input, an interruption, or a ``confirm-<h>.json`` already holding another comparison; an unexpected
-exception). ``rescore`` exits 0 when ``rescore.json`` is written, no candidate or an empty region
-included; 1 for a refused input (an invalid calibration spec, parameter metadata or fit definition,
-a refused extension file, a store that does not exist, an unknown or altered emulator, an emulator
-of another reducer set or inputs, training data whose identity is not the emulator's recorded one (a
-stale emulator), ``--substeps`` refused as for ``sensitivity``, ``--n`` not a power of two, a seed
-above 2**32 - 1, a ``tree_type`` whose tree files the bench cannot name
+anything is stored; a missing executable or an unreadable input of either box; after the set is
+stored, a store locked between the steps or another refusal of the run command, a failed run or one
+without a reduction or that cannot be read or compared, a changed input, an interruption, or a
+``confirm-<h>.json`` already holding another comparison; an unexpected exception). ``rescore`` exits
+0 when ``rescore.json`` is written, no candidate or an empty region included; 1 for a refused input
+(an invalid calibration spec, parameter metadata or fit definition, a refused extension file, a
+store that does not exist, an unknown or altered emulator, an emulator of another reducer set or
+inputs, training data whose identity is not the emulator's recorded one (a stale emulator),
+``--substeps`` refused as for ``sensitivity``, ``--n`` not a power of two, a seed above 2**32 - 1, a
+``tree_type`` whose tree files the bench cannot name
 (:class:`~mimic_bench.capture.TreeLayoutError`), a locked store; a stored run whose record holds
 attempts that cannot be read is counted among the incompatible runs under the store's ``malformed
 run record`` reason and the scan goes on); 2 otherwise (a usage mistake, a missing executable or an
 unreadable input, the store's run count changed during the rescore, an unexpected exception).
-``report`` exits 0 when the
-report is written; 1 for a refused input, before anything is written (an invalid calibration spec,
-parameter metadata or fit definition, a refused extension file, a store that does not exist, an
-``--out`` that exists or lies inside the store, a ``--width-threshold`` outside (0, 1], an input
-file unreadable or not of its command's layout (a missing field, or not a number or a flag where the
-report reads one), an input whose spec SHA-256, fit-definition identity, reducer-set identity or
-searched parameters are not the spec's and fit definition's, a region directory without its four
-files or whose archives are not the ones its JSON records, a benchmark of another region, posterior
-or emulator, a sensitivity analysis not under the store's directory of its emulator or of another
-emulator or other inputs, a check of another run than the benchmark's best, a confirmation without
-``--benchmark`` or of another benchmark or best run, a locked store); 2 otherwise (a usage mistake,
-an unexpected exception, a fault in rendering included).
+``report`` exits 0 when the report is written; 1 for a refused input, before anything is written (an
+invalid calibration spec, parameter metadata or fit definition, a refused extension file, a store
+that does not exist, an ``--out`` that exists or lies inside the store, a ``--width-threshold``
+outside (0, 1], an input file unreadable or not of its command's layout (a missing field, or not a
+number or a flag where the report reads one), an input whose spec SHA-256, fit-definition identity,
+reducer-set identity or searched parameters are not the spec's and fit definition's, a region
+directory without its four files or whose archives are not the ones its JSON records, a benchmark of
+another region, posterior or emulator, a sensitivity analysis not under the store's directory of its
+emulator or of another emulator or other inputs, a check of another run than the benchmark's best, a
+confirmation without ``--benchmark`` or of another benchmark or best run, a locked store); 2
+otherwise (a usage mistake, an unexpected exception, a fault in rendering included).
 """
 
 from __future__ import annotations

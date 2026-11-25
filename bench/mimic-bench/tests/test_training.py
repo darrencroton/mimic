@@ -271,6 +271,8 @@ class TestRowsAndRuns(StoreCase):
                 self.assertEqual(
                     training._run_passed(self.store, K1, record), (passed, attempt["status"])
                 )
+        # A record that cannot be read at all: not passed, with no status (None, as before R13).
+        self.assertEqual(training._run_passed(self.store, K1, None), (False, None))
 
     def test_known_bad_a_malformed_record_is_excluded_and_named(self):
         """R13: K1's record (verified; it lists a-0002) with its attempts in each shape no reader

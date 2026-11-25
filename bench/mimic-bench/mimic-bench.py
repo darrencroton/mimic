@@ -262,19 +262,18 @@ For emulate:
      holds no design for, a stored design that differs from the rebuilt one, a statistic whose
      kind has no column transform, no usable run, no supported column, training rows whose runs
      were made by more than one executable, a seed above 2**32 - 1, a store that does not exist, a
-     store locked when the training data is read; with --validate
-     or --emulator: options outside the two forms above (both or neither of --train and
-     --emulator, --emulator without --validate, --validate without --fit or --fit without
-     --validate, --restarts, --seed or --workers with --emulator), an invalid fit definition, a
-     held-out set among the training sets, an unknown or altered emulator, an emulator whose
-     recorded reducer set differs from the spec's current one (a changed statistic, reduction
-     code or extension file), a held-out run that is one of the emulator's training runs (named),
-     a held-out set run by another executable than the emulator's training runs, a store that no
-     longer shows the emulator's training runs (its recorded training sets, read again, give other
-     runs or cannot be read), no masked column the emulator supports with a held-out value, no
-     usable held-out run, a
-     store locked when the validation starts. A refused validation of a newly fitted emulator
-     leaves the emulator saved, and the message names its id for --emulator
+     store locked when the training data is read; with --validate or --emulator: options outside the
+     two forms above (both or neither of --train and --emulator, --emulator without --validate,
+     --validate without --fit or --fit without --validate, --restarts, --seed or --workers with
+     --emulator), an invalid fit definition, a held-out set among the training sets, an unknown or
+     altered emulator, an emulator whose recorded reducer set differs from the spec's current one (a
+     changed statistic, reduction code or extension file), a held-out run that is one of the
+     emulator's training runs (named), a held-out set run by another executable than the emulator's
+     training runs, a store that no longer shows the emulator's training runs (its recorded training
+     sets, read again, give other runs or cannot be read), no masked column the emulator supports
+     with a held-out value, no usable held-out run, a store locked when the validation starts. A
+     refused validation of a newly fitted emulator leaves the emulator saved, and the message names
+     its id for --emulator
   2  anything else: a usage mistake (a negative seed among them), an interruption while waiting
      for a store lock taken during the fit (the fitted emulator is not saved; a lock that is
      freed is waited for, not refused), an interruption during the save (the save finishes: the
@@ -303,14 +302,13 @@ For region:
      is never replaced), a --previous region that is unreadable, of another fit definition or
      SubSteps, or holds a field that is not finite or out of range (a fraction outside [0, 1], a
      count below 0, an interval not ordered; refused before anything is written), --propose-wave,
-     --runs and --holdout not given together, a
-     wave from an empty region or one with fewer non-implausible points than requested (the region
-     is written), a wave set name refused or already holding a set (also before the sample is
-     computed), the posterior's options without --posterior, --walkers below twice the searched
-     parameters, a --posterior-seed above 2**32 - 1, a --truth file unreadable or not giving every
-     searched parameter a value in its range (each before the sample is computed), fewer distinct
-     starts than walkers (after the sample is computed, before anything is written; the message
-     names a larger --n), a locked store
+     --runs and --holdout not given together, a wave from an empty region or one with fewer
+     non-implausible points than requested (the region is written), a wave set name refused or
+     already holding a set (also before the sample is computed), the posterior's options without
+     --posterior, --walkers below twice the searched parameters, a --posterior-seed above 2**32 - 1,
+     a --truth file unreadable or not giving every searched parameter a value in its range (each
+     before the sample is computed), fewer distinct starts than walkers (after the sample is
+     computed, before anything is written; the message names a larger --n), a locked store
   2  anything else: a usage mistake (a negative seed, --n, --runs, --holdout, --substeps,
      --walkers, --ess, --min-draws or --max-steps below 1 among them), an internal error
 For benchmark:
@@ -324,11 +322,10 @@ For benchmark:
      emulator, a stale emulator (its recorded training identity is not the one its training sets
      give under the current code: a changed run, reduction, column transform or training code;
      the identity and both values named), a tree_type whose tree files the bench cannot name,
-     posterior levels without 0.68 or 0.9, --seeds not three distinct seeds or one
-     above 9999999999, --generations above 99, a threshold out of range, a locked store, another
-     refusal before any set is stored (its message naming the seed, generation and reason when
-     it came from a swarm, such as a stored first-generation set that differs from the one
-     recomputed now)
+     posterior levels without 0.68 or 0.9, --seeds not three distinct seeds or one above 9999999999,
+     --generations above 99, a threshold out of range, a locked store, another refusal before any
+     set is stored (its message naming the seed, generation and reason when it came from a swarm,
+     such as a stored first-generation set that differs from the one recomputed now)
   2  anything else: a run failed or had no reduction (benchmark.json is still written, the run
      listed with its reason; a failed run is reused as a failure on a rerun, never re-run; to
      retry failed runs, run a new benchmark with new --seeds); a store error before any set is
@@ -375,11 +372,10 @@ For confirm:
      a relative, symlinked or case-variant path to it is accepted
   2  anything else: a usage mistake (--box not two comma-separated non-negative integers, or
      --timeout-s not positive, among them, each before anything is stored); a missing executable or
-     an unreadable input of either box; after the set is stored, a
-     store locked between the steps or another refusal of the run command, a failed run or one
-     without a reduction or that cannot be read or compared, a changed input, an interruption, or a
-     confirm-<h>.json already holding another comparison (the set and run stored remain and are
-     reused); an internal error
+     an unreadable input of either box; after the set is stored, a store locked between the steps or
+     another refusal of the run command, a failed run or one without a reduction or that cannot be
+     read or compared, a changed input, an interruption, or a confirm-<h>.json already holding
+     another comparison (the set and run stored remain and are reused); an internal error
 For rescore:
   0  rescore.json is written (no candidate, or an empty region, included); no Mimic run is started
   1  a refused input: an invalid calibration spec, parameter metadata or fit definition, a refused

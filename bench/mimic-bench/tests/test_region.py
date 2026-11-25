@@ -805,13 +805,15 @@ class TestRegionChange(unittest.TestCase):
             region_change({"format_version": 1}, change_document(0.2))
 
     def test_known_bad_a_region_record_with_fields_not_finite_or_out_of_range(self):
-        """R7: a fraction NaN, infinite or outside [0, 1], an interval end NaN or reversed, a
-        count below 0 are each refused, naming the field; the known-good is the documents
-        above."""
+        """R7: a fraction NaN, infinite, outside [0, 1] or a JSON integer too large for a float
+        (10**400, which math.isfinite cannot take), an interval end NaN or that large, a reversed
+        interval, a count below 0 are each refused as a RegionError naming the field, never an
+        OverflowError; the known-good is the documents above."""
         cases = []
-        for value in (math.nan, math.inf, -0.1, 1.5):
+        for value in (math.nan, math.inf, -0.1, 1.5, 10**400, -(10**400)):
             cases.append(("volume.fraction", lambda d, v=value: d["volume"].update(fraction=v)))
         cases.append(("volume.interval[0]", lambda d: d["volume"].update(interval=[math.nan, 0.3])))
+        cases.append(("volume.interval[1]", lambda d: d["volume"].update(interval=[0.1, 10**400])))
         cases.append(("not ordered", lambda d: d["volume"].update(interval=[0.3, 0.1])))
         cases.append(("volume.non_implausible", lambda d: d["volume"].update(non_implausible=-1)))
         cases.append(("volume.sample", lambda d: d["volume"].update(sample=-1)))
@@ -1029,9 +1031,10 @@ class TestRegionRefusals(RegionCommandCase):
         self.assertEqual(self.region_files(), [first])
 
     def test_known_bad_a_previous_region_not_finite_or_out_of_range_writes_nothing(self):
-        """R7: a --previous region.json (a copy of a written one) whose volume fraction is NaN, 1.5,
-        whose count is below 0 or whose interval is reversed exits 1 naming the field, before any
-        file is written: no region.json and no orphan region.npz appear under regions/. The
+        """R7: a --previous region.json (a copy of a written one) whose volume fraction is NaN, 1.5
+        or the JSON integer 10**400 (too large for a float), whose count is below 0 or whose
+        interval is reversed exits 1 naming the field (never an internal error, exit 2), before
+        any file is written: no region.json and no orphan region.npz appear under regions/. The
         known-good control is test_previous_reports_the_change."""
         status, _, err = self.region()
         self.assertEqual(status, 0, err)
@@ -1045,6 +1048,7 @@ class TestRegionRefusals(RegionCommandCase):
         for fragment, change in (
             ("volume.fraction", lambda v: v.update(fraction=math.nan)),
             ("volume.fraction", lambda v: v.update(fraction=1.5)),
+            ("volume.fraction", lambda v: v.update(fraction=10**400)),
             ("volume.non_implausible", lambda v: v.update(non_implausible=-1)),
             ("not ordered", lambda v: v.update(interval=list(reversed(v["interval"])))),
         ):

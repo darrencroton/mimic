@@ -828,16 +828,20 @@ def attempts_problem(record: Mapping[str, Any]) -> str | None:
     return None
 
 
-def malformed_record(store: Path, key: str, record: Mapping[str, Any]) -> str | None:
+def malformed_record(
+    store: Path, key: str, record: Mapping[str, Any], *, relative: bool = False
+) -> str | None:
     """The failure reason of a readable record whose attempts cannot be read
     (:func:`attempts_problem`), or None when they can. The reason starts ``malformed run record:
     <path>`` and states the remedy: such a key is a failed key wherever a record's attempts are
     read, and never re-run, even with ``--retry-failed``, since a new attempt would append to (or
-    overwrite) a history that cannot be read; the record is archived by hand."""
+    overwrite) a history that cannot be read; the record is archived by hand. With ``relative``
+    the record is named relative to the store (``runs/<key>/record.json``), so the reason is the
+    same however the store's path is spelled (for a hashed output: ``benchmark.json``)."""
     problem = attempts_problem(record)
     if problem is None:
         return None
-    path = Path(store) / RUNS / key / RECORD
+    path = (Path() if relative else Path(store)) / RUNS / key / RECORD
     return (
         f"{MALFORMED_RECORD}: {path} ({problem}); its history cannot be read, so the key is "
         f"never re-run: archive {path.parent} by hand (move it out of the store) to run it again"
@@ -1303,14 +1307,13 @@ def store_proposed_design(
     every ``keep`` 0, the spec's source and design seed, ``provenance`` as canonical JSON (the
     caller records there the file and SHA-256 the points were drawn from, the seed given to
     :func:`~mimic_bench.design.proposed_design` and the settings), and the numpy and scipy
-    versions). Every refusal is :func:`check_proposed_set`'s, made before anything is written:
-    the design must be the one the spec maps its unit coordinates to
-    (:func:`_check_proposed_rows`); a set already stored under the name is accepted only when its
-    CSV bytes equal the new ones but for ``keep``, and nothing is written; otherwise it is
-    refused: a proposed set is never overwritten. A CSV left without its JSON (an interrupted
-    store) is completed only when it is in the form the store writes and equals the new set but
-    for ``keep``; otherwise it is refused and nothing is written. The store's manifest is the
-    caller's to write.
+    versions). Every refusal is :func:`check_proposed_set`'s, made before anything is written: the
+    design must be the one the spec maps its unit coordinates to (:func:`_check_proposed_rows`); a
+    set already stored under the name is accepted only when its CSV bytes equal the new ones but for
+    ``keep``, and nothing is written; otherwise it is refused: a proposed set is never overwritten.
+    A CSV left without its JSON (an interrupted store) is completed only when it is in the form the
+    store writes and equals the new set but for ``keep``; otherwise it is refused and nothing is
+    written. The store's manifest is the caller's to write.
 
     Args:
         spec: The loaded calibration spec, whose ``store`` receives the set.

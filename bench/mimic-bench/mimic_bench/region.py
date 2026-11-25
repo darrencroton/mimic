@@ -75,11 +75,11 @@ the non-implausible mask, and the pair grids), stores the wave's two sets when a
 the store's manifest, and prints the volume fraction, the denominators, the ranges, the shipped
 point's verdict and, with ``--previous``, the change (the previous region is read and checked first,
 every field finite and in range, so a malformed one is refused before anything is written).
-``regions/`` is outside the store's manifest
-(which covers ``runs/`` and ``designs/``): ``region.json`` records ``region.npz``'s SHA-256 and the
-SHA-256 of the spec and fit-definition files, and the wave's sets record ``region.json``'s. The
-settings hash is the first 12 hex digits of the SHA-256 of the canonical JSON of ``n``, ``seed``,
-``substeps`` and ``inert`` (:func:`settings_hash`).
+``regions/`` is outside the store's manifest (which covers ``runs/`` and ``designs/``):
+``region.json`` records ``region.npz``'s SHA-256 and the SHA-256 of the spec and fit-definition
+files, and the wave's sets record ``region.json``'s. The settings hash is the first 12 hex digits of
+the SHA-256 of the canonical JSON of ``n``, ``seed``, ``substeps`` and ``inert``
+(:func:`settings_hash`).
 
 With ``--posterior`` (``[--walkers N] [--ess N] [--min-draws N] [--max-steps N]
 [--posterior-seed N] [--truth FILE]``) the command also samples the posterior of the fit definition
@@ -861,7 +861,8 @@ class RegionChange:
 
 
 def _count(value: Any, name: str) -> int:
-    """A region record's count field: an integer, not a bool, at least 0."""
+    """A region record's count field: an integer, not a bool, at least 0 (compared as an
+    integer, so any JSON integer is judged without conversion)."""
     if isinstance(value, bool) or not isinstance(value, int):
         raise RegionError(f"{name} {value!r} is not an integer")
     if value < 0:
@@ -870,10 +871,13 @@ def _count(value: Any, name: str) -> int:
 
 
 def _fraction(value: Any, name: str) -> float:
-    """A region record's fraction field: a finite number in [0, 1]."""
+    """A region record's fraction field: a finite number in [0, 1]. The range is checked by
+    comparison, never by converting first: NaN compares false, and a JSON integer too large for a
+    float (``10**400``) compares exactly, so every such value is refused here, never an
+    ``OverflowError``."""
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         raise RegionError(f"{name} {value!r} is not a number")
-    if not (math.isfinite(value) and 0.0 <= value <= 1.0):
+    if not 0.0 <= value <= 1.0:
         raise RegionError(f"{name} {value!r} is not a finite fraction in [0, 1]")
     return float(value)
 

@@ -31,9 +31,8 @@ the runs listing it is usable: the store's ``malformed run record: <path>`` reas
 listing it holds attempts that cannot be read (:func:`mimic_bench.store.malformed_record`: such a
 run is a failed run, named, never a crash), else ``unverified`` when none passed Mimic's checks,
 otherwise no reduction under the reducer-set identity. When no row is usable, the refusal counts the
-exclusions
-by reason and says what the operator can do. The rows trained on must all be the runs of one
-executable: when their runs' records (``key_fields.executable_sha256``) name more than one, the
+exclusions by reason and says what the operator can do. The rows trained on must all be the runs of
+one executable: when their runs' records (``key_fields.executable_sha256``) name more than one, the
 request is refused (:class:`TrainingError`), naming each executable SHA-256 and its count of runs,
 since an emulator fitted across executables would mix two models; the one executable is
 :attr:`TrainingData.executable_sha256`. This module reads the store and changes nothing in it; the
@@ -297,14 +296,14 @@ def _row_keys(store: Path) -> dict[tuple[str, str], list[str]]:
     return rows
 
 
-def _run_passed(store: Path, key: str, record: Mapping[str, Any] | None) -> tuple[bool, str]:
+def _run_passed(store: Path, key: str, record: Mapping[str, Any] | None) -> tuple[bool, str | None]:
     """Whether a stored run's latest attempt passed Mimic's checks (the store's reuse rule:
     ``verified``, or ``failed`` only by a reduction), and why it did not: its latest status, or
     the store's ``malformed run record: <path>`` reason (:func:`mimic_bench.store.malformed_record`)
     for a readable record whose attempts cannot be read, which is a failed run, never a crash. A
-    record that cannot be read at all (None) did not pass, with status ``None``."""
+    record that cannot be read at all (None) did not pass, with status None."""
     if record is None:
-        return False, "None"
+        return False, None
     malformed = malformed_record(store, key, record)
     if malformed is not None:
         return False, malformed
@@ -322,7 +321,7 @@ def _usability(store: Path, key: str, identity: str) -> tuple[str | None, dict |
     reduction under ``identity`` when it is usable (else None)."""
     passed, status = _run_passed(store, key, read_record(store, key))
     if not passed:
-        return status, None
+        return str(status), None
     return None, _reduction(store, key, identity)
 
 
@@ -842,7 +841,7 @@ def run_columns(
         raise TrainingError(f"{store}: no stored run {key}")
     passed, status = _run_passed(store, key, record)
     if not passed:
-        if status.startswith(MALFORMED_RECORD):
+        if status is not None and status.startswith(MALFORMED_RECORD):
             raise TrainingError(f"run {key}: {status}")
         raise TrainingError(f"run {key}: not verified (latest attempt {status})")
     document = _reduction(store, key, reducer_identity)
