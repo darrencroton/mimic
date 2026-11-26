@@ -13,11 +13,13 @@ coordinates of :func:`mimic_bench.training.input_names`, used as given.
 
 Prediction. :meth:`MultiEmulator.predict` returns, in output units, for every supported column, the
 mean, the latent variance ``var_emu`` (the posterior variance of the latent function alone, without
-the white-noise term, as the n03 probe separated its signal from its nugget) and the fitted nugget
-variance, separately. The predictive variance of a new run's value at a point is ``var_emu +
-nugget + V``, V that run's own noise variance; each later command states which terms it uses.
-:meth:`MultiEmulator.latent_covariance` returns the joint posterior covariance of the latent
-function at given points for one column (no white-noise term), whose diagonal is ``var_emu``.
+the white-noise term, as the n03 probe separated its signal from its nugget, multiplied by the
+column's variance scale ``lambda_k``) and the nugget variance (the fitted nugget times
+``lambda_k``), separately. The predictive variance of a new run's value at a point is ``var_emu +
+nugget + V``, V that run's own noise variance, unscaled; each later command states which terms it
+uses. :meth:`MultiEmulator.latent_covariance` returns the joint posterior covariance of the latent
+function at given points for one column (no white-noise term), times ``lambda_k``, whose diagonal
+is ``var_emu``.
 Conditioned inputs (for example ``u_SubSteps``) are fixed at a given unit-cube value and left out
 of the points passed.
 
@@ -33,7 +35,8 @@ from its own copies), and ``lambda_k`` solves ``mean_i e_i^2 / (lambda s_i^2 + V
 (:func:`fit_variance_scale`), ``V_i`` the run's own counting variance, never scaled. The scale
 may be below 1 (an overcautious fit) or above it (an overconfident one), within
 [:data:`LAMBDA_MIN`, :data:`LAMBDA_MAX`]; a column with fewer than
-:data:`CALIBRATION_MIN_ROWS` calibration runs keeps 1. It multiplies :meth:`ColumnModel.latent`'s
+:data:`CALIBRATION_MIN_ROWS` calibration runs with a value in it (counted before any row is
+dropped for want of a usable variance) keeps 1. It multiplies :meth:`ColumnModel.latent`'s
 variance or covariance and :attr:`ColumnModel.nugget`, so every later use of the predictive
 variance (validation, region, posterior, sensitivity, benchmark) carries it; the mean and V are
 unchanged. It is one number per column, applied over the whole input space although it is fitted
@@ -154,7 +157,8 @@ GP's variance but a sign that it does not describe the emulator's error at all; 
 held at the bound and flagged (:data:`LOWER`, :data:`UPPER`) rather than extrapolated."""
 
 CALIBRATION_MIN_ROWS = 30
-"""The fewest calibration runs (one row each, finite in the column) that fit a scale. The scale
+"""The fewest calibration runs that fit a scale, counting the runs with a value in the column (one
+row each), before any row is dropped for want of a usable variance (:data:`S2_FLOOR`). The scale
 rests on a mean of ``e^2 / variance`` terms; for Gaussian residuals that mean has a relative
 standard deviation of ``sqrt(2 / n)``, 0.26 at 30 runs, so fewer runs would give a scale that is
 mostly noise. A column with fewer keeps 1 (:data:`TOO_FEW_ROWS`)."""
@@ -660,8 +664,10 @@ class Prediction:
     Attributes:
         columns: The columns predicted, in order.
         mean: The posterior mean, shape (points, columns).
-        var_emu: The latent variance (without the nugget), the same shape.
-        nugget: The fitted nugget variance per column, shape (columns,).
+        var_emu: The latent variance (without the nugget) times the column's variance scale, the
+            same shape.
+        nugget: The nugget variance per column, the fitted nugget times the column's variance
+            scale, shape (columns,).
     """
 
     columns: tuple[TargetColumn, ...]
@@ -757,7 +763,8 @@ class MultiEmulator:
         columns: Sequence[tuple[str, str]] | None = None,
     ) -> Prediction:
         """The mean, the latent variance ``var_emu`` and the nugget of each supported column (or
-        of ``columns``) at ``points``, in output units (see the module docstring)."""
+        of ``columns``) at ``points``, in output units, the variances multiplied by each column's
+        variance scale (see the module docstring)."""
         full = self.full_inputs(points, conditioned)
         models = self.models if columns is None else tuple(self.model(c) for c in columns)
         mean = np.empty((full.shape[0], len(models)))
@@ -778,7 +785,8 @@ class MultiEmulator:
         conditioned: Mapping[str, float] | None = None,
     ) -> np.ndarray:
         """The joint posterior covariance of one column's latent function at ``points``, in
-        output units squared (no white-noise term), symmetrised; its diagonal is ``var_emu``."""
+        output units squared (no white-noise term), symmetrised and multiplied by the column's
+        variance scale; its diagonal is ``var_emu``."""
         model = self.model(column)
         _, covariance = model.latent(self.full_inputs(points, conditioned), covariance=True)
         return model.y_sd**2 * covariance

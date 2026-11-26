@@ -634,6 +634,111 @@ class TestLeaveOneRunOut(unittest.TestCase):
         assert_approx(np.array([term[0][0] for term in single]), row_wise, abs_tol=1e-10)
 
 
+MAPPING_SD = 2.0
+MAPPING_KERNEL = fixed_kernel(1.0, 0.2, 1e-3)
+"""The index-mapping control's standardisation (sd_y 2, so output units differ from the
+regressor's) and fixed kernel."""
+
+
+def mapping_case():
+    """Training rows whose data order and the regressor's finite-row order differ.
+
+    Set ``old``: a NaN row first, eight one-row runs, and run ``x``'s first row at input 0.50.
+    Set ``new``: a NaN row (run ``n``), run ``x``'s second row at 0.51 (a run spanning both sets),
+    run ``m``'s two rows (``new-0002`` and ``new-0003``, one run in the set) and 32 one-row runs.
+    A run's rows share its output (``2 sin(2 pi u)`` at its first row's input, run ``x`` offset by
+    1.5 so it stands off its neighbours, none of which lies within 0.06 of its inputs) and its
+    noise. Returns the data and the regressor (fixed
+    kernel, fitted on the standardised finite values with ``alpha = V / sd_y^2``).
+    """
+    rng = np.random.default_rng(5)
+    keys = ["o-nan"] + [f"o{i}" for i in range(8)] + ["x", "n", "x", "m", "m"]
+    keys += [f"s{i:02d}" for i in range(32)]
+    sets = ["old"] * 10 + ["new"] * 36
+    x = rng.uniform(0.0, 0.88, len(keys))
+    x = np.where(x < 0.44, x, x + 0.12)  # every other row outside [0.44, 0.56]
+    x[keys.index("x")], x[len(keys) - 1 - keys[::-1].index("x")] = 0.50, 0.51
+    first = {key: x[keys.index(key)] for key in keys}
+    by_key = {
+        key: (2 * np.sin(2 * np.pi * first[key]) + 1.5 * (key == "x"), rng.uniform(4e-4, 1.2e-3))
+        for key in keys
+    }
+    Y = np.array([by_key[key][0] for key in keys])
+    V = np.array([by_key[key][1] for key in keys])
+    Y[keys.index("o-nan")] = Y[keys.index("n")] = np.nan
+    V[~np.isfinite(Y)] = np.nan
+    data = run_data(x[:, None], Y, V, sets, keys)
+    finite = np.isfinite(Y)
+    standard = Y[finite] / MAPPING_SD
+    model = fixed_fit(x[finite, None], standard, V[finite] / MAPPING_SD**2, MAPPING_KERNEL)
+    return data, model
+
+
+def mapping_refit(data, leave_out, at):
+    """The output-unit residual and latent-plus-nugget variance at data row ``at`` from a refit on
+    the finite rows other than ``leave_out`` (data row indices): the independent answer."""
+    Y, V, X = data.Y[:, 0], data.V[:, 0], data.X
+    rest = [i for i in range(len(Y)) if np.isfinite(Y[i]) and i not in leave_out]
+    model = fixed_fit(X[rest], Y[rest] / MAPPING_SD, V[rest] / MAPPING_SD**2, MAPPING_KERNEL)
+    mean, covariance = model.predict(X[[at]], return_cov=True)
+    return MAPPING_SD * (Y[at] / MAPPING_SD - mean[0]), MAPPING_SD**2 * covariance[0, 0]
+
+
+class TestCalibrateColumnMapping(unittest.TestCase):
+    """``calibrate_column`` maps data rows to the regressor's finite rows, forms each calibration
+    run's block from its rows in every set, takes one row per run and skips NaN rows; its LORO
+    terms (captured where they enter :func:`fit_variance_scale`) equal direct refits."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.data, cls.model = mapping_case()
+        keys = [run.key for run in cls.data.runs]
+        cls.keys = keys
+        rows = multi_emulator._calibration_rows(cls.data, "new")
+        with mock.patch.object(
+            multi_emulator, "fit_variance_scale", wraps=multi_emulator.fit_variance_scale
+        ) as spy:
+            cls.calibration = calibrate_column(cls.model, cls.data, 0, MAPPING_SD, "new", rows)
+        cls.e, cls.s2, cls.V, _ = spy.call_args.args
+
+    def test_rows_used(self):
+        """34 runs of ``new`` with a value: ``x``'s row in the set, ``m``'s first row and the 32
+        one-row runs; not the NaN row of run ``n`` nor ``m``'s second row."""
+        keys = self.keys
+        x_new = len(keys) - 1 - keys[::-1].index("x")
+        m_first, m_second = keys.index("m"), keys.index("m") + 1
+        expected = (x_new, m_first) + tuple(range(14, 46))
+        self.assertEqual(self.calibration.rows, expected)
+        self.assertEqual(self.calibration.finite_rows, 34)
+        self.assertEqual(self.calibration.dropped, ())
+        self.assertNotIn(keys.index("n"), self.calibration.rows)
+        self.assertNotIn(m_second, self.calibration.rows)
+        self.assertEqual(self.data.runs[m_first].row_id, "new-0002")
+        np.testing.assert_array_equal(self.V, self.data.V[list(expected), 0])
+
+    def test_known_good_terms_equal_refits_without_each_runs_rows(self):
+        keys = self.keys
+        for k, row in enumerate(self.calibration.rows):
+            block = [i for i, key in enumerate(keys) if key == keys[row]]
+            with self.subTest(row=row, block=block):
+                residual, variance = mapping_refit(self.data, block, row)
+                assert_approx(self.e[k], residual, abs_tol=1e-10)
+                assert_approx(self.s2[k], variance, abs_tol=1e-10)
+
+    def test_known_bad_the_cross_set_run_left_out_row_by_row(self):
+        """Run ``x``: leaving out only its calibration row keeps its row in ``old`` at a nearby
+        input, which predicts it closely (the row-wise answer, from a direct refit); the block
+        answer leaves out both and differs from it by more than half its size (measured: block
+        1.6255, row-wise 0.3626)."""
+        row = self.calibration.rows[0]
+        both = [i for i, key in enumerate(self.keys) if key == "x"]
+        self.assertEqual(len(both), 2)
+        block, _ = mapping_refit(self.data, both, row)
+        row_wise, _ = mapping_refit(self.data, [row], row)
+        assert_approx(self.e[0], block, abs_tol=1e-10)
+        self.assertGreater(abs(self.e[0] - row_wise), 0.5 * abs(block), (block, row_wise))
+
+
 PRIOR_RUNS = 400
 PRIOR_TOLERANCE = 4 * math.sqrt(2 / PRIOR_RUNS)
 """The prior-draw control's runs and its relative tolerance on the scale. For a GP that describes
