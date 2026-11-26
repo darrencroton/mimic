@@ -50,7 +50,8 @@ Cost. A chain that runs to the step limit retains ``(1 - burn_fraction)`` of its
 default 60,000 steps and 4 x 14 = 56 walkers, 30,000 steps x 56 walkers x 14 coordinates x 8 bytes,
 about 190 MB in ``posterior-draws.npz``. One that converges earlier stops at the first check after
 about ``2 x ESS target x tau_max / walkers`` steps (half of them retained), rounded up to the next
-chunk.
+chunk, and never before the retained draws reach the minimum: at 56 walkers the default 200,000
+retained draws need at least about 7,143 steps, whatever ``tau``.
 
 Effective sample size (:func:`autocorrelation`). Per coordinate, the autocorrelation function of
 each walker's retained chain (its own mean subtracted, normalised at lag 0), averaged over the
@@ -161,8 +162,10 @@ DEFAULT_MAX_STEPS = 60_000
 """The default step limit (each step moves every walker once). A chain whose ``tau`` is ``T``
 reaches the ESS target ``E`` with ``W`` walkers and half its steps retained after about ``2 E T /
 W`` steps, so at 56 walkers 60,000 steps reach an ESS of 1,000 for ``tau`` up to 1,680 (20,000
-steps only up to 560). A chain that runs to the limit retains up to 30,000 steps (about 190 MB of
-draws at 56 walkers and 14 coordinates)."""
+steps only up to 560); it also stops no earlier than the minimum of retained draws allows (at 56
+walkers, 200,000 retained draws need at least about 7,143 steps, whatever ``tau``). A chain that
+runs to the limit retains up to 30,000 steps (about 190 MB of draws at 56 walkers and 14
+coordinates)."""
 
 DEFAULT_BURN = 0.5
 """The default burn-in: the first half of the steps."""
@@ -1366,7 +1369,8 @@ def classify(
     summary: Summary, width_threshold: float, r_threshold: float
 ) -> tuple[ParameterClass, ...]:
     """Per summary row, two separate flags: ``constrained`` (its 90% interval's width at most
-    ``width_threshold`` of its range in its scale coordinate; D4 item 6(a) uses 0.70) and
+    ``width_threshold`` of its range in its scale coordinate; the benchmark's and the report's
+    default is 0.70) and
     ``degenerate`` (``|r| > r_threshold`` with a parameter it is judged against), the values
     beside each. A searched parameter is judged against the other searched parameters only (the
     searched rows' correlation submatrix), so the inert coordinate never makes one degenerate and
@@ -1565,12 +1569,13 @@ def posterior_document(
     input).
 
     Raises:
-        PosteriorError: If the summary's last row is not its one inert row.
+        RuntimeError: If the summary's last row is not its one inert row (an internal failure:
+            the summary is built from the sampled parameters, so no input reaches it).
     """
     names = summary.names
     inert = summary.inert_index
     if inert is None or inert != len(names) - 1 or len(summary.searched_names) != inert:
-        raise PosteriorError(
+        raise RuntimeError(
             f"the summary's rows {list(names)} do not end in the one inert coordinate"
         )
     return {

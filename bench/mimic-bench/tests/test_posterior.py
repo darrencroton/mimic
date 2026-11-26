@@ -78,6 +78,7 @@ from mimic_bench.posterior import (  # noqa: E402
     default_split_bounds,
     log_likelihood,
     log_prior,
+    posterior_document,
     prior_region,
     refuse_format,
     sampled_parameters,
@@ -1176,6 +1177,23 @@ class TestInertTruthAndClassification(unittest.TestCase):
             self.assertEqual(got.width, alone.width)
 
 
+class TestPosteriorDocumentInvariant(unittest.TestCase):
+    """posterior_document's check that the summary ends in its one inert row is an internal
+    invariant (the summary is built from the sampled parameters, so no input reaches it): its
+    violation is a RuntimeError, an internal failure (exit 2), never a PosteriorError, a refused
+    input (exit 1)."""
+
+    def test_known_bad_a_summary_without_its_inert_row_is_an_internal_failure(self):
+        chain = np.random.default_rng(0).random((10, 4, 2))
+        summary = summarise(Draws(chain, (LINEAR, LOG)))
+        with self.assertRaises(RuntimeError) as caught:
+            posterior_document(
+                {}, Path("region.json"), "0" * 64, None, None, summary, None, None, "", 0.0
+            )
+        self.assertNotIsInstance(caught.exception, PosteriorError)
+        self.assertIn("do not end in the one inert coordinate", str(caught.exception))
+
+
 # The step limit.
 
 
@@ -1347,6 +1365,43 @@ class TestPosteriorCommand(RegionCommandCase):
         document["format_version"] = 1
         with self.assertRaisesRegex(PosteriorError, "format version 1, not 2"):
             refuse_format(document, path, PosteriorError)
+
+    def test_known_good_a_truth_file_giving_the_inert_coordinate(self):
+        """The command-level pair of the truth without an inert value (the test above): a truth
+        file giving Alpha, Gamma and the inert control Inert (2.0, inside its declared log range
+        [0.1, 10]) is read through read_truth with the spec's inert control. posterior.json's
+        truth values hold Inert with 2.0, the inert summary row has its q fields (each in [0,
+        1]), and the printed truth line names it."""
+        truth = self.write({"Alpha": 0.05, "Gamma": 0.3, "Inert": 2.0}, "truth.yaml")
+        status, out, err = self.region(
+            "--posterior", *self.QUICK, "--truth", str(truth), fit=self.wide_path
+        )
+        self.assertEqual(status, 0, err)
+        [path] = self.posterior_files()
+        document = json.loads(path.read_text())
+        self.assertEqual(document["truth"]["values"], {"Alpha": 0.05, "Gamma": 0.3, "Inert": 2.0})
+        row = document["summary"]["parameters"][2]
+        self.assertEqual(
+            (row["name"], row["inert"], row["searched_range"]), ("Inert", True, [0.1, 10.0])
+        )
+        check = row["truth"]
+        self.assertEqual(check["physical"], 2.0)
+        assert_approx(check["unit"], (math.log10(2.0) + 1) / 2, rel_tol=1e-12)
+        for key in ("q", "q_first_half", "q_second_half"):
+            self.assertTrue(0.0 <= check[key] <= 1.0, check)
+        self.assertIn(check["split_half"], (AGREE, SPLIT))
+        self.assertIn("truth Inert 2: q", out)
+
+    def test_known_bad_an_inert_truth_outside_its_range_is_refused(self):
+        """The rule a searched value meets applies to the inert one: a finite number inside its
+        declared range (check_truth). Inert 20.0, above its range [0.1, 10], is refused, exit 1,
+        before the region is computed, naming the value and the range; nothing is written."""
+        truth = self.write({"Alpha": 0.05, "Gamma": 0.3, "Inert": 20.0}, "truth.yaml")
+        with mock.patch.object(region_module, "region", side_effect=AssertionError("computed")):
+            status, _, err = self.region("--posterior", "--truth", str(truth), fit=self.wide_path)
+        self.assertEqual(status, 1, err)
+        self.assertIn("truth Inert: 20.0 is not a finite value in its range [0.1, 10]", err)
+        self.assertEqual(self.region_files(), [])
 
     def test_known_bad_walkers_below_twice_the_sampled_coordinates(self):
         """Two searched parameters and the inert coordinate: 5 walkers (enough for twice the
