@@ -12,9 +12,12 @@ Stages:
     emulate         Fit the multi-output emulator to the store's verified runs of the named
                     design sets, reduced under the spec's reducer set, and save it in the store:
                     ``emulate --spec <calibration spec> --train <set>[,<set>] [--restarts 1]
-                    [--seed 0] [--workers 1] [--validate <set> --fit <fit definition>]``
-                    (:mod:`mimic_bench.multi_emulator`). It prints the emulator id and the
-                    supported and unsupported columns; with ``--validate`` it then validates the
+                    [--seed 0] [--workers 1] [--calibrate-set <set>] [--validate <set> --fit
+                    <fit definition>]`` (:mod:`mimic_bench.multi_emulator`). Each column's
+                    latent and nugget variances are multiplied by a scale fitted on the
+                    leave-one-run-out residuals of one training set (the last named, or
+                    ``--calibrate-set``). It prints the emulator id, the supported and
+                    unsupported columns and the scales; with ``--validate`` it then validates the
                     new emulator on that held-out set. ``emulate --spec <calibration spec>
                     --emulator <id> --validate <set> --fit <fit definition>`` validates a stored
                     emulator (:mod:`mimic_bench.validation`): it prints the coverage, sharpness
@@ -22,8 +25,8 @@ Stages:
                     false exclusion and the per-bin failures and widths, and writes them to
                     ``<store>/emulators/<id>/validation-<set>.json``. Exactly one of ``--train``
                     and ``--emulator`` is given; ``--emulator`` needs ``--validate``;
-                    ``--validate`` and ``--fit`` go together; ``--restarts``, ``--seed`` and
-                    ``--workers`` only go with ``--train``.
+                    ``--validate`` and ``--fit`` go together; ``--restarts``, ``--seed``,
+                    ``--workers`` and ``--calibrate-set`` only go with ``--train``.
     sensitivity     Analyse a stored emulator's sensitivity to its inputs:
                     ``sensitivity --spec <calibration spec> --emulator <id> [--substeps N]
                     [--n 4096] [--draws 100] [--seed 0]`` (:mod:`mimic_bench.sensitivity`). Per
@@ -129,7 +132,8 @@ interruption). ``emulate`` exits 0 when the emulator is fitted and saved; 1 for 
 invalid calibration spec or parameter metadata, a refused extension file or column transform, an
 unknown or unstored design set or a stored design that differs from the spec's, a statistic without
 a column transform, no usable run or no supported column, training rows whose runs were made by more
-than one executable, a seed above 2**32 - 1, a store that does not exist, a store locked when the
+than one executable, a seed above 2**32 - 1, a ``--calibrate-set`` that is not one of the training
+sets (refused before any column is fitted), a store that does not exist, a store locked when the
 training data is read; with ``--validate``: a combination of options outside the two forms, an
 invalid fit definition, a held-out set among the training sets, an unknown or altered emulator, an
 emulator whose recorded reducer set differs from the spec's current one, a held-out run that is one
@@ -381,8 +385,9 @@ def _run_run(args: argparse.Namespace) -> int:
         return EXIT_ERROR
 
 
-EMULATE_DEFAULTS = {"restarts": 1, "seed": 0, "workers": 1}
-"""The fitting options' defaults (given only with ``--train``)."""
+EMULATE_DEFAULTS = {"restarts": 1, "seed": 0, "workers": 1, "calibrate_set": None}
+"""The fitting options' defaults (given only with ``--train``; ``calibrate_set`` None is the last
+training set)."""
 
 SAVED_EMULATOR = re.compile(r"emulator ([0-9a-f]{64}) \(")
 """The line ``emulate_command`` reports once an emulator is saved, holding its id."""
@@ -391,8 +396,8 @@ SAVED_EMULATOR = re.compile(r"emulator ([0-9a-f]{64}) \(")
 def emulate_form_error(args: argparse.Namespace) -> str | None:
     """Why the ``emulate`` options are outside its two forms (a refused input), or None.
 
-    The forms are ``--train SET[,SET] [--restarts N] [--seed N] [--workers N] [--validate SET
-    --fit F]`` and ``--emulator ID --validate SET --fit F``.
+    The forms are ``--train SET[,SET] [--restarts N] [--seed N] [--workers N] [--calibrate-set
+    SET] [--validate SET --fit F]`` and ``--emulator ID --validate SET --fit F``.
     """
     if (args.train is None) == (args.emulator is None):
         return (
@@ -400,7 +405,11 @@ def emulate_form_error(args: argparse.Namespace) -> str | None:
             "--emulator (validate a stored one)"
         )
     if args.emulator is not None:
-        fitting = [f"--{name}" for name in EMULATE_DEFAULTS if getattr(args, name) is not None]
+        fitting = [
+            f"--{name.replace('_', '-')}"
+            for name in EMULATE_DEFAULTS
+            if getattr(args, name) is not None
+        ]
         if fitting:
             return f"{', '.join(fitting)} only go with --train (they set a fit), not --emulator"
         if args.validate is None:
@@ -738,6 +747,13 @@ def build_parser() -> argparse.ArgumentParser:
         "--workers",
         type=_count(1),
         help="processes fitting columns (default 1; --train only)",
+    )
+    emulate.add_argument(
+        "--calibrate-set",
+        metavar="SET",
+        help="the training set whose runs' leave-one-run-out residuals fit each column's variance "
+        "scale, which multiplies its latent and nugget variances (default the last --train set; "
+        "--train only)",
     )
     emulate.set_defaults(handler=_run_emulate)
     sensitivity = stages.add_parser(

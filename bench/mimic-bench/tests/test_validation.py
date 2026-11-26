@@ -13,7 +13,11 @@ The measures (:func:`mimic_bench.validation.compute_measures`) are shown on arra
   pseudo-observations;
 * the known-bad controls on a second split (``V`` 5% of the predictive variance): the emulator's
   variance deflated by 4 (coverage below 0.88), inflated by 4 (sharpness above 1.3), and the mean
-  biased by three times the full implausibility denominator (false exclusion above 0.05).
+  biased by three times the full implausibility denominator (false exclusion above 0.05);
+* the same pair at the emulator's level, through ``fit_emulator``, ``ColumnModel`` and its fitted
+  variance scale: a GP fitted to its own generating process passes coverage and sharpness on fresh
+  hold-outs with its fitted scale, and fails coverage with the scale forced to 1/4 and sharpness
+  with it forced to 4.
 
 The command is shown on test_training's fixture store (:class:`test_training.StoreCase`): an
 emulator trained on set ``a`` (runs K0 and K1) and validated on set ``b``, whose row b-0000 has only
@@ -22,6 +26,7 @@ written here. Both forms, the refusals and the usage text are tested.
 """
 
 import contextlib
+import dataclasses
 import io
 import json
 import math
@@ -45,9 +50,16 @@ from common import (  # noqa: E402
 )
 from mimic_bench.component_contracts import TargetColumn  # noqa: E402
 from mimic_bench.fit_definition import load_fit_definition  # noqa: E402
-from mimic_bench.multi_emulator import EMULATOR_JSON, EMULATORS, load_emulator  # noqa: E402
+from mimic_bench.multi_emulator import (  # noqa: E402
+    EMULATOR_JSON,
+    EMULATORS,
+    SOLVED,
+    FitSettings,
+    fit_emulator,
+    load_emulator,
+)
 from mimic_bench.store import LOCK_NAME  # noqa: E402
-from mimic_bench.training import training_data  # noqa: E402
+from mimic_bench.training import TrainingData, TrainingRun, training_data  # noqa: E402
 from mimic_bench.validation import (  # noqa: E402
     MIN_GROUP_PAIRS,
     NO_HELD_OUT_VALUE,
@@ -56,6 +68,7 @@ from mimic_bench.validation import (  # noqa: E402
     ValidationError,
     compute_measures,
 )
+from scipy.stats import qmc  # noqa: E402
 from test_extensions import FRACTION_FILE  # noqa: E402
 from test_target_kinds import ASSUMED, fit_raw, fit_statistic  # noqa: E402
 from test_training import K0, K1, StoreCase, stored_k0, stored_k1  # noqa: E402
@@ -406,6 +419,90 @@ class TestKnownBad(unittest.TestCase):
         self.assertIs(result.passed, False)
         unbiased = measures(self.arrays, D4).false_exclusion
         self.assertLessEqual(unbiased.value, 0.05)
+
+
+SCALE_SCATTER, SCALE_NOISE = 0.3, 0.01
+"""The emulator-level pair's generating process: a smooth function of three inputs plus a scatter
+of sd 0.3 that the declared noise does not describe (the nugget absorbs it), and a declared
+counting noise of sd 0.01, so the emulator's own variance is 99.9% of the predictive variance and
+scaling it shows."""
+
+
+def scale_process(X: np.ndarray, rng: np.random.Generator) -> np.ndarray:
+    """The pair's outputs at ``X``: the function, its scatter and the counting noise."""
+    smooth = 0.5 * np.sin(2 * np.pi * X[:, 0]) + X[:, 1] ** 2 + np.cos(np.pi * X[:, 2])
+    scatter = SCALE_SCATTER * rng.standard_normal(len(X))
+    return (smooth + scatter + SCALE_NOISE * rng.standard_normal(len(X)))[:, None]
+
+
+class TestEmulatorLevelScale(unittest.TestCase):
+    """The deflated and inflated controls through a fitted emulator: 128 runs (each its own run,
+    one set, which calibrates), judged on 256 fresh hold-outs of the same process against the
+    design's thresholds (coverage at least 0.88, sharpness at most 1.3). With the scale forced to
+    1/4 the sd halves (coverage near P(|Z| < 1) = 0.68); forced to 4 it doubles (sharpness near
+    2). Measured: fitted scale 1.0166, coverage 0.9219 and sharpness 0.884; at 1/4 coverage
+    0.6172; at 4 sharpness 1.7528."""
+
+    @classmethod
+    def setUpClass(cls):
+        rng = np.random.default_rng(21)
+        X = qmc.Sobol(3, scramble=True, rng=21).random(128)
+        column = TargetColumn("y", "process", "process", None, None)
+        data = TrainingData(
+            sets=("design",),
+            inputs=("x0", "x1", "x2"),
+            X=X,
+            Y=scale_process(X, rng),
+            V=np.full((128, 1), SCALE_NOISE**2),
+            columns=(column,),
+            runs=tuple(TrainingRun(f"k{i:04d}", "design", f"design-{i:04d}") for i in range(128)),
+            excluded=(),
+            supported=(True,),
+            unsupported=(),
+            floored=(0,),
+            reducer_set_identity="0" * 64,
+            code={},
+            identity="1" * 64,
+        )
+        cls.emulator = fit_emulator(data, FitSettings(restarts=1))
+        cls.held = qmc.Sobol(3, scramble=True, rng=22).random(256)
+        cls.held_y = scale_process(cls.held, rng)
+
+    def group(self, scale=None):
+        emulator = self.emulator
+        if scale is not None:
+            model = emulator.models[0]
+            calibration = dataclasses.replace(model.calibration, scale=scale)
+            emulator = dataclasses.replace(
+                emulator, models=(dataclasses.replace(model, calibration=calibration),)
+            )
+        prediction = emulator.predict(self.held)
+        result = compute_measures(
+            prediction.columns,
+            self.held_y,
+            np.full((256, 1), SCALE_NOISE**2),
+            prediction.mean,
+            prediction.var_emu,
+            prediction.nugget,
+            np.zeros(1),
+            np.zeros(1),
+            3.0,
+            D4,
+        )
+        return result.groups[0]
+
+    def test_known_good_the_fitted_scale_passes(self):
+        self.assertEqual(self.emulator.models[0].calibration.flag, SOLVED)
+        group = self.group()
+        self.assertTrue(group.usable)
+        self.assertIs(group.coverage.passed, True, group.coverage)
+        self.assertIs(group.sharpness.passed, True, group.sharpness)
+
+    def test_known_bad_the_scale_forced_to_a_quarter_fails_coverage(self):
+        self.assertIs(self.group(0.25).coverage.passed, False)
+
+    def test_known_bad_the_scale_forced_to_4_fails_sharpness(self):
+        self.assertIs(self.group(4.0).sharpness.passed, False)
 
 
 class TestRefusedArguments(unittest.TestCase):
@@ -950,6 +1047,10 @@ class TestUsage(CommandCase):
             (
                 ("--emulator", identity, "--validate", "b", "--fit", fit, "--workers", "1"),
                 "--workers only go with --train",
+            ),
+            (
+                ("--emulator", identity, "--validate", "b", "--fit", fit, "--calibrate-set", "a"),
+                "--calibrate-set only go with --train",
             ),
         ):
             with self.subTest(arguments=arguments), mock.patch.object(
