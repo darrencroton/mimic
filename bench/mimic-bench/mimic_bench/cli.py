@@ -68,14 +68,17 @@ Stages:
                     writes ``posterior.json`` and ``posterior-draws.npz`` beside ``region.json``,
                     and prints each sampled coordinate's ESS, intervals, any shortfall and, with
                     ``--truth``, its CDF value on the whole chain and each half.
-    benchmark       Run three particle swarms on the real model inside a region and write the
-                    best point with its consistency label, score breakdown and agreement:
+    benchmark       Run three particle swarms on the real model inside a region, each followed by
+                    a local Levenberg-Marquardt polish from its best point, and write the best
+                    point with its consistency label, score breakdown and agreement:
                     ``benchmark --spec <calibration spec> --fit <fit definition> --emulator <id>
                     --region <region directory> [--seeds 1,2,3] [--size N] [--generations 12]
-                    [--workers 8] [--score-margin 2] [--score-fraction 0.05]
-                    [--width-threshold 0.70] [--r-threshold 0.5]`` (:mod:`mimic_bench.benchmark`).
-                    Every evaluation is a stored run: each generation is a proposed set run
-                    through the store, reusing stored keys. It writes
+                    [--polish-iterations 5] [--workers 8] [--score-margin 2]
+                    [--score-fraction 0.05] [--width-threshold 0.70] [--r-threshold 0.5]``
+                    (:mod:`mimic_bench.benchmark`). Every evaluation is a stored run: each
+                    generation and each polish batch is a proposed set run through the store,
+                    reusing stored keys; the polish costs at most ``iterations x (D + 1)`` runs
+                    per swarm and ``--polish-iterations 0`` skips it. It writes
                     ``<store>/benchmarks/<fit id>-<settings hash>/benchmark.json``.
     check           Compare one stored run with a check definition's held-back statistics:
                     ``check --spec <calibration spec> --check <check definition> --run <key> |
@@ -187,7 +190,8 @@ emulator (its recorded training identity is not the one its training sets give u
 code: a changed run, reduction, column transform or training
 code; the message names the identity and both values), a ``tree_type`` whose tree files the bench
 cannot name (:class:`~mimic_bench.capture.TreeLayoutError`), posterior levels without 0.68 or 0.9,
-``--seeds`` not three distinct seeds or one above 9999999999, ``--generations`` above 99, a
+``--seeds`` not three distinct seeds or one above 9999999999, ``--generations`` above 99,
+``--polish-iterations`` above 49, a
 threshold out of range, a locked store, another refusal before any set is stored, its message naming
 the seed, generation and reason when it came from a swarm, such as a stored first-generation set
 that differs from the one recomputed now); 2 otherwise (a run that failed or had no reduction, with
@@ -276,6 +280,7 @@ from mimic_bench.benchmark import (
     DEFAULT_SEEDS,
     DEFAULT_WIDTH_THRESHOLD,
     MAX_GENERATIONS,
+    MAX_POLISH_ITERATIONS,
     BenchmarkError,
     BenchmarkInterrupted,
     BenchmarkStopped,
@@ -291,6 +296,7 @@ from mimic_bench.fit_definition import FitDefinitionError
 from mimic_bench.manifest import ManifestError
 from mimic_bench.metadata import MetadataError
 from mimic_bench.multi_emulator import EmulatorError, emulate_command
+from mimic_bench.polish import POLISH_ITERATIONS
 from mimic_bench.posterior import (
     DEFAULT_ESS,
     DEFAULT_MAX_STEPS,
@@ -565,6 +571,7 @@ def _run_benchmark(args: argparse.Namespace) -> int:
             seeds=args.seeds,
             size=args.size,
             generations=args.generations,
+            polish_iterations=args.polish_iterations,
             workers=args.workers,
             score_margin=args.score_margin,
             score_fraction=args.score_fraction,
@@ -894,8 +901,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     bench = stages.add_parser(
         "benchmark",
-        help="three particle swarms on the real model inside a region, every evaluation a stored "
-        "run, and the best point with its label, score breakdown and agreement",
+        help="three particle swarms on the real model inside a region, each followed by a local "
+        "polish, every evaluation a stored run, and the best point with its label, score "
+        "breakdown and agreement",
     )
     bench.add_argument("--spec", type=Path, required=True, help="calibration spec (YAML)")
     bench.add_argument("--fit", type=Path, required=True, help="fit definition (YAML)")
@@ -925,6 +933,14 @@ def build_parser() -> argparse.ArgumentParser:
         default=DEFAULT_GENERATIONS,
         help=f"batches per swarm, the start batch counted as the first, at most "
         f"{MAX_GENERATIONS} (default {DEFAULT_GENERATIONS})",
+    )
+    bench.add_argument(
+        "--polish-iterations",
+        type=_count(0),
+        default=POLISH_ITERATIONS,
+        help="Levenberg-Marquardt iterations of the local polish after each swarm, at most "
+        f"{MAX_POLISH_ITERATIONS}, each at most D + 1 runs; 0 skips the polish (default "
+        f"{POLISH_ITERATIONS})",
     )
     bench.add_argument("--workers", type=_count(1), default=8, help="runs at once (default 8)")
     bench.add_argument(

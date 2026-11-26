@@ -13,7 +13,8 @@ text only this test writes (:data:`FIXTURE_DESCRIPTION`, :data:`FIXTURE_REASON`)
 * a fit definition on ``smf_z0`` (two bins, sigma_disc 100, so the whole box is
   non-implausible) and ``region --posterior`` (n 256, a short chain);
 * ``sensitivity`` of the emulator (n 64, 2 draws);
-* ``benchmark`` (three swarms of 2 particles, 1 batch), ``check`` of its best run against a check
+* ``benchmark`` (three swarms of 2 particles, 1 batch, each with a one-iteration polish),
+  ``check`` of its best run against a check
   definition of the held-back ``sfrd`` (snapshots 63 and 58: three points, snapshot 63's two rows
   each its own point) and ``confirm`` of it on files 0-7.
 
@@ -232,6 +233,8 @@ class ReportCase(unittest.TestCase):
             "--size",
             "2",
             "--generations",
+            "1",
+            "--polish-iterations",
             "1",
             "--workers",
             "2",
@@ -464,9 +467,16 @@ class TestKnownGood(ReportCase):
         )
 
     def test_the_benchmark(self):
-        """Its label, score, per-column breakdown, consistency and agreement values."""
+        """Its best run's seed, phase and generation, label, score, per-column breakdown,
+        consistency and agreement values."""
         document = self.json_of(self.benchmark)
         best = document["best"]
+        self.assertIn(best["phase"], ("swarm", "polish"))
+        self.assertIn(
+            f"(swarm seed {cell(best['seed'], 'benchmark')}, `{best['phase']}` generation "
+            f"{cell(best['generation'], 'benchmark')}, SubSteps",
+            self.markdown,
+        )
         self.assertIn(
             f"**{best['label']}**, score {cell(best['score'], 'benchmark')}", self.markdown
         )
@@ -682,6 +692,25 @@ class TestRefusals(ReportCase):
         status, _, err = self.report_main(self.out, "--region", str(self.region))
         self.assertEqual(status, 1)
         self.assertIn("exists", err)
+
+    def test_known_bad_a_benchmark_of_another_format_version_is_refused(self):
+        """The fixture's ``benchmark.json`` is format 2 (each swarm's polish record and each
+        evaluation's phase) and is read (the report above); the same file stamped 1, the layout
+        before the polish, is refused, exit 1, naming the version. ``check.json`` and the
+        confirmation still carry format 1: their layouts did not change."""
+        document = self.json_of(self.benchmark)
+        self.assertEqual(document["format_version"], 2)
+        self.assertEqual(
+            [swarm["polish"]["iterations_asked"] for swarm in document["swarms"]], [1, 1, 1]
+        )
+        self.assertEqual(self.json_of(self.check)["format_version"], 1)
+        self.assertEqual(self.json_of(self.confirm)["format_version"], 1)
+        document["format_version"] = 1
+        old = tmp_path(self) / "benchmark.json"
+        old.write_text(json.dumps(document, indent=2) + "\n")
+        self.assert_refused(
+            "--benchmark", str(old), fragment="records format version 1, not 2 (benchmark.json"
+        )
 
     def region_copy(self, name: str, change=None, chain=None) -> Path:
         """A copy of the region directory whose ``posterior.json`` is changed by ``change`` (a

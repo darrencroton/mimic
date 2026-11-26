@@ -17,9 +17,18 @@ crossed (``x <- 2 low - x`` below, ``2 high - x`` above) and that velocity compo
 since a step is at most half the width, one reflection lands inside, and the result is clipped to
 the box against rounding. A dimension of zero width (``low == high``) holds its value.
 
-The start batch is the ``starts`` given (one row per particle, clipped to the box); the starting
-velocities are half the distance from each start to a point drawn uniformly in the box (the
-standard SPSO 2006 initialisation), within the clamp. Every generation, the start batch first, is
+The start batch is the ``starts`` given (one row per particle, clipped to the box). The starting
+velocities follow the start rule (:func:`start_velocities`, version :data:`START_RULE_VERSION`):
+each particle's is half the distance from its start to another particle's start, the other chosen
+uniformly from the rest with the swarm's seeded generator, within the clamp. With one particle the
+velocity is zero; with two, each particle's other is the one other particle, a defined choice that
+draws nothing. The starts the benchmark gives are drawn from a posterior that fills a region of a
+few percent of the box, so a first move scaled to the whole box (half the distance to a point
+drawn uniformly in the box, the SPSO 2006 initialisation this rule replaces) throws the particles
+out of that region, where the next ten moves of a small swarm do not bring them back; a velocity
+scaled to the starts' own spread keeps the first move inside it. Starts that coincide give each
+other a zero velocity, and a swarm whose starts all coincide never moves. Every generation, the
+start batch first, is
 evaluated as one call ``objective_batch(points) -> scores`` on an array of shape (size,
 dimensions); a NaN score is taken as ``+inf`` (a point without a value never becomes a best), and
 the particles' and the swarm's bests change only on a strictly lower score (the earlier point
@@ -28,6 +37,11 @@ only and returns the best of them, so ``size x (generations + 1)`` points are ev
 
 The random draws come from ``numpy.random.default_rng(seed)``: the same arguments and objective
 give the same history.
+
+The benchmark follows each swarm with a local polish from the swarm's best point
+(:func:`mimic_bench.polish.polish`, bounded Levenberg-Marquardt steps on the score's weighted
+residuals), which costs at most ``iterations x (D + 1)`` further evaluations per swarm, ``D`` the
+dimensions of non-zero width; the swarm's best is then the best of both.
 
 Usage:
     result = minimise(lambda X: np.sum((X - 0.3) ** 2, axis=1), [(0, 1)] * 4, 14, 11, starts, 0)
@@ -50,6 +64,11 @@ ACCELERATION = 1.49618
 
 VELOCITY_CLAMP = 0.5
 """The largest velocity component, as a fraction of the box's width in its dimension."""
+
+START_RULE_VERSION = 2
+"""The version of the start rule (:func:`start_velocities`): 2, half the distance to another
+particle's start; 1 was half the distance to a point drawn uniformly in the box. Recorded in the
+benchmark's hashes, so swarms started by different rules never share stored sets."""
 
 
 class SwarmError(ValueError):
@@ -139,6 +158,33 @@ def _reflect(X: np.ndarray, V: np.ndarray, low: np.ndarray, high: np.ndarray) ->
     np.clip(X, low, high, out=X)
 
 
+def start_velocities(
+    X: np.ndarray, low: np.ndarray, high: np.ndarray, rng: np.random.Generator
+) -> np.ndarray:
+    """The starting velocities (the start rule, see the module docstring): row ``i`` is half the
+    distance from start ``i`` to start ``j``, ``j`` drawn uniformly from the other particles,
+    clamped to :data:`VELOCITY_CLAMP` of the box's width.
+
+    With one particle the velocity is zero and with two each particle's other is the one other
+    particle; neither draws from ``rng``. With three or more, one integer per particle is drawn
+    (``rng.integers(1, size, size)``, the offset from ``i`` to ``j`` modulo ``size``).
+
+    Args:
+        X: The starts, shape (size, dimensions), inside the box.
+        low, high: The box's bounds.
+        rng: The swarm's generator.
+    """
+    size = X.shape[0]
+    clamp = VELOCITY_CLAMP * (high - low)
+    if size == 1:
+        return np.zeros_like(X)
+    if size == 2:
+        other = np.array([1, 0])
+    else:
+        other = (np.arange(size) + rng.integers(1, size, size=size)) % size
+    return np.clip((X[other] - X) / 2.0, -clamp, clamp)
+
+
 def minimise(
     objective_batch: Callable[[np.ndarray], Sequence[float]],
     bounds: Sequence[Sequence[float]],
@@ -183,7 +229,7 @@ def minimise(
     np.clip(X, low, high, out=X)
     rng = np.random.default_rng(seed)
     clamp = VELOCITY_CLAMP * width
-    V = np.clip((rng.uniform(low, high, size=X.shape) - X) / 2.0, -clamp, clamp)
+    V = start_velocities(X, low, high, rng)
 
     history: list[Evaluation] = []
 
