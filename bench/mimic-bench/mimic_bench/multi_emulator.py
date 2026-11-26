@@ -13,18 +13,42 @@ coordinates of :func:`mimic_bench.training.input_names`, used as given.
 
 Prediction. :meth:`MultiEmulator.predict` returns, in output units, for every supported column, the
 mean, the latent variance ``var_emu`` (the posterior variance of the latent function alone, without
-the white-noise term, as the n03 probe separated its signal from its nugget) and the fitted nugget
-variance, separately. The predictive variance of a new run's value at a point is ``var_emu +
-nugget + V``, V that run's own noise variance; each later command states which terms it uses.
-:meth:`MultiEmulator.latent_covariance` returns the joint posterior covariance of the latent
-function at given points for one column (no white-noise term), whose diagonal is ``var_emu``.
+the white-noise term, as the n03 probe separated its signal from its nugget, multiplied by the
+column's variance scale ``lambda_k``) and the nugget variance (the fitted nugget times
+``lambda_k``), separately. The predictive variance of a new run's value at a point is ``var_emu +
+nugget + V``, V that run's own noise variance, unscaled; each later command states which terms it
+uses. :meth:`MultiEmulator.latent_covariance` returns the joint posterior covariance of the latent
+function at given points for one column (no white-noise term), times ``lambda_k``, whose diagonal
+is ``var_emu``.
 Conditioned inputs (for example ``u_SubSteps``) are fixed at a given unit-cube value and left out
 of the points passed.
+
+Variance calibration. Maximum marginal likelihood sizes the latent and nugget variances for the
+training data as a whole; nothing guarantees that they describe the emulator's actual error. So
+after the fits, each column's latent and nugget variances are multiplied by one scale
+``lambda_k`` (:class:`VarianceCalibration`), fitted on the *calibration set*: by default the
+newest training set (the last one named), or the set ``emulate --calibrate-set`` names. For each
+calibration run the closed-form leave-one-run-out (LORO) residual ``e_i`` and its latent-plus-nugget
+variance ``s_i^2`` are read off the fitted model (:func:`leave_one_run_out`: rows that share a run
+key, which differ only in the inert coordinate, are left out together, so a run is never predicted
+from its own copies), and ``lambda_k`` solves ``mean_i e_i^2 / (lambda s_i^2 + V_i) = 1``
+(:func:`fit_variance_scale`), ``V_i`` the run's own counting variance, never scaled. The scale
+may be below 1 (an overcautious fit) or above it (an overconfident one), within
+[:data:`LAMBDA_MIN`, :data:`LAMBDA_MAX`]; a column with fewer than
+:data:`CALIBRATION_MIN_ROWS` calibration runs with a value in it (counted before any row is
+dropped for want of a usable variance) keeps 1. It multiplies :meth:`ColumnModel.latent`'s
+variance or covariance and :attr:`ColumnModel.nugget`, so every later use of the predictive
+variance (validation, region, posterior, sensitivity, benchmark) carries it; the mean and V are
+unchanged. It is one number per column, applied over the whole input space although it is fitted
+on the calibration set's runs: where that set is a focused wave in a small region, the variance is
+calibrated for that region and may be too small far from it.
 
 Storage. :func:`save_emulator` writes ``<store>/emulators/<id>/``: one ``model-NNNN.joblib`` per
 fitted column (``joblib.dump`` of the fitted regressor) and ``emulator.json``, which records the
 inputs, the columns, the supported list, the unsupported columns with their reasons, the variances
-floored, each model's file, SHA-256, hyperparameters and nugget, the settings with the worker
+floored, each model's file, SHA-256, hyperparameters, its fitted (unscaled) ``nugget``, its
+``calibrated_nugget`` (``lambda_k`` times it, what :attr:`ColumnModel.nugget` returns) and its
+``calibration`` record (:meth:`VarianceCalibration.as_json`), the settings with the worker
 count, the record's format version (:data:`FORMAT_VERSION`), the scikit-learn and
 joblib versions, the training identity, sets, run keys and exclusions, and the reducer-set
 identity. Beside them, ``environment.json`` holds the fitting process's environment record
@@ -51,7 +75,10 @@ The ``emulate`` command (:func:`emulate_command`) loads a spec, reads the traini
 holding the store lock (a locked store is refused then), fits with the lock released (so a long fit
 does not block ``run``), columns in parallel over ``workers`` processes (each given plain arrays
 only, its BLAS and OpenMP threads limited to ``cpu_count // workers``, at least 1), then saves
-while holding the lock again, and prints the id and the supported and unsupported columns. A
+while holding the lock again, and prints the id, the supported and unsupported columns and, per
+statistic, the median and range of ``lambda_k`` and the count of each calibration flag. A
+``calibrate_set`` that is not one of the training sets is refused after the training data is read
+and before any column is fitted. A
 lock another command takes during the fit does not discard the finished fit: the command waits for
 it, polling every :data:`LOCK_POLL_S` seconds and reporting on stdout that it is waiting,
 and for which holder, every :data:`LOCK_REPORT_S` seconds, and saves once it is free. SIGINT or
@@ -93,13 +120,15 @@ from mimic_bench.component_contracts import TargetColumn
 from mimic_bench.environment import environment
 from mimic_bench.store import LOCK_NAME, StoreLock, StoreLockedError
 from mimic_bench.training import (
+    VARIANCE_FLOOR,
     TrainingData,
     TrainingError,
     Unsupported,
     column_id,
     training_data,
 )
-from scipy.linalg import solve_triangular
+from scipy.linalg import cho_solve, solve_triangular
+from scipy.optimize import brentq
 from sklearn.exceptions import ConvergenceWarning
 from sklearn.gaussian_process import GaussianProcessRegressor
 from sklearn.gaussian_process.kernels import ConstantKernel, Matern, WhiteKernel
@@ -115,9 +144,49 @@ ENVIRONMENT_JSON = "environment.json"
 """The sidecar in an emulator's directory holding the fitting process's environment record
 (:func:`mimic_bench.environment.environment`): unverified provenance, outside the id."""
 
-FORMAT_VERSION = 2
-"""The version of ``emulator.json``'s layout: 2 records the worker count in ``settings`` (1 did
+FORMAT_VERSION = 3
+"""The version of ``emulator.json``'s layout: 3 records each model's variance calibration
+(``calibration``, ``calibrated_nugget``); 2 recorded the worker count in ``settings`` (1 did
 not). A record of another version is refused, naming both versions."""
+
+LAMBDA_MIN = 1e-3
+LAMBDA_MAX = 1e3
+"""The range of a column's variance scale. A scale outside it would say the fitted variance is
+off by more than a factor of about 30 in sd either way, which is no longer a calibration of the
+GP's variance but a sign that it does not describe the emulator's error at all; the scale is then
+held at the bound and flagged (:data:`LOWER`, :data:`UPPER`) rather than extrapolated."""
+
+CALIBRATION_MIN_ROWS = 30
+"""The fewest calibration runs that fit a scale, counting the runs with a value in the column (one
+row each), before any row is dropped for want of a usable variance (:data:`S2_FLOOR`). The scale
+rests on a mean of ``e^2 / variance`` terms; for Gaussian residuals that mean has a relative
+standard deviation of ``sqrt(2 / n)``, 0.26 at 30 runs, so fewer runs would give a scale that is
+mostly noise. A column with fewer keeps 1 (:data:`TOO_FEW_ROWS`)."""
+
+S2_FLOOR = 1e-12
+"""A calibration row's latent-plus-nugget variance ``s^2`` at or below this fraction of the
+column's latent prior variance (the fitted constant, in output units) is treated as none. ``s^2``
+is a difference of floating-point numbers (the LORO predictive variance minus the row's noise),
+and at the default bounds a true one is never this small (the nugget is at least 1e-8 and the
+constant at most 1e3, standardised, a ratio of 1e-11), so anything at or below it is rounding."""
+
+FLOORED_V_MULTIPLE = 10.0
+"""A row's counting variance V at most this multiple of :data:`~mimic_bench.training.VARIANCE_FLOOR`
+is a floored (noise-free) value. A calibration row with such a V and ``s^2`` at or below
+:data:`S2_FLOOR` has no usable variance: its ``e^2 / V`` would be enormous and force the scale to
+:data:`UPPER`, so it is dropped from the mean and counted. Ten times the floor separates the floor
+and its rounding from any counting variance a real statistic carries."""
+
+SOLVED = "solved"
+LOWER = "lower"
+UPPER = "upper"
+TOO_FEW_ROWS = "too_few_rows"
+"""A column's calibration flag: its scale solved inside the range, held at :data:`LAMBDA_MIN`
+(the emulator is still overcautious there), held at :data:`LAMBDA_MAX` (still overconfident
+there), or left at 1 for want of calibration runs."""
+
+CALIBRATION_FLAGS = (SOLVED, LOWER, UPPER, TOO_FEW_ROWS)
+"""Every calibration flag, in the order ``emulate`` reports their counts."""
 
 MODEL_FILE = re.compile(r"model-\d{4}\.joblib")
 """What a model file's name must be (a plain name inside the emulator's directory)."""
@@ -288,6 +357,230 @@ def _fit_task(task: tuple[np.ndarray, np.ndarray, np.ndarray, FitSettings]) -> C
 
 
 @dataclass(frozen=True)
+class VarianceCalibration:
+    """One column's variance scale and how it was fitted (see the module docstring).
+
+    Attributes:
+        scale: ``lambda_k``, the factor on the latent and nugget variances.
+        flag: :data:`SOLVED`, :data:`LOWER`, :data:`UPPER` or :data:`TOO_FEW_ROWS`.
+        set: The calibration set's name.
+        finite_rows: The calibration runs finite in the column (one row each).
+        rows: The training rows (indices into the training record's ``runs``) whose LORO terms
+            entered the mean, one per calibration run.
+        dropped: The calibration rows left out of the mean for want of a usable variance (``s^2``
+            at or below :data:`S2_FLOOR` of the prior and V a floored value).
+        f_at_1: ``mean e^2 / (s^2 + V)``, the uncalibrated ratio (1 for a calibrated GP), or None
+            when no row entered the mean.
+        reason: Why the scale was not fitted (:data:`TOO_FEW_ROWS`), else None.
+    """
+
+    scale: float
+    flag: str
+    set: str
+    finite_rows: int
+    rows: tuple[int, ...]
+    dropped: tuple[int, ...]
+    f_at_1: float | None
+    reason: str | None = None
+
+    def as_json(self) -> dict[str, Any]:
+        """The record's ``calibration`` entry (JSON-able)."""
+        return {
+            "lambda": self.scale,
+            "flag": self.flag,
+            "set": self.set,
+            "finite_rows": self.finite_rows,
+            "rows": list(self.rows),
+            "dropped": list(self.dropped),
+            "f_at_1": self.f_at_1,
+            "reason": self.reason,
+        }
+
+    @classmethod
+    def from_json(cls, entry: Mapping[str, Any]) -> VarianceCalibration:
+        """The calibration of a record's ``calibration`` entry."""
+        f_at_1 = entry["f_at_1"]
+        return cls(
+            scale=float(entry["lambda"]),
+            flag=str(entry["flag"]),
+            set=str(entry["set"]),
+            finite_rows=int(entry["finite_rows"]),
+            rows=tuple(int(row) for row in entry["rows"]),
+            dropped=tuple(int(row) for row in entry["dropped"]),
+            f_at_1=None if f_at_1 is None else float(f_at_1),
+            reason=None if entry["reason"] is None else str(entry["reason"]),
+        )
+
+
+def leave_one_run_out(
+    model: Any, blocks: Sequence[Sequence[int]]
+) -> list[tuple[np.ndarray, np.ndarray]]:
+    """The closed-form leave-one-run-out residuals and latent-plus-nugget variances of a fitted
+    regressor, in standardised units, for each block of training rows.
+
+    With ``K`` the regressor's training matrix (latent kernel, white noise and the per-row noise
+    ``n_i``, its ``alpha`` argument), ``a = K^-1 y`` its ``alpha_`` and ``G`` a block (the rows of
+    one run), the residuals of ``y_G`` predicted from every other row are ``e_G = ([K^-1]_GG)^-1
+    a_G`` and their predictive covariance is ``C_G = ([K^-1]_GG)^-1``, which holds each row's
+    ``n_i``; ``s_i^2 = [C_G]_ii - n_i`` is the latent-plus-nugget part.
+
+    Args:
+        model: A fitted ``GaussianProcessRegressor`` (``L_``, ``alpha_`` and ``alpha`` read).
+        blocks: Each block's row indices into the regressor's training rows, disjoint.
+
+    Returns:
+        Per block, ``(e, s2)`` over its rows in the order given (``s2`` not floored).
+    """
+    n = model.alpha_.shape[0]
+    noise = np.broadcast_to(np.asarray(model.alpha, dtype=np.float64), (n,))
+    blocks = [np.asarray(block, dtype=np.intp) for block in blocks]
+    if not blocks:
+        return []
+    needed = np.unique(np.concatenate(blocks))
+    unit = np.zeros((n, needed.size))
+    unit[needed, np.arange(needed.size)] = 1.0
+    inverse_columns = cho_solve((model.L_, True), unit, check_finite=False)
+    position = np.full(n, -1, dtype=np.intp)
+    position[needed] = np.arange(needed.size)
+    result = []
+    for block in blocks:
+        inverse_block = inverse_columns[np.ix_(block, position[block])]
+        covariance = np.linalg.inv(0.5 * (inverse_block + inverse_block.T))
+        residual = covariance @ model.alpha_[block]
+        result.append((residual, np.diag(covariance) - noise[block]))
+    return result
+
+
+def fit_variance_scale(
+    e: np.ndarray, s2: np.ndarray, V: np.ndarray, prior_variance: float
+) -> tuple[float, str, float | None, np.ndarray]:
+    """The variance scale of one column from its calibration rows (see the module docstring).
+
+    A row with ``s2 <= S2_FLOOR x prior_variance`` and ``V <= FLOORED_V_MULTIPLE x
+    VARIANCE_FLOOR`` is dropped; every other row's ``s2`` is floored at 0. With fewer than
+    :data:`CALIBRATION_MIN_ROWS` rows given, or none left, the scale is 1 (:data:`TOO_FEW_ROWS`).
+    Otherwise ``f(lambda) = mean e^2 / (lambda s2 + V)``, decreasing in ``lambda``: the scale is
+    :data:`LAMBDA_MIN` (:data:`LOWER`) when ``f(LAMBDA_MIN) <= 1``, :data:`LAMBDA_MAX`
+    (:data:`UPPER`) when ``f(LAMBDA_MAX) >= 1``, else the root of ``f = 1`` (:data:`SOLVED`,
+    bracketed in ``log lambda``).
+
+    Args:
+        e: The LORO residuals, output units, one per calibration run.
+        s2: Their latent-plus-nugget variances, output units squared.
+        V: Their counting variances, output units squared.
+        prior_variance: The column's latent prior variance, output units squared.
+
+    Returns:
+        The scale, its flag, ``f(1)`` (None when no row is kept) and the mask of rows kept.
+    """
+    e, s2, V = (np.asarray(a, dtype=np.float64) for a in (e, s2, V))
+    dropped = (s2 <= S2_FLOOR * prior_variance) & (V <= FLOORED_V_MULTIPLE * VARIANCE_FLOOR)
+    kept = ~dropped
+    e, s2, V = e[kept], np.maximum(s2[kept], 0.0), V[kept]
+
+    def f(scale: float) -> float:
+        return float(np.mean(e**2 / (scale * s2 + V)))
+
+    f_at_1 = f(1.0) if e.size else None
+    if kept.size < CALIBRATION_MIN_ROWS or not e.size:
+        return 1.0, TOO_FEW_ROWS, f_at_1, kept
+    if f(LAMBDA_MIN) <= 1.0:
+        return LAMBDA_MIN, LOWER, f_at_1, kept
+    if f(LAMBDA_MAX) >= 1.0:
+        return LAMBDA_MAX, UPPER, f_at_1, kept
+    root = brentq(
+        lambda t: f(float(np.exp(t))) - 1.0,
+        float(np.log(LAMBDA_MIN)),
+        float(np.log(LAMBDA_MAX)),
+        xtol=1e-12,
+    )
+    return float(np.exp(root)), SOLVED, f_at_1, kept
+
+
+def _calibration_rows(data: TrainingData, calibrate_set: str) -> list[int]:
+    """The calibration set's rows, one per run: each run's first row by row id in the set (row ids
+    of one set share their prefix and differ in a zero-padded index, so a longer id is later)."""
+    first: dict[str, int] = {}
+    for index, run in enumerate(data.runs):
+        if run.set != calibrate_set:
+            continue
+        held = first.get(run.key)
+        order = (len(run.row_id), run.row_id)
+        if held is None or order < (len(data.runs[held].row_id), data.runs[held].row_id):
+            first[run.key] = index
+    return sorted(first.values())
+
+
+def calibrate_column(
+    model: Any,
+    data: TrainingData,
+    index: int,
+    y_sd: float,
+    calibrate_set: str,
+    rows: Sequence[int],
+) -> VarianceCalibration:
+    """The variance calibration of column ``index`` of ``data`` on its fitted regressor.
+
+    Args:
+        model: The column's fitted regressor (trained on the column's finite rows, in order).
+        data: The training data.
+        index: The column's index in ``data``.
+        y_sd: The column's standardisation.
+        calibrate_set: The calibration set's name.
+        rows: The calibration rows (:func:`_calibration_rows`).
+    """
+    finite = np.flatnonzero(np.isfinite(data.Y[:, index]))
+    calibration = [row for row in rows if np.isfinite(data.Y[row, index])]
+    if len(calibration) < CALIBRATION_MIN_ROWS:
+        return VarianceCalibration(
+            1.0,
+            TOO_FEW_ROWS,
+            calibrate_set,
+            len(calibration),
+            (),
+            (),
+            None,
+            f"{len(calibration)} calibration run(s) with a value, fewer than "
+            f"{CALIBRATION_MIN_ROWS}; the scale stays 1",
+        )
+    position = np.full(data.Y.shape[0], -1, dtype=np.intp)
+    position[finite] = np.arange(finite.size)
+    members: dict[str, list[int]] = {}
+    for row in finite:
+        members.setdefault(data.runs[row].key, []).append(int(position[row]))
+    blocks = [members[data.runs[row].key] for row in calibration]
+    terms = leave_one_run_out(model, blocks)
+    e = np.empty(len(calibration))
+    s2 = np.empty(len(calibration))
+    for k, (row, block, (residual, variance)) in enumerate(
+        zip(calibration, blocks, terms, strict=True)
+    ):
+        at = block.index(int(position[row]))
+        e[k] = y_sd * residual[at]
+        s2[k] = y_sd**2 * variance[at]
+    V = data.V[calibration, index]
+    prior = float(model.kernel_.k1.k1.constant_value) * y_sd**2
+    scale, flag, f_at_1, kept = fit_variance_scale(e, s2, V, prior)
+    used = tuple(row for row, keep in zip(calibration, kept, strict=True) if keep)
+    reason = None
+    if flag == TOO_FEW_ROWS:
+        reason = (
+            f"every one of the {len(calibration)} calibration run(s) was dropped for want of a "
+            "usable variance; the scale stays 1"
+        )
+    return VarianceCalibration(
+        scale,
+        flag,
+        calibrate_set,
+        len(calibration),
+        used,
+        tuple(row for row, keep in zip(calibration, kept, strict=True) if not keep),
+        f_at_1,
+        reason,
+    )
+
+
+@dataclass(frozen=True)
 class ColumnModel:
     """One supported column's fitted Gaussian process.
 
@@ -300,6 +593,8 @@ class ColumnModel:
         convergence_warnings: scikit-learn's ``ConvergenceWarning``s during the fit: an
             optimiser run that did not converge, or a fitted hyperparameter close to a bound (a
             length scale at its upper bound, an inert input, is benign; reported, not judged).
+        calibration: The variance calibration, whose scale multiplies :meth:`latent`'s variance
+            and :attr:`nugget`.
     """
 
     column: TargetColumn
@@ -308,16 +603,33 @@ class ColumnModel:
     y_sd: float
     n_fit: int
     convergence_warnings: int
+    calibration: VarianceCalibration
+
+    @property
+    def scale(self) -> float:
+        """The variance scale ``lambda_k`` (:attr:`calibration`'s)."""
+        return self.calibration.scale
 
     @property
     def signal(self) -> Any:
-        """The fitted latent kernel (the constant times the Matern), without the white noise."""
+        """The fitted latent kernel (the constant times the Matern), without the white noise.
+
+        Its prior variance is the fitted one, not multiplied by the variance scale: it is read
+        only to size a numerical jitter (:mod:`mimic_bench.sensitivity`), never as a reported
+        variance, which goes through :meth:`latent` or :attr:`nugget`."""
         return self.model.kernel_.k1
 
     @property
-    def nugget(self) -> float:
-        """The fitted white-noise variance in output units squared."""
+    def raw_nugget(self) -> float:
+        """The fitted white-noise variance in output units squared, unscaled (the record's
+        ``nugget``)."""
         return float(self.model.kernel_.k2.noise_level) * self.y_sd**2
+
+    @property
+    def nugget(self) -> float:
+        """The nugget variance in output units squared: the fitted one times the variance scale
+        (the record's ``calibrated_nugget``)."""
+        return self.scale * self.raw_nugget
 
     def hyperparameters(self) -> dict[str, Any]:
         """The fitted hyperparameters (standardised), with the log marginal likelihood."""
@@ -331,7 +643,8 @@ class ColumnModel:
         }
 
     def latent(self, points: np.ndarray, *, covariance: bool) -> tuple[np.ndarray, np.ndarray]:
-        """The latent posterior mean and variance (or covariance) in standardised units."""
+        """The latent posterior mean and variance (or covariance) in standardised units, the
+        variance (or covariance) multiplied by the variance scale; the mean is the fit's."""
         model = self.model
         cross = self.signal(points, model.X_train_)
         mean = cross @ model.alpha_
@@ -339,9 +652,9 @@ class ColumnModel:
         if covariance:
             prior = self.signal(points)
             result = prior - solved.T @ solved
-            return mean, 0.5 * (result + result.T)
+            return mean, self.scale * (0.5 * (result + result.T))
         variance = self.signal.diag(points) - np.einsum("ij,ij->j", solved, solved)
-        return mean, np.maximum(variance, 0.0)
+        return mean, self.scale * np.maximum(variance, 0.0)
 
 
 @dataclass(frozen=True)
@@ -351,8 +664,10 @@ class Prediction:
     Attributes:
         columns: The columns predicted, in order.
         mean: The posterior mean, shape (points, columns).
-        var_emu: The latent variance (without the nugget), the same shape.
-        nugget: The fitted nugget variance per column, shape (columns,).
+        var_emu: The latent variance (without the nugget) times the column's variance scale, the
+            same shape.
+        nugget: The nugget variance per column, the fitted nugget times the column's variance
+            scale, shape (columns,).
     """
 
     columns: tuple[TargetColumn, ...]
@@ -448,7 +763,8 @@ class MultiEmulator:
         columns: Sequence[tuple[str, str]] | None = None,
     ) -> Prediction:
         """The mean, the latent variance ``var_emu`` and the nugget of each supported column (or
-        of ``columns``) at ``points``, in output units (see the module docstring)."""
+        of ``columns``) at ``points``, in output units, the variances multiplied by each column's
+        variance scale (see the module docstring)."""
         full = self.full_inputs(points, conditioned)
         models = self.models if columns is None else tuple(self.model(c) for c in columns)
         mean = np.empty((full.shape[0], len(models)))
@@ -469,7 +785,8 @@ class MultiEmulator:
         conditioned: Mapping[str, float] | None = None,
     ) -> np.ndarray:
         """The joint posterior covariance of one column's latent function at ``points``, in
-        output units squared (no white-noise term), symmetrised; its diagonal is ``var_emu``."""
+        output units squared (no white-noise term), symmetrised and multiplied by the column's
+        variance scale; its diagonal is ``var_emu``."""
         model = self.model(column)
         _, covariance = model.latent(self.full_inputs(points, conditioned), covariance=True)
         return model.y_sd**2 * covariance
@@ -490,25 +807,51 @@ def _training_record(data: TrainingData) -> dict[str, Any]:
     }
 
 
+def check_calibrate_set(data: TrainingData, calibrate_set: str | None) -> str:
+    """The calibration set's name: ``calibrate_set``, or the newest training set when None.
+
+    Raises:
+        EmulatorError: If ``calibrate_set`` is not one of the training sets.
+    """
+    if calibrate_set is None:
+        return data.sets[-1]
+    if calibrate_set not in data.sets:
+        raise EmulatorError(
+            f"--calibrate-set {calibrate_set!r} is not one of the training sets "
+            f"{list(data.sets)}; name one of them (the default is the last, {data.sets[-1]!r})"
+        )
+    return calibrate_set
+
+
 def fit_emulator(
     data: TrainingData,
     settings: FitSettings,
     workers: int = 1,
     report: Callable[[str], None] | None = None,
+    calibrate_set: str | None = None,
 ) -> MultiEmulator:
-    """Fit one Gaussian process per supported column of ``data``.
+    """Fit one Gaussian process per supported column of ``data``, then each column's variance
+    scale on the calibration set (see the module docstring).
 
     Args:
         data: The training data (:func:`mimic_bench.training.training_data`).
         settings: The fit settings.
         workers: Processes to fit columns in at once; 1 fits in this process.
         report: Where each column's fit time goes, or None.
+        calibrate_set: The training set whose runs fit the variance scales; None for the newest
+            (``data.sets[-1]``).
 
     Raises:
-        EmulatorError: If ``workers`` is not a positive integer or no column is supported.
+        EmulatorError: If ``workers`` is not a positive integer, ``calibrate_set`` is not one of
+            the training sets, or no column is supported.
     """
     if isinstance(workers, bool) or not isinstance(workers, int) or workers < 1:
         raise EmulatorError(f"workers must be a positive integer, found {workers!r}")
+    calibrate_set = check_calibrate_set(data, calibrate_set)
+    if data.runs and len(data.runs) != data.X.shape[0]:
+        raise EmulatorError(
+            f"training data of {data.X.shape[0]} rows records {len(data.runs)} runs"
+        )
     indices = [index for index, supported in enumerate(data.supported) if supported]
     if not indices:
         raise EmulatorError(
@@ -531,6 +874,7 @@ def fit_emulator(
         with context.Pool(processes, initializer=_limit_threads, initargs=(threads,)) as pool:
             fits = pool.map(_fit_task, tasks, chunksize=1)
     models = []
+    rows = _calibration_rows(data, calibrate_set)
     for index, fit in zip(indices, fits, strict=True):
         column = data.columns[index]
         if report is not None:
@@ -538,9 +882,16 @@ def fit_emulator(
                 f"  fitted {column.statistic} {column.label} on {fit.n_fit} runs in "
                 f"{fit.seconds:.1f} s"
             )
+        calibration = calibrate_column(fit.model, data, index, fit.y_sd, calibrate_set, rows)
         models.append(
             ColumnModel(
-                column, fit.model, fit.y_mean, fit.y_sd, fit.n_fit, fit.convergence_warnings
+                column,
+                fit.model,
+                fit.y_mean,
+                fit.y_sd,
+                fit.n_fit,
+                fit.convergence_warnings,
+                calibration,
             )
         )
     return MultiEmulator(
@@ -583,7 +934,9 @@ def _document(emulator: MultiEmulator, files: Sequence[tuple[str, str]]) -> dict
                 "n_fit": model.n_fit,
                 "y_mean": model.y_mean,
                 "y_sd": model.y_sd,
-                "nugget": model.nugget,
+                "nugget": model.raw_nugget,
+                "calibrated_nugget": model.nugget,
+                "calibration": model.calibration.as_json(),
                 "hyperparameters": model.hyperparameters(),
             }
         )
@@ -778,6 +1131,7 @@ def _from_document(
                     float(entry["y_sd"]),
                     int(entry["n_fit"]),
                     int(entry["hyperparameters"]["convergence_warnings"]),
+                    VarianceCalibration.from_json(entry["calibration"]),
                 )
             )
         unsupported = tuple(
@@ -884,11 +1238,15 @@ def emulate_command(
     restarts: int = 1,
     seed: int = 0,
     workers: int = 1,
+    calibrate_set: str | None = None,
     report: Callable[[str], None] = print,
 ) -> int:
     """Run ``emulate``: read the training data under the store lock, fit with it released, save
-    under the lock (waiting for it if another command took it during the fit), and print the id and
-    the supported and unsupported columns.
+    under the lock (waiting for it if another command took it during the fit), and print the id,
+    the supported and unsupported columns and, per statistic, the variance scales' median, range
+    and flag counts. ``calibrate_set`` names the training set the scales are fitted on (None: the
+    last of ``sets``); one that is not among ``sets`` is refused once the training data is read,
+    before any column is fitted.
 
     Returns:
         0 when the emulator is fitted and saved; 2 when SIGINT or SIGTERM ends the wait for the
@@ -898,7 +1256,8 @@ def emulate_command(
     Raises:
         CalibrationSpecError, MetadataError, ExtensionError: If the spec is refused.
         SobolDesignError, TrainingError: If a set or the training data is refused.
-        EmulatorError: If the settings are refused or no column is supported.
+        EmulatorError: If the settings are refused, ``calibrate_set`` is not a training set or
+            no column is supported.
         StoreLockedError: If the store is locked when the training data is read.
     """
     settings = FitSettings(restarts=restarts, seed=seed)
@@ -910,6 +1269,7 @@ def emulate_command(
         raise TrainingError(f"{store}: the spec's run store does not exist")
     with StoreLock(store):
         data = training_data(spec, store, sets)
+    calibrate_set = check_calibrate_set(data, calibrate_set)
     report(
         f"training: sets {list(data.sets)}, {len(data.runs)} rows from {len(data.keys)} runs, "
         f"{len(data.excluded)} rows excluded, {len(data.inputs)} inputs, "
@@ -922,7 +1282,7 @@ def emulate_command(
         if count:
             report(f"  {column.statistic} {column.label}: {count} variance(s) floored")
     start = time.perf_counter()
-    emulator = fit_emulator(data, settings, workers, report)
+    emulator = fit_emulator(data, settings, workers, report, calibrate_set)
     seconds = time.perf_counter() - start
     try:
         identity, late_signal = save_when_unlocked(emulator, store, report)
@@ -950,4 +1310,29 @@ def emulate_command(
             f"  {entry.column.statistic} {entry.column.label}: {entry.reason} "
             f"(finite in {entry.finite_fraction:.3f} of the training rows)"
         )
+    report_variance_scales(emulator, calibrate_set, report)
     return EXIT_OK
+
+
+def report_variance_scales(
+    emulator: MultiEmulator, calibrate_set: str, report: Callable[[str], None]
+) -> None:
+    """Report, per statistic, the median and range of its columns' variance scales and the count
+    of each calibration flag."""
+    report(
+        f"variance scales (fitted on set {calibrate_set!r}; they multiply the latent and nugget "
+        "variances):"
+    )
+    by_statistic: dict[str, list[ColumnModel]] = {}
+    for model in emulator.models:
+        by_statistic.setdefault(model.column.statistic, []).append(model)
+    for statistic, models in by_statistic.items():
+        scales = np.array([model.scale for model in models])
+        counts = ", ".join(
+            f"{flag} {sum(model.calibration.flag == flag for model in models)}"
+            for flag in CALIBRATION_FLAGS
+        )
+        report(
+            f"  {statistic}: median {np.median(scales):.4g}, range [{scales.min():.4g}, "
+            f"{scales.max():.4g}] over {len(models)} column(s); {counts}"
+        )

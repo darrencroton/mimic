@@ -17,11 +17,21 @@ Known-bad control: the same data fitted with the noise ignored (``alpha`` 1e-10 
 term) interpolates the noise and is overconfident: with its own predictive variance and V omitted,
 its |z| < 2 fraction over the same 256 pairs is below 0.8 (measured 0.6016 at noise 0.05, which
 holds the 0.05 margin, so the noise was not raised).
+
+The variance calibration (a scale on each column's latent and nugget variances fitted on one
+training set's leave-one-run-out residuals) has controls of its own, each known-good answer worked
+independently of the code under test: the closed-form residuals and variances against direct refits
+that leave each run out (and, known-bad, against row-wise leave-one-out on a duplicated run); the
+scale on data drawn from the GP's own prior (near 1, and near 4 with the draw doubled); the
+bracket rule and the dropping of rows without a usable variance on arrays; a sub-box wave that a
+box-wide variance overstates; the record's fields, the format version and ``--calibrate-set``.
 """
 
 import contextlib
+import dataclasses
 import io
 import json
+import math
 import os
 import signal
 import sys
@@ -42,20 +52,31 @@ from common import assert_approx, tmp_path  # noqa: E402
 from mimic_bench.component_contracts import TargetColumn  # noqa: E402
 from mimic_bench.environment import _reset_cache, environment  # noqa: E402
 from mimic_bench.multi_emulator import (  # noqa: E402
+    CALIBRATION_MIN_ROWS,
     EMULATOR_JSON,
     EMULATORS,
     ENVIRONMENT_JSON,
+    LAMBDA_MAX,
+    LAMBDA_MIN,
+    LOWER,
+    SOLVED,
+    TOO_FEW_ROWS,
+    UPPER,
     EmulatorError,
     FitSettings,
+    calibrate_column,
     fit_emulator,
+    fit_variance_scale,
+    leave_one_run_out,
     load_emulator,
     save_emulator,
 )
 from mimic_bench.store import LOCK_NAME  # noqa: E402
-from mimic_bench.training import TrainingData  # noqa: E402
+from mimic_bench.training import VARIANCE_FLOOR, TrainingData, TrainingRun  # noqa: E402
+from mimic_bench.validation import compute_measures  # noqa: E402
 from sklearn.exceptions import ConvergenceWarning  # noqa: E402
 from sklearn.gaussian_process import GaussianProcessRegressor  # noqa: E402
-from sklearn.gaussian_process.kernels import ConstantKernel, Matern  # noqa: E402
+from sklearn.gaussian_process.kernels import ConstantKernel, Matern, WhiteKernel  # noqa: E402
 from test_target_kinds import COLUMNS_FILE, analytic_spec_raw  # noqa: E402
 from test_training import StoreCase, stored_k0  # noqa: E402
 
@@ -310,21 +331,24 @@ class TestSaveLoad(AnalyticCase):
             self.assert_refused_before_unpickling("changed after it was verified")
 
     def test_known_bad_a_record_of_another_format_version_is_refused(self):
-        """A record of format version 1 (stored under its own SHA-256, so the id checks pass) is
-        refused with the version message, not as a malformed record."""
+        """A record of format version 2 (written before the variance calibration; stored under
+        its own SHA-256, so the id checks pass) is refused with the version message, not as a
+        malformed record."""
         import hashlib
 
-        self.assertEqual(multi_emulator.FORMAT_VERSION, 2)
+        self.assertEqual(multi_emulator.FORMAT_VERSION, 3)
         document = json.loads((self.directory / EMULATOR_JSON).read_text())
-        self.assertEqual(document["format_version"], 2)
-        document["format_version"] = 1
+        self.assertEqual(document["format_version"], 3)
+        document["format_version"] = 2
+        for model in document["models"]:
+            del model["calibration"], model["calibrated_nugget"]
         text = (json.dumps(document, indent=2, sort_keys=True) + "\n").encode()
         identity = hashlib.sha256(text).hexdigest()
         old = self.store / EMULATORS / identity
         old.mkdir()
         (old / EMULATOR_JSON).write_bytes(text)
         with self.assertRaisesRegex(
-            EmulatorError, "record format version 1, but this instrument reads version 2"
+            EmulatorError, "record format version 2, but this instrument reads version 3"
         ):
             load_emulator(self.store, identity)
 
@@ -505,6 +529,485 @@ class TestSettingsAndWarnings(AnalyticCase):
         self.assertGreaterEqual(fit.convergence_warnings, 1)
 
 
+def run_data(X, Y, V, sets, keys=None) -> TrainingData:
+    """Training data whose rows carry run records (no store: identities are placeholders): row i
+    is a row of set ``sets[i]`` (row ids numbered within each set), of run ``keys[i]`` (by default
+    a run of its own); the sets in first-appearance order, so the last is the calibration set."""
+    X = np.asarray(X, dtype=np.float64)
+    Y = np.asarray(Y, dtype=np.float64).reshape(len(X), -1)
+    V = np.asarray(V, dtype=np.float64).reshape(Y.shape)
+    keys = keys if keys is not None else [f"k{i:05d}" for i in range(len(X))]
+    counts: dict = {}
+    runs = []
+    for key, name in zip(keys, sets, strict=True):
+        runs.append(TrainingRun(key, name, f"{name}-{counts.get(name, 0):04d}"))
+        counts[name] = counts.get(name, 0) + 1
+    width = Y.shape[1]
+    return TrainingData(
+        sets=tuple(dict.fromkeys(sets)),
+        inputs=tuple(f"x{d}" for d in range(X.shape[1])),
+        X=X,
+        Y=Y,
+        V=V,
+        columns=tuple(TargetColumn(f"c{k}", "scaled", "scaled", None, None) for k in range(width)),
+        runs=tuple(runs),
+        excluded=(),
+        supported=(True,) * width,
+        unsupported=(),
+        floored=(0,) * width,
+        reducer_set_identity="0" * 64,
+        code={},
+        identity="1" * 64,
+    )
+
+
+def fixed_kernel(constant: float, length: float, nugget: float, dims: int = 1):
+    """The emulator's kernel form with every hyperparameter fixed (no optimisation)."""
+    return ConstantKernel(constant, "fixed") * Matern(
+        np.full(dims, length), "fixed", nu=2.5
+    ) + WhiteKernel(nugget, "fixed")
+
+
+def fixed_fit(X, y, noise, kernel) -> GaussianProcessRegressor:
+    """A regressor with fixed hyperparameters and the per-row noise ``noise`` as its ``alpha``, as
+    ``fit_column`` passes ``V / sd_y^2`` (here y is not standardised: sd_y is 1)."""
+    model = GaussianProcessRegressor(
+        kernel, alpha=np.asarray(noise, dtype=np.float64), optimizer=None, normalize_y=False
+    )
+    return model.fit(np.asarray(X, dtype=np.float64), np.asarray(y, dtype=np.float64))
+
+
+CLOSED_X = np.array([0.05, 0.2, 0.33, 0.4, 0.47, 0.6, 0.71, 0.85, 0.95])[:, None]
+CLOSED_Y = np.array([0.3, -0.2, 0.5, 0.9, 0.9, -0.4, 0.1, 0.6, -0.3])
+CLOSED_N = np.array([0.002, 0.003, 0.0015, 0.0025, 0.0025, 0.001, 0.002, 0.003, 0.001])
+CLOSED_BLOCKS = ([0], [1], [2], [3, 4], [5], [6], [7], [8])
+"""The closed-form controls' one-input case: nine rows, rows 3 and 4 one run (the same output and
+noise at two inert values), the others a run each."""
+
+CLOSED_KERNEL = fixed_kernel(1.3, 0.25, 1e-3)
+"""Its fixed kernel: constant 1.3, length scale 0.25, nugget 1e-3."""
+
+
+def refit_without(X, y, n, block):
+    """The residuals and latent-plus-nugget variances of ``block``'s rows predicted by a refit on
+    every other row (the same kernel and per-row noise): the independent answer. scikit-learn's
+    predictive covariance evaluates the kernel with its white-noise term, so its diagonal is the
+    latent variance plus the nugget, without the rows' own noise."""
+    rest = [i for i in range(len(y)) if i not in block]
+    model = fixed_fit(X[rest], y[rest], n[rest], CLOSED_KERNEL)
+    mean, covariance = model.predict(X[block], return_cov=True)
+    return y[block] - mean, np.diag(covariance)
+
+
+class TestLeaveOneRunOut(unittest.TestCase):
+    """The closed-form leave-one-run-out terms against direct refits."""
+
+    def test_known_good_closed_form_equals_direct_refits(self):
+        """Each run's residuals and latent-plus-nugget variances from the fitted model's ``L_``
+        and ``alpha_`` equal a refit without that run's rows, to 1e-10 (the two-row run left out
+        whole)."""
+        model = fixed_fit(CLOSED_X, CLOSED_Y, CLOSED_N, CLOSED_KERNEL)
+        terms = leave_one_run_out(model, CLOSED_BLOCKS)
+        for block, (e, s2) in zip(CLOSED_BLOCKS, terms, strict=True):
+            with self.subTest(block=block):
+                residual, variance = refit_without(CLOSED_X, CLOSED_Y, CLOSED_N, block)
+                assert_approx(e, residual, abs_tol=1e-10)
+                assert_approx(s2, variance, abs_tol=1e-10)
+                self.assertTrue(np.all(variance > 0))
+
+    def test_known_bad_a_duplicated_run_left_out_row_by_row(self):
+        """Run 5 duplicated as two rows (the same input, output and noise): leaving out one row at
+        a time keeps its copy, which predicts it almost exactly (the wrong answer, from direct
+        refits); the run's block residual is the refit without both rows, and far from it."""
+        X = np.insert(CLOSED_X, 6, CLOSED_X[5], axis=0)
+        y, n = np.insert(CLOSED_Y, 6, CLOSED_Y[5]), np.insert(CLOSED_N, 6, CLOSED_N[5])
+        model = fixed_fit(X, y, n, CLOSED_KERNEL)
+        ((e, _),) = leave_one_run_out(model, [[5, 6]])
+        loro, _ = refit_without(X, y, n, [5, 6])
+        row_wise = np.array([refit_without(X, y, n, [row])[0][0] for row in (5, 6)])
+        self.assertTrue(np.all(np.abs(row_wise) < 0.05 * np.abs(loro)), f"{row_wise} {loro}")
+        assert_approx(e, loro, abs_tol=1e-10)
+        self.assertTrue(np.all(np.abs(e - row_wise) > 0.5 * np.abs(loro)))
+        # Given one-row blocks, the same formula gives the row-wise answer: the block is what
+        # keeps a run's copies out of its own prediction.
+        single = leave_one_run_out(model, [[5], [6]])
+        assert_approx(np.array([term[0][0] for term in single]), row_wise, abs_tol=1e-10)
+
+
+MAPPING_SD = 2.0
+MAPPING_KERNEL = fixed_kernel(1.0, 0.2, 1e-3)
+"""The index-mapping control's standardisation (sd_y 2, so output units differ from the
+regressor's) and fixed kernel."""
+
+
+def mapping_case():
+    """Training rows whose data order and the regressor's finite-row order differ.
+
+    Set ``old``: a NaN row first, eight one-row runs, and run ``x``'s first row at input 0.50.
+    Set ``new``: a NaN row (run ``n``), run ``x``'s second row at 0.51 (a run spanning both sets),
+    run ``m``'s two rows (``new-0002`` and ``new-0003``, one run in the set) and 32 one-row runs.
+    A run's rows share its output (``2 sin(2 pi u)`` at its first row's input, run ``x`` offset by
+    1.5 so it stands off its neighbours, none of which lies within 0.06 of its inputs) and its
+    noise. Returns the data and the regressor (fixed
+    kernel, fitted on the standardised finite values with ``alpha = V / sd_y^2``).
+    """
+    rng = np.random.default_rng(5)
+    keys = ["o-nan"] + [f"o{i}" for i in range(8)] + ["x", "n", "x", "m", "m"]
+    keys += [f"s{i:02d}" for i in range(32)]
+    sets = ["old"] * 10 + ["new"] * 36
+    x = rng.uniform(0.0, 0.88, len(keys))
+    x = np.where(x < 0.44, x, x + 0.12)  # every other row outside [0.44, 0.56]
+    x[keys.index("x")], x[len(keys) - 1 - keys[::-1].index("x")] = 0.50, 0.51
+    first = {key: x[keys.index(key)] for key in keys}
+    by_key = {
+        key: (2 * np.sin(2 * np.pi * first[key]) + 1.5 * (key == "x"), rng.uniform(4e-4, 1.2e-3))
+        for key in keys
+    }
+    Y = np.array([by_key[key][0] for key in keys])
+    V = np.array([by_key[key][1] for key in keys])
+    Y[keys.index("o-nan")] = Y[keys.index("n")] = np.nan
+    V[~np.isfinite(Y)] = np.nan
+    data = run_data(x[:, None], Y, V, sets, keys)
+    finite = np.isfinite(Y)
+    standard = Y[finite] / MAPPING_SD
+    model = fixed_fit(x[finite, None], standard, V[finite] / MAPPING_SD**2, MAPPING_KERNEL)
+    return data, model
+
+
+def mapping_refit(data, leave_out, at):
+    """The output-unit residual and latent-plus-nugget variance at data row ``at`` from a refit on
+    the finite rows other than ``leave_out`` (data row indices): the independent answer."""
+    Y, V, X = data.Y[:, 0], data.V[:, 0], data.X
+    rest = [i for i in range(len(Y)) if np.isfinite(Y[i]) and i not in leave_out]
+    model = fixed_fit(X[rest], Y[rest] / MAPPING_SD, V[rest] / MAPPING_SD**2, MAPPING_KERNEL)
+    mean, covariance = model.predict(X[[at]], return_cov=True)
+    return MAPPING_SD * (Y[at] / MAPPING_SD - mean[0]), MAPPING_SD**2 * covariance[0, 0]
+
+
+class TestCalibrateColumnMapping(unittest.TestCase):
+    """``calibrate_column`` maps data rows to the regressor's finite rows, forms each calibration
+    run's block from its rows in every set, takes one row per run and skips NaN rows; its LORO
+    terms (captured where they enter :func:`fit_variance_scale`) equal direct refits."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.data, cls.model = mapping_case()
+        keys = [run.key for run in cls.data.runs]
+        cls.keys = keys
+        rows = multi_emulator._calibration_rows(cls.data, "new")
+        with mock.patch.object(
+            multi_emulator, "fit_variance_scale", wraps=multi_emulator.fit_variance_scale
+        ) as spy:
+            cls.calibration = calibrate_column(cls.model, cls.data, 0, MAPPING_SD, "new", rows)
+        cls.e, cls.s2, cls.V, _ = spy.call_args.args
+
+    def test_rows_used(self):
+        """34 runs of ``new`` with a value: ``x``'s row in the set, ``m``'s first row and the 32
+        one-row runs; not the NaN row of run ``n`` nor ``m``'s second row."""
+        keys = self.keys
+        x_new = len(keys) - 1 - keys[::-1].index("x")
+        m_first, m_second = keys.index("m"), keys.index("m") + 1
+        expected = (x_new, m_first) + tuple(range(14, 46))
+        self.assertEqual(self.calibration.rows, expected)
+        self.assertEqual(self.calibration.finite_rows, 34)
+        self.assertEqual(self.calibration.dropped, ())
+        self.assertNotIn(keys.index("n"), self.calibration.rows)
+        self.assertNotIn(m_second, self.calibration.rows)
+        self.assertEqual(self.data.runs[m_first].row_id, "new-0002")
+        np.testing.assert_array_equal(self.V, self.data.V[list(expected), 0])
+
+    def test_known_good_terms_equal_refits_without_each_runs_rows(self):
+        keys = self.keys
+        for k, row in enumerate(self.calibration.rows):
+            block = [i for i, key in enumerate(keys) if key == keys[row]]
+            with self.subTest(row=row, block=block):
+                residual, variance = mapping_refit(self.data, block, row)
+                assert_approx(self.e[k], residual, abs_tol=1e-10)
+                assert_approx(self.s2[k], variance, abs_tol=1e-10)
+
+    def test_known_bad_the_cross_set_run_left_out_row_by_row(self):
+        """Run ``x``: leaving out only its calibration row keeps its row in ``old`` at a nearby
+        input, which predicts it closely (the row-wise answer, from a direct refit); the block
+        answer leaves out both and differs from it by more than half its size (measured: block
+        1.6255, row-wise 0.3626)."""
+        row = self.calibration.rows[0]
+        both = [i for i, key in enumerate(self.keys) if key == "x"]
+        self.assertEqual(len(both), 2)
+        block, _ = mapping_refit(self.data, both, row)
+        row_wise, _ = mapping_refit(self.data, [row], row)
+        assert_approx(self.e[0], block, abs_tol=1e-10)
+        self.assertGreater(abs(self.e[0] - row_wise), 0.5 * abs(block), (block, row_wise))
+
+
+PRIOR_RUNS = 400
+PRIOR_TOLERANCE = 4 * math.sqrt(2 / PRIOR_RUNS)
+"""The prior-draw control's runs and its relative tolerance on the scale. For a GP that describes
+its data, each standardised LORO residual ``e / sqrt(s^2 + V)`` is a standard normal, so
+``f(1) = mean e^2 / (s^2 + V)`` has a relative standard deviation of ``sqrt(2 / n)`` (independent
+terms; 0.0707 at 400). Near the root ``lambda - 1 = (f(1) - 1) / w`` with ``w`` the mean share of
+``s^2`` in ``s^2 + V``, here about 0.98, so four standard deviations are 0.283 (measured over seeds
+0-7: sd 0.07)."""
+
+
+class TestScaleOnPriorDraws(unittest.TestCase):
+    """A fixed kernel and data drawn from its own prior (latent plus nugget, then each run's own
+    noise V): the scale is 1 within :data:`PRIOR_TOLERANCE`, and 4 with the prior draw doubled."""
+
+    @classmethod
+    def setUpClass(cls):
+        rng = np.random.default_rng(0)
+        cls.kernel = fixed_kernel(1.0, 0.3, 0.05, dims=2)
+        cls.X = rng.uniform(size=(PRIOR_RUNS, 2))
+        prior = cls.kernel.k1(cls.X) + 0.05 * np.eye(PRIOR_RUNS)
+        cls.draw = np.linalg.cholesky(prior) @ rng.standard_normal(PRIOR_RUNS)
+        cls.V = np.full(PRIOR_RUNS, 1e-3)
+        cls.noise = rng.standard_normal(PRIOR_RUNS) * np.sqrt(cls.V)
+
+    def scale(self, factor: float):
+        y = factor * self.draw + self.noise
+        data = run_data(self.X, y, self.V, ["draw"] * PRIOR_RUNS)
+        model = fixed_fit(self.X, y, self.V, self.kernel)
+        return calibrate_column(model, data, 0, 1.0, "draw", list(range(PRIOR_RUNS)))
+
+    def test_known_good_scale_near_1(self):
+        """Measured 0.8946 at seed 0."""
+        calibration = self.scale(1.0)
+        self.assertEqual(calibration.flag, SOLVED)
+        self.assertLess(abs(calibration.scale - 1.0), PRIOR_TOLERANCE, calibration)
+        self.assertEqual(calibration.rows, tuple(range(PRIOR_RUNS)))
+
+    def test_known_bad_a_doubled_draw_needs_4(self):
+        """The prior draw doubled, V unchanged: its variance is 4 times the kernel's, so the scale
+        is near 4 (measured 3.6019, 0.90 of 4)."""
+        calibration = self.scale(2.0)
+        self.assertEqual(calibration.flag, SOLVED)
+        self.assertLess(abs(calibration.scale / 4.0 - 1.0), PRIOR_TOLERANCE, calibration)
+
+
+class TestBracketRule(unittest.TestCase):
+    """:func:`fit_variance_scale` on arrays, and the too-few-runs rule through ``fit_emulator``."""
+
+    ROWS = 40
+
+    def test_known_good_the_root_with_no_noise_is_the_mean_ratio(self):
+        """With V = 0, f(lambda) = mean(e^2 / s^2) / lambda, so the root is mean(e^2 / s^2)."""
+        rng = np.random.default_rng(3)
+        e, s2 = rng.normal(0, 1.5, self.ROWS), rng.uniform(0.5, 2.0, self.ROWS)
+        scale, flag, f_at_1, kept = fit_variance_scale(e, s2, np.zeros(self.ROWS), 1.0)
+        self.assertEqual(flag, SOLVED)
+        assert_approx(scale, float(np.mean(e**2 / s2)), rel_tol=1e-9)
+        assert_approx(f_at_1, float(np.mean(e**2 / s2)), rel_tol=1e-12)
+        self.assertTrue(np.all(kept))
+
+    def test_known_bad_residuals_too_small_give_lower(self):
+        """e = 0.01, s^2 = 1, V = 0.01: f(LAMBDA_MIN) = 1e-4 / 0.011 <= 1."""
+        rows = np.ones(self.ROWS)
+        scale, flag, _, _ = fit_variance_scale(0.01 * rows, rows, 0.01 * rows, 1.0)
+        self.assertEqual((scale, flag), (LAMBDA_MIN, LOWER))
+
+    def test_known_bad_residuals_too_large_give_upper(self):
+        """e = 100, s^2 = 1, V = 0.01: f(LAMBDA_MAX) = 1e4 / 1000.01 >= 1."""
+        rows = np.ones(self.ROWS)
+        scale, flag, _, _ = fit_variance_scale(100 * rows, rows, 0.01 * rows, 1.0)
+        self.assertEqual((scale, flag), (LAMBDA_MAX, UPPER))
+
+    def test_fewer_rows_than_the_minimum_keep_1(self):
+        rows = np.ones(CALIBRATION_MIN_ROWS - 1)
+        scale, flag, _, _ = fit_variance_scale(100 * rows, rows, rows, 1.0)
+        self.assertEqual((scale, flag), (1.0, TOO_FEW_ROWS))
+
+    def test_a_row_without_usable_variance_is_dropped_and_a_real_v_kept(self):
+        """Forty rows with e^2 = 2 (s^2 + V) give 2. A row with s^2 = 0 and V at the floor is
+        dropped (its e^2 / V of 1e10 would force upper); a row with s^2 = 0 and a real V is kept,
+        and its term e^2 / V counts at every lambda. Known-bad: the floored row with V just above
+        the dropping multiple (11 x the floor) is kept and forces upper."""
+        base_e, base_s2, base_v = np.full(40, 2.0), np.full(40, 1.5), np.full(40, 0.5)
+        e = np.append(base_e, [1.0, 0.5])
+        s2 = np.append(base_s2, [0.0, 0.0])
+        V = np.append(base_v, [VARIANCE_FLOOR, 0.5])
+        scale, flag, _, kept = fit_variance_scale(e, s2, V, 1.0)
+        self.assertEqual(flag, SOLVED)
+        np.testing.assert_array_equal(kept, [True] * 40 + [False, True])
+        # Independent root of the 41 kept rows: 40 x 4 / (1.5 lambda + 0.5) + 0.25 / 0.5 = 41.
+        assert_approx(scale, (160 / 40.5 - 0.5) / 1.5, rel_tol=1e-9)
+        V[40] = 11 * VARIANCE_FLOOR
+        scale, flag, _, kept = fit_variance_scale(e, s2, V, 1.0)
+        self.assertEqual((scale, flag), (LAMBDA_MAX, UPPER))
+        self.assertTrue(np.all(kept))
+
+    def test_a_column_with_too_few_calibration_runs_keeps_1_and_says_why(self):
+        """Forty rows, the newest set twenty of them: the scale is 1, flagged and explained."""
+        X = qmc.Sobol(3, scramble=True, rng=2).random(64)[:40]
+        rng = np.random.default_rng(1)
+        Y = analytic(X)[:, :1] + rng.normal(0.0, NOISE_SD, (40, 1))
+        data = run_data(X, Y, np.full((40, 1), NOISE_SD**2), ["old"] * 20 + ["new"] * 20)
+        model = fit_emulator(data, FitSettings(restarts=0)).models[0]
+        self.assertEqual((model.scale, model.calibration.flag), (1.0, TOO_FEW_ROWS))
+        self.assertEqual(model.calibration.set, "new")
+        self.assertEqual(model.calibration.finite_rows, 20)
+        self.assertIn(f"fewer than {CALIBRATION_MIN_ROWS}", model.calibration.reason)
+
+    def test_known_bad_an_unlisted_calibration_set_is_refused(self):
+        X = qmc.Sobol(3, scramble=True, rng=2).random(8)
+        data = run_data(X, analytic(X)[:, :1], np.full((8, 1), 1e-4), ["old"] * 8)
+        with self.assertRaisesRegex(EmulatorError, "'other' is not one of the training sets"):
+            fit_emulator(data, FitSettings(restarts=0), calibrate_set="other")
+
+
+SUB_LOW, SUB_SIDE = 0.55, 0.39
+"""The sub-box: [0.55, 0.94] in each of three inputs, 0.39^3 = 0.0593 of the volume."""
+
+SUB_SCATTER, SUB_NOISE = 0.3, 0.002
+"""The sub-box control's scatter (part of the function, so scaled by its amplitude, and not
+declared: the nugget absorbs it) and its declared counting noise's standard deviation."""
+
+SUB_COVERAGE_TOLERANCE = 0.075
+"""The sub-box control's tolerance on the |z| < 2 coverage about 0.95 over its 256 hold-outs: four
+binomial standard deviations at P(|Z| < 2) = 0.9545, 4 sqrt(0.9545 x 0.0455 / 256) = 0.052, plus
+the shift one standard deviation of the scale moves it by (the scale rests on 64 runs, relative sd
+sqrt(2 / 64) = 0.18, so the sd by 0.087 and the coverage to P(|Z| < 2 x 0.913) = 0.932): 0.074,
+rounded to 0.075."""
+
+
+def sub_box_inside(X: np.ndarray) -> np.ndarray:
+    return np.all((X >= SUB_LOW) & (X <= SUB_LOW + SUB_SIDE), axis=1)
+
+
+def sub_box_function(X: np.ndarray, scatter: np.ndarray) -> np.ndarray:
+    """A smooth function plus its scatter, times an amplitude of 1 in the box and 1/3 inside the
+    sub-box (a product of logistic steps of width 0.1 placed just outside its faces, so it is 1/3
+    to 0.25% everywhere inside)."""
+    base = 0.5 * np.sin(2 * np.pi * X[:, 0]) + X[:, 1] ** 2 + np.cos(np.pi * X[:, 2])
+    width = 0.1
+
+    def step(t):
+        return 1 / (1 + np.exp(-6 * t / width))
+
+    low, high = SUB_LOW - width, SUB_LOW + SUB_SIDE + width
+    weight = np.prod(step(X - low) * step(high - X), axis=1)
+    return (1 - (2 / 3) * weight) * (base + SUB_SCATTER * scatter)
+
+
+def scaled(emulator, scale: float):
+    """``emulator`` with every column's variance scale replaced by ``scale``."""
+    models = tuple(
+        dataclasses.replace(m, calibration=dataclasses.replace(m.calibration, scale=scale))
+        for m in emulator.models
+    )
+    return dataclasses.replace(emulator, models=models)
+
+
+def group_measures(emulator, X, Y, V):
+    """The validation measures of one-column hold-outs (no sigma, cut 3), as validation computes
+    them: the group's sharpness and coverage."""
+    prediction = emulator.predict(X)
+    zeros = np.zeros(1)
+    measures = compute_measures(
+        prediction.columns,
+        Y,
+        V,
+        prediction.mean,
+        prediction.var_emu,
+        prediction.nugget,
+        zeros,
+        zeros,
+        3.0,
+    )
+    return measures.groups[0]
+
+
+class TestSubBoxWave(unittest.TestCase):
+    """A box design (128 runs) and a newer wave of 64 runs inside a sub-box of 6% of the volume,
+    where the function's amplitude (and its scatter's) is a third of the box's. The fit's nugget
+    is sized for the whole box, so inside the sub-box the variance is too large; the scale fitted
+    on the wave brings it down. Seed 0; measured over seeds 0-5: sharpness inside 1.41-2.17
+    unscaled and 0.79-1.05 scaled, coverage 0.898-0.965."""
+
+    @classmethod
+    def setUpClass(cls):
+        rng = np.random.default_rng(0)
+        box = qmc.Sobol(3, scramble=True, rng=100).random(128)
+        wave = SUB_LOW + SUB_SIDE * qmc.Sobol(3, scramble=True, rng=200).random(64)
+        X = np.vstack([box, wave])
+        Y = sub_box_function(X, rng.standard_normal(192)) + rng.normal(0, SUB_NOISE, 192)
+        cls.V = np.full((192, 1), SUB_NOISE**2)
+        data = run_data(X, Y, cls.V, ["box"] * 128 + ["wave"] * 64)
+        cls.emulator = fit_emulator(data, FitSettings(restarts=1))
+        cls.model = cls.emulator.models[0]
+        inside = SUB_LOW + SUB_SIDE * qmc.Sobol(3, scramble=True, rng=300).random(256)
+        outside = qmc.Sobol(3, scramble=True, rng=400).random(1024)
+        outside = outside[~sub_box_inside(outside)][:256]
+        cls.held = {}
+        for name, points in (("inside", inside), ("outside", outside)):
+            values = sub_box_function(points, rng.standard_normal(256))
+            values = values + rng.normal(0, SUB_NOISE, 256)
+            cls.held[name] = (points, values[:, None], np.full((256, 1), SUB_NOISE**2))
+
+    def test_the_scale_is_fitted_on_the_wave(self):
+        calibration = self.model.calibration
+        self.assertEqual((calibration.set, calibration.flag), ("wave", SOLVED))
+        self.assertEqual(calibration.rows, tuple(range(128, 192)))
+        self.assertLess(calibration.scale, 1.0)
+        self.assertLess(calibration.f_at_1, 1.0)  # f decreases through 1 at the scale
+
+    def test_known_bad_unscaled_the_sub_box_is_overcautious(self):
+        group = group_measures(scaled(self.emulator, 1.0), *self.held["inside"])
+        self.assertGreater(group.sharpness.value, 1.3)
+
+    def test_known_good_scaled_the_sub_box_is_calibrated(self):
+        group = group_measures(self.emulator, *self.held["inside"])
+        self.assertGreaterEqual(group.sharpness.value, 0.7)
+        self.assertLessEqual(group.sharpness.value, 1.3)
+        self.assertLess(abs(group.coverage.value - 0.95), SUB_COVERAGE_TOLERANCE)
+
+    def test_information_outside_the_sub_box(self):
+        """Information only, no threshold: the scale fitted on the wave, applied outside the
+        sub-box, makes the emulator sharper (overconfident) there than inside."""
+        inside = group_measures(self.emulator, *self.held["inside"]).sharpness.value
+        outside = group_measures(self.emulator, *self.held["outside"])
+        print(
+            f"\n  sub-box wave, scale {self.model.scale:.4f}: sharpness inside {inside:.3f}, "
+            f"outside {outside.sharpness.value:.3f} (coverage outside {outside.coverage.value:.3f})"
+        )
+
+    def test_the_scale_multiplies_the_latent_and_nugget_variances_only(self):
+        """Against the same model with the scale set to 1: the mean is the same to the bit; the
+        latent variance, its covariance and the nugget are the scale times the unscaled ones."""
+        points = self.held["inside"][0][:32]
+        unscaled = scaled(self.emulator, 1.0)
+        before, after = unscaled.predict(points), self.emulator.predict(points)
+        scale = self.model.scale
+        np.testing.assert_array_equal(after.mean, before.mean)
+        assert_approx(after.var_emu, scale * before.var_emu, rel_tol=1e-12, abs_tol=0)
+        assert_approx(after.nugget, scale * before.nugget, rel_tol=1e-12, abs_tol=0)
+        column = ("scaled", "c0")
+        assert_approx(
+            self.emulator.latent_covariance(points, column),
+            scale * unscaled.latent_covariance(points, column),
+            rel_tol=1e-12,
+            abs_tol=1e-300,
+        )
+        assert_approx(self.model.nugget, scale * self.model.raw_nugget, rel_tol=1e-15)
+
+    def test_the_record_keeps_the_raw_nugget_and_the_calibration_round_trips(self):
+        store = tmp_path(self)
+        identity = save_emulator(self.emulator, store)
+        document = json.loads((store / EMULATORS / identity / EMULATOR_JSON).read_text())
+        entry = document["models"][0]
+        self.assertEqual(document["format_version"], 3)
+        self.assertEqual(entry["nugget"], self.model.raw_nugget)
+        self.assertEqual(entry["calibrated_nugget"], self.model.nugget)
+        self.assertEqual(entry["calibration"], self.model.calibration.as_json())
+        self.assertEqual(entry["calibration"]["lambda"], self.model.scale)
+        loaded = load_emulator(store, identity)
+        self.assertEqual(loaded.models[0].calibration, self.model.calibration)
+        points = self.held["inside"][0]
+        before, after = self.emulator.predict(points), loaded.predict(points)
+        np.testing.assert_array_equal(after.mean, before.mean)
+        np.testing.assert_array_equal(after.var_emu, before.var_emu)
+        np.testing.assert_array_equal(after.nugget, before.nugget)
+
+
 class TestEmulateCommand(StoreCase):
     """``mimic-bench.py emulate`` on test_training's fixture store."""
 
@@ -543,6 +1046,43 @@ class TestEmulateCommand(StoreCase):
                 status, _, err = self.main(*arguments)
                 self.assertEqual(status, 1, err)
                 self.assertIn(fragment, err)
+
+    def test_known_good_the_scales_are_reported_and_recorded_per_calibration_set(self):
+        """By default the last training set calibrates (b, which has no usable run here); with
+        --calibrate-set a, set a (two runs). Either way each column keeps 1 for want of runs, the
+        record says so and the report gives each statistic's median, range and flag counts."""
+        for arguments, name, runs in ((), "b", 0), (("--calibrate-set", "a"), "a", 2):
+            with self.subTest(calibrate_set=name):
+                status, out, err = self.main("--train", "a,b", "--restarts", "0", *arguments)
+                self.assertEqual(status, 0, err)
+                identity = out.split("emulator ")[1].split()[0]
+                path = self.store / EMULATORS / identity / EMULATOR_JSON
+                for entry in json.loads(path.read_text())["models"]:
+                    calibration = entry["calibration"]
+                    self.assertEqual(calibration["set"], name)
+                    self.assertEqual(calibration["flag"], TOO_FEW_ROWS)
+                    self.assertEqual(calibration["lambda"], 1.0)
+                    self.assertLessEqual(calibration["finite_rows"], runs)
+                    self.assertEqual(entry["calibrated_nugget"], entry["nugget"])
+                self.assertIn(f"variance scales (fitted on set '{name}'", out)
+                self.assertIn(
+                    "  multi: median 1, range [1, 1] over 3 column(s); solved 0, lower 0, upper 0, "
+                    "too_few_rows 3",
+                    out,
+                )
+
+    def test_known_bad_an_unlisted_calibration_set_exits_1_before_any_fit(self):
+        """--calibrate-set naming a set not among --train's is refused once the training data is
+        read, and no column's fit starts."""
+        with mock.patch.object(
+            multi_emulator, "fit_column", side_effect=AssertionError("a fit started")
+        ):
+            status, out, err = self.main("--train", "a", "--calibrate-set", "b")
+        self.assertEqual(status, 1, err)
+        self.assertIn("--calibrate-set 'b' is not one of the training sets ['a']", err)
+        self.assertNotIn("fitted", out)
+        self.assertFalse((self.store / EMULATORS).exists())
+        self.assertFalse((self.store / LOCK_NAME).exists())
 
     def test_known_bad_no_supported_column_exits_1(self):
         """K1 stored with K0's values: every column is constant or sparse, so nothing can be

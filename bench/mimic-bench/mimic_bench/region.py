@@ -83,9 +83,11 @@ the SHA-256 of the canonical JSON of ``n``, ``seed``, ``substeps`` and ``inert``
 
 With ``--posterior`` (``[--walkers N] [--ess N] [--min-draws N] [--max-steps N]
 [--posterior-seed N] [--truth FILE]``) the command also samples the posterior of the fit definition
-inside the region (:mod:`mimic_bench.posterior`), in the same call: its settings and truth file are
-refused before the sample is computed, too few distinct starts for the walkers after it but before
-anything is written, and the posterior is computed with the lock released and written, holding it,
+inside the region (:mod:`mimic_bench.posterior`, which samples the inert coordinate the region
+conditions), in the same call: its settings and truth file are refused before the sample is
+computed, too few distinct starts for the walkers, or too few keeping a drawn inert coordinate,
+after it but before anything is written, and the posterior is computed with the lock released and
+written, holding it,
 as ``posterior.json`` and ``posterior-draws.npz`` beside ``region.json`` (whose SHA-256
 ``posterior.json`` records), after the region and before a wave. A posterior short of its ESS
 target or minimum draws is still written, its shortfall printed and recorded.
@@ -1362,8 +1364,9 @@ def region_command(
         TrainingError, SobolDesignError: If the training sets or a wave's set are refused.
         StoreLockedError: If the store is locked.
         PosteriorError: If the posterior's settings or truth file are refused (before the sample
-            is computed), or the region has too few distinct starts for the walkers (after the
-            sample is computed, before anything is written).
+            is computed), or the region has too few distinct starts for the walkers, or fewer than
+            half keep a drawn inert coordinate (after the sample is computed, before anything is
+            written).
     """
     started = time.monotonic()
     check_settings(n, seed, inert)
@@ -1377,10 +1380,10 @@ def region_command(
         # Imported here: the posterior module imports this one.
         from mimic_bench import posterior as posterior_module
 
-        posterior.check(len(spec.parameters.searched))
+        posterior.check(posterior_module.sampled_dimension(spec))
         if truth is not None:
             truth_values, truth_sha256 = posterior_module.read_truth(
-                truth, spec.parameters.searched
+                truth, spec.parameters.searched, spec.inert_control
             )
     elif truth is not None:
         raise RegionError("a truth file is only read with a posterior")
@@ -1453,7 +1456,7 @@ def region_command(
                 ),
                 posterior_npz,
             )
-            posterior_module.report_posterior(chain, summary, prior, report)
+            posterior_module.report_posterior(chain, summary, prior, report, starts)
             report(f"wrote {posterior_path}")
         if wave is not None:
             try:
@@ -1483,16 +1486,20 @@ def region_command(
 
 def _sample_posterior(posterior_module, emulator, training, fit, result, settings, truth):
     """The posterior of a computed region (the store lock released): its prior, the walkers'
-    starts, the chain, the summary, ``posterior-draws.npz``'s bytes and the wall time. The starts
-    are refused (too few distinct points) before the sampler runs."""
+    starts, the chain, the summary, ``posterior-draws.npz``'s bytes and the wall time. The chain
+    samples the searched parameters and, last, the inert coordinate; the walkers are
+    ``settings.walkers_for`` the sampled coordinates. The starts are refused (too few distinct
+    points, or too few keeping a drawn inert coordinate) before the sampler runs."""
     started = time.monotonic()
     prior = posterior_module.prior_region(emulator, training, fit, result)
     walkers = settings.walkers_for(prior.dimension)
     starts = posterior_module.choose_starts(prior, result, walkers, settings.seed)
     chain = posterior_module.stretch_sampler(
-        posterior_module.LogPosterior(prior), starts, walkers, settings.seed, settings
+        posterior_module.LogPosterior(prior), starts.unit, walkers, settings.seed, settings
     )
-    draws = posterior_module.Draws(chain.chain, fit.spec.parameters.searched, result.ranges)
+    draws = posterior_module.Draws(
+        chain.chain, posterior_module.sampled_parameters(fit.spec), result.ranges, inert=True
+    )
     summary = posterior_module.summarise(draws, posterior_module.DEFAULT_LEVELS, truth)
     npz = posterior_module.posterior_npz_bytes(chain, summary)
     return prior, starts, chain, summary, npz, time.monotonic() - started

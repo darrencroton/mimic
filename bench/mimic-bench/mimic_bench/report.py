@@ -14,9 +14,13 @@ What it refuses (:class:`ReportError`, exit 1), before writing anything: an inpu
 identities do not match the spec and the fit definition (the spec file's SHA-256, the fit
 definition's identity, the spec's current reducer-set identity and searched parameters, as each
 file records them); a region directory without its four files, or whose ``region.npz`` or
-``posterior-draws.npz`` is not the file its JSON records by SHA-256, or whose posterior records
-another ``region.json``; a benchmark of another region, posterior or emulator than the region
-given; a sensitivity analysis that is not under the store's directory of the emulator it records
+``posterior-draws.npz`` is not the file its JSON records by SHA-256, or whose posterior is of
+another format version than :data:`mimic_bench.posterior.FORMAT_VERSION` (checked before any
+other of its fields; refit the emulator and compute a new region with ``--posterior``), records
+another ``region.json`` or another inert coordinate, or whose summary's rows are not the searched
+parameters in their order then the inert coordinate; a benchmark of another region, posterior or
+emulator than the region given; a sensitivity analysis that is not under the store's directory of
+the emulator it records
 (``<store>/emulators/<id>/``), or is of another emulator than the region's or the benchmark's, or
 of other inputs; a check of another run than the benchmark's best; a confirmation without
 ``--benchmark`` or of another benchmark file or best run; a file that is unreadable or not of the
@@ -31,7 +35,10 @@ with its description and reason from the package's ``parameter_ranges.yaml``, it
 and scale, and, from the posterior, its 68% and 90% intervals, its non-implausible minimum and
 maximum, its 90% width as a fraction of its searched range in its scale coordinate and its two
 flags, *constrained* (that fraction at most ``--width-threshold``) and *degenerate* (``|r|`` above
-the ``r_threshold``, 0.5, with another parameter; a parameter may be both); then every run-file key
+the ``r_threshold``, 0.5, with another searched parameter; a parameter may be both); then, last
+and marked, the inert coordinate the posterior samples (no run file carries it), judged against
+the searched parameters, its region cell stating the region's conditioned value, since the region's
+ranges are judged there; then every run-file key
 held at the template's value, switches included); where the shipped parameter values sit (their
 ``I`` per column and second-largest ``I`` as ``region`` recorded them, and each parameter's
 posterior CDF at its shipped value, the fraction of stored draws below it); the sensitivity tables
@@ -85,6 +92,7 @@ from pathlib import Path
 from typing import Any, Callable, Mapping, Sequence
 
 import numpy as np
+from mimic_bench.benchmark import BENCHMARK_FORMAT_VERSION
 from mimic_bench.calibration_spec import CalibrationSpec, load_calibration_spec
 from mimic_bench.component_contracts import target_columns
 from mimic_bench.fit_definition import FitDefinition, load_fit_definition
@@ -93,9 +101,11 @@ from mimic_bench.posterior import (
     POSTERIOR_JSON,
     POSTERIOR_NPZ,
     Interval,
+    ParameterClass,
     ParameterSummary,
     Summary,
     classify,
+    refuse_format,
 )
 from mimic_bench.provenance import sha256_bytes
 from mimic_bench.reduction import reducer_set_identity
@@ -544,6 +554,7 @@ def _load_region(inputs: Inputs, directory: Path) -> None:
 
     posterior_path = directory / POSTERIOR_JSON
     posterior, posterior_data = _read_json(posterior_path, "posterior record")
+    refuse_format(posterior, posterior_path, ReportError)
     _check_common(inputs, posterior_path, posterior, fit=True)
     _expect(
         posterior_path,
@@ -558,6 +569,21 @@ def _load_region(inputs: Inputs, directory: Path) -> None:
         _get(posterior, posterior_path, "searched"),
         names,
         "the spec's",
+    )
+    inert = inputs.spec.inert_control.name
+    _expect(
+        posterior_path,
+        "inert coordinate",
+        _get(posterior, posterior_path, "inert", "name"),
+        inert,
+        "the spec's inert control",
+    )
+    _expect(
+        posterior_path,
+        "inert coordinate's column",
+        _get(posterior, posterior_path, "inert", "column"),
+        len(names),
+        "the chain's last, after the searched parameters",
     )
     levels = _get(posterior, posterior_path, "levels")
     for level in LEVELS:
@@ -581,14 +607,15 @@ def _load_region(inputs: Inputs, directory: Path) -> None:
         f"the one {posterior_path.name} records",
     )
     chain = _load_npz(draws_path, draws, ("chain",))["chain"].astype(np.float64)
-    if chain.ndim != 3 or chain.shape[2] != len(names) or chain.shape[0] * chain.shape[1] < 1:
+    if chain.ndim != 3 or chain.shape[2] != len(names) + 1 or chain.shape[0] * chain.shape[1] < 1:
         raise ReportError(
             f"{draws_path}: a chain of shape {chain.shape} is not draws of the "
-            f"{len(names)} searched parameters"
+            f"{len(names)} searched parameters and the inert coordinate"
         )
     inputs.register("draws", draws_path, draws, "posterior-draws.npz: the retained draws")
     inputs.posterior = posterior
-    inputs.draws = chain.reshape(-1, chain.shape[2])
+    # The searched columns only: the last, the inert coordinate, has no shipped value.
+    inputs.draws = chain[:, :, : len(names)].reshape(-1, len(names))
 
 
 def _load_sensitivity(inputs: Inputs, path: Path) -> None:
@@ -623,7 +650,13 @@ def _load_sensitivity(inputs: Inputs, path: Path) -> None:
 
 def _load_benchmark(inputs: Inputs, path: Path) -> None:
     document, data = _read_json(path, "benchmark record")
-    _expect(path, "format version", document.get("format_version"), 1, "benchmark.json's layout")
+    _expect(
+        path,
+        "format version",
+        document.get("format_version"),
+        BENCHMARK_FORMAT_VERSION,
+        "benchmark.json's layout",
+    )
     _check_common(inputs, path, document, fit=True)
     names = [parameter.name for parameter in inputs.spec.parameters.searched]
     _expect(path, "searched parameters", _get(document, path, "searched"), names, "the spec's")
@@ -823,6 +856,7 @@ def _summary_of(posterior: Mapping[str, Any]) -> Summary:
                 point,
                 point,
                 None,
+                inert=entry.flag("inert"),
             )
         )
     r = np.array(
@@ -838,6 +872,36 @@ def _summary_of(posterior: Mapping[str, Any]) -> Summary:
         histograms=np.zeros((0, 0, 0)),
         draws=int(summary["draws"]),
     )
+
+
+def check_summary_rows(posterior: Record, searched: Sequence[str], inert: str) -> None:
+    """Refuse a summary whose parameter rows are not exactly the searched parameters in their
+    order, then the inert coordinate, last and marked as such (and no other row marked).
+
+    Raises:
+        ReportError: Naming the rows found and the rows expected.
+    """
+    rows = posterior["summary"]["parameters"]
+    found = [(entry["name"], entry.flag("inert")) for entry in rows]
+    expected = [*((name, False) for name in searched), (inert, True)]
+    if found != expected:
+        raise ReportError(
+            f"{posterior.path}: summary.parameters rows {found} (name, inert), not the searched "
+            f"parameters {list(searched)} in their order then the inert coordinate {inert!r}, "
+            "marked inert"
+        )
+
+
+def posterior_classes(
+    posterior: Record, width_threshold: float, r_threshold: float
+) -> dict[str, ParameterClass]:
+    """Each summary row's classification by name (:func:`mimic_bench.posterior.classify` on the
+    summary ``posterior.json`` records): a searched parameter judged against the other searched
+    parameters only, as the benchmark judges it, and the inert coordinate against the searched
+    parameters."""
+    return {
+        entry.name: entry for entry in classify(summary_of(posterior), width_threshold, r_threshold)
+    }
 
 
 def shipped_cdf(draws: np.ndarray, shipped_unit: Sequence[float]) -> list[float]:
@@ -890,16 +954,12 @@ def _parameters_section(w: Writer, inputs: Inputs) -> None:
     entries: dict[str, Any] = {}
     nonimp: dict[str, Any] = {}
     header = ["parameter", "description", "reason", "searched range", "scale"]
+    inert = spec.inert_control
     if posterior is not None:
-        for entry in classify(summary_of(posterior), inputs.width_threshold, inputs.r_threshold):
-            classes[entry.name] = entry
-        entries = {e["name"]: e for e in posterior["summary"]["parameters"]}
         names = [parameter.name for parameter in spec.parameters.searched]
-        if sorted(entries) != sorted(names):
-            raise ReportError(
-                f"{posterior.path}: summary.parameters names {sorted(entries)}, not the searched "
-                f"parameters {sorted(names)}"
-            )
+        check_summary_rows(posterior, names, inert.name)
+        classes = posterior_classes(posterior, inputs.width_threshold, inputs.r_threshold)
+        entries = {e["name"]: e for e in posterior["summary"]["parameters"]}
         for entry in inputs.region["ranges"] or ():
             nonimp[entry["name"]] = entry
         low, high = (w.n(level, "posterior") for level in LEVELS)
@@ -907,14 +967,19 @@ def _parameters_section(w: Writer, inputs: Inputs) -> None:
             f"Constrained: the width of the interval at level {high} at most "
             f"{w.n(inputs.width_threshold, 'settings')} of the searched range in the scale "
             f"coordinate; degenerate: abs r above {w.n(inputs.r_threshold, 'settings')} with "
-            "another parameter (both by the posterior's classify, from the summary the posterior "
-            "records; a parameter may be both). Intervals and ranges are in physical units.",
+            "another searched parameter (both by the posterior's classify, from the summary the "
+            "posterior records; a parameter may be both). The last row is the inert coordinate "
+            f"{_code(inert.name)}, which no run file carries: the posterior samples it flat on its "
+            "range, and it is judged degenerate against the searched parameters, never they "
+            "against it. The non-implausible min-max is the region's, judged with the inert "
+            "coordinate at the region's value; the posterior, which samples it, can reach beyond "
+            "it. Intervals and ranges are in physical units.",
             "",
         )
         header += [
             f"interval at level {low}",
             f"interval at level {high}",
-            "non-implausible min-max",
+            "non-implausible min-max (at the region's inert value)",
             "width / searched range",
             "constrained",
             "degenerate",
@@ -947,6 +1012,27 @@ def _parameters_section(w: Writer, inputs: Inputs) -> None:
                 + ")",
             ]
         rows.append(row)
+    if posterior is not None:
+        entry, cls = entries[inert.name], classes[inert.name]
+        unit = inputs.region["settings"]["inert"]
+        rows.append(
+            [
+                f"{_code(inert.name)} (inert coordinate)",
+                "the inert coordinate: a design coordinate no run file carries",
+                "sampled flat on its range, so its width measures the emulator, not the model",
+                w.pair(inert.range, "spec"),
+                _code(inert.scale),
+                w.pair(_interval(entry, 0.68)["physical"], "posterior"),
+                w.pair(_interval(entry, 0.90)["physical"], "posterior"),
+                f"the region conditions it at unit value {w.n(unit, 'region')}",
+                w.n(cls.width, "posterior"),
+                _flag(cls.constrained),
+                f"{_flag(cls.degenerate)} (max abs r with the searched parameters "
+                f"{w.n(None if math.isnan(cls.max_abs_r) else cls.max_abs_r, 'posterior')}"
+                + (f"; with {', '.join(_code(p) for p in cls.partners)}" if cls.partners else "")
+                + ")",
+            ]
+        )
     w.table(header, rows)
     w.add("### Held at the template's value", "")
     held_rows = []
@@ -1091,7 +1177,9 @@ def _region_section(w: Writer, inputs: Inputs) -> None:
             for name in short
             if name in ess
         )
-        + f"; the prior's support is {_code(inputs.posterior['prior_support'])}.",
+        + f"; the prior's support is {_code(inputs.posterior['prior_support'])}. The region "
+        "above is judged with the inert coordinate at its recorded value; the posterior samples "
+        "it, so its draws can reach beyond the region's ranges.",
         "",
     )
 
@@ -1108,8 +1196,9 @@ def _benchmark_section(w: Writer, inputs: Inputs, figures: list[str]) -> None:
     w.add(
         "## The benchmark",
         "",
-        f"Best run {_code(best['key'])} (swarm seed {w.n(best['seed'], 'benchmark')}, generation "
-        f"{w.n(best['generation'], 'benchmark')}, SubSteps {w.n(best['substeps'], 'benchmark')}): "
+        f"Best run {_code(best['key'])} (swarm seed {w.n(best['seed'], 'benchmark')}, "
+        f"{_code(best['phase'])} generation {w.n(best['generation'], 'benchmark')}, SubSteps "
+        f"{w.n(best['substeps'], 'benchmark')}): "
         f"**{best['label']}**, score {w.n(best['score'], 'benchmark')}; failed runs "
         f"{w.n(document['failed_runs']['count'], 'benchmark')}.",
         "",

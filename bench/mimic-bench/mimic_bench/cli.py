@@ -12,9 +12,12 @@ Stages:
     emulate         Fit the multi-output emulator to the store's verified runs of the named
                     design sets, reduced under the spec's reducer set, and save it in the store:
                     ``emulate --spec <calibration spec> --train <set>[,<set>] [--restarts 1]
-                    [--seed 0] [--workers 1] [--validate <set> --fit <fit definition>]``
-                    (:mod:`mimic_bench.multi_emulator`). It prints the emulator id and the
-                    supported and unsupported columns; with ``--validate`` it then validates the
+                    [--seed 0] [--workers 1] [--calibrate-set <set>] [--validate <set> --fit
+                    <fit definition>]`` (:mod:`mimic_bench.multi_emulator`). Each column's
+                    latent and nugget variances are multiplied by a scale fitted on the
+                    leave-one-run-out residuals of one training set (the last named, or
+                    ``--calibrate-set``). It prints the emulator id, the supported and
+                    unsupported columns and the scales; with ``--validate`` it then validates the
                     new emulator on that held-out set. ``emulate --spec <calibration spec>
                     --emulator <id> --validate <set> --fit <fit definition>`` validates a stored
                     emulator (:mod:`mimic_bench.validation`): it prints the coverage, sharpness
@@ -22,8 +25,8 @@ Stages:
                     false exclusion and the per-bin failures and widths, and writes them to
                     ``<store>/emulators/<id>/validation-<set>.json``. Exactly one of ``--train``
                     and ``--emulator`` is given; ``--emulator`` needs ``--validate``;
-                    ``--validate`` and ``--fit`` go together; ``--restarts``, ``--seed`` and
-                    ``--workers`` only go with ``--train``.
+                    ``--validate`` and ``--fit`` go together; ``--restarts``, ``--seed``,
+                    ``--workers`` and ``--calibrate-set`` only go with ``--train``.
     sensitivity     Analyse a stored emulator's sensitivity to its inputs:
                     ``sensitivity --spec <calibration spec> --emulator <id> [--substeps N]
                     [--n 4096] [--draws 100] [--seed 0]`` (:mod:`mimic_bench.sensitivity`). Per
@@ -58,20 +61,24 @@ Stages:
                     region should use a new ``--seed`` (the same seed draws the same sample points,
                     which can repeat earlier waves' run keys). A refused wave stores neither set.
                     With ``--posterior [--walkers N] [--ess 1000] [--min-draws 200000]
-                    [--max-steps 20000] [--posterior-seed 0] [--truth FILE]`` it also samples the
+                    [--max-steps 60000] [--posterior-seed 0] [--truth FILE]`` it also samples the
                     posterior inside the region with an affine-invariant ensemble (stretch-move)
-                    sampler (:mod:`mimic_bench.posterior`), writes ``posterior.json`` and
-                    ``posterior-draws.npz`` beside ``region.json``, and prints each parameter's
-                    ESS, intervals, any shortfall and, with ``--truth``, its CDF value on the whole
-                    chain and each half.
-    benchmark       Run three particle swarms on the real model inside a region and write the
-                    best point with its consistency label, score breakdown and agreement:
+                    sampler (:mod:`mimic_bench.posterior`), the searched parameters and the inert
+                    coordinate (sampled flat on its unit range, where the region conditions it),
+                    writes ``posterior.json`` and ``posterior-draws.npz`` beside ``region.json``,
+                    and prints each sampled coordinate's ESS, intervals, any shortfall and, with
+                    ``--truth``, its CDF value on the whole chain and each half.
+    benchmark       Run three particle swarms on the real model inside a region, each followed by
+                    a local Levenberg-Marquardt polish from its best point, and write the best
+                    point with its consistency label, score breakdown and agreement:
                     ``benchmark --spec <calibration spec> --fit <fit definition> --emulator <id>
                     --region <region directory> [--seeds 1,2,3] [--size N] [--generations 12]
-                    [--workers 8] [--score-margin 2] [--score-fraction 0.05]
-                    [--width-threshold 0.70] [--r-threshold 0.5]`` (:mod:`mimic_bench.benchmark`).
-                    Every evaluation is a stored run: each generation is a proposed set run
-                    through the store, reusing stored keys. It writes
+                    [--polish-iterations 5] [--workers 8] [--score-margin 2]
+                    [--score-fraction 0.05] [--width-threshold 0.70] [--r-threshold 0.5]``
+                    (:mod:`mimic_bench.benchmark`). Every evaluation is a stored run: each
+                    generation and each polish batch is a proposed set run through the store,
+                    reusing stored keys; the polish costs at most ``iterations x (D + 1)`` runs
+                    per swarm and ``--polish-iterations 0`` skips it. It writes
                     ``<store>/benchmarks/<fit id>-<settings hash>/benchmark.json``.
     check           Compare one stored run with a check definition's held-back statistics:
                     ``check --spec <calibration spec> --check <check definition> --run <key> |
@@ -104,9 +111,10 @@ Stages:
                     [--width-threshold 0.70] --out DIR`` (:mod:`mimic_bench.report`). It writes
                     ``report.md`` (the parameter table with each parameter's description, reason,
                     range, posterior intervals, non-implausible range, width and its constrained
-                    and degenerate flags; the held values; the shipped point's implausibility and
-                    posterior CDF values; the sensitivity tables; the region; the benchmark; the
-                    held-back check; the confirmation), ``figures/*.png`` and ``report.json``
+                    and degenerate flags, and the inert coordinate's row last; the held values;
+                    the shipped point's implausibility and posterior CDF values; the sensitivity
+                    tables; the region; the benchmark; the held-back check; the confirmation),
+                    ``figures/*.png`` and ``report.json``
                     under ``--out``, which must not exist. Every number is followed by the tag of
                     the file it comes from, resolved in its Sources table to the file's path
                     relative to the store and its SHA-256; an input whose identities do not match
@@ -129,7 +137,8 @@ interruption). ``emulate`` exits 0 when the emulator is fitted and saved; 1 for 
 invalid calibration spec or parameter metadata, a refused extension file or column transform, an
 unknown or unstored design set or a stored design that differs from the spec's, a statistic without
 a column transform, no usable run or no supported column, training rows whose runs were made by more
-than one executable, a seed above 2**32 - 1, a store that does not exist, a store locked when the
+than one executable, a seed above 2**32 - 1, a ``--calibrate-set`` that is not one of the training
+sets (refused before any column is fitted), a store that does not exist, a store locked when the
 training data is read; with ``--validate``: a combination of options outside the two forms, an
 invalid fit definition, a held-out set among the training sets, an unknown or altered emulator, an
 emulator whose recorded reducer set differs from the spec's current one, a held-out run that is one
@@ -161,10 +170,12 @@ holds a field that is not finite or out of range (a fraction outside [0, 1], a c
 interval not ordered; refused before anything is written), wave options outside their form, a wave
 from an empty region or one with fewer non-implausible points than requested (the region is
 written), a wave set name refused or already holding a set (also before the sample is computed), the
-posterior's options without ``--posterior``, ``--walkers`` below twice the searched parameters, a
-``--posterior-seed`` above 2**32 - 1, a ``--truth`` file unreadable or not giving every searched
-parameter a value in its range (each before the sample is computed), fewer distinct starts than
-walkers (after it, before anything is written; the message names a larger ``--n``), a locked store);
+posterior's options without ``--posterior``, ``--walkers`` below twice the sampled coordinates
+(the searched parameters and the inert coordinate), a ``--posterior-seed`` above 2**32 - 1, a
+``--truth`` file unreadable or not giving every searched parameter a value in its range (each
+before the sample is computed), fewer distinct starts than walkers (after it, before anything is
+written; the message names a larger ``--n``), fewer than half the starts keeping a drawn inert
+coordinate (likewise), a locked store);
 2 otherwise (a usage mistake, a negative seed or ``--n``, ``--runs``, ``--holdout``, ``--substeps``,
 ``--walkers``, ``--ess``, ``--min-draws`` or ``--max-steps`` below 1 among them, an unexpected
 exception). ``benchmark`` exits 0 when every run succeeded and ``benchmark.json`` is written; 1 for
@@ -172,12 +183,15 @@ a refused input, before any set is stored (an invalid calibration spec, paramete
 definition, a refused extension file, a store that does not exist, a region directory without
 ``region.json``, ``posterior.json`` or ``posterior-draws.npz``, a region of another fit definition,
 emulator, spec file or reducer set or of other searched parameters, a region SubSteps value the
-spec's rows cannot carry, a posterior whose recorded region or draws file is not the one on disk, an
-unknown or altered emulator, a stale emulator (its recorded training identity is not the one its
-training sets give under the current code: a changed run, reduction, column transform or training
+spec's rows cannot carry, a posterior of another format version (refit the emulator and compute a
+new region with ``--posterior``), of other searched parameters or another inert coordinate, or whose
+recorded region or draws file is not the one on disk, an unknown or altered emulator, a stale
+emulator (its recorded training identity is not the one its training sets give under the current
+code: a changed run, reduction, column transform or training
 code; the message names the identity and both values), a ``tree_type`` whose tree files the bench
 cannot name (:class:`~mimic_bench.capture.TreeLayoutError`), posterior levels without 0.68 or 0.9,
-``--seeds`` not three distinct seeds or one above 9999999999, ``--generations`` above 99, a
+``--seeds`` not three distinct seeds or one above 9999999999, ``--generations`` above 99,
+``--polish-iterations`` above 49, a
 threshold out of range, a locked store, another refusal before any set is stored, its message naming
 the seed, generation and reason when it came from a swarm, such as a stored first-generation set
 that differs from the one recomputed now); 2 otherwise (a run that failed or had no reduction, with
@@ -238,7 +252,10 @@ that does not exist, an ``--out`` that exists or lies inside the store, a ``--wi
 outside (0, 1], an input file unreadable or not of its command's layout (a missing field, or not a
 number or a flag where the report reads one), an input whose spec SHA-256, fit-definition identity,
 reducer-set identity or searched parameters are not the spec's and fit definition's, a region
-directory without its four files or whose archives are not the ones its JSON records, a benchmark of
+directory without its four files or whose archives are not the ones its JSON records, a posterior
+of another format version (refit the emulator and compute a new region with ``--posterior``) or
+another inert coordinate, or whose summary's rows are not the searched parameters then the inert
+coordinate, a benchmark of
 another region, posterior or emulator, a sensitivity analysis not under the store's directory of its
 emulator or of another emulator or other inputs, a check of another run than the benchmark's best, a
 confirmation without ``--benchmark`` or of another benchmark or best run, a locked store); 2
@@ -263,6 +280,7 @@ from mimic_bench.benchmark import (
     DEFAULT_SEEDS,
     DEFAULT_WIDTH_THRESHOLD,
     MAX_GENERATIONS,
+    MAX_POLISH_ITERATIONS,
     BenchmarkError,
     BenchmarkInterrupted,
     BenchmarkStopped,
@@ -278,6 +296,7 @@ from mimic_bench.fit_definition import FitDefinitionError
 from mimic_bench.manifest import ManifestError
 from mimic_bench.metadata import MetadataError
 from mimic_bench.multi_emulator import EmulatorError, emulate_command
+from mimic_bench.polish import POLISH_ITERATIONS
 from mimic_bench.posterior import (
     DEFAULT_ESS,
     DEFAULT_MAX_STEPS,
@@ -381,8 +400,9 @@ def _run_run(args: argparse.Namespace) -> int:
         return EXIT_ERROR
 
 
-EMULATE_DEFAULTS = {"restarts": 1, "seed": 0, "workers": 1}
-"""The fitting options' defaults (given only with ``--train``)."""
+EMULATE_DEFAULTS = {"restarts": 1, "seed": 0, "workers": 1, "calibrate_set": None}
+"""The fitting options' defaults (given only with ``--train``; ``calibrate_set`` None is the last
+training set)."""
 
 SAVED_EMULATOR = re.compile(r"emulator ([0-9a-f]{64}) \(")
 """The line ``emulate_command`` reports once an emulator is saved, holding its id."""
@@ -391,8 +411,8 @@ SAVED_EMULATOR = re.compile(r"emulator ([0-9a-f]{64}) \(")
 def emulate_form_error(args: argparse.Namespace) -> str | None:
     """Why the ``emulate`` options are outside its two forms (a refused input), or None.
 
-    The forms are ``--train SET[,SET] [--restarts N] [--seed N] [--workers N] [--validate SET
-    --fit F]`` and ``--emulator ID --validate SET --fit F``.
+    The forms are ``--train SET[,SET] [--restarts N] [--seed N] [--workers N] [--calibrate-set
+    SET] [--validate SET --fit F]`` and ``--emulator ID --validate SET --fit F``.
     """
     if (args.train is None) == (args.emulator is None):
         return (
@@ -400,7 +420,11 @@ def emulate_form_error(args: argparse.Namespace) -> str | None:
             "--emulator (validate a stored one)"
         )
     if args.emulator is not None:
-        fitting = [f"--{name}" for name in EMULATE_DEFAULTS if getattr(args, name) is not None]
+        fitting = [
+            f"--{name.replace('_', '-')}"
+            for name in EMULATE_DEFAULTS
+            if getattr(args, name) is not None
+        ]
         if fitting:
             return f"{', '.join(fitting)} only go with --train (they set a fit), not --emulator"
         if args.validate is None:
@@ -547,6 +571,7 @@ def _run_benchmark(args: argparse.Namespace) -> int:
             seeds=args.seeds,
             size=args.size,
             generations=args.generations,
+            polish_iterations=args.polish_iterations,
             workers=args.workers,
             score_margin=args.score_margin,
             score_fraction=args.score_fraction,
@@ -739,6 +764,13 @@ def build_parser() -> argparse.ArgumentParser:
         type=_count(1),
         help="processes fitting columns (default 1; --train only)",
     )
+    emulate.add_argument(
+        "--calibrate-set",
+        metavar="SET",
+        help="the training set whose runs' leave-one-run-out residuals fit each column's variance "
+        "scale, which multiplies its latent and nugget variances (default the last --train set; "
+        "--train only)",
+    )
     emulate.set_defaults(handler=_run_emulate)
     sensitivity = stages.add_parser(
         "sensitivity",
@@ -832,14 +864,14 @@ def build_parser() -> argparse.ArgumentParser:
     region.add_argument(
         "--walkers",
         type=_count(1),
-        help="ensemble walkers, at least twice the searched parameters (default 4 x their number; "
-        "--posterior only)",
+        help="ensemble walkers, at least twice the sampled coordinates (the searched parameters "
+        "and the inert coordinate; default 4 x their number; --posterior only)",
     )
     region.add_argument(
         "--ess",
         type=_count(1),
-        help=f"effective-sample-size target per parameter (default {DEFAULT_ESS}; --posterior "
-        "only)",
+        help=f"effective-sample-size target per sampled coordinate (default {DEFAULT_ESS}; "
+        "--posterior only)",
     )
     region.add_argument(
         "--min-draws",
@@ -861,15 +893,17 @@ def build_parser() -> argparse.ArgumentParser:
     region.add_argument(
         "--truth",
         type=Path,
-        help="planted values (YAML or JSON: each searched parameter to its value in physical "
-        "units), whose CDF value q is reported on the whole chain and each half (--posterior only)",
+        help="planted values (YAML or JSON: each searched parameter, and optionally the inert "
+        "coordinate, to its value in physical units), whose CDF value q is reported on the whole "
+        "chain and each half (--posterior only)",
     )
     region.set_defaults(handler=_run_region)
 
     bench = stages.add_parser(
         "benchmark",
-        help="three particle swarms on the real model inside a region, every evaluation a stored "
-        "run, and the best point with its label, score breakdown and agreement",
+        help="three particle swarms on the real model inside a region, each followed by a local "
+        "polish, every evaluation a stored run, and the best point with its label, score "
+        "breakdown and agreement",
     )
     bench.add_argument("--spec", type=Path, required=True, help="calibration spec (YAML)")
     bench.add_argument("--fit", type=Path, required=True, help="fit definition (YAML)")
@@ -899,6 +933,14 @@ def build_parser() -> argparse.ArgumentParser:
         default=DEFAULT_GENERATIONS,
         help=f"batches per swarm, the start batch counted as the first, at most "
         f"{MAX_GENERATIONS} (default {DEFAULT_GENERATIONS})",
+    )
+    bench.add_argument(
+        "--polish-iterations",
+        type=_count(0),
+        default=POLISH_ITERATIONS,
+        help="Levenberg-Marquardt iterations of the local polish after each swarm, at most "
+        f"{MAX_POLISH_ITERATIONS}, each at most D + 1 runs; 0 skips the polish (default "
+        f"{POLISH_ITERATIONS})",
     )
     bench.add_argument("--workers", type=_count(1), default=8, help="runs at once (default 8)")
     bench.add_argument(
