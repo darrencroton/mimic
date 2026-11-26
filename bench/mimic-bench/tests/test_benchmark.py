@@ -81,7 +81,14 @@ from mimic_bench.fit_definition import (  # noqa: E402
     load_check_definition,
     load_fit_definition,
 )
-from mimic_bench.posterior import Interval, ParameterSummary, Summary  # noqa: E402
+from mimic_bench.posterior import (  # noqa: E402
+    Draws,
+    Interval,
+    ParameterSummary,
+    Summary,
+    classify,
+    summarise,
+)
 from mimic_bench.provenance import sha256_bytes  # noqa: E402
 from mimic_bench.reduction import reducer_set_identity  # noqa: E402
 from mimic_bench.sensitivity import SensitivityError  # noqa: E402
@@ -901,7 +908,10 @@ def write_region_directory(
     ``region.json`` (the spec file's SHA-256 and current reducer-set identity, SubSteps
     ``substeps``, each parameter's unit range :data:`BOX`, or none when ``empty``; ``changes``
     replaces top-level fields), ``posterior-draws.npz`` (a chain of 50 steps x 8 walkers uniform
-    in the box) and ``posterior.json`` recording the region's and the draws' SHA-256."""
+    in the box, then the inert coordinate's column uniform on [0, 1], drawn after the searched
+    columns so those are the same as without it) and ``posterior.json`` (format 2, recording the
+    region's and the draws' SHA-256, the searched parameters and the inert coordinate's name and
+    column)."""
     names = [parameter.name for parameter in spec.parameters.searched]
     identity = reducer_set_identity(spec, load_mimic_helpers(spec.repo_root))
     ranges = None
@@ -929,11 +939,16 @@ def write_region_directory(
     region_bytes = (json.dumps(region, indent=2) + "\n").encode()
     (directory / "region.json").write_bytes(region_bytes)
     low, high = (0.0, 1.0) if empty else BOX
-    chain = np.random.default_rng(seed).uniform(low, high, size=(50, 8, len(names)))
+    rng = np.random.default_rng(seed)
+    searched = rng.uniform(low, high, size=(50, 8, len(names)))
+    chain = np.concatenate([searched, rng.uniform(0.0, 1.0, size=(50, 8, 1))], axis=2)
     buffer = io.BytesIO()
     np.savez(buffer, chain=chain)
     (directory / "posterior-draws.npz").write_bytes(buffer.getvalue())
     posterior = {
+        "format_version": 2,
+        "searched": names,
+        "inert": {"name": spec.inert_control.name, "column": len(names)},
         "region": {"file": str(directory / "region.json"), "sha256": sha256_bytes(region_bytes)},
         "npz": {"file": "posterior-draws.npz", "sha256": sha256_bytes(buffer.getvalue())},
         "levels": [0.68, 0.9, 0.9974],
@@ -1034,9 +1049,16 @@ class TestRunSwarm(BenchmarkCase):
         result = run_swarm(
             self.spec, self.store, self.fit, region, posterior, 7, 2, 2, workers=2, report=str
         )
+        # The starts are drawn from the draws' searched coordinates only: the stored chain's
+        # last column, the inert coordinate, is not a run-file parameter.
+        stored = np.load(self.region / "posterior-draws.npz")["chain"]
+        names = [parameter.name for parameter in self.spec.parameters.searched]
+        self.assertEqual(stored.shape[2], len(names) + 1)
+        np.testing.assert_array_equal(posterior.chain, stored[:, :, : len(names)])
         draws = {tuple(point) for point in posterior.samples.tolist()}
         self.assertEqual(len(result.starts), 2)
         for start in result.starts:
+            self.assertEqual(len(start), len(names))
             self.assertIn(start, draws)
         self.assertEqual([p.unit for p in result.history[:2]], list(result.starts))
         self.assertEqual(len(result.history), 4)
@@ -1360,6 +1382,117 @@ class TestBenchmarkCommand(BenchmarkCase):
                 self.assertIn(fragment, err)
         self.assertEqual(self.designs(), {})
         self.assertEqual(self.runs_logged(), 0)
+
+    def rewrite_posterior(self, name: str, change=None, chain=None) -> Path:
+        """A copy of the fixture's region directory whose ``posterior.json`` is changed by
+        ``change`` (a function of its document) and, with ``chain``, whose draws are ``chain``
+        (``posterior.json`` then records their SHA-256)."""
+        directory = write_region_directory(self.base / name, self.spec, self.fit, self.emulator)
+        document = json.loads((directory / "posterior.json").read_text())
+        if chain is not None:
+            buffer = io.BytesIO()
+            np.savez(buffer, chain=chain)
+            (directory / "posterior-draws.npz").write_bytes(buffer.getvalue())
+            document["npz"]["sha256"] = sha256_bytes(buffer.getvalue())
+        if change is not None:
+            change(document)
+        (directory / "posterior.json").write_text(json.dumps(document, indent=2) + "\n")
+        return directory
+
+    def test_known_bad_a_posterior_of_another_format_version_is_refused(self):
+        """A posterior of format 1 (the inert coordinate conditioned, the chain of the searched
+        parameters only), and a format-2 record stamped 1, 3, "2" or nothing: each refused
+        (exit 1) by the version check, naming the file, the version found and the remedy, never
+        by a later shape check, before any set is stored."""
+        names = [parameter.name for parameter in self.spec.parameters.searched]
+        stored = np.load(self.region / "posterior-draws.npz")["chain"]
+
+        def format_1(document):
+            document["format_version"] = 1
+            del document["inert"]
+
+        cases = [("format-1", format_1, stored[:, :, : len(names)], "1")]
+        for value in (1, 3, "2", None):
+
+            def stamp(document, value=value):
+                if value is None:
+                    del document["format_version"]
+                else:
+                    document["format_version"] = value
+
+            cases.append((f"stamped-{value}", stamp, None, repr(value)))
+        for name, change, chain, found in cases:
+            with self.subTest(case=name):
+                directory = self.rewrite_posterior(name, change, chain)
+                status, _, err = self.main(*self.QUICK, region=directory)
+                self.assertEqual(status, 1, err)
+                self.assertIn(
+                    f"{directory / 'posterior.json'}: a posterior of format version {found}, not 2",
+                    err,
+                )
+                self.assertIn(
+                    "refit the emulator and compute a new region with --posterior (a written "
+                    "region is never replaced, and the old posterior's emulator is refused at "
+                    "load)",
+                    err,
+                )
+        self.assertEqual(self.designs(), {})
+        self.assertEqual(self.runs_logged(), 0)
+
+    def test_known_bad_the_format_2_layout_is_checked(self):
+        """Format 2 with a chain of the searched parameters only (no inert column), with the
+        inert coordinate in another column or of another name, or of other searched parameters:
+        each refused, exit 1, before any set is stored."""
+        names = [parameter.name for parameter in self.spec.parameters.searched]
+        stored = np.load(self.region / "posterior-draws.npz")["chain"]
+
+        def column(document):
+            document["inert"]["column"] = 0
+
+        def other_name(document):
+            document["inert"]["name"] = "NotInert"
+
+        def searched(document):
+            document["searched"] = names[::-1]
+
+        cases = (
+            ("narrow", None, stored[:, :, : len(names)], "searched parameters and the inert"),
+            ("column", column, None, "records the inert coordinate"),
+            ("name", other_name, None, "records the inert coordinate 'NotInert'"),
+            ("searched", searched, None, "the posterior searches"),
+        )
+        for name, change, chain, fragment in cases:
+            with self.subTest(case=name):
+                directory = self.rewrite_posterior(name, change, chain)
+                status, _, err = self.main(*self.QUICK, region=directory)
+                self.assertEqual(status, 1, err)
+                self.assertIn(fragment, err)
+        self.assertEqual(self.designs(), {})
+
+    def test_the_classification_reads_the_searched_columns_only(self):
+        """The inert column set equal to the first searched parameter's (r = 1 with it): the
+        classification the agreement rests on (:func:`posterior_classes`) is the searched
+        parameters' alone, the first parameter has no inert partner, and every class equals the
+        one the same draws without the inert column give."""
+        names = [parameter.name for parameter in self.spec.parameters.searched]
+        stored = np.load(self.region / "posterior-draws.npz")["chain"].copy()
+        stored[:, :, -1] = stored[:, :, 0]
+        directory = self.rewrite_posterior("correlated", None, stored)
+        with StoreLock(self.store):
+            _, posterior = load_region_inputs(
+                directory, self.spec, self.fit, self.emulator, self.identity
+            )
+        parameters = self.spec.parameters.searched
+        summary, classes = benchmark_module.posterior_classes(posterior, parameters, 0.7, 0.5)
+        self.assertEqual(summary.names, tuple(names))
+        self.assertEqual([c.name for c in classes], names)
+        self.assertNotIn(self.spec.inert_control.name, classes[0].partners)
+        alone = classify(
+            summarise(Draws(stored[:, :, : len(names)], parameters, None), posterior.levels),
+            0.7,
+            0.5,
+        )
+        self.assertEqual(classes, alone)
 
     def test_known_bad_a_region_substeps_the_rows_cannot_carry_is_refused(self):
         """A spec holding SubSteps fixed at 12 cannot run a region judged at 14: refused, exit 1,

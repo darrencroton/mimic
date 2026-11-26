@@ -44,7 +44,9 @@ import yaml
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
+import mimic_bench.benchmark as benchmark_module  # noqa: E402
 import mimic_bench.cli as cli  # noqa: E402
+import mimic_bench.posterior as posterior_module  # noqa: E402
 import mimic_bench.report as report_module  # noqa: E402
 from common import (  # noqa: E402
     FAKE_MIMIC_RUNS,
@@ -348,7 +350,8 @@ class TestKnownGood(ReportCase):
             if match:
                 rows[match.group(1)] = line
         self.assertEqual(list(rows), [p.name for p in self.spec.parameters.searched])
-        for entry in posterior["summary"]["parameters"]:
+        *searched, inert = posterior["summary"]["parameters"]
+        for entry in searched:
             name = entry["name"]
             row = rows[name]
             self.assertIn(f"| {FIXTURE_REASON.format(name=name)} |", row)
@@ -365,6 +368,40 @@ class TestKnownGood(ReportCase):
             ]
             constrained = "yes" if width <= 0.7 else "no"
             self.assertIn(f"| {cell(width, 'posterior')} | {constrained} |", row)
+
+    def test_the_inert_coordinate_row(self):
+        """The last row is the inert coordinate, under the spec's inert-control name and marked
+        as such: its range [spec] and scale, its 68% and 90% intervals as posterior.json records
+        them, a region cell stating the region's conditioned value [region] (not "empty region"),
+        its width and its flags. The table says the region's ranges are judged at the region's
+        inert value."""
+        posterior = self.json_of(self.region / "posterior.json")
+        region = self.json_of(self.region / "region.json")
+        control = self.spec.inert_control
+        entry = posterior["summary"]["parameters"][-1]
+        self.assertEqual((entry["name"], entry["inert"]), (control.name, True))
+        self.assertEqual(posterior["inert"]["name"], control.name)
+        [row] = [
+            line
+            for line in self.markdown.splitlines()
+            if line.startswith(f"| `{control.name}` (inert coordinate) |")
+        ]
+        low, high = control.range
+        self.assertIn(f"| {cell(low, 'spec')} to {cell(high, 'spec')} | `{control.scale}` |", row)
+        for level in (0.68, 0.9):
+            interval = next(i for i in entry["intervals"] if i["level"] == level)
+            a, b = interval["physical"]
+            self.assertIn(f"| {cell(a, 'posterior')} to {cell(b, 'posterior')} |", row)
+        unit = region["settings"]["inert"]
+        self.assertIn(f"| the region conditions it at unit value {cell(unit, 'region')} |", row)
+        self.assertNotIn("empty region", row)
+        width = next(i for i in entry["intervals"] if i["level"] == 0.9)[
+            "width_fraction_of_searched_range"
+        ]
+        self.assertIn(f"| {cell(width, 'posterior')} | {'yes' if width <= 0.7 else 'no'} |", row)
+        self.assertIn("max abs r with the searched parameters", row)
+        self.assertIn("non-implausible min-max (at the region's inert value)", self.markdown)
+        self.assertIn("judged with the inert coordinate at the region's value", self.markdown)
 
     def test_held_values_and_switches(self):
         """The template's held parameter and the spec's switch, with their values."""
@@ -646,6 +683,106 @@ class TestRefusals(ReportCase):
         self.assertEqual(status, 1)
         self.assertIn("exists", err)
 
+    def region_copy(self, name: str, change=None, chain=None) -> Path:
+        """A copy of the region directory whose ``posterior.json`` is changed by ``change`` (a
+        function of its document) and, with ``chain``, whose draws are ``chain`` (``posterior.json``
+        then records their SHA-256)."""
+        copy = tmp_path(self) / name
+        shutil.copytree(self.region, copy)
+        document = json.loads((copy / "posterior.json").read_text())
+        if chain is not None:
+            buffer = io.BytesIO()
+            np.savez(buffer, chain=chain)
+            (copy / "posterior-draws.npz").write_bytes(buffer.getvalue())
+            document["npz"]["sha256"] = hashlib.sha256(buffer.getvalue()).hexdigest()
+        if change is not None:
+            change(document)
+        (copy / "posterior.json").write_text(json.dumps(document, indent=2) + "\n")
+        return copy
+
+    def test_known_bad_a_posterior_of_another_format_version_is_refused(self):
+        """A format-1 posterior (the inert coordinate conditioned, listed in ``conditioned``, the
+        chain of the searched parameters only, no ``inert`` record), and the written one stamped
+        3: each refused, exit 1, by the version check before any other field (naming the file,
+        the version found and the remedy), nothing written."""
+        names = [parameter.name for parameter in self.spec.parameters.searched]
+        stored = np.load(self.region / "posterior-draws.npz")["chain"]
+
+        def format_1(document):
+            document["format_version"] = 1
+            del document["inert"], document["sampled"]
+            document["conditioned"]["u_" + self.spec.inert_control.name] = 0.5
+            document["summary"]["parameters"] = document["summary"]["parameters"][:-1]
+
+        def format_3(document):
+            document["format_version"] = 3
+
+        for name, change, chain, found in (
+            ("format-1", format_1, stored[:, :, : len(names)], 1),
+            ("format-3", format_3, None, 3),
+        ):
+            with self.subTest(case=name):
+                copy = self.region_copy(name, change, chain)
+                err = self.assert_refused(
+                    "--region",
+                    str(copy),
+                    fragment=(
+                        f"{copy / 'posterior.json'}: a posterior of format version {found}, not 2"
+                    ),
+                )
+                self.assertIn(
+                    "refit the emulator and compute a new region with --posterior (a written "
+                    "region is never replaced, and the old posterior's emulator is refused at "
+                    "load)",
+                    err,
+                )
+
+    def test_known_bad_the_format_2_layout_is_checked(self):
+        """Format 2 with a chain of the searched parameters only, another inert coordinate or
+        column, and summary rows that are not the searched parameters in their order then the
+        inert one (its row missing, an extra row, two rows swapped, or the last not marked
+        inert): each refused, exit 1, nothing written."""
+        names = [parameter.name for parameter in self.spec.parameters.searched]
+        stored = np.load(self.region / "posterior-draws.npz")["chain"]
+
+        def rows(change):
+            def apply(document):
+                change(document["summary"]["parameters"])
+
+            return apply
+
+        def missing(entries):
+            entries.pop()
+
+        def extra(entries):
+            entries.append(dict(entries[-1], name="Extra"))
+
+        def swapped(entries):
+            entries[0], entries[1] = entries[1], entries[0]
+
+        def unmarked(entries):
+            entries[-1]["inert"] = False
+
+        def other_inert(document):
+            document["inert"]["name"] = "NotInert"
+
+        def other_column(document):
+            document["inert"]["column"] = 0
+
+        cases = (
+            ("narrow", None, stored[:, :, : len(names)], "and the inert coordinate"),
+            ("other-inert", other_inert, None, "records inert coordinate 'NotInert'"),
+            ("other-column", other_column, None, "records inert coordinate's column 0"),
+            ("missing", rows(missing), None, "summary.parameters rows"),
+            ("extra", rows(extra), None, "summary.parameters rows"),
+            ("swapped", rows(swapped), None, "summary.parameters rows"),
+            ("unmarked", rows(unmarked), None, "summary.parameters rows"),
+        )
+        for name, change, chain, fragment in cases:
+            with self.subTest(case=name):
+                copy = self.region_copy(name, change, chain)
+                self.assert_refused("--region", str(copy), fragment=fragment)
+
     def test_known_bad_a_field_missing_and_a_locked_store(self):
         """A benchmark.json without its agreement block is not of the layout the report reads
         (exit 1, naming the file); a locked store refuses the report before anything is read."""
@@ -878,19 +1015,31 @@ class TestHelpers(unittest.TestCase):
             _format(True)
 
 
-def posterior_record(r_ab: float) -> report_module.Record:
+def posterior_record(r_ab: float, r_az: float = 0.9) -> report_module.Record:
     """``posterior.json`` with the fields the parameter table reads: three linear parameters A, B,
-    C on [0, 1], each with 68% and 90% intervals, and the correlation r(A, B) = ``r_ab``, r(A, C)
-    = 0.1, r(B, C) = 0."""
+    C on [0, 1], then the inert coordinate Z (marked), each with 68% and 90% intervals, and the
+    correlation r(A, B) = ``r_ab``, r(A, C) = 0.1, r(B, C) = 0, r(A, Z) = ``r_az`` (a strong
+    inert correlation planted), r(B, Z) = r(C, Z) = 0."""
     intervals = [
         {"level": level, "unit": pair, "scale_coordinate": pair, "physical": pair}
         for level, pair in ((0.68, [0.4, 0.6]), (0.9, [0.3, 0.7]))
     ]
     parameters = [
-        {"name": name, "scale": "linear", "searched_range": [0.0, 1.0], "intervals": intervals}
-        for name in "ABC"
+        {
+            "name": name,
+            "inert": name == "Z",
+            "scale": "linear",
+            "searched_range": [0.0, 1.0],
+            "intervals": intervals,
+        }
+        for name in "ABCZ"
     ]
-    r = [[1.0, r_ab, 0.1], [r_ab, 1.0, 0.0], [0.1, 0.0, 1.0]]
+    r = [
+        [1.0, r_ab, 0.1, r_az],
+        [r_ab, 1.0, 0.0, 0.0],
+        [0.1, 0.0, 1.0, 0.0],
+        [r_az, 0.0, 0.0, 1.0],
+    ]
     summary = {
         "levels": [0.68, 0.9],
         "parameters": parameters,
@@ -944,7 +1093,7 @@ class TestDerivedFields(unittest.TestCase):
 
     def writer(self) -> report_module.Writer:
         sources = report_module.Sources(Path("store"))
-        for tag in ("posterior", "settings", "ranges", "region", "sensitivity"):
+        for tag in ("posterior", "settings", "ranges", "region", "sensitivity", "spec"):
             sources.add(tag, Path(f"{tag}.json"), b"", tag)
         return report_module.Writer(sources)
 
@@ -955,12 +1104,16 @@ class TestDerivedFields(unittest.TestCase):
             for n in "ABC"
         )
         spec = SimpleNamespace(
-            parameters=SimpleNamespace(overrides=(), searched=searched), held_fixed=()
+            parameters=SimpleNamespace(overrides=(), searched=searched),
+            held_fixed=(),
+            inert_control=SimpleNamespace(name="Z", range=(0.0, 1.0), scale="linear"),
         )
         inputs = SimpleNamespace(
             spec=spec,
             posterior=posterior_record(r_ab),
-            region=report_module.Record({"ranges": []}, Path("region.json")),
+            region=report_module.Record(
+                {"ranges": [], "settings": {"inert": 0.5}}, Path("region.json")
+            ),
             width_threshold=0.7,
             r_threshold=0.5,
         )
@@ -970,6 +1123,8 @@ class TestDerivedFields(unittest.TestCase):
         for name in "ABC":
             [row] = [line for line in w.lines if line.startswith(f"| `{name}` |")]
             cells[name] = row[2:-2].split(" | ")[-1]
+        [row] = [line for line in w.lines if line.startswith("| `Z` (inert coordinate) |")]
+        cells["Z"] = row[2:-2].split(" | ")[-1]
         return cells
 
     def roles(self, entries) -> dict:
@@ -982,18 +1137,77 @@ class TestDerivedFields(unittest.TestCase):
         return {cells[1].strip("`"): cells[5] for cells in rows}
 
     def test_known_good_degenerate_partner_and_max_abs_r(self):
-        """r(A, B) 0.8 > 0.5: A is degenerate with partner B, its max |r| max(0.8, 0.1) = 0.8; B
-        likewise with A (max(0.8, 0)); C's max |r| is max(0.1, 0) = 0.1, not degenerate."""
+        """r(A, B) 0.8 > 0.5: A is degenerate with partner B, its max |r| max(0.8, 0.1) = 0.8 (its
+        0.9 with the inert coordinate Z not counted); B likewise with A (max(0.8, 0)); C's max |r|
+        is max(0.1, 0) = 0.1, not degenerate. Z, judged against A, B and C, is degenerate with A
+        (0.9)."""
         cells = self.degenerate_cells(0.8)
         self.assertEqual(cells["A"], "yes (max abs r 0.8 [posterior]; with `B`)")
         self.assertEqual(cells["B"], "yes (max abs r 0.8 [posterior]; with `A`)")
         self.assertEqual(cells["C"], "no (max abs r 0.1 [posterior])")
+        self.assertEqual(
+            cells["Z"], "yes (max abs r with the searched parameters 0.9 [posterior]; with `A`)"
+        )
 
     def test_known_bad_an_r_of_0_4_is_not_degenerate(self):
-        """r(A, B) 0.4 is not above 0.5: A is not degenerate and has no partner, max |r| 0.4."""
+        """r(A, B) 0.4 is not above 0.5: A is not degenerate and has no partner, max |r| 0.4,
+        although its r with the inert coordinate Z is 0.9 (the inert coordinate never makes a
+        searched parameter degenerate)."""
         cells = self.degenerate_cells(0.4)
         self.assertEqual(cells["A"], "no (max abs r 0.4 [posterior])")
         self.assertEqual(cells["B"], "no (max abs r 0.4 [posterior])")
+
+    def test_known_good_the_report_and_the_benchmark_classify_alike(self):
+        """One posterior with a strong inert correlation planted (Z = A + small noise, r about
+        0.99): the report's classes (:func:`report.posterior_classes`, on the summary the
+        posterior records, inert row included) and the benchmark's
+        (:func:`benchmark.posterior_classes`, on the draws' searched columns) are the same for A,
+        B and C, flags, partners and values, and neither pairs a searched parameter with Z."""
+        rng = np.random.default_rng(31)
+        a, b = rng.random((400, 8)), rng.random((400, 8))
+        c = np.clip(0.5 * a + 0.5 * rng.random((400, 8)), 0, 1)
+        z = np.clip(a + rng.normal(0.0, 0.02, (400, 8)), 0, 1)
+        chain = np.stack([a, b, c, z], axis=2)
+        parameters = tuple(
+            SimpleNamespace(name=n, scale="linear", range=(0.0, 1.0)) for n in "ABC"
+        ) + (
+            SimpleNamespace(name="Z", scale="log", range=(0.1, 10.0)),
+        )
+        levels = (0.68, 0.9, 0.9974)
+        summary = posterior_module.summarise(
+            posterior_module.Draws(chain, parameters, None, inert=True), levels
+        )
+        self.assertGreater(summary.correlation[0, 3], 0.95)
+        document = json.loads(json.dumps({"summary": summary.as_json()}))
+        record = report_module.Record(document, Path("posterior.json"))
+        report_classes = report_module.posterior_classes(record, 0.7, 0.5)
+        stored = SimpleNamespace(chain=chain[:, :, :3], levels=levels)
+        _, bench_classes = benchmark_module.posterior_classes(stored, parameters[:3], 0.7, 0.5)
+        self.assertEqual([c.name for c in bench_classes], ["A", "B", "C"])
+        for cls in bench_classes:
+            other = report_classes[cls.name]
+            self.assertEqual(
+                (other.constrained, other.degenerate, other.partners, other.inert),
+                (cls.constrained, cls.degenerate, cls.partners, False),
+            )
+            assert_close = math.isclose(other.max_abs_r, cls.max_abs_r, rel_tol=1e-12)
+            self.assertTrue(assert_close, (other.max_abs_r, cls.max_abs_r))
+            self.assertEqual(other.width, cls.width)
+            self.assertNotIn("Z", other.partners)
+        self.assertTrue(report_classes["A"].degenerate)  # with C, r about 0.7
+        self.assertEqual(report_classes["A"].partners, ("C",))
+        z_class = report_classes["Z"]
+        self.assertEqual((z_class.inert, z_class.degenerate), (True, True))
+        self.assertIn("A", z_class.partners)
+
+    def test_known_bad_a_summary_whose_rows_break_the_layout(self):
+        """:func:`report.check_summary_rows` accepts exactly the searched names then the inert
+        one, marked; the inert row missing, an extra row or a swapped order is refused."""
+        record = posterior_record(0.4)
+        report_module.check_summary_rows(record, ["A", "B", "C"], "Z")
+        for searched, inert in ((["A", "B", "C", "Z"], "Y"), (["B", "A", "C"], "Z"), (["A"], "Z")):
+            with self.assertRaisesRegex(report_module.ReportError, "summary.parameters rows"):
+                report_module.check_summary_rows(record, searched, inert)
 
     def test_known_good_an_input_acting_only_together_shows_that_role(self):
         """An input acting only together also moves the column (its total is at least its total

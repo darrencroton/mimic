@@ -61,12 +61,13 @@ Stages:
                     region should use a new ``--seed`` (the same seed draws the same sample points,
                     which can repeat earlier waves' run keys). A refused wave stores neither set.
                     With ``--posterior [--walkers N] [--ess 1000] [--min-draws 200000]
-                    [--max-steps 20000] [--posterior-seed 0] [--truth FILE]`` it also samples the
+                    [--max-steps 60000] [--posterior-seed 0] [--truth FILE]`` it also samples the
                     posterior inside the region with an affine-invariant ensemble (stretch-move)
-                    sampler (:mod:`mimic_bench.posterior`), writes ``posterior.json`` and
-                    ``posterior-draws.npz`` beside ``region.json``, and prints each parameter's
-                    ESS, intervals, any shortfall and, with ``--truth``, its CDF value on the whole
-                    chain and each half.
+                    sampler (:mod:`mimic_bench.posterior`), the searched parameters and the inert
+                    coordinate (sampled flat on its unit range, where the region conditions it),
+                    writes ``posterior.json`` and ``posterior-draws.npz`` beside ``region.json``,
+                    and prints each sampled coordinate's ESS, intervals, any shortfall and, with
+                    ``--truth``, its CDF value on the whole chain and each half.
     benchmark       Run three particle swarms on the real model inside a region and write the
                     best point with its consistency label, score breakdown and agreement:
                     ``benchmark --spec <calibration spec> --fit <fit definition> --emulator <id>
@@ -107,9 +108,10 @@ Stages:
                     [--width-threshold 0.70] --out DIR`` (:mod:`mimic_bench.report`). It writes
                     ``report.md`` (the parameter table with each parameter's description, reason,
                     range, posterior intervals, non-implausible range, width and its constrained
-                    and degenerate flags; the held values; the shipped point's implausibility and
-                    posterior CDF values; the sensitivity tables; the region; the benchmark; the
-                    held-back check; the confirmation), ``figures/*.png`` and ``report.json``
+                    and degenerate flags, and the inert coordinate's row last; the held values;
+                    the shipped point's implausibility and posterior CDF values; the sensitivity
+                    tables; the region; the benchmark; the held-back check; the confirmation),
+                    ``figures/*.png`` and ``report.json``
                     under ``--out``, which must not exist. Every number is followed by the tag of
                     the file it comes from, resolved in its Sources table to the file's path
                     relative to the store and its SHA-256; an input whose identities do not match
@@ -165,10 +167,12 @@ holds a field that is not finite or out of range (a fraction outside [0, 1], a c
 interval not ordered; refused before anything is written), wave options outside their form, a wave
 from an empty region or one with fewer non-implausible points than requested (the region is
 written), a wave set name refused or already holding a set (also before the sample is computed), the
-posterior's options without ``--posterior``, ``--walkers`` below twice the searched parameters, a
-``--posterior-seed`` above 2**32 - 1, a ``--truth`` file unreadable or not giving every searched
-parameter a value in its range (each before the sample is computed), fewer distinct starts than
-walkers (after it, before anything is written; the message names a larger ``--n``), a locked store);
+posterior's options without ``--posterior``, ``--walkers`` below twice the sampled coordinates
+(the searched parameters and the inert coordinate), a ``--posterior-seed`` above 2**32 - 1, a
+``--truth`` file unreadable or not giving every searched parameter a value in its range (each
+before the sample is computed), fewer distinct starts than walkers (after it, before anything is
+written; the message names a larger ``--n``), fewer than half the starts keeping a drawn inert
+coordinate (likewise), a locked store);
 2 otherwise (a usage mistake, a negative seed or ``--n``, ``--runs``, ``--holdout``, ``--substeps``,
 ``--walkers``, ``--ess``, ``--min-draws`` or ``--max-steps`` below 1 among them, an unexpected
 exception). ``benchmark`` exits 0 when every run succeeded and ``benchmark.json`` is written; 1 for
@@ -176,9 +180,11 @@ a refused input, before any set is stored (an invalid calibration spec, paramete
 definition, a refused extension file, a store that does not exist, a region directory without
 ``region.json``, ``posterior.json`` or ``posterior-draws.npz``, a region of another fit definition,
 emulator, spec file or reducer set or of other searched parameters, a region SubSteps value the
-spec's rows cannot carry, a posterior whose recorded region or draws file is not the one on disk, an
-unknown or altered emulator, a stale emulator (its recorded training identity is not the one its
-training sets give under the current code: a changed run, reduction, column transform or training
+spec's rows cannot carry, a posterior of another format version (refit the emulator and compute a
+new region with ``--posterior``), of other searched parameters or another inert coordinate, or whose
+recorded region or draws file is not the one on disk, an unknown or altered emulator, a stale
+emulator (its recorded training identity is not the one its training sets give under the current
+code: a changed run, reduction, column transform or training
 code; the message names the identity and both values), a ``tree_type`` whose tree files the bench
 cannot name (:class:`~mimic_bench.capture.TreeLayoutError`), posterior levels without 0.68 or 0.9,
 ``--seeds`` not three distinct seeds or one above 9999999999, ``--generations`` above 99, a
@@ -242,7 +248,10 @@ that does not exist, an ``--out`` that exists or lies inside the store, a ``--wi
 outside (0, 1], an input file unreadable or not of its command's layout (a missing field, or not a
 number or a flag where the report reads one), an input whose spec SHA-256, fit-definition identity,
 reducer-set identity or searched parameters are not the spec's and fit definition's, a region
-directory without its four files or whose archives are not the ones its JSON records, a benchmark of
+directory without its four files or whose archives are not the ones its JSON records, a posterior
+of another format version (refit the emulator and compute a new region with ``--posterior``) or
+another inert coordinate, or whose summary's rows are not the searched parameters then the inert
+coordinate, a benchmark of
 another region, posterior or emulator, a sensitivity analysis not under the store's directory of its
 emulator or of another emulator or other inputs, a check of another run than the benchmark's best, a
 confirmation without ``--benchmark`` or of another benchmark or best run, a locked store); 2
@@ -848,14 +857,14 @@ def build_parser() -> argparse.ArgumentParser:
     region.add_argument(
         "--walkers",
         type=_count(1),
-        help="ensemble walkers, at least twice the searched parameters (default 4 x their number; "
-        "--posterior only)",
+        help="ensemble walkers, at least twice the sampled coordinates (the searched parameters "
+        "and the inert coordinate; default 4 x their number; --posterior only)",
     )
     region.add_argument(
         "--ess",
         type=_count(1),
-        help=f"effective-sample-size target per parameter (default {DEFAULT_ESS}; --posterior "
-        "only)",
+        help=f"effective-sample-size target per sampled coordinate (default {DEFAULT_ESS}; "
+        "--posterior only)",
     )
     region.add_argument(
         "--min-draws",
@@ -877,8 +886,9 @@ def build_parser() -> argparse.ArgumentParser:
     region.add_argument(
         "--truth",
         type=Path,
-        help="planted values (YAML or JSON: each searched parameter to its value in physical "
-        "units), whose CDF value q is reported on the whole chain and each half (--posterior only)",
+        help="planted values (YAML or JSON: each searched parameter, and optionally the inert "
+        "coordinate, to its value in physical units), whose CDF value q is reported on the whole "
+        "chain and each half (--posterior only)",
     )
     region.set_defaults(handler=_run_region)
 

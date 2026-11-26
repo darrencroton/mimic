@@ -11,14 +11,21 @@ exact means and variances) over test_target_kinds' analytic fixture spec (search
 * the ESS estimator on AR(1) chains against tau = (1 + rho) / (1 - rho), and a short chain
   reported as a shortfall;
 * the sampler on a correlated two-dimensional Gaussian likelihood (an exact emulator, no region
-  restriction): the mean, the 68% and 90% intervals and the correlation within Monte Carlo
-  tolerances, and each marginal by a Kolmogorov-Smirnov test;
+  restriction; the inert coordinate sampled beside it): the mean, the 68% and 90% intervals and
+  the correlation within Monte Carlo tolerances, and each marginal by a Kolmogorov-Smirnov test;
 * the prior's restriction on a likelihood whose mass straddles a disc region's edge, and a flat
   likelihood on a box region, whose intervals are the box's;
 * :func:`summarise`'s truth ``q`` and split-half verdict, its mode, pairs and histograms, and
   :func:`classify` both ways for each flag;
+* the inert coordinate sampled flat on its unit range: uniform and unconstrained where nothing
+  depends on it, constrained where a column responds to it; the starts' inert draws, their
+  fallback to the region's value and the refusal when fewer than half keep a draw; its optional
+  truth; and its classification, which never makes a searched parameter degenerate;
+* the step limit's default, 60,000, on a curved ridge whose tau lies between the 20,000-step and
+  the 60,000-step limits' reach at 56 walkers;
 * the starts (too few distinct ones refused) and ``region --posterior`` on test_validation's
-  fixture store: its files, identities, settings, seeds, shortfall and truth, and its refusals.
+  fixture store: its files, identities, settings, seeds, shortfall and truth, its format-2 layout,
+  and its refusals.
 """
 
 import contextlib
@@ -41,6 +48,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import mimic_bench.cli as cli  # noqa: E402
 import mimic_bench.region as region_module  # noqa: E402
+import mimic_bench.report as report_module  # noqa: E402
 import test_region  # noqa: E402
 from common import assert_approx  # noqa: E402
 from mimic_bench.component_contracts import ObservedColumn  # noqa: E402
@@ -49,6 +57,7 @@ from mimic_bench.posterior import (  # noqa: E402
     ABOVE,
     AGREE,
     BELOW,
+    DEFAULT_MAX_STEPS,
     EMPTY_PRIOR,
     INSIDE,
     POSTERIOR_JSON,
@@ -70,6 +79,8 @@ from mimic_bench.posterior import (  # noqa: E402
     log_likelihood,
     log_prior,
     prior_region,
+    refuse_format,
+    sampled_parameters,
     shortfalls,
     stretch_sampler,
     summarise,
@@ -127,6 +138,14 @@ def full(unit) -> np.ndarray:
     unit = np.atleast_2d(np.asarray(unit, dtype=np.float64))
     n = unit.shape[0]
     return np.column_stack([unit, np.full(n, U_SUBSTEPS_20), np.full(n, 0.25)])
+
+
+def full_sampled(unit) -> np.ndarray:
+    """Sampled unit points (u_Alpha, u_Gamma, u_Inert) with u_SubSteps at SubSteps 20's value
+    inserted before the inert coordinate, in the emulator's input order."""
+    unit = np.atleast_2d(np.asarray(unit, dtype=np.float64))
+    n = unit.shape[0]
+    return np.column_stack([unit[:, :2], np.full(n, U_SUBSTEPS_20), unit[:, 2]])
 
 
 # The likelihood.
@@ -300,25 +319,38 @@ class TestLogPrior(DiscPosteriorCase):
         self.assertIn("region is empty", EMPTY_PRIOR)
 
     def test_the_posterior_shares_one_prediction_per_point(self):
-        """Five points, one outside the box: four predicted rows, each once, conditioned at the
-        region's SubSteps and inert values; each value is log L + log prior, and the second-largest
-        I it used is region.implausibility's."""
+        """Six sampled points (u_Alpha, u_Gamma, u_Inert), one outside the searched box and one
+        outside the inert coordinate's [0, 1]: four predicted rows, each once, at the region's
+        SubSteps and each point's own inert value; each value is log L + log prior, and the
+        second-largest I it used is region.implausibility's."""
         emulator, result = self.disc()
         prior = prior_region(emulator, self.training, self.fit, result)
+        self.assertEqual((prior.searched, prior.sampled), ((0, 1), (0, 1, 3)))
+        self.assertEqual(prior.conditioned, {"u_SubSteps": U_SUBSTEPS_20})
         posterior = LogPosterior(prior)
-        unit = np.array([[0.5, 0.5], [0.6, 0.45], [0.9, 0.9], [0.3, 0.7], [1.5, 0.5]])
+        self.assertEqual(posterior.sampled, (0, 1, 3))
+        unit = np.array(
+            [
+                [0.5, 0.5, 0.1],
+                [0.6, 0.45, 0.9],
+                [0.9, 0.9, 0.5],
+                [0.3, 0.7, 0.0],
+                [1.5, 0.5, 0.5],
+                [0.5, 0.5, 1.2],
+            ]
+        )
         emulator.predicted.clear()
         values = posterior(unit)
         predicted = np.vstack(emulator.predicted)
         self.assertEqual(predicted.shape[0], 4)
         self.assertEqual(posterior.evaluations, 4)
         np.testing.assert_array_equal(predicted[:, 2], U_SUBSTEPS_20)
-        np.testing.assert_array_equal(predicted[:, 3], 0.25)
-        expected = log_likelihood(emulator, self.training, self.fit, full(unit[:4]))
-        expected = expected + log_prior(prior, full(unit[:4]))
+        np.testing.assert_array_equal(predicted[:, 3], unit[:4, 2])
+        expected = log_likelihood(emulator, self.training, self.fit, full_sampled(unit[:4]))
+        expected = expected + log_prior(prior, full_sampled(unit[:4]))
         np.testing.assert_array_equal(values[:4], expected)
-        self.assertEqual(values[4], -np.inf)
-        second = implausibility(emulator, self.training, self.fit, full(unit[:4])).second
+        self.assertEqual(values[4:].tolist(), [-np.inf, -np.inf])
+        second = implausibility(emulator, self.training, self.fit, full_sampled(unit[:4])).second
         np.testing.assert_array_equal(np.isfinite(values[:4]), second < 3.0)
 
 
@@ -413,11 +445,14 @@ class GaussianCase(AnalyticCase):
         self.fit = weighted_fit(self.spec, [("g", 1.0, 0.0, observed)], cut=1e9)
 
     def sample(self, settings, n=256, seed=11):
+        """The posterior's chain over the three sampled coordinates (u_Alpha, u_Gamma and the
+        inert coordinate, on which the likelihood does not depend) with the default walkers for
+        three, 12."""
         result = region(self.emulator, self.training, self.fit, n, 0, 20, 0.25)
         prior = prior_region(self.emulator, self.training, self.fit, result)
-        starts = choose_starts(prior, result, settings.walkers_for(2), seed)
+        starts = choose_starts(prior, result, settings.walkers_for(3), seed)
         chain = stretch_sampler(
-            LogPosterior(prior), starts, settings.walkers_for(2), seed, settings
+            LogPosterior(prior), starts.unit, settings.walkers_for(3), seed, settings
         )
         return result, chain
 
@@ -442,9 +477,10 @@ class TestGaussianSampler(GaussianCase):
         self.assertGreater(chain.accepted, 0.2)
         n_eff = float(chain.autocorrelation.ess.min())
         self.assertGreaterEqual(n_eff, 1000)
-        parameters = self.spec.parameters.searched
-        summary = summarise(Draws(chain.chain, parameters, result.ranges), (0.68, 0.90))
-        for d, entry in enumerate(summary.parameters):
+        parameters = sampled_parameters(self.spec)
+        draws = Draws(chain.chain, parameters, result.ranges, inert=True)
+        summary = summarise(draws, (0.68, 0.90))
+        for d, entry in enumerate(summary.parameters[:2]):
             assert_approx(entry.mean[0], MU[d], abs_tol=4 * SD[d] / math.sqrt(n_eff))
             for level in (0.68, 0.90):
                 tail = (1 - level) / 2
@@ -456,22 +492,22 @@ class TestGaussianSampler(GaussianCase):
         assert_approx(summary.correlation[0, 1], RHO, abs_tol=4 * (1 - RHO**2) / math.sqrt(n_eff))
         self.assertEqual([(i, j) for i, j, _ in summary.strong_pairs], [(0, 1)])
         step = int(math.ceil(float(chain.autocorrelation.tau.max())))
-        thinned = chain.chain[::step].reshape(-1, 2)
+        thinned = chain.chain[::step].reshape(-1, 3)
         for d in range(2):
             test = stats.kstest(thinned[:, d], stats.norm(MU[d], SD[d]).cdf)
             self.assertGreater(test.pvalue, 0.01, (d, test, thinned.shape))
 
     def test_known_bad_a_step_limit_reports_the_shortfall(self):
-        """Ten steps of 8 walkers cannot reach an ESS of 1,000: the sampler stops at the limit,
-        every parameter is a shortfall and the retained draws (5 steps x 8) are below the
-        minimum."""
+        """Ten steps of 12 walkers cannot reach an ESS of 1,000: the sampler stops at the limit,
+        every sampled coordinate (the inert one included) is a shortfall and the retained draws
+        (5 steps x 12) are below the minimum."""
         settings = SamplerSettings(ess=1000, min_draws=1000, max_steps=10)
         _, chain = self.sample(settings)
-        self.assertEqual((chain.steps, chain.burn, chain.draws), (10, 5, 40))
+        self.assertEqual((chain.steps, chain.burn, chain.draws), (10, 5, 60))
         self.assertEqual(chain.stopped, "max_steps")
         self.assertFalse(chain.converged)
         self.assertTrue(chain.draws_short)
-        self.assertEqual([entry.index for entry in chain.shortfalls], [0, 1])
+        self.assertEqual([entry.index for entry in chain.shortfalls], [0, 1, 2])
 
     def test_the_same_seed_gives_the_same_chain(self):
         settings = SamplerSettings(ess=10, min_draws=100, max_steps=40)
@@ -513,13 +549,14 @@ class TestPriorRestriction(DiscPosteriorCase):
         prior = prior_region(emulator, data, fit_, result)
         starts = choose_starts(prior, result, 8, 3)
         settings = SamplerSettings(ess=200, min_draws=8000, max_steps=4000)
-        chain = stretch_sampler(LogPosterior(prior), starts, 8, 3, settings)
-        samples = chain.chain.reshape(-1, 2)
+        chain = stretch_sampler(LogPosterior(prior), starts.unit, 8, 3, settings)
+        samples = chain.chain.reshape(-1, 3)
         r = np.hypot(samples[:, 0] - 0.5, samples[:, 1] - 0.5)
         self.assertTrue(np.all(r < RADIUS * (1 + 1e-9)), r.max())
         self.assertGreater(r.max(), 0.29)  # the mass reaches the edge
         self.assertGreater(samples[:, 0].mean(), 0.55)  # pulled towards the edge, not the centre
-        check = implausibility(emulator, data, fit_, full(samples[:: max(1, len(samples) // 500)]))
+        thinned = samples[:: max(1, len(samples) // 500)]
+        check = implausibility(emulator, data, fit_, full_sampled(thinned))
         self.assertTrue(np.all(check.second < 3.0))
 
 
@@ -545,15 +582,18 @@ class TestFlatLikelihood(AnalyticCase):
         fit_ = weighted_fit(self.spec, [("s", 1e-12, 0.0, [(c, 0.0, 0.0) for c in columns])])
         result = region(emulator, data, fit_, 2**14, 7, 20, 0.25)
         prior = prior_region(emulator, data, fit_, result)
-        starts = choose_starts(prior, result, 8, 5)
-        settings = SamplerSettings(ess=1000, min_draws=20_000, max_steps=20_000)
-        chain = stretch_sampler(LogPosterior(prior), starts, 8, 5, settings)
+        # 12 walkers (the default for three sampled coordinates) and the default step limit:
+        # with the inert coordinate sampled, 8 walkers in 20,000 steps fall short of ESS 1,000.
+        settings = SamplerSettings(ess=1000, min_draws=20_000)
+        starts = choose_starts(prior, result, settings.walkers_for(3), 5)
+        chain = stretch_sampler(LogPosterior(prior), starts.unit, 12, 5, settings)
         self.assertTrue(chain.converged, chain.shortfalls)
         n_eff = float(chain.autocorrelation.ess.min())
         levels = (0.68, 0.90, 0.9974)
-        draws = Draws(chain.chain, self.spec.parameters.searched, result.ranges)
+        draws = Draws(chain.chain, sampled_parameters(self.spec), result.ranges, inert=True)
         summary = summarise(draws, levels)
-        for entry, (low, high) in zip(summary.parameters, ((0.2, 0.6), (0.3, 0.9)), strict=True):
+        searched = summary.parameters[:2]
+        for entry, (low, high) in zip(searched, ((0.2, 0.6), (0.3, 0.9)), strict=True):
             width = high - low
             for level in levels[:2]:
                 tail = (1 - level) / 2
@@ -788,20 +828,27 @@ class TestClassify(unittest.TestCase):
 
 class TestStarts(DiscPosteriorCase):
     def test_known_good_distinct_non_implausible_starts(self):
+        """The searched coordinates are distinct non-implausible sample points; the disc does not
+        depend on the inert coordinate, so every start keeps its first uniform draw (none falls
+        back)."""
         emulator, result = self.disc()
         prior = prior_region(emulator, self.training, self.fit, result)
         starts = choose_starts(prior, result, 8, 0)
-        self.assertEqual(np.unique(starts, axis=0).shape, (8, 2))
-        r = np.hypot(starts[:, 0] - 0.5, starts[:, 1] - 0.5)
+        self.assertEqual(starts.unit.shape, (8, 3))
+        self.assertEqual(np.unique(starts.unit[:, :2], axis=0).shape, (8, 2))
+        r = np.hypot(starts.unit[:, 0] - 0.5, starts.unit[:, 1] - 0.5)
         self.assertTrue(np.all(r < RADIUS))
         sample = {tuple(point) for point in result.points[result.non_implausible]}
-        self.assertTrue(all(tuple(point) in sample for point in starts))
+        self.assertTrue(all(tuple(point) in sample for point in starts.unit[:, :2]))
+        self.assertTrue(np.all((starts.unit[:, 2] >= 0.0) & (starts.unit[:, 2] < 1.0)))
+        self.assertEqual((starts.fell_back, starts.region_inert), (0, 0.25))
 
     def test_an_empty_region_starts_anywhere_in_the_box(self):
         emulator, result = self.disc(var_emu=0.01)
         prior = prior_region(emulator, self.training, self.fit, result)
         starts = choose_starts(prior, result, 8, 0)
-        self.assertEqual(np.unique(starts, axis=0).shape, (8, 2))
+        self.assertEqual(np.unique(starts.unit, axis=0).shape, (8, 3))
+        self.assertTrue(starts.empty)
 
     def test_known_bad_too_few_distinct_starts_refused(self):
         """A sample of 16 holds about pi 0.09 x 16 = 4.5 disc points, fewer than 8 walkers."""
@@ -835,12 +882,356 @@ class TestStarts(DiscPosteriorCase):
             stretch_sampler(flat, starts, 8, 2**32)
 
 
+# The inert coordinate.
+
+
+def inert_band_case(band, linear: bool):
+    """Mean functions over a box region whose prior depends on the inert coordinate.
+
+    Columns b0 and b1 (statistic s, weight 1e-12, so flat in log L) both take ``3 max(|u_Alpha -
+    0.4| / 0.2, |u_Gamma - 0.6| / 0.3, e)``, where ``e`` is the inert coordinate's distance
+    ``d = |u_Inert - 0.5|`` over ``band(u_Alpha)``, the half-width admitted there (0 for ``d =
+    0``; 10, implausible, for ``d > 0`` where the band is 0). Both columns are equal, so the
+    second-largest I is theirs whatever a third column gives: at the region's inert value 0.5 the
+    region is the box [0.2, 0.6] x [0.3, 0.9], and with a sampled inert value a point is inside
+    the prior exactly when it is in that box and ``d < band(u_Alpha)``. With ``linear`` a column
+    g (statistic t, weight 1) has the mean ``(u_Inert - 0.5) / 0.1``, target 0 and S = 1 + 1e-10:
+    log L is then a Gaussian of sd 0.1 in the inert coordinate."""
+
+    def mean(X):
+        box = np.maximum(np.abs(X[:, 0] - 0.4) / 0.2, np.abs(X[:, 1] - 0.6) / 0.3)
+        half = np.asarray(band(X[:, 0]), dtype=np.float64) * np.ones(X.shape[0])
+        d = np.abs(X[:, 3] - 0.5)
+        with np.errstate(divide="ignore", invalid="ignore"):
+            e = np.where(d == 0.0, 0.0, np.where(half > 0.0, d / half, 10.0))
+        value = 3.0 * np.maximum(box, e)
+        columns = [value, value]
+        if linear:
+            columns.append((X[:, 3] - 0.5) / 0.1)
+        return np.column_stack(columns)
+
+    return mean
+
+
+class InertCase(AnalyticCase):
+    """test_target_kinds' fixture spec, its inert control ``Inert`` (the emulator's last input)."""
+
+    def setup_band(self, band, linear: bool, n: int = 2**12):
+        columns = [column("b0"), column("b1")] + ([column("g", "t")] if linear else [])
+        self.emulator = FakeEmulator(
+            self.inputs, columns, inert_band_case(band, linear), [1.0] * len(columns), [0.0] * 3
+        )
+        self.data = training(
+            self.inputs, [[0.5, 0.5, 0.5, 0.5]], np.full((1, len(columns)), FLOOR), columns
+        )
+        statistics = [("s", 1e-12, 0.0, [(c, 0.0, 0.0) for c in columns[:2]])]
+        if linear:
+            statistics.append(("t", 1.0, 0.0, [(columns[2], 0.0, 0.0)]))
+        self.fit_ = weighted_fit(self.spec, statistics)
+        self.result = region(self.emulator, self.data, self.fit_, n, 7, 20, 0.5)
+        self.prior = prior_region(self.emulator, self.data, self.fit_, self.result)
+
+    def sample_posterior(self, settings, walkers, seed):
+        starts = choose_starts(self.prior, self.result, walkers, seed)
+        chain = stretch_sampler(LogPosterior(self.prior), starts.unit, walkers, seed, settings)
+        draws = Draws(chain.chain, sampled_parameters(self.spec), self.result.ranges, inert=True)
+        return starts, chain, summarise(draws)
+
+
+class TestInertCoordinateSampled(InertCase):
+    """Known-good: a likelihood and a region that do not depend on the inert coordinate (the band
+    is the whole unit range, half-width 1, and no column g). Its posterior is then flat on [0,
+    1], independent of the searched parameters: its 90% interval is [0.05, 0.95], width 0.90 (a
+    uniform's quantiles, worked by hand), each end within 4 sqrt(p (1 - p) / n_eff) (a uniform's
+    quantile has density 1), so the width within twice that; it is not constrained at 0.70; and
+    its Pearson r with each searched parameter, whose sd is 1 / sqrt(n_eff) for independent
+    draws, is below 4 / sqrt(n_eff). n_eff is the inert coordinate's own measured ESS."""
+
+    def test_known_good_a_flat_inert_coordinate_is_uniform_and_unconstrained(self):
+        self.setup_band(lambda ua: 1.0, linear=False)
+        self.assertEqual(self.result.inert, 0.5)
+        self.assertEqual(self.result.conditioned["u_Inert"], 0.5)  # the region conditions it
+        settings = SamplerSettings(ess=1000, min_draws=20_000)
+        starts, chain, summary = self.sample_posterior(settings, 12, 21)
+        self.assertEqual(starts.fell_back, 0)
+        self.assertTrue(chain.converged, chain.shortfalls)
+        n_eff = float(chain.autocorrelation.ess[2])
+        self.assertGreaterEqual(n_eff, 1000)
+        self.assertEqual(summary.names, ("Alpha", "Gamma", "Inert"))
+        self.assertEqual([entry.inert for entry in summary.parameters], [False, False, True])
+        self.assertEqual(summary.inert_index, 2)
+        self.assertEqual(summary.searched_names, ("Alpha", "Gamma"))
+        inert = summary.parameters[2]
+        # Its name, scale and range are the spec's inert control's (log on [0.1, 10] here), so
+        # its intervals are on that scale: the unit interval [0.05, 0.95] is 10^(-1 + 2 u).
+        control = self.spec.inert_control
+        self.assertEqual((control.scale, control.range), ("log", (0.1, 10.0)))
+        self.assertEqual((inert.name, inert.scale, inert.bounds), ("Inert", "log", (0.1, 10.0)))
+        unit = inert.interval(0.90).unit
+        assert_approx(
+            inert.interval(0.90).physical, [10 ** (-1 + 2 * u) for u in unit], rel_tol=1e-12
+        )
+        self.assertIsNone(inert.non_implausible)
+        tolerance = 4 * math.sqrt(0.05 * 0.95 / n_eff)
+        low, high = inert.interval(0.90).unit
+        assert_approx(low, 0.05, abs_tol=tolerance)
+        assert_approx(high, 0.95, abs_tol=tolerance)
+        assert_approx(inert.interval(0.90).width, 0.90, abs_tol=2 * tolerance)
+        classes = classify(summary, 0.70, 0.5)
+        self.assertEqual([c.name for c in classes], ["Alpha", "Gamma", "Inert"])
+        cls = classes[2]
+        self.assertTrue(cls.inert)
+        self.assertFalse(cls.constrained)
+        self.assertFalse(cls.degenerate)
+        bound = 4 / math.sqrt(n_eff)
+        self.assertEqual([name for name, _ in cls.abs_r], ["Alpha", "Gamma"])
+        for name, r in cls.abs_r:
+            self.assertLess(r, bound, name)
+            assert_approx(r, abs(summary.correlation[2, summary.names.index(name)]), rel_tol=0)
+        self.assertEqual(cls.as_json()["inert"], True)
+
+    def test_the_region_is_unchanged(self):
+        """The region still conditions the inert coordinate at its value: two regions at inert
+        0.5 are equal sample for sample, and the posterior's prior samples it (it is not among
+        the prior's conditioned inputs)."""
+        self.setup_band(lambda ua: 1.0, linear=False)
+        again = region(self.emulator, self.data, self.fit_, 2**12, 7, 20, 0.5)
+        np.testing.assert_array_equal(again.points, self.result.points)
+        np.testing.assert_array_equal(again.second, self.result.second)
+        self.assertEqual(again.ranges, self.result.ranges)
+        self.assertEqual(self.result.names, ("Alpha", "Gamma"))
+        self.assertEqual(set(self.result.conditioned), {"u_SubSteps", "u_Inert"})
+        self.assertEqual(set(self.prior.conditioned), {"u_SubSteps"})
+        self.assertEqual(self.prior.inert_input, "u_Inert")
+
+
+def admitted_band(ua):
+    """The known-bad's band: half-width 0.5 t^2, t = (u_Alpha - 0.2) / 0.4 clipped to [0, 1], so
+    a uniform draw is admitted with probability t^2: near u_Alpha = 0.2 almost never."""
+    t = np.clip((np.asarray(ua) - 0.2) / 0.4, 0.0, 1.0)
+    return 0.5 * t**2
+
+
+class TestInertCoordinateConstrained(InertCase):
+    """Known-bad: column g's mean depends linearly and strongly on the inert coordinate (a
+    Gaussian of sd 0.1 in it), and the prior admits only ``|u_Inert - 0.5| < 0.5 t^2``
+    (:func:`admitted_band`). The inert coordinate comes out constrained: a Gaussian of sd 0.1
+    alone has a 90% width of 2 x 1.645 x 0.1 = 0.33, and the band only narrows it, so below 0.5.
+
+    The starts' rule: a start falls back to the region's value 0.5 only when 21 uniform draws all
+    miss its band, probability (1 - t^2)^21, about 0.19 averaged over t uniform; so with 24
+    walkers some fall back but far from all. Every drawn value lies in its start's band (worked
+    here from the band, not from the posterior), every fallen-back one is 0.5 exactly, and the
+    drawn values span more than 0.3 of the unit range (the band's half-width reaches 0.5)."""
+
+    def test_known_bad_a_responding_emulator_constrains_the_inert_coordinate(self):
+        self.setup_band(admitted_band, linear=True)
+        settings = SamplerSettings(ess=200, min_draws=20_000, max_steps=8_000)
+        starts, chain, summary = self.sample_posterior(settings, 24, 4)
+        inert = summary.parameters[2]
+        self.assertTrue(inert.inert)
+        self.assertLess(inert.interval(0.90).width, 0.5)
+        [cls] = [c for c in classify(summary, 0.70, 0.5) if c.inert]
+        self.assertTrue(cls.constrained)
+        # The starts.
+        unit, drawn = starts.unit, starts.drawn
+        self.assertEqual(starts.fell_back, int(np.count_nonzero(~drawn)))
+        self.assertGreater(starts.fell_back, 0)
+        self.assertLess(starts.fell_back, 24)
+        np.testing.assert_array_equal(unit[~drawn, 2], 0.5)
+        band = admitted_band(unit[drawn, 0])
+        self.assertTrue(np.all(np.abs(unit[drawn, 2] - 0.5) < band))
+        self.assertGreater(float(np.ptp(unit[drawn, 2])), 0.3)
+        record = starts.as_json()
+        self.assertEqual(record["inert_fell_back"], starts.fell_back)
+        self.assertEqual((record["inert_tries"], record["inert_region_value"]), (20, 0.5))
+        self.assertIn("redrawn up to 20 times", record["rule"])
+
+    def test_known_bad_most_starts_falling_back_is_refused(self):
+        """A band of half-width 0.002 admits a draw with probability 0.004: a start falls back
+        with probability 0.996^21 = 0.92, so more than half the 12 starts would share the inert
+        value 0.5, a collapsed coordinate the stretch move could never leave: refused, naming the
+        count and the remedy."""
+        self.setup_band(lambda ua: 0.002, linear=False)
+        with self.assertRaises(PosteriorError) as caught:
+            choose_starts(self.prior, self.result, 12, 0)
+        message = str(caught.exception)
+        self.assertRegex(message, r"only \d of the 12 walkers' starts keep a drawn inert")
+        self.assertIn("fewer than half", message)
+        self.assertIn("refit it (emulate)", message)
+
+    def planted(self, alphas):
+        """The region with its sample replaced by points (u_Alpha in ``alphas``, u_Gamma 0.6),
+        all marked non-implausible, so every one is a candidate start."""
+        points = np.column_stack([alphas, np.full(len(alphas), 0.6)])
+        return replace(
+            self.result,
+            points=points,
+            non_implausible=np.ones(len(alphas), dtype=bool),
+            count=len(alphas),
+        )
+
+    def test_the_half_rule_at_its_boundary(self):
+        """Band 0 for u_Alpha < 0.4 (only the region's value 0.5 is admitted: a uniform draw is
+        never exactly 0.5, so such a start always falls back) and 0.5 elsewhere (every draw is
+        admitted). Twelve planted candidates, twelve walkers, so every candidate is a start: with
+        6 below 0.4, 6 starts fall back and 6 keep a draw, half, accepted; with 7 below, 5 keep a
+        draw, fewer than half, refused."""
+        self.setup_band(lambda ua: np.where(ua < 0.4, 0.0, 0.5), linear=False)
+        low, high = np.linspace(0.25, 0.35, 7), np.linspace(0.45, 0.55, 6)
+        starts = choose_starts(self.prior, self.planted(np.r_[low[:6], high]), 12, 3)
+        self.assertEqual(starts.fell_back, 6)
+        np.testing.assert_array_equal(starts.drawn, starts.unit[:, 0] >= 0.4)
+        with self.assertRaisesRegex(PosteriorError, "only 5 of the 12 walkers' starts"):
+            choose_starts(self.prior, self.planted(np.r_[low, high[:5]]), 12, 3)
+
+    def test_too_few_candidates_are_counted_after_the_fallback(self):
+        """Thirteen planted candidates: one outside the box (u_Alpha 0.9: no density even at the
+        region's inert value, so unusable), five that only the fallback admits, seven that keep a
+        draw. Twelve usable, counting the fallen-back five: 12 walkers start (5 falling back);
+        13 are refused as too few, naming the 12 with a density. Counting only the drawn ones
+        (7) would have refused 12."""
+        self.setup_band(lambda ua: np.where(ua < 0.4, 0.0, 0.5), linear=False)
+        alphas = np.r_[0.9, np.linspace(0.25, 0.35, 5), np.linspace(0.42, 0.58, 7)]
+        starts = choose_starts(self.prior, self.planted(alphas), 12, 1)
+        self.assertEqual((starts.unit.shape, starts.fell_back), ((12, 3), 5))
+        self.assertNotIn(0.9, starts.unit[:, 0])
+        with self.assertRaisesRegex(PosteriorError, "only 12 of the region's 13 distinct"):
+            choose_starts(self.prior, self.planted(alphas), 13, 1)
+
+    def test_the_starts_are_reproducible_for_a_seed(self):
+        self.setup_band(admitted_band, linear=True)
+        first = choose_starts(self.prior, self.result, 24, 4)
+        again = choose_starts(self.prior, self.result, 24, 4)
+        np.testing.assert_array_equal(first.unit, again.unit)
+        np.testing.assert_array_equal(first.drawn, again.drawn)
+        other = choose_starts(self.prior, self.result, 24, 5)
+        self.assertFalse(np.array_equal(first.unit[:, 2], other.unit[:, 2]))
+
+
+class TestInertTruthAndClassification(unittest.TestCase):
+    """The inert row's truth is optional, and the inert coordinate never makes a searched
+    parameter degenerate."""
+
+    INERT = SimpleNamespace(name="Z", scale="linear", range=(0.0, 1.0))
+
+    def draws(self):
+        """P and Q as :class:`TestSummarise`'s draws, and Z (linear on [0, 1]) = P's unit
+        coordinate / 10."""
+        base = TestSummarise().draws()
+        chain = np.concatenate([base.chain, base.chain[:, :, :1] / 10.0], axis=2)
+        return Draws(chain, (LINEAR, LOG, self.INERT), None, inert=True)
+
+    def test_known_good_a_truth_with_and_without_the_inert_coordinate(self):
+        """Without Z the truth is accepted and Z's row records no truth (no q invented); with Z
+        0.025 (unit 0.025; Z's draws are P's tenths, so Z < 0.025 exactly when P's unit
+        coordinate is below 0.25: q = 50 / 200 on the whole chain and each half) its q is
+        recorded like a searched parameter's."""
+        summary = summarise(self.draws(), truth={"P": 2.5, "Q": 10.0})
+        self.assertIsNone(summary.parameters[2].truth)
+        self.assertIsNone(summary.parameters[2].as_json()["truth"])
+        self.assertIsNotNone(summary.parameters[0].truth)
+        summary = summarise(self.draws(), truth={"P": 2.5, "Q": 10.0, "Z": 0.025})
+        z = summary.parameters[2].truth
+        self.assertEqual((z.q, z.q_first, z.q_second), (0.25, 0.25, 0.25))
+
+    def test_known_bad_the_inert_truth_is_still_checked(self):
+        for truth, fragment in (
+            ({"P": 2.5, "Q": 10.0, "Z": 2.0}, "not a finite value in its range"),
+            ({"P": 2.5, "Z": 0.5}, "missing \\['Q'\\]"),
+            ({"P": 2.5, "Q": 10.0, "Y": 0.5}, "unknown \\['Y'\\]"),
+        ):
+            with self.assertRaisesRegex(PosteriorError, fragment):
+                summarise(self.draws(), truth=truth)
+
+    def test_known_good_the_inert_coordinate_never_makes_a_searched_one_degenerate(self):
+        """P and Q independent uniform draws (2,000 each: r(P, Q) has sd 1 / sqrt(2000) = 0.022,
+        far below 0.5) and Z = P exactly (r = 1). P is not degenerate through Z, and its max |r|
+        is its r with Q alone; P and Q get exactly the classification a summary without Z gives
+        them (the searched rows' correlation submatrix). Z is degenerate with partner P, and its
+        |r| with each searched parameter is reported."""
+        rng = np.random.default_rng(13)
+        p, q = rng.random((500, 4)), rng.random((500, 4))
+        chain = np.stack([p, q, p], axis=2)
+        parameters = tuple(
+            SimpleNamespace(name=name, scale="linear", range=(0.0, 1.0)) for name in "PQ"
+        ) + (self.INERT,)
+        summary = summarise(Draws(chain, parameters, None, inert=True))
+        r_pq = abs(float(np.corrcoef(p.ravel(), q.ravel())[0, 1]))
+        self.assertLess(r_pq, 0.1)
+        a, b, z = classify(summary, 0.70, 0.5)
+        self.assertEqual((a.degenerate, a.partners, b.degenerate), (False, (), False))
+        assert_approx(a.max_abs_r, r_pq, rel_tol=1e-12)
+        self.assertEqual([name for name, _ in a.abs_r], ["Q"])
+        self.assertEqual((z.inert, z.degenerate, z.partners), (True, True, ("P",)))
+        self.assertEqual([name for name, _ in z.abs_r], ["P", "Q"])
+        assert_approx(dict(z.abs_r)["P"], 1.0, rel_tol=1e-12)
+        without = summarise(Draws(chain[:, :, :2], parameters[:2]))
+        for got, alone in zip((a, b), classify(without, 0.70, 0.5), strict=True):
+            self.assertEqual(
+                (got.constrained, got.degenerate, got.partners),
+                (alone.constrained, alone.degenerate, alone.partners),
+            )
+            assert_approx(got.max_abs_r, alone.max_abs_r, rel_tol=1e-12)
+            self.assertEqual(got.width, alone.width)
+
+
+# The step limit.
+
+
+def banana(X: np.ndarray) -> np.ndarray:
+    """log p of a curved ridge: x ~ N(0, 1), y = 2 x^2 + N(0, 0.1^2). Its curvature is what the
+    affine-invariant stretch move cannot undo, so its tau is long (a Gaussian's conditioning,
+    any covariance, would barely change it)."""
+    x, y = X[:, 0], X[:, 1]
+    return -0.5 * x**2 - 0.5 * ((y - 2.0 * x * x) / 0.1) ** 2
+
+
+class TestStepLimit(unittest.TestCase):
+    """The step limit's default and the unchanged stopping rule, on a fake likelihood (no emulator):
+    :func:`banana` with 56 walkers (4 x 14, the posterior's walkers for 13 searched parameters and
+    the inert coordinate, fixed explicitly since the window scales with them). With half the
+    steps retained, ESS = 56 x steps / 2 / tau, so ESS 1,000 is reached by 60,000 steps when tau <
+    1,680 and by 20,000 only when tau < 560. The precondition asserts the measured tau of the
+    converged chain lies in that window (measured about 1,060, both coordinates). Each run takes
+    under 10 s (about 5 s and 1 s on the development machine)."""
+
+    WALKERS = 56
+
+    def starts(self) -> np.ndarray:
+        rng = np.random.default_rng(100)
+        x = rng.normal(0.0, 1.0, self.WALKERS)
+        return np.column_stack([x, 2.0 * x * x + rng.normal(0.0, 0.1, self.WALKERS)])
+
+    def test_known_good_the_default_limit_converges(self):
+        self.assertEqual(DEFAULT_MAX_STEPS, 60_000)
+        settings = SamplerSettings(walkers=self.WALKERS)
+        self.assertEqual(settings.max_steps, 60_000)
+        chain = stretch_sampler(banana, self.starts(), self.WALKERS, 0, settings)
+        tau = float(np.max(chain.autocorrelation.tau))
+        self.assertTrue(560 < tau < 1_680, tau)  # the precondition: the window
+        self.assertEqual(chain.stopped, "converged")
+        self.assertTrue(chain.converged)
+        self.assertLess(chain.steps, 60_000)
+        self.assertEqual(chain.steps % settings.chunk, 0)  # stopped at a chunk's check
+        self.assertTrue(np.all(chain.autocorrelation.ess >= 1000), chain.autocorrelation.ess)
+
+    def test_known_bad_the_old_limit_falls_short(self):
+        settings = SamplerSettings(walkers=self.WALKERS, max_steps=20_000)
+        chain = stretch_sampler(banana, self.starts(), self.WALKERS, 0, settings)
+        self.assertEqual((chain.stopped, chain.steps), ("max_steps", 20_000))
+        self.assertFalse(chain.converged)
+        self.assertTrue(chain.shortfalls)
+        self.assertTrue(any(entry.ess < 1000 for entry in chain.shortfalls))
+
+
 # The command.
 
 
 class TestPosteriorCommand(RegionCommandCase):
-    """``region --posterior`` on test_validation's fixture store (two searched parameters, so 8
-    walkers by default) with the wide fit definition (the whole box non-implausible)."""
+    """``region --posterior`` on test_validation's fixture store (two searched parameters and the
+    inert coordinate, so 12 walkers by default) with the wide fit definition (the whole box
+    non-implausible)."""
 
     QUICK = ("--ess", "20", "--min-draws", "400", "--max-steps", "300")
 
@@ -872,7 +1263,11 @@ class TestPosteriorCommand(RegionCommandCase):
         self.assertEqual(document["region_settings"]["seed"], 0)
         settings = document["settings"]
         self.assertEqual(
-            (settings["walkers"], settings["ess_target"], settings["min_draws"]), (8, 20, 400)
+            (settings["walkers"], settings["ess_target"], settings["min_draws"]), (12, 20, 400)
+        )
+        self.assertEqual(
+            (settings["walkers_default"], settings["sampled_coordinates"]),
+            ("4 x the sampled coordinates", 3),
         )
         self.assertEqual((settings["max_steps"], settings["posterior_seed"]), (300, 5))
         self.assertEqual((settings["burn_fraction"], settings["stretch_scale"]), (0.5, 2.0))
@@ -885,22 +1280,86 @@ class TestPosteriorCommand(RegionCommandCase):
         self.assertEqual(document["npz"]["sha256"], sha256_bytes(npz.read_bytes()))
         convergence = document["convergence"]
         chain = np.load(npz)["chain"]
-        self.assertEqual(chain.shape, (convergence["retained_steps"], 8, 2))
-        self.assertEqual(convergence["retained_draws"], chain.shape[0] * 8)
-        self.assertEqual([p["name"] for p in convergence["parameters"]], ["Alpha", "Gamma"])
+        self.assertEqual(chain.shape, (convergence["retained_steps"], 12, 3))
+        self.assertEqual(convergence["retained_draws"], chain.shape[0] * 12)
+        self.assertEqual(
+            [(p["name"], p["inert"]) for p in convergence["parameters"]],
+            [("Alpha", False), ("Gamma", False), ("Inert", True)],
+        )
         self.assertEqual(document["truth"]["sha256"], sha256_bytes(truth.read_bytes()))
-        for entry in document["summary"]["parameters"]:
+        searched, inert = (
+            document["summary"]["parameters"][:2],
+            document["summary"]["parameters"][2],
+        )
+        for entry in searched:
             check = entry["truth"]
             for key in ("q", "q_first_half", "q_second_half"):
                 self.assertTrue(0.0 <= check[key] <= 1.0, check)
             self.assertIn(check["split_half"], (AGREE, SPLIT))
             self.assertEqual(len(entry["intervals"]), 3)
-        self.assertIn("posterior: 8 walkers", out)
+        # The truth gives no inert value: its row records none, no q invented.
+        self.assertEqual((inert["name"], inert["inert"], inert["truth"]), ("Inert", True, None))
+        self.assertIn("posterior: 12 walkers", out)
         self.assertIn("truth Alpha 0.05: q", out)
         self.assertIn("first half", out)
         self.assertIn("levels: 0.68, 0.9, 0.9974", out)
         self.assertIn(f"wrote {path}", out)
-        self.assertEqual(len(document["starts"]["unit"]), 8)
+        self.assertEqual(len(document["starts"]["unit"]), 12)
+        self.assertEqual({len(start) for start in document["starts"]["unit"]}, {3})
+
+    def test_known_good_format_2_round_trips(self):
+        """The written posterior.json is format 2 and its layout reads back: ``searched`` the
+        searched parameters, ``inert`` the inert coordinate's name, input and column (the last),
+        ``sampled`` both in the chain's order, ``conditioned`` SubSteps only (region.json still
+        conditions the inert coordinate), the summary's rows the searched names then the inert
+        one, marked, which the report rebuilds unchanged; the starts' inert draws recorded."""
+        status, _, err = self.region("--posterior", *self.QUICK, fit=self.wide_path)
+        self.assertEqual(status, 0, err)
+        [path] = self.posterior_files()
+        document = json.loads(path.read_text())
+        region_document = json.loads((path.parent / REGION_JSON).read_text())
+        refuse_format(document, path, PosteriorError)  # accepted
+        self.assertEqual(document["format_version"], 2)
+        self.assertEqual(document["searched"], ["Alpha", "Gamma"])
+        self.assertEqual(
+            {k: document["inert"][k] for k in ("name", "input", "column", "region_value")},
+            {"name": "Inert", "input": "u_Inert", "column": 2, "region_value": 0.5},
+        )
+        self.assertEqual(document["sampled"], ["Alpha", "Gamma", "Inert"])
+        self.assertEqual(set(document["conditioned"]), {"u_SubSteps"})
+        self.assertEqual(set(region_document["conditioned"]), {"u_SubSteps", "u_Inert"})
+        self.assertIn("outside the region's ranges", document["region_reach"])
+        self.assertIn("sampled inert coordinate", document["prior_support"])
+        rows = document["summary"]["parameters"]
+        self.assertEqual(
+            [(r["name"], r["inert"]) for r in rows],
+            [("Alpha", False), ("Gamma", False), ("Inert", True)],
+        )
+        rebuilt = report_module.summary_of(report_module.Record(document, path))
+        self.assertEqual(rebuilt.names, ("Alpha", "Gamma", "Inert"))
+        self.assertEqual(rebuilt.inert_index, 2)
+        for entry, row in zip(rebuilt.parameters, rows, strict=True):
+            self.assertEqual(entry.intervals[1].unit, tuple(row["intervals"][1]["unit"]))
+        starts = document["starts"]
+        self.assertEqual(starts["inert_fell_back"], starts["inert_drawn"].count(False))
+        self.assertEqual(starts["inert_tries"], 20)
+        self.assertIn("inert coordinate drawn uniformly on [0, 1]", starts["rule"])
+        document["format_version"] = 1
+        with self.assertRaisesRegex(PosteriorError, "format version 1, not 2"):
+            refuse_format(document, path, PosteriorError)
+
+    def test_known_bad_walkers_below_twice_the_sampled_coordinates(self):
+        """Two searched parameters and the inert coordinate: 5 walkers (enough for twice the
+        searched parameters alone) are refused before the region is computed, naming the 3
+        sampled coordinates; 6, exactly twice, are accepted."""
+        with mock.patch.object(region_module, "region", side_effect=AssertionError("computed")):
+            status, _, err = self.region("--posterior", "--walkers", "5", fit=self.wide_path)
+        self.assertEqual(status, 1, err)
+        self.assertIn("at least twice the 3 sampled coordinate(s) (6", err)
+        status, _, err = self.region(
+            "--posterior", "--walkers", "6", *self.QUICK, fit=self.wide_path
+        )
+        self.assertEqual(status, 0, err)
 
     def test_known_bad_a_step_limit_is_a_shortfall_still_exiting_0(self):
         status, out, err = self.region(
@@ -909,11 +1368,12 @@ class TestPosteriorCommand(RegionCommandCase):
         self.assertEqual(status, 0, err)
         self.assertIn("shortfall: Alpha", out)
         self.assertIn("shortfall: Gamma", out)
+        self.assertIn("shortfall: Inert", out)
         self.assertIn("below the minimum 200000", out)
         [path] = self.posterior_files()
         convergence = json.loads(path.read_text())["convergence"]
         self.assertEqual((convergence["stopped"], convergence["converged"]), ("max_steps", False))
-        self.assertEqual([e["name"] for e in convergence["shortfall"]], ["Alpha", "Gamma"])
+        self.assertEqual([e["name"] for e in convergence["shortfall"]], ["Alpha", "Gamma", "Inert"])
 
     def test_known_bad_refusals_before_the_sample_is_computed(self):
         """Each exits 1 without computing the region (region() never called) or writing a file."""

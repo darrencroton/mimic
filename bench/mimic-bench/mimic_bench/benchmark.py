@@ -40,7 +40,9 @@ The swarm (:func:`run_swarm`). Searched dimension D; ``size`` particles (default
 :func:`default_size`, ``ceil(10 + 2 sqrt(D))``, 18 for D = 13) and ``generations`` batches
 (default :data:`DEFAULT_GENERATIONS`, the start batch counted as the first, so ``size x
 generations`` evaluations). The seed's :class:`numpy.random.SeedSequence` spawns three streams: the
-starts (``size`` distinct draws of the posterior's retained draws, clipped to the box), the swarm's
+starts (``size`` distinct draws of the posterior's retained draws, their searched coordinates only,
+since the chain's last column, the inert coordinate, is not a run-file parameter, clipped to the
+region's bounding box), the swarm's
 own draws, and one inert-coordinate seed per generation (the first 32-bit state word of each of
 ``generations`` words; :func:`mimic_bench.design.proposed_design`). Every row runs at the region's
 SubSteps value (the drawn SubSteps coordinate is that integer's ``u_SubSteps`` when the spec varies
@@ -113,8 +115,10 @@ The command (:func:`benchmark_command`, ``mimic-bench.py benchmark --spec S --fi
 --region DIR [--seeds A,B,C] [--size N] [--generations N] [--workers N] [--score-margin 2]
 [--score-fraction 0.05] [--width-threshold 0.70] [--r-threshold 0.5]``) refuses, before any run, a
 region directory without ``region.json``, ``posterior.json`` and ``posterior-draws.npz`` (``region
---posterior`` writes them), a region of another fit definition or emulator, a posterior whose
-recorded region or draws file is not the one on disk, a region recorded for another spec file (its
+--posterior`` writes them), a region of another fit definition or emulator, a posterior of
+another format version than :data:`mimic_bench.posterior.FORMAT_VERSION` (refit the emulator and
+compute a new region with ``--posterior``) or whose recorded region or draws file is not the one
+on disk, a region recorded for another spec file (its
 SHA-256) or another reducer-set identity than the spec now gives, a region SubSteps value the spec's
 rows cannot carry, an emulator that is not stored and verified, and a stale emulator: one whose
 recorded training identity is not the one its recorded training sets give now under the current
@@ -125,7 +129,8 @@ too). It runs three swarms one after another (the store lock is exclusive and no
 chooses the best of all (the lowest score; the earlier on a tie), labels it by the consistency rule,
 breaks its score down over the fit's statistics, and judges agreement over the parameters
 :func:`mimic_bench.posterior.classify` flags constrained (degenerate or not), from the posterior's
-draws re-summarised at the posterior's levels with the thresholds given. It writes
+draws re-summarised at the posterior's levels with the thresholds given, over the searched
+parameters only (:func:`posterior_classes`). It writes
 ``<store>/benchmarks/<fit id>-<settings hash>/benchmark.json`` holding the store lock, the settings
 hash the first 12 hex digits of the SHA-256 of the canonical JSON of the region and posterior files'
 SHA-256, the emulator, the seeds, size, generations and thresholds, and what fixes its runs and
@@ -266,6 +271,7 @@ from mimic_bench.posterior import (
     ParameterClass,
     Summary,
     classify,
+    refuse_format,
     summarise,
 )
 from mimic_bench.provenance import sha256_bytes
@@ -1117,7 +1123,10 @@ class PosteriorRecord:
         path, sha256: ``posterior.json`` and its SHA-256.
         document: Its content.
         draws_path, draws_sha256: ``posterior-draws.npz`` and its SHA-256.
-        chain: The retained chain, shape (steps, walkers, parameters), unit coordinates.
+        chain: The retained chain's searched columns, shape (steps, walkers, searched
+            parameters), unit coordinates: the stored chain without its last column, the inert
+            coordinate, which is not a run-file parameter (so the starts, the summary and the
+            classification the agreement rests on read the searched parameters only).
         levels: Its interval levels.
     """
 
@@ -1131,7 +1140,7 @@ class PosteriorRecord:
 
     @property
     def samples(self) -> np.ndarray:
-        """The draws, shape (steps x walkers, parameters)."""
+        """The draws' searched coordinates, shape (steps x walkers, searched parameters)."""
         return self.chain.reshape(-1, self.chain.shape[-1])
 
 
@@ -1217,8 +1226,11 @@ def load_region_inputs(
             emulator, spec file (its SHA-256) or reducer-set identity (``reducer_identity``, the
             spec's now) or searches other parameters, its SubSteps value is not one the spec's
             rows carry (:func:`check_region_substeps`) or its bounding box is not usable, the
-            posterior records another region file or another draws file than the one on disk, or
-            its draws are not unit points of the searched parameters.
+            posterior is of another format version than
+            :data:`mimic_bench.posterior.FORMAT_VERSION` (checked before any other of its
+            fields), searches other parameters, records another inert coordinate or column,
+            another region file or another draws file than the one on disk, or its draws are not
+            unit points of the searched parameters and the inert coordinate.
         RegionError: If ``region.json`` is not a region record.
     """
     directory = Path(directory)
@@ -1296,11 +1308,29 @@ def load_region_inputs(
     data = _read_bytes(posterior_path)
     try:
         posterior = json.loads(data)
+    except ValueError as exc:
+        raise BenchmarkError(f"{posterior_path}: not a posterior record ({exc!r})") from exc
+    refuse_format(posterior, posterior_path, BenchmarkError)
+    try:
         recorded = posterior["region"]["sha256"]
         draws_sha256 = posterior["npz"]["sha256"]
         levels = tuple(float(level) for level in posterior["levels"])
+        posterior_searched = tuple(posterior["searched"])
+        inert_name = posterior["inert"]["name"]
+        inert_column = posterior["inert"]["column"]
     except (ValueError, KeyError, TypeError) as exc:
         raise BenchmarkError(f"{posterior_path}: not a posterior record ({exc!r})") from exc
+    if posterior_searched != names:
+        raise BenchmarkError(
+            f"{posterior_path}: the posterior searches {list(posterior_searched)}, the region "
+            f"{list(names)}"
+        )
+    if inert_name != spec.inert_control.name or inert_column != len(names):
+        raise BenchmarkError(
+            f"{posterior_path}: records the inert coordinate {inert_name!r} in column "
+            f"{inert_column!r}, not the spec's {spec.inert_control.name!r} in column {len(names)} "
+            "(after the searched parameters)"
+        )
     if recorded != region_sha256:
         raise BenchmarkError(
             f"{posterior_path}: records region SHA-256 {recorded}, but {region_path} has "
@@ -1320,14 +1350,14 @@ def load_region_inputs(
         raise BenchmarkError(f"{draws_path}: no readable chain ({exc})") from exc
     if (
         chain.ndim != 3
-        or chain.shape[2] != len(names)
+        or chain.shape[2] != len(names) + 1
         or chain.shape[0] * chain.shape[1] < 1
         or not np.all(np.isfinite(chain))
         or np.any((chain < 0.0) | (chain > 1.0))
     ):
         raise BenchmarkError(
             f"{draws_path}: the chain of shape {chain.shape} is not unit points of the "
-            f"{len(names)} searched parameters"
+            f"{len(names)} searched parameters and the inert coordinate"
         )
     return region, PosteriorRecord(
         posterior_path,
@@ -1335,9 +1365,29 @@ def load_region_inputs(
         posterior,
         draws_path,
         draws_sha256,
-        chain,
+        chain[:, :, : len(names)],
         levels,
     )
+
+
+def posterior_classes(
+    posterior: PosteriorRecord,
+    parameters: Sequence[Any],
+    width_threshold: float,
+    r_threshold: float,
+) -> tuple[Summary, tuple[ParameterClass, ...]]:
+    """The searched parameters' summary and classification (:func:`mimic_bench.posterior.classify`)
+    the agreement rests on: the posterior's draws re-summarised at its levels over the searched
+    columns only (:attr:`PosteriorRecord.chain`), so the inert coordinate is neither classified
+    nor counted in a searched parameter's ``|r|``, as the report classifies them.
+
+    Raises:
+        PosteriorError: If the levels are refused.
+    """
+    summary = summarise(
+        Draws(posterior.chain, tuple(parameters), None), posterior.levels, r_threshold=r_threshold
+    )
+    return summary, classify(summary, width_threshold, r_threshold)
 
 
 # The swarm.
@@ -2200,10 +2250,7 @@ def benchmark_command(
     keys["scoring_code_sha256"] = scoring_code_sha256(spec, fit)
     parameters = spec.parameters.searched
     size = default_size(len(parameters)) if size is None else size
-    summary = summarise(
-        Draws(posterior.chain, parameters, None), posterior.levels, r_threshold=r_threshold
-    )
-    classes = classify(summary, width_threshold, r_threshold)
+    summary, classes = posterior_classes(posterior, parameters, width_threshold, r_threshold)
     for entry in summary.parameters:
         entry.interval(AGREEMENT_LEVEL)  # refused before any run when the level is absent
     settings = {
