@@ -40,15 +40,17 @@ residual.
 It stops after ``iterations`` iterations (default :data:`POLISH_ITERATIONS`), or earlier, the
 reason recorded (:data:`STOP_REASONS`): ``mu`` above :data:`MU_CAP`; an accepted step whose
 relative decrease of ``S`` is below :data:`TOLERANCE`; an iteration whose every perturbed point
-has a non-finite residual (every free dimension frozen), recorded apart from a zero step so that
-a polish that could not measure its Jacobian is never read as one that converged; a step that is
-zero (no free dimension, or a zero gradient) or not finite; in those three the trial is not
-evaluated; or a start with a non-finite residual or an infinite score, where nothing is
-iterated. It makes no random draw: the
+has a non-finite residual (every free dimension frozen), recorded apart from a zero step, since
+no Jacobian was measured; a zero step, which has three causes (no free dimension, a zero gradient,
+or a step the box clips to nothing: every moving dimension on a face with its step pointing out
+of the box), and whose point is not necessarily a minimum (a zero gradient is a stationary point,
+and a point held at a face can be bettered along it); a step that is not finite; in those three
+the trial is not evaluated; or a start with a non-finite residual or an infinite score, where
+nothing is iterated. It makes no random draw: the
 same arguments and residuals give the same evaluations.
 
 Usage:
-    result = polish(lambda X: A @ (X - x0).T, [(0, 1)] * 3, start, 5)
+    result = polish(lambda X: (X - x0) @ A.T, [(0, 1)] * 3, start, 5)
     result.best.point, result.best.score, result.stop
 """
 
@@ -92,16 +94,19 @@ MU_FACTOR = 10.0
 """The factor ``mu`` is divided by on an accepted step and multiplied by on a rejected one."""
 
 MU_CAP = 1e3
-"""The largest ``mu`` the polish goes on with. Above it the scaled step is under a thousandth of the
-Gauss-Newton step, so at most ``STEP_BOUND / 1000`` of the width, far below the finite-difference
-step: a further trial could not be told from the current point. Each rejection raises ``mu`` at
+"""The largest ``mu`` the polish goes on with, a heuristic. Above it the damped step is roughly
+``1 / (1 + mu)``, under a thousandth, of the unclipped Gauss-Newton step, so further trials are
+expected to differ little from the current point, and runs spent on them buy little. Each
+rejection raises ``mu`` at
 most tenfold from at least :data:`MU_START` and an acceptance lowers it, so exceeding the cap takes
 at least seven rejected iterations: never within the default :data:`POLISH_ITERATIONS`."""
 
 TOLERANCE = 1e-3
-"""The least relative decrease of ``S`` an accepted step must make for the polish to go on. A
-decrease under a thousandth of the score is a fiftieth of the benchmark's score-agreement fraction
-(0.05 of the lowest score), so further iterations could not change whether the swarms agree."""
+"""The least relative decrease of ``S`` an accepted step must make for the polish to go on, a
+heuristic. A decrease under a thousandth of the score is a fiftieth of the benchmark's
+score-agreement fraction (0.05 of the lowest score); after such a step, further iterations are
+expected to gain little, though one small decrease does not bound later ones, and it says
+nothing about how far the parameters may still move."""
 
 STOP_REASONS = (
     "not run",
@@ -115,8 +120,9 @@ STOP_REASONS = (
 )
 """Why a polish stopped: no iterations asked for; the iterations asked for were made; ``mu`` above
 :data:`MU_CAP`; an accepted step below :data:`TOLERANCE`; every perturbed point of an iteration
-with a non-finite residual (all its free dimensions frozen); a zero step (no free dimension or a
-zero gradient); a step that is not finite; a start with a non-finite residual or an infinite
+with a non-finite residual (all its free dimensions frozen); a zero step (no free dimension, a
+zero gradient, or a step the box clips to nothing; not necessarily at a minimum); a step that is
+not finite; a start with a non-finite residual or an infinite
 score."""
 
 

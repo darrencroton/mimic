@@ -69,12 +69,14 @@ residuals are the fit's weighted standardised residuals over the masked columns,
 itself (:func:`weighted_residuals`), so their sum of squares is the score; a column without a
 value makes the point ``+inf``. Its batches are stored, run and read exactly as a generation is,
 as the proposed sets ``sw-<h>-s<seed>-pNN`` (:func:`polish_set_name`, ``NN`` the polish batch from
-01): ``-p01`` re-reads the swarm's best point (the same row, so the same run key: no new run), then
+01): ``-p01`` re-reads the swarm's best point (its row takes a fresh inert seed, so its inert
+cells differ, but its searched coordinates and SubSteps are the best's, so the run key is the
+same: no new run), then
 each iteration stores its ``D`` perturbed points and its trial point (``D`` the searched
 parameters of non-zero width), so a swarm's polish costs at most ``iterations x (D + 1)`` runs.
 Each polish batch takes an inert-coordinate seed extending the same stream
-(``generate_state`` with ``generations + 2 x iterations + 1`` words, so the generations' seeds are
-unchanged; none extra at 0 iterations), recorded in its set's provenance with ``phase`` ``polish``
+(``generate_state`` with ``generations`` words, plus ``2N + 1`` when ``N`` = ``iterations`` > 0,
+so the generations' seeds are unchanged), recorded in its set's provenance with ``phase`` ``polish``
 and its batch. Its points join the swarm's history with ``phase`` ``polish`` and the generation
 the swarm's last one plus their polish iteration (0 for the re-read); the swarm's best is the
 best over both phases, and the agreement and every reported score use it.

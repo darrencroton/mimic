@@ -333,8 +333,8 @@ class TestStops(unittest.TestCase):
     def test_known_bad_every_perturbation_without_a_value_is_its_own_stop(self):
         """A perturbation batch whose every point has a NaN residual: every free dimension is
         frozen in iteration 1, recorded, and the polish stops with its own reason, never "zero
-        step" (a converged polish's); no trial is evaluated (two batches), and the best is the
-        start."""
+        step" (whose Jacobian was measured); no trial is evaluated (two batches), and the best is
+        the start."""
         A = np.array([[1.0, 0.0], [0.0, 1.0], [1.0, 1.0]])
         base = linear(A, np.array([0.55, 0.47]), np.zeros(3))
         calls = []

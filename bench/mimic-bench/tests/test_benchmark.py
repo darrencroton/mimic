@@ -1138,7 +1138,8 @@ class TestRunSwarm(BenchmarkCase):
         """Size 2, 2 batches, a one-iteration polish. The polish's start re-reads the swarm's best
         point as the set -p01 and makes no new run (its key is the swarm best's, and the fake
         Mimic logs no run for that set); iteration 1 is one batch of D perturbed points (-p02)
-        and one trial (-p03), at most D + 1 new runs. Its points carry phase polish and the
+        and one trial (-p03), at most D + 1 new runs, and the record's runs_made is the number
+        the fake Mimic logged for the polish's sets. Its points carry phase polish and the
         generations 2 (the start re-read: the swarm's last generation + 0) and 3 (iteration 1);
         the best is the lowest score over both phases; each polish set's provenance records its
         inert seed, which extends the generations' stream (the first two words unchanged, worked
@@ -1189,8 +1190,11 @@ class TestRunSwarm(BenchmarkCase):
         self.assertEqual(len(perturbed), dimension)
         self.assertEqual({p.generation for p in polished[1:]}, {3})
         self.assertLessEqual(len(polished), 1 + dimension + 1)
-        self.assertLessEqual(sum(logged[name] for name in record.sets), dimension + 1)
-        self.assertEqual(record.runs_made, len({p.key for p in polished} - {p.key for p in swarm}))
+        # runs_made, independently: the fake Mimic's logged runs for the polish's sets in this
+        # fresh store (a reused run, the start's re-read included, logs none).
+        made = sum(logged[name] for name in record.sets)
+        self.assertLessEqual(made, dimension + 1)
+        self.assertEqual(record.runs_made, made)
         self.assertEqual(record.evaluations, len(polished))
         self.assertIs(result.best, min(result.history, key=lambda point: point.score))
         stream = np.random.SeedSequence(7).spawn(3)[2]
