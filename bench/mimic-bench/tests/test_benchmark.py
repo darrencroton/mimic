@@ -1622,6 +1622,28 @@ class TestBenchmarkCommand(BenchmarkCase):
         self.assertEqual(self.designs(), {})
         lock.unlink()
 
+    def test_known_bad_a_differing_stored_polish_set_stops_with_exit_2(self):
+        """A set already stored under seed 1's second polish batch name (-p02, iteration 1's
+        perturbations) with other points: the swarm's generation and the polish's start re-read
+        (-p01) are stored and run, then the benchmark stops, exit 2, naming the seed, the polish
+        batch, its generation and why; no benchmark.json."""
+        with StoreLock(self.store):
+            region, posterior = load_region_inputs(
+                self.region, self.spec, self.fit, self.emulator, self.identity
+            )
+        h = swarm_hash(self.fit.identity, region.sha256, posterior.sha256, 2, 1, region.bounds, 1)
+        name = polish_set_name(h, 1, 2)
+        dimension = len(self.spec.parameters.searched) + 1
+        write_proposed_design(self.spec, name, [[0.5] * dimension] * 3, 0)
+        status, out, err = self.main(*self.POLISHED)
+        self.assertEqual(status, 2, err + out)
+        self.assertIn("swarm seed 1 stopped at polish batch 02 (generation 2)", err)
+        self.assertIn(f"the stored set {name} differs from the one recomputed now", err)
+        self.assertIn("use new --seeds", err)
+        self.assertEqual(self.benchmark_files(), [])
+        stored = sorted(n[-3:] for n in self.set_names())
+        self.assertEqual(stored, ["g01", "p01", "p02"])
+
     def test_known_bad_a_lock_taken_during_the_polish_exits_2_naming_its_batch(self):
         """Another command's lock taken after seed 1's polish start set (-p01) is run: the swarm
         stops, exit 2, naming the polish batch and its generation; no benchmark.json, and the

@@ -39,9 +39,12 @@ residual.
 
 It stops after ``iterations`` iterations (default :data:`POLISH_ITERATIONS`), or earlier, the
 reason recorded (:data:`STOP_REASONS`): ``mu`` above :data:`MU_CAP`; an accepted step whose
-relative decrease of ``S`` is below :data:`TOLERANCE`; a step that is zero (no free dimension,
-or a zero gradient) or not finite, whose trial is then not evaluated; or a start with a
-non-finite residual or an infinite score, where nothing is iterated. It makes no random draw: the
+relative decrease of ``S`` is below :data:`TOLERANCE`; an iteration whose every perturbed point
+has a non-finite residual (every free dimension frozen), recorded apart from a zero step so that
+a polish that could not measure its Jacobian is never read as one that converged; a step that is
+zero (no free dimension, or a zero gradient) or not finite; in those three the trial is not
+evaluated; or a start with a non-finite residual or an infinite score, where nothing is
+iterated. It makes no random draw: the
 same arguments and residuals give the same evaluations.
 
 Usage:
@@ -91,7 +94,9 @@ MU_FACTOR = 10.0
 MU_CAP = 1e3
 """The largest ``mu`` the polish goes on with. Above it the scaled step is under a thousandth of the
 Gauss-Newton step, so at most ``STEP_BOUND / 1000`` of the width, far below the finite-difference
-step: a further trial could not be told from the current point."""
+step: a further trial could not be told from the current point. Each rejection raises ``mu`` at
+most tenfold from at least :data:`MU_START` and an acceptance lowers it, so exceeding the cap takes
+at least seven rejected iterations: never within the default :data:`POLISH_ITERATIONS`."""
 
 TOLERANCE = 1e-3
 """The least relative decrease of ``S`` an accepted step must make for the polish to go on. A
@@ -103,13 +108,16 @@ STOP_REASONS = (
     "iterations",
     "mu cap",
     "tolerance",
+    "perturbations without a value",
     "zero step",
     "step not finite",
     "start without a value",
 )
 """Why a polish stopped: no iterations asked for; the iterations asked for were made; ``mu`` above
-:data:`MU_CAP`; an accepted step below :data:`TOLERANCE`; a zero step (no free dimension or a zero
-gradient); a step that is not finite; a start with a non-finite residual or an infinite score."""
+:data:`MU_CAP`; an accepted step below :data:`TOLERANCE`; every perturbed point of an iteration
+with a non-finite residual (all its free dimensions frozen); a zero step (no free dimension or a
+zero gradient); a step that is not finite; a start with a non-finite residual or an infinite
+score."""
 
 
 class PolishError(ValueError):
@@ -330,6 +338,8 @@ def polish(
             J[:, finite] = (R[finite] - r).T / (signs * h)[finite]
             if not np.all(finite):
                 frozen.append((iteration, tuple(int(d) for d in free[~finite])))
+            if not np.any(finite):
+                return result(best, iteration, accepted, "perturbations without a value")
             moving = finite
         else:
             moving = np.zeros(0, dtype=bool)

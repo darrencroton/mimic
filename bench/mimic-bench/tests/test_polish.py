@@ -5,7 +5,8 @@ The polish controls: a linear least-squares problem solved in one accepted step 
 by :func:`numpy.linalg.lstsq`); a trial that raises the sum of squares rejected with ``mu``
 raised; a non-finite residual never accepted; the box respected; a zero Jacobian column and a
 frozen dimension giving bounded, finite steps where an unfloored, unbounded step would not; and the
-batch numbering, the stops and the determinism.
+batch numbering, each stop reason (the all-frozen iteration apart from the zero step) and the
+determinism.
 
 The ridge problem (:class:`Ridge`): 13 parameters and 34 residuals ``r(x) = A (x - x*) + e``, ``e``
 orthogonal to the columns of ``A``, so the minimum is ``x*`` with ``S(x*) = |e|^2 = 21`` exactly,
@@ -13,12 +14,15 @@ and the posterior ``exp(-S / 2)`` is the Gaussian of covariance ``C = (A^T A)^-1
 first: standard deviations 0.015 to 0.035 of the unit box (68% widths 3% to 7% of it) and a
 correlation of -0.78 between the first two parameters (the ridge); ``A = Q U``, ``U^T U = C^-1``
 (a Cholesky factor) and ``Q`` the first 13 columns of a random orthogonal matrix whose other 21
-columns give ``e``. The minimum is 0.03 from the lower face in the first parameter (two of its
-standard deviations), and the box is the whole unit cube. The starts are 18 Gaussian draws of the
-posterior around the minimum, and each swarm has 18 particles and 12 batches, the benchmark's
-default size and generations for 13 parameters. Each parameter's 68% width is ``2 x 0.99446 x
-sqrt(C_dd)`` (the normal quantile at 0.84), worked from ``C`` and not from any draw, and every
-parameter is judged (each 90% width is under 12% of its range).
+columns give ``e``. ``S`` does not depend on the QR factorisation's sign conventions (``|A (x -
+x*) + e|^2 = (x - x*)^T C^-1 (x - x*) + |e|^2`` for any orthogonal ``Q``), nor do the polish's
+steps, which see the residuals only through ``J^T J`` and ``J^T r``. The minimum is 0.03 from
+the lower face in the first parameter (two of its standard deviations), and the box is the whole
+unit cube. The starts are 18 Gaussian draws of the posterior around the minimum (a seeded
+standard-normal stream times the Cholesky factor of ``C``), and each swarm has 18 particles and
+12 batches, the benchmark's default size and generations for 13 parameters. Each parameter's 68%
+width is ``2 x 0.99446 x sqrt(C_dd)`` (the normal quantile at 0.84), worked from ``C`` and not
+from any draw, and every parameter is judged (each 90% width is under 12% of its range).
 """
 
 import math
@@ -36,7 +40,6 @@ import mimic_bench.swarm as swarm_module  # noqa: E402
 from mimic_bench.benchmark import (  # noqa: E402
     DEFAULT_SCORE_FRACTION,
     DEFAULT_SCORE_MARGIN,
-    DEFAULT_SEEDS,
     agreement,
     default_size,
 )
@@ -327,6 +330,47 @@ class TestStops(unittest.TestCase):
         self.assertGreater(capped.mu, MU_CAP)
         self.assertEqual(capped.batches, 1 + 2 * 7)
 
+    def test_known_bad_every_perturbation_without_a_value_is_its_own_stop(self):
+        """A perturbation batch whose every point has a NaN residual: every free dimension is
+        frozen in iteration 1, recorded, and the polish stops with its own reason, never "zero
+        step" (a converged polish's); no trial is evaluated (two batches), and the best is the
+        start."""
+        A = np.array([[1.0, 0.0], [0.0, 1.0], [1.0, 1.0]])
+        base = linear(A, np.array([0.55, 0.47]), np.zeros(3))
+        calls = []
+
+        def residuals(X):
+            calls.append(len(X))
+            return np.full((len(X), 3), np.nan) if len(calls) == 2 else base(X)
+
+        result = polish(residuals, [(0, 1)] * 2, [0.5, 0.5], 5)
+        self.assertEqual(result.stop, "perturbations without a value")
+        self.assertIn(result.stop, STOP_REASONS)
+        self.assertEqual((result.iterations, result.accepted, result.batches), (1, 0, 2))
+        self.assertEqual(result.frozen, ((1, (0, 1)),))
+        self.assertEqual(result.best.kind, "start")
+        self.assertEqual(calls, [1, 2])
+
+    def test_known_good_a_zero_gradient_is_a_zero_step(self):
+        """Residuals that do not depend on the point (every Jacobian column zero, nothing frozen):
+        a zero gradient, so the step is zero and the polish stops as "zero step" after its
+        perturbations, with no trial and nothing frozen."""
+        result = polish(lambda X: np.ones((len(X), 2)), [(0, 1)] * 2, [0.5, 0.5], 5)
+        self.assertEqual((result.stop, result.iterations, result.batches), ("zero step", 1, 2))
+        self.assertEqual(result.frozen, ())
+
+    def test_known_bad_a_singular_undamped_step_is_not_finite(self):
+        """At ``mu = 0`` a zero Jacobian column beside a moving one makes the normal equations
+        singular: the step is not finite, the polish stops as "step not finite" and no trial is
+        evaluated."""
+        A = np.array([[1.0, 0.0], [2.0, 0.0]])
+        result = polish(
+            linear(A, np.array([0.6, 0.3]), np.zeros(2)), [(0, 1)] * 2, [0.55, 0.4], 3, mu=0.0
+        )
+        self.assertEqual(
+            (result.stop, result.iterations, result.batches), ("step not finite", 1, 2)
+        )
+
     def test_the_same_arguments_give_the_same_evaluations(self):
         A = np.array([[1.0, 0.3], [0.2, 1.0], [1.0, 1.0]])
         function = linear(A, np.array([0.58, 0.41]), np.array([0.1, -0.1, 0.0]))
@@ -372,8 +416,12 @@ class Ridge:
         return np.sum(self.residuals(X) ** 2, axis=1)
 
     def starts(self, seed: int) -> np.ndarray:
+        """18 draws of the posterior: a seeded standard-normal stream times the Cholesky factor
+        of ``C`` (unique for a positive-definite matrix, so the draw does not depend on a
+        decomposition's sign conventions)."""
         rng = np.random.default_rng(1000 + seed)
-        return rng.multivariate_normal(self.minimum, self.C, size=default_size(self.D))
+        z = rng.standard_normal((default_size(self.D), self.D))
+        return self.minimum + z @ np.linalg.cholesky(self.C).T
 
     def summary(self) -> Summary:
         """A posterior summary with each parameter's 68% interval of width :attr:`width68`, on a
@@ -418,23 +466,33 @@ class Ridge:
 
 
 class TestRidge(unittest.TestCase):
-    """The agreement rule on the ridge problem at the benchmark's default seeds 1, 2 and 3.
+    """The agreement rule on the ridge problem at the seeds 31, 32 and 33.
 
-    Known-bad (the precondition): the old start rule, without the polish, fails the agreement
-    rule. Measured over the seed triples (1, 2, 3) to (88, 89, 90) it fails in 19 of 30; at (1,
-    2, 3) the best scores 23.90, 24.82 and 27.17 spread 3.27 against the allowed 2 + 0.05 x 23.90
-    = 3.19, and a parameter's best values spread 1.14 times its 68% width. Known-good: the new
-    start rule with the polish meets it (in all 30 of those triples), every swarm's polished best
-    at the minimum's score 21 within 1e-9, and the polish alone, from each of the old rule's three
-    bests, reaches it within 1e-9 too: the minimum's score is ``|e|^2 = 21`` by construction, and
-    the residuals are linear, so forward differences give their matrix up to rounding."""
+    Measured over the seed triples (1, 2, 3) to (88, 89, 90): the old start rule without the
+    polish fails the agreement rule in 21 of 30, the new start rule with the polish meets it in
+    all 30. The seeds are a triple where the old rule's failure has a margin in both of the rule's
+    parts (at the benchmark's default seeds 1, 2 and 3 its score spread exceeds the allowance by
+    only 2%), so the precondition does not rest on the last digits of a swarm.
+
+    Known-bad (the precondition): the old start rule, without the polish, fails. Its best scores
+    24.00, 27.82 and 28.01 spread 4.01 against the allowed 2 + 0.05 x 24.00 = 3.20 (1.25 times),
+    and three parameters' best values spread beyond their 68% widths, the worst (p1, on the ridge)
+    1.47 times; the test asserts both by at least 1.2 times. Known-good: the new start rule with the
+    polish meets it, every swarm's polished best at the minimum's score 21 within 1e-9 (score
+    spread under a hundredth of the allowance, every parameter's under a hundredth of its width),
+    and the polish alone, from each of the old rule's three bests, reaches it within 1e-9 too: the
+    minimum's score is ``|e|^2 = 21`` by construction, and the residuals are linear, so forward
+    differences give their matrix up to rounding."""
+
+    SEEDS = (31, 32, 33)
+    MARGIN = 1.2
 
     @classmethod
     def setUpClass(cls):
         cls.ridge = Ridge()
         with mock.patch.object(swarm_module, "start_velocities", old_start_velocities):
-            cls.old = [cls.ridge.swarm(seed, polished=False) for seed in DEFAULT_SEEDS]
-        cls.new = [cls.ridge.swarm(seed, polished=True) for seed in DEFAULT_SEEDS]
+            cls.old = [cls.ridge.swarm(seed, polished=False) for seed in cls.SEEDS]
+        cls.new = [cls.ridge.swarm(seed, polished=True) for seed in cls.SEEDS]
 
     def test_the_problem_as_stated(self):
         ridge = self.ridge
@@ -449,12 +507,16 @@ class TestRidge(unittest.TestCase):
         result = self.ridge.agreement(self.old)
         self.assertFalse(result.agree)
         self.assertFalse(result.scores_agree)
-        self.assertGreater(result.spread, result.allowed)
-        self.assertTrue(any(not entry.agree for entry in result.parameters))
+        self.assertGreater(result.spread, self.MARGIN * result.allowed)
+        worst = max(entry.spread / entry.width for entry in result.parameters)
+        self.assertGreater(worst, self.MARGIN)
 
     def test_known_good_the_new_start_rule_with_the_polish_agrees(self):
         result = self.ridge.agreement(self.new)
         self.assertTrue(result.agree)
+        self.assertLess(result.spread, 0.01 * result.allowed)
+        for entry in result.parameters:
+            self.assertLess(entry.spread, 0.01 * entry.width)
         for swarm in self.new:
             self.assertAlmostEqual(swarm.best.score, Ridge.MINIMUM, delta=1e-9)
 

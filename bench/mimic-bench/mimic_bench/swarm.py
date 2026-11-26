@@ -25,8 +25,10 @@ velocity is zero; with two, each particle's other is the one other particle, a d
 draws nothing. The starts the benchmark gives are drawn from a posterior that fills a region of a
 few percent of the box, so a first move scaled to the whole box (half the distance to a point
 drawn uniformly in the box, the SPSO 2006 initialisation this rule replaces) throws the particles
-out of that region, where the next ten moves of a small swarm do not bring them back; a velocity
-scaled to the starts' own spread keeps the first move inside it. Starts that coincide give each
+out of that region. A velocity scaled to the starts' own spread bounds the first move by the
+starts' spread: with every start within ``r`` of a point, no coordinate of the first move exceeds
+``(w + 2 c) r`` (the cognitive term is zero then, every particle's own best being its start, and
+the social term's distance is at most ``2r``). Starts that coincide give each
 other a zero velocity, and a swarm whose starts all coincide never moves. Every generation, the
 start batch first, is
 evaluated as one call ``objective_batch(points) -> scores`` on an array of shape (size,

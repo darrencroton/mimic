@@ -49,8 +49,8 @@ own draws, and one inert-coordinate seed per generation (the first 32-bit state 
 ``generations`` words; :func:`mimic_bench.design.proposed_design`). The swarm's starting velocities
 follow the start rule (:func:`mimic_bench.swarm.start_velocities`, version
 :data:`mimic_bench.swarm.START_RULE_VERSION`): half the distance from each start to another
-particle's start, so the first move stays within the few percent of the box the posterior-drawn
-starts fill instead of throwing them across the whole box. Every row runs at the region's
+particle's start, so the first move is bounded by the spread of the posterior-drawn starts (a few
+percent of the box) rather than by the box's width. Every row runs at the region's
 SubSteps value (the drawn SubSteps coordinate is that integer's ``u_SubSteps`` when the spec varies
 SubSteps). A box edge maps to a log-scale parameter's range end within one ULP, as the Sobol
 design's mapping does; nothing bench-side clamps it. Generation ``NN`` (01 the start batch) is the
