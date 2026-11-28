@@ -1,5 +1,6 @@
 """The particle swarm (:mod:`mimic_bench.swarm`): convergence on known minima within the default
-budget, no improvement claimed without moves, reflection at the bounds, and refused arguments.
+budget, no improvement claimed without moves, reflection at the bounds, refused arguments, and the
+ask/tell form's equality with :func:`~mimic_bench.swarm.minimise` and with the loop before it.
 
 The default budget in D dimensions is the benchmark's: ``ceil(10 + 2 sqrt(D))`` particles and 12
 batches (the start batch and 11 moves). For D = 4 that is ceil(10 + 2 x 2) = 14 particles and 14 x
@@ -21,6 +22,7 @@ from mimic_bench.benchmark import DEFAULT_GENERATIONS, default_size  # noqa: E40
 from mimic_bench.swarm import (  # noqa: E402
     ACCELERATION,
     INERTIA,
+    Swarm,
     SwarmError,
     _reflect,
     minimise,
@@ -252,6 +254,166 @@ class TestFirstMove(unittest.TestCase):
 def sphere_13(X: np.ndarray) -> np.ndarray:
     """A shifted sphere in 13 dimensions, its minimum 0.3 from the ball's centre in each."""
     return np.sum((X - 0.2) ** 2, axis=1)
+
+
+def reference_minimise(objective_batch, bounds, size, generations, starts, seed):
+    """:func:`minimise`'s loop as it was written before its ask/tell form, verbatim (less its
+    argument checks), returning the history as ``(generation, particle, point, score)`` tuples and
+    the best's: the independent answer the ask/tell form and :func:`minimise` are compared with."""
+    box = np.asarray(bounds, dtype=np.float64)
+    low, high = box[:, 0], box[:, 1]
+    X = np.array(starts, dtype=np.float64)
+    np.clip(X, low, high, out=X)
+    rng = np.random.default_rng(seed)
+    clamp = swarm_module.VELOCITY_CLAMP * (high - low)
+    V = start_velocities(X, low, high, rng)
+    history = []
+
+    def evaluate(generation):
+        scores = np.asarray(objective_batch(X.copy()), dtype=np.float64).reshape(-1)
+        scores = np.where(np.isnan(scores), math.inf, scores)
+        for particle in range(size):
+            point = tuple(float(value) for value in X[particle])
+            history.append((generation, particle, point, float(scores[particle])))
+        return scores
+
+    scores = evaluate(0)
+    personal = X.copy()
+    personal_score = scores.copy()
+    leader = int(np.argmin(personal_score))
+    for generation in range(1, generations + 1):
+        r1 = rng.random(X.shape)
+        r2 = rng.random(X.shape)
+        V = INERTIA * V
+        V += ACCELERATION * r1 * (personal - X) + ACCELERATION * r2 * (personal[leader] - X)
+        np.clip(V, -clamp, clamp, out=V)
+        X += V
+        _reflect(X, V, low, high)
+        scores = evaluate(generation)
+        better = scores < personal_score
+        personal[better] = X[better]
+        personal_score[better] = scores[better]
+        candidate = int(np.argmin(personal_score))
+        if personal_score[candidate] < personal_score[leader]:
+            leader = candidate
+    return history, min(history, key=lambda entry: entry[3])
+
+
+def as_tuples(result):
+    """A :class:`SwarmResult`'s history and best as plain tuples."""
+    history = [(e.generation, e.particle, e.point, e.score) for e in result.history]
+    best = result.best
+    return history, (best.generation, best.particle, best.point, best.score)
+
+
+def drive(swarm, objective_batch):
+    """Drive a :class:`Swarm` by its ask/tell form to its result."""
+    while (X := swarm.ask()) is not None:
+        swarm.tell(objective_batch(X))
+    return swarm.result()
+
+
+class ReversedDraws(Swarm):
+    """A known-bad ask/tell form: each move draws ``r2`` before ``r1`` (one stream, consumed in
+    another order), otherwise the swarm's own move."""
+
+    def _move(self):
+        X, V = self._X, self._V
+        r2 = self._rng.random(X.shape)
+        r1 = self._rng.random(X.shape)
+        V = INERTIA * V
+        V += ACCELERATION * r1 * (self._personal - X) + ACCELERATION * r2 * (
+            self._personal[self._leader] - X
+        )
+        np.clip(V, -self._clamp, self._clamp, out=V)
+        X += V
+        _reflect(X, V, self._low, self._high)
+        self._V = V
+
+
+class TestAskTell(unittest.TestCase):
+    """The swarm's ask/tell form (:class:`Swarm`): it consumes the random streams as the loop
+    before it did, so a swarm driven by it gives :func:`minimise`'s history and best, and
+    :func:`minimise` (which now drives it) gives the history the loop before it gave
+    (:func:`reference_minimise`)."""
+
+    CASES = [(seed, moves) for seed in range(6) for moves in (0, 1, 4, MOVES)]
+
+    def test_known_good_ask_tell_equals_minimise_and_the_loop_before_it(self):
+        """Rosenbrock (a curved valley, so particles move every generation) and a sphere with
+        NaN beyond u0 > 0.8 (points without a value), D = 4, the default size, 0 to 11 moves."""
+
+        def holed(X):
+            scores = sphere(X)
+            scores[X[:, 0] > 0.8] = np.nan
+            return scores
+
+        for objective in (rosenbrock, holed):
+            for seed, moves in self.CASES:
+                with self.subTest(objective=objective.__name__, seed=seed, moves=moves):
+                    bounds = [(0.0, 1.0)] * D
+                    expected = reference_minimise(
+                        objective, bounds, SIZE, moves, starts(seed), seed
+                    )
+                    swarm = Swarm(bounds, SIZE, moves, starts(seed), seed)
+                    self.assertEqual(as_tuples(drive(swarm, objective)), expected)
+                    result = minimise(objective, bounds, SIZE, moves, starts(seed), seed)
+                    self.assertEqual(as_tuples(result), expected)
+                    self.assertEqual(len(result.history), SIZE * (moves + 1))
+
+    def test_known_bad_another_draw_order_gives_another_history(self):
+        """The same stream consumed in another order (``r2`` before ``r1``) changes the history,
+        so the equality above is a test of the draws' order, not one any ask/tell form passes."""
+        bounds = [(0.0, 1.0)] * D
+        expected = reference_minimise(rosenbrock, bounds, SIZE, 3, starts(0), 0)
+        bad = drive(ReversedDraws(bounds, SIZE, 3, starts(0), 0), rosenbrock)
+        self.assertEqual(as_tuples(bad)[0][:SIZE], expected[0][:SIZE])  # the start batch
+        self.assertNotEqual(as_tuples(bad)[0], expected[0])
+
+    def test_the_interface(self):
+        """``ask`` gives the same copy until told and None when done; ``tell`` takes NaN as +inf;
+        ``result`` before the end, ``tell`` after it and a wrong count are refused."""
+        swarm = Swarm([(0.0, 1.0)] * 2, 3, 1, starts(0, 3, 2), 0)
+        self.assertEqual((swarm.generation, swarm.done), (0, False))
+        first = swarm.ask()
+        first[:] = 9.0  # a copy: the swarm's points are unchanged
+        np.testing.assert_array_equal(swarm.ask(), starts(0, 3, 2))
+        with self.assertRaises(RuntimeError):
+            swarm.result()
+        with self.assertRaisesRegex(SwarmError, "2 scores were told for a batch of 3"):
+            swarm.tell([0.0, 1.0])
+        with self.assertRaises(SwarmError):
+            swarm.tell(["a", "b", "c"])
+        swarm.tell([np.nan, 0.5, 0.25])
+        self.assertEqual(swarm.generation, 1)
+        swarm.tell([1.0, 1.0, 1.0])
+        self.assertTrue(swarm.done)
+        self.assertIsNone(swarm.ask())
+        with self.assertRaises(RuntimeError):
+            swarm.tell([1.0, 1.0, 1.0])
+        result = swarm.result()
+        self.assertEqual(result.history[0].score, math.inf)
+        self.assertEqual((result.best.generation, result.best.particle), (0, 2))
+
+    def test_known_bad_refused_arguments_are_refused_by_the_ask_tell_form_too(self):
+        for kwargs in (
+            {"bounds": [(1, 0)]},
+            {"size": 0},
+            {"generations": -1},
+            {"seed": -1},
+            {"starts": [[0.5]]},
+        ):
+            arguments = {
+                "bounds": [(0, 1)],
+                "size": 2,
+                "generations": 1,
+                "starts": [[0.5]] * 2,
+                "seed": 0,
+                **kwargs,
+            }
+            with self.subTest(**{name: repr(value) for name, value in kwargs.items()}):
+                with self.assertRaises(SwarmError):
+                    Swarm(**arguments)
 
 
 class TestRefusals(unittest.TestCase):

@@ -40,6 +40,10 @@ only and returns the best of them, so ``size x (generations + 1)`` points are ev
 The random draws come from ``numpy.random.default_rng(seed)``: the same arguments and objective
 give the same history.
 
+:class:`Swarm` is the same loop as an ask/tell object (:func:`minimise` drives it): it gives each
+generation's points and is told their scores, so a caller can evaluate the generations itself,
+and the same arguments and scores give the same history, by either.
+
 The benchmark follows each swarm with a local polish from the swarm's best point
 (:func:`mimic_bench.polish.polish`, bounded Levenberg-Marquardt steps on the score's weighted
 residuals), which costs at most ``iterations x (D + 1)`` further evaluations per swarm, ``D`` the
@@ -213,61 +217,150 @@ def minimise(
     Raises:
         SwarmError: If an argument is refused, or the objective gives the wrong number of scores.
     """
-    box = check_bounds(bounds)
-    size = _check_integer(size, "size", 1)
-    generations = _check_integer(generations, "generations", 0)
-    seed = _check_integer(seed, "seed", 0)
-    low, high = box[:, 0], box[:, 1]
-    width = high - low
-    try:
-        X = np.array(starts, dtype=np.float64)
-    except (TypeError, ValueError) as exc:
-        raise SwarmError(f"starts must be points, found {starts!r}") from exc
-    if X.shape != (size, box.shape[0]) or not np.all(np.isfinite(X)):
-        raise SwarmError(
-            f"starts must be {size} finite points of {box.shape[0]} coordinates, found shape "
-            f"{X.shape}"
-        )
-    np.clip(X, low, high, out=X)
-    rng = np.random.default_rng(seed)
-    clamp = VELOCITY_CLAMP * width
-    V = start_velocities(X, low, high, rng)
+    swarm = Swarm(bounds, size, generations, starts, seed)
+    while (X := swarm.ask()) is not None:
+        swarm.tell(_scores(objective_batch, X))
+    return swarm.result()
 
-    history: list[Evaluation] = []
 
-    def evaluate(generation: int) -> np.ndarray:
-        scores = _scores(objective_batch, X)
-        for particle in range(size):
+class Swarm:
+    """:func:`minimise`'s loop as an ask/tell object: :meth:`ask` gives the next generation's
+    points (the start batch first) and :meth:`tell` takes their scores, records them, and makes the
+    next move, so a caller can evaluate a generation however it likes (several swarms' generations
+    in one batch of runs, say) and get the history :func:`minimise` gives for the same arguments
+    and scores.
+
+    The random draws are those of :func:`minimise`, in the same order: the start rule's draws
+    when the object is made, then each move's ``r1`` and ``r2`` when the generation before it is
+    told. No draw is made after the last generation.
+
+    Usage:
+        swarm = Swarm([(0.0, 1.0)] * 4, 14, 11, starts, 0)
+        while (X := swarm.ask()) is not None:
+            swarm.tell(objective_batch(X))
+        result = swarm.result()
+    """
+
+    def __init__(
+        self,
+        bounds: Sequence[Sequence[float]],
+        size: int,
+        generations: int,
+        starts: Sequence[Sequence[float]],
+        seed: int,
+    ):
+        """Set up a swarm with :func:`minimise`'s arguments (less the objective).
+
+        Raises:
+            SwarmError: If an argument is refused.
+        """
+        box = check_bounds(bounds)
+        self._size = _check_integer(size, "size", 1)
+        self._generations = _check_integer(generations, "generations", 0)
+        self._seed = _check_integer(seed, "seed", 0)
+        self._box = box
+        self._low, self._high = box[:, 0], box[:, 1]
+        try:
+            X = np.array(starts, dtype=np.float64)
+        except (TypeError, ValueError) as exc:
+            raise SwarmError(f"starts must be points, found {starts!r}") from exc
+        if X.shape != (self._size, box.shape[0]) or not np.all(np.isfinite(X)):
+            raise SwarmError(
+                f"starts must be {self._size} finite points of {box.shape[0]} coordinates, found "
+                f"shape {X.shape}"
+            )
+        np.clip(X, self._low, self._high, out=X)
+        self._X = X
+        self._rng = np.random.default_rng(self._seed)
+        self._clamp = VELOCITY_CLAMP * (self._high - self._low)
+        self._V = start_velocities(X, self._low, self._high, self._rng)
+        self._history: list[Evaluation] = []
+        self._generation = 0
+        self._personal = X.copy()
+        self._personal_score = np.full(self._size, math.inf)
+        self._leader = 0
+
+    @property
+    def done(self) -> bool:
+        """Whether every generation has been told."""
+        return self._generation > self._generations
+
+    @property
+    def generation(self) -> int:
+        """The generation :meth:`ask` gives (0 for the start batch)."""
+        return self._generation
+
+    def ask(self) -> np.ndarray | None:
+        """The points of the next generation, shape (size, dimensions), a copy (the same points
+        until they are told); None once every generation has been told."""
+        return None if self.done else self._X.copy()
+
+    def tell(self, scores: Sequence[float]) -> None:
+        """Give the scores of the points :meth:`ask` gave, one per point in their order (NaN is
+        taken as ``+inf``), record them, and make the next move.
+
+        Raises:
+            SwarmError: If the scores are not one number per point.
+            RuntimeError: If every generation has been told.
+        """
+        if self.done:
+            raise RuntimeError("the swarm has told every generation; there is no batch to tell")
+        try:
+            values = np.asarray(scores, dtype=np.float64).reshape(-1)
+        except (TypeError, ValueError) as exc:
+            raise SwarmError(f"scores must be numbers, found {scores!r}") from exc
+        if values.shape != (self._size,):
+            raise SwarmError(f"{values.size} scores were told for a batch of {self._size} points")
+        values = np.where(np.isnan(values), math.inf, values)
+        X = self._X
+        for particle in range(self._size):
             point = tuple(float(value) for value in X[particle])
-            history.append(Evaluation(generation, particle, point, float(scores[particle])))
-        return scores
+            self._history.append(
+                Evaluation(self._generation, particle, point, float(values[particle]))
+            )
+        if self._generation == 0:
+            self._personal = X.copy()
+            self._personal_score = values.copy()
+            self._leader = int(np.argmin(self._personal_score))
+        else:
+            better = values < self._personal_score
+            self._personal[better] = X[better]
+            self._personal_score[better] = values[better]
+            candidate = int(np.argmin(self._personal_score))
+            if self._personal_score[candidate] < self._personal_score[self._leader]:
+                self._leader = candidate
+        self._generation += 1
+        if not self.done:
+            self._move()
 
-    scores = evaluate(0)
-    personal = X.copy()
-    personal_score = scores.copy()
-    leader = int(np.argmin(personal_score))
-    for generation in range(1, generations + 1):
-        r1 = rng.random(X.shape)
-        r2 = rng.random(X.shape)
+    def _move(self) -> None:
+        """One move of every particle (the update, the clamp and the reflection)."""
+        X, V = self._X, self._V
+        r1 = self._rng.random(X.shape)
+        r2 = self._rng.random(X.shape)
         V = INERTIA * V
-        V += ACCELERATION * r1 * (personal - X) + ACCELERATION * r2 * (personal[leader] - X)
-        np.clip(V, -clamp, clamp, out=V)
+        V += ACCELERATION * r1 * (self._personal - X) + ACCELERATION * r2 * (
+            self._personal[self._leader] - X
+        )
+        np.clip(V, -self._clamp, self._clamp, out=V)
         X += V
-        _reflect(X, V, low, high)
-        scores = evaluate(generation)
-        better = scores < personal_score
-        personal[better] = X[better]
-        personal_score[better] = scores[better]
-        candidate = int(np.argmin(personal_score))
-        if personal_score[candidate] < personal_score[leader]:
-            leader = candidate
+        _reflect(X, V, self._low, self._high)
+        self._V = V
 
-    best = min(history, key=lambda entry: entry.score)  # the first on a tie
-    return SwarmResult(
-        history=tuple(history),
-        best=best,
-        size=size,
-        generations=generations,
-        seed=seed,
-        bounds=tuple((float(a), float(b)) for a, b in box),
-    )
+    def result(self) -> SwarmResult:
+        """The swarm's result, as :func:`minimise` returns it.
+
+        Raises:
+            RuntimeError: If a generation has not been told.
+        """
+        if not self.done:
+            raise RuntimeError("the swarm has generations not yet told")
+        best = min(self._history, key=lambda entry: entry.score)  # the first on a tie
+        return SwarmResult(
+            history=tuple(self._history),
+            best=best,
+            size=self._size,
+            generations=self._generations,
+            seed=self._seed,
+            bounds=tuple((float(a), float(b)) for a, b in self._box),
+        )
