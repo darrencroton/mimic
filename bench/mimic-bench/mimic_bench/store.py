@@ -2273,20 +2273,29 @@ def run_round(
     order (with the same ``reuse_failures``). A key shared by several sets is reported, in the
     first set that maps to it, as it was processed, and in each later set as reused (or failed).
 
-    The differences are confined to a shared key whose run fails in the round. Here it is run
-    once; its record's ``rows`` are every ``(set, row)`` of the round that maps to it; and each
-    later set reports it failed with the first set's reason. Set by set, the later sets differ by
-    ``reuse_failures``:
+    The differences are confined to a shared key that fails in the round. In every case it is
+    processed once here, and each later set reports it failed with the first set's reason. How the
+    set-by-set calls differ depends on how it failed:
 
-    * without it, a later set re-runs the key while its latest attempt is ``unverified`` (a first
-      failure), adding a further attempt and its own rows and reporting that re-run's failure, and
-      skips it as failed, adding no rows, once it is ``failed``;
-    * with it (the benchmark's setting), a later set reuses the failure without running it or
-      adding its rows, so the record's ``rows`` are the first set's only, and its reason is the
-      stored failure followed by ``reused as a failure, not re-run``.
+    * Its run failed (Mimic's exit status, a failed check, a timeout), recorded ``unverified``.
+      Here its record's ``rows`` are every ``(set, row)`` of the round that maps to it. Set by
+      set, a later set with ``reuse_failures`` (the benchmark's setting) reuses the failure without
+      running it or adding its rows, so the record lists the first set's rows only and the reason
+      ends ``reused as a failure, not re-run``; without ``reuse_failures`` it re-runs the key as a
+      further attempt, adding its own rows and reporting that re-run's failure (a failing re-run is
+      recorded ``failed``, and is then skipped as below by any set after it).
+    * It is recorded ``failed`` (:meth:`StoreCommand.failed_here`): its reduction under the round's
+      reducer set failed (``failed_reduction``), or its run failed again after an earlier run
+      failure, or its commit or version differed, or an input changed during it (the last two
+      also stop the round). Here, too, its record's ``rows`` are the round's every
+      ``(set, row)``. Set by set, a later set skips it as failed under either
+      ``reuse_failures``, adding no rows (the record lists the first set's rows only), its reason
+      ending ``skipped, --retry-failed re-runs it``.
+    * A Python exception was raised while it was processed. Whatever its processing wrote stands,
+      usually no record, so no rows. Set by set, a later set would process it again.
 
-    A key that had failed before the round and is skipped, or reused as a failure, adds no rows,
-    here as set by set.
+    A key that had failed before the round and is skipped, or reused as a failure, is processed
+    without a new attempt and adds no rows, here as set by set.
 
     A key that fails (or a Python exception raised while processing it) fails only its rows: it
     is :data:`KEY_FAILED` in each set mapping to it, never in ``errors``, and the round goes on.

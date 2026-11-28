@@ -2854,57 +2854,91 @@ class TestRunRound(StoreCase):
         self.assertEqual(result.status, 2)
 
     def test_known_bad_a_shared_key_that_fails_runs_once_unlike_set_by_set_runs(self):
-        """F1 (in ``r-a`` and ``r-b``) exits 1. The round runs it once, reports it failed in both
+        """F1 (in ``r-a`` and ``r-b``) fails, in two ways: its run exits 1 (``exit1``, recorded
+        ``unverified``), or its reduction fails (``bad_unit``, recorded ``failed`` with
+        ``failed_reduction``). Each way, the round processes it once, reports it failed in both
         sets with ``r-a``'s reason (``r-c`` stays OK) and records the round's rows of F1 (worked by
-        hand: ``r-a-0001`` and ``r-b-0000``). Set by set, the stated differences: without
-        ``reuse_failures``, ``r-b`` re-runs it (a second attempt) and adds its row; with
-        ``reuse_failures``, as the benchmark calls it, it runs once too, but ``r-b`` adds no row
-        (the record lists ``r-a-0001`` only) and its reason is the stored failure, reused."""
+        hand: ``r-a-0001`` and ``r-b-0000``). Set by set, the stated differences, worked by hand
+        from the store's rules:
+
+        * ``exit1`` without ``reuse_failures``: ``r-b`` re-runs it (two runs, two attempts) and
+          adds its row; with ``reuse_failures``: one run, ``r-b`` adds no row (``r-a-0001`` only)
+          and its reason ends ``reused as a failure, not re-run``;
+        * ``bad_unit`` under either ``reuse_failures``: one run, ``r-b`` skips it as failed, adds
+          no row, and its reason ends ``skipped, --retry-failed re-runs it``.
+        """
         spec = self.spec()
         keys = self.point_keys(spec)
-        self.mode(f"exit1@{keys['F1']}")
-        result = self.run_round(spec, self.round_sets(spec))
-        self.assertEqual(self.logged_keys().count(keys["F1"]), 1)
-        self.assertEqual(len(self.record(keys["F1"])["attempts"]), 1)
-        self.assertEqual(result.sets["r-a"].keys[keys["F1"]].outcome, "failed")
-        self.assertEqual(result.sets["r-b"].keys[keys["F1"]].outcome, "failed")
-        self.assertEqual(
-            result.sets["r-b"].keys[keys["F1"]].reason, result.sets["r-a"].keys[keys["F1"]].reason
-        )
-        self.assertIn("exit status 1", result.sets["r-a"].keys[keys["F1"]].reason)
         both = [["r-a", "r-a-0001"], ["r-b", "r-b-0000"]]
-        self.assertEqual(self.record(keys["F1"])["rows"], both)
-        self.assertEqual(
-            {name: run.status for name, run in result.sets.items()},
-            {"r-a": 2, "r-b": 2, "r-c": 0},
-        )
+        first = [["r-a", "r-a-0001"]]
+        reused = "reused as a failure, not re-run"
+        skipped = "skipped, --retry-failed re-runs it"
+        # Per fault: the round's recorded status and reason text, then per reuse_failures the
+        # set-by-set runs (and attempts), record rows and the end of r-b's reason (None: neither).
+        faults = {
+            "exit1": (
+                "unverified",
+                "exit status 1",
+                {False: (2, both, None), True: (1, first, reused)},
+            ),
+            "bad_unit": (
+                "failed",
+                "reduction failed",
+                {False: (1, first, skipped), True: (1, first, skipped)},
+            ),
+        }
         quiet = lambda _: None  # noqa: E731
-        expected = {False: (2, both), True: (1, [["r-a", "r-a-0001"]])}
-        for reuse_failures, (runs, rows) in expected.items():
-            with self.subTest(reuse_failures=reuse_failures):
-                self.store.rename(self.base / f"store-{reuse_failures}")
-                (self.root / FAKE_MIMIC_RUNS).unlink()
-                by_set = {}
-                for entry in self.round_sets(spec)[:2]:
-                    store_module.store_proposed_set(
-                        spec, entry.name, entry.design, entry.provenance, quiet
-                    )
-                    by_set[entry.name] = store_module.run_set(
-                        spec,
-                        entry.name,
-                        reuse_failures=reuse_failures,
-                        report=quiet,
-                        **ROUND_ARGUMENTS,
-                    )
-                self.assertEqual(self.logged_keys().count(keys["F1"]), runs)
-                self.assertEqual(len(self.record(keys["F1"])["attempts"]), runs)
-                self.assertEqual(self.record(keys["F1"])["rows"], rows)
-                later = by_set["r-b"].keys[keys["F1"]]
-                self.assertEqual(later.outcome, "failed")
-                if reuse_failures:
-                    self.assertTrue(later.reason.endswith("reused as a failure, not re-run"))
-                else:
-                    self.assertNotIn("reused as a failure", later.reason)
+
+        def fresh_store(label: str) -> None:
+            if self.store.exists():
+                self.store.rename(self.base / f"store-{label}")
+            log = self.root / FAKE_MIMIC_RUNS
+            if log.exists():
+                log.unlink()
+
+        for fault, (status, text, by_reuse) in faults.items():
+            with self.subTest(fault=fault):
+                fresh_store(f"before-{fault}")
+                self.mode(f"{fault}@{keys['F1']}")
+                result = self.run_round(spec, self.round_sets(spec))
+                self.assertEqual(self.logged_keys().count(keys["F1"]), 1)
+                record = self.record(keys["F1"])
+                self.assertEqual((len(record["attempts"]), record["status"]), (1, status))
+                self.assertEqual(record["rows"], both)
+                failed_a = result.sets["r-a"].keys[keys["F1"]]
+                failed_b = result.sets["r-b"].keys[keys["F1"]]
+                self.assertEqual((failed_a.outcome, failed_b.outcome), ("failed", "failed"))
+                self.assertEqual(failed_b.reason, failed_a.reason)
+                self.assertIn(text, failed_a.reason)
+                self.assertEqual(
+                    {name: run.status for name, run in result.sets.items()},
+                    {"r-a": 2, "r-b": 2, "r-c": 0},
+                )
+            for reuse_failures, (runs, rows, ending) in by_reuse.items():
+                with self.subTest(fault=fault, reuse_failures=reuse_failures):
+                    fresh_store(f"{fault}-{reuse_failures}")
+                    by_set = {}
+                    for entry in self.round_sets(spec)[:2]:
+                        store_module.store_proposed_set(
+                            spec, entry.name, entry.design, entry.provenance, quiet
+                        )
+                        by_set[entry.name] = store_module.run_set(
+                            spec,
+                            entry.name,
+                            reuse_failures=reuse_failures,
+                            report=quiet,
+                            **ROUND_ARGUMENTS,
+                        )
+                    self.assertEqual(self.logged_keys().count(keys["F1"]), runs)
+                    self.assertEqual(len(self.record(keys["F1"])["attempts"]), runs)
+                    self.assertEqual(self.record(keys["F1"])["rows"], rows)
+                    later = by_set["r-b"].keys[keys["F1"]]
+                    self.assertEqual(later.outcome, "failed")
+                    if ending is None:
+                        self.assertNotIn(reused, later.reason)
+                        self.assertNotIn(skipped, later.reason)
+                    else:
+                        self.assertTrue(later.reason.endswith(ending), later.reason)
 
     def test_known_bad_an_exception_processing_a_key_is_that_keys_failure(self):
         """A Python exception raised while F2 is processed fails F2 only (``r-b``), the round
