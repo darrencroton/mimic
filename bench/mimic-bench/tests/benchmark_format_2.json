@@ -1,13 +1,13 @@
 {
   "format_version": 2,
   "spec": {
-    "source": "/private/var/folders/mw/53tcw7cn0ng7lm248lq60tvhlhmg9l/T/pm-sandbox-pm-child-campaign-calibration-n12f-search-810c97/mimic-bench-test-dpmmc8l4/spec.yaml",
+    "source": "/path/to/spec.yaml",
     "sha256": "685fb2b7c395173da271ba787f7d7839c1d9b847abd74506c4a07d915209266a"
   },
   "reducer_set_identity": "65d72204d344aefb2a3a748439b32e9e1d1b78479bdf7b590cb21d009ee35e79",
   "fit_definition": {
     "name": "mini fit",
-    "source": "/private/var/folders/mw/53tcw7cn0ng7lm248lq60tvhlhmg9l/T/pm-sandbox-pm-child-campaign-calibration-n12f-search-810c97/mimic-bench-test-dpmmc8l4/fit.yaml",
+    "source": "/path/to/fit.yaml",
     "sha256": "5cc9689f94ee0099f61583a6b91023cf654569fc305fa69f217e2ee61d769d79",
     "identity": "f7a925ac4f710b2d902da4f02374b0f641d034289b948403a595721439f50e9f",
     "implausibility_cut": 3.0

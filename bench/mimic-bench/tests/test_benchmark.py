@@ -31,6 +31,7 @@ import os
 import re
 import shutil
 import sys
+import time
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -1440,7 +1441,8 @@ class TestBenchmarkCommand(BenchmarkCase):
     def test_known_good_format_3_end_to_end_then_every_run_reused(self):
         """Three searches of 5 particles and 1 batch, each polishing two starts for at most two
         iterations: benchmark.json is format 3. Its settings drop polish_iterations and record the
-        search's settings (the polish start rule's version, k, separation, floors and metric) and
+        search's settings (the polish start rule's version, k, separation, floors and metric
+        version, :data:`mimic_bench.search.GATE_METRIC_VERSION`) and
         the polish's (method, version, constants and caps). Each search records its polish starts
         (each one of its own swarm points), its shortfall, each start's polish (sets -k<j>-p01 to
         -pNN, numbered without a gap, their inert seeds, its batches, runs, iteration records and
@@ -1465,7 +1467,7 @@ class TestBenchmarkCommand(BenchmarkCase):
                 "separation": 0.25,
                 "width_floor": 0.05,
                 "unit_floor": 0.05,
-                "metric": "max over judged parameters of |delta u| / max(68% width, width floor)",
+                "metric_version": 1,
             },
         )
         self.assertEqual(
@@ -1602,9 +1604,11 @@ class TestBenchmarkCommand(BenchmarkCase):
 
     def test_the_set_hashes_and_names_worked_out(self):
         """<g> and <p>: the first 12 hex digits of the SHA-256 of the canonical JSON written out
-        here; <p> takes no k and no cap, while the settings hash covers both; a polish set name at
-        the largest seed, start 4 and batch 81 is 34 characters; a batch outside 01 to 99 is
-        refused."""
+        here. <p> covers exactly <g>, the polish's method, version and constants, the start rule's
+        version, separation and floors, the width threshold and the posterior's SHA-256: it takes
+        no k, no cap and no metric version (a new metric version leaves it unchanged, while the
+        settings hash covers k, the caps and the metric version). A polish set name at the largest
+        seed, start 4 and batch 81 is 34 characters; a batch outside 01 to 99 is refused."""
         g = swarm_hash("f" * 64, "a" * 64, "b" * 64, 3, 2, [(0.0, 1.0)])
         text = (
             '{"fit_identity":"' + "f" * 64 + '","posterior_sha256":"' + "b" * 64 + '",'
@@ -1618,12 +1622,14 @@ class TestBenchmarkCommand(BenchmarkCase):
             '"fit_radius_cap":0.3,"fit_radius_factor":2.0,"ladder":[0.25,0.5,1.0,2.0],'
             '"min_fit_factor":2,"poise_threshold":0.25,"rung_floor":0.01,"small_gain":0.005,'
             '"small_gain_iterations":3},"method":"trr","version":1},'
-            '"posterior_sha256":"' + "b" * 64 + '","start_rule":{"metric":"max over judged '
-            'parameters of |delta u| / max(68% width, width floor)","separation":1.0,'
+            '"posterior_sha256":"' + "b" * 64 + '","start_rule":{"separation":1.0,'
             '"unit_floor":0.05,"version":1,"width_floor":0.05},"swarm_sha256_12":"' + g + '",'
             '"width_threshold":0.8}'
         )
         self.assertEqual(p, sha256_bytes(text.encode())[:12])
+        with mock.patch.object(benchmark_module, "GATE_METRIC_VERSION", 2):
+            self.assertEqual(benchmark_module.polish_hash(g, "b" * 64, 0.8, 1.0), p)
+            self.assertEqual(benchmark_module.search_settings(3, 1.0)["metric_version"], 2)
         self.assertNotEqual(p, benchmark_module.polish_hash(g, "b" * 64, 0.8, 0.5))
         self.assertNotEqual(p, benchmark_module.polish_hash(g, "b" * 64, 0.7, 1.0))
         name = polish_set_name(p, 9999999999, 4, 81)
@@ -1648,7 +1654,22 @@ class TestBenchmarkCommand(BenchmarkCase):
             )
             for starts, runs in ((3, 240), (4, 240), (3, 239))
         }
-        self.assertEqual(len(hashes), 3)
+        with mock.patch.object(benchmark_module, "GATE_METRIC_VERSION", 2):
+            hashes.add(
+                benchmark_module.settings_hash(
+                    "a" * 64,
+                    "b" * 64,
+                    "e" * 64,
+                    (1, 2, 3),
+                    3,
+                    2,
+                    {"score_margin": 2.0},
+                    {"executable_sha256": "c" * 64},
+                    benchmark_module.search_settings(3, 1.0),
+                    benchmark_module.polish_settings(40, 240),
+                )
+            )
+        self.assertEqual(len(hashes), 4)
 
     def test_readers_accept_formats_2_and_3_only(self):
         """``check --benchmark``'s reader takes the written format-3 file and the same file
@@ -2429,8 +2450,12 @@ class TestSearchControls(BenchmarkCase):
     def test_c4_the_same_inputs_give_the_same_bytes(self):
         """C4. The benchmark from nothing twice (a fresh store between, the same inputs at the same
         paths) writes the same benchmark.json bytes, the second time at another worker count, and
-        makes the same number of runs. Known-bad: other seeds write other bytes, so the
-        comparison tells files apart."""
+        makes the same number of runs.
+
+        Known-bad: an implementation whose output varies between runs of identical inputs (here a
+        writer that also records when it wrote, as a wall-clock time would): run twice on the same
+        store with the same arguments, its two files fail the same byte comparison. A sensitivity
+        check besides: other seeds write other bytes."""
         runs = self.runs_logged()
         first, _ = self.written()
         made = self.runs_logged() - runs
@@ -2442,6 +2467,21 @@ class TestSearchControls(BenchmarkCase):
         [path] = self.benchmark_files()
         self.assertEqual(path.read_bytes(), first)
         self.assertEqual(self.runs_logged() - runs, made)
+
+        real = benchmark_module.benchmark_document
+
+        def stamped(*arguments, **keywords):
+            return {**real(*arguments, **keywords), "written_ns": time.monotonic_ns()}
+
+        varying = []
+        with mock.patch.object(benchmark_module, "benchmark_document", stamped):
+            for _ in range(2):
+                status, out, err = self.main(*self.CONTROL, "--workers", "1")
+                self.assertEqual(status, 0, err + out)
+                varying.append(path.read_bytes())
+        self.assertNotEqual(varying[0], varying[1])
+        self.assertNotEqual(varying[0], first)
+        # A sensitivity check of the comparison, not a determinism control: other inputs.
         other, _ = self.written("--seeds", "4,5,6")
         self.assertNotEqual(other, first)
 

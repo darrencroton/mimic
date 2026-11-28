@@ -27,10 +27,12 @@ import what they need from here. It holds what a shared fixture module would:
 * :func:`save_fixture_emulator` fits an emulator of a spec's inputs to analytic functions of them
   and saves it in the spec's store, for the tests that need a stored emulator with known inputs.
 * :data:`BENCHMARK_FORMAT_2` is a real ``benchmark.json`` of format 2, written by the benchmark
-  before format 3 (its histories cut to one swarm point and one polish point each; every other
-  field as written), whose layout :func:`key_paths` reads and :func:`layout_differences` compares;
-  :func:`as_format_2` rewrites a format-3 document in that layout, so the readers' acceptance of
-  format 2 is tested on a file of the identities a test's own store holds.
+  before format 3 (its histories cut to one swarm point and one polish point each, and the spec's
+  and fit definition's ``source`` respelled ``/path/to/spec.yaml`` and ``/path/to/fit.yaml`` in
+  place of the writer's temporary directory; every other field as written), whose layout
+  :func:`key_paths` reads and :func:`layout_differences` compares; :func:`as_format_2` rewrites a
+  format-3 document in that layout, so the readers' acceptance of format 2 is tested on a file of
+  the identities a test's own store holds.
 """
 
 import copy

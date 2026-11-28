@@ -103,7 +103,7 @@ search reads only its own runs and a run's value is its key's.
 of the canonical JSON of the fit-definition identity, the region and posterior files' SHA-256 and
 the swarm's own settings (size, generations, bounds and the particle start rule's version);
 ``<p>`` (:func:`polish_hash`) covers ``<g>``, the polish's method, version and constants, the
-polish start rule's version, separation, floors and metric, the width threshold (which sets the
+polish start rule's version, separation and floors, the width threshold (which sets the
 constrained parameters) and the posterior's SHA-256. ``<p>`` leaves out ``k`` and the polish's
 caps: start ``j``'s batches depend on neither (the first ``j`` starts are the same for every larger
 ``k``, and a cap decides only where a polish stops, at the end of an iteration), so a benchmark of
@@ -171,51 +171,50 @@ The command (:func:`benchmark_command`, ``mimic-bench.py benchmark --spec S --fi
 below 1, and, before any run, a region directory without ``region.json``, ``posterior.json`` and
 ``posterior-draws.npz`` (``region --posterior`` writes them), a region of another fit definition or
 emulator, a posterior of another format version than :data:`mimic_bench.posterior.FORMAT_VERSION`
-(refit the emulator and compute a new region with ``--posterior``) or whose recorded region or
-draws file is not the one on disk, a region recorded for another spec file (its SHA-256) or another
+(refit the emulator and compute a new region with ``--posterior``) or whose recorded region or draws
+file is not the one on disk, a region recorded for another spec file (its SHA-256) or another
 reducer-set identity than the spec now gives, a region SubSteps value the spec's rows cannot carry,
 an emulator that is not stored and verified, and a stale emulator: one whose recorded training
 identity is not the one its recorded training sets give now under the current code
 (:func:`mimic_bench.region.emulator_training`, the check a region applies when it is computed: a
-changed run, reduction, column transform or training code), the identity and both values named
-(the region's fit-definition identity is checked against the current one, which hashes the fit
-code, too). It runs three searches in lockstep rounds, chooses the best of all (the lowest score;
-the earlier search on a tie), labels it by the consistency rule, breaks its score down over the
-fit's statistics, and judges agreement over the parameters :func:`mimic_bench.posterior.classify`
-flags constrained (degenerate or not), from the posterior's draws re-summarised at the posterior's
-levels with the thresholds given, over the searched parameters only (:func:`posterior_classes`).
-It writes ``<store>/benchmarks/<fit id>-<settings hash>/benchmark.json`` holding the store lock,
-the settings hash the first 12 hex digits of the SHA-256 of the canonical JSON of the region and
-posterior files' SHA-256, the emulator, the seeds, size, generations, the particle start rule's
-version, the search's settings (the polish start rule's version, ``k``, separation, floors and
-metric), the polish's (method, version, constants and caps) and the thresholds, and what fixes its
-runs and scores (``run_keys_from``): the executable's SHA-256, ``inputs_sha256`` (the tree files
-and scale factors), the reducer-set identity and the scoring code's SHA-256 (:func:`settings_hash`),
-so another ``k``, a rebuilt Mimic, changed trees, a reducer edit or an edited column transform
-write a new directory rather than replacing a ``benchmark.json`` of other searches, runs or scores;
-a rebuild or changed trees then need new ``--seeds``, and a reducer edit or an edited column
-transform a refitted emulator and a recomputed region (see above). Each input file (the spec,
-fit-definition, region, posterior and draws files) is recorded beside its SHA-256 by one canonical
-spelling (:func:`canonical_spelling`: resolved, each component as its parent directory lists it,
-relative to the store when inside it), so a rerun naming the same files through other spellings
-writes the same bytes. ``benchmarks/`` is outside the store's manifest (which covers ``runs/`` and
-``designs/``): the file records the SHA-256 of the spec, fit-definition, region, posterior and draws
-files. Its content is deterministic in its inputs (no wall time, no worker count, no round count,
-no per-invocation outcome), so a rerun replaces it with the same bytes and a SHA-256 citing it
-stays valid. It holds, in layout :data:`BENCHMARK_FORMAT_VERSION`, the best run's key, unit
-coordinates and parameter values (the held-back comparison is the ``check`` command's) with its
-seed, phase, generation (null for a polish point), start, batch and role; every identity, setting
-and seed; and per search its swarm's sets and inert seeds, its polish starts (with any shortfall),
-each polish's record (its sets, inert seeds, batches, evaluations, runs counted toward the cap,
-final radius, best, every iteration's record and the stop record: the reason, the radius, the
-predicted decrease at the top rung, the last three realised decreases, the poised flag, the
-valued fit size, the held parameters and the projected gradient), its best and where it came
-from, its failures and its history, in canonical order (the swarm by generation and row, then
-each start by batch and row; ``failed_runs`` in the same order, search by search). Its readers
-(``check``, ``confirm`` and ``report``) accept the layouts :data:`READABLE_BENCHMARK_FORMATS`; the
-fields they read mean the same in each. It exits 0 when every run succeeded and 2, its output still
-written, when any run failed; 2, ``benchmark.json`` not written, when a round stops or is
-interrupted.
+changed run, reduction, column transform or training code), the identity and both values named (the
+region's fit-definition identity is checked against the current one, which hashes the fit code,
+too). It runs three searches in lockstep rounds, chooses the best of all (the lowest score; the
+earlier search on a tie), labels it by the consistency rule, breaks its score down over the fit's
+statistics, and judges agreement over the parameters :func:`mimic_bench.posterior.classify` flags
+constrained (degenerate or not), from the posterior's draws re-summarised at the posterior's levels
+with the thresholds given, over the searched parameters only (:func:`posterior_classes`). It writes
+``<store>/benchmarks/<fit id>-<settings hash>/benchmark.json`` holding the store lock, the settings
+hash the first 12 hex digits of the SHA-256 of the canonical JSON of the region and posterior files'
+SHA-256, the emulator, the seeds, size, generations, the particle start rule's version, the search's
+settings (the polish start rule's version, ``k``, separation, floors and metric version), the
+polish's (method, version, constants and caps) and the thresholds, and what fixes its runs and
+scores (``run_keys_from``): the executable's SHA-256, ``inputs_sha256`` (the tree files and scale
+factors), the reducer-set identity and the scoring code's SHA-256 (:func:`settings_hash`), so
+another ``k``, a rebuilt Mimic, changed trees, a reducer edit or an edited column transform write a
+new directory rather than replacing a ``benchmark.json`` of other searches, runs or scores; a
+rebuild or changed trees then need new ``--seeds``, and a reducer edit or an edited column transform
+a refitted emulator and a recomputed region (see above). Each input file (the spec, fit-definition,
+region, posterior and draws files) is recorded beside its SHA-256 by one canonical spelling
+(:func:`canonical_spelling`: resolved, each component as its parent directory lists it, relative to
+the store when inside it), so a rerun naming the same files through other spellings writes the same
+bytes. ``benchmarks/`` is outside the store's manifest (which covers ``runs/`` and ``designs/``):
+the file records the SHA-256 of the spec, fit-definition, region, posterior and draws files. Its
+content is deterministic in its inputs (no wall time, no worker count, no round count, no
+per-invocation outcome), so a rerun replaces it with the same bytes and a SHA-256 citing it stays
+valid. It holds, in layout :data:`BENCHMARK_FORMAT_VERSION`, the best run's key, unit coordinates
+and parameter values (the held-back comparison is the ``check`` command's) with its seed, phase,
+generation (null for a polish point), start, batch and role; every identity, setting and seed; and
+per search its swarm's sets and inert seeds, its polish starts (with any shortfall), each polish's
+record (its sets, inert seeds, batches, evaluations, runs counted toward the cap, final radius,
+best, every iteration's record and the stop record: the reason, the radius, the predicted decrease
+at the top rung, the last three realised decreases, the poised flag, the valued fit size, the held
+parameters and the projected gradient), its best and where it came from, its failures and its
+history, in canonical order (the swarm by generation and row, then each start by batch and row;
+``failed_runs`` in the same order, search by search). Its readers (``check``, ``confirm`` and
+``report``) accept the layouts :data:`READABLE_BENCHMARK_FORMATS`; the fields they read mean the
+same in each. It exits 0 when every run succeeded and 2, its output still written, when any run
+failed; 2, ``benchmark.json`` not written, when a round stops or is interrupted.
 
 The held-back check (:func:`check`, D4 item 7). A check definition
 (:func:`mimic_bench.fit_definition.load_check_definition`) holds held-back statistics only and is
@@ -355,6 +354,7 @@ from mimic_bench.region import REGION_JSON, RegionError, emulator_training, read
 from mimic_bench.search import (
     DEFAULT_SEPARATION,
     DEFAULT_STARTS,
+    GATE_METRIC_VERSION,
     POLISH_START_RULE_VERSION,
     UNIT_FLOOR,
     WIDTH_FLOOR,
@@ -460,12 +460,6 @@ DEFAULT_POLISH_MAX_RUNS = MAX_RUNS
 
 SWARM, POLISH = "swarm", "polish"
 """An evaluation's ``phase``: a swarm generation's or a polish's."""
-
-GATE_METRIC = "max over judged parameters of |delta u| / max(68% width, width floor)"
-"""The polish start rule's distance, as the settings record it: the agreement's gate metric in
-unit coordinates over the judged parameters (those classified constrained, all when none is),
-each width the posterior's 68% interval width as a fraction of the searched range
-(:func:`mimic_bench.search.gate_distance`). Its definition is part of the start rule's version."""
 
 LOCKSTEP = "lockstep"
 ONE_AFTER_ANOTHER = "one after another"
@@ -1787,14 +1781,15 @@ class SwarmRun:
 
 def search_settings(starts: int, separation: float) -> dict[str, Any]:
     """The polish start rule's settings as ``benchmark.json`` records them under ``search``: its
-    version, ``k``, separation, floors and metric."""
+    version, ``k``, separation, floors and metric version
+    (:data:`mimic_bench.search.GATE_METRIC_VERSION`, the version of the distances it judges by)."""
     return {
         "start_rule_version": POLISH_START_RULE_VERSION,
         "starts": int(starts),
         "separation": float(separation),
         "width_floor": WIDTH_FLOOR,
         "unit_floor": UNIT_FLOOR,
-        "metric": GATE_METRIC,
+        "metric_version": GATE_METRIC_VERSION,
     }
 
 
@@ -1850,10 +1845,12 @@ def polish_hash(
 ) -> str:
     """``<p>``: the first 12 hex digits of the SHA-256 of the canonical JSON of ``<g>``
     (:func:`swarm_hash`), the polish's method, version and constants, the polish start rule's
-    version, separation, floors and metric, the width threshold (which classifies the parameters
-    the start rule judges) and the posterior's SHA-256 (whose widths it divides by). It leaves out
-    ``k`` and the polish's caps: start ``j``'s batches are the same for every ``k`` and caps (see
-    the module docstring), so benchmarks that differ only in them share their sets."""
+    version, separation and floors, the width threshold (which classifies the parameters the start
+    rule judges) and the posterior's SHA-256 (whose widths it divides by), and nothing else. It
+    leaves out ``k`` and the polish's caps: start ``j``'s batches are the same for every ``k`` and
+    caps (see the module docstring), so benchmarks that differ only in them share their sets. The
+    distances the start rule judges by are covered by its version (a new metric version takes a
+    new start rule version, :data:`mimic_bench.search.GATE_METRIC_VERSION`)."""
     document = {
         "swarm_sha256_12": swarm_hash12,
         "posterior_sha256": posterior_sha256,
@@ -1864,7 +1861,6 @@ def polish_hash(
             "separation": float(separation),
             "width_floor": WIDTH_FLOOR,
             "unit_floor": UNIT_FLOOR,
-            "metric": GATE_METRIC,
         },
     }
     return hashlib.sha256(canonical_json(document).encode("utf-8")).hexdigest()[:12]

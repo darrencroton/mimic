@@ -99,6 +99,11 @@ POLISH_START_RULE_VERSION = 1
 distances and floors. A change to any of them changes which points a search polishes, so it takes
 a new version."""
 
+GATE_METRIC_VERSION = 1
+"""The version of the distances the polish start rule judges candidates by (:func:`gate_distance`
+and :func:`unit_distance`). A change to either takes a new version of this and, since it changes
+which points a search polishes, of :data:`POLISH_START_RULE_VERSION` too."""
+
 DEFAULT_STARTS = 3
 """The polished starts per search, ``k``, by default."""
 
