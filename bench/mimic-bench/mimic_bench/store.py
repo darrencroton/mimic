@@ -138,8 +138,9 @@ and the executable, the template, ``simulation_info.yaml``, the scale-factor lis
 helpers are hashed; after each run and after the command they are checked again, and any change
 stops the command (exit 2), so an executable swapped mid-command cannot mislabel runs.
 
-The manifest is written (temp file and rename) after each run and at the end of each command. It
-is not verified when a command starts: a crash can leave it one run behind.
+The manifest is written (temp file and rename) after each run and at the end of each command (and
+once after a round's sets are stored, :func:`run_round`). It is not verified when a command
+starts: a crash can leave it one run behind.
 
 A command holds ``<store>/.lock``, created with ``O_EXCL``, and removes it when it ends, interrupted
 or not. An existing lock refuses the command (:class:`StoreLockedError`); a stale lock, left only
@@ -161,7 +162,10 @@ In-process entries. :func:`store_proposed_set` takes the lock, stores a proposed
 the manifest and releases the lock, for a caller that does not hold it. :func:`run_set` is the
 ``run`` command on an already loaded spec (one built in memory with another box, say), returning
 beside the exit status each design row's run key and each key's outcome (verified, reused, or
-failed with its reason); :func:`run_command` loads the spec and calls it.
+failed with its reason); :func:`run_command` loads the spec and calls it. :func:`run_round` stores
+and runs several proposed sets as one round under one lock: it checks every set before writing
+any, stores them with one manifest write, then runs each distinct key of the round once, with
+:func:`run_set`'s per-key rules, returning one :class:`SetRun` per set (:class:`RoundRun`).
 
 Usage:
     status = run_command(spec_path, repo_root, "design", workers=8, timeout_s=900.0, keep=None)
@@ -290,8 +294,9 @@ class StoreError(RuntimeError):
 
 
 class PlannedKeysChanged(StoreError):
-    """:func:`run_set` would plan its run keys with another executable, inputs or reducer set
-    than its caller requires (``expected_planned_with``); nothing was run. Exit status 2."""
+    """:func:`run_set` (or :func:`run_round`) would plan its run keys with another executable,
+    inputs or reducer set than its caller requires (``expected_planned_with``); nothing was run.
+    Exit status 2."""
 
 
 def _utc_now() -> str:
@@ -2164,3 +2169,328 @@ def _run_locked(
     )
     errors = tuple(dict.fromkeys(command.fatal))
     return EXIT_OK if ok else EXIT_ERROR, design, planned, outcomes, errors, planned_with
+
+
+# A round of several proposed sets.
+
+
+class RoundSetError(SobolDesignError):
+    """A set of a round that :func:`run_round` refuses before writing anything: the refusal
+    :func:`check_proposed_set` raised for it (its message unchanged, the original exception as
+    ``__cause__``), or a name the round already holds, exactly or but for case.
+
+    Attributes:
+        set_name: The refused set's name, as the caller gave it.
+    """
+
+    def __init__(self, set_name: Any, message: str) -> None:
+        """A refusal of the round's set ``set_name``."""
+        super().__init__(message)
+        self.set_name = set_name
+
+
+@dataclass(frozen=True)
+class RoundSet:
+    """One proposed set of a round (:func:`run_round`).
+
+    Attributes:
+        name: The set's name (the rules of :func:`check_proposed_set`).
+        design: Its design (:func:`~mimic_bench.design.proposed_design`).
+        provenance: Where its points came from, as a JSON-writable mapping
+            (:func:`store_proposed_design`).
+    """
+
+    name: str
+    design: SobolDesign
+    provenance: Mapping[str, Any]
+
+
+@dataclass(frozen=True)
+class RoundRun:
+    """What :func:`run_round` returns.
+
+    Attributes:
+        status: The round's aggregate status: :data:`EXIT_ERROR` when any key of the round failed
+            (failed now, or skipped as failed before), a fatal error stopped it or a signal
+            interrupted it; :data:`EXIT_OK` otherwise.
+        sets: Per set, by name in the caller's order, what :func:`run_set` would return for it
+            (:class:`SetRun`), with the shared-key rule of :func:`run_round`.
+        keys: Each distinct key of the round, in canonical order (the order of first appearance
+            over the sets, then the rows), with its outcome in the first set that maps to it; for
+            printing.
+        interrupted: Whether SIGINT or SIGTERM halted the round.
+        errors: The round's fatal errors (as :attr:`SetRun.errors`).
+        planned_with: What the round planned its run keys with (as :attr:`SetRun.planned_with`).
+    """
+
+    status: int
+    sets: Mapping[str, SetRun]
+    keys: Mapping[str, KeyOutcome]
+    interrupted: bool = False
+    errors: tuple[str, ...] = ()
+    planned_with: Mapping[str, str] = field(default_factory=dict)
+
+
+def run_round(
+    spec: CalibrationSpec,
+    sets: Sequence[RoundSet],
+    *,
+    workers: int = 8,
+    timeout_s: float = RUN_TIMEOUT_S,
+    expected_planned_with: Mapping[str, str] | None = None,
+    reuse_failures: bool = False,
+    report: Callable[[str], None] = print,
+) -> RoundRun:
+    """Store and run the proposed sets of one round under one store lock.
+
+    ``sets`` are in the caller's canonical order. With the lock held (taken here and released
+    before returning; the caller must not hold it; SIGINT and SIGTERM are handled as
+    :func:`run_command` describes, the handlers installed before the lock is taken and restored
+    after it is released):
+
+    0. **Guard.** The inputs are prepared and hashed, and ``expected_planned_with`` is checked as
+       :func:`run_set` checks it: a difference raises :class:`PlannedKeysChanged` before any set
+       is stored or any key run.
+    1. **Check.** Every set is checked by :func:`check_proposed_set`, writing nothing. A refusal
+       of any set (a different set already stored under its name, say) refuses the whole round
+       before anything is written, as :class:`RoundSetError` (a
+       :class:`~mimic_bench.design.SobolDesignError`) naming the set in ``set_name``. So is a
+       name given twice in the round, or twice but for case (one file on a case-insensitive
+       filesystem).
+    2. **Store.** Each set is stored by :func:`store_proposed_design` (every rule its own; a set
+       already stored identically writes nothing), then the manifest is written once.
+    3. **Run.** Each set is resolved as :func:`run_set` resolves it (:func:`store_design`) and
+       its rows planned (:func:`plan_runs`). Each distinct key of the round is processed once, by
+       :func:`run_set`'s per-key rules (:class:`StoreCommand`), in one pool of ``workers``
+       threads, submitted in canonical order (the order of first appearance over the sets, then
+       the rows). A key's record gets every ``(set, row)`` of the round that maps to it; its
+       raw output is kept when a row of the first set mapping to it says keep, as a run of the
+       sets one after another keeps it. The manifest is written after each run, as
+       :func:`run_set` writes it, and once at the end.
+
+    So, for every key that does not fail, the records written and each set's :class:`SetRun`
+    equal those of :func:`store_proposed_set` and :func:`run_set` called set by set in the same
+    order (with the same ``reuse_failures``). A key shared by several sets is reported, in the
+    first set that maps to it, as it was processed, and in each later set as reused (or failed).
+    The one difference: a shared key that fails is run once here, whereas set-by-set calls
+    without ``reuse_failures`` would run it again for each later set.
+
+    A key that fails (or a Python exception raised while processing it) fails only its rows: it
+    is :data:`KEY_FAILED` in each set mapping to it, never in ``errors``, and the round goes on.
+    A set's ``status`` is :func:`run_set`'s rule over its own keys (:data:`EXIT_OK` unless one of
+    them failed, or the round has a fatal error or was interrupted); the round's own
+    ``status`` is :data:`EXIT_ERROR` when any key failed. A fatal error (an input changed during
+    the round, a commit or version mismatch) is in every set's ``errors``.
+
+    Args:
+        spec: The loaded calibration spec, whose ``store`` is used.
+        sets: The round's proposed sets, in canonical order.
+        workers: Runs at once.
+        timeout_s: Seconds one run may take.
+        expected_planned_with: As :func:`run_set`'s: the ``executable_sha256``,
+            ``inputs_sha256`` and ``reducer_set_identity`` the caller requires, or None.
+        reuse_failures: As :func:`run_set`'s.
+        report: Where progress lines and the final counts go.
+
+    Returns:
+        The round's results (:class:`RoundRun`).
+
+    Raises:
+        RoundSetError: If a set is refused (above); nothing is written.
+        PlannedKeysChanged: If ``expected_planned_with`` differs; nothing is stored or run.
+        StoreLockedError: If the store is locked.
+        StoreError, TreeLayoutError, RunFileError, CaptureError, StatisticError: As
+            :func:`run_set`, for a check before the first run or an unusable argument.
+    """
+    check_run_arguments(workers, timeout_s, None)
+    sets = tuple(sets)
+    store = spec.store
+    store.mkdir(parents=True, exist_ok=True)
+    runner = CaptureRunner()
+    previous: dict[int, Any] = {}
+    # As in run_set: installed before the lock is taken and restored after it is released, so no
+    # signal arrives while the lock is held without them (which would leave a stale lock).
+    if threading.current_thread() is threading.main_thread():
+        for signum in (signal.SIGINT, signal.SIGTERM):
+            previous[signum] = signal.signal(signum, lambda *_: runner.halt(INTERRUPTED, kill=True))
+    try:
+        with StoreLock(store):
+            per_set, planned, first_set, outcomes, errors, planned_with = _round_locked(
+                spec,
+                sets,
+                workers,
+                timeout_s,
+                runner,
+                report,
+                reuse_failures,
+                expected_planned_with,
+            )
+    finally:
+        for signum, handler in previous.items():
+            signal.signal(signum, handler)
+    interrupted = runner.interrupted
+    round_keys: dict[str, KeyOutcome] = {}
+    for entry in planned:
+        outcome = outcomes[entry.key]
+        mapped = _KEY_OUTCOMES[outcome.action]
+        reason = ("; ".join(outcome.messages) or outcome.action) if mapped == KEY_FAILED else None
+        round_keys[entry.key] = KeyOutcome(mapped, reason)
+    results: dict[str, SetRun] = {}
+    for design, set_planned in per_set:
+        name = design.set_name
+        key_of = {row: entry.key for entry in set_planned for row in entry.rows}
+        rows = tuple((row.row_id, key_of[(name, row.row_id)]) for row in design.rows)
+        keys: dict[str, KeyOutcome] = {}
+        for entry in set_planned:
+            outcome = round_keys[entry.key]
+            if outcome.outcome == KEY_VERIFIED and first_set[entry.key] != name:
+                outcome = KeyOutcome(KEY_REUSED)  # processed for an earlier set of the round
+            keys[entry.key] = outcome
+        failed = any(outcome.outcome == KEY_FAILED for outcome in keys.values())
+        status = EXIT_ERROR if failed or errors or interrupted else EXIT_OK
+        results[name] = SetRun(status, rows, keys, interrupted, errors, planned_with)
+    failed = any(outcome.outcome == KEY_FAILED for outcome in round_keys.values())
+    status = EXIT_ERROR if failed or errors or interrupted else EXIT_OK
+    return RoundRun(status, results, round_keys, interrupted, errors, planned_with)
+
+
+def _check_round(spec: CalibrationSpec, sets: Sequence[RoundSet]) -> None:
+    """Check every set of a round as :func:`store_proposed_design` would, writing nothing, and
+    refuse a name the round holds twice, exactly or but for case.
+
+    Raises:
+        RoundSetError: Naming the first refused set, in the caller's order.
+    """
+    seen: dict[str, str] = {}
+    for entry in sets:
+        try:
+            check_proposed_set(spec, entry.name, entry.design, entry.provenance)
+        except SobolDesignError as exc:
+            raise RoundSetError(entry.name, str(exc)) from exc
+        folded = entry.name.casefold()
+        if folded in seen:
+            raise RoundSetError(
+                entry.name,
+                f"proposed set {entry.name!r} is given twice in one round (as {seen[folded]!r} "
+                "too, equal but for case or exactly); a case-insensitive filesystem gives both "
+                "one file, so the round is refused",
+            )
+        seen[folded] = entry.name
+
+
+def _plan_round(
+    spec: CalibrationSpec, inputs: StoreInputs, designs: Sequence[SobolDesign]
+) -> tuple[list[tuple[SobolDesign, list[PlannedRun]]], list[PlannedRun], dict[str, str]]:
+    """Plan a round's rows (:func:`plan_runs`, set by set): each set with its own plan, the
+    round's distinct keys in canonical order, and the first set that maps to each key.
+
+    A round key's rows are every ``(set, row)`` of the round that maps to it, in canonical order;
+    its ``keep`` is the first such set's, since a set-by-set run keeps or deletes a key's raw
+    output when that set processes it, and a later set only reuses the reduction.
+    """
+    per_set = []
+    merged: dict[str, PlannedRun] = {}
+    first_set: dict[str, str] = {}
+    for design in designs:
+        planned = plan_runs(
+            spec, inputs.template, design, inputs.executable_sha256, inputs.inputs_sha256
+        )
+        per_set.append((design, planned))
+        for entry in planned:
+            known = merged.get(entry.key)
+            if known is None:
+                merged[entry.key] = entry
+                first_set[entry.key] = design.set_name
+            else:
+                merged[entry.key] = replace(known, rows=(*known.rows, *entry.rows))
+    return per_set, list(merged.values()), first_set
+
+
+def _round_locked(
+    spec: CalibrationSpec,
+    sets: Sequence[RoundSet],
+    workers: int,
+    timeout_s: float,
+    runner: CaptureRunner,
+    report: Callable[[str], None],
+    reuse_failures: bool,
+    expected: Mapping[str, str] | None,
+) -> tuple[
+    list[tuple[SobolDesign, list[PlannedRun]]],
+    list[PlannedRun],
+    dict[str, str],
+    dict[str, Outcome],
+    tuple[str, ...],
+    dict[str, str],
+]:
+    """The body of :func:`run_round`, with the store locked: each set's design and plan, the
+    round's distinct keys, each key's first set, each key's outcome, the fatal errors and what
+    the keys were planned with."""
+    report_held_fixed(spec, report)
+    inputs = prepare_inputs(spec, spec.store / INPUTS_HASH_CACHE)
+    identity = reducer_set_identity(spec, inputs.helpers)
+    planned_with = {
+        "executable_sha256": inputs.executable_sha256,
+        "inputs_sha256": inputs.inputs_sha256,
+        "reducer_set_identity": identity,
+    }
+    names = ", ".join(str(entry.name) for entry in sets) or "no sets"
+    if expected is not None:
+        changed = [
+            f"{name} {expected.get(name)} -> {value}"
+            for name, value in planned_with.items()
+            if expected.get(name) != value
+        ]
+        if changed:
+            raise PlannedKeysChanged(
+                f"round ({names}): its run keys would be planned with another "
+                f"{'; '.join(changed)} than expected (a rebuild, changed tree files or a reducer "
+                "edit); nothing was stored or run"
+            )
+    _check_round(spec, sets)
+    manifest = StoreManifest(spec.store)
+    for entry in sets:
+        store_proposed_design(spec, entry.name, entry.design, entry.provenance, report)
+    manifest.write()
+    designs = [store_design(spec, entry.name, None, report) for entry in sets]
+    per_set, planned, first_set = _plan_round(spec, inputs, designs)
+    command = StoreCommand(
+        spec, inputs, identity, timeout_s, runner, manifest, False, reuse_failures
+    )
+    report(
+        f"store {spec.store}: round of {len(sets)} sets ({names}), "
+        f"{sum(len(design.rows) for design in designs)} rows, {len(planned)} runs, "
+        f"reducer set {identity[:12]}, inputs {inputs.inputs_sha256[:12]}, "
+        f"snapshots {calibration_snapshots(spec)}"
+    )
+    outcomes: dict[str, Outcome] = {}
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        # Submitted in canonical order: the pool starts them in that order.
+        futures = {pool.submit(command.process, entry): entry for entry in planned}
+        for future in as_completed(futures):
+            entry = futures[future]
+            try:
+                outcome = future.result()
+            except Exception as exc:  # recorded as that key's failure; the round goes on
+                outcome = Outcome(entry.key, "failed", [f"{entry.key}: error: {exc!r}"])
+            for message in outcome.messages:
+                report(message)
+            outcomes[entry.key] = outcome
+    changed = changed_store_inputs(inputs)
+    if changed:
+        command.fatal.append(f"{', '.join(changed)} changed during the command")
+    manifest.write()
+    counts = {
+        action: sum(1 for outcome in outcomes.values() if outcome.action == action)
+        for action in ACTIONS
+    }
+    for message in dict.fromkeys(command.fatal):
+        report(f"error: {message}")
+    if runner.interrupted:
+        report("error: interrupted")
+    report(
+        f"round: reused {counts['reused']}, reduced from kept output {counts['reduced']}, "
+        f"run {counts['run']}, failed {counts['failed']}, skipped failed {counts['skipped']}"
+    )
+    errors = tuple(dict.fromkeys(command.fatal))
+    return per_set, planned, first_set, outcomes, errors, planned_with

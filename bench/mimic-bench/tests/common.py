@@ -260,7 +260,10 @@ def run_fake_mimic(arguments: list[str]) -> int:
     output), ``unverified`` (a wrong parameter MD5), ``bad_unit`` (an unsupported unit label, so
     the reduction is refused), ``commit=<text>`` (that git commit recorded), ``version=<text>``
     (that version recorded, the commit unchanged), ``touch_tree``
-    (append a byte to the first tree file of the box) or ``sleep`` (sleep 60 s first).
+    (append a byte to the first tree file of the box) or ``sleep`` (sleep 60 s first). A mode
+    ``<fault>@<text>`` applies the fault only to a run whose run file's path contains ``<text>``
+    (a run key: the store writes ``runs/<key>/run.yaml``), and no fault to any other run, so one
+    run of a command can fail or hang while the others verify.
     """
     run_file = Path(arguments[-1])
     data = run_file.read_bytes()
@@ -268,6 +271,9 @@ def run_fake_mimic(arguments: list[str]) -> int:
     root = Path.cwd()
     mode_path = root / FAKE_MIMIC_MODE
     mode = mode_path.read_text().strip() if mode_path.exists() else ""
+    fault, _, target = mode.partition("@")
+    if target:
+        mode = fault if target in str(run_file) else ""
     with (root / FAKE_MIMIC_RUNS).open("a") as log:
         log.write(f"{run_file}\n")
     print(f"fake mimic: {run_file} (mode {mode or 'none'})")
