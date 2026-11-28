@@ -1,12 +1,13 @@
-"""The benchmark: a particle swarm on the real model inside the non-implausible region, the
+"""The benchmark: three searches on the real model inside the non-implausible region, the
 held-back check of a run, and the confirmation of the best point on another box.
 
-Every evaluation is a stored Mimic run. The swarm (:mod:`mimic_bench.swarm`) moves in the unit
-coordinates of the searched parameters, inside the region's bounding box (the whole box when the
-region is empty); each generation becomes a proposed design set, is run through the run store
-(:func:`mimic_bench.store.run_set`), and each of its runs is scored on its stored reduction. Each
-swarm is then polished (:mod:`mimic_bench.polish`): bounded Levenberg-Marquardt steps from its
-best point on the score's weighted residuals, every batch a proposed set run the same way.
+Every evaluation is a stored Mimic run. A search (:mod:`mimic_bench.search`) is a particle swarm
+(:mod:`mimic_bench.swarm`) in the unit coordinates of the searched parameters, inside the region's
+bounding box (the whole box when the region is empty), followed by trust-region regression
+polishes (:mod:`mimic_bench.polish`) of several of its own points. Each batch a search asks for
+becomes a proposed design set; the three searches' batches are stored and run together, one
+round at a time, through the run store (:func:`mimic_bench.store.run_round`), and each run is
+scored on its stored reduction.
 
 A run's values (:func:`mimic_bench.training.run_columns`). Each masked column k of the fit
 definition takes the run's value ``y_k`` and noise variance ``V_k`` from its statistic's column
@@ -38,152 +39,186 @@ z_k| / sqrt(V_k + sigma_obs_k^2 + sigma_disc_s^2)`` (no emulator variance), over
 columns, under the same rule; the run is :data:`CONSISTENT` when the second-largest ``I_k`` (the
 one ``I`` with one column) is below the fit definition's cut, else :data:`OUTSIDE`.
 
-The swarm (:func:`run_swarm`). Searched dimension D; ``size`` particles (default
-:func:`default_size`, ``ceil(10 + 2 sqrt(D))``, 18 for D = 13) and ``generations`` batches
-(default :data:`DEFAULT_GENERATIONS`, the start batch counted as the first, so ``size x
-generations`` evaluations). The seed's :class:`numpy.random.SeedSequence` spawns three streams: the
-starts (``size`` distinct draws of the posterior's retained draws, their searched coordinates only,
-since the chain's last column, the inert coordinate, is not a run-file parameter, clipped to the
-region's bounding box), the swarm's
-own draws, and one inert-coordinate seed per generation (the first 32-bit state word of each of
-``generations`` words; :func:`mimic_bench.design.proposed_design`). The swarm's starting velocities
-follow the start rule (:func:`mimic_bench.swarm.start_velocities`, version
+A search (:func:`run_searches`, one :class:`mimic_bench.search.Search` per seed). Searched dimension
+D. **Its swarm phase**: ``size`` particles (default :func:`default_size`, ``ceil(10 + 2 sqrt(D))``,
+18 for D = 13) and ``generations`` batches (default :data:`DEFAULT_GENERATIONS`, the start batch
+counted as the first, so ``size x generations`` evaluations). The seed's
+:class:`numpy.random.SeedSequence` spawns four streams (:func:`mimic_bench.search.seed_streams`):
+the starts (``size`` distinct draws of the posterior's retained draws, their searched coordinates
+only, since the chain's last column, the inert coordinate, is not a run-file parameter, clipped to
+the region's bounding box), the swarm's own draws, one inert-coordinate seed per generation (the
+generation's 32-bit state word; :func:`mimic_bench.design.proposed_design`), and a fourth stream
+spawned once more per polish start, whose words are that start's polish batches' inert seeds. The
+first three are the streams a swarm without polishes drew. The swarm's starting velocities follow
+the particle start rule (:func:`mimic_bench.swarm.start_velocities`, version
 :data:`mimic_bench.swarm.START_RULE_VERSION`): half the distance from each start to another
 particle's start, so the first move is bounded by the spread of the posterior-drawn starts (a few
-percent of the box) rather than by the box's width. Every row runs at the region's
-SubSteps value (the drawn SubSteps coordinate is that integer's ``u_SubSteps`` when the spec varies
-SubSteps). A box edge maps to a log-scale parameter's range end within one ULP, as the Sobol
-design's mapping does; nothing bench-side clamps it. Generation ``NN`` (01 the start batch) is the
-proposed set ``sw-<h>-s<seed>-gNN``, ``<h>`` the first 12 hex digits of the SHA-256 of the
-canonical JSON of the fit-definition identity, the region and posterior files' SHA-256 and the
-swarm's settings (size, generations, bounds, polish iterations and the start rule's version)
-(:func:`swarm_hash`), so a swarm with another region, posterior or settings stores disjoint sets,
-and the same swarm again stores the same sets (stored once, never overwritten: storing equal
-points again writes nothing). Its provenance holds the region and posterior files with their
-SHA-256, the settings, the seed, the generation and its inert seed.
+percent of the box) rather than by the box's width. **Its polishes**: ``starts`` (``k``, default
+:data:`mimic_bench.search.DEFAULT_STARTS`) starts are taken from the search's own swarm-phase
+evaluations by the polish start rule (:func:`mimic_bench.search.choose_polish_starts`, version
+:data:`mimic_bench.search.POLISH_START_RULE_VERSION`): lowest score first, each at least
+``start_separation`` gate units (the agreement's metric: the largest ``|delta u| / max(w68,
+0.05)`` over the parameters classified constrained, all of them when none is, ``w68`` the
+posterior's 68% interval width as a fraction of the searched range) and 0.05 in unit coordinates
+from every start already taken, a shortfall recorded. Each start is polished by
+:class:`mimic_bench.polish.TrustRegionPolish` on the fit's weighted standardised residuals,
+``sqrt(w_s) (y_k - z_k) / sqrt(sigma_obs_k^2 + sigma_disc_s^2 + V_k)`` over the masked columns,
+read from :func:`score` itself (:func:`weighted_residuals`), so their sum of squares is the score
+and a column without a value makes the point ``+inf``; its caps are ``polish_max_iterations``
+iterations (default 40, at most :data:`MAX_POLISH_ITERATIONS`) and ``polish_max_runs`` runs of its
+own (default 240), both checked at the end of an iteration. A polish's model is fitted on its own
+evaluations only, and a search decides nothing from another search's runs, starts or results: a
+stored run is used only as the cached value of a run the search itself asked for. **Its best** is
+the lowest score of all its own evaluations (swarm and polishes), the earliest in canonical order
+on a tie, recorded with where it came from (``swarm`` or ``start <j>``); the agreement and every
+reported score use it. Every row runs at the region's SubSteps value (the drawn SubSteps coordinate
+is that integer's ``u_SubSteps`` when the spec varies SubSteps). A box edge maps to a log-scale
+parameter's range end within one ULP, as the Sobol design's mapping does; nothing bench-side
+clamps it.
 
-The polish (:func:`mimic_bench.polish.polish`, ``polish_iterations`` iterations, default
-:data:`mimic_bench.polish.POLISH_ITERATIONS`; 0 skips it) starts from the swarm's best point. Its
-residuals are the fit's weighted standardised residuals over the masked columns,
-``sqrt(w_s) (y_k - z_k) / sqrt(sigma_obs_k^2 + sigma_disc_s^2 + V_k)``, read from :func:`score`
-itself (:func:`weighted_residuals`), so their sum of squares is the score; a column without a
-value makes the point ``+inf``. Its batches are stored, run and read exactly as a generation is,
-as the proposed sets ``sw-<h>-s<seed>-pNN`` (:func:`polish_set_name`, ``NN`` the polish batch from
-01): ``-p01`` re-reads the swarm's best point (its row takes a fresh inert seed, so its inert
-cells differ, but its searched coordinates and SubSteps are the best's, so the run key is the
-same: no new run), then
-each iteration stores its ``D`` perturbed points and its trial point (``D`` the searched
-parameters of non-zero width), so a swarm's polish costs at most ``iterations x (D + 1)`` runs.
-Each polish batch takes an inert-coordinate seed extending the same stream
-(``generate_state`` with ``generations`` words, plus ``2N + 1`` when ``N`` = ``iterations`` > 0,
-so the generations' seeds are unchanged), recorded in its set's provenance with ``phase`` ``polish``
-and its batch. Its points join the swarm's history with ``phase`` ``polish`` and the generation
-the swarm's last one plus their polish iteration (0 for the re-read); the swarm's best is the
-best over both phases, and the agreement and every reported score use it.
+**The cost per point.** Every swarm point is one run (reused when its key is stored). A polish
+re-reads its start first, a run its search already holds, so no new run; then each iteration asks
+for at most two batches: one repair batch, when its fit set is not poised, of at most ``2 D``
+points, and one ladder of at most four trial points. A point equal to one of its search's swarm
+points is that run again and is not counted toward the runs cap; every other point is counted
+once. A polish therefore makes at most ``polish_max_runs - 1 + 2 D + 4`` runs (269 for D = 13 at
+the default cap), at most ``1 + 2 x polish_max_iterations`` batches, and a search at most ``size x
+generations`` plus ``k`` times that.
 
-Lock sequence: :func:`~mimic_bench.store.store_proposed_set` takes the store lock, stores the
-generation's set, rewrites the manifest and releases the lock; :func:`~mimic_bench.store.run_set`
-then takes it again to run the set. The store is unlocked between them, which is safe because a
-stored proposed set is immutable (a later store under its name must hold equal bytes) and the run
-re-resolves it under its own lock through the digest-checking resolver
-(:func:`mimic_bench.store.stored_design`). The runs' columns are then read holding the lock once
-more and scored with it released. A run that fails, or has no reduction, scores ``+inf``, is
-listed with its key and reason (the store's record of its latest attempt), and the swarm
-continues. Runs are reused when their keys are stored, a failed one included (the PM's plan
-decision D2): a key whose latest attempt failed (``unverified``, or ``failed`` for the reducer set)
-is reused as a failure with its stored reason and never re-run
-(:func:`~mimic_bench.store.run_set` with ``reuse_failures``), so a rerun reproduces the swarm,
-its sets and ``benchmark.json`` exactly. Retrying failed runs is a new benchmark (new ``--seeds``):
-re-running a swarm's key outside the benchmark (``run --set`` on one of its sets) changes a stored
-outcome, so every later rerun of that benchmark would compute another next generation and stop.
-Every generation's ``run_set`` must plan its keys with the executable, the inputs and the
-reducer set the benchmark started with (recorded in ``benchmark.json`` as ``run_keys_from``,
-beside the scoring code's SHA-256); ``run_set`` checks this right after hashing its inputs, before
-any key is planned or run, so a rebuild, changed tree files or a reducer edit between generations
-stops the benchmark, naming what changed, without spending a generation of runs or mixing
-builds. Any change to ``run_keys_from`` (a rebuild, changed trees, a reducer edit, an edited
-column transform) gives the benchmark a new directory but not new set names (the swarm hash does
-not cover it). After a rebuild or changed trees the same seeds reuse the stored sets and stop where
-a generation diverges, so such a benchmark needs new ``--seeds``. A reducer edit or a change to
-the scoring code (an edited column transform, or the training code) also makes the region stale:
-its reducer set is not the spec's, or its emulator's recorded training identity (which hashes the
-transforms' and the training code) is not the one its training sets give under the current code,
-and the benchmark refuses it before any run. The remedy is to refit the emulator (``emulate``) and
-recompute the region with its posterior (``region --posterior``); new ``--seeds`` alone would
-reuse the stale region.
+**Rounds.** The three searches advance in lockstep (:data:`LOCKSTEP`): generation ``g`` of every
+search is one round, then each round holds the next batch of every polish not yet stopped, search
+by search in seed order and, within a search, start by start. Each round is one call of
+:func:`~mimic_bench.store.run_round`, which, under one store lock, checks every set (a stored set
+of the same name with other points refuses the whole round, nothing written), stores them,
+writes the manifest once and runs each distinct key once in canonical order (search, then
+generation or start, batch, row), in one pool of ``workers``. The runs' columns are then read
+holding the lock and scored with it released, and each search is told its batches' scores and
+residuals. The searches' batches, and so ``benchmark.json``, do not depend on the schedule: run one
+search after another (:data:`ONE_AFTER_ANOTHER`) and every set, run and byte is the same, since a
+search reads only its own runs and a run's value is its key's.
 
-A swarm that cannot go on stops the benchmark (:class:`BenchmarkStopped`, exit 2, naming the seed,
-the generation and why, ``benchmark.json`` not written; the sets and runs stored so far remain and
-are reused): a refusal of the store, the run command or a reader after its first set is stored (a
-store locked by another command between the steps; a stored generation set that differs from the one
-recomputed now, because the swarm's inputs or an earlier generation's stored run outcomes changed
-since it was stored, or, at the first generation, the design mapping or the stored file changed; the
-message says to use new ``--seeds``), a fatal error of the run command (an input changed during it,
-a commit or version mismatch), or a generation whose run keys would be planned with another
-executable, inputs or reducer set (refused before any of its runs). SIGINT (Ctrl-C) at any step, and
-SIGTERM during a run command, interrupt the benchmark (exit 2, :class:`BenchmarkInterrupted`);
-SIGTERM outside a run command is not handled (the process ends by the signal's default action). An
-interruption after ``benchmark.json`` is written says so. A refusal before any set is stored is a
-refused input (:class:`BenchmarkError`, exit 1) whose message carries the same seed, generation and
-reason (a differing stored set at the first generation, say); a
-:class:`~mimic_bench.store.StoreError` before any set is stored (a missing executable, unreadable
-inputs) exits 2, as for ``run``.
+**Set names.** Generation ``NN`` of seed ``s`` (01 the start batch) is the proposed set
+``sw-<g>-s<s>-gNN`` and start ``j``'s polish batch ``NN`` (01 the start's re-read) is
+``sw-<p>-s<s>-k<j>-pNN``. ``<g>`` (:func:`swarm_hash`) is the first 12 hex digits of the SHA-256
+of the canonical JSON of the fit-definition identity, the region and posterior files' SHA-256 and
+the swarm's own settings (size, generations, bounds and the particle start rule's version);
+``<p>`` (:func:`polish_hash`) covers ``<g>``, the polish's method, version and constants, the
+polish start rule's version, separation and floors, the width threshold (which sets the
+constrained parameters) and the posterior's SHA-256. ``<p>`` leaves out ``k`` and the polish's
+caps: start ``j``'s batches depend on neither (the first ``j`` starts are the same for every larger
+``k``, and a cap decides only where a polish stops, at the end of an iteration), so a benchmark of
+another ``k`` or caps reuses the sets and runs they share. A batch with nothing new (every point a
+duplicate of the polish's own earlier evaluations) is never asked for, stores no set, and its
+number is not used. ``NN`` stays within two digits (99 generations at most; at most ``1 + 2 x 49``
+polish batches). A set is stored once and never overwritten (storing equal points again writes
+nothing). Its provenance holds the region and posterior files with their SHA-256, the swarm's
+settings, the seed, the batch (its generation, or its start, polish batch, iteration and role) and
+its inert seed, never ``k`` or the caps.
 
-Agreement (:func:`agreement`, D4 item 6(e)): the best scores of the swarms agree when their spread
-(largest minus smallest) is at most ``score_margin + score_fraction x`` the lowest (2 and 0.05 by
-default); each parameter passed as constrained agrees when the spread of the swarms' best values,
-in its scale coordinate (log10 of the value for a ``log`` parameter), is at most the width of its
-posterior's 68% central interval in the same coordinate. Every value is reported beside its
+Runs are reused when their keys are stored, a failed one included (the PM's plan decision D2): a
+key whose latest attempt failed (``unverified``, or ``failed`` for the reducer set) is reused as a
+failure with its stored reason and never re-run (``reuse_failures``), so a rerun reproduces the
+searches, their sets and ``benchmark.json`` exactly. Retrying failed runs is a new benchmark (new
+``--seeds``): re-running a search's key outside the benchmark (``run --set`` on one of its sets)
+changes a stored outcome, so every later rerun of that benchmark would compute another next batch
+and stop. A run that fails, or has no reduction, scores ``+inf``, is listed with its key and
+reason (the store's record of its latest attempt), and its search continues. Every round must plan
+its keys with the executable, the inputs and the reducer set the benchmark started with (recorded
+in ``benchmark.json`` as ``run_keys_from``, beside the scoring code's SHA-256); ``run_round``
+checks this right after hashing its inputs, before any set is stored or key run, so a rebuild,
+changed tree files or a reducer edit between rounds stops the benchmark, naming what changed,
+without spending a round of runs or mixing builds. Any change to ``run_keys_from`` (a rebuild,
+changed trees, a reducer edit, an edited column transform) gives the benchmark a new directory but
+not new set names (the set hashes do not cover it). After a rebuild or changed trees the same seeds
+reuse the stored sets and stop where a batch diverges, so such a benchmark needs new ``--seeds``. A
+reducer edit or a change to the scoring code (an edited column transform, or the training code)
+also makes the region stale: its reducer set is not the spec's, or its emulator's recorded training
+identity (which hashes the transforms' and the training code) is not the one its training sets give
+under the current code, and the benchmark refuses it before any run. The remedy is to refit the
+emulator (``emulate``) and recompute the region with its posterior (``region --posterior``); new
+``--seeds`` alone would reuse the stale region.
+
+A round that cannot go on stops the benchmark (:class:`BenchmarkStopped`, exit 2, naming the seed,
+the generation or the start and polish batch, and why; ``benchmark.json`` not written; the sets
+and runs of earlier rounds remain and are reused): a refusal of the store or a reader (a store
+locked by another command between rounds; a stored set that differs from the one recomputed now,
+because the searches' inputs or an earlier batch's stored run outcomes changed since it was stored,
+or, at the first generation, the design mapping or the stored file changed; the message says to use
+new ``--seeds``; the whole round is then refused, nothing of it stored), a fatal error of the run
+(an input changed during it, a commit or version mismatch), or a round whose run keys would be
+planned with another executable, inputs or reducer set (refused before any of its runs). A stop
+that is not one set's names the round's first set. SIGINT (Ctrl-C) at any step, and SIGTERM during
+a round, interrupt the benchmark (exit 2, :class:`BenchmarkInterrupted`); SIGTERM outside a round
+is not handled (the process ends by the signal's default action). An interruption after
+``benchmark.json`` is written says so. A refusal before any set is stored is a refused input
+(:class:`BenchmarkError`, exit 1) whose message carries the same seed, batch and reason (a
+differing stored set at the first generation, say); a :class:`~mimic_bench.store.StoreError` before
+any set is stored (a missing executable, unreadable inputs) exits 2, as for ``run``.
+
+Agreement (:func:`agreement`, D4 item 6(e)): the best scores of the searches agree when their
+spread (largest minus smallest) is at most ``score_margin + score_fraction x`` the lowest (2 and
+0.05 by default); each parameter passed as constrained agrees when the spread of the searches' best
+values, in its scale coordinate (log10 of the value for a ``log`` parameter), is at most the width
+of its posterior's 68% central interval in the same coordinate. Every value is reported beside its
 comparison, and the thresholds are passed in.
 
 The command (:func:`benchmark_command`, ``mimic-bench.py benchmark --spec S --fit F --emulator ID
---region DIR [--seeds A,B,C] [--size N] [--generations N] [--polish-iterations 5] [--workers N]
-[--score-margin 2] [--score-fraction 0.05] [--width-threshold 0.70] [--r-threshold 0.5]``)
-refuses ``--polish-iterations`` above :data:`MAX_POLISH_ITERATIONS` (exit 1), and, before any run, a
-region directory without ``region.json``, ``posterior.json`` and ``posterior-draws.npz`` (``region
---posterior`` writes them), a region of another fit definition or emulator, a posterior of
-another format version than :data:`mimic_bench.posterior.FORMAT_VERSION` (refit the emulator and
-compute a new region with ``--posterior``) or whose recorded region or draws file is not the one
-on disk, a region recorded for another spec file (its
-SHA-256) or another reducer-set identity than the spec now gives, a region SubSteps value the spec's
-rows cannot carry, an emulator that is not stored and verified, and a stale emulator: one whose
-recorded training identity is not the one its recorded training sets give now under the current
-code (:func:`mimic_bench.region.emulator_training`, the check a region applies when it is computed:
-a changed run, reduction, column transform or training code), the identity and both values named
-(the region's fit-definition identity is checked against the current one, which hashes the fit code,
-too). It runs three swarms one after another (the store lock is exclusive and not re-entrant),
-chooses the best of all (the lowest score; the earlier on a tie), labels it by the consistency rule,
-breaks its score down over the fit's statistics, and judges agreement over the parameters
-:func:`mimic_bench.posterior.classify` flags constrained (degenerate or not), from the posterior's
-draws re-summarised at the posterior's levels with the thresholds given, over the searched
-parameters only (:func:`posterior_classes`). It writes
+--region DIR [--seeds A,B,C] [--size N] [--generations N] [--starts 3] [--start-separation 1]
+[--polish-max-iterations 40] [--polish-max-runs 240] [--workers N] [--score-margin 2]
+[--score-fraction 0.05] [--width-threshold 0.70] [--r-threshold 0.5]``) refuses (exit 1)
+``--starts`` below 1, a ``--start-separation`` that is not a positive number,
+``--polish-max-iterations`` outside [1, :data:`MAX_POLISH_ITERATIONS`] and ``--polish-max-runs``
+below 1, and, before any run, a region directory without ``region.json``, ``posterior.json`` and
+``posterior-draws.npz`` (``region --posterior`` writes them), a region of another fit definition or
+emulator, a posterior of another format version than :data:`mimic_bench.posterior.FORMAT_VERSION`
+(refit the emulator and compute a new region with ``--posterior``) or whose recorded region or draws
+file is not the one on disk, a region recorded for another spec file (its SHA-256) or another
+reducer-set identity than the spec now gives, a region SubSteps value the spec's rows cannot carry,
+an emulator that is not stored and verified, and a stale emulator: one whose recorded training
+identity is not the one its recorded training sets give now under the current code
+(:func:`mimic_bench.region.emulator_training`, the check a region applies when it is computed: a
+changed run, reduction, column transform or training code), the identity and both values named (the
+region's fit-definition identity is checked against the current one, which hashes the fit code,
+too). It runs three searches in lockstep rounds, chooses the best of all (the lowest score; the
+earlier search on a tie), labels it by the consistency rule, breaks its score down over the fit's
+statistics, and judges agreement over the parameters :func:`mimic_bench.posterior.classify` flags
+constrained (degenerate or not), from the posterior's draws re-summarised at the posterior's levels
+with the thresholds given, over the searched parameters only (:func:`posterior_classes`). It writes
 ``<store>/benchmarks/<fit id>-<settings hash>/benchmark.json`` holding the store lock, the settings
 hash the first 12 hex digits of the SHA-256 of the canonical JSON of the region and posterior files'
-SHA-256, the emulator, the seeds, size, generations, polish iterations, start rule's version and
-thresholds, and what fixes its runs and
+SHA-256, the emulator, the seeds, size, generations, the particle start rule's version, the search's
+settings (the polish start rule's version, ``k``, separation, floors and metric version), the
+polish's (method, version, constants and caps) and the thresholds, and what fixes its runs and
 scores (``run_keys_from``): the executable's SHA-256, ``inputs_sha256`` (the tree files and scale
-factors), the reducer-set identity and the scoring code's SHA-256 (:func:`settings_hash`), so a
-rebuilt Mimic, changed trees, a reducer edit or an edited column transform write a new directory
-rather than replacing a ``benchmark.json`` of other runs or scores; a rebuild or changed trees then
-need new ``--seeds``, and a reducer edit or an edited column transform a refitted emulator and a
-recomputed region (see above). Each input file (the spec, fit-definition, region, posterior and
-draws files) is recorded beside its SHA-256 by one canonical spelling (:func:`canonical_spelling`:
-resolved, each component as its parent directory lists it, relative to the store when inside it), so
-a rerun naming the same files through other spellings writes the same bytes. ``benchmarks/`` is
-outside the store's manifest (which covers ``runs/`` and ``designs/``): the file records the SHA-256
-of the spec, fit-definition, region, posterior and draws files. Its content is deterministic in its
-inputs (no wall time, no worker count, no per-invocation outcome), so a rerun rewrites the same
-bytes and a SHA-256 citing it stays valid. It holds the best run's key, unit coordinates and
-parameter values (the held-back comparison is the ``check`` command's), every identity, setting and
-seed, every swarm's history (each point with its ``phase``), failures and polish record (its
-iterations, accepted steps, final damping, stop reason, frozen parameters, sets, their inert seeds
-and the runs it made), in layout :data:`BENCHMARK_FORMAT_VERSION`. It exits 0 when every run
-succeeded and 2, its output still written, when any run failed; 2, ``benchmark.json`` not
-written, when a swarm stops or is interrupted.
+factors), the reducer-set identity and the scoring code's SHA-256 (:func:`settings_hash`), so
+another ``k``, a rebuilt Mimic, changed trees, a reducer edit or an edited column transform write a
+new directory rather than replacing a ``benchmark.json`` of other searches, runs or scores; a
+rebuild or changed trees then need new ``--seeds``, and a reducer edit or an edited column transform
+a refitted emulator and a recomputed region (see above). Each input file (the spec, fit-definition,
+region, posterior and draws files) is recorded beside its SHA-256 by one canonical spelling
+(:func:`canonical_spelling`: resolved, each component as its parent directory lists it, relative to
+the store when inside it), so a rerun naming the same files through other spellings writes the same
+bytes. ``benchmarks/`` is outside the store's manifest (which covers ``runs/`` and ``designs/``):
+the file records the SHA-256 of the spec, fit-definition, region, posterior and draws files. Its
+content is deterministic in its inputs (no wall time, no worker count, no round count, no
+per-invocation outcome), so a rerun replaces it with the same bytes and a SHA-256 citing it stays
+valid. It holds, in layout :data:`BENCHMARK_FORMAT_VERSION`, the best run's key, unit coordinates
+and parameter values (the held-back comparison is the ``check`` command's) with its seed, phase,
+generation (null for a polish point), start, batch and role; every identity, setting and seed; and
+per search its swarm's sets and inert seeds, its polish starts (with any shortfall), each polish's
+record (its sets, inert seeds, batches, evaluations, runs counted toward the cap, final radius,
+best, every iteration's record and the stop record: the reason, the radius, the predicted decrease
+at the top rung, the last three realised decreases, the poised flag, the valued fit size, the held
+parameters and the projected gradient), its best and where it came from, its failures and its
+history, in canonical order (the swarm by generation and row, then each start by batch and row;
+``failed_runs`` in the same order, search by search). Its readers (``check``, ``confirm`` and
+``report``) accept the layouts :data:`READABLE_BENCHMARK_FORMATS`; the fields they read mean the
+same in each. It exits 0 when every run succeeded and 2, its output still written, when any run
+failed; 2, ``benchmark.json`` not written, when a round stops or is interrupted.
 
 The held-back check (:func:`check`, D4 item 7). A check definition
 (:func:`mimic_bench.fit_definition.load_check_definition`) holds held-back statistics only and is
-never an objective: :func:`score`, :func:`consistency` and :func:`run_swarm` refuse one
+never an objective: :func:`score`, :func:`consistency` and :func:`run_searches` refuse one
 (:class:`BenchmarkError`), and the ``benchmark`` command's fit-definition loader refuses its file
 (no weight, no cut, held-back statistics). Per held-back statistic and per observed point ``p`` of
 a masked column ``k`` (one point per matched table row when the statistic's target kind has
@@ -236,21 +271,22 @@ confirmation file (not JSON, not a JSON object, or without a ``runs.box`` mappin
 (positive; exit 2, a usage mistake) before anything else. The set is stored
 (:func:`~mimic_bench.store.store_proposed_set`) and run through the store
 (:func:`~mimic_bench.store.run_set` on the box-overridden spec, checked to plan its key with the
-executable, inputs and reducer set hashed before), with the same lock sequence as a swarm's
-generation; a stored run is reused, and a key whose latest attempt failed is run again as a new
-attempt (``retry_failed``: the ``run`` command cannot retry it, since its spec has the spec's own
-box), so a rerun after a failure retries the run. Every column of every statistic of the two runs is
-then compared (:func:`compare_runs`, :data:`CONFIRM_NOTE`): each value under the zero-count rule and
-the difference ``(y_box - y_spec_box) / sqrt(max(V_spec_box, V_box))`` in units of the larger noise
-sigma. The comparison is written to ``<store>/benchmarks/<benchmark directory>/confirm-<h>.json``
-(the PM's plan decision D3, the ``<h>`` of the set's name) holding the spec and benchmark files with
-their SHA-256, the two boxes, both runs' keys, reducer-set identities, executable and inputs, the
-scoring code's SHA-256 and every column; it is never replaced: a rerun whose content equals it but
-for the paths (:data:`CONFIRM_PATH_FIELDS`) writes nothing, and other content stops the command
-(exit 2, the run already made). It exits 0 when the file is written or unchanged; 2 when the run
-fails, has no reduction or cannot be read or compared, the store is locked between the steps or the
-run command refuses the set after it is stored, an input changes, or the run is interrupted (the set
-and run stored remain and are reused).
+executable, inputs and reducer set hashed before), the store lock taken to store it, released, and
+taken again to run it (safe, since a stored proposed set is immutable and the run re-resolves it
+through the digest-checking resolver); a stored run is reused, and a key whose latest attempt failed
+is run again as a new attempt (``retry_failed``: the ``run`` command cannot retry it, since its spec
+has the spec's own box), so a rerun after a failure retries the run. Every column of every statistic
+of the two runs is then compared (:func:`compare_runs`, :data:`CONFIRM_NOTE`): each value under the
+zero-count rule and the difference ``(y_box - y_spec_box) / sqrt(max(V_spec_box, V_box))`` in units
+of the larger noise sigma. The comparison is written to ``<store>/benchmarks/<benchmark
+directory>/confirm-<h>.json`` (the PM's plan decision D3, the ``<h>`` of the set's name) holding the
+spec and benchmark files with their SHA-256, the two boxes, both runs' keys, reducer-set identities,
+executable and inputs, the scoring code's SHA-256 and every column; it is never replaced: a rerun
+whose content equals it but for the paths (:data:`CONFIRM_PATH_FIELDS`) writes nothing, and other
+content stops the command (exit 2, the run already made). It exits 0 when the file is written or
+unchanged; 2 when the run fails, has no reduction or cannot be read or compared, the store is locked
+between the steps or the run command refuses the set after it is stored, an input changes, or the
+run is interrupted (the set and run stored remain and are reused).
 
 Usage:
     status = benchmark_command(spec_path, repo_root, fit_path, emulator_id, region_dir)
@@ -260,6 +296,7 @@ Usage:
 
 from __future__ import annotations
 
+import dataclasses
 import hashlib
 import json
 import math
@@ -280,7 +317,6 @@ from mimic_bench.component_contracts import Column, ObservedColumn, canonical_js
 from mimic_bench.design import (
     SUBSTEPS_COLUMN,
     SobolDesign,
-    SobolDesignError,
     proposed_cells,
     proposed_design,
 )
@@ -293,7 +329,15 @@ from mimic_bench.fit_definition import (
     load_fit_definition,
 )
 from mimic_bench.multi_emulator import load_emulator
-from mimic_bench.polish import POLISH_ITERATIONS, PolishResult, polish
+from mimic_bench.polish import (
+    MAX_ITERATIONS,
+    MAX_ITERATIONS_LIMIT,
+    MAX_RUNS,
+    TRR_CONSTANTS,
+    TRR_METHOD,
+    TRR_VERSION,
+    TrrResult,
+)
 from mimic_bench.posterior import (
     POSTERIOR_JSON,
     POSTERIOR_NPZ,
@@ -307,14 +351,29 @@ from mimic_bench.posterior import (
 from mimic_bench.provenance import sha256_bytes
 from mimic_bench.reduction import reducer_set_identity
 from mimic_bench.region import REGION_JSON, RegionError, emulator_training, read_region
+from mimic_bench.search import (
+    DEFAULT_SEPARATION,
+    DEFAULT_STARTS,
+    GATE_METRIC_VERSION,
+    POLISH_START_RULE_VERSION,
+    UNIT_FLOOR,
+    WIDTH_FLOOR,
+    Search,
+    SearchBatch,
+    canonical_key,
+)
 from mimic_bench.sensitivity import SensitivityError
 from mimic_bench.store import (
     DESIGNS,
     EXIT_OK,
     INPUTS_HASH_CACHE,
     KEY_FAILED,
+    KEY_REUSED,
+    KEY_VERIFIED,
     RUN_TIMEOUT_S,
     PlannedKeysChanged,
+    RoundSet,
+    RoundSetError,
     StoreError,
     StoreInputs,
     StoreLock,
@@ -325,10 +384,11 @@ from mimic_bench.store import (
     plan_runs,
     prepare_inputs,
     read_record,
+    run_round,
     run_set,
     store_proposed_set,
 )
-from mimic_bench.swarm import START_RULE_VERSION, minimise
+from mimic_bench.swarm import START_RULE_VERSION
 from mimic_bench.training import (
     VARIANCE_FLOOR,
     RunColumns,
@@ -340,9 +400,20 @@ from mimic_bench.training import (
 FORMAT_VERSION = 1
 """The version of the layouts of ``check.json`` and a confirmation (``confirm-<h>.json``)."""
 
-BENCHMARK_FORMAT_VERSION = 2
-"""The version of ``benchmark.json``'s layout: 2 adds each swarm's polish record and each
-evaluation's ``phase``; a ``benchmark.json`` of any other version is refused by its readers."""
+BENCHMARK_FORMAT_VERSION = 3
+"""The version of the ``benchmark.json`` layout the benchmark writes: 2 added each search's polish
+record and each evaluation's ``phase``; 3 polishes several starts per search with the trust-region
+regression polish, so its settings record the search's and the polish's settings in place of the
+polish iterations, each search records its polish starts, its polishes and where its best came
+from, and each evaluation (the best included) its ``start``, ``batch`` and ``role``, a polish
+point's ``generation`` null."""
+
+READABLE_BENCHMARK_FORMATS = (2, 3)
+"""The ``benchmark.json`` layouts its readers (``check``, ``confirm`` and ``report``) accept: every
+field they read (the best run's key, unit coordinates and physical values, seed, phase, SubSteps,
+label and score breakdown; the searched parameters; the fit identity; the settings hash and
+thresholds; the spec's, region's and posterior's SHA-256; the agreement, the constrained
+parameters and the failed runs' count) means the same in both. Any other version is refused."""
 
 BENCHMARKS = "benchmarks"
 BENCHMARK_JSON = "benchmark.json"
@@ -358,10 +429,10 @@ MAX_GENERATIONS = 99
 """The most batches a swarm may have (its sets number them with two digits)."""
 
 DEFAULT_SEEDS = (1, 2, 3)
-"""The three swarms' seeds."""
+"""The three searches' seeds."""
 
 SEED_MAX = 9_999_999_999
-"""The largest swarm seed (ten digits, so a set name stays within the store's pattern)."""
+"""The largest search seed (ten digits, so a set name stays within the store's pattern)."""
 
 DEFAULT_SCORE_MARGIN = 2.0
 DEFAULT_SCORE_FRACTION = 0.05
@@ -375,14 +446,27 @@ AGREEMENT_LEVEL = 0.68
 """The posterior interval a constrained parameter's best values are compared with."""
 
 SET_PREFIX = "sw"
-"""The prefix of a swarm's proposed sets."""
+"""The prefix of a search's proposed sets."""
 
-MAX_POLISH_ITERATIONS = 49
-"""The most polish iterations: ``N`` iterations store at most ``2N + 1`` batches, numbered with two
-digits (``-p01`` to ``-p99``), so ``2N + 1 <= 99``."""
+MAX_POLISH_ITERATIONS = MAX_ITERATIONS_LIMIT
+"""The most iterations a polish may be given (``--polish-max-iterations``): ``N`` iterations store
+at most ``1 + 2N`` batches, numbered with two digits (``-p01`` to ``-p99``), so ``1 + 2N <= 99``."""
+
+DEFAULT_POLISH_MAX_ITERATIONS = MAX_ITERATIONS
+"""Each polish's iterations cap by default (:data:`mimic_bench.polish.MAX_ITERATIONS`)."""
+
+DEFAULT_POLISH_MAX_RUNS = MAX_RUNS
+"""Each polish's runs cap by default (:data:`mimic_bench.polish.MAX_RUNS`)."""
 
 SWARM, POLISH = "swarm", "polish"
-"""An evaluation's ``phase``: a swarm generation's or the polish's."""
+"""An evaluation's ``phase``: a swarm generation's or a polish's."""
+
+LOCKSTEP = "lockstep"
+ONE_AFTER_ANOTHER = "one after another"
+SCHEDULES = (LOCKSTEP, ONE_AFTER_ANOTHER)
+"""How :func:`run_searches` groups the searches' batches into rounds: every unstopped search's next
+batches in one round (the benchmark's), or each search's alone, one search after another. The
+records are the same either way."""
 
 SCORE_NOTE = (
     "score = sum over the fit's masked columns of weight x (y - z)^2 / (sigma_obs^2 + "
@@ -428,35 +512,26 @@ class BenchmarkError(ValueError):
 
 
 class BenchmarkInterrupted(RuntimeError):
-    """SIGINT or SIGTERM halted a swarm's runs: the benchmark stops (exit 2) and
+    """SIGINT or SIGTERM halted a round's runs: the benchmark stops (exit 2) and
     ``benchmark.json`` is not written; the sets stored and runs made so far remain in the store
     and are reused by a rerun."""
 
 
 class BenchmarkStopped(RuntimeError):
-    """A swarm stopped at a generation (exit 2 once a set is stored): a refusal of the store, the
-    run command or a reader (a store locked by another command between the steps, a stored
-    generation set that differs from the one recomputed now, a training refusal) or a fatal error
-    of the run command (an input changed, a commit or version mismatch). ``benchmark.json`` is
-    not written; the sets stored and runs made so far remain and are reused.
+    """A round stopped (exit 2 once a set is stored): a refusal of the store or a reader (a store
+    locked by another command between rounds, a stored set that differs from the one recomputed
+    now, a training refusal) or a fatal error of the run (an input changed, a commit or version
+    mismatch). ``benchmark.json`` is not written; the sets stored and runs made so far remain and
+    are reused.
 
     Attributes:
-        stored: How many sets the swarm that stopped had stored (0 when it stopped at its first
-            generation's set, or after the swarms).
+        stored: How many sets the benchmark had stored before the stop (0 when it stopped at its
+            first round, or after the searches).
     """
 
     def __init__(self, message: str, stored: int = 0) -> None:
         super().__init__(message)
         self.stored = stored
-
-
-def _stopped(
-    seed: int, generation: int, why: str, stored: int, batch: int | None = None
-) -> BenchmarkStopped:
-    where = f"generation {generation}"
-    if batch is not None:
-        where = f"polish batch {batch:02d} (generation {generation})"
-    return BenchmarkStopped(f"swarm seed {seed} stopped at {where}: {why}", stored)
 
 
 def default_size(dimension: int) -> int:
@@ -1458,17 +1533,15 @@ def posterior_classes(
     return summary, classify(summary, width_threshold, r_threshold)
 
 
-# The swarm.
+# The searches.
 
 
 @dataclass(frozen=True)
 class SwarmPoint:
-    """One evaluation of a swarm or of its polish: a stored run.
+    """One evaluation of a search, in its swarm phase or a polish: a stored run.
 
     Attributes:
-        generation: The batch, 1 for the start batch. A polish point carries the swarm's last
-            generation plus its polish iteration (0 for the polish's start, which re-reads the
-            swarm's best point).
+        generation: The swarm generation, 1 for the start batch; None for a polish point.
         set_name: The proposed set it was stored in.
         row_id: Its design row.
         unit: The searched parameters' unit coordinates.
@@ -1478,12 +1551,18 @@ class SwarmPoint:
         score: Its score (``+inf`` when it failed or has no value).
         reason: Why it has no score (a failed run, no reduction, a column without a value), or
             None.
-        outcome: What the run command did with its key this time (``verified``, ``reused`` or
+        outcome: What the round did with its key this time (``verified``, ``reused`` or
             ``failed``); printed, not written to ``benchmark.json``.
         phase: :data:`SWARM` or :data:`POLISH`.
+        start: The polish start ``j`` (from 1) of a polish point; None for a swarm point.
+        batch: Its batch within its phase: the generation of a swarm point, the polish batch (from
+            1, the start's re-read) of a polish point.
+        role: :data:`mimic_bench.search.GENERATION` for a swarm point; the polish batch's kind
+            (``start``, ``repair`` or ``ladder``, :data:`mimic_bench.polish.TRR_KINDS`) for a
+            polish point.
     """
 
-    generation: int
+    generation: int | None
     set_name: str
     row_id: str
     unit: tuple[float, ...]
@@ -1494,6 +1573,9 @@ class SwarmPoint:
     reason: str | None
     outcome: str
     phase: str = SWARM
+    start: int | None = None
+    batch: int | None = None
+    role: str | None = None
 
     @property
     def failed(self) -> bool:
@@ -1509,6 +1591,9 @@ class SwarmPoint:
         return {
             "generation": self.generation,
             "phase": self.phase,
+            "start": self.start,
+            "batch": self.batch,
+            "role": self.role,
             "set": self.set_name,
             "row_id": self.row_id,
             "unit": dict(zip(names, self.unit, strict=True)),
@@ -1524,71 +1609,115 @@ NO_VALUE_PREFIX = "no value in "
 """The start of a scored run's reason when a masked column has no value."""
 
 
+def _float_or_none(value: float | None) -> float | None:
+    return None if value is None else _number(float(value))
+
+
+def _by_name(values: Sequence[float] | None, names: Sequence[str]) -> dict[str, Any] | None:
+    if values is None:
+        return None
+    return {name: _number(float(v)) for name, v in zip(names, values, strict=True)}
+
+
 @dataclass(frozen=True)
 class PolishRecord:
-    """A swarm's polish, as ``benchmark.json`` records it (:func:`mimic_bench.polish.polish`).
+    """One start's polish, as ``benchmark.json`` records it
+    (:class:`mimic_bench.polish.TrustRegionPolish`).
 
     Attributes:
-        asked: The iterations asked for (``--polish-iterations``).
-        iterations: The iterations made.
-        accepted: The accepted steps.
-        mu: The final damping.
-        stop: Why it stopped (:data:`mimic_bench.polish.STOP_REASONS`).
-        frozen: Per iteration that froze any, the iteration and the searched parameters whose
-            perturbed run had no value.
-        sets: The proposed sets of the batches run, ``-p01`` first.
+        start: The start ``j``, from 1.
+        sets: The proposed sets of its batches, ``-p01`` (the start's re-read) first.
         inert_seeds: Their inert-coordinate seeds.
-        evaluations: The runs it evaluated (its points in the history; the first re-reads the
-            swarm's best run).
-        runs_made: The distinct run keys among them that the swarm had not evaluated.
+        result: The polish's result.
+        names: The searched parameters (the polish's dimensions), which name the held parameters
+            and the projected gradient's components.
     """
 
-    asked: int
-    iterations: int
-    accepted: int
-    mu: float
-    stop: str
-    frozen: tuple[tuple[int, tuple[str, ...]], ...]
+    start: int
     sets: tuple[str, ...]
     inert_seeds: tuple[int, ...]
-    evaluations: int
-    runs_made: int
+    result: TrrResult
+    names: tuple[str, ...]
 
     def as_json(self) -> dict[str, Any]:
+        result, names = self.result, self.names
+        stop = result.stop
+        best = result.best
         return {
-            "iterations_asked": self.asked,
-            "iterations": self.iterations,
-            "accepted_steps": self.accepted,
-            "final_mu": self.mu,
-            "stop": self.stop,
-            "frozen": [
-                {"iteration": iteration, "parameters": list(names)}
-                for iteration, names in self.frozen
-            ],
+            "start": self.start,
+            "method": TRR_METHOD,
             "sets": list(self.sets),
             "inert_seeds": list(self.inert_seeds),
-            "evaluations": self.evaluations,
-            "runs_made": self.runs_made,
+            "batches": result.batches,
+            "evaluations": len(result.evaluations),
+            "runs": result.runs,
+            "delta": _number(result.delta),
+            "best": {
+                "batch": best.batch,
+                "iteration": best.iteration,
+                "role": best.kind,
+                "set": self.sets[best.batch - 1],
+                "score": _number(best.score),
+            },
+            "stop": {
+                "reason": stop.reason,
+                "converged": stop.converged,
+                "delta": _number(stop.delta),
+                "predicted_top": _float_or_none(stop.predicted_top),
+                "last_gains": [_number(gain) for gain in stop.last_gains],
+                "poised": stop.poised,
+                "valued_fit": stop.valued_fit,
+                "held": [names[d] for d in stop.held],
+                "projected_gradient": _by_name(stop.projected_gradient, names),
+            },
+            "iterations": [
+                {
+                    "iteration": entry.iteration,
+                    "delta": _number(entry.delta),
+                    "delta_next": _number(entry.delta_next),
+                    "poised": entry.poised,
+                    "valued_fit": entry.valued_fit,
+                    "repair": entry.repair,
+                    "rungs": [_number(rho) for rho in entry.rungs],
+                    "on_sphere": list(entry.on_sphere),
+                    "ladder": entry.ladder,
+                    "held": [names[d] for d in entry.held],
+                    "predicted_top": _number(entry.predicted_top),
+                    "improved": entry.improved,
+                    "gain": _number(entry.gain),
+                    "source": entry.source,
+                    "rung": entry.rung,
+                    "score": _number(entry.score),
+                    "runs": entry.runs,
+                    "projected_gradient": _by_name(entry.projected_gradient, names),
+                }
+                for entry in result.iterations
+            ],
         }
 
 
 @dataclass(frozen=True)
 class SwarmRun:
-    """What :func:`run_swarm` returns.
+    """One search, as :func:`run_searches` returns it: its swarm phase, its polishes and its best.
 
     Attributes:
         seed, size, generations: The swarm's settings.
         bounds: Its box in unit coordinates.
         substeps: The SubSteps value every row ran at.
-        hash: :func:`swarm_hash`.
-        sets: The proposed sets, one per generation.
-        starts: The start points (unit coordinates, clipped to the box).
+        hash: :func:`swarm_hash` (``<g>`` of the generation sets' names).
+        polish_hash: :func:`polish_hash` (``<p>`` of the polish sets' names).
+        sets: The proposed sets of the swarm phase, one per generation.
+        starts: The swarm's start points (unit coordinates, clipped to the box).
         inert_seeds: Each generation's inert-coordinate seed.
         names: The searched parameters.
-        history: Every evaluation, in order: the generations', then the polish's.
-        best: The evaluation with the lowest score over the swarm and its polish (the first on a
-            tie, so the swarm's point over the polish's re-read of it).
-        polish: The polish's record.
+        history: Every evaluation, in canonical order: the swarm phase by generation and row,
+            then each start by batch and row.
+        best: The evaluation with the lowest score over the swarm phase and every polish (the
+            earliest in canonical order on a tie, so a swarm point over a polish's re-read of it).
+        polish_starts: The polish starts, in start order: each start ``j`` with its swarm point.
+        shortfall: The starts asked for less those the polish start rule found.
+        polishes: Each start's polish record, in start order.
+        best_from: Where the best came from: ``swarm`` or ``start <j>``.
     """
 
     seed: int
@@ -1597,17 +1726,21 @@ class SwarmRun:
     bounds: tuple[tuple[float, float], ...]
     substeps: int
     hash: str
+    polish_hash: str
     sets: tuple[str, ...]
     starts: tuple[tuple[float, ...], ...]
     inert_seeds: tuple[int, ...]
     names: tuple[str, ...]
     history: tuple[SwarmPoint, ...]
     best: SwarmPoint
-    polish: PolishRecord
+    polish_starts: tuple[tuple[int, SwarmPoint], ...]
+    shortfall: int
+    polishes: tuple[PolishRecord, ...]
+    best_from: str
 
     @property
     def failed(self) -> tuple[SwarmPoint, ...]:
-        """The evaluations whose run failed or has no reduction."""
+        """The evaluations whose run failed or has no reduction, in canonical order."""
         return tuple(point for point in self.history if point.failed)
 
     def as_json(self) -> dict[str, Any]:
@@ -1618,17 +1751,65 @@ class SwarmRun:
             "bounds": [list(pair) for pair in self.bounds],
             "substeps": self.substeps,
             "swarm_sha256_12": self.hash,
+            "polish_sha256_12": self.polish_hash,
             "sets": list(self.sets),
             "inert_seeds": list(self.inert_seeds),
             "starts": [list(point) for point in self.starts],
             "best": self.best.as_json(self.names),
+            "best_from": self.best_from,
             "failed": [
                 {"key": p.key, "set": p.set_name, "row_id": p.row_id, "reason": p.reason}
                 for p in self.failed
             ],
-            "polish": self.polish.as_json(),
+            "polish_starts": [
+                {
+                    "start": start,
+                    "generation": point.generation,
+                    "set": point.set_name,
+                    "row_id": point.row_id,
+                    "key": point.key,
+                    "score": _number(point.score),
+                    "unit": dict(zip(self.names, point.unit, strict=True)),
+                }
+                for start, point in self.polish_starts
+            ],
+            "polish_shortfall": self.shortfall,
+            "polishes": [record.as_json() for record in self.polishes],
             "history": [point.as_json(self.names) for point in self.history],
         }
+
+
+def search_settings(starts: int, separation: float) -> dict[str, Any]:
+    """The polish start rule's settings as ``benchmark.json`` records them under ``search``: its
+    version, ``k``, separation, floors and metric version
+    (:data:`mimic_bench.search.GATE_METRIC_VERSION`, the version of the distances it judges by)."""
+    return {
+        "start_rule_version": POLISH_START_RULE_VERSION,
+        "starts": int(starts),
+        "separation": float(separation),
+        "width_floor": WIDTH_FLOOR,
+        "unit_floor": UNIT_FLOOR,
+        "metric_version": GATE_METRIC_VERSION,
+    }
+
+
+def polish_settings(max_iterations: int, max_runs: int) -> dict[str, Any]:
+    """The polish's settings as ``benchmark.json`` records them under ``polish``: its method,
+    version, constants and caps."""
+    return {
+        "method": TRR_METHOD,
+        "version": TRR_VERSION,
+        "constants": _polish_constants(),
+        "max_iterations": int(max_iterations),
+        "max_runs": int(max_runs),
+    }
+
+
+def _polish_constants() -> dict[str, Any]:
+    return {
+        name: list(value) if isinstance(value, tuple) else value
+        for name, value in TRR_CONSTANTS.items()
+    }
 
 
 def swarm_hash(
@@ -1638,13 +1819,13 @@ def swarm_hash(
     size: int,
     generations: int,
     bounds: Sequence[Sequence[float]],
-    polish_iterations: int,
 ) -> str:
-    """The first 12 hex digits of the SHA-256 of the canonical JSON of the fit-definition identity,
-    the region and posterior files' SHA-256 and the swarm's settings (size, generations, bounds,
-    polish iterations and the start rule's version,
-    :data:`mimic_bench.swarm.START_RULE_VERSION`), so swarms of other polish settings or another
-    start rule never reuse each other's sets by name."""
+    """``<g>``: the first 12 hex digits of the SHA-256 of the canonical JSON of the fit-definition
+    identity, the region and posterior files' SHA-256 and the swarm's own settings (size,
+    generations, bounds and the particle start rule's version,
+    :data:`mimic_bench.swarm.START_RULE_VERSION`), so swarms of other settings or another start
+    rule never reuse each other's sets by name. It leaves out every polish setting: a search's
+    swarm phase does not depend on its polishes."""
     document = {
         "fit_identity": fit_identity,
         "region_sha256": region_sha256,
@@ -1653,39 +1834,88 @@ def swarm_hash(
             "size": int(size),
             "generations": int(generations),
             "bounds": [[float(low), float(high)] for low, high in bounds],
-            "polish_iterations": int(polish_iterations),
             "start_rule": START_RULE_VERSION,
         },
     }
     return hashlib.sha256(canonical_json(document).encode("utf-8")).hexdigest()[:12]
 
 
+def polish_hash(
+    swarm_hash12: str, posterior_sha256: str, width_threshold: float, separation: float
+) -> str:
+    """``<p>``: the first 12 hex digits of the SHA-256 of the canonical JSON of ``<g>``
+    (:func:`swarm_hash`), the polish's method, version and constants, the polish start rule's
+    version, separation and floors, the width threshold (which classifies the parameters the start
+    rule judges) and the posterior's SHA-256 (whose widths it divides by), and nothing else. It
+    leaves out ``k`` and the polish's caps: start ``j``'s batches are the same for every ``k`` and
+    caps (see the module docstring), so benchmarks that differ only in them share their sets. The
+    distances the start rule judges by are covered by its version (a new metric version takes a
+    new start rule version, :data:`mimic_bench.search.GATE_METRIC_VERSION`)."""
+    document = {
+        "swarm_sha256_12": swarm_hash12,
+        "posterior_sha256": posterior_sha256,
+        "width_threshold": float(width_threshold),
+        "polish": {"method": TRR_METHOD, "version": TRR_VERSION, "constants": _polish_constants()},
+        "start_rule": {
+            "version": POLISH_START_RULE_VERSION,
+            "separation": float(separation),
+            "width_floor": WIDTH_FLOOR,
+            "unit_floor": UNIT_FLOOR,
+        },
+    }
+    return hashlib.sha256(canonical_json(document).encode("utf-8")).hexdigest()[:12]
+
+
 def swarm_set_name(hash12: str, seed: int, generation: int) -> str:
-    """``sw-<h>-s<seed>-g<NN>``."""
+    """``sw-<g>-s<seed>-g<NN>``, ``NN`` the generation from 01 (the start batch)."""
     return f"{SET_PREFIX}-{hash12}-s{seed}-g{generation:02d}"
 
 
-def polish_set_name(hash12: str, seed: int, batch: int) -> str:
-    """``sw-<h>-s<seed>-p<NN>``, ``NN`` the polish batch from 01 (the start's re-read)."""
-    return f"{SET_PREFIX}-{hash12}-s{seed}-p{batch:02d}"
+def polish_set_name(hash12: str, seed: int, start: int, batch: int) -> str:
+    """``sw-<p>-s<seed>-k<j>-p<NN>``, ``j`` the start from 1 and ``NN`` its polish batch from 01
+    (the start's re-read).
+
+    Raises:
+        BenchmarkError: If ``batch`` is outside [1, 99] (two digits).
+    """
+    if not 1 <= batch <= 99:
+        raise BenchmarkError(f"polish batch {batch} is not numbered with two digits (01 to 99)")
+    return f"{SET_PREFIX}-{hash12}-s{seed}-k{start}-p{batch:02d}"
 
 
-def check_polish_iterations(value: Any) -> int:
-    """Refuse polish iterations that are not an integer in [0, :data:`MAX_POLISH_ITERATIONS`].
+def check_search_settings(starts: Any, separation: Any, max_iterations: Any, max_runs: Any) -> None:
+    """Refuse ``--starts`` below 1, a ``--start-separation`` that is not a positive finite number,
+    ``--polish-max-iterations`` outside [1, :data:`MAX_POLISH_ITERATIONS`] and
+    ``--polish-max-runs`` below 1.
 
     Raises:
         BenchmarkError: As described.
     """
+    for flag, value, low, high in (
+        ("--starts", starts, 1, None),
+        ("--polish-max-iterations", max_iterations, 1, MAX_POLISH_ITERATIONS),
+        ("--polish-max-runs", max_runs, 1, None),
+    ):
+        if (
+            isinstance(value, bool)
+            or not isinstance(value, int)
+            or value < low
+            or (high is not None and value > high)
+        ):
+            span = f"in [{low}, {high}]" if high is not None else f"of at least {low}"
+            why = ""
+            if flag == "--polish-max-iterations":
+                why = " (a polish's 1 + 2N batches are numbered -p01 to -p99)"
+            raise BenchmarkError(f"{flag} must be an integer {span}{why}, found {value!r}")
     if (
-        isinstance(value, bool)
-        or not isinstance(value, int)
-        or not 0 <= value <= MAX_POLISH_ITERATIONS
+        isinstance(separation, bool)
+        or not isinstance(separation, (int, float))
+        or not math.isfinite(separation)
+        or separation <= 0
     ):
         raise BenchmarkError(
-            f"--polish-iterations must be an integer in [0, {MAX_POLISH_ITERATIONS}] (its 2N + 1 "
-            f"batches are numbered -p01 to -p99), found {value!r}"
+            f"--start-separation must be a positive number of gate units, found {separation!r}"
         )
-    return value
 
 
 def check_swarm_settings(seed: Any, size: Any, generations: Any) -> None:
@@ -1767,314 +1997,445 @@ def planned_keys(spec: CalibrationSpec) -> dict[str, str]:
     }
 
 
-def run_swarm(
+@dataclass(frozen=True)
+class SearchRuns:
+    """What :func:`run_searches` returns.
+
+    Attributes:
+        searches: Each search, in seed order.
+        rounds: The rounds run (:func:`~mimic_bench.store.run_round` calls): printed, not
+            written to ``benchmark.json``, since it depends on the schedule.
+        outcomes: Over every round, the distinct keys it ``verified`` (ran or reduced),
+            ``reused`` or found ``failed``; printed, not written.
+    """
+
+    searches: tuple[SwarmRun, ...]
+    rounds: int
+    outcomes: Mapping[str, int]
+
+
+@dataclass
+class _SearchState:
+    """One search's state while :func:`run_searches` drives it."""
+
+    seed: int
+    search: Search
+    points: dict[tuple[int, int, int], SwarmPoint] = dataclasses.field(default_factory=dict)
+    sets: list[str] = dataclasses.field(default_factory=list)
+    inert_seeds: list[int] = dataclasses.field(default_factory=list)
+    polish_sets: dict[int, list[str]] = dataclasses.field(default_factory=dict)
+    polish_seeds: dict[int, list[int]] = dataclasses.field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class _Entry:
+    """One batch of a round: its search, the batch, and the set it is stored as."""
+
+    state: _SearchState
+    batch: SearchBatch
+    name: str
+    design: SobolDesign | None
+    provenance: Mapping[str, Any]
+
+    @property
+    def where(self) -> str:
+        if self.batch.phase == SWARM:
+            return f"generation {self.batch.batch}"
+        return f"start {self.batch.start} polish batch {self.batch.batch:02d}"
+
+
+def _stopped(
+    entry: _Entry, why: str, stored: int, round_number: int | None = None
+) -> BenchmarkStopped:
+    """The :class:`BenchmarkStopped` for a stop at ``entry`` (the round's first set when the stop
+    is the round's, not one set's: ``round_number`` then names the round)."""
+    where = entry.where
+    if round_number is not None:
+        where += f" (round {round_number}, its first set)"
+    return BenchmarkStopped(f"search seed {entry.state.seed} stopped at {where}: {why}", stored)
+
+
+def run_searches(
     spec: CalibrationSpec,
     store: Path,
     fit: FitDefinition,
     region: RegionRecord,
     posterior: PosteriorRecord,
-    seed: int,
+    seeds: Sequence[int],
     size: int | None = None,
     generations: int = DEFAULT_GENERATIONS,
     *,
-    polish_iterations: int = POLISH_ITERATIONS,
+    starts: int = DEFAULT_STARTS,
+    start_separation: float = DEFAULT_SEPARATION,
+    polish_max_iterations: int = DEFAULT_POLISH_MAX_ITERATIONS,
+    polish_max_runs: int = DEFAULT_POLISH_MAX_RUNS,
+    width_threshold: float = DEFAULT_WIDTH_THRESHOLD,
+    r_threshold: float = DEFAULT_R_THRESHOLD,
     workers: int = 8,
     timeout_s: float = RUN_TIMEOUT_S,
     run_keys: Mapping[str, str] | None = None,
+    schedule: str = LOCKSTEP,
     report: Callable[[str], None] = print,
-) -> SwarmRun:
-    """Run one swarm on the real model (see the module docstring).
+) -> SearchRuns:
+    """Run one search per seed on the real model, in rounds (see the module docstring).
 
-    After the swarm's generations, the polish (:func:`mimic_bench.polish.polish`) runs from the
-    swarm's best point on the score's weighted residuals (:attr:`Score.weighted_residuals`), each
-    of its batches stored, run and read as a generation is, as the proposed set
-    :func:`polish_set_name`; its points join the history with ``phase`` :data:`POLISH`.
-
-    Lock sequence: each generation is stored by :func:`~mimic_bench.store.store_proposed_set`,
-    which takes the store lock and releases it, then run by :func:`~mimic_bench.store.run_set`,
-    which takes it again; the store is unlocked between them, which is safe because a stored
-    proposed set is immutable (a later store under its name must hold equal bytes) and the run
-    re-resolves it under its own lock through the digest-checking resolver. The runs' columns
-    are then read holding the lock, and scored with it released. The caller must not hold the
-    lock (it is not re-entrant).
+    Each round's batches are stored and run by one :func:`~mimic_bench.store.run_round` call,
+    with ``reuse_failures`` and every round's run keys checked against ``run_keys``; the runs'
+    columns are then read holding the store lock, and scored with it released. The caller must not
+    hold the lock (it is not re-entrant).
 
     Args:
         spec: The loaded calibration spec (its store receives the sets and runs).
         store: The run store; must be ``spec.store``.
         fit: The fit definition the runs are scored under.
         region: The region (:func:`load_region_inputs`).
-        posterior: Its posterior, whose draws the starts are drawn from.
-        seed: The swarm's seed, in [0, :data:`SEED_MAX`].
+        posterior: Its posterior, whose draws the swarms' starts are drawn from and whose widths
+            and classification the polish start rule judges distances with.
+        seeds: The searches' seeds, one or more, distinct, each in [0, :data:`SEED_MAX`].
         size: Particles (:func:`default_size` when None).
-        generations: Batches, the start batch counted as the first.
-        polish_iterations: The polish's iterations after the swarm, in [0,
-            :data:`MAX_POLISH_ITERATIONS`] (0: no polish, no polish set, no extra seed).
+        generations: Batches of each swarm, the start batch counted as the first.
+        starts: The polished starts per search, ``k``, at least 1.
+        start_separation: The polish start rule's separation in gate units, positive.
+        polish_max_iterations: Each polish's iterations cap, in [1,
+            :data:`MAX_POLISH_ITERATIONS`].
+        polish_max_runs: Each polish's runs cap, at least 1.
+        width_threshold, r_threshold: The classification's thresholds
+            (:func:`posterior_classes`): the width threshold sets which parameters are
+            constrained, whose distances the start rule judges.
         workers: Runs at once.
         timeout_s: Seconds one run may take.
         run_keys: What the run keys must be planned with (:func:`planned_keys`; computed here,
-            holding the lock, when None); every generation's run command is checked against it.
+            holding the lock, when None); every round is checked against it.
+        schedule: :data:`LOCKSTEP` (every unstopped search's next batches in one round) or
+            :data:`ONE_AFTER_ANOTHER` (each search's rounds alone, one search after another). The
+            searches' batches, sets, runs and records are the same either way; only the rounds
+            differ.
         report: Where progress lines go.
 
     Returns:
-        The :class:`SwarmRun`.
+        The :class:`SearchRuns`.
 
     Raises:
         BenchmarkError: If a setting is refused, or ``fit`` is a check definition (never an
             objective).
-        BenchmarkInterrupted: If SIGINT or SIGTERM halted a generation's or polish batch's runs.
-        BenchmarkStopped: If a generation cannot go on (see the module docstring): a store,
-            run-command or reader refusal (its cause chained, :attr:`BenchmarkStopped.stored`
-            the sets stored before it) or a fatal error of the run command.
-        ValueError: If ``store`` is not the spec's store (a caller's fault).
+        BenchmarkInterrupted: If SIGINT or SIGTERM halted a round's runs.
+        BenchmarkStopped: If a round cannot go on (see the module docstring): a store or reader
+            refusal (its cause chained, :attr:`BenchmarkStopped.stored` the sets of the rounds
+            stored before it) or a fatal error of the run.
+        ValueError: If ``store`` is not the spec's store or ``schedule`` is unknown (a caller's
+            fault).
     """
-    _refuse_check_definition(fit, "run_swarm()")
+    _refuse_check_definition(fit, "run_searches()")
     if Path(store) != Path(spec.store):
         raise ValueError(f"store {store} is not the spec's store {spec.store}")
+    if schedule not in SCHEDULES:
+        raise ValueError(f"schedule {schedule!r} is not one of {SCHEDULES}")
     store = Path(store)
     dimension = len(region.names)
     size = default_size(dimension) if size is None else size
-    check_swarm_settings(seed, size, generations)
-    check_polish_iterations(polish_iterations)
+    seeds = tuple(seeds)
+    if not seeds or len(set(seeds)) != len(seeds):
+        raise BenchmarkError(f"the searches' seeds must be one or more distinct seeds: {seeds}")
+    for seed in seeds:
+        check_swarm_settings(seed, size, generations)
+    check_search_settings(starts, start_separation, polish_max_iterations, polish_max_runs)
     check_region_substeps(spec, region.substeps, str(region.path))
     if run_keys is None:
         with StoreLock(store):
             run_keys = planned_keys(spec)
     run_keys = dict(run_keys)
+    expected = {field_name: run_keys[field_name] for field_name in KEY_FIELDS}
     identity = run_keys["reducer_set_identity"]
     bounds = region.bounds
-    hash12 = swarm_hash(
-        fit.identity, region.sha256, posterior.sha256, size, generations, bounds, polish_iterations
+    summary, classes = posterior_classes(
+        posterior, spec.parameters.searched, width_threshold, r_threshold
     )
-    starts_stream, swarm_stream, inert_stream = np.random.SeedSequence(seed).spawn(3)
-    samples = posterior.samples
-    chosen = np.random.default_rng(starts_stream).choice(
-        samples.shape[0], size=size, replace=samples.shape[0] < size
-    )
-    box = np.asarray(bounds, dtype=np.float64)
-    starts = np.clip(samples[chosen], box[:, 0], box[:, 1])
-    swarm_seed = int(swarm_stream.generate_state(1, dtype=np.uint32)[0])
-    # The polish's seeds extend the same stream: the first ``generations`` words are unchanged.
-    batches = 2 * polish_iterations + 1 if polish_iterations else 0
-    words = inert_stream.generate_state(generations + batches, dtype=np.uint32)
-    inert_seeds = tuple(int(s) for s in words[:generations])
-    polish_seeds = tuple(int(s) for s in words[generations:])
+    widths = [entry.interval(AGREEMENT_LEVEL).width for entry in summary.parameters]
+    constrained = [entry.constrained for entry in classes]
+    hash12 = swarm_hash(fit.identity, region.sha256, posterior.sha256, size, generations, bounds)
+    polish12 = polish_hash(hash12, posterior.sha256, width_threshold, start_separation)
+    states = [
+        _SearchState(
+            seed,
+            Search(
+                bounds,
+                posterior.samples,
+                widths,
+                constrained,
+                seed=seed,
+                size=size,
+                generations=generations,
+                starts=starts,
+                separation=start_separation,
+                max_iterations=polish_max_iterations,
+                max_runs=polish_max_runs,
+            ),
+        )
+        for seed in seeds
+    ]
     drawn = _drawn_substeps(spec, region.substeps)
     settings = {"size": size, "generations": generations, "bounds": [list(b) for b in bounds]}
     names = tuple(f"u_{name}" for name in region.names)
     statistics = [statistic.name for statistic in fit.statistics]
     masked = sum(len(statistic.observed) for statistic in fit.statistics)
-    history: list[SwarmPoint] = []
-    sets: list[str] = []
-    polish_sets: list[str] = []
+    stored = 0
+    rounds = 0
+    outcomes: dict[str, int] = {}
 
-    def guarded(name: str, generation: int, batch: int | None, call: Callable[[], Any]) -> Any:
-        """``call()``, a refusal after it turned into :class:`BenchmarkStopped` (``stored`` the
-        sets stored when it was raised, this batch's included once stored)."""
-        try:
-            return call()
-        except SobolDesignError as exc:
-            stored = len(sets) + len(polish_sets)
-            if name not in sets + polish_sets and (store / DESIGNS / f"{name}.json").exists():
-                if generation == 1 and batch is None:
-                    cause = (
-                        "the stored set under its name holds other points: the design mapping "
-                        "(the spec) or the stored file changed since it was stored"
-                    )
-                else:
-                    cause = (
-                        "the swarm's inputs or an earlier generation's stored run outcomes "
-                        "changed since that set was stored"
-                    )
-                why = (
-                    f"the stored set {name} differs from the one recomputed now: {cause}; use "
-                    f"new --seeds ({exc})"
-                )
-            else:
-                why = f"{type(exc).__name__}: {exc}"
-            raise _stopped(seed, generation, why, stored, batch) from exc
-        except PlannedKeysChanged as exc:
-            why = f"{exc}; a benchmark whose run keys change needs new --seeds"
-            stored = len(sets) + len(polish_sets)
-            raise _stopped(seed, generation, why, stored, batch) from exc
-        except (ValueError, StoreError) as exc:
-            why = f"{type(exc).__name__}: {exc}"
-            stored = len(sets) + len(polish_sets)
-            raise _stopped(seed, generation, why, stored, batch) from exc
-
-    def objective(X: np.ndarray) -> list[float]:
-        generation = len(sets) + 1
-        name = swarm_set_name(hash12, seed, generation)
-        scored = guarded(
-            name,
-            generation,
-            None,
-            lambda: evaluate(X, generation, name, inert_seeds[generation - 1], None),
-        )
-        scores = [value for value, _ in scored]
-        report(
-            f"swarm seed {seed} generation {generation}/{generations} ({name}): best score "
-            f"{min(scores):.6g}"
-        )
-        return scores
-
-    def residuals(X: np.ndarray) -> np.ndarray:
-        # Polish batch 1 re-reads the start; batches 2k and 2k + 1 are iteration k's.
-        batch = len(polish_sets) + 1
-        generation = generations + batch // 2
-        name = polish_set_name(hash12, seed, batch)
-        scored = guarded(
-            name,
-            generation,
-            batch,
-            lambda: evaluate(X, generation, name, polish_seeds[batch - 1], batch),
-        )
-        report(
-            f"swarm seed {seed} polish batch {batch:02d} ({name}): best score "
-            f"{min(value for value, _ in scored):.6g}"
-        )
-        return np.array([vector for _, vector in scored], dtype=np.float64).reshape(-1, masked)
-
-    def evaluate(
-        X: np.ndarray, generation: int, name: str, inert_seed: int, batch: int | None
-    ) -> list[tuple[float, np.ndarray]]:
-        """Store, run, read and score one batch: each row's score and weighted residuals."""
-        design = proposed_design(spec, name, [[*point, *drawn] for point in X.tolist()], inert_seed)
-        _check_substeps(spec, design, region.substeps)
-        provenance = {
+    def entry_of(state: _SearchState, batch: SearchBatch) -> _Entry:
+        """The batch's set: its name, design and provenance (the design None when it is
+        refused; the refusal is raised by :func:`round_of`)."""
+        provenance: dict[str, Any] = {
             "source": str(region.path),
             "sha256": region.sha256,
             "posterior": {"file": str(posterior.path), "sha256": posterior.sha256},
             "fit_identity": fit.identity,
-            "seed": seed,
-            "generation": generation,
-            "inert_seed": inert_seed,
-            "settings": {**settings, "substeps": region.substeps},
+            "seed": state.seed,
         }
-        if batch is not None:
-            provenance["phase"] = POLISH
-            provenance["polish_batch"] = batch
-            provenance["settings"]["polish_iterations"] = polish_iterations
-        store_proposed_set(spec, name, design, provenance, report)
-        (sets if batch is None else polish_sets).append(name)
-        outcome = run_set(
-            spec,
-            name,
-            workers=workers,
-            timeout_s=timeout_s,
-            reuse_failures=True,
-            expected_planned_with={field_name: run_keys[field_name] for field_name in KEY_FIELDS},
-            report=report,
-        )
-        if outcome.interrupted:
-            raise BenchmarkInterrupted(f"swarm seed {seed}: interrupted at set {name}")
-        failed_keys = any(entry.outcome == KEY_FAILED for entry in outcome.keys.values())
-        if outcome.errors or (outcome.status != EXIT_OK and not failed_keys):
-            why = "; ".join(outcome.errors) or f"exit status {outcome.status}"
-            raise _stopped(
-                seed,
-                generation,
-                f"the run command of set {name} stopped: {why}",
-                len(sets) + len(polish_sets),
-                batch,
+        if batch.phase == SWARM:
+            name = swarm_set_name(hash12, state.seed, batch.batch)
+            provenance["generation"] = batch.batch
+        else:
+            name = polish_set_name(polish12, state.seed, batch.start, batch.batch)
+            provenance.update(
+                phase=POLISH,
+                polish_sha256_12=polish12,
+                start=batch.start,
+                polish_batch=batch.batch,
+                iteration=batch.iteration,
+                role=batch.role,
             )
-        read: dict[str, RunColumns | str] = {}
-        with StoreLock(store):
-            for _, key in outcome.rows:
-                if key in read:
-                    continue
-                if outcome.keys[key].outcome == KEY_FAILED:
-                    read[key] = _failure_reason(store, key, outcome.keys[key].reason)
-                    continue
-                try:
-                    read[key] = run_columns(spec, store, key, statistics, reducer_identity=identity)
-                except TrainingError as exc:
-                    read[key] = str(exc)
-        scored = []
-        for row, (row_id, key) in zip(design.rows, outcome.rows, strict=True):
-            columns = read[key]
-            if isinstance(columns, str):
-                value, reason = math.inf, columns
-                vector = np.full(masked, math.nan)
-            else:
-                result = score(fit, columns)
-                value, reason = result.total, None
-                vector = result.weighted_residuals
-                if result.missing:
-                    labels = ", ".join(f"{s} {label}" for s, label in result.missing)
-                    reason = f"{NO_VALUE_PREFIX}{labels}"
-            history.append(
-                SwarmPoint(
-                    generation=generation,
-                    set_name=name,
-                    row_id=row_id,
-                    unit=tuple(float(row.value(n)) for n in names),
-                    physical=tuple(float(row.value(n)) for n in region.names),
-                    substeps=_row_substeps(spec, row),
-                    key=key,
-                    score=value,
-                    reason=reason,
-                    outcome=outcome.keys[key].outcome,
-                    phase=SWARM if batch is None else POLISH,
-                )
-            )
-            scored.append((value, vector))
-        return scored
+        provenance["inert_seed"] = batch.inert_seed
+        provenance["settings"] = {**settings, "substeps": region.substeps}
+        rows = [[*point, *drawn] for point in batch.points.tolist()]
+        design = proposed_design(spec, name, rows, batch.inert_seed)
+        _check_substeps(spec, design, region.substeps)
+        return _Entry(state, batch, name, design, provenance)
 
-    minimise(objective, bounds, size, generations - 1, starts, swarm_seed)
-    swarm_best = min(history, key=lambda point: point.score)  # the first on a tie
-    swarm_keys = {point.key for point in history}
-    polished = polish(residuals, bounds, swarm_best.unit, polish_iterations)
-    best = min(history, key=lambda point: point.score)  # the swarm's point on a tie
-    polish_points = [point for point in history if point.phase == POLISH]
+    def round_of(chosen: Sequence[_SearchState]) -> None:
+        """Ask each chosen search for its next batches, run them as one round, and tell each
+        search its batches' scores and residuals."""
+        nonlocal stored, rounds
+        entries: list[_Entry] = []
+        for state in chosen:
+            for batch in state.search.ask():
+                try:
+                    entries.append(entry_of(state, batch))
+                except (ValueError, StoreError) as exc:
+                    placeholder = _Entry(state, batch, "", None, {})
+                    why = f"{type(exc).__name__}: {exc}"
+                    raise _stopped(placeholder, why, stored) from exc
+        if not entries:
+            return
+        rounds += 1
+        first = entries[0]
+        try:
+            outcome = run_round(
+                spec,
+                [RoundSet(entry.name, entry.design, entry.provenance) for entry in entries],
+                workers=workers,
+                timeout_s=timeout_s,
+                expected_planned_with=expected,
+                reuse_failures=True,
+                report=report,
+            )
+        except RoundSetError as exc:
+            entry = next((e for e in entries if e.name == exc.set_name), first)
+            raise _stopped(entry, _refused_set_why(store, entry, exc), stored) from exc
+        except PlannedKeysChanged as exc:
+            why = f"{exc}; a benchmark whose run keys change needs new --seeds"
+            raise _stopped(first, why, stored, rounds) from exc
+        except (ValueError, StoreError) as exc:
+            raise _stopped(first, f"{type(exc).__name__}: {exc}", stored, rounds) from exc
+        if outcome.interrupted:
+            raise BenchmarkInterrupted(
+                f"search seed {first.state.seed}: interrupted at round {rounds} ({first.where}, "
+                f"set {first.name})"
+            )
+        stored += len(entries)
+        for key_outcome in outcome.keys.values():
+            outcomes[key_outcome.outcome] = outcomes.get(key_outcome.outcome, 0) + 1
+        for entry in entries:
+            ran = outcome.sets[entry.name]
+            failed_keys = any(e.outcome == KEY_FAILED for e in ran.keys.values())
+            if ran.errors or (ran.status != EXIT_OK and not failed_keys):
+                why = "; ".join(ran.errors) or f"exit status {ran.status}"
+                raise _stopped(entry, f"the run of set {entry.name} stopped: {why}", stored)
+        read: dict[str, RunColumns | str] = {}
+        try:
+            with StoreLock(store):
+                for entry in entries:
+                    ran = outcome.sets[entry.name]
+                    for _, key in ran.rows:
+                        if key in read:
+                            continue
+                        if ran.keys[key].outcome == KEY_FAILED:
+                            read[key] = _failure_reason(store, key, ran.keys[key].reason)
+                            continue
+                        try:
+                            read[key] = run_columns(
+                                spec, store, key, statistics, reducer_identity=identity
+                            )
+                        except TrainingError as exc:
+                            read[key] = str(exc)
+        except (ValueError, StoreError) as exc:
+            raise _stopped(first, f"{type(exc).__name__}: {exc}", stored, rounds) from exc
+        told: dict[int, tuple[list, list]] = {}
+        for entry in entries:
+            scores, residuals = _score_batch(
+                entry, outcome.sets[entry.name], read, fit, spec, names, region.names, masked
+            )
+            values = [point.score for point in scores]
+            batch = entry.batch
+            if batch.phase == SWARM:
+                what = f"generation {batch.batch}/{generations}"
+            else:
+                what = f"start {batch.start} polish batch {batch.batch:02d} ({batch.role})"
+            report(
+                f"search seed {entry.state.seed} {what} ({entry.name}): best score "
+                f"{min(values):.6g}"
+            )
+            pair = told.setdefault(id(entry.state), ([], []))
+            pair[0].append(values)
+            pair[1].append(residuals)
+        for state in chosen:
+            if id(state) in told:
+                state.search.tell(*told[id(state)])
+
+    if schedule == LOCKSTEP:
+        while active := [state for state in states if not state.search.done]:
+            round_of(active)
+    else:
+        for state in states:
+            while not state.search.done:
+                round_of([state])
+    searches = tuple(
+        _search_run(
+            state, size, generations, bounds, region.substeps, hash12, polish12, region.names
+        )
+        for state in states
+    )
+    return SearchRuns(searches, rounds, dict(sorted(outcomes.items())))
+
+
+def _refused_set_why(store: Path, entry: _Entry, exc: Exception) -> str:
+    """Why a round refused ``entry``'s set (:class:`~mimic_bench.store.RoundSetError`)."""
+    if (store / DESIGNS / f"{entry.name}.json").exists():
+        if entry.batch.phase == SWARM and entry.batch.batch == 1:
+            cause = (
+                "the stored set under its name holds other points: the design mapping (the "
+                "spec) or the stored file changed since it was stored"
+            )
+        else:
+            cause = (
+                "the searches' inputs or an earlier batch's stored run outcomes changed since "
+                "that set was stored"
+            )
+        return (
+            f"the stored set {entry.name} differs from the one recomputed now: {cause}; use new "
+            f"--seeds ({exc})"
+        )
+    return f"{type(exc).__name__}: {exc}"
+
+
+def _score_batch(
+    entry: _Entry,
+    ran: Any,
+    read: Mapping[str, RunColumns | str],
+    fit: FitDefinition,
+    spec: CalibrationSpec,
+    names: Sequence[str],
+    parameters: Sequence[str],
+    masked: int,
+) -> tuple[list[SwarmPoint], np.ndarray]:
+    """Score one batch's rows: their :class:`SwarmPoint` (recorded in its search's state under
+    its canonical key) and their weighted residuals, shape (rows, masked columns)."""
+    state, batch = entry.state, entry.batch
+    points, vectors = [], []
+    for row_index, (row, (row_id, key)) in enumerate(zip(entry.design.rows, ran.rows, strict=True)):
+        columns = read[key]
+        if isinstance(columns, str):
+            value, reason = math.inf, columns
+            vector = np.full(masked, math.nan)
+        else:
+            result = score(fit, columns)
+            value, reason = result.total, None
+            vector = result.weighted_residuals
+            if result.missing:
+                labels = ", ".join(f"{s} {label}" for s, label in result.missing)
+                reason = f"{NO_VALUE_PREFIX}{labels}"
+        swarm = batch.phase == SWARM
+        point = SwarmPoint(
+            generation=batch.batch if swarm else None,
+            set_name=entry.name,
+            row_id=row_id,
+            unit=tuple(float(row.value(n)) for n in names),
+            physical=tuple(float(row.value(n)) for n in parameters),
+            substeps=_row_substeps(spec, row),
+            key=key,
+            score=value,
+            reason=reason,
+            outcome=ran.keys[key].outcome,
+            phase=SWARM if swarm else POLISH,
+            start=None if swarm else batch.start,
+            batch=batch.batch,
+            role=batch.role,
+        )
+        state.points[(0 if swarm else batch.start, batch.batch, row_index)] = point
+        points.append(point)
+        vectors.append(vector)
+    if swarm:
+        state.sets.append(entry.name)
+        state.inert_seeds.append(batch.inert_seed)
+    else:
+        state.polish_sets.setdefault(batch.start, []).append(entry.name)
+        state.polish_seeds.setdefault(batch.start, []).append(batch.inert_seed)
+    return points, np.array(vectors, dtype=np.float64).reshape(len(points), masked)
+
+
+def _search_run(
+    state: _SearchState,
+    size: int,
+    generations: int,
+    bounds: tuple[tuple[float, float], ...],
+    substeps: int,
+    hash12: str,
+    polish12: str,
+    names: tuple[str, ...],
+) -> SwarmRun:
+    """A finished search's :class:`SwarmRun`, its records in canonical order."""
+    result = state.search.result()
+
+    def point(evaluation) -> SwarmPoint:
+        return state.points[canonical_key(evaluation)]
+
     return SwarmRun(
-        seed=seed,
+        seed=state.seed,
         size=size,
         generations=generations,
         bounds=bounds,
-        substeps=region.substeps,
+        substeps=substeps,
         hash=hash12,
-        sets=tuple(sets),
-        starts=tuple(tuple(float(v) for v in point) for point in starts),
-        inert_seeds=inert_seeds,
-        names=region.names,
-        history=tuple(history),
-        best=best,
-        polish=_polish_record(
-            polished,
-            polish_iterations,
-            region.names,
-            polish_sets,
-            polish_seeds,
-            polish_points,
-            swarm_keys,
+        polish_hash=polish12,
+        sets=tuple(state.sets),
+        starts=tuple(tuple(float(v) for v in row) for row in state.search.particle_starts),
+        inert_seeds=tuple(state.inert_seeds),
+        names=names,
+        history=tuple(point(evaluation) for evaluation in result.evaluations),
+        best=point(result.best),
+        polish_starts=tuple((start.start, point(start.evaluation)) for start in result.starts),
+        shortfall=result.shortfall,
+        polishes=tuple(
+            PolishRecord(
+                j,
+                tuple(state.polish_sets.get(j, ())),
+                tuple(state.polish_seeds.get(j, ())),
+                polished,
+                names,
+            )
+            for j, polished in enumerate(result.polishes, start=1)
         ),
-    )
-
-
-def _polish_record(
-    polished: PolishResult,
-    asked: int,
-    names: Sequence[str],
-    sets: Sequence[str],
-    seeds: Sequence[int],
-    points: Sequence[SwarmPoint],
-    swarm_keys: set[str],
-) -> PolishRecord:
-    """The polish's record: its result, the sets it stored and their seeds (the batches run)."""
-    return PolishRecord(
-        asked=asked,
-        iterations=polished.iterations,
-        accepted=polished.accepted,
-        mu=float(polished.mu),
-        stop=polished.stop,
-        frozen=tuple(
-            (iteration, tuple(names[d] for d in dimensions))
-            for iteration, dimensions in polished.frozen
-        ),
-        sets=tuple(sets),
-        inert_seeds=tuple(seeds[: len(sets)]),
-        evaluations=len(points),
-        runs_made=len({point.key for point in points} - swarm_keys),
+        best_from=result.best_from,
     )
 
 
@@ -2268,17 +2629,19 @@ def settings_hash(
     generations: int,
     thresholds: Mapping[str, float],
     keys: Mapping[str, str],
-    polish_iterations: int,
+    search: Mapping[str, Any],
+    polish: Mapping[str, Any],
 ) -> str:
     """The first 12 hex digits of the SHA-256 of the canonical JSON of the benchmark's settings
-    (among them the polish iterations and the start rule's version,
-    :data:`mimic_bench.swarm.START_RULE_VERSION`, so benchmarks of other polish settings never
+    (among them the particle start rule's version, :data:`mimic_bench.swarm.START_RULE_VERSION`,
+    the search's settings, ``k`` included (:func:`search_settings`), and the polish's, its caps
+    included (:func:`polish_settings`), so benchmarks of other search or polish settings never
     share a directory) and of what fixes its runs and scores (``keys``, ``run_keys_from`` in
     ``benchmark.json``: the executable's SHA-256, ``inputs_sha256``, the reducer-set identity and
     the scoring code's SHA-256), so a rebuilt Mimic, changed tree files, a reducer edit or an edited
-    column transform give a new directory rather than replacing a ``benchmark.json``. The swarm
-    hash, and so the set names, does not cover them: after a rebuild or changed trees the same seeds
-    would reuse the stored sets and stop where a generation diverges, so such a benchmark needs new
+    column transform give a new directory rather than replacing a ``benchmark.json``. The set
+    hashes, and so the set names, do not cover ``keys``: after a rebuild or changed trees the same
+    seeds would reuse the stored sets and stop where a batch diverges, so such a benchmark needs new
     ``--seeds``; after a reducer edit or an edited column transform the region itself is stale (the
     benchmark refuses it), so refit the emulator and recompute the region, since new ``--seeds``
     alone would reuse the stale region."""
@@ -2290,8 +2653,9 @@ def settings_hash(
         "seeds": [int(seed) for seed in seeds],
         "size": int(size),
         "generations": int(generations),
-        "polish_iterations": int(polish_iterations),
         "start_rule": START_RULE_VERSION,
+        "search": dict(search),
+        "polish": dict(polish),
         "thresholds": {name: float(value) for name, value in thresholds.items()},
     }
     return hashlib.sha256(canonical_json(document).encode("utf-8")).hexdigest()[:12]
@@ -2323,7 +2687,7 @@ def check_thresholds(
 
 
 def check_seeds(seeds: Sequence[Any]) -> tuple[int, ...]:
-    """Three distinct swarm seeds, each in [0, :data:`SEED_MAX`].
+    """Three distinct search seeds, each in [0, :data:`SEED_MAX`].
 
     Raises:
         BenchmarkError: As described.
@@ -2427,7 +2791,7 @@ def benchmark_document(
         "libraries": {"numpy": np.__version__, "scipy": scipy.__version__},
         "score_rule": SCORE_NOTE,
         "best": {
-            "seed": next(s.seed for s in swarms if best in s.history),
+            "seed": next(s.seed for s in swarms if s.best is best),
             **best.as_json(names),
             "score_breakdown": None if best_score is None else best_score.as_json(),
             "consistency": None if best_consistency is None else best_consistency.as_json(),
@@ -2463,18 +2827,25 @@ def benchmark_command(
     seeds: Sequence[int] = DEFAULT_SEEDS,
     size: int | None = None,
     generations: int = DEFAULT_GENERATIONS,
-    polish_iterations: int = POLISH_ITERATIONS,
+    starts: int = DEFAULT_STARTS,
+    start_separation: float = DEFAULT_SEPARATION,
+    polish_max_iterations: int = DEFAULT_POLISH_MAX_ITERATIONS,
+    polish_max_runs: int = DEFAULT_POLISH_MAX_RUNS,
     workers: int = 8,
     timeout_s: float = RUN_TIMEOUT_S,
     score_margin: float = DEFAULT_SCORE_MARGIN,
     score_fraction: float = DEFAULT_SCORE_FRACTION,
     width_threshold: float = DEFAULT_WIDTH_THRESHOLD,
     r_threshold: float = DEFAULT_R_THRESHOLD,
+    schedule: str = LOCKSTEP,
     report: Callable[[str], None] = print,
 ) -> int:
-    """Run ``benchmark`` (see the module docstring): three swarms, each followed by its polish
-    (``polish_iterations`` iterations; 0 skips it), the best of all with its label, score
-    breakdown and agreement, written to ``benchmark.json``.
+    """Run ``benchmark`` (see the module docstring): three searches in lockstep rounds, each a
+    swarm followed by the polishes of ``starts`` of its points, the best of all with its label,
+    score breakdown and agreement, written to ``benchmark.json``.
+
+    ``schedule`` groups the searches' batches into rounds (:func:`run_searches`); the file is the
+    same either way, so it is not a setting of the benchmark and is not recorded.
 
     Returns:
         0 when every run succeeded; 2, ``benchmark.json`` still written, when any run failed or had
@@ -2490,14 +2861,14 @@ def benchmark_command(
         EmulatorError: If the emulator is unknown or fails verification.
         PosteriorError: If the posterior's levels lack the 68% or 90% interval.
         StoreLockedError: If the store is locked before any set is stored.
-        BenchmarkStopped: If a swarm stops after a set is stored, or a step after the swarms is
+        BenchmarkStopped: If a round stops after a set is stored, or a step after the searches is
             refused (exit 2; ``benchmark.json`` is not written).
         BenchmarkInterrupted: If SIGINT or SIGTERM halted a run (``benchmark.json`` is not
             written; the sets and runs stored remain and are reused).
     """
     seeds = check_seeds(seeds)
     check_swarm_settings(0, 1 if size is None else size, generations)
-    check_polish_iterations(polish_iterations)
+    check_search_settings(starts, start_separation, polish_max_iterations, polish_max_runs)
     thresholds = check_thresholds(score_margin, score_fraction, width_threshold, r_threshold)
     spec = load_calibration_spec(Path(spec_path), Path(repo_root))
     fit = load_fit_definition(Path(fit_path), spec)
@@ -2517,12 +2888,15 @@ def benchmark_command(
     summary, classes = posterior_classes(posterior, parameters, width_threshold, r_threshold)
     for entry in summary.parameters:
         entry.interval(AGREEMENT_LEVEL)  # refused before any run when the level is absent
+    search = search_settings(starts, start_separation)
+    polish = polish_settings(polish_max_iterations, polish_max_runs)
     settings = {
         "seeds": list(seeds),
         "size": size,
         "generations": generations,
-        "polish_iterations": polish_iterations,
         "start_rule": START_RULE_VERSION,
+        "search": search,
+        "polish": polish,
         **thresholds,
         "run_keys_from": keys,
     }
@@ -2535,40 +2909,46 @@ def benchmark_command(
         generations,
         thresholds,
         keys,
-        polish_iterations,
+        search,
+        polish,
     )
     settings["settings_sha256_12"] = digest
     directory = benchmark_directory(store, fit.identity, digest)
     report(
         f"benchmark of fit definition {fit.name!r} ({fit.identity[:12]}) in region "
         f"{region.path.parent.name}: seeds {list(seeds)}, size {size}, generations "
-        f"{generations}, polish iterations {polish_iterations}, SubSteps {region.substeps}"
+        f"{generations}, starts {starts} (separation {start_separation:g}), polish caps "
+        f"{polish_max_iterations} iterations and {polish_max_runs} runs, SubSteps "
+        f"{region.substeps}"
     )
-    swarms: list[SwarmRun] = []
-    for seed in seeds:
-        try:
-            swarms.append(
-                run_swarm(
-                    spec,
-                    store,
-                    fit,
-                    region,
-                    posterior,
-                    seed,
-                    size,
-                    generations,
-                    polish_iterations=polish_iterations,
-                    workers=workers,
-                    timeout_s=timeout_s,
-                    run_keys=keys,
-                    report=report,
-                )
-            )
-        except BenchmarkStopped as exc:
-            if not swarms and exc.stored == 0 and isinstance(exc.__cause__, ValueError):
-                # Nothing stored yet: a refused input (exit 1), its explanation kept.
-                raise BenchmarkError(str(exc)) from exc.__cause__
-            raise
+    try:
+        ran = run_searches(
+            spec,
+            store,
+            fit,
+            region,
+            posterior,
+            seeds,
+            size,
+            generations,
+            starts=starts,
+            start_separation=start_separation,
+            polish_max_iterations=polish_max_iterations,
+            polish_max_runs=polish_max_runs,
+            width_threshold=width_threshold,
+            r_threshold=r_threshold,
+            workers=workers,
+            timeout_s=timeout_s,
+            run_keys=keys,
+            schedule=schedule,
+            report=report,
+        )
+    except BenchmarkStopped as exc:
+        if exc.stored == 0 and isinstance(exc.__cause__, ValueError):
+            # Nothing stored yet: a refused input (exit 1), its explanation kept.
+            raise BenchmarkError(str(exc)) from exc.__cause__
+        raise
+    swarms = list(ran.searches)
     try:
         _finish(
             spec,
@@ -2578,7 +2958,7 @@ def benchmark_command(
             posterior,
             identity,
             settings,
-            swarms,
+            ran,
             summary,
             classes,
             thresholds,
@@ -2587,7 +2967,7 @@ def benchmark_command(
         )
     except (ValueError, StoreError) as exc:
         raise BenchmarkStopped(
-            f"the benchmark stopped after its swarms ran: {type(exc).__name__}: {exc}"
+            f"the benchmark stopped after its searches ran: {type(exc).__name__}: {exc}"
         ) from exc
     failed = [point for swarm in swarms for point in swarm.failed]
     return 0 if not failed else 2
@@ -2601,15 +2981,16 @@ def _finish(
     posterior,
     identity,
     settings,
-    swarms,
+    ran,
     summary,
     classes,
     thresholds,
     directory,
     report,
 ) -> Path:
-    """Judge the swarms' best point and write ``benchmark.json`` (see the module docstring)."""
+    """Judge the searches' best point and write ``benchmark.json`` (see the module docstring)."""
     store = spec.store
+    swarms = list(ran.searches)
     best = min((swarm.best for swarm in swarms), key=lambda point: point.score)
     best_score = best_consistency = None
     columns = None
@@ -2651,7 +3032,7 @@ def _finish(
             _write_atomic(path, data)
             written = True
         failed = [point for swarm in swarms for point in swarm.failed]
-        _report(report, swarms, best, best_score, best_consistency, agreed, failed, path)
+        _report(report, ran, best, best_score, best_consistency, agreed, failed, path)
     except KeyboardInterrupt:
         if not written:
             raise
@@ -2662,21 +3043,38 @@ def _finish(
     return path
 
 
-def _report(report, swarms, best, best_score, best_consistency, agreed, failed, path) -> None:
+def _where(point: SwarmPoint) -> str:
+    """Where in its search an evaluation was made, for a printed line."""
+    if point.phase == POLISH:
+        return f"start {point.start} polish batch {point.batch:02d} ({point.role})"
+    return f"swarm generation {point.generation}"
+
+
+def _report(report, ran, best, best_score, best_consistency, agreed, failed, path) -> None:
     """Print the benchmark's outcome."""
-    for swarm in swarms:
+    for swarm in ran.searches:
         counts: dict[str, int] = {}
         for point in swarm.history:
             counts[point.outcome] = counts.get(point.outcome, 0) + 1
         outcomes = ", ".join(f"{name} {count}" for name, count in sorted(counts.items()))
-        polished = swarm.polish
         report(
-            f"swarm seed {swarm.seed}: {len(swarm.history)} evaluations ({outcomes}); best "
-            f"score {swarm.best.score:.6g} (run {swarm.best.key}, {swarm.best.phase} generation "
-            f"{swarm.best.generation}); polish: {polished.iterations} of {polished.asked} "
-            f"iterations, {polished.accepted} accepted, stop {polished.stop!r}, "
-            f"{polished.runs_made} runs made"
+            f"search seed {swarm.seed}: {len(swarm.history)} evaluations ({outcomes}); best "
+            f"score {swarm.best.score:.6g} (run {swarm.best.key}, {_where(swarm.best)}, from "
+            f"{swarm.best_from}); {len(swarm.polish_starts)} polish starts"
+            + (f", a shortfall of {swarm.shortfall}" if swarm.shortfall else "")
         )
+        for record in swarm.polishes:
+            result = record.result
+            report(
+                f"  start {record.start}: {len(result.iterations)} iterations, "
+                f"{len(record.sets)} batches, {result.runs} runs counted, best score "
+                f"{result.best.score:.6g}, stop {result.stop.reason!r}"
+            )
+    verified, reused = ran.outcomes.get(KEY_VERIFIED, 0), ran.outcomes.get(KEY_REUSED, 0)
+    report(
+        f"rounds {ran.rounds}; run keys verified {verified}, reused {reused}, failed "
+        f"{ran.outcomes.get(KEY_FAILED, 0)}"
+    )
     if best_consistency is None:
         report("best: no run has a score (every run failed or had a column without a value)")
     else:
@@ -2715,17 +3113,24 @@ def _benchmark_best_key(path: Path, spec: CalibrationSpec) -> tuple[str, str]:
     """The best run's key a ``benchmark.json`` records, and the file's SHA-256.
 
     Raises:
-        BenchmarkError: If the file is unreadable, not a benchmark of this layout, written for
-            another spec file (its SHA-256), or records no best run key.
+        BenchmarkError: If the file is unreadable, not a benchmark of a layout its readers accept
+            (:data:`READABLE_BENCHMARK_FORMATS`), written for another spec file (its SHA-256), or
+            records no best run key.
     """
     data = _read_bytes(path)
     try:
         document = json.loads(data.decode("utf-8"))
     except (UnicodeDecodeError, ValueError) as exc:
         raise BenchmarkError(f"{path}: not a benchmark.json ({exc})") from exc
-    if not isinstance(document, dict) or document.get("format_version") != BENCHMARK_FORMAT_VERSION:
+    version = document.get("format_version") if isinstance(document, dict) else None
+    if (
+        isinstance(version, bool)
+        or not isinstance(version, int)
+        or version not in READABLE_BENCHMARK_FORMATS
+    ):
+        readable = " or ".join(str(v) for v in READABLE_BENCHMARK_FORMATS)
         raise BenchmarkError(
-            f"{path}: not a benchmark.json of format version {BENCHMARK_FORMAT_VERSION}"
+            f"{path}: not a benchmark.json of format version {readable} (found {version!r})"
         )
     recorded = document.get("spec")
     spec_sha256 = _file_sha256(spec.source)

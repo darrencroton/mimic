@@ -26,8 +26,16 @@ import what they need from here. It holds what a shared fixture module would:
   (:data:`MALFORMED_ATTEMPTS`).
 * :func:`save_fixture_emulator` fits an emulator of a spec's inputs to analytic functions of them
   and saves it in the spec's store, for the tests that need a stored emulator with known inputs.
+* :data:`BENCHMARK_FORMAT_2` is a real ``benchmark.json`` of format 2, written by the benchmark
+  before format 3 (its histories cut to one swarm point and one polish point each, and the spec's
+  and fit definition's ``source`` respelled ``/path/to/spec.yaml`` and ``/path/to/fit.yaml`` in
+  place of the writer's temporary directory; every other field as written), whose layout
+  :func:`key_paths` reads and :func:`layout_differences` compares; :func:`as_format_2` rewrites a
+  format-3 document in that layout, so the readers' acceptance of format 2 is tested on a file of
+  the identities a test's own store holds.
 """
 
+import copy
 import hashlib
 import json
 import os
@@ -54,6 +62,9 @@ REPO_ROOT = Path(__file__).resolve().parents[3]
 
 MINI_STORE_SPEC = Path(__file__).resolve().parent / "specs" / "mini-store-test.yaml"
 """The test calibration spec: sage16 on mini-Millennium files 0-7, ``smf_z0`` and ``sfrd``."""
+
+BENCHMARK_FORMAT_2 = Path(__file__).resolve().parent / "benchmark_format_2.json"
+"""A real ``benchmark.json`` of format 2 (see the module docstring)."""
 
 HORIZONTAL_FIXTURE = REPO_ROOT / "simulations/micro-uchuu-horizontal/_tests/data/worked_graph"
 """The committed ``horizontal_hdf5`` fixture: ``snapshot_000.h5`` to ``snapshot_004.h5``, the
@@ -260,7 +271,10 @@ def run_fake_mimic(arguments: list[str]) -> int:
     output), ``unverified`` (a wrong parameter MD5), ``bad_unit`` (an unsupported unit label, so
     the reduction is refused), ``commit=<text>`` (that git commit recorded), ``version=<text>``
     (that version recorded, the commit unchanged), ``touch_tree``
-    (append a byte to the first tree file of the box) or ``sleep`` (sleep 60 s first).
+    (append a byte to the first tree file of the box) or ``sleep`` (sleep 60 s first). A mode
+    ``<fault>@<text>`` applies the fault only to a run whose run file's path contains ``<text>``
+    (a run key: the store writes ``runs/<key>/run.yaml``), and no fault to any other run, so one
+    run of a command can fail or hang while the others verify.
     """
     run_file = Path(arguments[-1])
     data = run_file.read_bytes()
@@ -268,6 +282,9 @@ def run_fake_mimic(arguments: list[str]) -> int:
     root = Path.cwd()
     mode_path = root / FAKE_MIMIC_MODE
     mode = mode_path.read_text().strip() if mode_path.exists() else ""
+    fault, _, target = mode.partition("@")
+    if target:
+        mode = fault if target in str(run_file) else ""
     with (root / FAKE_MIMIC_RUNS).open("a") as log:
         log.write(f"{run_file}\n")
     print(f"fake mimic: {run_file} (mode {mode or 'none'})")
@@ -610,3 +627,92 @@ def save_fixture_emulator(
     )
     Path(spec.store).mkdir(parents=True, exist_ok=True)
     return save_emulator(fit_emulator(data, FitSettings(restarts=1, seed=seed)), spec.store)
+
+
+def key_paths(value, prefix: str = "") -> set:
+    """Every field path of a JSON value, a list's items merged under ``[]`` (the path
+    ``<list>[]`` itself present when the list has an item): its layout."""
+    paths = set()
+    if isinstance(value, dict):
+        for key, item in value.items():
+            path = f"{prefix}.{key}" if prefix else key
+            paths.add(path)
+            paths |= key_paths(item, path)
+    elif isinstance(value, list):
+        for item in value:
+            paths.add(f"{prefix}[]")
+            paths |= key_paths(item, f"{prefix}[]")
+    return paths
+
+
+COPIED_FIELDS = ("region.settings", "region.training", "posterior.settings")
+"""The fields of ``benchmark.json`` copied whole from its input files (their content is the
+inputs', not the benchmark's layout)."""
+
+
+def layout_differences(document: dict, other: dict) -> list:
+    """The field paths (:func:`key_paths`) one ``benchmark.json`` document has and the other has
+    not, leaving out what is not the writer's layout: the fields copied from its inputs
+    (:data:`COPIED_FIELDS`) and the items of a list that is empty in the document without them."""
+    ours, theirs = key_paths(document), key_paths(other)
+
+    def kept(path: str, paths: set) -> bool:
+        if any(path == f or path.startswith(f + ".") for f in COPIED_FIELDS):
+            return False
+        lists = [path[: i + 2] for i in range(len(path)) if path.startswith("[]", i)]
+        return all(item in paths for item in lists)
+
+    return sorted(p for p in ours - theirs if kept(p, theirs)) + sorted(
+        p for p in theirs - ours if kept(p, ours)
+    )
+
+
+def as_format_2(document: dict) -> dict:
+    """A format-3 ``benchmark.json`` document rewritten in format 2's layout (that of
+    :data:`BENCHMARK_FORMAT_2`): ``format_version`` 2; the settings' ``search`` and ``polish``
+    replaced by ``polish_iterations``; each point (the bests and the histories) without ``start``,
+    ``batch`` and ``role``, a polish point's ``generation`` the swarm's last plus its iteration
+    (format 2's rule, here 1 + 1 for the one-iteration polishes the tests write); each search's
+    polish starts, shortfall, polishes, best source and polish hash replaced by one ``polish``
+    record of format 2's fields, filled from its first polish. Every field the readers read (the
+    best's key, unit, physical values, seed, phase, SubSteps, label and score breakdown; the
+    searched parameters; the identities, hashes and thresholds) is kept as written."""
+    old = copy.deepcopy(document)
+    old["format_version"] = 2
+    settings = old["settings"]
+    polish = settings.pop("polish")
+    settings.pop("search")
+    settings["polish_iterations"] = polish["max_iterations"]
+
+    def point(entry: dict, generations: int) -> dict:
+        entry = dict(entry)
+        for name in ("start", "batch", "role"):
+            entry.pop(name)
+        if entry["generation"] is None:
+            entry["generation"] = generations + 1
+        return entry
+
+    swarms = old["swarms"]
+    old["best"] = point(old["best"], swarms[0]["generations"])
+    for swarm in swarms:
+        generations = swarm["generations"]
+        polishes = swarm.pop("polishes")
+        for name in ("polish_starts", "polish_shortfall", "best_from", "polish_sha256_12"):
+            swarm.pop(name)
+        first = polishes[0] if polishes else None
+        history = swarm.pop("history")
+        swarm["best"] = point(swarm["best"], generations)
+        swarm["polish"] = {
+            "iterations_asked": polish["max_iterations"],
+            "iterations": len(first["iterations"]) if first else 0,
+            "accepted_steps": 0,
+            "final_mu": 0.001,
+            "stop": "iterations",
+            "frozen": [],
+            "sets": first["sets"] if first else [],
+            "inert_seeds": first["inert_seeds"] if first else [],
+            "evaluations": first["evaluations"] if first else 0,
+            "runs_made": first["runs"] if first else 0,
+        }
+        swarm["history"] = [point(entry, generations) for entry in history]
+    return old

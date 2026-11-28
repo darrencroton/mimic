@@ -18,9 +18,11 @@ file records them); a region directory without its four files, or whose ``region
 another format version than :data:`mimic_bench.posterior.FORMAT_VERSION` (checked before any
 other of its fields; refit the emulator and compute a new region with ``--posterior``), records
 another ``region.json`` or another inert coordinate, or whose summary's rows are not the searched
-parameters in their order then the inert coordinate; a benchmark of another region, posterior or
-emulator than the region given; a sensitivity analysis that is not under the store's directory of
-the emulator it records
+parameters in their order then the inert coordinate; a benchmark of a layout other than
+:data:`mimic_bench.benchmark.READABLE_BENCHMARK_FORMATS` (2 and 3, whose fields the report reads
+mean the same; a format-3 best made by a polish is placed by its start, batch and role, having no
+generation), or of another region, posterior or emulator than the region given; a sensitivity
+analysis that is not under the store's directory of the emulator it records
 (``<store>/emulators/<id>/``), or is of another emulator than the region's or the benchmark's, or
 of other inputs; a check of another run than the benchmark's best; a confirmation without
 ``--benchmark`` or of another benchmark file or best run; a file that is unreadable or not of the
@@ -92,7 +94,7 @@ from pathlib import Path
 from typing import Any, Callable, Mapping, Sequence
 
 import numpy as np
-from mimic_bench.benchmark import BENCHMARK_FORMAT_VERSION
+from mimic_bench.benchmark import READABLE_BENCHMARK_FORMATS
 from mimic_bench.calibration_spec import CalibrationSpec, load_calibration_spec
 from mimic_bench.component_contracts import target_columns
 from mimic_bench.fit_definition import FitDefinition, load_fit_definition
@@ -650,13 +652,17 @@ def _load_sensitivity(inputs: Inputs, path: Path) -> None:
 
 def _load_benchmark(inputs: Inputs, path: Path) -> None:
     document, data = _read_json(path, "benchmark record")
-    _expect(
-        path,
-        "format version",
-        document.get("format_version"),
-        BENCHMARK_FORMAT_VERSION,
-        "benchmark.json's layout",
-    )
+    version = document.get("format_version")
+    if (
+        isinstance(version, bool)
+        or not isinstance(version, int)
+        or version not in READABLE_BENCHMARK_FORMATS
+    ):
+        readable = " or ".join(str(v) for v in READABLE_BENCHMARK_FORMATS)
+        raise ReportError(
+            f"{path}: records format version {version!r}, not {readable} (benchmark.json's "
+            "layouts the report reads)"
+        )
     _check_common(inputs, path, document, fit=True)
     names = [parameter.name for parameter in inputs.spec.parameters.searched]
     _expect(path, "searched parameters", _get(document, path, "searched"), names, "the spec's")
@@ -1193,12 +1199,19 @@ def _benchmark_section(w: Writer, inputs: Inputs, figures: list[str]) -> None:
     best = document["best"]
     breakdown, consistency = best["score_breakdown"], best["consistency"]
     names = [parameter.name for parameter in inputs.spec.parameters.searched]
+    if best["phase"] == "polish" and document["format_version"] != 2:
+        # A polish point of format 3 has no generation: its start, batch and role place it.
+        made = (
+            f"{_code(best['phase'])} start {w.n(best['start'], 'benchmark')} batch "
+            f"{w.n(best['batch'], 'benchmark')} ({_code(best['role'])})"
+        )
+    else:
+        made = f"{_code(best['phase'])} generation {w.n(best['generation'], 'benchmark')}"
     w.add(
         "## The benchmark",
         "",
-        f"Best run {_code(best['key'])} (swarm seed {w.n(best['seed'], 'benchmark')}, "
-        f"{_code(best['phase'])} generation {w.n(best['generation'], 'benchmark')}, SubSteps "
-        f"{w.n(best['substeps'], 'benchmark')}): "
+        f"Best run {_code(best['key'])} (swarm seed {w.n(best['seed'], 'benchmark')}, {made}, "
+        f"SubSteps {w.n(best['substeps'], 'benchmark')}): "
         f"**{best['label']}**, score {w.n(best['score'], 'benchmark')}; failed runs "
         f"{w.n(document['failed_runs']['count'], 'benchmark')}.",
         "",

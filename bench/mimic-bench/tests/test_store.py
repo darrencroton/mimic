@@ -6,7 +6,13 @@ parameter ranges, the simulation's metadata and scale-factor list, the observati
 empty tree file for each file of the box), whose ``./mimic`` (:func:`common.run_fake_mimic`)
 writes a synthetic output that verifies, one line per run in a log the tests count. A mode file
 makes it misbehave (exit 1, a wrong parameter MD5, an unsupported unit label, another commit, a
-touched tree file, a sleep), so each rule of :mod:`mimic_bench.store` is shown.
+touched tree file, a sleep), for every run or for one run key only, so each rule of
+:mod:`mimic_bench.store` is shown.
+
+:class:`TestGoldenRunKeys` and :class:`TestRunSetUnchanged` compare run keys, and the files and
+results ``run_set`` writes, with literals recorded before ``run_round`` was added;
+:class:`TestRunRound` shows a multi-set round equal to the same sets run one after another, each
+key run once, and its refusals, failures and interruption.
 
 With Mimic, :class:`TestStoreWithMimic` fills a two-run store on mini-Millennium with this
 repository's ``./mimic`` and runs the command again to show both runs reused. It skips, with the
@@ -25,6 +31,7 @@ import subprocess
 import sys
 import threading
 import time
+import types
 import unittest
 import warnings
 from pathlib import Path
@@ -2348,6 +2355,738 @@ class TestVerification(StoreCase):
             del handle["Snap027"]
         failures = verify_stored_run(output, 0, written, data, template).failures
         self.assertIn("snapshot 27 is not in model.hdf5", failures)  # the first, by verify_run
+
+
+GOLDEN_POINTS = [[((3 * i + 5 * j) % 17) / 16.0 for j in range(14)] for i in range(3)]
+"""Three fixed unit points of the test spec's 14 inputs (13 searched parameters, then the drawn
+SubSteps coordinate), each coordinate a multiple of 1/16 in [0, 1], so exact in binary."""
+
+FRESH_POINT = [((2 * j) % 17) / 16.0 for j in range(14)]
+"""A fourth fixed unit point, distinct from the spec set's and from :data:`GOLDEN_POINTS`."""
+
+GOLDEN_KEYS = {
+    "test": [
+        "0e03e4aa9855b868676378ba8b27262082326f68ba436eaec1f8eac3f10d2ca2",
+        "f70b93b58ff2e44e8f4eac15f455309e228f29fc92e5a7f2c565f0e1cc3c63fa",
+    ],
+    "golden": [
+        "9da4004e61ac9d4de72a97d5773f997f687a0f476b971ae6950b498fefe3750e",
+        "1a56cc9bde18f70087827bd7359fa74700e4deba2a7b58c1f0c24ff27cec9992",
+        "280e421e589c29fa64fa8eb22bd7a4026c0f341636795a0568f41c2f8ac5c675",
+    ],
+}
+"""The run keys :func:`golden_keys` computed before :func:`mimic_bench.store.run_round` was added
+(recorded once with the same code on the store as it then was): a stored run's key never changes
+when the store gains a function."""
+
+FIXED_FAKE_MIMIC = (
+    "#!/bin/sh\n"
+    'exec "$MIMIC_BENCH_FAKE_PYTHON" -c "import sys; sys.path.insert(0, sys.argv[1]); '
+    'from common import run_fake_mimic; sys.exit(run_fake_mimic(sys.argv[2:]))" '
+    '"$MIMIC_BENCH_FAKE_TESTS" "$@"\n'
+)
+"""A ``./mimic`` for a fake root whose bytes name no path (the interpreter and the tests directory
+come from the environment), so its SHA-256, and with it every run key, is the same in every
+checkout."""
+
+FIXED_UTC = "2026-01-01T00:00:00+00:00"
+"""The time a fixed clock (:func:`fixed_clock`) gives every timestamp the store writes."""
+
+RUN_SET_FILES = {
+    "designs/prop-a.csv": "09ec23acfd199486aaf165d373fed59ee7d694817775d06e0c3f01fd39d54c9c",
+    "designs/prop-a.json": "2491249efe6493c39e1c31497c8a04c6902660c43534606efe6c78cf53d3f5c3",
+    "designs/test.csv": "cb8b2780bc8a897a3cb010b47cf49a6c9923eea6a91cc486ed4ce10edf325bd3",
+    "designs/test.json": "6f23f973d21faadfe80f610a6ce5ee82d3ab95159cf8ad07209c87d7b8d898e5",
+    "runs/2141f3d5eff7b7dcb94c6ab18098ffdd9b07cc6bfb871097f6512c15c2a55d8d/mimic.log": (
+        "cda24b96c0875279a793eb016b44eb1941120f420ac42864dbcfa24fc1a6e168"
+    ),
+    "runs/2141f3d5eff7b7dcb94c6ab18098ffdd9b07cc6bfb871097f6512c15c2a55d8d/record.json": (
+        "22d0975f2895c476e2584623fccf276d96d84c9ef603c3c62f54b1afbcf8991e"
+    ),
+    "runs/2141f3d5eff7b7dcb94c6ab18098ffdd9b07cc6bfb871097f6512c15c2a55d8d/reductions/"
+    "65d72204d344aefb2a3a748439b32e9e1d1b78479bdf7b590cb21d009ee35e79.json": (
+        "c3e9329d6ce169944ad15d62f4280c6af2616e07960c4fc263d0c26423f3f60d"
+    ),
+    "runs/2141f3d5eff7b7dcb94c6ab18098ffdd9b07cc6bfb871097f6512c15c2a55d8d/run.yaml": (
+        "de0d47b8a90e28ffec882d19f5d2a0665193fd7731ed5b6e2b513fb79c6d68e8"
+    ),
+    "runs/67c200a1c5c839afeda5176ceca7e44011df8c84085900ce44c56e1f232f2871/mimic.log": (
+        "7ad95d02087eb119d82f3334ea107d4fb43a75d6b419d355a0881ba88bc545a1"
+    ),
+    "runs/67c200a1c5c839afeda5176ceca7e44011df8c84085900ce44c56e1f232f2871/record.json": (
+        "7da607440b1115cb4a12c9915575dc25591f97176632152402e6ae965f321819"
+    ),
+    "runs/67c200a1c5c839afeda5176ceca7e44011df8c84085900ce44c56e1f232f2871/reductions/"
+    "65d72204d344aefb2a3a748439b32e9e1d1b78479bdf7b590cb21d009ee35e79.json": (
+        "15700a8ab987af2316bcca89ea109395f79335a1cb100f00cfe4ffef5bb38e20"
+    ),
+    "runs/67c200a1c5c839afeda5176ceca7e44011df8c84085900ce44c56e1f232f2871/run.yaml": (
+        "06ce9ebb283a32214b413355fb763e04afb299230ee269de39fa0757c05140d2"
+    ),
+    "runs/ef63db261e3e93830922077e006053242e9478190ae31b5e3d5816bc6c7b0b78/mimic.log": (
+        "5953c03c6bb6100e5fd6601dc1068c20ba08b95d8de69c740c644a203d7710b7"
+    ),
+    "runs/ef63db261e3e93830922077e006053242e9478190ae31b5e3d5816bc6c7b0b78/record.json": (
+        "e11135f60511a2ffc1d1f11f6e2c8dae1f42c271dafa13d1cccd463e41e13b05"
+    ),
+    "runs/ef63db261e3e93830922077e006053242e9478190ae31b5e3d5816bc6c7b0b78/reductions/"
+    "65d72204d344aefb2a3a748439b32e9e1d1b78479bdf7b590cb21d009ee35e79.json": (
+        "ae7bf4c7208baae628915913cdfc60f353685aaa7750ca69260fe9f59841c869"
+    ),
+    "runs/ef63db261e3e93830922077e006053242e9478190ae31b5e3d5816bc6c7b0b78/run.yaml": (
+        "6a39ec2aee44f386cd8810b7976015ca47c5140cdb7b29048be88503670dbbba"
+    ),
+}
+"""Per file :func:`run_set_fingerprint`'s store holds, the SHA-256 of its bytes with the test
+directory's path replaced by ``<DIR>``, as recorded before ``run_round`` was added."""
+
+RUN_SET_RESULTS_SHA256 = "d7a62289af738e903fc70bb07b3dca4145603afa3922a8aafe203df17e9b25f6"
+"""The SHA-256 of the canonical JSON (sorted keys, no spaces) of :func:`run_set_fingerprint`'s
+three :class:`~mimic_bench.store.SetRun` summaries, as recorded before ``run_round`` was added."""
+
+ROUND_ARGUMENTS = {"workers": 2, "timeout_s": 60.0}
+"""The worker count and timeout the round tests pass to ``run_round`` and ``run_set`` alike."""
+
+
+@contextlib.contextmanager
+def fixed_clock():
+    """A fake clock for the store: every UTC timestamp :data:`FIXED_UTC` and every monotonic
+    reading 0 (so each attempt's ``wall_time_s`` is 0.0), so two stores filled at different times
+    can be compared byte for byte."""
+    clock = types.SimpleNamespace(monotonic=lambda: 0.0)
+    with (
+        mock.patch.object(store_module, "_utc_now", lambda: FIXED_UTC),
+        mock.patch.object(store_module, "time", clock),
+    ):
+        yield
+
+
+def golden_keys(spec) -> dict[str, list[str]]:
+    """The run keys :func:`mimic_bench.store.plan_runs` gives the spec set ``test`` and a proposed
+    set ``golden`` at :data:`GOLDEN_POINTS` (inert seed 3), with an executable SHA-256 of 64 ``e``
+    and an ``inputs_sha256`` of 64 ``1``, so the keys depend on the spec, template and code only."""
+    template = parse_template(spec.template.read_bytes(), spec.template)
+    designs = {
+        "test": sobol_design(spec, "test"),
+        "golden": proposed_design(spec, "golden", GOLDEN_POINTS, 3),
+    }
+    return {
+        name: [p.key for p in plan_runs(spec, template, design, "e" * 64, "1" * 64)]
+        for name, design in designs.items()
+    }
+
+
+def tree_bytes(store: Path) -> dict[str, bytes]:
+    """Every file under ``store`` by its path relative to the store, with its bytes."""
+    return {
+        path.relative_to(store).as_posix(): path.read_bytes()
+        for path in sorted(store.rglob("*"))
+        if path.is_file()
+    }
+
+
+class TestGoldenRunKeys(StoreCase):
+    """The run keys of a fixed fixture design equal those recorded before ``run_round`` existed."""
+
+    def test_known_good_the_fixture_keys_equal_the_recorded_literals(self):
+        self.assertEqual(golden_keys(self.spec()), GOLDEN_KEYS)
+
+    def test_known_bad_a_moved_point_changes_its_key_and_only_its_key(self):
+        """The comparison can fail: one coordinate of one golden point moved by 1/16 gives that
+        row another key and leaves the others' keys as recorded."""
+        spec = self.spec()
+        template = parse_template(spec.template.read_bytes(), spec.template)
+        moved = [list(point) for point in GOLDEN_POINTS]
+        moved[1][0] = (moved[1][0] + 1.0 / 16.0) % 1.0
+        design = proposed_design(spec, "golden", moved, 3)
+        keys = [p.key for p in plan_runs(spec, template, design, "e" * 64, "1" * 64)]
+        self.assertEqual(keys[0], GOLDEN_KEYS["golden"][0])
+        self.assertNotEqual(keys[1], GOLDEN_KEYS["golden"][1])
+        self.assertEqual(keys[2], GOLDEN_KEYS["golden"][2])
+
+
+class TestRunSetUnchanged(StoreCase):
+    """``run_set``'s records, manifest and results equal those recorded before ``run_round``.
+
+    :func:`run_set_fingerprint` fills a store with :data:`FIXED_FAKE_MIMIC` under a fixed clock and
+    a fixed reduction ``environment``: the spec set ``test`` (two runs), then a proposed set
+    ``prop-a`` (the spec set's first point, then :data:`FRESH_POINT` twice) whose fresh key's
+    reduction fails (``reuse_failures``), then ``prop-a`` again with ``retry_failed`` (the fresh key
+    re-run and verified). The comparison, stated here: each file under ``runs/`` and ``designs/``,
+    with the test directory's path replaced by ``<DIR>`` (it is in the run files, logs and
+    messages), hashes to the recorded SHA-256; the manifest lists exactly those paths, sorted,
+    each with the SHA-256 of the file's actual bytes (so its bytes are the ones the recorded
+    store's manifest had at this path); and the three results' summaries hash as recorded.
+    """
+
+    def run_set_fingerprint(self, directory: Path) -> tuple[dict[str, str], list[str], str]:
+        """The store's normalised file digests, the manifest's paths and the results' digest."""
+        directory.mkdir()
+        raw = raw_mini_spec()
+        raw["store"] = str(directory / "store")
+        spec_path = directory / "spec.yaml"
+        spec_path.write_text(yaml.safe_dump(raw, sort_keys=False))
+        root = fake_mimic_root(directory, FIXED_FAKE_MIMIC, calibration_spec=spec_path)
+        spec = load_calibration_spec(spec_path, root)
+        environ = {
+            "MIMIC_BENCH_FAKE_PYTHON": sys.executable,
+            "MIMIC_BENCH_FAKE_TESTS": str(Path(__file__).resolve().parent),
+        }
+        marker = str(directory).encode()
+
+        def normalise(data: bytes) -> bytes:
+            return data.replace(marker, b"<DIR>")
+
+        def summary(result) -> dict:
+            return {
+                "status": result.status,
+                "rows": [list(row) for row in result.rows],
+                "keys": {
+                    key: [entry.outcome, normalise((entry.reason or "").encode()).decode()]
+                    for key, entry in sorted(result.keys.items())
+                },
+                "interrupted": result.interrupted,
+                "errors": list(result.errors),
+                "planned_with": dict(result.planned_with),
+            }
+
+        quiet = lambda _: None  # noqa: E731
+        results = []
+        with (
+            mock.patch.dict(os.environ, environ),
+            fixed_clock(),
+            mock.patch.object(store_module, "environment", lambda: {"fixed": "environment"}),
+        ):
+            arguments = {**ROUND_ARGUMENTS, "report": quiet}
+            results.append(store_module.run_set(spec, "test", **arguments))
+            units = design_units(spec, sobol_design(spec, "test"))
+            design = proposed_design(spec, "prop-a", [units[0], FRESH_POINT, FRESH_POINT], 5)
+            store_module.store_proposed_set(spec, "prop-a", design, PROVENANCE, quiet)
+            template = parse_template(spec.template.read_bytes(), spec.template)
+            inputs = store_module.prepare_inputs(spec)
+            planned = plan_runs(
+                spec, template, design, inputs.executable_sha256, inputs.inputs_sha256
+            )
+            (root / FAKE_MIMIC_MODE).write_text(f"bad_unit@{planned[1].key}")
+            results.append(store_module.run_set(spec, "prop-a", reuse_failures=True, **arguments))
+            (root / FAKE_MIMIC_MODE).unlink()
+            results.append(store_module.run_set(spec, "prop-a", retry_failed=True, **arguments))
+        store = spec.store
+        files = {}
+        for top in ("designs", "runs"):
+            for path in sorted((store / top).rglob("*")):
+                if path.is_file():
+                    files[path.relative_to(store).as_posix()] = sha256(normalise(path.read_bytes()))
+        listed = []
+        for line in (store / "manifest.sha256").read_text().splitlines():
+            digest, name = line.split("  ", 1)
+            self.assertEqual(digest, sha256((store / name).read_bytes()), name)
+            listed.append(name)
+        summaries = json.dumps(
+            [summary(result) for result in results], sort_keys=True, separators=(",", ":")
+        )
+        return files, listed, sha256(summaries.encode())
+
+    def test_known_good_run_set_writes_what_it_wrote_before(self):
+        files, listed, results = self.run_set_fingerprint(self.base / "fixed")
+        self.assertEqual(files, RUN_SET_FILES)
+        self.assertEqual(listed, sorted(RUN_SET_FILES))
+        self.assertEqual(results, RUN_SET_RESULTS_SHA256)
+
+    def test_known_bad_a_changed_record_is_seen(self):
+        """The comparison can fail: a record written with one extra field changes the digests of
+        the three records and nothing else."""
+        real = store_module.write_record
+
+        def write_record(store, record):
+            real(store, {**record, "extra": True})
+
+        with mock.patch.object(store_module, "write_record", write_record):
+            files, listed, results = self.run_set_fingerprint(self.base / "fixed")
+        changed = sorted(name for name in files if files[name] != RUN_SET_FILES[name])
+        self.assertEqual(len(changed), 3)
+        self.assertTrue(all(name.endswith("/record.json") for name in changed))
+        self.assertEqual(results, RUN_SET_RESULTS_SHA256)
+
+
+class TestRunRound(StoreCase):
+    """``run_round``: several proposed sets checked, stored and run as one round under one lock.
+
+    The round's three sets, in this canonical order: ``r-a`` at (u0, F1), ``r-b`` at (F1, F2, F2)
+    and ``r-c`` at (u0, F3), where u0 is the spec set ``test``'s first unit point, F1
+    :data:`FRESH_POINT` and F2, F3 the first two of :data:`GOLDEN_POINTS`. So the round has four
+    distinct keys, in canonical order u0, F1, F2, F3: u0 shared by ``r-a`` and ``r-c``, F1 by
+    ``r-a`` and ``r-b``, F2 twice in ``r-b``.
+    """
+
+    def points(self, spec) -> dict[str, list[float]]:
+        u0 = design_units(spec, sobol_design(spec, "test"))[0]
+        return {"u0": u0, "F1": FRESH_POINT, "F2": GOLDEN_POINTS[0], "F3": GOLDEN_POINTS[1]}
+
+    def round_sets(self, spec, order=("r-a", "r-b", "r-c")) -> list:
+        p = self.points(spec)
+        layout = {
+            "r-a": ([p["u0"], p["F1"]], 11),
+            "r-b": ([p["F1"], p["F2"], p["F2"]], 12),
+            "r-c": ([p["u0"], p["F3"]], 13),
+        }
+        return [
+            store_module.RoundSet(
+                name,
+                proposed_design(spec, name, layout[name][0], layout[name][1]),
+                {**PROVENANCE, "set": name},
+            )
+            for name in order
+        ]
+
+    def point_keys(self, spec) -> dict[str, str]:
+        """Each point's run key, planned on its own (one row of a throwaway proposed design)."""
+        template = parse_template(spec.template.read_bytes(), spec.template)
+        executable = sha256((self.root / "mimic").read_bytes())
+        inputs = store_module.prepare_inputs(spec).inputs_sha256
+        keys = {}
+        for label, point in self.points(spec).items():
+            design = proposed_design(spec, "one", [point], 0)
+            (planned,) = plan_runs(spec, template, design, executable, inputs)
+            keys[label] = planned.key
+        return keys
+
+    def run_round(self, spec, sets, **options):
+        return store_module.run_round(
+            spec, sets, **{**ROUND_ARGUMENTS, "report": lambda _: None, **options}
+        )
+
+    def logged_keys(self) -> list[str]:
+        """The key of each run the fake Mimic logged, in the order the runs started."""
+        path = self.root / FAKE_MIMIC_RUNS
+        lines = path.read_text().splitlines() if path.exists() else []
+        return [Path(line).parent.name for line in lines]
+
+    def test_known_good_each_key_runs_once_and_the_store_equals_set_by_set_runs(self):
+        """Set by set (``store_proposed_set`` then ``run_set``, in canonical order, on a fresh
+        store) and as one round (on another fresh store at the same path), under a fixed clock:
+        both run each of the four keys once, every file of the two stores (records with their
+        rows, reductions, run files, logs, designs, the manifest and the hash cache) is equal byte
+        for byte, and each set's result equals ``run_set``'s for it."""
+        spec = self.spec()
+        keys = self.point_keys(spec)
+        quiet = lambda _: None  # noqa: E731
+        with fixed_clock():
+            by_set = {}
+            for entry in self.round_sets(spec):
+                store_module.store_proposed_set(
+                    spec, entry.name, entry.design, entry.provenance, quiet
+                )
+                by_set[entry.name] = store_module.run_set(
+                    spec, entry.name, reuse_failures=True, report=quiet, **ROUND_ARGUMENTS
+                )
+            self.assertEqual(sorted(self.logged_keys()), sorted(keys.values()))
+            set_by_set = tree_bytes(self.store)
+            self.store.rename(self.base / "store-by-set")
+            (self.root / FAKE_MIMIC_RUNS).unlink()
+            result = self.run_round(spec, self.round_sets(spec), reuse_failures=True)
+        self.assertEqual(sorted(self.logged_keys()), sorted(keys.values()))
+        self.assertEqual(tree_bytes(self.store), set_by_set)
+        self.assertEqual(dict(result.sets), by_set)
+        self.assertEqual(list(result.sets), ["r-a", "r-b", "r-c"])
+        # Worked out by hand from the layout: each key's rows over the round, sorted.
+        rows = {
+            "u0": [["r-a", "r-a-0000"], ["r-c", "r-c-0000"]],
+            "F1": [["r-a", "r-a-0001"], ["r-b", "r-b-0000"]],
+            "F2": [["r-b", "r-b-0001"], ["r-b", "r-b-0002"]],
+            "F3": [["r-c", "r-c-0001"]],
+        }
+        for label, key in keys.items():
+            record = self.record(key)
+            self.assertEqual(record["rows"], rows[label])
+            self.assertEqual(len(record["attempts"]), 1)
+            self.assertEqual(record["status"], "verified")
+        # The round's own outcomes, in canonical order, and the shared-key credit.
+        self.assertEqual(list(result.keys), [keys[label] for label in ("u0", "F1", "F2", "F3")])
+        self.assertTrue(all(o.outcome == "verified" for o in result.keys.values()))
+        self.assertEqual(result.status, 0)
+        outcome = {
+            name: {k: o.outcome for k, o in run.keys.items()} for name, run in by_set.items()
+        }
+        self.assertEqual(
+            outcome,
+            {
+                "r-a": {keys["u0"]: "verified", keys["F1"]: "verified"},
+                "r-b": {keys["F1"]: "reused", keys["F2"]: "verified"},
+                "r-c": {keys["u0"]: "reused", keys["F3"]: "verified"},
+            },
+        )
+        self.assertEqual(
+            result.sets["r-b"].rows,
+            (("r-b-0000", keys["F1"]), ("r-b-0001", keys["F2"]), ("r-b-0002", keys["F2"])),
+        )
+
+    def test_known_good_keys_are_started_in_canonical_order_and_credited_to_the_first_set(self):
+        """With one worker the runs start in canonical order (u0, F1, F2, F3); the same sets in
+        reverse order (``r-c``, ``r-b``, ``r-a``) start u0, F3, F1, F2 and credit u0 to ``r-c``
+        (known-bad for an order taken from anything but the caller's)."""
+        spec = self.spec()
+        keys = self.point_keys(spec)
+        result = self.run_round(spec, self.round_sets(spec), workers=1)
+        self.assertEqual(self.logged_keys(), [keys[k] for k in ("u0", "F1", "F2", "F3")])
+        self.assertEqual(result.sets["r-c"].keys[keys["u0"]].outcome, "reused")
+        self.store.rename(self.base / "store-forward")
+        (self.root / FAKE_MIMIC_RUNS).unlink()
+        reverse = self.round_sets(spec, order=("r-c", "r-b", "r-a"))
+        result = self.run_round(spec, reverse, workers=1)
+        self.assertEqual(self.logged_keys(), [keys[k] for k in ("u0", "F3", "F1", "F2")])
+        self.assertEqual(list(result.sets), ["r-c", "r-b", "r-a"])
+        self.assertEqual(result.sets["r-c"].keys[keys["u0"]].outcome, "verified")
+        self.assertEqual(result.sets["r-a"].keys[keys["u0"]].outcome, "reused")
+        self.assertEqual(result.sets["r-a"].keys[keys["F1"]].outcome, "reused")
+
+    def test_known_good_the_manifest_is_written_once_while_storing(self):
+        """Every manifest write is logged with the runs started so far: one write precedes the
+        first run, with all six design files present (the storing phase), then one per run (four)
+        and one closing write. Set-by-set storing would write it once per set (known-bad: three
+        writes before the first run)."""
+        spec = self.spec()
+        writes = []
+        real = store_module.StoreManifest
+
+        class CountingManifest(real):
+            def write(inner):
+                designs = sorted(p.name for p in (self.store / "designs").glob("*"))
+                writes.append((len(self.logged_keys()), designs))
+                return super().write()
+
+        with mock.patch.object(store_module, "StoreManifest", CountingManifest):
+            self.run_round(spec, self.round_sets(spec))
+            before_runs = [designs for runs, designs in writes if runs == 0]
+            self.assertEqual(len(before_runs), 1)
+            names = sorted(f"{n}.{x}" for n in ("r-a", "r-b", "r-c") for x in ("csv", "json"))
+            self.assertEqual(before_runs[0], names)
+            self.assertEqual(len(writes), 1 + 4 + 1)
+            self.store.rename(self.base / "store-round")
+            writes.clear()
+            quiet = lambda _: None  # noqa: E731
+            for entry in self.round_sets(spec):
+                store_module.store_proposed_set(
+                    spec, entry.name, entry.design, entry.provenance, quiet
+                )
+            self.assertEqual(len(writes), 3)
+
+    def test_known_good_a_rerun_runs_nothing_and_reports_every_key_reused(self):
+        spec = self.spec()
+        self.run_round(spec, self.round_sets(spec))
+        started = self.logged_keys()
+        designs = tree_bytes(self.store / "designs")
+        result = self.run_round(spec, self.round_sets(spec))
+        self.assertEqual(self.logged_keys(), started)
+        self.assertEqual(tree_bytes(self.store / "designs"), designs)
+        self.assertEqual(result.status, 0)
+        self.assertEqual({o.outcome for o in result.keys.values()}, {"reused"})
+        for name, run in result.sets.items():
+            self.assertEqual(run.status, 0, name)
+            self.assertEqual({o.outcome for o in run.keys.values()}, {"reused"}, name)
+
+    def test_known_good_an_empty_round_stores_and_runs_nothing(self):
+        result = self.run_round(self.spec(), [])
+        self.assertEqual((result.status, dict(result.sets), dict(result.keys)), (0, {}, {}))
+        self.assertEqual(self.logged_keys(), [])
+        self.assertFalse((self.store / "runs").exists())
+        self.assertFalse((self.store / ".lock").exists())
+
+    def test_known_bad_a_failed_key_fails_only_its_rows(self):
+        """F3 (only in ``r-c``) exits 1: it is failed in ``r-c``'s keys and in no set's errors;
+        ``r-c`` is not OK, ``r-a`` and ``r-b`` are, the round's status is 2, and the other three
+        keys' runs are stored verified."""
+        spec = self.spec()
+        keys = self.point_keys(spec)
+        self.mode(f"exit1@{keys['F3']}")
+        result = self.run_round(spec, self.round_sets(spec))
+        self.assertEqual(result.status, 2)
+        self.assertEqual(
+            {name: run.status for name, run in result.sets.items()},
+            {"r-a": 0, "r-b": 0, "r-c": 2},
+        )
+        failed = result.sets["r-c"].keys[keys["F3"]]
+        self.assertEqual(failed.outcome, "failed")
+        self.assertIn("exit status 1", failed.reason)
+        self.assertEqual(result.keys[keys["F3"]], failed)
+        for run in result.sets.values():
+            self.assertEqual((run.errors, run.interrupted), ((), False))
+        self.assertEqual(result.errors, ())
+        for label in ("u0", "F1", "F2"):
+            self.assertEqual(self.record(keys[label])["status"], "verified", label)
+        self.assertEqual(self.record(keys["F3"])["status"], "unverified")
+
+    def test_reuse_failures_reuses_a_failed_key_as_run_set_does(self):
+        """After F3 failed (``unverified``), a round with ``reuse_failures`` reports it failed
+        with its stored reason and does not run it; a round without re-runs it (verified now)."""
+        spec = self.spec()
+        keys = self.point_keys(spec)
+        self.mode(f"exit1@{keys['F3']}")
+        self.run_round(spec, self.round_sets(spec))
+        self.mode("")
+        result = self.run_round(spec, self.round_sets(spec), reuse_failures=True)
+        self.assertEqual(self.logged_keys().count(keys["F3"]), 1)
+        reused = result.sets["r-c"].keys[keys["F3"]]
+        self.assertEqual(reused.outcome, "failed")
+        self.assertIn("reused as a failure, not re-run", reused.reason)
+        self.assertEqual((result.status, result.sets["r-c"].status), (2, 2))
+        result = self.run_round(spec, self.round_sets(spec))
+        self.assertEqual(self.logged_keys().count(keys["F3"]), 2)
+        self.assertEqual(result.sets["r-c"].keys[keys["F3"]].outcome, "verified")
+        self.assertEqual(result.status, 0)
+
+    def test_known_bad_a_fatal_error_is_in_every_sets_errors(self):
+        """With one worker the runs go u0, F1, F2, F3; F3's run appends a byte to a tree file, an
+        input changed during the round. That fatal error is in every set's ``errors``, so
+        ``r-a`` and ``r-b``, whose keys all verified, are not OK either, and it is in no key's
+        outcome but F3's own. (Known-good: a failed key leaves ``errors`` empty, above.)"""
+        spec = self.spec()
+        keys = self.point_keys(spec)
+        self.mode(f"touch_tree@{keys['F3']}")
+        result = self.run_round(spec, self.round_sets(spec), workers=1)
+        self.assertEqual(len(result.errors), 1)
+        self.assertIn("changed during the command", result.errors[0])
+        for name, run in result.sets.items():
+            self.assertEqual((run.status, run.errors), (2, result.errors), name)
+        for label in ("u0", "F1", "F2"):
+            self.assertEqual(result.keys[keys[label]].outcome, "verified", label)
+        self.assertEqual(result.keys[keys["F3"]].outcome, "failed")
+        self.assertEqual(result.status, 2)
+
+    def test_known_bad_a_shared_key_that_fails_runs_once_unlike_set_by_set_runs(self):
+        """F1 (in ``r-a`` and ``r-b``) fails, in two ways: its run exits 1 (``exit1``, recorded
+        ``unverified``), or its reduction fails (``bad_unit``, recorded ``failed`` with
+        ``failed_reduction``). Each way, the round processes it once, reports it failed in both
+        sets with ``r-a``'s reason (``r-c`` stays OK) and records the round's rows of F1 (worked by
+        hand: ``r-a-0001`` and ``r-b-0000``). Set by set, the stated differences, worked by hand
+        from the store's rules:
+
+        * ``exit1`` without ``reuse_failures``: ``r-b`` re-runs it (two runs, two attempts) and
+          adds its row; with ``reuse_failures``: one run, ``r-b`` adds no row (``r-a-0001`` only)
+          and its reason ends ``reused as a failure, not re-run``;
+        * ``bad_unit`` under either ``reuse_failures``: one run, ``r-b`` skips it as failed, adds
+          no row, and its reason ends ``skipped, --retry-failed re-runs it``.
+        """
+        spec = self.spec()
+        keys = self.point_keys(spec)
+        both = [["r-a", "r-a-0001"], ["r-b", "r-b-0000"]]
+        first = [["r-a", "r-a-0001"]]
+        reused = "reused as a failure, not re-run"
+        skipped = "skipped, --retry-failed re-runs it"
+        # Per fault: the round's recorded status and reason text, then per reuse_failures the
+        # set-by-set runs (and attempts), record rows and the end of r-b's reason (None: neither).
+        faults = {
+            "exit1": (
+                "unverified",
+                "exit status 1",
+                {False: (2, both, None), True: (1, first, reused)},
+            ),
+            "bad_unit": (
+                "failed",
+                "reduction failed",
+                {False: (1, first, skipped), True: (1, first, skipped)},
+            ),
+        }
+        quiet = lambda _: None  # noqa: E731
+
+        def fresh_store(label: str) -> None:
+            if self.store.exists():
+                self.store.rename(self.base / f"store-{label}")
+            log = self.root / FAKE_MIMIC_RUNS
+            if log.exists():
+                log.unlink()
+
+        for fault, (status, text, by_reuse) in faults.items():
+            with self.subTest(fault=fault):
+                fresh_store(f"before-{fault}")
+                self.mode(f"{fault}@{keys['F1']}")
+                result = self.run_round(spec, self.round_sets(spec))
+                self.assertEqual(self.logged_keys().count(keys["F1"]), 1)
+                record = self.record(keys["F1"])
+                self.assertEqual((len(record["attempts"]), record["status"]), (1, status))
+                self.assertEqual(record["rows"], both)
+                failed_a = result.sets["r-a"].keys[keys["F1"]]
+                failed_b = result.sets["r-b"].keys[keys["F1"]]
+                self.assertEqual((failed_a.outcome, failed_b.outcome), ("failed", "failed"))
+                self.assertEqual(failed_b.reason, failed_a.reason)
+                self.assertIn(text, failed_a.reason)
+                self.assertEqual(
+                    {name: run.status for name, run in result.sets.items()},
+                    {"r-a": 2, "r-b": 2, "r-c": 0},
+                )
+            for reuse_failures, (runs, rows, ending) in by_reuse.items():
+                with self.subTest(fault=fault, reuse_failures=reuse_failures):
+                    fresh_store(f"{fault}-{reuse_failures}")
+                    by_set = {}
+                    for entry in self.round_sets(spec)[:2]:
+                        store_module.store_proposed_set(
+                            spec, entry.name, entry.design, entry.provenance, quiet
+                        )
+                        by_set[entry.name] = store_module.run_set(
+                            spec,
+                            entry.name,
+                            reuse_failures=reuse_failures,
+                            report=quiet,
+                            **ROUND_ARGUMENTS,
+                        )
+                    self.assertEqual(self.logged_keys().count(keys["F1"]), runs)
+                    self.assertEqual(len(self.record(keys["F1"])["attempts"]), runs)
+                    self.assertEqual(self.record(keys["F1"])["rows"], rows)
+                    later = by_set["r-b"].keys[keys["F1"]]
+                    self.assertEqual(later.outcome, "failed")
+                    if ending is None:
+                        self.assertNotIn(reused, later.reason)
+                        self.assertNotIn(skipped, later.reason)
+                    else:
+                        self.assertTrue(later.reason.endswith(ending), later.reason)
+
+    def test_known_bad_an_exception_processing_a_key_is_that_keys_failure(self):
+        """A Python exception raised while F2 is processed fails F2 only (``r-b``), the round
+        goes on: the other keys are run and verified, and no set has errors."""
+        spec = self.spec()
+        keys = self.point_keys(spec)
+        real = store_module.StoreCommand.process
+
+        def process(command, planned):
+            if planned.key == keys["F2"]:
+                raise RuntimeError("a processing fault")
+            return real(command, planned)
+
+        with mock.patch.object(store_module.StoreCommand, "process", process):
+            result = self.run_round(spec, self.round_sets(spec))
+        failed = result.sets["r-b"].keys[keys["F2"]]
+        self.assertEqual(failed.outcome, "failed")
+        self.assertIn("error: RuntimeError('a processing fault')", failed.reason)
+        self.assertEqual(
+            {name: run.status for name, run in result.sets.items()},
+            {"r-a": 0, "r-b": 2, "r-c": 0},
+        )
+        self.assertEqual((result.status, result.errors), (2, ()))
+        self.assertEqual(sorted(self.logged_keys()), sorted(keys[k] for k in ("u0", "F1", "F3")))
+
+    def test_known_bad_a_changed_planned_with_stores_and_runs_nothing(self):
+        """The ``planned_with`` worked out here (the executable's and inputs' SHA-256, the reducer
+        set's identity) is accepted (known-good); with the executable's SHA-256 changed the round
+        raises ``PlannedKeysChanged`` with no set stored, no run, no manifest and no lock left."""
+        spec = self.spec()
+        inputs = store_module.prepare_inputs(spec)
+        expected = {
+            "executable_sha256": sha256((self.root / "mimic").read_bytes()),
+            "inputs_sha256": inputs.inputs_sha256,
+            "reducer_set_identity": reducer_set_identity(spec, inputs.helpers),
+        }
+        changed = {**expected, "executable_sha256": "0" * 64}
+        with self.assertRaisesRegex(store_module.PlannedKeysChanged, "nothing was stored or run"):
+            self.run_round(spec, self.round_sets(spec), expected_planned_with=changed)
+        self.assertFalse((self.store / "designs").exists())
+        self.assertFalse((self.store / "runs").exists())
+        self.assertEqual(self.logged_keys(), [])
+        self.assertFalse((self.store / "manifest.sha256").exists())
+        self.assertFalse((self.store / ".lock").exists())
+        result = self.run_round(spec, self.round_sets(spec), expected_planned_with=expected)
+        self.assertEqual((result.status, dict(result.planned_with)), (0, expected))
+        self.assertEqual(len(self.logged_keys()), 4)
+
+    def test_known_bad_a_set_differing_from_a_stored_one_refuses_the_round_unwritten(self):
+        """``r-c`` is stored first at (u0, F3); a round of the two new sets ``r-a`` and ``r-b``,
+        then ``r-c`` at other points, is refused as a ``SobolDesignError`` naming ``r-c`` in
+        ``set_name``, with the store's refusal as its cause and message: neither new set is
+        stored, nothing runs, no manifest is written, ``r-c``'s files are unchanged and the lock
+        is released (the guard's inputs-hash cache aside, as ``run_set``'s). The same round with
+        ``r-c`` as stored is accepted, its files left as they were (known-good)."""
+        spec = self.spec()
+        stored = self.round_sets(spec)[2]
+        write_proposed_design(spec, "r-c", design_units(spec, stored.design), 13, stored.provenance)
+        before = tree_bytes(self.store / "designs")
+        p = self.points(spec)
+        other = store_module.RoundSet(
+            "r-c", proposed_design(spec, "r-c", [p["F2"], p["F3"]], 13), stored.provenance
+        )
+        sets = [*self.round_sets(spec)[:2], other]
+        with self.assertRaises(SobolDesignError) as caught:
+            self.run_round(spec, sets)
+        error = caught.exception
+        self.assertIsInstance(error, store_module.RoundSetError)
+        self.assertEqual(error.set_name, "r-c")
+        self.assertIsInstance(error.__cause__, SobolDesignError)
+        self.assertEqual(str(error), str(error.__cause__))
+        self.assertIn("never overwritten", str(error))
+        self.assertEqual(tree_bytes(self.store / "designs"), before)
+        self.assertFalse((self.store / "runs").exists())
+        self.assertFalse((self.store / "manifest.sha256").exists())
+        self.assertFalse((self.store / ".lock").exists())
+        self.assertEqual(self.logged_keys(), [])
+        result = self.run_round(spec, self.round_sets(spec))
+        self.assertEqual(result.status, 0)
+        after = tree_bytes(self.store / "designs")
+        self.assertEqual({k: v for k, v in after.items() if k.startswith("r-c.")}, before)
+
+    def test_known_bad_a_name_given_twice_refuses_the_round_unwritten(self):
+        """``r-a`` twice (the same design), or ``r-a`` and ``R-A`` (one file on a case-insensitive
+        filesystem), refuses the round naming the second, with nothing written."""
+        spec = self.spec()
+        first = self.round_sets(spec)[0]
+        upper = store_module.RoundSet(
+            "R-A", proposed_design(spec, "R-A", design_units(spec, first.design), 11), PROVENANCE
+        )
+        for second in (first, upper):
+            with self.subTest(second=second.name):
+                with self.assertRaisesRegex(store_module.RoundSetError, "twice in one round") as c:
+                    self.run_round(spec, [first, second])
+                self.assertEqual(c.exception.set_name, second.name)
+                self.assertFalse((self.store / "designs").exists())
+                self.assertEqual(self.logged_keys(), [])
+                self.assertFalse((self.store / ".lock").exists())
+
+    def test_known_bad_an_interruption_reports_no_set_complete(self):
+        """F2 sleeps; once all four runs have started, SIGINT arrives. The round is interrupted:
+        every set's status is 2 and ``interrupted`` set (none reported complete), F2's record
+        says interrupted, the lock is gone and the SIGINT handler is restored."""
+        spec = self.spec()
+        keys = self.point_keys(spec)
+        self.mode(f"sleep@{keys['F2']}")
+        before = signal.getsignal(signal.SIGINT)
+
+        def interrupt():
+            deadline = time.monotonic() + 30
+            while len(self.logged_keys()) < 4 and time.monotonic() < deadline:
+                time.sleep(0.05)
+            time.sleep(0.5)
+            os.kill(os.getpid(), signal.SIGINT)
+
+        threading.Thread(target=interrupt, daemon=True).start()
+        started = time.monotonic()
+        result = self.run_round(spec, self.round_sets(spec), workers=4)
+        self.assertLess(time.monotonic() - started, 40)
+        self.assertTrue(result.interrupted)
+        self.assertEqual(result.status, 2)
+        for name, run in result.sets.items():
+            self.assertEqual((run.status, run.interrupted), (2, True), name)
+        self.assertEqual(self.record(keys["F2"])["status"], "interrupted")
+        self.assertFalse((self.store / ".lock").exists())
+        self.assertIs(signal.getsignal(signal.SIGINT), before)
+
+    def test_the_signal_handlers_are_installed_before_the_lock_and_restored_after_it(self):
+        seen = []
+        real = store_module.StoreLock
+
+        class RecordingLock(real):
+            def __enter__(self):
+                seen.append(("enter", signal.getsignal(signal.SIGINT)))
+                return super().__enter__()
+
+            def __exit__(self, *exc_info):
+                super().__exit__(*exc_info)
+                seen.append(("exit", signal.getsignal(signal.SIGINT)))
+
+        before = signal.getsignal(signal.SIGINT)
+        with mock.patch.object(store_module, "StoreLock", RecordingLock):
+            self.assertEqual(self.run_round(self.spec(), self.round_sets(self.spec())).status, 0)
+        self.assertEqual([event for event, _ in seen], ["enter", "exit"])
+        for _, handler in seen:
+            self.assertIsNot(handler, before)
+            self.assertTrue(callable(handler))
+        self.assertIs(signal.getsignal(signal.SIGINT), before)
 
 
 class TestStoreWithMimic(unittest.TestCase):
