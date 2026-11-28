@@ -1,8 +1,12 @@
 """The local polish (:mod:`mimic_bench.polish`) and the swarm's start rule against a synthetic
 ridge problem, with no Mimic.
 
-The polish controls: a linear least-squares problem solved in one accepted step (the answer worked
-by :func:`numpy.linalg.lstsq`); a trial that raises the sum of squares rejected with ``mu``
+The Levenberg-Marquardt polish the benchmark ran before the trust-region regression polish is no
+longer product code: an exact copy of it is kept as the test fixture ``tests/lm_polish_base.py``
+(imported as the top-level module ``lm_polish_base``), the known-bad of the curved valleys
+(:class:`TestTrrValleys`), and its own controls below still run on that copy, so the fixture stays
+the polish they describe: a linear least-squares problem solved in one accepted step (the answer
+worked by :func:`numpy.linalg.lstsq`); a trial that raises the sum of squares rejected with ``mu``
 raised; a non-finite residual never accepted; the box respected; a zero Jacobian column and a
 frozen dimension giving bounded, finite steps where an unfloored, unbounded step would not; and the
 batch numbering, each stop reason (the all-frozen iteration apart from the zero step) and the
@@ -28,9 +32,10 @@ The trust-region regression polish (:class:`mimic_bench.polish.TrustRegionPolish
 controls, each with its synthetic problem stated in full in its class: the curved valleys against
 the Levenberg-Marquardt polish (:class:`TestTrrValleys`); the model, its step, faces, poise and
 points without a value (:class:`TestTrrModel`, :class:`TestTrrStep`, :class:`TestTrrFaces`,
-:class:`TestTrrValues`); the radius and stop rules (:class:`TestTrrRadiusAndStops`,
-:class:`TestTrrShoulder`, :class:`TestTrrStopReasons`); and the ask/tell interface and
-determinism (:class:`TestTrrInterface`, :class:`TestTrrDeterminism`).
+:class:`TestTrrValues`); an empty fit set, a repair emptied by de-duplication and the last
+placement fallback (:class:`TestTrrRepairRules`); the radius and stop rules
+(:class:`TestTrrRadiusAndStops`, :class:`TestTrrShoulder`, :class:`TestTrrStopReasons`); and the
+ask/tell interface and determinism (:class:`TestTrrInterface`, :class:`TestTrrDeterminism`).
 """
 
 import dataclasses
@@ -45,8 +50,24 @@ from unittest import mock
 import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import mimic_bench.swarm as swarm_module  # noqa: E402
+from lm_polish_base import (  # noqa: E402
+    DAMPING_FLOOR,
+    MU_CAP,
+    MU_FACTOR,
+    MU_START,
+    POLISH_ITERATIONS,
+    POLISH_STEP,
+    STEP_BOUND,
+    STOP_REASONS,
+)
+from lm_polish_base import PolishError as LmPolishError  # noqa: E402
+from lm_polish_base import (  # noqa: E402
+    damped_step,
+    polish,
+)
 from mimic_bench.benchmark import (  # noqa: E402
     DEFAULT_SCORE_FRACTION,
     DEFAULT_SCORE_MARGIN,
@@ -54,7 +75,6 @@ from mimic_bench.benchmark import (  # noqa: E402
     default_size,
 )
 from mimic_bench.polish import (  # noqa: E402
-    DAMPING_FLOOR,
     DELTA_MAX,
     DELTA_MIN,
     DELTA_START,
@@ -65,24 +85,15 @@ from mimic_bench.polish import (  # noqa: E402
     MAX_ITERATIONS_LIMIT,
     MAX_RUNS,
     MIN_FIT_FACTOR,
-    MU_CAP,
-    MU_FACTOR,
-    MU_START,
     POISE_THRESHOLD,
-    POLISH_ITERATIONS,
-    POLISH_STEP,
     RUNG_FLOOR,
     SMALL_GAIN,
     SMALL_GAIN_ITERATIONS,
-    STEP_BOUND,
-    STOP_REASONS,
     TRR_CONVERGED,
     TRR_STOP_REASONS,
     PolishError,
     TrrIteration,
     TrustRegionPolish,
-    damped_step,
-    polish,
     run,
     sum_of_squares,
     trr_fit_radius,
@@ -271,13 +282,13 @@ class TestBox(unittest.TestCase):
         for name, values in cases.items():
             for value in values:
                 with self.subTest(name=name, value=value):
-                    with self.assertRaises(PolishError):
+                    with self.assertRaises(LmPolishError):
                         polish(lambda X: X, **{**good, name: value})
         for keyword, value in (("mu", -1.0), ("step", 0.0), ("step_bound", 0.0)):
             with self.subTest(keyword=keyword):
-                with self.assertRaises(PolishError):
+                with self.assertRaises(LmPolishError):
                     polish(lambda X: X, [(0, 1)], [0.5], 1, **{keyword: value})
-        with self.assertRaisesRegex(PolishError, "shape"):
+        with self.assertRaisesRegex(LmPolishError, "shape"):
             polish(lambda X: np.zeros(len(X)), [(0, 1)], [0.5], 1)
 
 
@@ -1217,6 +1228,74 @@ class TestTrrRepairRules(unittest.TestCase):
             seen.append((batch.number, batch.iteration, batch.kind, batch.points[:, 0].tolist()))
             polish_object.tell(self.lookup(batch.points))
         return seen, polish_object.result()
+
+    def test_known_good_an_empty_fit_set_with_a_free_dimension(self):
+        """One dimension, box [0, 1], from 1 (its upper face), one residual ``r = x - 0.97`` with
+        a value at 1 and at every ``x <= 0.9``, none in (0.9, 1). Worked by hand:
+
+        * Iteration 1 (radius 0.1, fit radius 0.2): no inward point, so the repair is the inward
+          point 0.9 (r = -0.07). The model, fitted on it, has slope (-0.07 - 0.03) / -0.1 = 1, so
+          ``g = 0.03 > 0`` at the upper face: not held. The step -0.03 is inside every rung but
+          the first, whose step is -0.025: the trials 0.975 and 0.97 (the others duplicates), no
+          value. A failure: radius 0.05.
+        * Iteration 2 (fit radius 0.1): 0.9 is in the fit set, poised; the one new trial 0.9875
+          has no value. Radius 0.025.
+        * Iteration 3 (fit radius 0.05): 0.9 is out, so the fit set is empty and unpoised, and the
+          repair is the inward point 0.975, iteration 1's trial: a duplicate, so the repair is
+          emptied. The model is fitted on the empty set: zero, so every trial is the iterate (a
+          duplicate) and the iteration fails with no batch. Radius max(0.015, 0.0125) = 0.015.
+        * Iteration 4 (fit radius 0.03): the fit set is still empty; the repair is 0.985, new and
+          without a value: ``repair without a value``.
+
+        The known-bad: the same polish with the model's differences shaped by ``reshape(len(fit),
+        -1)``, which cannot shape an empty fit set, raises at iteration 3."""
+
+        def residuals(X):
+            return np.array([[x[0] - 0.97 if x[0] == 1.0 or x[0] <= 0.9 else math.nan] for x in X])
+
+        def batches(polish_object):
+            seen = []
+            while (batch := polish_object.ask()) is not None:
+                seen.append(
+                    (batch.number, batch.iteration, batch.kind, batch.points[:, 0].tolist())
+                )
+                polish_object.tell(residuals(batch.points))
+            return seen
+
+        polish_object = TrustRegionPolish([(0.0, 1.0)], [1.0])
+        self.assertEqual(
+            batches(polish_object),
+            [
+                (1, 0, "start", [1.0]),
+                (2, 1, "repair", [0.9]),
+                (3, 1, "ladder", [0.975, 0.97]),
+                (4, 2, "ladder", [0.9875]),
+                (5, 4, "repair", [0.985]),
+            ],
+        )
+        result = polish_object.result()
+        self.assertEqual(result.stop.reason, "repair without a value")
+        third = result.iterations[2]
+        self.assertEqual(
+            (third.delta, third.poised, third.valued_fit, third.repair, third.ladder),
+            (0.025, False, 0, 0, 0),
+        )
+        self.assertEqual(third.projected_gradient, (0.0,))
+        self.assertEqual([it.delta for it in result.iterations], [0.1, 0.05, 0.025])
+        self.assertEqual(result.delta, 0.015)
+
+        class ReshapedByCount(TrustRegionPolish):
+            def _model(self, base, fit):
+                M = np.zeros((self._residuals[base].size, self._width.size))
+                offsets = self._offsets(base)[fit][:, self._scaled]
+                differences = np.array([self._residuals[i] for i in fit]).reshape(len(fit), -1)
+                M[:, self._scaled] = trr_regression_model(
+                    offsets, differences - self._residuals[base]
+                )
+                return M
+
+        with self.assertRaisesRegex(ValueError, "reshape"):
+            batches(ReshapedByCount([(0.0, 1.0)], [1.0]))
 
     def test_known_good_a_repair_emptied_by_de_duplication(self):
         """One dimension, box [0, 10] (so the radii 0.1, 0.05 and 0.025 are steps of exactly 1,

@@ -8,13 +8,14 @@ The controls:
   basin finds the deep one with three starts one gate unit apart, and not with one start or with
   no distance between starts.
 * **The start rule** (:class:`TestStartRule`): the greedy list, ties, a shortfall, the judged
-  dimensions and each floor clause alone, against hand-worked answers and a recorded table.
+  dimensions, a zero width without a floor and each floor clause alone, against hand-worked
+  answers and a recorded table.
 * **Seed streams** (:class:`TestSeedStreams`): the first three of the four streams are the three a
   search without polishes drew, and the per-start streams are distinct and prefix-stable.
 * **The search** (:class:`TestSearch`): the swarm phase is :func:`mimic_bench.swarm.minimise`'s,
   each polish is a standalone trust-region polish from its start, the best is the lowest of all
-  the search's evaluations in canonical order, the same inputs give the same records, and a k = 3
-  search's polishes are the first three of a k = 4 search's.
+  the search's evaluations in canonical order (and other orders are not it), the same inputs give
+  the same records, and a k = 3 search's polishes are the first three of a k = 4 search's.
 
 **The two-basin problem** (13 unit coordinates ``u``; ``y = u_0``; ``a = 0.3``, ``b = 0.8``; ``c =
 sqrt(3.8 / ((b - a) / 2)^4)``, ``e = sqrt(0.8) / (b - a)``) has 14 residuals (:func:`basins`)::
@@ -41,11 +42,13 @@ import math
 import os
 import sys
 import unittest
+from unittest import mock
 
 import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+import mimic_bench.search as search_module  # noqa: E402
 from mimic_bench import polish as polish_module  # noqa: E402
 from mimic_bench.search import (  # noqa: E402
     DEFAULT_SEPARATION,
@@ -268,6 +271,46 @@ class TestStartRule(unittest.TestCase):
         self.assertAlmostEqual(gate_distance((0.5,), (0.62,), [0.01], [True]), 2.4)
         self.assertAlmostEqual(gate_distance((0.5,), (0.62,), [0.01], [True], 0.0), 12.0)
         self.assertAlmostEqual(unit_distance((0.5, 0.5), (0.62, 0.9), [True, False]), 0.12)
+
+    def test_a_zero_width_without_a_floor(self):
+        """A judged width of 0 with no width floor: a zero difference over it counts 0, a
+        positive one infinitely far, so two candidates that differ only in another judged
+        dimension are judged by that one. Known-good: points (0.5, 0.1) and (0.5, 0.9), widths 0
+        and 0.2, separation 0: distance 0.8 / 0.2 = 4, both taken. Known-bad: dividing 0 by 0
+        gives NaN, every comparison false, and the second refused (a shortfall of 1)."""
+        points, widths = [(0.5, 0.1), (0.5, 0.9)], [0.0, 0.2]
+        self.assertEqual(gate_distance(*points, widths, [True, True], 0.0), 4.0)
+        self.assertEqual(gate_distance((0.5,), (0.6,), [0.0], [True], 0.0), math.inf)
+        self.assertEqual(gate_distance((0.5,), (0.5,), [0.0], [True], 0.0), 0.0)
+        choice = choose_polish_starts(
+            points,
+            [1, 2],
+            2,
+            widths,
+            [True, True],
+            separation=0.0,
+            width_floor=0.0,
+            unit_floor=0.0,
+        )
+        self.assertEqual((choice.indices, choice.shortfall), ((0, 1), 0))
+
+        def nan_distance(a, b, widths, constrained, width_floor):
+            difference = np.abs(np.asarray(a) - np.asarray(b))
+            with np.errstate(invalid="ignore"):
+                return float(np.max(difference / np.maximum(widths, width_floor)))
+
+        with mock.patch.object(search_module, "gate_distance", nan_distance):
+            bad = choose_polish_starts(
+                points,
+                [1, 2],
+                2,
+                widths,
+                [True, True],
+                separation=0.0,
+                width_floor=0.0,
+                unit_floor=0.0,
+            )
+        self.assertEqual((bad.indices, bad.shortfall), ((0,), 1))
 
     def test_known_good_the_greedy_list(self):
         self.assertEqual(self.choose(3).indices, (0, 2, 3))
@@ -563,6 +606,24 @@ class TestSearch(unittest.TestCase):
         shuffled = list(result.evaluations)
         np.random.default_rng(0).shuffle(shuffled)
         self.assertEqual(canonical_order(shuffled), result.evaluations)
+
+    def test_known_bad_other_orders_are_not_canonical(self):
+        """The canonical order is the swarm phase, then start by start, each by batch then row.
+        Known-bad: a key that puts the polishes first, or one that orders a polish point by
+        batch before start (as the steps interleave the starts), orders a search with two
+        polished starts differently."""
+        result = small_search()
+        self.assertGreaterEqual(len(result.polishes), 2)
+
+        def polish_first(e):
+            return (0 if e.phase == POLISH else 1, e.start or 0, e.batch, e.row)
+
+        def batch_major(e):
+            return (e.phase == POLISH, e.batch, e.start or 0, e.row)
+
+        for key in (polish_first, batch_major):
+            with self.subTest(key=key.__name__):
+                self.assertNotEqual(tuple(sorted(result.evaluations, key=key)), result.evaluations)
 
     def test_known_good_the_same_inputs_give_the_same_records(self):
         self.assertEqual(records(small_search()), records(small_search()))

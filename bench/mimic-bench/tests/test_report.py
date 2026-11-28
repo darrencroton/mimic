@@ -13,8 +13,8 @@ text only this test writes (:data:`FIXTURE_DESCRIPTION`, :data:`FIXTURE_REASON`)
 * a fit definition on ``smf_z0`` (two bins, sigma_disc 100, so the whole box is
   non-implausible) and ``region --posterior`` (n 256, a short chain);
 * ``sensitivity`` of the emulator (n 64, 2 draws);
-* ``benchmark`` (three swarms of 2 particles, 1 batch, each with a one-iteration polish),
-  ``check`` of its best run against a check
+* ``benchmark`` (three searches of 2 particles and 1 batch, each polishing one start for one
+  iteration: a ``benchmark.json`` of format 3), ``check`` of its best run against a check
   definition of the held-back ``sfrd`` (snapshots 63 and 58: three points, snapshot 63's two rows
   each its own point) and ``confirm`` of it on files 0-7.
 
@@ -50,9 +50,12 @@ import mimic_bench.cli as cli  # noqa: E402
 import mimic_bench.posterior as posterior_module  # noqa: E402
 import mimic_bench.report as report_module  # noqa: E402
 from common import (  # noqa: E402
+    BENCHMARK_FORMAT_2,
     FAKE_MIMIC_RUNS,
+    as_format_2,
     fake_calibration_mimic_script,
     fake_mimic_root,
+    layout_differences,
     module_tmp_path,
     tmp_path,
     write_proposed_design,
@@ -234,10 +237,12 @@ class ReportCase(unittest.TestCase):
             "2",
             "--generations",
             "1",
-            "--polish-iterations",
+            "--starts",
+            "1",
+            "--polish-max-iterations",
             "1",
             "--workers",
-            "2",
+            "4",
         )
         [cls.benchmark] = sorted((cls.store / "benchmarks").glob("*/benchmark.json"))
         cls.command(
@@ -467,15 +472,22 @@ class TestKnownGood(ReportCase):
         )
 
     def test_the_benchmark(self):
-        """Its best run's seed, phase and generation, label, score, per-column breakdown,
-        consistency and agreement values."""
+        """Its best run's seed and where it was made (a swarm point's generation; a polish
+        point's start, batch and role), label, score, per-column breakdown, consistency and
+        agreement values."""
         document = self.json_of(self.benchmark)
         best = document["best"]
+        self.assertEqual(document["format_version"], 3)
         self.assertIn(best["phase"], ("swarm", "polish"))
+        if best["phase"] == "swarm":
+            made = f"`swarm` generation {cell(best['generation'], 'benchmark')}"
+        else:
+            made = (
+                f"`polish` start {cell(best['start'], 'benchmark')} batch "
+                f"{cell(best['batch'], 'benchmark')} (`{best['role']}`)"
+            )
         self.assertIn(
-            f"(swarm seed {cell(best['seed'], 'benchmark')}, `{best['phase']}` generation "
-            f"{cell(best['generation'], 'benchmark')}, SubSteps",
-            self.markdown,
+            f"(swarm seed {cell(best['seed'], 'benchmark')}, {made}, SubSteps", self.markdown
         )
         self.assertIn(
             f"**{best['label']}**, score {cell(best['score'], 'benchmark')}", self.markdown
@@ -694,22 +706,85 @@ class TestRefusals(ReportCase):
         self.assertIn("exists", err)
 
     def test_known_bad_a_benchmark_of_another_format_version_is_refused(self):
-        """The fixture's ``benchmark.json`` is format 2 (each swarm's polish record and each
-        evaluation's phase) and is read (the report above); the same file stamped 1, the layout
-        before the polish, is refused, exit 1, naming the version. ``check.json`` and the
-        confirmation still carry format 1: their layouts did not change."""
+        """The fixture's ``benchmark.json`` is format 3 (each search's polish starts and polishes)
+        and is read (the report above); the same file stamped 1 (the layout before the polish) or
+        4 is refused, exit 1, naming the version and the ones the report reads. ``check.json``
+        and the confirmation still carry format 1: their layouts did not change."""
         document = self.json_of(self.benchmark)
-        self.assertEqual(document["format_version"], 2)
-        self.assertEqual(
-            [swarm["polish"]["iterations_asked"] for swarm in document["swarms"]], [1, 1, 1]
-        )
+        self.assertEqual(document["format_version"], 3)
+        self.assertEqual([len(swarm["polishes"]) for swarm in document["swarms"]], [1, 1, 1])
         self.assertEqual(self.json_of(self.check)["format_version"], 1)
         self.assertEqual(self.json_of(self.confirm)["format_version"], 1)
-        document["format_version"] = 1
-        old = tmp_path(self) / "benchmark.json"
-        old.write_text(json.dumps(document, indent=2) + "\n")
-        self.assert_refused(
-            "--benchmark", str(old), fragment="records format version 1, not 2 (benchmark.json"
+        for version in (1, 4):
+            with self.subTest(version=version):
+                document["format_version"] = version
+                old = tmp_path(self) / "benchmark.json"
+                old.write_text(json.dumps(document, indent=2) + "\n")
+                self.assert_refused(
+                    "--benchmark",
+                    str(old),
+                    fragment=f"records format version {version}, not 2 or 3 (benchmark.json",
+                )
+
+    def test_a_benchmark_of_format_2_is_read_and_reported(self):
+        """The fixture's benchmark rewritten in format 2's layout (:func:`common.as_format_2`; its
+        field paths those of a real format-2 file, :data:`common.BENCHMARK_FORMAT_2`) is read and
+        reported (exit 0) with the region and the held-back check of its best run, its best
+        placed by its phase and generation as format 2 records it, and every number the
+        benchmark section cites the format-3 file's."""
+        document = self.json_of(self.benchmark)
+        old = as_format_2(document)
+        self.assertEqual(layout_differences(old, self.json_of(BENCHMARK_FORMAT_2)), [])
+        path = tmp_path(self) / "benchmark.json"
+        path.write_text(json.dumps(old, indent=2) + "\n")
+        out = tmp_path(self) / "report"
+        status, _, err = self.report_main(
+            out, "--region", str(self.region), "--benchmark", str(path), "--check", str(self.check)
+        )
+        self.assertEqual(status, 0, err)
+        markdown = (out / "report.md").read_text()
+        best = old["best"]
+        self.assertIn(
+            f"(swarm seed {cell(best['seed'], 'benchmark')}, `{best['phase']}` generation "
+            f"{cell(best['generation'], 'benchmark')}, SubSteps",
+            markdown,
+        )
+        self.assertIn(f"**{best['label']}**, score {cell(best['score'], 'benchmark')}", markdown)
+
+    def test_a_polish_best_is_placed_by_its_start_batch_and_role(self):
+        """A format-3 file whose best is a polish point (the fixture's, its best replaced by its
+        first polish evaluation, with that point's own fields): the report names its start,
+        batch and role, as a polish point has no generation; the same point as format 2 records
+        a polish point (a generation, no start) is placed by its generation."""
+        document = self.json_of(self.benchmark)
+        swarm = document["swarms"][0]
+        point = next(p for p in swarm["history"] if p["phase"] == "polish")
+        document["best"] = {**document["best"], **point, "seed": swarm["seed"]}
+        path = tmp_path(self) / "benchmark.json"
+        path.write_text(json.dumps(document, indent=2) + "\n")
+        out = tmp_path(self) / "report"
+        status, _, err = self.report_main(
+            out, "--region", str(self.region), "--benchmark", str(path)
+        )
+        self.assertEqual(status, 0, err)
+        markdown = (out / "report.md").read_text()
+        self.assertIn(
+            f"(swarm seed {cell(swarm['seed'], 'benchmark')}, `polish` start "
+            f"{cell(point['start'], 'benchmark')} batch {cell(point['batch'], 'benchmark')} "
+            f"(`{point['role']}`), SubSteps",
+            markdown,
+        )
+        self.assertNotIn("`polish` generation", markdown)
+        old = as_format_2(document)
+        path.write_text(json.dumps(old, indent=2) + "\n")
+        out = tmp_path(self) / "report-2"
+        status, _, err = self.report_main(
+            out, "--region", str(self.region), "--benchmark", str(path)
+        )
+        self.assertEqual(status, 0, err)
+        self.assertIn(
+            f"`polish` generation {cell(old['best']['generation'], 'benchmark')}",
+            (out / "report.md").read_text(),
         )
 
     def region_copy(self, name: str, change=None, chain=None) -> Path:

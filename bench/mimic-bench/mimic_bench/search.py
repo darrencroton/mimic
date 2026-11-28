@@ -114,8 +114,12 @@ gate unit shorter than the score can resolve, and the separation would pass near
 
 UNIT_FLOOR = 0.05
 """The least largest unit-coordinate difference between two starts over the judged parameters,
-held independently of the width floor: two starts this close in every judged parameter differ by
-less than the polish's first trust radius, so they would be polished as one."""
+held independently of the width floor: a twentieth of each judged parameter's searched range, so
+two starts are never closer than that in every judged parameter however narrow the posterior's
+widths (and with them the gate unit) are, where two points that close would be polished over the
+same ground. It is a length in unit coordinates, a fraction of the searched range; the polish
+measures its trust radius in the search's box scaled to unit width, so in a box narrower than the
+searched range the same floor is a longer distance to the polish."""
 
 SEED_STREAMS = 4
 """The children :func:`seed_streams` spawns from a search's seed: starts, swarm, inert seeds of
@@ -278,11 +282,19 @@ def gate_distance(
 ) -> float:
     """The gate distance of ``a`` and ``b`` in gate units: the largest, over the judged dimensions
     (:func:`judged_dimensions`), of ``|a_d - b_d| / max(widths_d, width_floor)``, with ``widths``
-    the 68% interval widths as fractions of the searched ranges."""
+    the 68% interval widths as fractions of the searched ranges. Where that unit is zero (a zero
+    width with no floor), a zero difference counts as 0 and any other as infinitely far: two points
+    equal in a dimension do not differ in it, whatever its unit."""
     judged = judged_dimensions(constrained)
     difference = np.abs(np.asarray(a, dtype=np.float64) - np.asarray(b, dtype=np.float64))
     unit = np.maximum(np.asarray(widths, dtype=np.float64), width_floor)
-    return float(np.max(difference[judged] / unit[judged]))
+    positive = unit > 0.0
+    ratio = np.where(
+        positive,
+        difference / np.where(positive, unit, 1.0),
+        np.where(difference > 0.0, math.inf, 0.0),
+    )
+    return float(np.max(ratio[judged]))
 
 
 def unit_distance(a: Sequence[float], b: Sequence[float], constrained: Sequence[bool]) -> float:
@@ -450,7 +462,9 @@ class Search:
             )
         self._max_runs = _integer(max_runs, "max_runs", 1)
         self._box = box
-        self._streams = seed_streams(self._seed, self._k)
+        # The per-start streams are spawned once the starts are chosen, one per start taken (the
+        # first children of a spawn do not depend on how many are spawned).
+        self._streams = seed_streams(self._seed, 0)
         chosen = np.random.default_rng(self._streams.starts).choice(
             D.shape[0], size=size, replace=D.shape[0] < size
         )
@@ -649,6 +663,7 @@ class Search:
             PolishStart(j, swarm[i]) for j, i in enumerate(choice.indices, start=1)
         )
         self._shortfall = choice.shortfall
+        self._streams = seed_streams(self._seed, len(self._starts))
         self._chosen = True
         self._polishes = [
             TrustRegionPolish(

@@ -68,18 +68,23 @@ Stages:
                     writes ``posterior.json`` and ``posterior-draws.npz`` beside ``region.json``,
                     and prints each sampled coordinate's ESS, intervals, any shortfall and, with
                     ``--truth``, its CDF value on the whole chain and each half.
-    benchmark       Run three particle swarms on the real model inside a region, each followed by
-                    a local Levenberg-Marquardt polish from its best point, and write the best
-                    point with its consistency label, score breakdown and agreement:
-                    ``benchmark --spec <calibration spec> --fit <fit definition> --emulator <id>
-                    --region <region directory> [--seeds 1,2,3] [--size N] [--generations 12]
-                    [--polish-iterations 5] [--workers 8] [--score-margin 2]
-                    [--score-fraction 0.05] [--width-threshold 0.70] [--r-threshold 0.5]``
-                    (:mod:`mimic_bench.benchmark`). Every evaluation is a stored run: each
-                    generation and each polish batch is a proposed set run through the store,
-                    reusing stored keys; the polish costs at most ``iterations x (D + 1)`` runs
-                    per swarm and ``--polish-iterations 0`` skips it. It writes
-                    ``<store>/benchmarks/<fit id>-<settings hash>/benchmark.json``.
+    benchmark       Run three searches on the real model inside a region, each a particle swarm
+                    followed by trust-region regression polishes of ``--starts`` of its own
+                    points, and write the best point with its consistency label, score breakdown
+                    and agreement: ``benchmark --spec <calibration spec> --fit <fit definition>
+                    --emulator <id> --region <region directory> [--seeds 1,2,3] [--size N]
+                    [--generations 12] [--starts 3] [--start-separation 1]
+                    [--polish-max-iterations 40] [--polish-max-runs 240] [--workers 8]
+                    [--score-margin 2] [--score-fraction 0.05] [--width-threshold 0.70]
+                    [--r-threshold 0.5]`` (:mod:`mimic_bench.benchmark`). Every evaluation is a
+                    stored run: the three searches advance in lockstep rounds, each round's
+                    batches (a generation of every search, then the next batch of every polish
+                    not yet stopped) proposed sets stored and run together through the store,
+                    reusing stored keys. A swarm point is one run; a polish re-reads its start
+                    (no new run), then each iteration runs at most one repair batch of ``2 D``
+                    points and one ladder of four, until it converges or reaches its caps (checked
+                    at the end of an iteration). It writes
+                    ``<store>/benchmarks/<fit id>-<settings hash>/benchmark.json`` (format 3).
     check           Compare one stored run with a check definition's held-back statistics:
                     ``check --spec <calibration spec> --check <check definition> --run <key> |
                     --benchmark <benchmark.json>`` (:func:`mimic_bench.benchmark.check_command`).
@@ -191,25 +196,27 @@ code: a changed run, reduction, column transform or training
 code; the message names the identity and both values), a ``tree_type`` whose tree files the bench
 cannot name (:class:`~mimic_bench.capture.TreeLayoutError`), posterior levels without 0.68 or 0.9,
 ``--seeds`` not three distinct seeds or one above 9999999999, ``--generations`` above 99,
-``--polish-iterations`` above 49, a
-threshold out of range, a locked store, another refusal before any set is stored, its message naming
-the seed, generation and reason when it came from a swarm, such as a stored first-generation set
-that differs from the one recomputed now); 2 otherwise (a run that failed or had no reduction, with
-``benchmark.json`` still written and the run listed; a store error before any set is stored, such as
-a missing executable or unreadable inputs, as for ``run``; a swarm stopped after a set is stored, by
-a store locked between its steps, a stored generation set that differs from the one recomputed now
-(the swarm's inputs or an earlier generation's stored run outcomes changed since it was stored; use
-new ``--seeds``), another refusal, a fatal error of the run command or a generation whose run keys
-would be planned with another executable, inputs or reducer set (refused before its runs), with the
-seed, generation and reason named; an interruption (SIGINT or Ctrl-C at any step, SIGTERM during a
-run command; SIGTERM outside one is not handled); in those three ``benchmark.json`` is not written
-(an interruption after it is written says so), and the sets and runs stored remain and are reused; a
-change to what the run keys or scores rest on gives a new benchmark directory: after a rebuild or
-changed trees use new ``--seeds``, since the same seeds reuse the stored sets and stop where a
-generation diverges; after a reducer edit or a change to the scoring code (an edited column
-transform, or the training code) the region is stale and refused (exit 1): refit the emulator and
-recompute the region with its posterior, since new ``--seeds`` alone would reuse the stale region; a
-usage mistake; an unexpected exception). ``check`` exits 0 when ``check.json`` is written or already
+``--starts`` below 1, a ``--start-separation`` that is not a positive number,
+``--polish-max-iterations`` outside [1, 49], ``--polish-max-runs`` below 1, a threshold out of
+range, a locked store, another refusal before any set is stored, its message naming the seed, the
+generation or start and polish batch, and the reason when it came from a search, such as a stored
+first-generation set that differs from the one recomputed now); 2 otherwise (a run that failed or
+had no reduction, with ``benchmark.json`` still written and the run listed; a store error before
+any set is stored, such as a missing executable or unreadable inputs, as for ``run``; a round
+stopped after a set is stored, by a store locked between rounds, a stored set that differs from the
+one recomputed now (the searches' inputs or an earlier batch's stored run outcomes changed since it
+was stored; use new ``--seeds``), another refusal, a fatal error of the run or a round whose run
+keys would be planned with another executable, inputs or reducer set (refused before its runs),
+with the seed, the generation or start and polish batch, and the reason named; an interruption
+(SIGINT or Ctrl-C at any step, SIGTERM during a round; SIGTERM outside one is not handled); in those
+three ``benchmark.json`` is not written (an interruption after it is written says so), and the sets
+and runs stored remain and are reused; a change to what the run keys or scores rest on gives a new
+benchmark directory: after a rebuild or changed trees use new ``--seeds``, since the same seeds
+reuse the stored sets and stop where a batch diverges; after a reducer edit or a change to the
+scoring code (an edited column transform, or the training code) the region is stale and refused
+(exit 1): refit the emulator and recompute the region with its posterior, since new ``--seeds``
+alone would reuse the stale region; a usage mistake; an unexpected exception). ``check`` exits 0
+when ``check.json`` is written or already
 holds the same bytes, whatever the statistics' verdicts; 1 for a refused input (an invalid
 calibration spec, parameter metadata or check definition, a refused extension file, a fit definition
 given as a check definition, a ``--run`` that is not a run key, a ``--benchmark`` file unreadable,
@@ -274,10 +281,14 @@ from typing import Callable, Sequence
 from mimic_bench import __version__
 from mimic_bench.benchmark import (
     DEFAULT_GENERATIONS,
+    DEFAULT_POLISH_MAX_ITERATIONS,
+    DEFAULT_POLISH_MAX_RUNS,
     DEFAULT_R_THRESHOLD,
     DEFAULT_SCORE_FRACTION,
     DEFAULT_SCORE_MARGIN,
     DEFAULT_SEEDS,
+    DEFAULT_SEPARATION,
+    DEFAULT_STARTS,
     DEFAULT_WIDTH_THRESHOLD,
     MAX_GENERATIONS,
     MAX_POLISH_ITERATIONS,
@@ -296,7 +307,6 @@ from mimic_bench.fit_definition import FitDefinitionError
 from mimic_bench.manifest import ManifestError
 from mimic_bench.metadata import MetadataError
 from mimic_bench.multi_emulator import EmulatorError, emulate_command
-from mimic_bench.polish import POLISH_ITERATIONS
 from mimic_bench.posterior import (
     DEFAULT_ESS,
     DEFAULT_MAX_STEPS,
@@ -559,8 +569,8 @@ def _run_region(args: argparse.Namespace) -> int:
 
 
 def _run_benchmark(args: argparse.Namespace) -> int:
-    """Run the ``benchmark`` stage: three swarms through the store, the best point and its
-    agreement, written to ``benchmark.json``."""
+    """Run the ``benchmark`` stage: three searches in lockstep rounds through the store, the best
+    point and its agreement, written to ``benchmark.json``."""
     try:
         return benchmark_command(
             args.spec,
@@ -571,7 +581,10 @@ def _run_benchmark(args: argparse.Namespace) -> int:
             seeds=args.seeds,
             size=args.size,
             generations=args.generations,
-            polish_iterations=args.polish_iterations,
+            starts=args.starts,
+            start_separation=args.start_separation,
+            polish_max_iterations=args.polish_max_iterations,
+            polish_max_runs=args.polish_max_runs,
             workers=args.workers,
             score_margin=args.score_margin,
             score_fraction=args.score_fraction,
@@ -901,9 +914,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     bench = stages.add_parser(
         "benchmark",
-        help="three particle swarms on the real model inside a region, each followed by a local "
-        "polish, every evaluation a stored run, and the best point with its label, score "
-        "breakdown and agreement",
+        help="three searches on the real model inside a region, each a particle swarm followed by "
+        "trust-region polishes of several of its points, every evaluation a stored run, and the "
+        "best point with its label, score breakdown and agreement",
     )
     bench.add_argument("--spec", type=Path, required=True, help="calibration spec (YAML)")
     bench.add_argument("--fit", type=Path, required=True, help="fit definition (YAML)")
@@ -919,7 +932,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--seeds",
         type=_seeds,
         default=DEFAULT_SEEDS,
-        help="the three swarms' seeds, comma-separated, distinct, 0 to 9999999999 (default "
+        help="the three searches' seeds, comma-separated, distinct, 0 to 9999999999 (default "
         f"{','.join(str(seed) for seed in DEFAULT_SEEDS)})",
     )
     bench.add_argument(
@@ -935,12 +948,35 @@ def build_parser() -> argparse.ArgumentParser:
         f"{MAX_GENERATIONS} (default {DEFAULT_GENERATIONS})",
     )
     bench.add_argument(
-        "--polish-iterations",
-        type=_count(0),
-        default=POLISH_ITERATIONS,
-        help="Levenberg-Marquardt iterations of the local polish after each swarm, at most "
-        f"{MAX_POLISH_ITERATIONS}, each at most D + 1 runs; 0 skips the polish (default "
-        f"{POLISH_ITERATIONS})",
+        "--starts",
+        type=int,
+        default=DEFAULT_STARTS,
+        help="polished starts per search, k, at least 1: the search's own swarm points, lowest "
+        "score first, each at least --start-separation gate units from every start already "
+        f"taken (default {DEFAULT_STARTS})",
+    )
+    bench.add_argument(
+        "--start-separation",
+        type=float,
+        default=DEFAULT_SEPARATION,
+        help="the least distance between two polish starts, in gate units (the agreement's: a "
+        "constrained parameter's difference over its posterior 68%% width), positive (default "
+        f"{DEFAULT_SEPARATION:g})",
+    )
+    bench.add_argument(
+        "--polish-max-iterations",
+        type=int,
+        default=DEFAULT_POLISH_MAX_ITERATIONS,
+        help="each polish's iterations cap, 1 to "
+        f"{MAX_POLISH_ITERATIONS}; an iteration runs at most 2 D + 4 points (default "
+        f"{DEFAULT_POLISH_MAX_ITERATIONS})",
+    )
+    bench.add_argument(
+        "--polish-max-runs",
+        type=int,
+        default=DEFAULT_POLISH_MAX_RUNS,
+        help="each polish's runs cap, at least 1, checked at the end of an iteration (default "
+        f"{DEFAULT_POLISH_MAX_RUNS})",
     )
     bench.add_argument("--workers", type=_count(1), default=8, help="runs at once (default 8)")
     bench.add_argument(
@@ -983,7 +1019,9 @@ def build_parser() -> argparse.ArgumentParser:
     named = check.add_mutually_exclusive_group(required=True)
     named.add_argument("--run", help="the run key (64 lowercase hex digits)")
     named.add_argument(
-        "--benchmark", type=Path, help="a benchmark.json of the same spec file: its best run"
+        "--benchmark",
+        type=Path,
+        help="a benchmark.json (format 2 or 3) of the same spec file: its best run",
     )
     check.set_defaults(handler=_run_check)
 
@@ -997,7 +1035,8 @@ def build_parser() -> argparse.ArgumentParser:
         "--benchmark",
         type=Path,
         required=True,
-        help="the benchmark.json (of the same spec file, held in its store) whose best point runs",
+        help="the benchmark.json (format 2 or 3, of the same spec file, held in its store) whose "
+        "best point runs",
     )
     confirm.add_argument(
         "--box",
@@ -1055,7 +1094,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="a region directory holding region.json, region.npz, posterior.json and "
         "posterior-draws.npz (written by region --posterior)",
     )
-    written.add_argument("--benchmark", type=Path, help="a benchmark.json")
+    written.add_argument("--benchmark", type=Path, help="a benchmark.json (format 2 or 3)")
     written.add_argument("--check", type=Path, help="a check.json of the benchmark's best run")
     written.add_argument(
         "--confirm", type=Path, help="a confirm-<h>.json of the benchmark (needs --benchmark)"

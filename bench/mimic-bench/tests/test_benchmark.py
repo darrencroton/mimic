@@ -23,11 +23,13 @@ command's ``check.json``, never replaced, and its exits.
 
 import contextlib
 import dataclasses
+import inspect
 import io
 import json
 import math
 import os
 import re
+import shutil
 import sys
 import unittest
 from pathlib import Path
@@ -42,15 +44,20 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import mimic_bench.benchmark as benchmark_module  # noqa: E402
 import mimic_bench.cli as cli  # noqa: E402
+import mimic_bench.polish as polish_module  # noqa: E402
 import mimic_bench.region as region_module  # noqa: E402
+import mimic_bench.search as search_module  # noqa: E402
 import test_store  # noqa: E402
 from common import (  # noqa: E402
+    BENCHMARK_FORMAT_2,
     FAKE_MIMIC_MODE,
     FAKE_MIMIC_RUNS,
     MALFORMED_ATTEMPTS,
+    as_format_2,
     class_tmp_path,
     fake_calibration_mimic_script,
     fake_mimic_root,
+    layout_differences,
     malform_record,
     require_mimic_executable,
     save_fixture_emulator,
@@ -74,7 +81,7 @@ from mimic_bench.benchmark import (  # noqa: E402
     default_size,
     load_region_inputs,
     polish_set_name,
-    run_swarm,
+    run_searches,
     score,
     swarm_hash,
     swarm_set_name,
@@ -88,6 +95,7 @@ from mimic_bench.fit_definition import (  # noqa: E402
     load_check_definition,
     load_fit_definition,
 )
+from mimic_bench.polish import TRR_STOP_REASONS  # noqa: E402
 from mimic_bench.posterior import (  # noqa: E402
     Draws,
     Interval,
@@ -110,6 +118,7 @@ from mimic_bench.store import (  # noqa: E402
     plan_runs,
     prepare_inputs,
     read_record,
+    run_set,
     stored_design,
 )
 from mimic_bench.swarm import minimise  # noqa: E402
@@ -597,7 +606,7 @@ class TestCheck(CheckCase):
         self.assertIsNone(result.as_json()["statistics"][0]["chi2"])
 
     def test_known_bad_a_check_definition_never_reaches_an_objective(self):
-        """score, consistency and run_swarm refuse a check definition; check refuses a fit
+        """score, consistency and run_searches refuse a check definition; check refuses a fit
         definition."""
         check_definition = self.load_check()
         run = self.run_of(1, dens_stored())
@@ -606,7 +615,7 @@ class TestCheck(CheckCase):
                 with self.assertRaisesRegex(BenchmarkError, "never an objective"):
                     judge(check_definition, run)
         with self.assertRaisesRegex(BenchmarkError, "never an objective"):
-            run_swarm(self.spec, self.store, check_definition, None, None, 1)
+            run_searches(self.spec, self.store, check_definition, None, None, (1,))
         raw = rows_spec_raw(held_back=False)
         spec = load_calibration_spec(self.write(raw, "spec.yaml"), self.root)
         fit = load_fit_definition(
@@ -753,21 +762,29 @@ class TestCheckCommand(CheckCase):
         self.assertEqual(path.read_bytes(), recorded)
 
     def test_the_benchmarks_best_run_gives_the_same_file(self):
-        """--benchmark names the best run a benchmark.json of the same spec file records; the file
-        is the one --run writes (how the run was named is not part of it)."""
+        """--benchmark names the best run a benchmark.json of the same spec file records, of
+        format 2 or 3 (the fields check reads, the spec's SHA-256 and the best run's key, are the
+        same in both); the file is the one --run writes (how the run was named is not part of
+        it)."""
         self.assertEqual(self.main("--run", self.key)[0], 0)
         written = self.path().read_bytes()
-        benchmark = tmp_path(self) / "benchmark.json"
         spec_sha = sha256_bytes(self.spec_path.read_bytes())
-        benchmark.write_text(
-            json.dumps(
-                {"format_version": 2, "spec": {"sha256": spec_sha}, "best": {"key": self.key}}
-            )
-        )
-        status, out, err = self.main("--benchmark", str(benchmark))
-        self.assertEqual(status, 0, err)
-        self.assertIn(f"the best run of {benchmark}", out)
-        self.assertEqual(self.path().read_bytes(), written)
+        for version in (2, 3):
+            with self.subTest(version=version):
+                benchmark = tmp_path(self) / "benchmark.json"
+                benchmark.write_text(
+                    json.dumps(
+                        {
+                            "format_version": version,
+                            "spec": {"sha256": spec_sha},
+                            "best": {"key": self.key},
+                        }
+                    )
+                )
+                status, out, err = self.main("--benchmark", str(benchmark))
+                self.assertEqual(status, 0, err)
+                self.assertIn(f"the best run of {benchmark}", out)
+                self.assertEqual(self.path().read_bytes(), written)
 
     def test_known_bad_refused_inputs_exit_1(self):
         other_spec = tmp_path(self) / "other.json"
@@ -945,10 +962,13 @@ def write_region_directory(
     seed: int = 0,
     substeps: int = SUBSTEPS,
     changes: dict | None = None,
+    free: int | None = None,
 ) -> Path:
     """A region directory with the fields ``region --posterior`` writes and the benchmark reads:
     ``region.json`` (the spec file's SHA-256 and current reducer-set identity, SubSteps
-    ``substeps``, each parameter's unit range :data:`BOX`, or none when ``empty``; ``changes``
+    ``substeps``, each parameter's unit range :data:`BOX`, or none when ``empty``; with ``free``,
+    only the first ``free`` parameters' ranges are :data:`BOX` and every other one is the single
+    value [0.5, 0.5], a dimension of zero width that the swarm and the polish hold; ``changes``
     replaces top-level fields), ``posterior-draws.npz`` (a chain of 50 steps x 8 walkers uniform
     in the box, then the inert coordinate's column uniform on [0, 1], drawn after the searched
     columns so those are the same as without it) and ``posterior.json`` (format 2, recording the
@@ -958,7 +978,14 @@ def write_region_directory(
     identity = reducer_set_identity(spec, load_mimic_helpers(spec.repo_root))
     ranges = None
     if not empty:
-        ranges = [{"name": name, "scale": "linear", "unit": list(BOX)} for name in names]
+        ranges = [
+            {
+                "name": name,
+                "scale": "linear",
+                "unit": list(BOX) if free is None or index < free else [0.5, 0.5],
+            }
+            for index, name in enumerate(names)
+        ]
     region = {
         "format_version": 1,
         "fit_definition": {"identity": fit.identity},
@@ -1013,11 +1040,55 @@ class BenchmarkCase(unittest.TestCase):
     FIXTURE_TRAINING = "1" * 64
     """The training identity :func:`common.save_fixture_emulator` records."""
 
-    QUICK = ("--size", "3", "--generations", "2", "--workers", "3", "--polish-iterations", "0")
-    """Three swarms of 3 particles and 2 batches, without the polish (the swarm alone)."""
+    FREE = 2
+    """The fixture region's free parameters (:func:`write_region_directory`'s ``free``): the
+    other eleven are held at 0.5, so a polish iteration's repair batch holds at most four points
+    and its ladder four, and the tests' benchmarks stay quick."""
 
-    POLISHED = ("--size", "2", "--generations", "1", "--workers", "3", "--polish-iterations", "1")
-    """Three swarms of 2 particles and 1 batch, each with a one-iteration polish."""
+    QUICK = (
+        "--size",
+        "3",
+        "--generations",
+        "2",
+        "--workers",
+        "3",
+        "--starts",
+        "1",
+        "--polish-max-iterations",
+        "1",
+    )
+    """Three searches of 3 particles and 2 batches, each polishing one start for one iteration."""
+
+    SMALL = (
+        "--size",
+        "2",
+        "--generations",
+        "1",
+        "--workers",
+        "3",
+        "--starts",
+        "1",
+        "--polish-max-iterations",
+        "1",
+    )
+    """Three searches of 2 particles and 1 batch, each polishing one start for one iteration."""
+
+    POLISHED = (
+        "--size",
+        "5",
+        "--generations",
+        "1",
+        "--workers",
+        "4",
+        "--starts",
+        "2",
+        "--start-separation",
+        "0.25",
+        "--polish-max-iterations",
+        "2",
+    )
+    """Three searches of 5 particles and 1 batch, each polishing two starts (at least a quarter of a
+    gate unit apart) for at most two iterations."""
 
     BOX = None
     """The spec's box ``(first, last)``, or None for the test spec's own (files 0-7)."""
@@ -1043,7 +1114,7 @@ class BenchmarkCase(unittest.TestCase):
             self.spec, {("smf_z0", label): lambda v: v["u_SubSteps"]}, points=16
         )
         self.region = write_region_directory(
-            self.store / "regions" / "fixture", self.spec, self.fit, self.emulator
+            self.store / "regions" / "fixture", self.spec, self.fit, self.emulator, free=self.FREE
         )
         self.identity = reducer_set_identity(self.spec, load_mimic_helpers(self.root))
         self.current_training = self.FIXTURE_TRAINING
@@ -1083,166 +1154,57 @@ class BenchmarkCase(unittest.TestCase):
         return {name[:-4] for name in self.designs() if name.endswith(".csv")}
 
 
-class TestRunSwarm(BenchmarkCase):
-    def test_known_good_one_swarm_through_the_store(self):
-        """Size 2, 2 batches: the starts are two of the posterior's draws (chosen by the seed,
-        inside the box), each batch a stored set run at the region's SubSteps, every point a
-        stored run scored by its reduction, and the best the lowest score."""
-        with StoreLock(self.store):
-            region, posterior = load_region_inputs(
-                self.region, self.spec, self.fit, self.emulator, self.identity
-            )
-        result = run_swarm(
-            self.spec,
-            self.store,
-            self.fit,
-            region,
-            posterior,
-            7,
-            2,
-            2,
-            polish_iterations=0,
-            workers=2,
-            report=str,
-        )
-        # The starts are drawn from the draws' searched coordinates only: the stored chain's
-        # last column, the inert coordinate, is not a run-file parameter.
-        stored = np.load(self.region / "posterior-draws.npz")["chain"]
-        names = [parameter.name for parameter in self.spec.parameters.searched]
-        self.assertEqual(stored.shape[2], len(names) + 1)
-        np.testing.assert_array_equal(posterior.chain, stored[:, :, : len(names)])
-        draws = {tuple(point) for point in posterior.samples.tolist()}
-        self.assertEqual(len(result.starts), 2)
-        for start in result.starts:
-            self.assertEqual(len(start), len(names))
-            self.assertIn(start, draws)
-        self.assertEqual([p.unit for p in result.history[:2]], list(result.starts))
-        self.assertEqual(len(result.history), 4)
-        self.assertEqual([p.generation for p in result.history], [1, 1, 2, 2])
-        self.assertEqual(result.sets, tuple(swarm_set_name(result.hash, 7, g) for g in (1, 2)))
-        self.assertEqual({p.substeps for p in result.history}, {SUBSTEPS})
-        self.assertEqual(result.best.score, min(p.score for p in result.history))
-        with StoreLock(self.store):
-            for point in result.history:
-                columns = run_columns(self.spec, self.store, point.key, ["smf_z0"])
-                self.assertEqual(score(self.fit, columns).total, point.score)
-        self.assertEqual(result.failed, ())
-
+class TestRunSearches(BenchmarkCase):
     def region_inputs(self):
         with StoreLock(self.store):
             return load_region_inputs(
                 self.region, self.spec, self.fit, self.emulator, self.identity
             )
 
-    def test_known_good_the_polish_through_the_store(self):
-        """Size 2, 2 batches, a one-iteration polish. The polish's start re-reads the swarm's best
-        point as the set -p01 and makes no new run (its key is the swarm best's, and the fake
-        Mimic logs no run for that set); iteration 1 is one batch of D perturbed points (-p02)
-        and one trial (-p03), at most D + 1 new runs, and the record's runs_made is the number
-        the fake Mimic logged for the polish's sets. Its points carry phase polish and the
-        generations 2 (the start re-read: the swarm's last generation + 0) and 3 (iteration 1);
-        the best is the lowest score over both phases; each polish set's provenance records its
-        inert seed, which extends the generations' stream (the first two words unchanged, worked
-        from the seed's SeedSequence here); every point's weighted residuals' sum of squares is
-        its score."""
+    def searched(self, seeds, size, generations, **settings):
         region, posterior = self.region_inputs()
-        real = benchmark_module.run_set
-        logged = {}
-
-        def counting(spec, name, **keywords):
-            before = self.runs_logged()
-            try:
-                return real(spec, name, **keywords)
-            finally:
-                logged[name] = self.runs_logged() - before
-
-        with mock.patch.object(benchmark_module, "run_set", counting):
-            result = run_swarm(
-                self.spec,
-                self.store,
-                self.fit,
-                region,
-                posterior,
-                7,
-                2,
-                2,
-                polish_iterations=1,
-                workers=2,
-                report=str,
-            )
-        dimension = len(region.names)
-        swarm = [p for p in result.history if p.phase == "swarm"]
-        polished = [p for p in result.history if p.phase == "polish"]
-        self.assertEqual(len(swarm), 4)
-        self.assertEqual([p.generation for p in swarm], [1, 1, 2, 2])
-        swarm_best = min(swarm, key=lambda point: point.score)
-        names = [polish_set_name(result.hash, 7, batch) for batch in (1, 2, 3)]
-        record = result.polish
-        self.assertEqual(record.sets, tuple(names[: len(record.sets)]))
-        self.assertEqual(record.iterations, 1)
-        start = polished[0]
-        self.assertEqual((start.set_name, start.generation), (names[0], 2))
-        self.assertEqual(start.unit, swarm_best.unit)
-        self.assertEqual(start.key, swarm_best.key)
-        self.assertEqual(start.score, swarm_best.score)
-        self.assertEqual(logged[names[0]], 0)
-        perturbed = [p for p in polished if p.set_name == names[1]]
-        self.assertEqual(len(perturbed), dimension)
-        self.assertEqual({p.generation for p in polished[1:]}, {3})
-        self.assertLessEqual(len(polished), 1 + dimension + 1)
-        # runs_made, independently: the fake Mimic's logged runs for the polish's sets in this
-        # fresh store (a reused run, the start's re-read included, logs none).
-        made = sum(logged[name] for name in record.sets)
-        self.assertLessEqual(made, dimension + 1)
-        self.assertEqual(record.runs_made, made)
-        self.assertEqual(record.evaluations, len(polished))
-        self.assertIs(result.best, min(result.history, key=lambda point: point.score))
-        stream = np.random.SeedSequence(7).spawn(3)[2]
-        words = [int(w) for w in stream.generate_state(2 + 3, dtype=np.uint32)]
-        self.assertEqual(list(result.inert_seeds), words[:2])
-        self.assertEqual([int(w) for w in stream.generate_state(2, dtype=np.uint32)], words[:2])
-        self.assertEqual(list(record.inert_seeds), words[2 : 2 + len(record.sets)])
-        for name, seed in zip(record.sets, record.inert_seeds, strict=True):
-            provenance = json.loads((self.store / "designs" / f"{name}.json").read_text())
-            provenance = provenance["provenance"]
-            self.assertEqual(provenance["inert_seed"], seed)
-            self.assertEqual(provenance["phase"], "polish")
-            self.assertEqual(provenance["settings"]["polish_iterations"], 1)
-        with StoreLock(self.store):
-            for point in result.history:
-                columns = run_columns(self.spec, self.store, point.key, ["smf_z0"])
-                self.assertEqual(score(self.fit, columns).total, point.score)
-                total = float(np.sum(weighted_residuals(self.fit, columns) ** 2))
-                self.assertLessEqual(abs(total - point.score), 1e-12 * point.score)
-
-    def test_known_good_no_polish_is_the_swarm_alone(self):
-        """At 0 polish iterations the swarm is :func:`minimise` alone with the start rule: its
-        start batch is the posterior draws the starts stream chooses (worked here from the seed's
-        SeedSequence, as before the polish), and replaying its scores through minimise, seeded
-        from the swarm stream, asks for exactly the points it stored. No polish set is stored and
-        no extra inert seed drawn (the generations' words alone)."""
-        region, posterior = self.region_inputs()
-        result = run_swarm(
+        ran = run_searches(
             self.spec,
             self.store,
             self.fit,
             region,
             posterior,
-            9,
-            3,
-            3,
-            polish_iterations=0,
+            seeds,
+            size,
+            generations,
             workers=3,
             report=str,
+            **settings,
         )
+        return region, posterior, ran
+
+    def test_known_good_the_swarm_phase_through_the_store(self):
+        """One search of size 3 and 3 batches: its swarm starts are the posterior draws the starts
+        stream (the first of the seed's SeedSequence children) chooses, clipped to the region's
+        box (worked here from the seed, as the swarm drew them before the polishes), and replaying
+        its scores through :func:`mimic_bench.swarm.minimise`, seeded from the second child, asks
+        for exactly the points it stored; its generations' inert seeds are the third child's
+        words; each batch is the set sw-<g>-s9-gNN, every row at the region's SubSteps, and every
+        point a stored run scored by its reduction, its weighted residuals' sum of squares its
+        score."""
+        region, posterior, ran = self.searched((9,), 3, 3, starts=1, polish_max_iterations=1)
+        [result] = ran.searches
+        # The starts are drawn from the draws' searched coordinates only: the stored chain's
+        # last column, the inert coordinate, is not a run-file parameter.
+        stored = np.load(self.region / "posterior-draws.npz")["chain"]
+        names = [parameter.name for parameter in self.spec.parameters.searched]
+        self.assertEqual(stored.shape[2], len(names) + 1)
+        np.testing.assert_array_equal(posterior.chain, stored[:, :, : len(names)])
         starts_stream, swarm_stream, inert_stream = np.random.SeedSequence(9).spawn(3)
         samples = posterior.samples
         chosen = np.random.default_rng(starts_stream).choice(samples.shape[0], 3, replace=False)
         box = np.asarray(region.bounds)
         expected = np.clip(samples[chosen], box[:, 0], box[:, 1])
-        self.assertEqual([p.unit for p in result.history[:3]], [tuple(r) for r in expected])
+        swarm = [p for p in result.history if p.phase == "swarm"]
+        self.assertEqual(list(result.starts), [tuple(r) for r in expected])
+        self.assertEqual([p.unit for p in swarm[:3]], [tuple(r) for r in expected])
         scores = {}
-        for point in result.history:
+        for point in swarm:
             scores.setdefault(point.generation, []).append(point.score)
         asked = []
 
@@ -1252,41 +1214,162 @@ class TestRunSwarm(BenchmarkCase):
 
         seed = int(swarm_stream.generate_state(1, dtype=np.uint32)[0])
         minimise(replay, region.bounds, 3, 2, expected, seed)
-        stored = [[p.unit for p in result.history if p.generation == g] for g in (1, 2, 3)]
-        self.assertEqual(asked, stored)
-        self.assertEqual({p.phase for p in result.history}, {"swarm"})
+        self.assertEqual(asked, [[p.unit for p in swarm if p.generation == g] for g in (1, 2, 3)])
         self.assertEqual(
             list(result.inert_seeds),
             [int(w) for w in inert_stream.generate_state(3, dtype=np.uint32)],
         )
-        record = result.polish
+        self.assertEqual(result.sets, tuple(swarm_set_name(result.hash, 9, g) for g in (1, 2, 3)))
         self.assertEqual(
-            (record.asked, record.iterations, record.sets, record.inert_seeds, record.stop),
-            (0, 0, (), (), "not run"),
+            [p.set_name for p in swarm], [result.sets[p.generation - 1] for p in swarm]
         )
-        self.assertFalse(any("-p" in name for name in self.set_names()))
+        self.assertEqual({p.substeps for p in result.history}, {SUBSTEPS})
+        self.assertEqual(
+            {(p.phase, p.start, p.batch, p.role) for p in swarm},
+            {("swarm", None, g, "generation") for g in (1, 2, 3)},
+        )
+        with StoreLock(self.store):
+            for point in result.history:
+                columns = run_columns(self.spec, self.store, point.key, ["smf_z0"])
+                self.assertEqual(score(self.fit, columns).total, point.score)
+                total = float(np.sum(weighted_residuals(self.fit, columns) ** 2))
+                self.assertLessEqual(abs(total - point.score), 1e-12 * point.score)
+        self.assertEqual(result.failed, ())
+        self.assertEqual(ran.rounds, 3 + len(result.polishes[0].sets))
+
+    def test_known_good_a_polish_through_the_store(self):
+        """One search of size 2 and 2 batches polishing one start for at most two iterations. The
+        start is the lowest swarm point; the polish's first set, sw-<p>-s7-k1-p01, re-reads it (its
+        key, no new run). Its sets are -k1-p01 to -k1-pNN, NN its batches, each with an inert seed
+        the per-start stream gives (the fourth SeedSequence child spawned once, worked here) and
+        a provenance naming its start, batch, iteration and role and neither k nor the caps. The
+        polish's evaluations are those :func:`mimic_bench.polish.run` makes from the start on the
+        stored runs' weighted residuals (each point's run looked up by its coordinates), and the
+        runs it counts are the runs the fake Mimic logged in the polish's rounds."""
+        real = benchmark_module.run_round
+        logged = []
+
+        def counting(spec, sets, **keywords):
+            before = self.runs_logged()
+            try:
+                return real(spec, sets, **keywords)
+            finally:
+                logged.append(([entry.name for entry in sets], self.runs_logged() - before))
+
+        with mock.patch.object(benchmark_module, "run_round", counting):
+            region, _, ran = self.searched((7,), 2, 2, starts=1, polish_max_iterations=2)
+        [result] = ran.searches
+        swarm = [p for p in result.history if p.phase == "swarm"]
+        polished = [p for p in result.history if p.phase == "polish"]
+        [(j, start)] = result.polish_starts
+        self.assertEqual(j, 1)
+        self.assertIs(start, min(swarm, key=lambda point: point.score))
+        [record] = result.polishes
+        batches = record.result.batches
+        names = [polish_set_name(result.polish_hash, 7, 1, b) for b in range(1, batches + 1)]
+        self.assertEqual(record.sets, tuple(names))
+        first = polished[0]
+        self.assertEqual(
+            (first.set_name, first.generation, first.start, first.batch, first.role),
+            (names[0], None, 1, 1, "start"),
+        )
+        self.assertEqual((first.unit, first.key, first.score), (start.unit, start.key, start.score))
+        rounds = {tuple(sets): runs for sets, runs in logged}
+        self.assertEqual(rounds[(names[0],)], 0)
+        self.assertEqual([sets for sets, _ in logged[2:]], [[name] for name in names])
+        stream = np.random.SeedSequence(7).spawn(4)[3].spawn(1)[0]
+        words = [int(w) for w in stream.generate_state(batches, dtype=np.uint32)]
+        self.assertEqual(list(record.inert_seeds), words)
+        for name, seed, b in zip(
+            record.sets, record.inert_seeds, range(1, batches + 1), strict=True
+        ):
+            provenance = json.loads((self.store / "designs" / f"{name}.json").read_text())
+            provenance = provenance["provenance"]
+            self.assertEqual(
+                {k: provenance[k] for k in ("phase", "start", "polish_batch", "inert_seed")},
+                {"phase": "polish", "start": 1, "polish_batch": b, "inert_seed": seed},
+            )
+            self.assertEqual(provenance["role"], [p.role for p in polished if p.batch == b][0])
+            text = json.dumps(provenance)
+            for absent in ("starts", "max_iterations", "max_runs"):
+                self.assertNotIn(absent, text)
+        with StoreLock(self.store):
+            stored = {
+                p.unit: weighted_residuals(
+                    self.fit, run_columns(self.spec, self.store, p.key, ["smf_z0"])
+                )
+                for p in result.history
+            }
+        swarm_units = {p.unit for p in swarm}
+        replayed = polish_module.run(
+            start.unit,
+            lambda X: np.array([stored[tuple(x)] for x in X.tolist()]),
+            region.bounds,
+            max_iterations=2,
+            reused=lambda X: [tuple(x) in swarm_units for x in X.tolist()],
+        )
+        self.assertEqual([e.point for e in replayed.evaluations], [p.unit for p in polished])
+        self.assertEqual([e.batch for e in replayed.evaluations], [p.batch for p in polished])
+        self.assertEqual(replayed.stop, record.result.stop)
+        self.assertEqual(replayed.iterations, record.result.iterations)
+        self.assertEqual(record.result.runs, sum(runs for _, runs in logged[2:]))
+        self.assertIs(result.best, min(result.history, key=lambda point: point.score))
+
+    def test_known_bad_a_setting_out_of_range_is_refused(self):
+        """run_searches refuses repeated seeds, an unknown schedule and each search setting out
+        of range before anything is stored or run."""
+        region, posterior = self.region_inputs()
+        cases = (
+            (dict(seeds=(1, 1)), BenchmarkError, "distinct"),
+            (dict(seeds=(1,), schedule="sideways"), ValueError, "schedule"),
+            (dict(seeds=(1,), starts=0), BenchmarkError, "--starts"),
+            (dict(seeds=(1,), start_separation=0.0), BenchmarkError, "--start-separation"),
+            (dict(seeds=(1,), polish_max_iterations=50), BenchmarkError, "-p01 to -p99"),
+            (dict(seeds=(1,), polish_max_runs=0), BenchmarkError, "--polish-max-runs"),
+        )
+        for arguments, error, fragment in cases:
+            with self.subTest(arguments=arguments):
+                with self.assertRaisesRegex(error, fragment):
+                    run_searches(
+                        self.spec, self.store, self.fit, region, posterior, size=2, **arguments
+                    )
+        self.assertEqual((self.designs(), self.runs_logged()), ({}, 0))
+
+
+def canonical(point: dict) -> tuple:
+    """A benchmark.json history point's place in its search's canonical order, worked from its
+    fields: 0 for a swarm point or its start j, its batch, and its row (the last field of its
+    row id)."""
+    return (point["start"] or 0, point["batch"], int(point["row_id"].rsplit("-", 1)[1]))
 
 
 class TestBenchmarkCommand(BenchmarkCase):
     def test_known_good_end_to_end_then_every_run_reused(self):
-        """Three swarms of 3 particles and 2 batches: 18 evaluations, every one a stored, verified
-        run reduced under the spec's reducer set, in six proposed sets named sw-<h>-s<seed>-gNN,
-        every row inside the region's box at its SubSteps; benchmark.json holds every identity,
-        setting and seed and the best run. A second invocation runs nothing, stores no new set
-        and rewrites the same bytes."""
+        """Three searches of 3 particles and 2 batches, each polishing one start for one
+        iteration: 18 swarm evaluations in six proposed sets named sw-<g>-s<seed>-gNN and the
+        polishes' in sets sw-<p>-s<seed>-k1-pNN, every evaluation a stored, verified run reduced
+        under the spec's reducer set, every row inside the region's box at its SubSteps;
+        benchmark.json holds every identity, setting and seed and the best run. A second
+        invocation runs nothing, stores no new set and rewrites the same bytes."""
         status, out, err = self.main(*self.QUICK)
         self.assertEqual(status, 0, err + out)
         [path] = self.benchmark_files()
         document = json.loads(path.read_text())
         identity = reducer_set_identity(self.spec, load_mimic_helpers(self.root))
         names = self.set_names()
-        self.assertEqual(len(names), 6)
+        generation_sets = {name for name in names if re.search(r"-g\d\d$", name)}
+        self.assertEqual(len(generation_sets), 6)
+        polish_sets = names - generation_sets
+        self.assertEqual(
+            polish_sets,
+            {name for swarm in document["swarms"] for name in swarm["polishes"][0]["sets"]},
+        )
         for name in names:
             self.assertIsNotNone(SET_NAME_PATTERN.fullmatch(name), name)
-            self.assertRegex(name, r"^sw-[0-9a-f]{12}-s[123]-g0[12]$")
-            self.assertLessEqual(len(name), 31)
+            self.assertRegex(name, r"^sw-[0-9a-f]{12}-s[123]-(g0[12]|k1-p0[1-3])$")
+            self.assertLessEqual(len(name), 34)
         history = [point for swarm in document["swarms"] for point in swarm["history"]]
-        self.assertEqual(len(history), 18)
+        self.assertEqual(len([point for point in history if point["phase"] == "swarm"]), 18)
         for point in history:
             record = read_record(self.store, point["key"])
             self.assertEqual(record["status"], "verified")
@@ -1352,166 +1435,272 @@ class TestBenchmarkCommand(BenchmarkCase):
         status, out, err = self.main(*self.QUICK)
         self.assertEqual(status, 0, err + out)
         self.assertEqual((self.runs_logged(), self.designs(), path.read_bytes()), before)
-        self.assertIn("reused 3", out)
+        self.assertIn("round: reused 9, reduced from kept output 0, run 0", out)
 
-    def test_known_good_the_polish_end_to_end_then_every_run_reused(self):
-        """Three swarms of 2 particles and 1 batch, each with a one-iteration polish:
-        benchmark.json is format 2 and records per swarm its polish (iterations, accepted steps,
-        final mu, stop, frozen parameters, sets -p01 to -p03 within the store's name pattern,
-        their inert seeds, evaluations and runs made), every history point its phase, and the
-        best and the agreement's best scores are each swarm's best over both phases. A rerun
-        runs nothing, stores no new set and rewrites the same bytes."""
+    def test_known_good_format_3_end_to_end_then_every_run_reused(self):
+        """Three searches of 5 particles and 1 batch, each polishing two starts for at most two
+        iterations: benchmark.json is format 3. Its settings drop polish_iterations and record the
+        search's settings (the polish start rule's version, k, separation, floors and metric) and
+        the polish's (method, version, constants and caps). Each search records its polish starts
+        (each one of its own swarm points), its shortfall, each start's polish (sets -k<j>-p01 to
+        -pNN, numbered without a gap, their inert seeds, its batches, runs, iteration records and
+        stop record) and where its best came from; every history point carries generation (null
+        for a polish point), start, batch and role, in canonical order (the swarm by generation and
+        row, then each start by batch and row); the best and the agreement's best scores are each
+        search's lowest, the earliest in that order on a tie. A rerun runs nothing, stores no new
+        set and rewrites the same bytes."""
         status, out, err = self.main(*self.POLISHED)
         self.assertEqual(status, 0, err + out)
         [path] = self.benchmark_files()
         document = json.loads(path.read_text())
-        self.assertEqual(document["format_version"], BENCHMARK_FORMAT_VERSION)
-        self.assertEqual(BENCHMARK_FORMAT_VERSION, 2)
+        self.assertEqual(document["format_version"], 3)
+        settings = document["settings"]
+        self.assertNotIn("polish_iterations", settings)
+        self.assertEqual(settings["start_rule"], 2)
         self.assertEqual(
-            (document["settings"]["polish_iterations"], document["settings"]["start_rule"]), (1, 2)
+            settings["search"],
+            {
+                "start_rule_version": 1,
+                "starts": 2,
+                "separation": 0.25,
+                "width_floor": 0.05,
+                "unit_floor": 0.05,
+                "metric": "max over judged parameters of |delta u| / max(68% width, width floor)",
+            },
         )
-        dimension = len(self.spec.parameters.searched)
+        self.assertEqual(
+            settings["polish"],
+            {
+                "method": "trr",
+                "version": 1,
+                "constants": {
+                    "delta_start": 0.1,
+                    "delta_min": 0.015,
+                    "delta_max": 0.15,
+                    "ladder": [0.25, 0.5, 1.0, 2.0],
+                    "rung_floor": 0.01,
+                    "fit_radius_factor": 2.0,
+                    "fit_radius_cap": 0.3,
+                    "min_fit_factor": 2,
+                    "poise_threshold": 0.25,
+                    "small_gain": 0.005,
+                    "small_gain_iterations": 3,
+                },
+                "max_iterations": 2,
+                "max_runs": 240,
+            },
+        )
+        searched = [parameter.name for parameter in self.spec.parameters.searched]
         best_scores = []
         for swarm in document["swarms"]:
-            record = swarm["polish"]
+            seed = swarm["seed"]
+            history = swarm["history"]
             self.assertEqual(
-                set(record),
-                {
-                    "iterations_asked",
-                    "iterations",
-                    "accepted_steps",
-                    "final_mu",
-                    "stop",
-                    "frozen",
-                    "sets",
-                    "inert_seeds",
-                    "evaluations",
-                    "runs_made",
-                },
+                [canonical(point) for point in history], sorted(canonical(p) for p in history)
             )
-            self.assertEqual((record["iterations_asked"], record["iterations"]), (1, 1))
-            self.assertIn(
-                record["sets"],
-                [[f"{swarm['sets'][0][:-4]}-p{n:02d}" for n in r] for r in ((1, 2), (1, 2, 3))],
-            )
-            for name in record["sets"]:
-                self.assertIsNotNone(SET_NAME_PATTERN.fullmatch(name), name)
-                self.assertLessEqual(len(name), 31)
-            self.assertEqual(len(record["inert_seeds"]), len(record["sets"]))
-            self.assertEqual(len(swarm["inert_seeds"]), 1)
-            phases = [point["phase"] for point in swarm["history"]]
-            self.assertEqual(phases[:2], ["swarm", "swarm"])
-            self.assertEqual(set(phases[2:]), {"polish"})
-            self.assertEqual(record["evaluations"], len(phases) - 2)
-            self.assertLessEqual(record["evaluations"], 1 + dimension + 1)
-            self.assertEqual(
-                [point["generation"] for point in swarm["history"][2:]],
-                [1] + [2] * (record["evaluations"] - 1),
-            )
-            lowest = min(point["score"] for point in swarm["history"])
-            self.assertEqual(swarm["best"]["score"], lowest)
+            swarm_points = [p for p in history if p["phase"] == "swarm"]
+            self.assertEqual(len(swarm_points), 5)
+            for point in swarm_points:
+                self.assertEqual(
+                    (point["start"], point["batch"], point["role"]),
+                    (None, point["generation"], "generation"),
+                )
+            self.assertEqual(swarm["polish_shortfall"], 2 - len(swarm["polish_starts"]))
+            self.assertEqual(len(swarm["polish_starts"]), len(swarm["polishes"]))
+            for j, (chosen, record) in enumerate(
+                zip(swarm["polish_starts"], swarm["polishes"], strict=True), start=1
+            ):
+                self.assertEqual((chosen["start"], record["start"]), (j, j))
+                [point] = [p for p in swarm_points if p["key"] == chosen["key"]]
+                self.assertEqual((point["set"], point["row_id"]), (chosen["set"], chosen["row_id"]))
+                self.assertEqual(chosen["unit"], point["unit"])
+                prefix = f"sw-{swarm['polish_sha256_12']}-s{seed}-k{j}-p"
+                self.assertEqual(
+                    record["sets"], [f"{prefix}{b:02d}" for b in range(1, record["batches"] + 1)]
+                )
+                self.assertEqual(len(record["inert_seeds"]), record["batches"])
+                for name in record["sets"]:
+                    self.assertIsNotNone(SET_NAME_PATTERN.fullmatch(name), name)
+                self.assertIn(record["stop"]["reason"], TRR_STOP_REASONS)
+                self.assertLessEqual(len(record["iterations"]), 2)
+                self.assertEqual(
+                    set(record["stop"]),
+                    {
+                        "reason",
+                        "converged",
+                        "delta",
+                        "predicted_top",
+                        "last_gains",
+                        "poised",
+                        "valued_fit",
+                        "held",
+                        "projected_gradient",
+                    },
+                )
+                self.assertTrue(set(record["stop"]["held"]) <= set(searched))
+                points = [p for p in history if p["start"] == j]
+                self.assertEqual(record["evaluations"], len(points))
+                self.assertEqual(
+                    sorted({p["batch"] for p in points}), list(range(1, len(record["sets"]) + 1))
+                )
+                for point in points:
+                    self.assertEqual(point["generation"], None)
+                    self.assertEqual(point["phase"], "polish")
+                    self.assertEqual(point["set"], record["sets"][point["batch"] - 1])
+                    self.assertIn(point["role"], ("start", "repair", "ladder"))
+                self.assertEqual((points[0]["key"], points[0]["role"]), (chosen["key"], "start"))
+            lowest = min(point["score"] for point in history)
+            first = next(point for point in history if point["score"] == lowest)
+            self.assertEqual(swarm["best"], first)
+            expected_from = "swarm" if first["phase"] == "swarm" else f"start {first['start']}"
+            self.assertEqual(swarm["best_from"], expected_from)
             best_scores.append(lowest)
         self.assertEqual(document["agreement"]["best_scores"], best_scores)
-        self.assertEqual(document["best"]["score"], min(best_scores))
-        self.assertIn("polish: 1 of 1 iterations", out)
+        best = document["best"]
+        self.assertEqual(best["score"], min(best_scores))
+        winner = document["swarms"][best_scores.index(min(best_scores))]
+        self.assertEqual(best["seed"], winner["seed"])
+        self.assertEqual(
+            {k: best[k] for k in ("generation", "phase", "start", "batch", "role", "key")},
+            {
+                k: winner["best"][k]
+                for k in ("generation", "phase", "start", "batch", "role", "key")
+            },
+        )
+        failed = [entry for swarm in document["swarms"] for entry in swarm["failed"]]
+        self.assertEqual(document["failed_runs"]["runs"], failed)
 
         before = (self.runs_logged(), self.designs(), path.read_bytes())
         status, out, err = self.main(*self.POLISHED)
         self.assertEqual(status, 0, err + out)
         self.assertEqual((self.runs_logged(), self.designs(), path.read_bytes()), before)
 
-    def test_polish_settings_give_other_directories_and_sets(self):
-        """The same inputs at --polish-iterations 0 and 5 write two benchmark directories and
-        store disjoint sets (both hashes cover the polish iterations). At 0 the polish record
-        states zero iterations, no polish set and no polish seed, and every point is the
-        swarm's. At 5 the polish is cut to one iteration here (a test of names, not of the
-        polish), so it stops early: its record lists the seeds of the three batches it ran, not
-        the eleven 2 x 5 + 1 it could have."""
-        status, _, err = self.main("--polish-iterations", "0", "--size", "2", "--generations", "1")
+    def test_other_settings_give_other_directories_sharing_what_they_can(self):
+        """A benchmark at other polish caps writes another directory but stores no new set and
+        runs nothing (<p> leaves the caps out: here both polishes stop at their one iteration);
+        one at another start separation writes another directory and other polish sets (<p>
+        covers the separation) but shares every generation set (<g> covers no polish setting)."""
+        status, _, err = self.main(*self.SMALL)
         self.assertEqual(status, 0, err)
-        first = self.set_names()
-        [zero] = self.benchmark_files()
-        document = json.loads(zero.read_text())
-        for swarm in document["swarms"]:
-            self.assertEqual(
-                swarm["polish"],
-                {
-                    "iterations_asked": 0,
-                    "iterations": 0,
-                    "accepted_steps": 0,
-                    "final_mu": 1e-3,
-                    "stop": "not run",
-                    "frozen": [],
-                    "sets": [],
-                    "inert_seeds": [],
-                    "evaluations": 0,
-                    "runs_made": 0,
-                },
-            )
-            self.assertEqual({p["phase"] for p in swarm["history"]}, {"swarm"})
-        self.assertFalse(any("-p" in name for name in first))
-        real = benchmark_module.polish
-
-        def one_iteration(residuals, bounds, start, iterations):
-            return real(residuals, bounds, start, min(iterations, 1))
-
-        with mock.patch.object(benchmark_module, "polish", one_iteration):
-            status, _, err = self.main(
-                "--polish-iterations", "5", "--size", "2", "--generations", "1"
-            )
+        first, runs = self.set_names(), self.runs_logged()
+        [one] = self.benchmark_files()
+        status, _, err = self.main(*self.SMALL, "--polish-max-runs", "5")
         self.assertEqual(status, 0, err)
+        self.assertEqual((self.set_names(), self.runs_logged()), (first, runs))
         files = self.benchmark_files()
         self.assertEqual(len(files), 2)
-        [five] = [path for path in files if path != zero]
-        self.assertNotEqual(five.parent, zero.parent)
-        second = self.set_names() - first
-        self.assertEqual(len([n for n in second if n[-4:-2] == "-g"]), 3)
-        for swarm in json.loads(five.read_text())["swarms"]:
-            record = swarm["polish"]
-            self.assertEqual((record["iterations_asked"], record["iterations"]), (5, 1))
-            self.assertEqual(len(record["inert_seeds"]), len(record["sets"]))
-            self.assertLessEqual(len(record["sets"]), 3)
+        [capped] = [path for path in files if path != one]
+        self.assertEqual(json.loads(capped.read_text())["settings"]["polish"]["max_runs"], 5)
+        status, _, err = self.main(*self.SMALL, "--start-separation", "0.5")
+        self.assertEqual(status, 0, err)
+        self.assertEqual(len(self.benchmark_files()), 3)
+        added = self.set_names() - first
+        self.assertTrue(added)
+        self.assertTrue(all(re.search(r"-k1-p\d\d$", name) for name in added), added)
+        hashes = {name.split("-")[1] for name in added} | {name.split("-")[1] for name in first}
+        self.assertEqual(len(hashes), 3)  # one <g>, two <p>
 
-    def test_known_bad_a_benchmark_json_of_format_1_is_refused_by_check(self):
-        """``check --benchmark`` reads a format-2 benchmark.json and refuses the same file stamped
-        1 (exit 1, naming version 2); the constant that stamps check.json and the confirmation
-        stays 1."""
-        status, out, err = self.main(*self.QUICK)
+    def test_the_set_hashes_and_names_worked_out(self):
+        """<g> and <p>: the first 12 hex digits of the SHA-256 of the canonical JSON written out
+        here; <p> takes no k and no cap, while the settings hash covers both; a polish set name at
+        the largest seed, start 4 and batch 81 is 34 characters; a batch outside 01 to 99 is
+        refused."""
+        g = swarm_hash("f" * 64, "a" * 64, "b" * 64, 3, 2, [(0.0, 1.0)])
+        text = (
+            '{"fit_identity":"' + "f" * 64 + '","posterior_sha256":"' + "b" * 64 + '",'
+            '"region_sha256":"' + "a" * 64 + '","settings":{"bounds":[[0.0,1.0]],'
+            '"generations":2,"size":3,"start_rule":2}}'
+        )
+        self.assertEqual(g, sha256_bytes(text.encode())[:12])
+        p = benchmark_module.polish_hash(g, "b" * 64, 0.8, 1.0)
+        text = (
+            '{"polish":{"constants":{"delta_max":0.15,"delta_min":0.015,"delta_start":0.1,'
+            '"fit_radius_cap":0.3,"fit_radius_factor":2.0,"ladder":[0.25,0.5,1.0,2.0],'
+            '"min_fit_factor":2,"poise_threshold":0.25,"rung_floor":0.01,"small_gain":0.005,'
+            '"small_gain_iterations":3},"method":"trr","version":1},'
+            '"posterior_sha256":"' + "b" * 64 + '","start_rule":{"metric":"max over judged '
+            'parameters of |delta u| / max(68% width, width floor)","separation":1.0,'
+            '"unit_floor":0.05,"version":1,"width_floor":0.05},"swarm_sha256_12":"' + g + '",'
+            '"width_threshold":0.8}'
+        )
+        self.assertEqual(p, sha256_bytes(text.encode())[:12])
+        self.assertNotEqual(p, benchmark_module.polish_hash(g, "b" * 64, 0.8, 0.5))
+        self.assertNotEqual(p, benchmark_module.polish_hash(g, "b" * 64, 0.7, 1.0))
+        name = polish_set_name(p, 9999999999, 4, 81)
+        self.assertEqual(name, f"sw-{p}-s9999999999-k4-p81")
+        self.assertEqual(len(name), 34)
+        self.assertIsNotNone(SET_NAME_PATTERN.fullmatch(name))
+        for batch in (0, 100):
+            with self.assertRaisesRegex(BenchmarkError, "two digits"):
+                polish_set_name(p, 1, 1, batch)
+        hashes = {
+            benchmark_module.settings_hash(
+                "a" * 64,
+                "b" * 64,
+                "e" * 64,
+                (1, 2, 3),
+                3,
+                2,
+                {"score_margin": 2.0},
+                {"executable_sha256": "c" * 64},
+                benchmark_module.search_settings(starts, 1.0),
+                benchmark_module.polish_settings(40, runs),
+            )
+            for starts, runs in ((3, 240), (4, 240), (3, 239))
+        }
+        self.assertEqual(len(hashes), 3)
+
+    def test_readers_accept_formats_2_and_3_only(self):
+        """``check --benchmark``'s reader takes the written format-3 file and the same file
+        stamped 2 (READABLE_BENCHMARK_FORMATS, apart from the written version), and refuses it
+        stamped 1, 4, "3", true or without a version (exit 1, naming the versions it reads); the
+        constant that stamps check.json and the confirmation stays 1."""
+        status, out, err = self.main(*self.SMALL)
         self.assertEqual(status, 0, err + out)
         [path] = self.benchmark_files()
         document = json.loads(path.read_text())
-        self.assertEqual(FORMAT_VERSION, 1)
-        document["format_version"] = 1
-        old = self.base / "old-benchmark.json"
-        old.write_text(json.dumps(document))
-        with self.assertRaisesRegex(BenchmarkError, "format version 2"):
-            benchmark_module._benchmark_best_key(old, self.spec)
+        self.assertEqual((BENCHMARK_FORMAT_VERSION, FORMAT_VERSION), (3, 1))
+        self.assertEqual(benchmark_module.READABLE_BENCHMARK_FORMATS, (2, 3))
         key, _ = benchmark_module._benchmark_best_key(path, self.spec)
-        self.assertEqual(key, json.loads(path.read_text())["best"]["key"])
+        self.assertEqual(key, document["best"]["key"])
+        for version in (2, 1, 4, "3", True, None):
+            with self.subTest(version=version):
+                stamped = dict(document)
+                if version is None:
+                    del stamped["format_version"]
+                else:
+                    stamped["format_version"] = version
+                other = self.base / "stamped-benchmark.json"
+                other.write_text(json.dumps(stamped))
+                if version == 2 and not isinstance(version, bool):
+                    self.assertEqual(benchmark_module._benchmark_best_key(other, self.spec)[0], key)
+                else:
+                    with self.assertRaisesRegex(BenchmarkError, "format version 2 or 3"):
+                        benchmark_module._benchmark_best_key(other, self.spec)
 
     def test_two_benchmarks_with_other_settings_store_disjoint_sets(self):
         """The same seeds with another size store other sets (the swarm hash covers the
         settings); both run. The hash of a known document is worked out here too."""
-        status, _, err = self.main(
-            "--polish-iterations", "0", "--size", "2", "--generations", "1", "--seeds", "1,2,3"
-        )
+        status, _, err = self.main(*self.SMALL, "--seeds", "1,2,3")
         self.assertEqual(status, 0, err)
         first = self.set_names()
-        status, _, err = self.main(
-            "--polish-iterations", "0", "--size", "3", "--generations", "1", "--seeds", "1,2,3"
-        )
+        status, _, err = self.main(*self.SMALL, "--size", "3", "--seeds", "1,2,3")
         self.assertEqual(status, 0, err)
         second = self.set_names() - first
-        self.assertEqual((len(first), len(second)), (3, 3))
+
+        def generations(names):
+            return {name for name in names if re.search(r"-g\d\d$", name)}
+
+        self.assertEqual((len(generations(first)), len(generations(second))), (3, 3))
         self.assertEqual(len(self.benchmark_files()), 2)
         for name in first | second:
             self.assertIsNotNone(SET_NAME_PATTERN.fullmatch(name), name)
         # The swarm hash: SHA-256 of the canonical JSON, first 12 hex digits.
-        h = swarm_hash("f" * 64, "a" * 64, "b" * 64, 3, 2, [(0.0, 1.0)], 5)
+        h = swarm_hash("f" * 64, "a" * 64, "b" * 64, 3, 2, [(0.0, 1.0)])
         text = (
             '{"fit_identity":"' + "f" * 64 + '","posterior_sha256":"' + "b" * 64 + '",'
             '"region_sha256":"' + "a" * 64 + '","settings":{"bounds":[[0.0,1.0]],'
-            '"generations":2,"polish_iterations":5,"size":3,"start_rule":2}}'
+            '"generations":2,"size":3,"start_rule":2}}'
         )
         self.assertEqual(h, sha256_bytes(text.encode())[:12])
         self.assertEqual(swarm_set_name(h, 9999999999, 12), f"sw-{h}-s9999999999-g12")
@@ -1519,12 +1708,11 @@ class TestBenchmarkCommand(BenchmarkCase):
 
     def test_known_bad_failed_runs_are_listed_scored_inf_and_exit_2(self):
         """Every run fails (the fake Mimic exits 1): each scores +inf and is listed with its key
-        and reason, the swarm goes on to its second batch, benchmark.json is written and the
+        and reason, the swarm goes on to its second batch, no swarm point is a polish start (none
+        has a score: a shortfall of one per search, recorded), benchmark.json is written and the
         command exits 2."""
         (self.root / FAKE_MIMIC_MODE).write_text("exit1")
-        status, out, err = self.main(
-            "--polish-iterations", "0", "--size", "2", "--generations", "2", "--seeds", "4,5,6"
-        )
+        status, out, err = self.main(*self.SMALL, "--generations", "2", "--seeds", "4,5,6")
         self.assertEqual(status, 2, err + out)
         [path] = self.benchmark_files()
         document = json.loads(path.read_text())
@@ -1537,36 +1725,45 @@ class TestBenchmarkCommand(BenchmarkCase):
             self.assertIsNone(point["score"])
             self.assertIn("exit status 1", point["reason"])
         self.assertIn("failed: run", out)
+        for swarm in document["swarms"]:
+            self.assertEqual(
+                (swarm["polish_starts"], swarm["polish_shortfall"], swarm["polishes"]), ([], 1, [])
+            )
+            self.assertEqual(swarm["best_from"], "swarm")
         self.assertIsNone(document["best"]["score_breakdown"])
         self.assertFalse(document["agreement"]["scores_agree"])
 
     def test_known_bad_a_rerun_after_failures_reuses_them_and_reproduces_the_benchmark(self):
-        """PM decision D2: the fake Mimic fails only seed 1's second batch (its fault set for that
-        one run command); with the fault cleared, a rerun runs nothing (an unverified key is
-        reused as a failure, never re-run), stores no new set, rewrites the same bytes and exits 2
-        again with the same failures listed."""
-        real = benchmark_module.run_set
+        """PM decision D2: the fake Mimic fails only the second round's runs (the three searches'
+        second generation, its fault set for that one round); the searches go on, polishing their
+        first generation's points. With the fault cleared, a rerun runs nothing (an unverified key
+        is reused as a failure, never re-run), stores no new set, rewrites the same bytes and exits
+        2 again with the same failures listed, in canonical order."""
+        real = benchmark_module.run_round
         calls = []
 
-        def faulty(spec, name, **keywords):
-            calls.append(name)
+        def faulty(spec, sets, **keywords):
+            calls.append([entry.name for entry in sets])
             mode = self.root / FAKE_MIMIC_MODE
             if len(calls) == 2:
                 mode.write_text("exit1")
             try:
-                return real(spec, name, **keywords)
+                return real(spec, sets, **keywords)
             finally:
                 if mode.exists():
                     mode.unlink()
 
-        with mock.patch.object(benchmark_module, "run_set", faulty):
+        with mock.patch.object(benchmark_module, "run_round", faulty):
             status, out, err = self.main(*self.QUICK)
         self.assertEqual(status, 2, err + out)
         [path] = self.benchmark_files()
         document = json.loads(path.read_text())
         failed = document["failed_runs"]["runs"]
-        self.assertEqual(len(failed), 3)
-        self.assertEqual({entry["set"] for entry in failed}, {calls[1]})
+        self.assertEqual(len(failed), 9)
+        self.assertEqual({entry["set"] for entry in failed}, set(calls[1]))
+        self.assertEqual(
+            [entry["set"] for entry in failed], sorted(entry["set"] for entry in failed)
+        )
         for entry in failed:
             self.assertTrue(entry["reason"].startswith("unverified: exit status 1"), entry)
         before = (self.runs_logged(), self.designs(), path.read_bytes())
@@ -1577,45 +1774,52 @@ class TestBenchmarkCommand(BenchmarkCase):
 
     def test_known_bad_a_differing_stored_generation_set_stops_with_exit_2(self):
         """A set already stored under seed 1's second generation name with other points (as if
-        the swarm's inputs had changed since): the first generation is stored and run, then the
-        benchmark stops, exit 2, naming the seed, the generation and why; no benchmark.json."""
+        the searches' inputs had changed since): the first round (every search's first
+        generation) is stored and run, then the second round is refused whole, nothing of it
+        stored (seed 2's and 3's second generations neither), and the benchmark stops, exit 2,
+        naming the seed, the generation and why; no benchmark.json."""
         with StoreLock(self.store):
             region, posterior = load_region_inputs(
                 self.region, self.spec, self.fit, self.emulator, self.identity
             )
-        h = swarm_hash(self.fit.identity, region.sha256, posterior.sha256, 3, 2, region.bounds, 0)
+        h = swarm_hash(self.fit.identity, region.sha256, posterior.sha256, 3, 2, region.bounds)
         name = swarm_set_name(h, 1, 2)
         dimension = len(self.spec.parameters.searched) + 1
         write_proposed_design(self.spec, name, [[0.5] * dimension] * 3, 0)
         status, out, err = self.main(*self.QUICK)
         self.assertEqual(status, 2, err + out)
-        self.assertIn("swarm seed 1 stopped at generation 2", err)
+        self.assertIn("search seed 1 stopped at generation 2: the stored set", err)
         self.assertIn(
-            "the swarm's inputs or an earlier generation's stored run outcomes changed since "
+            "the searches' inputs or an earlier batch's stored run outcomes changed since "
             "that set was stored; use new --seeds",
             err,
         )
-        self.assertIn(swarm_set_name(h, 1, 1), self.set_names())
+        self.assertEqual(
+            self.set_names(), {swarm_set_name(h, seed, 1) for seed in (1, 2, 3)} | {name}
+        )
         self.assertEqual(self.benchmark_files(), [])
 
     def test_known_bad_a_lock_taken_between_steps_exits_2_and_before_any_set_exits_1(self):
-        """Another command's lock taken after seed 1's first set is run: the swarm stops when it
-        next takes the lock, exit 2, naming seed 1 generation 1. The same lock held before the
-        benchmark starts is a refusal before any set is stored: exit 1, nothing stored."""
+        """Another command's lock taken after the first round is run: the benchmark stops when it
+        next takes the lock (to read the round's runs), exit 2, naming the round and its first set
+        (seed 1, generation 1). The same lock held before the benchmark starts is a refusal before
+        any set is stored: exit 1, nothing stored."""
         lock = self.store / ".lock"
-        real = benchmark_module.run_set
+        real = benchmark_module.run_round
 
-        def then_locked(spec, name, **keywords):
-            result = real(spec, name, **keywords)
+        def then_locked(spec, sets, **keywords):
+            result = real(spec, sets, **keywords)
             lock.write_text("host: other\n")
             return result
 
-        with mock.patch.object(benchmark_module, "run_set", then_locked):
+        with mock.patch.object(benchmark_module, "run_round", then_locked):
             status, out, err = self.main(*self.QUICK)
         self.assertEqual(status, 2, err + out)
-        self.assertIn("swarm seed 1 stopped at generation 1: StoreLockedError", err)
+        self.assertIn(
+            "search seed 1 stopped at generation 1 (round 1, its first set): StoreLockedError", err
+        )
         self.assertEqual(self.benchmark_files(), [])
-        self.assertEqual(len(self.set_names()), 1)
+        self.assertEqual(len(self.set_names()), 3)
         lock.unlink()
         for path in (self.store / "designs").iterdir():
             path.unlink()
@@ -1627,63 +1831,74 @@ class TestBenchmarkCommand(BenchmarkCase):
         lock.unlink()
 
     def test_known_bad_a_differing_stored_polish_set_stops_with_exit_2(self):
-        """A set already stored under seed 1's second polish batch name (-p02, iteration 1's
-        perturbations) with other points: the swarm's generation and the polish's start re-read
-        (-p01) are stored and run, then the benchmark stops, exit 2, naming the seed, the polish
-        batch, its generation and why; no benchmark.json."""
+        """A set already stored under seed 1's start 1's second polish batch name (-k1-p02,
+        iteration 1's first batch) with other points: every search's generation and its polish's
+        start re-read (-k1-p01) are stored and run, then the third round is refused whole (no
+        search's -k1-p02 stored) and the benchmark stops, exit 2, naming the seed, the start, the
+        polish batch and why; no benchmark.json."""
         with StoreLock(self.store):
             region, posterior = load_region_inputs(
                 self.region, self.spec, self.fit, self.emulator, self.identity
             )
-        h = swarm_hash(self.fit.identity, region.sha256, posterior.sha256, 2, 1, region.bounds, 1)
-        name = polish_set_name(h, 1, 2)
+        g = swarm_hash(self.fit.identity, region.sha256, posterior.sha256, 2, 1, region.bounds)
+        h = benchmark_module.polish_hash(g, posterior.sha256, 0.7, 1.0)
+        name = polish_set_name(h, 1, 1, 2)
         dimension = len(self.spec.parameters.searched) + 1
         write_proposed_design(self.spec, name, [[0.5] * dimension] * 3, 0)
-        status, out, err = self.main(*self.POLISHED)
+        status, out, err = self.main(*self.SMALL)
         self.assertEqual(status, 2, err + out)
-        self.assertIn("swarm seed 1 stopped at polish batch 02 (generation 2)", err)
+        self.assertIn("search seed 1 stopped at start 1 polish batch 02", err)
         self.assertIn(f"the stored set {name} differs from the one recomputed now", err)
         self.assertIn("use new --seeds", err)
         self.assertEqual(self.benchmark_files(), [])
-        stored = sorted(n[-3:] for n in self.set_names())
-        self.assertEqual(stored, ["g01", "p01", "p02"])
+        stored = sorted(n.split("-", 2)[2] for n in self.set_names() if n != name)
+        self.assertEqual(stored, sorted(f"s{s}-{b}" for s in (1, 2, 3) for b in ("g01", "k1-p01")))
 
     def test_known_bad_a_lock_taken_during_the_polish_exits_2_naming_its_batch(self):
-        """Another command's lock taken after seed 1's polish start set (-p01) is run: the swarm
-        stops, exit 2, naming the polish batch and its generation; no benchmark.json, and the
-        sets stored so far (g01 and p01) remain."""
+        """Another command's lock taken after the round of the polishes' start re-reads (-k1-p01)
+        is run: the benchmark stops, exit 2, naming the round and its first set (seed 1's start 1,
+        polish batch 01); no benchmark.json, and the sets stored so far (g01 and -k1-p01 of every
+        search) remain."""
         lock = self.store / ".lock"
-        real = benchmark_module.run_set
+        real = benchmark_module.run_round
 
-        def then_locked(spec, name, **keywords):
-            result = real(spec, name, **keywords)
-            if name.endswith("-p01"):
+        def then_locked(spec, sets, **keywords):
+            result = real(spec, sets, **keywords)
+            if sets[0].name.endswith("-p01"):
                 lock.write_text("host: other\n")
             return result
 
-        with mock.patch.object(benchmark_module, "run_set", then_locked):
-            status, out, err = self.main(*self.POLISHED)
+        with mock.patch.object(benchmark_module, "run_round", then_locked):
+            status, out, err = self.main(*self.SMALL)
         self.assertEqual(status, 2, err + out)
         self.assertIn(
-            "swarm seed 1 stopped at polish batch 01 (generation 1): StoreLockedError", err
+            "search seed 1 stopped at start 1 polish batch 01 (round 2, its first set): "
+            "StoreLockedError",
+            err,
         )
         self.assertEqual(self.benchmark_files(), [])
-        self.assertEqual(sorted(name[-3:] for name in self.set_names()), ["g01", "p01"])
+        stored = sorted(name.split("-", 2)[2] for name in self.set_names())
+        self.assertEqual(stored, sorted(f"s{s}-{b}" for s in (1, 2, 3) for b in ("g01", "k1-p01")))
         lock.unlink()
 
     def test_known_bad_a_fatal_run_command_error_without_failed_keys_exits_2(self):
-        """The run command reports a fatal error (an input changed, say) with every key verified:
-        the benchmark stops, exit 2, with the run command's message."""
-        real = benchmark_module.run_set
+        """The round reports a fatal error (an input changed, say) with every key verified, in
+        every set's errors: the benchmark stops, exit 2, naming the round's first set, with the
+        round's message."""
+        real = benchmark_module.run_round
 
-        def fatal(spec, name, **keywords):
-            result = real(spec, name, **keywords)
-            return dataclasses.replace(result, status=2, errors=("simulated input change",))
+        def fatal(spec, sets, **keywords):
+            result = real(spec, sets, **keywords)
+            changed = {
+                name: dataclasses.replace(ran, status=2, errors=("simulated input change",))
+                for name, ran in result.sets.items()
+            }
+            return dataclasses.replace(result, sets=changed, errors=("simulated input change",))
 
-        with mock.patch.object(benchmark_module, "run_set", fatal):
+        with mock.patch.object(benchmark_module, "run_round", fatal):
             status, out, err = self.main(*self.QUICK)
         self.assertEqual(status, 2, err + out)
-        self.assertIn("swarm seed 1 stopped at generation 1", err)
+        self.assertIn("search seed 1 stopped at generation 1: the run of set", err)
         self.assertIn("simulated input change", err)
         self.assertEqual(self.benchmark_files(), [])
 
@@ -1691,13 +1906,13 @@ class TestBenchmarkCommand(BenchmarkCase):
         """The settings hash covers the executable's SHA-256 (and the trees and reducer set): a
         changed ./mimic gives other run keys and a new directory, the first benchmark.json left
         as it was."""
-        status, _, err = self.main("--polish-iterations", "0", "--size", "2", "--generations", "1")
+        status, _, err = self.main(*self.SMALL)
         self.assertEqual(status, 0, err)
         [first] = self.benchmark_files()
         first_bytes = first.read_bytes()
         executable = self.root / "mimic"
         executable.write_text(executable.read_text() + "# rebuilt\n")
-        status, _, err = self.main("--polish-iterations", "0", "--size", "2", "--generations", "1")
+        status, _, err = self.main(*self.SMALL)
         self.assertEqual(status, 0, err)
         files = self.benchmark_files()
         self.assertEqual(len(files), 2)
@@ -1713,9 +1928,7 @@ class TestBenchmarkCommand(BenchmarkCase):
         region = write_region_directory(
             self.store / "regions" / "empty", self.spec, self.fit, self.emulator, empty=True
         )
-        status, _, err = self.main(
-            "--polish-iterations", "0", "--size", "2", "--generations", "1", region=region
-        )
+        status, _, err = self.main(*self.SMALL, region=region)
         self.assertEqual(status, 0, err)
         [path] = self.benchmark_files()
         document = json.loads(path.read_text())
@@ -1724,9 +1937,11 @@ class TestBenchmarkCommand(BenchmarkCase):
 
     def test_known_bad_refused_before_any_run(self):
         """A region directory without posterior.json or posterior-draws.npz, a region of another
-        emulator, altered draws, two seeds, 100 generations and 50 polish iterations (above the
-        49 whose 2N + 1 = 99 batches keep two-digit -pNN names) are refused (exit 1) before any
-        set is stored or run; -1 polish iterations is a usage mistake (exit 2)."""
+        emulator, altered draws, two seeds, 100 generations, and each search setting out of range
+        (--starts 0 or -1; a --start-separation of 0, -1, nan or inf; --polish-max-iterations 0
+        or 50, above the 49 whose 1 + 2N = 99 batches keep two-digit -pNN names;
+        --polish-max-runs 0) are refused (exit 1) before any set is stored or run; a --starts that
+        is not an integer is a usage mistake (exit 2)."""
         cases = []
         for missing in ("posterior.json", "posterior-draws.npz"):
             directory = write_region_directory(
@@ -1758,14 +1973,21 @@ class TestBenchmarkCommand(BenchmarkCase):
         cases.append(((), other_reducer, "records reducer set"))
         cases.append((("--seeds", "1,2"), self.region, "three distinct seeds"))
         cases.append((("--generations", "100"), self.region, "generations"))
-        cases.append((("--polish-iterations", "50"), self.region, "--polish-iterations"))
+        for flag, values in (
+            ("--starts", ("0", "-1")),
+            ("--start-separation", ("0", "-1", "nan", "inf")),
+            ("--polish-max-iterations", ("0", "50")),
+            ("--polish-max-runs", ("0",)),
+        ):
+            for value in values:
+                cases.append(((flag, value), self.region, f"{flag} must be"))
         for arguments, region, fragment in cases:
             with self.subTest(fragment=fragment):
                 status, _, err = self.main(*arguments, region=region)
                 self.assertEqual(status, 1, err)
                 self.assertIn(fragment, err)
         with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as caught:
-            self.main("--polish-iterations", "-1")
+            self.main("--starts", "two")
         self.assertEqual(caught.exception.code, 2)
         self.assertEqual(self.designs(), {})
         self.assertEqual(self.runs_logged(), 0)
@@ -1910,44 +2132,42 @@ class TestBenchmarkCommand(BenchmarkCase):
             region, posterior = load_region_inputs(
                 self.region, self.spec, self.fit, self.emulator, self.identity
             )
-        h = swarm_hash(self.fit.identity, region.sha256, posterior.sha256, 3, 2, region.bounds, 0)
+        h = swarm_hash(self.fit.identity, region.sha256, posterior.sha256, 3, 2, region.bounds)
         dimension = len(self.spec.parameters.searched) + 1
         write_proposed_design(self.spec, swarm_set_name(h, 1, 1), [[0.5] * dimension] * 3, 0)
         status, out, err = self.main(*self.QUICK)
         self.assertEqual(status, 1, err + out)
-        self.assertIn("swarm seed 1 stopped at generation 1", err)
+        self.assertIn("search seed 1 stopped at generation 1", err)
         self.assertIn("the stored set under its name holds other points", err)
         self.assertIn("use new --seeds", err)
         self.assertEqual(self.runs_logged(), 0)
 
     def test_known_bad_a_rebuild_between_generations_stops_with_exit_2(self):
-        """./mimic rebuilt after seed 1's first set is run: the second generation's run command
-        would plan with another executable SHA-256, so it is refused before any of its runs and
-        the benchmark stops, exit 2, naming it and the remedy (new --seeds)."""
-        real = benchmark_module.run_set
+        """./mimic rebuilt after the first round is run: the second round would plan its keys with
+        another executable SHA-256, so it is refused before any of its runs and the benchmark
+        stops, exit 2, naming the round and its first set and the remedy (new --seeds)."""
+        real = benchmark_module.run_round
         executable = self.root / "mimic"
 
-        def then_rebuilt(spec, name, **keywords):
-            result = real(spec, name, **keywords)
+        def then_rebuilt(spec, sets, **keywords):
+            result = real(spec, sets, **keywords)
             executable.write_text(executable.read_text() + "# rebuilt\n")
             return result
 
-        with mock.patch.object(benchmark_module, "run_set", then_rebuilt):
+        with mock.patch.object(benchmark_module, "run_round", then_rebuilt):
             status, out, err = self.main(*self.QUICK)
         self.assertEqual(status, 2, err + out)
-        self.assertIn("swarm seed 1 stopped at generation 2", err)
+        self.assertIn("search seed 1 stopped at generation 2 (round 2, its first set)", err)
         self.assertIn("would be planned with another executable_sha256", err)
-        self.assertIn("nothing was run", err)
+        self.assertIn("nothing was stored or run", err)
         self.assertIn("needs new --seeds", err)
-        self.assertEqual(self.runs_logged(), 3)  # the first generation's runs only
+        self.assertEqual(self.runs_logged(), 9)  # the first round's runs only
         self.assertEqual(self.benchmark_files(), [])
 
     def test_known_bad_ctrl_c_outside_a_run_command_is_the_interruption(self):
-        """Ctrl-C while a set is stored (outside the run command's own handler): exit 2, the
+        """Ctrl-C while a batch's design is built (outside a round's own handler): exit 2, the
         documented interruption, benchmark.json not written."""
-        with mock.patch.object(
-            benchmark_module, "store_proposed_set", side_effect=KeyboardInterrupt
-        ):
+        with mock.patch.object(benchmark_module, "proposed_design", side_effect=KeyboardInterrupt):
             status, _, err = self.main(*self.QUICK)
         self.assertEqual(status, 2, err)
         self.assertIn("interrupted; benchmark.json is not written", err)
@@ -2005,7 +2225,7 @@ class TestBenchmarkCommand(BenchmarkCase):
         self.assertEqual((self.designs(), self.runs_logged()), ({}, 0))
         self.assertEqual(self.benchmark_files(), [])
         self.current_training = self.FIXTURE_TRAINING
-        status, _, err = self.main("--polish-iterations", "0", "--size", "2", "--generations", "1")
+        status, _, err = self.main(*self.SMALL)
         self.assertEqual(status, 0, err)
         self.assertEqual(len(self.benchmark_files()), 1)
         self.assertEqual(locked, [True, True])
@@ -2032,7 +2252,7 @@ class TestBenchmarkCommand(BenchmarkCase):
         '..' component (and, on a case-insensitive filesystem, a case variant) write a
         byte-identical benchmark.json, each input recorded by one canonical spelling (the region's
         files relative to the store). The known-bad control: the spellings given differ."""
-        status, _, err = self.main("--polish-iterations", "0", "--size", "2", "--generations", "1")
+        status, _, err = self.main(*self.SMALL)
         self.assertEqual(status, 0, err)
         [path] = self.benchmark_files()
         first = path.read_bytes()
@@ -2058,15 +2278,7 @@ class TestBenchmarkCommand(BenchmarkCase):
         self.assertNotEqual(str(spellings["spec"]), str(self.spec_path))
         self.assertNotEqual(str(spellings["fit"]), str(self.fit_path))
         self.spec_path, self.fit_path = spellings["spec"], spellings["fit"]
-        status, _, err = self.main(
-            "--polish-iterations",
-            "0",
-            "--size",
-            "2",
-            "--generations",
-            "1",
-            region=spellings["region"],
-        )
+        status, _, err = self.main(*self.SMALL, region=spellings["region"])
         self.assertEqual(status, 0, err)
         self.assertEqual(self.benchmark_files(), [path])
         self.assertEqual(path.read_bytes(), first)
@@ -2095,16 +2307,14 @@ class TestBenchmarkCommand(BenchmarkCase):
     def test_edited_scoring_code_writes_a_new_benchmark_directory(self):
         """The settings hash covers the scoring code: other column-transform code hashes give a
         second directory, the first benchmark.json left as it was."""
-        status, _, err = self.main("--polish-iterations", "0", "--size", "2", "--generations", "1")
+        status, _, err = self.main(*self.SMALL)
         self.assertEqual(status, 0, err)
         [first] = self.benchmark_files()
         first_bytes = first.read_bytes()
         with mock.patch.object(
             benchmark_module, "code_sha256", lambda spec, statistics: {"edited": "0" * 64}
         ):
-            status, _, err = self.main(
-                "--polish-iterations", "0", "--size", "2", "--generations", "1"
-            )
+            status, _, err = self.main(*self.SMALL)
         self.assertEqual(status, 0, err)
         self.assertEqual(len(self.benchmark_files()), 2)
         self.assertEqual(first.read_bytes(), first_bytes)
@@ -2113,9 +2323,7 @@ class TestBenchmarkCommand(BenchmarkCase):
         """Ctrl-C while the report prints (benchmark.json already written): exit 2, the message
         says the file was written, and it is there."""
         with mock.patch.object(benchmark_module, "_report", side_effect=KeyboardInterrupt):
-            status, _, err = self.main(
-                "--polish-iterations", "0", "--size", "2", "--generations", "1"
-            )
+            status, _, err = self.main(*self.SMALL)
         self.assertEqual(status, 2, err)
         [path] = self.benchmark_files()
         self.assertIn(f"interrupted after {path} was written", err)
@@ -2127,6 +2335,473 @@ class TestBenchmarkCommand(BenchmarkCase):
         self.assertTrue(re.fullmatch(r"[0-9a-f]{64}", self.emulator))
 
 
+class TestSearchControls(BenchmarkCase):
+    """The benchmark's searches through the store: determinism (C4), independence (C7), the
+    schedule, reruns, the runs cap and k (C8), the rounds' composition and the set numbering.
+
+    Each benchmark here is three searches of 4 particles and 1 batch on the fixture region's two
+    free parameters (:data:`CONTROL`), polishing two starts at least a quarter of a gate unit apart
+    (one gate unit is about 0.27 of the fixture's 0.4-wide box, so a full unit would often leave
+    the second start unfound) for one iteration unless a test says otherwise. A fresh store
+    (:meth:`fresh_store`) holds only the region and the emulator, at the same paths, so a benchmark
+    run there is made from nothing with the same inputs."""
+
+    CONTROL = (
+        "--size",
+        "4",
+        "--generations",
+        "1",
+        "--workers",
+        "4",
+        "--starts",
+        "2",
+        "--start-separation",
+        "0.25",
+        "--polish-max-iterations",
+        "1",
+    )
+
+    def fresh_store(self) -> None:
+        """Move the store aside and start a new one at the same path holding only its region and
+        emulator directories."""
+        aside = self.base / f"store-aside-{len(list(self.base.glob('store-aside-*')))}"
+        os.rename(self.store, aside)
+        self.store.mkdir()
+        for name in ("regions", "emulators"):
+            shutil.copytree(aside / name, self.store / name)
+
+    def written(self, *arguments) -> tuple[bytes, dict]:
+        status, out, err = self.main(*self.CONTROL, *arguments)
+        self.assertEqual(status, 0, err + out)
+        [path] = [p for p in self.benchmark_files() if self.settings_of(p) == arguments]
+        return path.read_bytes(), json.loads(path.read_text())
+
+    def settings_of(self, path: Path) -> tuple:
+        """Which of this class's benchmarks a file is: the arguments it was run with beyond
+        :data:`CONTROL`, read back from its settings."""
+        settings = json.loads(path.read_text())["settings"]
+        arguments = []
+        if settings["search"]["starts"] != 2:
+            arguments += ["--starts", str(settings["search"]["starts"])]
+        if settings["search"]["separation"] != 0.25:
+            arguments += ["--start-separation", f"{settings['search']['separation']:g}"]
+        if settings["polish"]["max_iterations"] != 1:
+            arguments += ["--polish-max-iterations", str(settings["polish"]["max_iterations"])]
+        if settings["polish"]["max_runs"] != 240:
+            arguments += ["--polish-max-runs", str(settings["polish"]["max_runs"])]
+        if settings["seeds"] != [1, 2, 3]:
+            arguments += ["--seeds", ",".join(str(seed) for seed in settings["seeds"])]
+        return tuple(arguments)
+
+    def command(self, **settings) -> tuple[int, list[str]]:
+        """``benchmark_command`` called directly with :data:`CONTROL`'s settings (and
+        ``settings``), its printed lines returned."""
+        lines: list[str] = []
+        status = benchmark_module.benchmark_command(
+            self.spec_path,
+            self.root,
+            self.fit_path,
+            self.emulator,
+            self.region,
+            size=4,
+            generations=1,
+            workers=4,
+            starts=2,
+            start_separation=0.25,
+            polish_max_iterations=1,
+            report=lines.append,
+            **settings,
+        )
+        return status, lines
+
+    def rounds_of(self, call) -> tuple[object, list[list[str]]]:
+        """``call()`` with every round's set names recorded, in order."""
+        real = benchmark_module.run_round
+        rounds: list[list[str]] = []
+
+        def recording(spec, sets, **keywords):
+            rounds.append([entry.name for entry in sets])
+            return real(spec, sets, **keywords)
+
+        with mock.patch.object(benchmark_module, "run_round", recording):
+            return call(), rounds
+
+    def test_c4_the_same_inputs_give_the_same_bytes(self):
+        """C4. The benchmark from nothing twice (a fresh store between, the same inputs at the same
+        paths) writes the same benchmark.json bytes, the second time at another worker count, and
+        makes the same number of runs. Known-bad: other seeds write other bytes, so the
+        comparison tells files apart."""
+        runs = self.runs_logged()
+        first, _ = self.written()
+        made = self.runs_logged() - runs
+        self.assertGreater(made, 12)
+        self.fresh_store()
+        runs = self.runs_logged()
+        status, out, err = self.main(*self.CONTROL, "--workers", "1")
+        self.assertEqual(status, 0, err + out)
+        [path] = self.benchmark_files()
+        self.assertEqual(path.read_bytes(), first)
+        self.assertEqual(self.runs_logged() - runs, made)
+        other, _ = self.written("--seeds", "4,5,6")
+        self.assertNotEqual(other, first)
+
+    def test_c8_lockstep_and_one_after_another_write_the_same_file(self):
+        """C8. The benchmark in lockstep rounds (every search's generation, then the next batch of
+        every unstopped polish of every search) and, from a fresh store, one search after
+        another (each search's rounds alone) write the same bytes and make the same runs. The
+        rounds themselves differ (the known-bad: a file that recorded them, or the round count,
+        would differ between the schedules)."""
+        runs = self.runs_logged()
+        (status, _), lockstep_rounds = self.rounds_of(self.command)
+        self.assertEqual(status, 0)
+        [path] = self.benchmark_files()
+        lockstep, made = path.read_bytes(), self.runs_logged() - runs
+        self.fresh_store()
+        runs = self.runs_logged()
+        (status, _), sequential_rounds = self.rounds_of(
+            lambda: self.command(schedule=benchmark_module.ONE_AFTER_ANOTHER)
+        )
+        self.assertEqual(status, 0)
+        self.assertEqual(path.read_bytes(), lockstep)
+        self.assertEqual(self.runs_logged() - runs, made)
+        self.assertEqual(sorted(sum(lockstep_rounds, [])), sorted(sum(sequential_rounds, [])))
+        self.assertNotEqual(lockstep_rounds, sequential_rounds)
+        self.assertGreater(len(sequential_rounds), len(lockstep_rounds))
+
+    def test_c8_the_rounds_are_lockstep(self):
+        """The rounds, worked from the written records: the first holds the three searches'
+        generation 1 in seed order; round 1 + t holds, search by search and start by start, the
+        t-th set of every polish that has one. Known-bad: one search after another does not
+        (its first round holds one search's generation alone)."""
+        (status, _), rounds = self.rounds_of(self.command)
+        self.assertEqual(status, 0)
+        [path] = self.benchmark_files()
+        document = json.loads(path.read_text())
+        swarms = document["swarms"]
+        expected = [[swarm["sets"][0] for swarm in swarms]]
+        longest = max(len(record["sets"]) for swarm in swarms for record in swarm["polishes"])
+        for t in range(longest):
+            expected.append(
+                [
+                    record["sets"][t]
+                    for swarm in swarms
+                    for record in swarm["polishes"]
+                    if len(record["sets"]) > t
+                ]
+            )
+        self.assertEqual(rounds, expected)
+        self.assertEqual(len({len(swarm["polishes"]) for swarm in swarms} - {0}), 1)
+        self.fresh_store()
+        (status, _), sequential = self.rounds_of(
+            lambda: self.command(schedule=benchmark_module.ONE_AFTER_ANOTHER)
+        )
+        self.assertEqual(status, 0)
+        self.assertNotEqual(sequential, expected)
+        self.assertEqual(sequential[0], [swarms[0]["sets"][0]])
+
+    def test_c8_a_rerun_on_a_full_store_makes_no_run_and_the_same_bytes(self):
+        """C8. A rerun on the full store rewrites the same bytes, and the fake Mimic's run log (a
+        counting runner) shows no new run and no new set. Known-bad: the same counter shows the
+        runs a benchmark that asks for more (a second iteration) makes."""
+        first, _ = self.written()
+        before = (self.runs_logged(), self.designs())
+        again, _ = self.written()
+        self.assertEqual(again, first)
+        self.assertEqual((self.runs_logged(), self.designs()), before)
+        self.written("--polish-max-iterations", "2")
+        self.assertGreater(self.runs_logged(), before[0])
+
+    def test_c8_a_runs_cap_of_one_stops_at_the_end_of_the_first_iteration(self):
+        """C8. --polish-max-runs 1 (with two iterations allowed): every polish stops "runs cap"
+        after exactly one iteration, which ran at least one run of its own; its rerun is identical
+        and makes no run. Known-bad: the same benchmark without the cap makes a second iteration
+        in every polish that did not converge or stop by its own rule."""
+        capped, document = self.written("--polish-max-iterations", "2", "--polish-max-runs", "1")
+        polishes = [record for swarm in document["swarms"] for record in swarm["polishes"]]
+        self.assertTrue(polishes)
+        for record in polishes:
+            self.assertEqual(record["stop"]["reason"], "runs cap")
+            self.assertEqual(len(record["iterations"]), 1)
+            self.assertGreaterEqual(record["runs"], 1)
+        runs = self.runs_logged()
+        again, _ = self.written("--polish-max-iterations", "2", "--polish-max-runs", "1")
+        self.assertEqual((again, self.runs_logged()), (capped, runs))
+        _, uncapped = self.written("--polish-max-iterations", "2")
+        for record in [r for swarm in uncapped["swarms"] for r in swarm["polishes"]]:
+            self.assertEqual(len(record["iterations"]), 2, record["stop"])
+
+    def test_c8_k_3_is_a_prefix_of_k_4_and_reuses_its_sets(self):
+        """C8. A k = 4 benchmark (six particles, so four starts are found in every search), then a
+        k = 3 one: each search's polish starts and polish records at k = 3 equal the first three
+        at k = 4, its history equals k = 4's without start 4, and it stores no new set and makes
+        no run (its sets are k = 4's). Known-bad: k = 3 at another separation shares no polish
+        set (another <p>) and its starts after the first need not be k = 4's."""
+        status, out, err = self.main(*self.CONTROL, "--size", "6", "--starts", "4")
+        self.assertEqual(status, 0, err + out)
+        [four_path] = self.benchmark_files()
+        four = json.loads(four_path.read_text())
+        before = (self.runs_logged(), self.set_names())
+        status, out, err = self.main(*self.CONTROL, "--size", "6", "--starts", "3")
+        self.assertEqual(status, 0, err + out)
+        [three_path] = [p for p in self.benchmark_files() if p != four_path]
+        three = json.loads(three_path.read_text())
+        self.assertEqual((self.runs_logged(), self.set_names()), before)
+        for big, small in zip(four["swarms"], three["swarms"], strict=True):
+            self.assertEqual((big["polish_shortfall"], len(big["polishes"])), (0, 4))
+            self.assertEqual(small["polish_starts"], big["polish_starts"][:3])
+            self.assertEqual(small["polishes"], big["polishes"][:3])
+            self.assertEqual(
+                small["history"], [p for p in big["history"] if (p["start"] or 0) <= 3]
+            )
+        self.assertNotEqual(three_path.parent, four_path.parent)
+        status, out, err = self.main(
+            *self.CONTROL, "--size", "6", "--starts", "3", "--start-separation", "0.5"
+        )
+        self.assertEqual(status, 0, err + out)
+        [other] = [p for p in self.benchmark_files() if p not in (four_path, three_path)]
+        polish_sets = {
+            name
+            for swarm in json.loads(other.read_text())["swarms"]
+            for record in swarm["polishes"]
+            for name in record["sets"]
+        }
+        self.assertTrue(polish_sets)
+        self.assertEqual(polish_sets & before[1], set())
+        self.assertEqual(self.set_names() - before[1], polish_sets)
+
+    def test_c7_a_foreign_stored_run_near_a_start_changes_nothing(self):
+        """C7. The benchmark from nothing (bytes A); then, in a fresh store, a foreign run stored
+        first (a one-row proposed set at seed 1's first polish start moved by 0.05 of the box in
+        the first free parameter: within the polish's first fit radius, 2 x 0.10 of the box) and
+        the benchmark run again: the same bytes A, and the foreign run is in no record. Known-bad:
+        a polish whose model is fitted on every stored run (its own evaluations, the foreign run
+        and every other search's runs within its fit radius) changes seed 1's start 1 polish."""
+        first, document = self.written()
+        start = document["swarms"][0]["polish_starts"][0]
+        foreign = [start["unit"][name] for name in document["searched"]]
+        step = 0.05 * (BOX[1] - BOX[0])
+        foreign[0] += step if foreign[0] + step <= BOX[1] else -step
+        self.fresh_store()
+        drawn = benchmark_module._drawn_substeps(self.spec, SUBSTEPS)
+        write_proposed_design(self.spec, "foreign", [[*foreign, *drawn]], 0)
+        ran = run_set(self.spec, "foreign", workers=1, report=lambda _: None)
+        self.assertEqual(ran.status, 0)
+        [(_, foreign_key)] = ran.rows
+        [row] = stored_design(self.spec, self.store, "foreign").rows
+        names = [f"u_{name}" for name in document["searched"]]
+        self.assertEqual([float(row.value(n)) for n in names], foreign)
+        again, document = self.written()
+        self.assertEqual(again, first)
+        keys = {p["key"] for s in document["swarms"] for p in s["history"]}
+        self.assertNotIn(foreign_key, keys)
+
+        with StoreLock(self.store):
+            stored = [(foreign, foreign_key)] + [
+                ([p["unit"][n] for n in document["searched"]], p["key"])
+                for s in document["swarms"]
+                for p in s["history"]
+            ]
+            extra = [
+                (
+                    np.array(unit, dtype=np.float64),
+                    weighted_residuals(
+                        self.fit, run_columns(self.spec, self.store, key, ["smf_z0"])
+                    ),
+                )
+                for unit, key in stored
+            ]
+
+        class FittedOnStoredRuns(polish_module.TrustRegionPolish):
+            """The known-bad: the stored runs join the polish's own evaluations before its first
+            model is fitted (a point it already holds is not added twice)."""
+
+            def _fit_set(self, base, radius):
+                if not getattr(self, "_joined", False):
+                    self._joined = True
+                    for unit, residuals in extra:
+                        key = tuple(float(v) for v in unit)
+                        if key in self._index:
+                            continue
+                        self._index[key] = len(self._points)
+                        self._points.append(unit.copy())
+                        self._residuals.append(residuals.copy())
+                        self._scores.append(float(np.sum(residuals**2)))
+                        self._evaluations.append(
+                            polish_module.TrrEvaluation(0, 0, "start", key, math.inf, None, True)
+                        )
+                return super()._fit_set(base, radius)
+
+        hashes = mock.patch.object(benchmark_module, "polish_hash", lambda *arguments: "0" * 12)
+        with mock.patch.object(search_module, "TrustRegionPolish", FittedOnStoredRuns), hashes:
+            status, out, err = self.main(*self.CONTROL)
+        self.assertEqual(status, 0, err + out)
+        variant = json.loads(
+            [p for p in self.benchmark_files() if self.settings_of(p) == ()][0].read_text()
+        )
+        good = json.loads(first)["swarms"][0]
+        bad = variant["swarms"][0]
+        self.assertEqual(bad["polish_starts"][0]["key"], good["polish_starts"][0]["key"])
+        self.assertNotEqual(
+            [p["unit"] for p in bad["history"] if p["start"] == 1],
+            [p["unit"] for p in good["history"] if p["start"] == 1],
+        )
+
+    def test_a_batch_with_nothing_new_stores_no_set(self):
+        """A polish whose first iteration asks for nothing new (its repair proposes only its
+        iterate, a point it holds, which de-duplication drops; with no fit point its model is zero,
+        so every ladder trial is the iterate too): that iteration stores no set, and the next
+        batch, iteration 2's repair, is -p02, so each polish's sets are -p01 to -pNN without a gap.
+        Known-bad: the unchanged polish stores a set for iteration 1's repair, so its second
+        iteration's repair is not -p02."""
+
+        class FirstIterationEmpty(polish_module.TrustRegionPolish):
+            def _repair(self, base, fit, delta, radius, free, at_low, at_high):
+                if not self._iterations:
+                    return [self._points[base].copy()]
+                return super()._repair(base, fit, delta, radius, free, at_low, at_high)
+
+        def check(document, first_iteration_empty):
+            for swarm in document["swarms"]:
+                for record in swarm["polishes"]:
+                    iterations = record["iterations"]
+                    asked = sum((it["repair"] > 0) + (it["ladder"] > 0) for it in iterations)
+                    self.assertEqual(record["batches"], 1 + asked)
+                    prefix = record["sets"][0][:-2]
+                    self.assertEqual(
+                        record["sets"], [f"{prefix}{b:02d}" for b in range(1, 2 + asked)]
+                    )
+                    points = [p for p in swarm["history"] if p["start"] == record["start"]]
+                    self.assertEqual({p["batch"] for p in points}, set(range(1, 2 + asked)))
+                    second = [p for p in points if p["batch"] == 2]
+                    self.assertEqual({p["role"] for p in second}, {"repair"})
+                    # -p02 is iteration 2's repair when iteration 1 asked for nothing, iteration
+                    # 1's otherwise.
+                    which = 1 if first_iteration_empty else 0
+                    self.assertEqual(len(second), iterations[which]["repair"])
+                    empty = (iterations[0]["repair"], iterations[0]["ladder"]) == (0, 0)
+                    self.assertEqual(empty, first_iteration_empty)
+
+        with mock.patch.object(search_module, "TrustRegionPolish", FirstIterationEmpty):
+            _, document = self.written("--polish-max-iterations", "2")
+        check(document, True)
+        self.fresh_store()
+        _, unchanged = self.written("--polish-max-iterations", "2")
+        check(unchanged, False)
+
+
+class TestObligations(BenchmarkCase):
+    """What a caller outside the bench relies on, pinned: ``agreement``'s name, signature and
+    keyword names, called with the searches the benchmark returns; ``BENCHMARK_FORMAT_VERSION``
+    as a module name, now 3; ``SwarmPoint``'s positional fields up to ``phase``, the new ones after
+    it with defaults, and ``.as_json(names)``; and the module names ``SWARM`` and ``POLISH``."""
+
+    def test_agreement_keeps_its_name_signature_and_keywords(self):
+        """Its parameters, in order, with their kinds and defaults; called by keyword on the
+        searches run_searches returns, it reads each one's best score and unit coordinates."""
+        parameters = inspect.signature(benchmark_module.agreement).parameters
+        self.assertEqual(
+            [(p.name, p.kind, p.default) for p in parameters.values()],
+            [
+                ("swarms", inspect.Parameter.POSITIONAL_OR_KEYWORD, inspect.Parameter.empty),
+                ("posterior", inspect.Parameter.POSITIONAL_OR_KEYWORD, inspect.Parameter.empty),
+                ("constrained", inspect.Parameter.POSITIONAL_OR_KEYWORD, inspect.Parameter.empty),
+                ("score_margin", inspect.Parameter.KEYWORD_ONLY, 2.0),
+                ("score_fraction", inspect.Parameter.KEYWORD_ONLY, 0.05),
+            ],
+        )
+        with StoreLock(self.store):
+            region, posterior = load_region_inputs(
+                self.region, self.spec, self.fit, self.emulator, self.identity
+            )
+        ran = run_searches(
+            self.spec,
+            self.store,
+            self.fit,
+            region,
+            posterior,
+            (1, 2, 3),
+            2,
+            1,
+            starts=1,
+            polish_max_iterations=1,
+            workers=3,
+            report=str,
+        )
+        summary, classes = benchmark_module.posterior_classes(
+            posterior, self.spec.parameters.searched, 0.7, 0.5
+        )
+        names = [entry.name for entry in classes if entry.constrained]
+        result = benchmark_module.agreement(
+            swarms=ran.searches,
+            posterior=summary,
+            constrained=names,
+            score_margin=2.0,
+            score_fraction=0.05,
+        )
+        self.assertEqual(result.scores, tuple(search.best.score for search in ran.searches))
+        stand_ins = [
+            SimpleNamespace(best=SimpleNamespace(score=s.best.score, unit=s.best.unit))
+            for s in ran.searches
+        ]
+        self.assertEqual(
+            benchmark_module.agreement(stand_ins, summary, names).as_json(), result.as_json()
+        )
+
+    def test_the_format_version_and_phase_names(self):
+        """The module names a caller reads, by attribute of the module: the written format's
+        version, 3, and the phases' names."""
+        self.assertEqual(benchmark_module.BENCHMARK_FORMAT_VERSION, 3)
+        self.assertEqual((benchmark_module.SWARM, benchmark_module.POLISH), ("swarm", "polish"))
+
+    def test_swarm_point_keeps_its_positional_fields_and_as_json(self):
+        """The eleven fields up to ``phase`` in their order; ``start``, ``batch`` and ``role``
+        after it, each defaulting to None; a point built positionally from the eleven gives
+        ``as_json(names)`` with every format-2 field and the three new ones (None)."""
+        fields = dataclasses.fields(benchmark_module.SwarmPoint)
+        self.assertEqual(
+            [f.name for f in fields],
+            [
+                "generation",
+                "set_name",
+                "row_id",
+                "unit",
+                "physical",
+                "substeps",
+                "key",
+                "score",
+                "reason",
+                "outcome",
+                "phase",
+                "start",
+                "batch",
+                "role",
+            ],
+        )
+        for f in fields[11:]:
+            self.assertIsNone(f.default)
+        point = benchmark_module.SwarmPoint(
+            2, "set", "set-0000", (0.5,), (1.5,), 14, "a" * 64, 3.5, None, "verified", "swarm"
+        )
+        self.assertEqual(
+            point.as_json(["p"]),
+            {
+                "generation": 2,
+                "phase": "swarm",
+                "start": None,
+                "batch": None,
+                "role": None,
+                "set": "set",
+                "row_id": "set-0000",
+                "unit": {"p": 0.5},
+                "physical": {"p": 1.5},
+                "substeps": 14,
+                "key": "a" * 64,
+                "score": 3.5,
+                "reason": None,
+            },
+        )
+
+
 # The confirm command.
 
 
@@ -2134,10 +2809,11 @@ class TestBenchmarkWithMimic(unittest.TestCase):
     """A real ``benchmark`` with this repository's ``./mimic`` on the test spec's mini-Millennium
     box (skipped, with the reason, where ``./mimic`` is not built for sage16 on mini-Millennium or
     its tree files are absent: the store test's probe): the fixture emulator and region directory
-    of :class:`BenchmarkCase`, three swarms of 2 particles and 1 batch, each with a one-iteration
-    polish. Every polish evaluation is a verified, reduced run; the polish's start re-reads the
-    swarm's best run (the same key, so no new run); and the best run's weighted residuals' sum of
-    squares is its recorded score to a relative 1e-12."""
+    of :class:`BenchmarkCase` (two free parameters), three searches of 2 particles and 1 batch,
+    each polishing one start for one iteration. Every polish evaluation is a verified, reduced
+    run; each polish's start re-reads its search's best swarm run (the same key, so no new run);
+    and the best run's weighted residuals' sum of squares is its recorded score to a relative
+    1e-12."""
 
     @classmethod
     def setUpClass(cls):
@@ -2158,11 +2834,14 @@ class TestBenchmarkWithMimic(unittest.TestCase):
         emulator = save_fixture_emulator(
             spec, {("smf_z0", label): lambda v: v["u_SubSteps"]}, points=16
         )
-        region = write_region_directory(spec.store / "regions" / "fixture", spec, fit, emulator)
+        region = write_region_directory(
+            spec.store / "regions" / "fixture", spec, fit, emulator, free=BenchmarkCase.FREE
+        )
         training = SimpleNamespace(identity=BenchmarkCase.FIXTURE_TRAINING)
         argv = ["benchmark", "--spec", str(spec_path), "--fit", str(fit_path)]
         argv += ["--emulator", emulator, "--region", str(region), "--size", "2"]
-        argv += ["--generations", "1", "--polish-iterations", "1", "--workers", "4"]
+        argv += ["--generations", "1", "--starts", "1", "--polish-max-iterations", "1"]
+        argv += ["--workers", "4"]
         out = io.StringIO()
         with mock.patch.object(region_module, "training_data", return_value=training):
             with mock.patch.object(cli, "REPO_ROOT", self.root), contextlib.redirect_stdout(out):
@@ -2172,16 +2851,16 @@ class TestBenchmarkWithMimic(unittest.TestCase):
         document = json.loads(path.read_text())
         self.assertEqual(document["format_version"], BENCHMARK_FORMAT_VERSION)
         identity = reducer_set_identity(spec, load_mimic_helpers(self.root))
-        dimension = len(spec.parameters.searched)
+        free = BenchmarkCase.FREE
         for swarm in document["swarms"]:
-            record = swarm["polish"]
-            self.assertEqual((record["iterations_asked"], record["iterations"]), (1, 1))
+            [record] = swarm["polishes"]
+            self.assertEqual(len(record["iterations"]), 1)
             history = swarm["history"]
             swarm_points = [p for p in history if p["phase"] == "swarm"]
             polish_points = [p for p in history if p["phase"] == "polish"]
             self.assertEqual(len(swarm_points), 2)
             self.assertEqual(record["evaluations"], len(polish_points))
-            self.assertLessEqual(len(polish_points), 1 + dimension + 1)
+            self.assertLessEqual(len(polish_points), 1 + 2 * free + 4)
             best_swarm = min(swarm_points, key=lambda point: point["score"])
             self.assertEqual(polish_points[0]["key"], best_swarm["key"])
             self.assertEqual(polish_points[0]["set"], record["sets"][0])
@@ -2362,9 +3041,7 @@ class ConfirmCase(BenchmarkCase):
     BOX = (0, 3)
 
     def benchmark(self) -> Path:
-        status, out, err = self.main(
-            "--polish-iterations", "0", "--size", "2", "--generations", "1", "--workers", "2"
-        )
+        status, out, err = self.main(*self.SMALL)
         self.assertEqual(status, 0, err + out)
         [path] = self.benchmark_files()
         return path
@@ -2470,6 +3147,43 @@ class TestConfirm(ConfirmCase):
         self.assertEqual((self.runs_logged(), self.designs(), written.read_bytes()), before)
         self.assertIn("unchanged (already written)", out)
         self.assertFalse((self.store / ".lock").exists())
+
+    def test_a_benchmark_of_format_2_is_confirmed(self):
+        """The store's benchmark.json rewritten in place in format 2's layout
+        (:func:`common.as_format_2`, whose field paths are those of a real format-2 file,
+        :data:`common.BENCHMARK_FORMAT_2`): confirm reads the same best point from it (key, unit
+        coordinates, physical values, SubSteps and directory) and confirms it, exit 0, recording
+        the rewritten file's SHA-256. Known-bad: stamped 4, it is refused, exit 1, nothing run;
+        and the layout comparison finds the format-3 document's own fields absent from format 2."""
+        path = self.benchmark()
+        document = json.loads(path.read_text())
+        written = benchmark_module.read_benchmark_best(path, self.spec)
+        old = as_format_2(document)
+        real = json.loads(BENCHMARK_FORMAT_2.read_text())
+        self.assertEqual(real["format_version"], 2)
+        self.assertEqual(layout_differences(old, real), [])
+        # The comparison tells layouts apart: the format-3 document is not format 2's.
+        self.assertIn("settings.search", layout_differences(document, real))
+        path.write_text(json.dumps(old, indent=2) + "\n")
+        read = benchmark_module.read_benchmark_best(path, self.spec)
+        self.assertEqual(
+            (read.key, read.unit, read.physical, read.substeps, read.directory),
+            (written.key, written.unit, written.physical, written.substeps, written.directory),
+        )
+        runs = self.runs_logged()
+        stamped = dict(old, format_version=4)
+        path.write_text(json.dumps(stamped, indent=2) + "\n")
+        status, out, err = self.confirm(path)
+        self.assertEqual(status, 1, err + out)
+        self.assertIn("format version 2 or 3", err)
+        self.assertEqual((self.runs_logged(), self.confirmations()), (runs, []))
+        path.write_text(json.dumps(old, indent=2) + "\n")
+        status, out, err = self.confirm(path)
+        self.assertEqual(status, 0, err + out)
+        [confirmation] = self.confirmations()
+        recorded = json.loads(confirmation.read_text())["benchmark"]["sha256"]
+        self.assertEqual(recorded, sha256_bytes(path.read_bytes()))
+        self.assertEqual(self.runs_logged(), runs + 1)
 
     def test_known_bad_refused_before_any_set_is_stored(self):
         """A box outside the simulation's files (0-7), the spec's own box, a benchmark file the

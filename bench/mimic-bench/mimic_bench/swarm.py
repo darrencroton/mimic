@@ -44,10 +44,9 @@ give the same history.
 generation's points and is told their scores, so a caller can evaluate the generations itself,
 and the same arguments and scores give the same history, by either.
 
-The benchmark follows each swarm with a local polish from the swarm's best point
-(:func:`mimic_bench.polish.polish`, bounded Levenberg-Marquardt steps on the score's weighted
-residuals), which costs at most ``iterations x (D + 1)`` further evaluations per swarm, ``D`` the
-dimensions of non-zero width; the swarm's best is then the best of both.
+The benchmark's searches (:mod:`mimic_bench.search`) follow each swarm with trust-region
+regression polishes of several of its points (:class:`mimic_bench.polish.TrustRegionPolish`, on the
+score's weighted residuals), and a search's best is the best of all its evaluations.
 
 Usage:
     result = minimise(lambda X: np.sum((X - 0.3) ** 2, axis=1), [(0, 1)] * 4, 14, 11, starts, 0)
