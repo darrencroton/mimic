@@ -85,6 +85,7 @@ from mimic_bench.polish import (  # noqa: E402
     polish,
     run,
     sum_of_squares,
+    trr_fit_radius,
     trr_held,
     trr_ladder,
     trr_next_radius,
@@ -570,8 +571,8 @@ class TestRidge(unittest.TestCase):
 # The trust-region regression polish.
 # ------------------------------------------------------------------------------------------------
 
-D13 = 13
-UNIT13 = [(0.0, 1.0)] * D13
+DIMENSIONS = 13
+UNIT_BOX = [(0.0, 1.0)] * DIMENSIONS
 
 
 def drive(polish_object: TrustRegionPolish, function):
@@ -640,7 +641,7 @@ class Valley:
     def __init__(self, W: float, kappa: float, a: float, eps: float, seed: int = 11):
         self.W, self.kappa, self.a, self.eps = W, kappa, a, eps
         rng = np.random.default_rng(seed)
-        w = rng.normal(size=(self.RESIDUALS, D13))
+        w = rng.normal(size=(self.RESIDUALS, DIMENSIONS))
         self.w = w / np.linalg.norm(w, axis=1, keepdims=True)
         self.phase = rng.uniform(0.0, 2.0 * math.pi, self.RESIDUALS)
 
@@ -674,7 +675,7 @@ class Valley:
         rng = np.random.default_rng(seed)
         kept = []
         while len(kept) < count:
-            z = np.zeros(D13)
+            z = np.zeros(DIMENSIONS)
             for soft, curved in ((0, 1), (2, 3), (4, 5)):
                 z[soft] = rng.uniform(-0.3, 0.3)
                 z[curved] = self.kappa * z[soft] ** 2 + rng.normal(0.0, 0.03)
@@ -700,9 +701,9 @@ def valley_table(name: str) -> list[dict]:
     problem = Valley(**VALLEYS[name])
     rows = []
     for start in problem.starts():
-        trr = run(start, problem.residuals, UNIT13)
-        lm20 = polish(problem.residuals, UNIT13, start, 20)
-        lm49 = polish(problem.residuals, UNIT13, start, 49)
+        trr = run(start, problem.residuals, UNIT_BOX)
+        lm20 = polish(problem.residuals, UNIT_BOX, start, 20)
+        lm49 = polish(problem.residuals, UNIT_BOX, start, 49)
         rows.append(
             dict(
                 start=float(problem.score(start[None])[0]),
@@ -733,9 +734,9 @@ class TestTrrValleys(unittest.TestCase):
     Known-good, per problem: the trust-region polish ends lower than LM20 in at least 15 of 20
     starts, its median end score is at most half LM20's, and at most 2 of 20 stop on a cap.
     Known-bad (a): LM20's and LM49's shares of starts ending with ``S <= 0.15`` are each at most
-    0.25. Known-bad (b): on LM20's early stops (``mu cap`` and ``tolerance``) the trust-region
-    polish ends lower on all but at most one. The comparison is with another method's end scores,
-    worked by that method, not by the polish under test."""
+    0.25. Known-bad (b): on LM20's early stops (every stop but ``iterations``, the cap) the
+    trust-region polish ends lower on all but at most one. The comparison is with another
+    method's end scores, worked by that method, not by the polish under test."""
 
     @classmethod
     def setUpClass(cls):
@@ -772,7 +773,7 @@ class TestTrrValleys(unittest.TestCase):
     def test_known_bad_lm20_early_stops_are_bettered(self):
         for name, rows in self.tables.items():
             with self.subTest(problem=name):
-                early = [row for row in rows if row["lm20_stop"] in ("mu cap", "tolerance")]
+                early = [row for row in rows if row["lm20_stop"] != "iterations"]
                 self.assertGreater(len(early), 0)
                 worse = sum(not (row["trr"] < row["lm20"]) for row in early)
                 self.assertLessEqual(worse, 1)
@@ -808,12 +809,24 @@ class ForeignFit(TrustRegionPolish):
         )
         differences = np.vstack(
             [
-                np.array([self._residuals[i] for i in fit]).reshape(len(fit), -1),
+                np.array([self._residuals[i] for i in fit]).reshape(
+                    len(fit), self._residuals[base].size
+                ),
                 self.foreign_residuals,
             ]
         )
         M[:] = trr_regression_model(offsets, differences - self._residuals[base])
         return M
+
+
+class OneSidedRepair(ModelSpy):
+    """A known-bad variant: its repair keeps only the points offset upward in every coordinate
+    (in an empty fit set, ``x + delta e_d`` alone, a forward-difference design on ``n_f`` points
+    rather than ``2 n_f``); it records its models as :class:`ModelSpy` does."""
+
+    def _repair(self, base, fit, delta, radius, free, at_low, at_high):
+        points = super()._repair(base, fit, delta, radius, free, at_low, at_high)
+        return [point for point in points if np.all(point >= self._points[base])]
 
 
 class TestTrrModel(unittest.TestCase):
@@ -875,12 +888,18 @@ class TestTrrModel(unittest.TestCase):
         _, fit, M = spy.models[0]
         self.assertEqual(len(fit), 6)
         np.testing.assert_allclose(M, jacobian, rtol=0, atol=1e-10)
-        # Known-bad: the one-sided half of that design (a forward difference, as a fit on n_f
-        # points would be) is off by Q_dd x DELTA_START.
-        forward = trr_regression_model(
+        # Known-bad: the polish driven with a one-sided repair (a forward difference, as a fit
+        # on n_f points would be) fits a model off by Q_dd x DELTA_START.
+        one_sided = OneSidedRepair([(0.0, 1.0)] * 3, start, max_iterations=1)
+        drive(one_sided, residuals)
+        _, fit, forward = one_sided.models[0]
+        self.assertEqual(len(fit), 3)
+        self.assertGreater(float(np.max(np.abs(forward - jacobian))), 1e-2)
+        # The same, worked by hand from the forward points.
+        by_hand = trr_regression_model(
             DELTA_START * np.eye(3), residuals(start + DELTA_START * np.eye(3)) - residuals(start)
         )
-        self.assertGreater(float(np.max(np.abs(forward - jacobian))), 1e-2)
+        np.testing.assert_allclose(forward, by_hand, rtol=0, atol=1e-12)
 
     def test_known_good_a_stored_point_the_polish_did_not_request_changes_nothing(self):
         """A caller holding a run of a foreign point within the fit radius of the start (start +
@@ -902,8 +921,8 @@ class TestTrrModel(unittest.TestCase):
                 rows.append(store[tuple(point)])
             return np.array(rows)
 
-        held = run(start, store_backed, UNIT13)
-        fresh = run(start, rowwise(problem.residuals), UNIT13)
+        held = run(start, store_backed, UNIT_BOX)
+        fresh = run(start, rowwise(problem.residuals), UNIT_BOX)
         self.assertEqual(result_bytes(held), result_bytes(fresh))
         self.assertNotIn(tuple(foreign), requested)
 
@@ -912,8 +931,8 @@ class TestTrrModel(unittest.TestCase):
         start = problem.starts(1)[0]
         foreign = start.copy()
         foreign[0] += 0.15
-        fresh = run(start, problem.residuals, UNIT13)
-        variant = ForeignFit(UNIT13, start)
+        fresh = run(start, problem.residuals, UNIT_BOX)
+        variant = ForeignFit(UNIT_BOX, start)
         variant.foreign_point = foreign
         variant.foreign_residuals = problem.residuals(foreign[None])
         bad = drive(variant, problem.residuals)
@@ -974,10 +993,10 @@ def corner_residuals(U):
     ``t_7 = 1.2`` and ``t_8 = -0.1``, outside the unit box. The constrained minimum holds
     ``(u_6, u_7, u_8)`` on the faces (0, 1, 0), with ``S = 36 (0.2^2 + 0.2^2 + 0.1^2) = 3.24``."""
     U = np.atleast_2d(U)
-    target = np.full(D13, 0.5)
+    target = np.full(DIMENSIONS, 0.5)
     target[6], target[7], target[8] = -0.2, 1.2, -0.1
     columns = [20.0 * (U[:, 1] - 0.5 - 4.0 * (U[:, 0] - 0.4) ** 2), 1.5 * (U[:, 0] - 0.4)]
-    columns += [6.0 * (U[:, d] - target[d]) for d in range(2, D13)]
+    columns += [6.0 * (U[:, d] - target[d]) for d in range(2, DIMENSIONS)]
     return np.stack(columns, axis=1)
 
 
@@ -987,7 +1006,7 @@ CORNER_MINIMUM = 36.0 * (0.2**2 + 0.2**2 + 0.1**2)
 def corner_starts():
     """Eight starts: ``clip(0.5 + normal(0, 0.12, 13), 0.05, 0.95)`` from ``default_rng(3)``."""
     rng = np.random.default_rng(3)
-    return [np.clip(0.5 + rng.normal(0.0, 0.12, D13), 0.05, 0.95) for _ in range(8)]
+    return [np.clip(0.5 + rng.normal(0.0, 0.12, DIMENSIONS), 0.05, 0.95) for _ in range(8)]
 
 
 class NoFaceHolding(TrustRegionPolish):
@@ -1017,7 +1036,7 @@ class TestTrrFaces(unittest.TestCase):
         self.assertAlmostEqual(CORNER_MINIMUM, 3.24, places=12)
         good = 0
         for start in corner_starts():
-            result = run(start, corner_residuals, UNIT13)
+            result = run(start, corner_residuals, UNIT_BOX)
             point = np.array(result.best.point)
             good += bool(
                 np.array_equal(point[6:9], [0.0, 1.0, 0.0])
@@ -1028,12 +1047,15 @@ class TestTrrFaces(unittest.TestCase):
         self.assertGreaterEqual(good, 7)
 
     def test_known_bad_without_face_holding_the_corner_costs_200_runs(self):
-        """The fault is cost only: without face holding at least 200 runs in at least 7 of 8."""
-        costly = sum(
-            drive(NoFaceHolding(UNIT13, start), corner_residuals).runs >= 200
-            for start in corner_starts()
-        )
-        self.assertGreaterEqual(costly, 7)
+        """Without face holding at least 200 runs in at least 7 of 8. The fault is cost only:
+        every start still ends on all three faces with ``S <= 3.25``."""
+        results = [
+            drive(NoFaceHolding(UNIT_BOX, start), corner_residuals) for start in corner_starts()
+        ]
+        self.assertGreaterEqual(sum(result.runs >= 200 for result in results), 7)
+        for result in results:
+            self.assertTrue(np.array_equal(np.array(result.best.point)[6:9], [0.0, 1.0, 0.0]))
+            self.assertLessEqual(result.best.score, 3.25)
 
 
 def no_value_region(U):
@@ -1050,7 +1072,7 @@ def no_value_starts():
     = 0.5 + 4 (y - 0.4)^2``, for ``y`` = 0.7, 0.8, 0.9, 0.95."""
     starts = []
     for y in (0.7, 0.8, 0.9, 0.95):
-        start = np.full(D13, 0.5)
+        start = np.full(DIMENSIONS, 0.5)
         start[0], start[1] = y, 0.5 + 4.0 * (y - 0.4) ** 2
         starts.append(start)
     return starts
@@ -1072,8 +1094,8 @@ class TestTrrValues(unittest.TestCase):
         (``n_f`` counted at its end point)."""
         good = 0
         for start in no_value_starts():
-            result = run(start, no_value_region, UNIT13)
-            minimum_fit = MIN_FIT_FACTOR * free_count(result.best.point, UNIT13)
+            result = run(start, no_value_region, UNIT_BOX)
+            minimum_fit = MIN_FIT_FACTOR * free_count(result.best.point, UNIT_BOX)
             good += bool(
                 result.best.score <= CORNER_MINIMUM + 0.02
                 and result.stop.reason in TRR_STOP_REASONS
@@ -1086,7 +1108,7 @@ class TestTrrValues(unittest.TestCase):
         ``model not finite`` in its first iteration, before any ladder, in 4 of 4."""
         for start in no_value_starts():
             with self.subTest(start=start[0]):
-                result = drive(FitWithoutValues(UNIT13, start), no_value_region)
+                result = drive(FitWithoutValues(UNIT_BOX, start), no_value_region)
                 self.assertEqual(result.stop.reason, "model not finite")
                 self.assertFalse(result.stop.converged)
                 self.assertEqual(result.iterations, ())
@@ -1095,7 +1117,7 @@ class TestTrrValues(unittest.TestCase):
     def test_a_start_surrounded_by_points_without_a_value(self):
         """Every point but the start lacks a value: the first repair (``2 n_f`` = 26 points, none
         valued) stops the polish ``repair without a value`` with no iteration completed."""
-        start = np.full(D13, 0.5)
+        start = np.full(DIMENSIONS, 0.5)
 
         def isolated(U):
             U = np.atleast_2d(U)
@@ -1103,10 +1125,10 @@ class TestTrrValues(unittest.TestCase):
             R[np.any(U != start, axis=1)] = np.nan
             return R
 
-        result = run(start, isolated, UNIT13)
+        result = run(start, isolated, UNIT_BOX)
         self.assertEqual(result.stop.reason, "repair without a value")
         self.assertEqual(result.iterations, ())
-        self.assertEqual(result.runs, 2 * D13)
+        self.assertEqual(result.runs, 2 * DIMENSIONS)
         self.assertIs(result.best, result.evaluations[0])
 
     def test_poise_counts_valued_points_only(self):
@@ -1137,6 +1159,142 @@ class TestTrrValues(unittest.TestCase):
         self.assertFalse(bad.stop.converged)
         self.assertEqual((bad.stop.poised, bad.stop.valued_fit), (False, 3))
         self.assertEqual(bad.stop.delta, DELTA_MIN)
+
+
+class EvaluateDuplicates(TrustRegionPolish):
+    """A known-bad variant: it does not de-duplicate, so a batch may ask a point it has already
+    evaluated."""
+
+    def _new(self, points):
+        return list(points)
+
+
+class ProjectAnyway(TrustRegionPolish):
+    """A known-bad variant: a repair point whose ``x + delta w`` and ``x - delta w`` both leave the
+    box is always the projection of ``x + delta w``, however little it moves."""
+
+    def _place(self, x, delta, w):
+        forward = x + delta * w * self._width
+        if self._inside(forward) or self._inside(x - delta * w * self._width):
+            return super()._place(x, delta, w)
+        return np.clip(forward, self._low, self._high)
+
+
+class TestTrrRepairRules(unittest.TestCase):
+    """An empty fit set, a repair emptied by de-duplication, and the last placement fallback, each
+    on a scripted case worked by hand."""
+
+    def test_an_empty_fit_set_gives_a_zero_model(self):
+        """Every dimension of zero width, residuals constant: nothing can move, so the fit set is
+        always empty, the model zero, every ladder trial the start itself (de-duplicated to
+        nothing) and every iteration a failure. The radius halves 0.1, 0.05, 0.025, then 0.015 by
+        the floor, and the fourth failure stops ``converged (radius)`` (poised: no free dimension
+        and no face), with no run and the start the best."""
+        bounds = [(0.5, 0.5), (0.5, 0.5)]
+        for residual in ((0.0, 0.0), (1.0, 2.0)):
+            with self.subTest(residual=residual):
+                result = run([0.5, 0.5], lambda X, r=residual: np.tile(r, (len(X), 1)), bounds)
+                self.assertEqual(result.stop.reason, "converged (radius)")
+                self.assertEqual([it.delta for it in result.iterations], [0.1, 0.05, 0.025, 0.015])
+                for it in result.iterations:
+                    self.assertEqual(
+                        (it.improved, it.poised, it.valued_fit, it.repair, it.ladder),
+                        (False, True, 0, 0, 0),
+                    )
+                self.assertEqual((result.runs, result.batches), (0, 1))
+                self.assertIs(result.best, result.evaluations[0])
+                self.assertEqual(result.best.score, float(np.sum(np.square(residual))))
+                self.assertEqual(result.stop.projected_gradient, (0.0, 0.0))
+
+    def lookup(self, X):
+        """One residual, 3 at x = 5 and 2 at x = 6 (scores 9 and 4), no value anywhere else."""
+        table = {5.0: 3.0, 6.0: 2.0}
+        return np.array([[table.get(float(point[0]), math.nan)] for point in X])
+
+    def batches(self, polish_object):
+        seen = []
+        while (batch := polish_object.ask()) is not None:
+            seen.append((batch.number, batch.iteration, batch.kind, batch.points[:, 0].tolist()))
+            polish_object.tell(self.lookup(batch.points))
+        return seen, polish_object.result()
+
+    def test_known_good_a_repair_emptied_by_de_duplication(self):
+        """One dimension, box [0, 10] (so the radii 0.1, 0.05 and 0.025 are steps of exactly 1,
+        0.5 and 0.25), from 5, with values only at 5 and 6 (:meth:`lookup`). Worked by hand:
+
+        * Iteration 1 (radius 0.1, fit radius 2 units): the fit set is empty, so the repair is
+          ``+e`` (6, valued, score 4) then ``-e`` (4, no value). The model, fitted on 6 alone,
+          steps up: the trials 5.25, 5.5, 7 (and 6, a duplicate) have no value. The lowest point
+          is the repair point 6, so the radius stays 0.1.
+        * Iteration 2 (at 6, radius 0.1): the fit set is {5}, one point of the two needed, its
+          singular value 0.5 not weak; the repair is ``-e``: 6 - 1 = 5, the start, a duplicate.
+          The repair is emptied: no batch, ``repair`` 0, unpoised. The trials 6.25, 6.5, 8 (7 a
+          duplicate) have no value: a failure, radius 0.05.
+        * Iteration 3 (radius 0.05, fit radius 1 unit): the fit set is again {5}; the repair is
+          5.5, a duplicate of iteration 1's trial: emptied again. Only 6.125 is new: a failure.
+        * Iteration 4 (radius 0.025, fit radius 0.5 units): no valued point within it, so the
+          repair is 6.25 (``+e``, a duplicate) and 5.75 (``-e``), which has no value: the polish
+          stops ``repair without a value``.
+
+        Batch numbers advance only on batches asked."""
+        seen, result = self.batches(TrustRegionPolish([(0.0, 10.0)], [5.0]))
+        self.assertEqual(
+            seen,
+            [
+                (1, 0, "start", [5.0]),
+                (2, 1, "repair", [6.0, 4.0]),
+                (3, 1, "ladder", [5.25, 5.5, 7.0]),
+                (4, 2, "ladder", [6.25, 6.5, 8.0]),
+                (5, 3, "ladder", [6.125]),
+                (6, 4, "repair", [5.75]),
+            ],
+        )
+        summary = [
+            (it.delta, it.poised, it.valued_fit, it.repair, it.improved, it.source)
+            for it in result.iterations
+        ]
+        self.assertEqual(
+            summary,
+            [
+                (0.1, False, 1, 2, True, "repair"),
+                (0.1, False, 1, 0, False, None),
+                (0.05, False, 1, 0, False, None),
+            ],
+        )
+        self.assertEqual(result.stop.reason, "repair without a value")
+        self.assertEqual(result.best.point, (6.0,))
+
+    def test_known_bad_evaluating_the_duplicate(self):
+        """Without de-duplication iteration 2 asks the start again: a batch is stored and the
+        numbers advance, and the repeated point counts twice, so a fit set of one distinct point
+        passes for poised."""
+        seen, result = self.batches(EvaluateDuplicates([(0.0, 10.0)], [5.0]))
+        self.assertIn((4, 2, "repair", [5.0]), seen)
+        second = result.iterations[1]
+        self.assertEqual((second.repair, second.valued_fit, second.poised), (1, 2, True))
+
+    def test_known_good_the_last_placement_fallback(self):
+        """In the unit square at ``x = (0.97, 0.98)``, radius 0.1, ``w = (0.96, -0.28)`` (unit
+        length): ``x + delta w = (1.066, 0.952)`` and ``x - delta w = (0.874, 1.008)`` both leave
+        the box, and the projection of the first, (1, 0.952), moves only ``sqrt(0.03^2 + 0.028^2)
+        = 0.041 < delta / 2``. So the point is along the inward coordinate direction of ``w``'s
+        largest component (dimension 0): ``0.97 + 0.1`` leaves the box, so ``0.97 - 0.1``, giving
+        (0.87, 0.98), a full radius from ``x``."""
+        x = np.array([0.97, 0.98])
+        w = np.array([0.96, -0.28])
+        polish_object = TrustRegionPolish([(0.0, 1.0)] * 2, x)
+        point = polish_object._place(x, 0.1, w)
+        np.testing.assert_allclose(point, [0.87, 0.98], rtol=0, atol=1e-15)
+        self.assertAlmostEqual(float(np.linalg.norm(point - x)), 0.1, places=15)
+
+    def test_known_bad_the_projection_anyway(self):
+        """The projection, (1, 0.952), lies under half a radius from ``x``: a repair point too close
+        to resolve its direction."""
+        x = np.array([0.97, 0.98])
+        w = np.array([0.96, -0.28])
+        point = ProjectAnyway([(0.0, 1.0)] * 2, x)._place(x, 0.1, w)
+        np.testing.assert_allclose(point, [1.0, 0.952], rtol=0, atol=1e-15)
+        self.assertLess(float(np.linalg.norm(point - x)), 0.05)
 
 
 def iteration_record(number, delta, delta_next, *, improved, poised=True, gain=0.0):
@@ -1177,6 +1335,9 @@ class TestTrrRadiusAndStops(unittest.TestCase):
         self.assertEqual(trr_ladder(0.1), (0.025, 0.05, 0.1, 0.2))
         self.assertEqual(trr_ladder(0.015), (0.01, 0.015, 0.03))
         self.assertEqual(trr_ladder(0.02), (0.01, 0.02, 0.04))
+        self.assertEqual(trr_fit_radius(0.1), 0.2)
+        self.assertEqual(trr_fit_radius(0.2), FIT_RADIUS_CAP)
+        self.assertEqual(trr_fit_radius(DELTA_MIN), 0.03)
 
     def test_the_radius_rules(self):
         self.assertEqual(trr_next_radius(0.1, improved=False), 0.05)
@@ -1258,7 +1419,7 @@ def shoulder_residuals(U):
     erf = np.vectorize(math.erf)
     q = (y - 0.3) - s * (erf((y - 0.6) / 0.06) - math.erf(-0.3 / 0.06))
     columns = [25.0 * (U[:, 1] - 0.4 - 1.5 * (y - 0.3) ** 2), 1.6 * q]
-    columns += [8.0 * (U[:, d] - 0.5) for d in range(2, D13)]
+    columns += [8.0 * (U[:, d] - 0.5) for d in range(2, DIMENSIONS)]
     return np.stack(columns, axis=1)
 
 
@@ -1267,7 +1428,7 @@ def shoulder_starts():
     0.3)^2``, for ``y0`` = 0.70, 0.80, 0.90, 0.95."""
     starts = []
     for y0 in (0.70, 0.80, 0.90, 0.95):
-        start = np.full(D13, 0.5)
+        start = np.full(DIMENSIONS, 0.5)
         start[0], start[1] = y0, 0.4 + 1.5 * (y0 - 0.3) ** 2
         starts.append(start)
     return starts
@@ -1308,13 +1469,13 @@ class TestTrrShoulder(unittest.TestCase):
     def test_known_good_the_polish_crosses_the_shoulder(self):
         """``S <= 0.02`` in at least 3 of 4 starts (the minimum is 0, worked in closed form)."""
         self.assertEqual(float(np.sum(shoulder_residuals(np.r_[0.3, 0.4, [0.5] * 11]) ** 2)), 0.0)
-        ends = [run(start, shoulder_residuals, UNIT13).best.score for start in shoulder_starts()]
+        ends = [run(start, shoulder_residuals, UNIT_BOX).best.score for start in shoulder_starts()]
         self.assertGreaterEqual(sum(score <= 0.02 for score in ends), 3)
 
     def test_known_bad_a_rate_stop_halts_on_the_shoulder(self):
         """The rate-stop variant stops with ``S >= 0.1`` in at least 3 of 4."""
         ends = [
-            drive(DecreaseRateStop(UNIT13, start), shoulder_residuals)
+            drive(DecreaseRateStop(UNIT_BOX, start), shoulder_residuals)
             for start in shoulder_starts()
         ]
         self.assertGreaterEqual(sum(end.best.score >= 0.1 for end in ends), 3)
@@ -1348,7 +1509,7 @@ class TestTrrStopReasons(unittest.TestCase):
         reached["converged (radius)"] = run(
             x0, lambda X: (np.atleast_2d(X) - x0) @ A.T, [(0.0, 1.0)] * 5
         )
-        reached["converged (small steps)"] = run(shoulder_starts()[0], shoulder_residuals, UNIT13)
+        reached["converged (small steps)"] = run(shoulder_starts()[0], shoulder_residuals, UNIT_BOX)
         centre = np.array([0.5, 0.5])
 
         def without_values(X):
@@ -1357,10 +1518,10 @@ class TestTrrStopReasons(unittest.TestCase):
             return R
 
         reached["stopped (radius, unpoised)"] = run(centre, without_values, [(0.0, 1.0)] * 2)
-        reached["iterations cap"] = run(start, problem.residuals, UNIT13, max_iterations=2)
-        reached["runs cap"] = run(start, problem.residuals, UNIT13, max_runs=1)
+        reached["iterations cap"] = run(start, problem.residuals, UNIT_BOX, max_iterations=2)
+        reached["runs cap"] = run(start, problem.residuals, UNIT_BOX, max_runs=1)
         reached["start without a value"] = run(
-            start, lambda X: np.full((len(X), 3), np.nan), UNIT13
+            start, lambda X: np.full((len(X), 3), np.nan), UNIT_BOX
         )
 
         def isolated(X):
@@ -1368,9 +1529,9 @@ class TestTrrStopReasons(unittest.TestCase):
             R[np.any(np.atleast_2d(X) != start, axis=1)] = np.nan
             return R
 
-        reached["repair without a value"] = run(start, isolated, UNIT13)
+        reached["repair without a value"] = run(start, isolated, UNIT_BOX)
         reached["model not finite"] = drive(
-            FitWithoutValues(UNIT13, no_value_starts()[0]), no_value_region
+            FitWithoutValues(UNIT_BOX, no_value_starts()[0]), no_value_region
         )
         self.assertEqual(set(reached), set(TRR_STOP_REASONS))
         for reason, result in reached.items():
@@ -1401,13 +1562,13 @@ class TestTrrInterface(unittest.TestCase):
         problem = Valley(**VALLEYS["B"])
         evaluate = rowwise(problem.residuals)
         first, second = problem.starts(2)
-        plain = [run(start, evaluate, UNIT13) for start in (first, second)]
-        one_by_one = TrustRegionPolish(UNIT13, first)
+        plain = [run(start, evaluate, UNIT_BOX) for start in (first, second)]
+        one_by_one = TrustRegionPolish(UNIT_BOX, first)
         while (batch := one_by_one.ask()) is not None:
             rows = [evaluate(point[None])[0] for point in batch.points[::-1]]
             one_by_one.tell(np.array(rows[::-1]))
         self.assertEqual(result_bytes(one_by_one.result()), result_bytes(plain[0]))
-        pair = [TrustRegionPolish(UNIT13, first), TrustRegionPolish(UNIT13, second)]
+        pair = [TrustRegionPolish(UNIT_BOX, first), TrustRegionPolish(UNIT_BOX, second)]
         while not all(p.done for p in pair):
             for p in pair:
                 batch = p.ask()
@@ -1419,14 +1580,14 @@ class TestTrrInterface(unittest.TestCase):
     def test_known_bad_a_driver_that_reorders_residuals_differs(self):
         problem = Valley(**VALLEYS["B"])
         start = problem.starts(1)[0]
-        plain = run(start, problem.residuals, UNIT13)
-        shuffled = run(start, lambda X: problem.residuals(X)[::-1], UNIT13)
+        plain = run(start, problem.residuals, UNIT_BOX)
+        shuffled = run(start, lambda X: problem.residuals(X)[::-1], UNIT_BOX)
         self.assertNotEqual(result_bytes(shuffled), result_bytes(plain))
 
     def test_batches_kinds_and_numbering(self):
         problem = Valley(**VALLEYS["A"])
         start = problem.starts(1)[0]
-        polish_object = TrustRegionPolish(UNIT13, start)
+        polish_object = TrustRegionPolish(UNIT_BOX, start)
         self.assertEqual(polish_object.ask().number, polish_object.ask().number)
         np.testing.assert_array_equal(polish_object.ask().points, [start])
         seen = []
@@ -1453,11 +1614,11 @@ class TestTrrInterface(unittest.TestCase):
         with every point reused, the runs cap of 1 never fires, and the batches are the same."""
         problem = Valley(**VALLEYS["A"])
         start = problem.starts(1)[0]
-        counted = run(start, problem.residuals, UNIT13)
+        counted = run(start, problem.residuals, UNIT_BOX)
         reused = run(
             start,
             problem.residuals,
-            UNIT13,
+            UNIT_BOX,
             max_runs=1,
             reused=lambda X: [True] * len(X),
         )
@@ -1474,10 +1635,10 @@ class TestTrrInterface(unittest.TestCase):
         problem = Valley(**VALLEYS["A"])
         for max_runs in (1, 30, 60):
             with self.subTest(max_runs=max_runs):
-                result = run(problem.starts(1)[0], problem.residuals, UNIT13, max_runs=max_runs)
+                result = run(problem.starts(1)[0], problem.residuals, UNIT_BOX, max_runs=max_runs)
                 self.assertEqual(result.stop.reason, "runs cap")
                 self.assertGreaterEqual(result.runs, max_runs)
-                self.assertLessEqual(result.runs, max_runs - 1 + 2 * D13 + 4)
+                self.assertLessEqual(result.runs, max_runs - 1 + 2 * DIMENSIONS + 4)
                 before = result.iterations[-2].runs if len(result.iterations) > 1 else 0
                 self.assertLess(before, max_runs)
 
@@ -1515,7 +1676,7 @@ class TestTrrInterface(unittest.TestCase):
     def test_a_zero_width_dimension_is_held(self):
         problem = Valley(**VALLEYS["A"])
         start = problem.starts(1)[0]
-        bounds = list(UNIT13)
+        bounds = list(UNIT_BOX)
         bounds[12] = (start[12], start[12])
         result = run(start, problem.residuals, bounds)
         self.assertTrue(all(e.point[12] == start[12] for e in result.evaluations))
@@ -1535,15 +1696,15 @@ class TestTrrDeterminism(unittest.TestCase):
         problem = Valley(**VALLEYS["A"])
         for start in problem.starts(3):
             with self.subTest(start=float(problem.score(start[None])[0])):
-                first = run(start, problem.residuals, UNIT13)
-                second = run(start.copy(), problem.residuals, UNIT13)
+                first = run(start, problem.residuals, UNIT_BOX)
+                second = run(start.copy(), problem.residuals, UNIT_BOX)
                 self.assertEqual(result_bytes(first), result_bytes(second))
 
     def test_known_bad_a_random_draw_breaks_it(self):
         problem = Valley(**VALLEYS["A"])
         start = problem.starts(1)[0]
-        first = drive(RandomRungs(UNIT13, start), problem.residuals)
-        second = drive(RandomRungs(UNIT13, start), problem.residuals)
+        first = drive(RandomRungs(UNIT_BOX, start), problem.residuals)
+        second = drive(RandomRungs(UNIT_BOX, start), problem.residuals)
         self.assertNotEqual(result_bytes(first), result_bytes(second))
 
 

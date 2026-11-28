@@ -7,6 +7,11 @@ non-finite residual scores ``+inf``. The benchmark runs it from each swarm's bes
 evaluation a stored run of the real model, so that a swarm's best is refined by a few steps that
 use the residuals' structure rather than more random moves.
 
+The module also holds a second polish, the trust-region regression polish
+(:class:`TrustRegionPolish`, driven by ask/tell or by :func:`run`), described after the
+Levenberg-Marquardt one; everything from here to its section describes the Levenberg-Marquardt
+polish.
+
 Batches, in order (the numbering a caller may rely on to label them):
 
 * Batch 1, the start: the start point (clipped to the box) re-read through ``residuals_batch`` as
@@ -801,11 +806,14 @@ class TrustRegionPolish:
        the free dimensions divided by the fit radius is at least :data:`POISE_THRESHOLD`, and
        each face dimension has a point offset inward. A point without a value counts towards
        neither the fit nor poise.
-    2. *At most one repair batch*, when not poised: ``x + delta w`` for each weak right-singular
-       direction ``w`` (singular value under :data:`POISE_THRESHOLD`, every direction when the set
-       has fewer points than ``n_f``) of the fit set's scaled offsets in the free subspace; then,
-       while the count is short of ``2 n_f``, the coordinate directions ``-e_d`` over the free
-       dimensions and then ``+e_d``; then one inward point per face dimension that lacks one. A
+    2. *At most one repair batch*, when not poised: ``x + delta w`` for each weak direction ``w``
+       of the fit set's offsets in the free subspace (scaled by the fit radius): of the ``n_f``
+       right-singular directions of those offsets, each whose singular value is under
+       :data:`POISE_THRESHOLD`, counting a direction beyond the offsets' rank as singular value 0
+       (so every direction of the free subspace when the fit set is empty); then, while the fit
+       set's valued points plus the directions taken so far are short of ``2 n_f``, the coordinate
+       directions ``-e_d`` over the free dimensions and then ``+e_d``; then one inward point per
+       face dimension that lacks one. A
        point ``x + delta w`` outside the box is placed at ``x - delta w`` if that is inside;
        else at the projection of ``x + delta w`` into the box if it moves at least ``delta /
        2``; else along the inward coordinate direction of ``w``'s largest component. Points
@@ -1028,7 +1036,8 @@ class TrustRegionPolish:
         columns for dimensions of zero width."""
         M = np.zeros((self._residuals[base].size, self._width.size))
         offsets = self._offsets(base)[fit][:, self._scaled]
-        differences = np.array([self._residuals[i] for i in fit]).reshape(len(fit), -1)
+        columns = self._residuals[base].size
+        differences = np.array([self._residuals[i] for i in fit]).reshape(len(fit), columns)
         M[:, self._scaled] = trr_regression_model(offsets, differences - self._residuals[base])
         return M
 
