@@ -2272,8 +2272,21 @@ def run_round(
     equal those of :func:`store_proposed_set` and :func:`run_set` called set by set in the same
     order (with the same ``reuse_failures``). A key shared by several sets is reported, in the
     first set that maps to it, as it was processed, and in each later set as reused (or failed).
-    The one difference: a shared key that fails is run once here, whereas set-by-set calls
-    without ``reuse_failures`` would run it again for each later set.
+
+    The differences are confined to a shared key whose run fails in the round. Here it is run
+    once; its record's ``rows`` are every ``(set, row)`` of the round that maps to it; and each
+    later set reports it failed with the first set's reason. Set by set, the later sets differ by
+    ``reuse_failures``:
+
+    * without it, a later set re-runs the key while its latest attempt is ``unverified`` (a first
+      failure), adding a further attempt and its own rows and reporting that re-run's failure, and
+      skips it as failed, adding no rows, once it is ``failed``;
+    * with it (the benchmark's setting), a later set reuses the failure without running it or
+      adding its rows, so the record's ``rows`` are the first set's only, and its reason is the
+      stored failure followed by ``reused as a failure, not re-run``.
+
+    A key that had failed before the round and is skipped, or reused as a failure, adds no rows,
+    here as set by set.
 
     A key that fails (or a Python exception raised while processing it) fails only its rows: it
     is :data:`KEY_FAILED` in each set mapping to it, never in ``errors``, and the round goes on.
