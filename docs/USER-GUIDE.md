@@ -868,14 +868,18 @@ The `sage16` calibration's benchmark parameter set is in [bench/calibrations/sag
 
 ```bash
 STORE=/Volumes/Scratch/calibration-campaign/workspace/store/sage16-millennium-0-7
+FIT_ID=75a317c04005518a60a55f61d1b9c15fb5d4f7ce765dfc2e0880bf211ebdc340
+EMU=8b1333613eb0fc488e27a59f6a2dfea9c28f561b1fa838cb6e80d8e5fbb7edc3
+CHK=6ca6bcb30f222309bdd5a0c3dc4c91d23ff4cd7eebe1527666fde52c41e749cf
+RUN=216a97b7f2db8908e774e0524b200ce4060d99f4bef1869ba92110c834867520
 mimic_venv/bin/python bench/mimic-bench/mimic-bench.py report \
     --spec bench/mimic-bench/specs/sage16-calibration.yaml \
     --fit bench/mimic-bench/specs/sage16-fit-core.yaml \
-    --sensitivity $STORE/emulators/8b1333613eb0fc488e27a59f6a2dfea9c28f561b1fa838cb6e80d8e5fbb7edc3/sensitivity-ss10-edaad3effff4.json \
-    --region $STORE/regions/75a317c04005518a60a55f61d1b9c15fb5d4f7ce765dfc2e0880bf211ebdc340-8b1333613eb0fc488e27a59f6a2dfea9c28f561b1fa838cb6e80d8e5fbb7edc3-ss10-a88babcc48ce \
-    --benchmark $STORE/benchmarks/75a317c04005518a60a55f61d1b9c15fb5d4f7ce765dfc2e0880bf211ebdc340-68b6eb36b9f8/benchmark.json \
-    --check $STORE/checks/6ca6bcb30f222309bdd5a0c3dc4c91d23ff4cd7eebe1527666fde52c41e749cf-216a97b7f2db8908e774e0524b200ce4060d99f4bef1869ba92110c834867520/check.json \
-    --confirm $STORE/benchmarks/75a317c04005518a60a55f61d1b9c15fb5d4f7ce765dfc2e0880bf211ebdc340-68b6eb36b9f8/confirm-4378c400c74d.json \
+    --sensitivity $STORE/emulators/$EMU/sensitivity-ss10-edaad3effff4.json \
+    --region $STORE/regions/$FIT_ID-$EMU-ss10-a88babcc48ce \
+    --benchmark $STORE/benchmarks/$FIT_ID-68b6eb36b9f8/benchmark.json \
+    --check $STORE/checks/$CHK-$RUN/check.json \
+    --confirm $STORE/benchmarks/$FIT_ID-68b6eb36b9f8/confirm-4378c400c74d.json \
     --width-threshold 0.80 \
     --out <a directory that does not exist yet>
 ```
