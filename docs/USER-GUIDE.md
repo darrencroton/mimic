@@ -844,6 +844,48 @@ The plot registry is model-specific — it lives in `models/<model>/plots/figure
 
 One run answers one question: what does this model produce at these parameter values? Calibrating a model against observations needs many runs. The bench, `bench/mimic-bench/`, is an offline tool for that. A calibration spec declares the model, simulation and box of tree files, the parameters searched (their ranges from the model package's `parameter_ranges.yaml`), the statistics each run is reduced to and the observations each is compared with; the bench runs your built `./mimic` over a design, verifies each run from its own record, keeps the reduced runs in a run store, fits an emulator of the statistics, and from it gives each parameter's sensitivity, the region of parameter space consistent with the observations and its posterior, and a best point found and checked on the real model. Its commands, the spec and fit-definition formats, the run store, the files written, exit statuses and limits are in the [bench manual](../bench/mimic-bench/README.md).
 
+The calibration runs in command order, each command taking `--spec <calibration spec>`. The bench manual's section for each command, under [Commands](../bench/mimic-bench/README.md#commands), gives its options, what it refuses and its exit statuses. Run every command from the repository root as `mimic_venv/bin/python bench/mimic-bench/mimic-bench.py <command> ...`.
+
+1. [`run`](../bench/mimic-bench/README.md#run) reads a design set of the spec and writes a verified, reduced run in the store for every row the store lacks, running your built `./mimic` for each.
+2. [`emulate`](../bench/mimic-bench/README.md#emulate) reads the store's runs of the named sets and writes a fitted multi-output emulator to `<store>/emulators/<id>/`; with `--validate` it also writes its validation on a held-out set.
+3. [`sensitivity`](../bench/mimic-bench/README.md#sensitivity) reads a stored emulator and writes each parameter's sensitivity to `<store>/emulators/<id>/sensitivity-ss<N>-<hash>.json`.
+4. [`region`](../bench/mimic-bench/README.md#region) reads a stored emulator and a fit definition and writes the region of parameter space consistent with the observations, and with `--posterior` its posterior, to `<store>/regions/<dir>/`.
+5. [`benchmark`](../bench/mimic-bench/README.md#benchmark) reads the region and its posterior, runs searches on the real model inside the region and writes the best run found to `<store>/benchmarks/<dir>/benchmark.json`.
+6. [`check`](../bench/mimic-bench/README.md#check) reads one stored run (the benchmark's best run, say) and a check definition of held-back statistics, and writes `<store>/checks/<dir>/check.json`.
+7. [`confirm`](../bench/mimic-bench/README.md#confirm) reads a benchmark's best point, re-runs it on another box of tree files and writes the comparison to `confirm-<h>.json` beside the benchmark.
+8. [`rescore`](../bench/mimic-bench/README.md#rescore) reads a stored emulator and a second fit definition and writes the second fit's answer, from the runs already stored and with no new Mimic run, to `<store>/rescores/<fit id>/rescore.json`.
+9. [`report`](../bench/mimic-bench/README.md#report) reads the files the earlier commands wrote and writes `report.md`, `report.json` and figures to a new directory, with no emulator fit and no Mimic run.
+
+### Where results are kept
+
+The store is the directory the spec's `store:` entry names; every command above reads or writes it. The shipped `sage16` spec names the campaign's store by an absolute path on the maintainer's scratch volume (`bench/mimic-bench/specs/sage16-calibration.yaml`, line 221). That store is not in the repository, so a reader without it cannot remake the `sage16` calibration's report.
+
+`report` records the SHA-256 of the spec file's bytes and refuses any input whose recorded spec SHA-256 differs from it. Editing the spec's `store:` line changes those bytes, so `report` then refuses the records made under the shipped spec. The bench manual's section for each other command says what that command refuses.
+
+### Remaking the `sage16` calibration's report from the run store
+
+The `sage16` calibration's benchmark parameter set is in [bench/calibrations/sage16-fit-core-ss10.yaml](../bench/calibrations/sage16-fit-core-ss10.yaml): the parameters' values, the best run's key, the fit definition and spec they were found under, and the store-relative path and SHA-256 of each file the report reads. It was made at ten substeps on Millennium tree files 0-7 (campaign `calibration`, `validation/n14-demo-ss10/receipt.md`, which is in the campaign's dossier, not in the repository). With the store in place, the report is remade with the command below. `STORE` is the shipped spec's `store:`, and `--out` is a directory that does not exist yet:
+
+```bash
+STORE=/Volumes/Scratch/calibration-campaign/workspace/store/sage16-millennium-0-7
+mimic_venv/bin/python bench/mimic-bench/mimic-bench.py report \
+    --spec bench/mimic-bench/specs/sage16-calibration.yaml \
+    --fit bench/mimic-bench/specs/sage16-fit-core.yaml \
+    --sensitivity $STORE/emulators/8b1333613eb0fc488e27a59f6a2dfea9c28f561b1fa838cb6e80d8e5fbb7edc3/sensitivity-ss10-edaad3effff4.json \
+    --region $STORE/regions/75a317c04005518a60a55f61d1b9c15fb5d4f7ce765dfc2e0880bf211ebdc340-8b1333613eb0fc488e27a59f6a2dfea9c28f561b1fa838cb6e80d8e5fbb7edc3-ss10-a88babcc48ce \
+    --benchmark $STORE/benchmarks/75a317c04005518a60a55f61d1b9c15fb5d4f7ce765dfc2e0880bf211ebdc340-68b6eb36b9f8/benchmark.json \
+    --check $STORE/checks/6ca6bcb30f222309bdd5a0c3dc4c91d23ff4cd7eebe1527666fde52c41e749cf-216a97b7f2db8908e774e0524b200ce4060d99f4bef1869ba92110c834867520/check.json \
+    --confirm $STORE/benchmarks/75a317c04005518a60a55f61d1b9c15fb5d4f7ce765dfc2e0880bf211ebdc340-68b6eb36b9f8/confirm-4378c400c74d.json \
+    --width-threshold 0.80 \
+    --out <a directory that does not exist yet>
+```
+
+- **`--width-threshold 0.80`** is the value the report was made with; the code's default is 0.70, and without the flag the report's constrained parameters would differ.
+- **`--out`** must not exist and must lie outside the store; `report` refuses either (`mimic_bench/cli.py` line 1110 and `mimic_bench/report.py` lines 464-475).
+- **`STORE` cannot point anywhere but the shipped spec's `store:`** without editing the spec, and `report` then refuses the records (above). A remake is therefore possible only where the store sits at that path.
+- **The store's lock.** `report` takes the store's lock while it reads its inputs (`mimic_bench/report.py` line 806), so it must not run while another command uses that store.
+- **What a remake repeats.** The numbers in the report come from the stored files, which a remake reads again. The report's *Sources* table records the paths of the files as given on the command line, relative to the store, so its lines for the spec, the template, the parameter ranges, the fit definition and the report's own `report.json` differ from the original's wherever your checkout or `--out` differs.
+
 ---
 
 ## Troubleshooting
