@@ -1,0 +1,99 @@
+# The sage16 benchmark parameter set at ten substeps.
+#
+# What this file is: the best point that the bench's `benchmark` command found for `sage16` on
+# Millennium tree files 0-7, under the fit definition named below (`sage16-fit-core`), at ten
+# substeps (SubSteps: 10), with the spec and run store the entries below name. The values are copied
+# from the `best` block of that benchmark's `benchmark.json`; the file records where they came from
+# and does not judge the fit.
+#
+# Every parameter not listed under `parameters` keeps the value of the run-file template the spec
+# names (`template` below). The complete run file of the best point is `run.yaml` in the stored run
+# `runs/<key>/` (`best_run.key` below) of the run store.
+#
+# The `store_entries` paths are relative to the store, the directory the spec's `store:` entry
+# names. The SHA-256 of each file the report command reads is recorded beside its path; a JSON file
+# is the file as the store holds it. The run store is not in the repository, and neither is the
+# receipt: the receipt is in the campaign's dossier (campaign `calibration`).
+#
+# Remaking the report from these files: see "Remaking the sage16 calibration's report from the run
+# store" in docs/USER-GUIDE.md.
+
+model: sage16
+substeps: 10
+simulation: millennium
+tree_files: {first: 0, last: 7}
+
+fit_definition:
+  name: sage16-fit-core
+  identity: 75a317c04005518a60a55f61d1b9c15fb5d4f7ce765dfc2e0880bf211ebdc340
+  path: bench/mimic-bench/specs/sage16-fit-core.yaml
+  sha256: df217b4d3d12299524f39bbd08afa0aaa2ae92001146f4eafcc6231f9c14b5d2
+
+spec:
+  path: bench/mimic-bench/specs/sage16-calibration.yaml
+  sha256: 9221798402b2a673d6a70506da0035439faaec3a8d17a384dd1f054e863ac703
+
+# Where the unlisted parameters' values come from.
+template:
+  path: models/sage16/input/sage16_millennium.yaml
+  sha256: 85a2e7cc123b38e6c27d087a1c3685555186fb0d1a5cf6ce4ec64b008dd376ee
+parameter_ranges:
+  path: models/sage16/parameter_ranges.yaml
+  sha256: 9e141753c601468c4028cd8c20f68b5761067746a46f08810e13e083af9a797e
+
+# The 13 searched parameters, in physical units, each written so that it reads back as the same float.
+parameters:
+  SfrEfficiency: 0.010291901760159495
+  StarFormingDiskFactor: 2.857181556159925
+  FeedbackReheatingEpsilon: 4.658859412194947
+  FeedbackEjectionEfficiency: 0.36576134388296644
+  ReIncorporationFactor: 0.16833653066654022
+  RadioModeEfficiency: 0.016000973622938845
+  BlackHoleGrowthRate: 0.016010585659302325
+  QuasarModeEfficiency: 0.0010031706180504583
+  RecycleFraction: 0.2006775211542845
+  Yield: 0.048182150380649144
+  FracZleaveDisk: 0.3764536123129198
+  ThresholdMajorMerger: 0.461494208934355
+  ThresholdSatDisruption: 0.810716163124584
+
+best_run:
+  key: 216a97b7f2db8908e774e0524b200ce4060d99f4bef1869ba92110c834867520
+  score: 13.763512157169728
+  consistency:
+    label: consistent
+    cut: 3.0
+    largest_implausibility: 2.2932567021922994
+    largest_column: [bhbm_z0, "[9.75, 10)"]
+
+receipt:
+  campaign: calibration
+  path: validation/n14-demo-ss10/receipt.md
+
+store_entries:
+  sensitivity:
+    path: emulators/8b1333613eb0fc488e27a59f6a2dfea9c28f561b1fa838cb6e80d8e5fbb7edc3/sensitivity-ss10-edaad3effff4.json
+    files:
+      - {file: sensitivity-ss10-edaad3effff4.json, sha256: fa236bf7cf4f41fef1ea131622e8915f8ebf534dd0adc9a9ab127a7a472298c8}
+  region:
+    path: regions/75a317c04005518a60a55f61d1b9c15fb5d4f7ce765dfc2e0880bf211ebdc340-8b1333613eb0fc488e27a59f6a2dfea9c28f561b1fa838cb6e80d8e5fbb7edc3-ss10-a88babcc48ce
+    files:
+      - {file: region.json, sha256: 06b716dd2156ece642d87bd4c2fa430bee2d8a72731e40b86d5b8f323a207cf4}
+      - {file: region.npz, sha256: 4e8f8288294672c89dc15af671a93f9bade4a746189613594109aa3fa14104ee}
+      - {file: posterior.json, sha256: cfbcd6be06cbf4b31c941ccb797bc545a845cf21b40557b65b84b51636409973}
+      - {file: posterior-draws.npz, sha256: fa6b173f5a5c555a38e175e0fc678241a5ae8ce0c7ed66407add706d6f3f2b9a}
+  benchmark:
+    path: benchmarks/75a317c04005518a60a55f61d1b9c15fb5d4f7ce765dfc2e0880bf211ebdc340-68b6eb36b9f8/benchmark.json
+    files:
+      - {file: benchmark.json, sha256: 64fa88d6bc3645343f0b540192d6d8db119d66fed0b6ed1e1dbde166353a1dc7}
+  check:
+    path: checks/6ca6bcb30f222309bdd5a0c3dc4c91d23ff4cd7eebe1527666fde52c41e749cf-216a97b7f2db8908e774e0524b200ce4060d99f4bef1869ba92110c834867520/check.json
+    files:
+      - {file: check.json, sha256: 925939e13e446814aa5c0a80f7be577f0cacd06fba4d1c894848ac2ac437cc1d}
+  confirm:
+    path: benchmarks/75a317c04005518a60a55f61d1b9c15fb5d4f7ce765dfc2e0880bf211ebdc340-68b6eb36b9f8/confirm-4378c400c74d.json
+    files:
+      - {file: confirm-4378c400c74d.json, sha256: 6f1dee3ef0f956ddb80f0ec16b019bd6e2d5c878ee38ec1e5f7153eb415452de}
+  best_run:
+    path: runs/216a97b7f2db8908e774e0524b200ce4060d99f4bef1869ba92110c834867520/
+    files: []
