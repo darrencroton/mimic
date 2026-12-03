@@ -21,6 +21,7 @@ Stages:
                   another command takes during the fit is waited for before the save. With
                   --validate it then validates the new emulator on a held-out set
                   emulate --spec <calibration spec> --train <set>[,<set>] [--restarts 1] [--seed 0]
+                          [--calibrate-set <set>]
                           [--workers 1] [--validate <set> --fit <fit definition>]
                   Validate a stored emulator on a held-out design set (never one it was fitted
                   to), over the fit definition's masked columns: print the coverage (|z| < 2),
@@ -34,6 +35,7 @@ Stages:
                           --fit <fit definition>
                   Exactly one of --train and --emulator; --emulator needs --validate; --validate
                   and --fit go together; --restarts, --seed and --workers only with --train
+                  --calibrate-set also goes only with --train, and names one of its sets
   sensitivity     Analyse a stored emulator's sensitivity to its inputs over the searched box,
                   with SubSteps conditioned at one value: per supported column, the first-order
                   and total Sobol indices of the emulator mean, the main-effect curve of each
@@ -66,7 +68,7 @@ Stages:
                          [--n 131072] [--seed 0] [--substeps N] [--inert 0.5]
                          [--previous <region.json>] [--propose-wave NAME --runs N --holdout N]
                          [--posterior [--walkers N] [--ess 1000] [--min-draws 200000]
-                          [--max-steps 20000] [--posterior-seed 0] [--truth <file>]]
+                          [--max-steps 60000] [--posterior-seed 0] [--truth <file>]]
                   With --posterior it also samples the posterior of the fit definition inside
                   the region (a Gaussian likelihood with the implausibility's variances, each
                   statistic's weight on its chi^2 term; a flat prior in the unit coordinates on
@@ -181,6 +183,8 @@ Options:
   --fit=<file>      Fit definition (YAML) whose masked columns are validated, with its targets'
                     sigmas, discrepancy sigmas and implausibility cut (emulate)
   --restarts=<n>    Optimiser restarts per column beyond the first [default: 1] (emulate --train)
+  --calibrate-set=<set>  The training set whose leave-one-run-out residuals scale the predictive
+                    variance [default: the last of --train's sets]; one of them (emulate --train)
   --seed=<n>        Seed of the optimiser restarts, 0 to 2**32 - 1 [default: 0]; a negative seed
                     is a usage mistake (exit 2), one above 2**32 - 1 a refused input (exit 1)
                     (emulate --train); the seed of the samples and draws (sensitivity), and of
@@ -208,7 +212,7 @@ Options:
   --ess=<n>         Effective-sample-size target per parameter [default: 1000] (region --posterior)
   --min-draws=<n>   Minimum retained draws [default: 200000] (region --posterior)
   --max-steps=<n>   Step limit; reaching it reports any shortfall and still exits 0 [default:
-                    20000] (region --posterior)
+                    60000] (region --posterior)
   --posterior-seed=<n>  Seed of the starts' choice and the sampler, separate from --seed, 0 to
                     2**32 - 1 [default: 0] (region --posterior)
   --truth=<file>    Planted values, YAML or JSON (each searched parameter to its value in physical
@@ -261,11 +265,12 @@ For emulate:
      or column transform, a set name outside the pattern above, an unknown set or one the store
      holds no design for, a stored design that differs from the rebuilt one, a statistic whose
      kind has no column transform, no usable run, no supported column, training rows whose runs
-     were made by more than one executable, a seed above 2**32 - 1, a store that does not exist, a
-     store locked when the training data is read; with --validate or --emulator: options outside the
-     two forms above (both or neither of --train and --emulator, --emulator without --validate,
-     --validate without --fit or --fit without --validate, --restarts, --seed or --workers with
-     --emulator), an invalid fit definition, a held-out set among the training sets, an unknown or
+     were made by more than one executable, a seed above 2**32 - 1, a --calibrate-set that is not
+     one of the training sets, a store that does not exist, a store locked when the training data
+     is read; with --validate or --emulator: options outside the two forms above (both or neither
+     of --train and --emulator, --emulator without --validate, --validate without --fit or --fit
+     without --validate, --restarts, --seed, --workers or --calibrate-set with --emulator), an
+     invalid fit definition, a held-out set among the training sets, an unknown or
      altered emulator, an emulator whose recorded reducer set differs from the spec's current one (a
      changed statistic, reduction code or extension file), a held-out run that is one of the
      emulator's training runs (named), a held-out set run by another executable than the emulator's
