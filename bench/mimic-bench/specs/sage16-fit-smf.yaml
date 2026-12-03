@@ -1,0 +1,19 @@
+# Fit definition: the second definition of a fit for T5's re-scoring (D29). The z = 0 stellar mass
+# function alone, with the same bins, error model, weight, sigma_disc and implausibility cut as
+# its entry in specs/sage16-fit-core.yaml at e88a55e1 (the T5 fit, D29). Used only by
+# `mimic-bench.py rescore`, which runs no Mimic.
+name: sage16-fit-smf
+
+statistics:
+  # The z = 0 stellar mass function at 9.0 <= log10 M < 11.0 in the table's coordinates (the bins
+  # with declared centres 9.05 to 10.95), with the table's linear sigma_phi as a symmetric log
+  # error, sigma / (phi ln 10).
+  - name: smf_z0
+    weight: 1
+    sigma_disc: 0
+    error_model: {kind: table_linear, column: sigma_phi}
+    mask:
+      centres: [9.05, 9.15, 9.25, 9.35, 9.45, 9.55, 9.65, 9.75, 9.85, 9.95, 10.05, 10.15, 10.25,
+                10.35, 10.45, 10.55, 10.65, 10.75, 10.85, 10.95]
+
+implausibility_cut: 3
