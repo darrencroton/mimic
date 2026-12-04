@@ -1458,6 +1458,19 @@ class TestUnreadableRecords(StoreCase):
         self.assertEqual(status, 0, out)
         self.assertIn("reused 2", out)
 
+    @contextlib.contextmanager
+    def failed_lookup(self, key: str, *, enabled: bool = True):
+        """Make looking up the key's ``record.json`` fail with EIO (the file stays on disk)."""
+        real = Path.lstat
+
+        def failing(path, *args, **kwargs):
+            if enabled and path.name == "record.json" and path.parent.name == key:
+                raise OSError(errno.EIO, "Input/output error")
+            return real(path, *args, **kwargs)
+
+        with mock.patch.object(Path, "lstat", failing):
+            yield
+
     def test_run_does_not_delete_a_directory_whose_record_exists(self):
         """Called directly with no record, ``_run`` clears only a confirmed-absent record: an
         unreadable or an intact one leaves the directory byte-unchanged and fails the key."""
@@ -1470,15 +1483,16 @@ class TestUnreadableRecords(StoreCase):
         command = mock.Mock(store=self.store)
         command.runner.reason = None
         command.runner.start.side_effect = AssertionError("a run must not start")
-        for shape in ("truncated", "intact"):
+        for shape in ("truncated", "intact", "lookup fails"):
             with self.subTest(shape=shape):
                 if shape == "truncated":
                     self.put(path, bad, shape)
-                else:
+                elif shape == "intact":
                     path.unlink()
                     path.write_bytes(intact)
                 before = self.snapshot(directory)
-                outcome = store_module.StoreCommand._run(command, planned, None, None)
+                with self.failed_lookup(bad, enabled=shape == "lookup fails"):
+                    outcome = store_module.StoreCommand._run(command, planned, None, None)
                 self.assertEqual(outcome.action, "failed")
                 self.assertIn(str(path), outcome.messages[0])
                 self.assertEqual(self.snapshot(directory), before)
@@ -1511,6 +1525,22 @@ class TestUnreadableRecords(StoreCase):
         status, out, _ = self.command()
         self.assertEqual(status, 0, out)
         self.assertIn("reused 2", out)
+
+    def test_a_failed_lookup_of_the_record_deletes_and_runs_nothing(self):
+        self.command()
+        bad = self.keys()[0]
+        directory = self.store / "runs" / bad
+        (directory / "sentinel").write_text("must survive")
+        before = self.snapshot(directory)
+        runs = self.runs_logged()
+        with self.failed_lookup(bad):
+            status, out, err = self.command("--retry-failed")
+        self.assertEqual(status, 2, out + err)
+        self.assertIn(f"{bad}: {UNREADABLE_RECORD}: {directory / 'record.json'} (", out)
+        self.assertIn("Input/output error", out)
+        self.assertIn("if the error was temporary, run the command again", out)
+        self.assertEqual(self.snapshot(directory), before)
+        self.assertEqual(self.runs_logged(), runs)
 
     def test_training_data_treats_an_unreadable_record_as_no_record(self):
         self.command()

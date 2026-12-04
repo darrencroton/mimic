@@ -121,7 +121,7 @@ Rules, for each key a command needs:
   re-run, even with ``--retry-failed``, and its record is left byte-unchanged, since a new attempt
   would append to, or overwrite, a history that cannot be read;
 * a ``record.json`` that exists but cannot be read (truncated, not JSON, not an object, another
-  key's, a directory, a dangling link; :func:`unreadable_record`) is a failed key, reported as
+  key's, a directory, a dangling link; decided by :func:`_load_record`) is a failed key, reported as
   ``unreadable run record: <path>`` with the same remedy (archive the key's directory by hand),
   and the command exits 2; it is never re-run, even with ``--retry-failed``, and nothing under the
   key's directory is deleted or rewritten: records are written by temporary file and rename, so
@@ -894,7 +894,7 @@ def _load_record(store: Path, key: str) -> tuple[dict | None, str | None]:
 def read_record(store: Path, key: str) -> dict | None:
     """A key's ``record.json``, or None when it is absent or cannot be read at all (not a file,
     not JSON, not an object, or another key's). Callers that only want the record treat both as no
-    record; the ``run`` command tells them apart (:func:`unreadable_record`): only an absent record
+    record; the ``run`` command tells them apart (:func:`_load_record`): only an absent record
     is a partial run, which it clears and runs (:meth:`StoreCommand._run`). A record it returns may
     still hold attempts that cannot be read (:func:`malformed_record`), which is another case:
     never cleared, never re-run."""
@@ -911,11 +911,19 @@ def unreadable_record(store: Path, key: str, problem: str) -> str:
     ``problem`` :func:`_load_record` gave. It starts ``unreadable run record: <path>`` and states
     the remedy: records are written by temporary file and rename, so a present record that cannot
     be read is corruption or a transient read error, and the key is never re-run (a new attempt
-    would overwrite it), even with ``--retry-failed``; the directory is archived by hand."""
+    would overwrite it), even with ``--retry-failed``; the directory is archived by hand. A
+    problem that is an operating-system error adds that, if it was temporary, running the command
+    again reuses the key untouched."""
     path = Path(store) / RUNS / key / RECORD
+    temporary = (
+        "; if the error was temporary, run the command again (the key is reused untouched)"
+        if problem.startswith("it cannot be ")
+        else ""
+    )
     return (
         f"{UNREADABLE_RECORD}: {path} ({problem}); its history cannot be read, so the key is "
         f"never re-run: archive {path.parent} by hand (move it out of the store) to run it again"
+        f"{temporary}"
     )
 
 
