@@ -53,9 +53,10 @@ Run-time inputs. Besides what the key hashes, a run reads two kinds of file at r
   :data:`NOT_DATA_SUFFIXES` (``.c``, ``.h``, ``.md``, ``.txt``, ``.py``, ``.yaml``), hashed by its
   bytes: the package's data files (tables a module reads when it starts, such as
   cooling-function tables). Directory links below ``modules/`` are followed (a file is named by
-  its path through the link; a loop is not followed again), and a directory that cannot be listed
-  or a candidate file that cannot be inspected is a :class:`StoreError`. A package with none
-  records only ``simulation_info``.
+  its path through the link; a loop is not followed again). A link whose target is missing is no
+  data file (a recorded role is then reported ``absent``); a directory that cannot be listed or a
+  candidate file that cannot be inspected for another reason is a :class:`StoreError`. A package
+  with none records only ``simulation_info``.
 
 Everything else a run reads is in the key: the compiled-in sources (the executable's hash), the
 run file, the tree files and the scale-factor list. Mimic reads another simulation config when the
@@ -127,10 +128,11 @@ Rules, for each key a command needs:
   failed key, reported as ``run-time inputs changed:`` with each changed role and its recorded and
   current SHA-256 (shortened), saying the stored run was made under other run-time inputs, so the
   file must be restored or a new store used; the reason is also a command error (``error: ...``,
-  in :attr:`SetRun.errors`) that starts no further run (stored keys are still judged and
-  reported); the command exits 2, and nothing is re-run, reduced or rewritten for the key, with
-  or without ``--retry-failed``. Every rule below
-  applies to the other records;
+  in :attr:`SetRun.errors`). The command looks for such keys among all it needs before it starts
+  any work, so when there is one it runs nothing: no key is run or reduced (each needing it is
+  reported ``not run``), while stored keys are still judged and reported. The command exits 2,
+  and nothing is re-run, reduced or rewritten for the key, with or without ``--retry-failed``.
+  Every rule below applies to the other records;
 * a record whose latest attempt's run passed (``verified``, or ``failed`` only by a reduction,
   under whatever identity) and that holds a reduction under the requested reducer set, with its
   file, is reused, never re-run: a reduction failure under another identity does not undo it;
@@ -646,6 +648,15 @@ def _parse_simulation_info(data: bytes, path: Path) -> dict:
     return document
 
 
+def _is_dangling_link(path: Path) -> bool:
+    """Whether ``path`` is itself found, without following it, as a symbolic link: called once
+    following it reported the target missing, so its target is confirmed missing."""
+    try:
+        return stat.S_ISLNK(os.lstat(path).st_mode)
+    except OSError:
+        return False
+
+
 def _model_data_files(mimic_root: Path, model: str) -> dict[str, Path]:
     """The model package's data files below ``models/<model>/modules/`` (see the module
     docstring), by role ``data:<path relative to the Mimic root>``, sorted; empty when the package
@@ -653,12 +664,14 @@ def _model_data_files(mimic_root: Path, model: str) -> dict[str, Path]:
 
     Directory links are followed, as Mimic follows them when it opens a file through one, and a
     file is named by its path through the link; a link back to a directory already on the path
-    being walked (a loop) is not followed again.
+    being walked (a loop) is not followed again. A link whose target is confirmed missing (the
+    link itself is found, its target is not) is no data file, so a role recorded for it compares
+    as absent.
 
     Raises:
         StoreError: Naming the path, if a directory below ``modules/`` cannot be listed, or a
-            candidate file in it cannot be inspected (an unsearchable directory, a dangling
-            link).
+            candidate file in it cannot be inspected for any other reason (an unsearchable
+            directory, a link loop).
     """
     root = Path(mimic_root)
     modules = root / "models" / model / "modules"
@@ -691,7 +704,14 @@ def _model_data_files(mimic_root: Path, model: str) -> dict[str, Path]:
                 continue
             try:
                 regular = stat.S_ISREG(os.stat(path).st_mode)
-            except OSError as error:  # an unsearchable directory, a dangling link
+            except FileNotFoundError as error:
+                if _is_dangling_link(path):  # its target was removed: no data file
+                    continue
+                raise StoreError(
+                    f"{path}: cannot inspect a file of the model package's modules "
+                    f"({error.strerror or error})"
+                ) from error
+            except OSError as error:  # an unsearchable directory, a link loop
                 raise StoreError(
                     f"{path}: cannot inspect a file of the model package's modules "
                     f"({error.strerror or error})"
@@ -731,6 +751,16 @@ def run_time_inputs(spec: CalibrationSpec) -> dict[str, str]:
     info_path = _simulation_info_path(mimic_root, spec.simulation)
     document = _parse_simulation_info(_read(info_path, "the simulation's metadata"), info_path)
     return _run_time_digests(mimic_root, spec.model, document)[0]
+
+
+def _run_inputs_refusal(changes: Sequence[tuple[str, Any, str | None]]) -> str:
+    """The reason a key whose stored run records other run-time inputs (``changes``, from
+    :func:`changed_run_inputs`) is refused by the ``run`` command."""
+    return (
+        f"{RUN_INPUTS_CHANGED}: {describe_run_inputs(changes)}; the stored run was made "
+        "under other run-time inputs, so it is neither reused nor re-run: restore the "
+        "file, or use a new store (a different `store` in the spec)"
+    )
 
 
 def changed_run_inputs(
@@ -1906,6 +1936,32 @@ class StoreCommand:
             self.fatal.append(message)
         self.runner.halt(message, kill=False)
 
+    def refuse_changed_run_inputs(self, planned: Sequence[PlannedRun]) -> list[str]:
+        """Before any key is dispatched: halt the runner (:meth:`_halt`) for each planned key
+        whose stored latest attempt records other run-time inputs than the command's, as
+        :meth:`process` would refuse it, so that no key is run or reduced when the command will
+        exit 2 on such a key, whatever order the keys are processed in. Each such key's reason
+        (the one :meth:`process` reports for it) is a command error; the keys are then processed
+        as usual: each refused key is reported with its changed roles, each key that needs a run
+        or a reduction is reported ``not run``, and stored keys are judged and reported. A record
+        that cannot be read, or whose attempts cannot be read, is left to :meth:`process`.
+
+        Returns:
+            The refused keys, in planned order (empty when none).
+        """
+        refused = []
+        for key in dict.fromkeys(entry.key for entry in planned):
+            record, problem = _load_record(self.store, key)
+            if record is None or problem is not None:
+                continue
+            if malformed_record(self.store, key, record) is not None:
+                continue
+            changes = changed_run_inputs(record, self.inputs.run_inputs)
+            if changes:
+                self._halt(_run_inputs_refusal(changes))
+                refused.append(key)
+        return refused
+
     def failed_here(self, record: Mapping[str, Any]) -> bool:
         """Whether a key failed for this command, judged from its latest attempt only: that
         attempt is ``failed`` and either failed by its run (``failed_reduction`` is None) or its
@@ -1949,8 +2005,9 @@ class StoreCommand:
         each changed role, never re-run, reduced or rewritten (with ``--retry-failed`` too), and
         its reason is also one of the command's errors (``fatal``, so :attr:`SetRun.errors`
         names it) that halts the runner: no further run starts, while stored keys are still
-        judged and reported; one that records none is judged by the rules that follow, as
-        before."""
+        judged and reported (:meth:`refuse_changed_run_inputs` has already halted it before any
+        key was dispatched; this is the per-key backstop); one that records none is judged by
+        the rules that follow, as before."""
         record, problem = _load_record(self.store, planned.key)
         if problem is not None:
             return Outcome(
@@ -1965,15 +2022,13 @@ class StoreCommand:
             return Outcome(planned.key, "failed", [f"{planned.key}: {malformed}"])
         changes = changed_run_inputs(record, self.inputs.run_inputs)
         if changes:
-            reason = (
-                f"{RUN_INPUTS_CHANGED}: {describe_run_inputs(changes)}; the stored run was made "
-                "under other run-time inputs, so it is neither reused nor re-run: restore the "
-                "file, or use a new store (a different `store` in the spec)"
-            )
+            reason = _run_inputs_refusal(changes)
             # Also a command error that starts no further run: a key with no record run now
             # would be recorded under the changed inputs and refused for good once the file is
             # restored. Stored keys are still judged and reported, and a caller that treats a
             # failed key as a failed model run (the benchmark's search) stops on the error.
+            # :meth:`refuse_changed_run_inputs` has halted the runner before any key was
+            # dispatched; this is the per-key backstop (a record written since).
             self._halt(reason)
             return Outcome(planned.key, "failed", [f"{planned.key}: {reason}"])
         status = latest_status(record)
@@ -2465,6 +2520,11 @@ def run_set(
     differ from them (:func:`compare_run_inputs`, naming each role), so no run is made under
     inputs the caller did not read (``confirm``'s run against its reference run).
 
+    Once the keys are planned, and before any is dispatched, a planned key whose stored run records
+    other run-time inputs halts the command (:meth:`StoreCommand.refuse_changed_run_inputs`): no key
+    is run or reduced, each refused key is reported with its changed roles, and the status is
+    :data:`EXIT_ERROR`.
+
     Raises:
         As :func:`run_command`, but for the spec's loading.
     """
@@ -2559,6 +2619,8 @@ def _run_locked(
     command = StoreCommand(
         spec, inputs, identity, timeout_s, runner, manifest, retry_failed, reuse_failures
     )
+    # Decided before the pool starts, so no key is run in an order that reaches a refused key late.
+    command.refuse_changed_run_inputs(planned)
     report(
         f"store {spec.store}: set {set_name}, {len(design.rows)} rows, {len(planned)} runs, "
         f"reducer set {identity[:12]}, inputs {inputs.inputs_sha256[:12]}, "
@@ -2730,7 +2792,8 @@ def run_round(
     A key that fails (or a Python exception raised while processing it) fails only its rows: it
     is :data:`KEY_FAILED` in each set mapping to it, not in ``errors``, and the round goes on;
     the exception is a key refused because its stored run was made under other run-time inputs,
-    which is also a fatal error and starts no further run. A set's ``status`` is
+    which is also a fatal error, found among the round's keys before any is dispatched, so the
+    round runs or reduces no key. A set's ``status`` is
     :func:`run_set`'s rule over its own keys (:data:`EXIT_OK` unless one of them failed, or the
     round has a fatal error or was interrupted); the round's own ``status`` is
     :data:`EXIT_ERROR` when any key failed. A fatal error (an input changed during the round, a
@@ -2912,6 +2975,8 @@ def _round_locked(
     command = StoreCommand(
         spec, inputs, identity, timeout_s, runner, manifest, False, reuse_failures
     )
+    # As in run_set: decided before the pool starts.
+    command.refuse_changed_run_inputs(planned)
     report(
         f"store {spec.store}: round of {len(sets)} sets ({names}), "
         f"{sum(len(design.rows) for design in designs)} rows, {len(planned)} runs, "

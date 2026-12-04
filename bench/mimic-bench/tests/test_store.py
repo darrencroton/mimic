@@ -1506,22 +1506,40 @@ class TestUnreadableRecords(StoreCase):
         (directory / "sentinel").write_text("must survive")
         before = self.snapshot(directory)
         runs = self.runs_logged()
-        real, reads, raised = Path.read_text, [], []
+        real = Path.read_text
 
-        def flaky(path, *args, **kwargs):
-            """Fail the second read of the record (the executor's scan is the first)."""
-            if path.name == "record.json" and path.parent.name == bad:
-                reads.append(path)
-                if len(reads) == 2:
-                    raised.append(path)
-                    raise OSError(errno.EMFILE, "Too many open files")
-            return real(path, *args, **kwargs)
+        def flaky(failing: int, reads: list, raised: list):
+            """Fail the ``failing``-th read of the record: the executor's scan is the first, the
+            scan for changed run-time inputs before any key is dispatched the second, the key's
+            own lookup (:meth:`StoreCommand.process`) the third."""
 
-        with mock.patch.object(Path, "read_text", flaky):
+            def read_text(path, *args, **kwargs):
+                if path.name == "record.json" and path.parent.name == bad:
+                    reads.append(path)
+                    if len(reads) == failing:
+                        raised.append(path)
+                        raise OSError(errno.EMFILE, "Too many open files")
+                return real(path, *args, **kwargs)
+
+            return read_text
+
+        # Failing in the key's own lookup: a failed key, nothing deleted or run.
+        raised = []
+        with mock.patch.object(Path, "read_text", flaky(3, [], raised)):
             status, out, err = self.command()
         self.assertEqual(raised, [directory / "record.json"])
         self.assertEqual(status, 2, out + err)
         self.assertIn(f"{bad}: {UNREADABLE_RECORD}", out)
+        self.assertEqual(self.snapshot(directory), before)
+        self.assertEqual(self.runs_logged(), runs)
+        # Failing in the scan before dispatch: the record is left to the key's own lookup, which
+        # reads it and reuses the key.
+        raised = []
+        with mock.patch.object(Path, "read_text", flaky(2, [], raised)):
+            status, out, err = self.command()
+        self.assertEqual(raised, [directory / "record.json"])
+        self.assertEqual(status, 0, out + err)
+        self.assertIn("reused 2", out)
         self.assertEqual(self.snapshot(directory), before)
         self.assertEqual(self.runs_logged(), runs)
         status, out, _ = self.command()
@@ -2190,6 +2208,75 @@ class TestRunTimeInputs(StoreCase):
         self.assertEqual(status, 0, out + err)
         self.assertIn("reused 1, reduced from kept output 0, run 1, failed 0", out)
 
+    def test_a_refused_key_later_in_the_planned_order_still_runs_nothing(self):
+        """The refusal is decided before any key is dispatched: with the first planned key's run
+        directory gone and a later key recorded under the original file, an edit runs nothing,
+        with one worker or two (the missing key would otherwise be run first, under the edited
+        file). After restoring, the set completes."""
+        self.assertEqual(self.command()[0], 0)
+        first, second = (entry.key for entry in self.planned())
+        original = self.info_path().read_bytes()
+        for workers in ("1", "2"):
+            with self.subTest(workers=workers):
+                shutil.rmtree(self.store / "runs" / first)
+                self.edit_info("omega_matter: 0.25", "omega_matter: 0.26")
+                runs = self.runs_logged()
+                status, out, err = self.command("--workers", workers)
+                self.assertEqual(status, 2, out + err)
+                self.assertIn(
+                    f"{second}: {store_module.RUN_INPUTS_CHANGED}: simulation_info recorded ", out
+                )
+                self.assertIn(f"{first}: not run: {store_module.RUN_INPUTS_CHANGED}: ", out)
+                self.assertIn(f"error: {store_module.RUN_INPUTS_CHANGED}: ", out)
+                self.assertIn("reused 0, reduced from kept output 0, run 0, failed 2", out)
+                self.assertEqual(self.runs_logged(), runs)
+                self.assertFalse((self.store / "runs" / first / "record.json").exists())
+                self.info_path().write_bytes(original)
+                status, out, err = self.command("--workers", workers)
+                self.assertEqual(status, 0, out + err)
+                self.assertIn("reused 1, reduced from kept output 0, run 1, failed 0", out)
+                self.assertEqual(self.runs_logged(), runs + 1)
+
+    def test_a_round_refuses_before_running_its_first_key(self):
+        """As in a set: a round whose first key has no record and whose second is recorded under
+        the original file runs nothing after an edit; after restoring, it completes."""
+        self.assertEqual(self.command()[0], 0)
+        spec = self.spec()
+        units = design_units(spec, sobol_design(spec, "test"))
+        design = proposed_design(spec, "r-b", list(units), 11)
+        first, second = (entry.key for entry in self.planned())
+        shutil.rmtree(self.store / "runs" / first)
+        original = self.info_path().read_bytes()
+        self.edit_info("omega_matter: 0.25", "omega_matter: 0.26")
+        runs = self.runs_logged()
+
+        def round_run():
+            return store_module.run_round(
+                spec,
+                [store_module.RoundSet("r-b", design, PROVENANCE)],
+                workers=1,
+                timeout_s=60.0,
+                report=lambda _: None,
+            )
+
+        result = round_run()
+        self.assertEqual(result.status, store_module.EXIT_ERROR)
+        self.assertEqual([key for _, key in result.sets["r-b"].rows], [first, second])
+        [error] = result.errors
+        self.assertTrue(error.startswith(f"{store_module.RUN_INPUTS_CHANGED}: simulation_info"))
+        self.assertIn(f"not run: {store_module.RUN_INPUTS_CHANGED}", result.keys[first].reason)
+        self.assertIn(
+            f"{store_module.RUN_INPUTS_CHANGED}: simulation_info recorded ",
+            result.keys[second].reason,
+        )
+        self.assertNotIn("not run", result.keys[second].reason)
+        self.assertEqual(self.runs_logged(), runs)
+        self.assertFalse((self.store / "runs" / first / "record.json").exists())
+        self.info_path().write_bytes(original)
+        result = round_run()
+        self.assertEqual(result.status, store_module.EXIT_OK, result.errors)
+        self.assertEqual(self.runs_logged(), runs + 1)
+
     def test_the_refusal_comes_before_a_kept_output_reduction_and_a_failed_attempt(self):
         """A kept output under a new reducer set is not reduced, and an unverified latest attempt
         is not re-run, when the latest attempt records other run-time inputs."""
@@ -2263,6 +2350,33 @@ class TestRunTimeInputs(StoreCase):
             store_module.run_time_inputs(spec)
         self.assertIn(str(locked / "table.cie"), str(caught.exception))
         self.assertIn("cannot inspect a file", str(caught.exception))
+
+    def test_a_removed_link_target_is_an_absent_data_file(self):
+        """A data file reached through a file link whose target is then removed is no data file:
+        the inventory does not fail, and a run that recorded it is refused naming the role
+        ``now absent``; other errors (above) still stop the command."""
+        shared = self.root / "shared_tables"
+        shared.mkdir()
+        (shared / "metals.cie").write_text("table\n")
+        cooling = self.root / "models/sage16/modules/cooling"
+        cooling.mkdir(parents=True)
+        (cooling / "metals.cie").symlink_to(shared / "metals.cie")
+        role = "data:models/sage16/modules/cooling/metals.cie"
+        spec = self.spec()
+        self.assertEqual(self.command()[0], 0)
+        recorded = store_module.run_time_inputs(spec)
+        self.assertIn(role, recorded)
+        (shared / "metals.cie").unlink()
+        self.assertEqual(list(store_module.run_time_inputs(spec)), ["simulation_info"])
+        before = self.record_bytes()
+        runs = self.runs_logged()
+        status, out, err = self.command()
+        self.assertEqual(status, 2, out + err)
+        for key in self.keys():
+            self.assertIn(f"{key}: {store_module.RUN_INPUTS_CHANGED}: ", out)
+        self.assertIn(f"{role} recorded {recorded[role][:12]}, now absent", out)
+        self.assertEqual(self.runs_logged(), runs)
+        self.assertEqual(self.record_bytes(), before)
 
 
 class TestHeldFixed(StoreCase):
