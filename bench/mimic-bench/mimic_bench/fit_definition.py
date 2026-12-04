@@ -39,8 +39,10 @@ and ``component_contracts.py`` from the table of :mod:`mimic_bench.code_versions
 the files), with the fit code version when that is above 1, and the SHA-256 of each extension file
 that registered a target kind, target function or error model it uses, hashed as the spec was
 loaded. So an edit to a table, its sidecar, the spec's target block or such an extension file
-changes it, and an edit to one of the four files changes it only through a bump of the fit code
-version, which the bump rule asks for when the edit changes an observed value or sigma.
+changes it, and so does any edit that changes an observed value or sigma. An edit to one of the
+four files enters the code mapping only through a bump of the fit code version, which the bump rule
+asks for when the edit changes an observed value or sigma; a check definition's identity holds the
+same code mapping, so the bump moves it too.
 
 A check definition (:func:`load_check_definition`) is the same format for held-back statistics
 only, judged against a run and never an objective (nothing that scores or searches accepts one)::

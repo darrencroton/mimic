@@ -69,9 +69,11 @@ the code mapping (:func:`code_sha256`): the frozen SHA-256 of ``statistic_column
 (never read from the files), with the training code version when that is above 1, and the SHA-256
 of each extension file that registered a column transform the spec's statistics use, hashed as the
 spec was loaded; and the SHA-256 of ``X``, ``Y`` and ``V`` as little-endian float64 bytes with the
-column labels (:func:`data_sha256`). So a changed transform extension file, a bump of the training
-code version (which the bump rule asks for when an edit to one of the three files changes a column)
-or a changed stored value changes it, while none of them changes the reducer-set identity.
+column labels (:func:`data_sha256`). So a changed column (through ``Y`` and ``V``, whatever code
+changed it), a changed transform extension file, a bump of the training code version or a changed
+stored value changes it, while none of them changes the reducer-set identity. The version governs
+only the code mapping's part: an edit to one of the three files enters the mapping only through a
+bump, which the bump rule asks for when the edit changes a column.
 
 Usage:
     with StoreLock(spec.store):

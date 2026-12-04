@@ -980,7 +980,7 @@ class TestIdentity(FixtureCase):
         self.assertNotIn("builtin_components.py", code)
         spec = self.load(fixture_spec_raw())
         before = self.identity(spec)
-        with mock.patch.dict(CODE_VERSIONS, {REDUCER_SET: 2}):
+        with mock.patch.dict(CODE_VERSIONS, {REDUCER_SET: CODE_VERSIONS[REDUCER_SET] + 1}):
             self.assertNotEqual(self.identity(spec), before)
         self.assertEqual(self.identity(spec), before)
 

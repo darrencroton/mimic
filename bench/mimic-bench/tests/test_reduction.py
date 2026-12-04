@@ -494,7 +494,8 @@ class TestIdentity(ReductionCase):
         to a Mimic helper's bytes does not (the helpers are rows of the frozen code table)."""
         base = self.identity()
         seen = {base}
-        for version in (2, 3):
+        live = CODE_VERSIONS[REDUCER_SET]
+        for version in (live + 1, live + 2):
             with self.subTest(version=version):
                 with mock.patch.dict(CODE_VERSIONS, {REDUCER_SET: version}):
                     current = self.identity()

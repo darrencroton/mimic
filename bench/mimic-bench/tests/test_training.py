@@ -690,15 +690,10 @@ class TestIdentity(StoreCase):
     def test_identity_records_the_code_and_extension_hashes(self):
         data = self.data()
         self.assertEqual(
-            sorted(data.code),
-            sorted(
-                [
-                    "statistic_columns.py",
-                    "training.py",
-                    "component_contracts.py",
-                    f"extension:{COLUMNS_FILE}",
-                ]
-            ),
+            sorted(data.code), sorted([*code_digests(TRAINING), f"extension:{COLUMNS_FILE}"])
+        )
+        self.assertLessEqual(
+            {"statistic_columns.py", "training.py", "component_contracts.py"}, set(data.code)
         )
         self.assertEqual(data.reducer_set_identity, self.identity)
         self.assertEqual(self.data().identity, data.identity)
@@ -726,10 +721,10 @@ class TestIdentity(StoreCase):
         mapping does not list statistic_columns.py, does not move."""
         self.assertNotIn("statistic_columns.py", code_digests(REDUCER_SET))
         before = self.data()
-        self.assertNotIn(VERSION_KEY, before.code)
-        with mock.patch.dict(CODE_VERSIONS, {TRAINING: 2}):
+        bumped = CODE_VERSIONS[TRAINING] + 1
+        with mock.patch.dict(CODE_VERSIONS, {TRAINING: bumped}):
             after = self.data()
-        self.assertEqual(after.code, {**before.code, VERSION_KEY: "2"})
+        self.assertEqual(after.code, {**before.code, VERSION_KEY: str(bumped)})
         self.assertNotEqual(after.identity, before.identity)
         self.assertEqual(after.reducer_set_identity, self.identity)
         self.assertEqual(

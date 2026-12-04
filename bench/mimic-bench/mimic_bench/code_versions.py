@@ -4,20 +4,26 @@ Three identities name what the bench stores: the reducer-set identity
 (:func:`mimic_bench.reduction.reducer_set_identity`), which keys every stored reduction; the
 training identity (:func:`mimic_bench.training.training_identity`), which an emulator records; and
 the fit-definition identity (:attr:`mimic_bench.fit_definition.FitDefinition.identity`), which
-regions and benchmarks record. Each hashes a document whose ``code`` mapping names, under a label,
-the SHA-256 of each source file the identity rests on. Those digests are not read from the files:
-they are the constants of :data:`CODE_TABLE`, the SHA-256 of each file's bytes at commit
-``df0177cd``, which is what every identity stored before this table existed carries. Editing a
-listed file therefore changes no identity by itself, so a stored run, emulator, region or benchmark
-is not orphaned by an edit that changes nothing it computed.
+regions and benchmarks record. A check definition's identity
+(:attr:`mimic_bench.fit_definition.CheckDefinition.identity`, which keys a stored check) is built
+from the same fit code mapping, so whatever is said of the fit identity here holds for it too. Each
+hashes a document whose ``code`` mapping names, under a label, the SHA-256 of each source file the
+identity rests on. Those digests are not read from the files: they are the constants of
+:data:`CODE_TABLE`, the SHA-256 of each file's bytes at commit ``df0177cd``, which is what every
+identity stored before this table existed carries. An edit to a listed file therefore does not
+enter the code mapping by itself, so a stored run, emulator, region or benchmark is not orphaned by
+an edit that changes nothing it computed. The training and fit-definition identities also hold
+what the code computes (the training data; each observed value and sigma), so an edit that moves
+those values moves them directly, bump or not; the reducer-set identity holds no reduced value, so
+for a change to what a reduction computes its version is the only route.
 
-What changes an identity is its version in :data:`CODE_VERSIONS` (:func:`code_digests`): at
-version 1 an identity's mapping is the table's rows alone, and at version ``n`` above 1 it holds
-one more key, :data:`VERSION_KEY`, with the text of ``n``. A bump changes that identity and every
-identity that embeds it: the reducer-set version also moves the training identity (which holds the
-reducer-set identity); the training version moves only the training identity (and the scoring
-code's SHA-256, which hashes the same mapping); the fit version moves only the fit-definition
-identity.
+What changes a code mapping is its identity's version in :data:`CODE_VERSIONS`
+(:func:`code_digests`): at version 1 the mapping is the table's rows alone, and at version ``n``
+above 1 it holds one more key, :data:`VERSION_KEY`, with the text of ``n``. A bump changes that
+identity and every identity that embeds it: the reducer-set version also moves the training
+identity (which holds the reducer-set identity); the training version moves only the training
+identity (and the scoring code's SHA-256, which hashes the same mapping); the fit version moves the
+fit-definition and check-definition identities.
 
 The bump rule. Bump a version when an edit to a listed file would give a different stored
 reduction, column or score, or a different identity document, for the same inputs; a docstring,

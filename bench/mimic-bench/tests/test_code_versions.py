@@ -5,8 +5,11 @@ Every expected identity and digest here is a literal, never computed by the code
 reducer-set, fit-definition, training and scoring-code values are those the bench's stored runs,
 emulators, regions and benchmarks carry (the reducer-set identity is the key under ``reductions``
 in every stored run record, the fit-definition identity the one ``bench/calibrations`` records).
-The golden outputs and the ``sham`` fit identity were computed from the code before the table
-existed, when each identity still hashed its files' bytes.
+The golden outputs, the ``sham`` fit identity and the check-definition identity were computed from
+the code before the table existed, when each identity still hashed its files' bytes. Those
+historical values are asserted with every code version patched to 1 (:data:`VERSION_1`), so they
+hold whatever the live versions become; the bump controls advance from the live version, and only
+the golden outputs are bound to it.
 
 The guard recomputes each row's source fingerprint (:func:`source_fingerprint`) from the file in
 the repository and fails, naming the file, its identities and both remedies, when the table does
@@ -62,7 +65,7 @@ from mimic_bench.code_versions import (  # noqa: E402
     CodeFile,
 )
 from mimic_bench.error_models import TableLinear  # noqa: E402
-from mimic_bench.fit_definition import load_fit_definition  # noqa: E402
+from mimic_bench.fit_definition import load_check_definition, load_fit_definition  # noqa: E402
 from mimic_bench.reduction import read_run_info, reduce_run, reducer_set_identity  # noqa: E402
 from mimic_bench.statistics import load_mimic_helpers  # noqa: E402
 from mimic_bench.training import column_id, training_identity  # noqa: E402
@@ -74,8 +77,13 @@ SAGE16_SPEC = SPECS / "sage16-calibration.yaml"
 SAGE16_FIT = SPECS / "sage16-fit-core.yaml"
 SHAM_SPEC = SPECS / "sham-calibration.yaml"
 SHAM_FIT = SPECS / "sham-fit.yaml"
+SAGE16_CHECK = SPECS / "sage16-check-heldback.yaml"
 SHAM_EXTENSION = "bench/mimic-bench/specs/extensions/double_schechter.py"
-"""The shipped specs and fit definitions, and the sham spec's extension file."""
+"""The shipped specs, fit and check definitions, and the sham spec's extension file."""
+
+VERSION_1 = {REDUCER_SET: 1, TRAINING: 1, FIT: 1}
+"""The code versions every stored identity was made at: the historical literals below are
+asserted under it."""
 
 REDUCER_SET_IDENTITY = "3e915d45ec500d596516ea4b0247882f0140e655cda7f4c20ad429c68302171d"
 """The shipped sage16 spec's reducer-set identity: the key of every stored reduction of its
@@ -95,6 +103,9 @@ it."""
 
 SHAM_FIT_IDENTITY = "1661f2159de73dc4bab6bed7535639da70d3f789ba5f752e9fcac0f7ed674bb8"
 """The extension-backed ``sham-fit`` identity against ``sham-calibration.yaml``."""
+
+CHECK_IDENTITY = "6ca6bcb30f222309bdd5a0c3dc4c91d23ff4cd7eebe1527666fde52c41e749cf"
+"""The ``sage16-check-heldback`` check-definition identity: the prefix of its stored checks."""
 
 REDUCER_SET_CODE = [
     ("reducers.py", "2546df5816ad400b84df5c3bdc065fb093d3e04c7ecb3365df8bb983152d616f"),
@@ -128,9 +139,17 @@ GOLDEN_OUTPUTS = {
     TRAINING: {1: "c9e1283c1cc9c95e343bf77d7cbd5fef9badace8cb3a637d830ed6c7f79a459d"},
     FIT: {1: "2b37f03b72e2a2fbae8d838fe7463d25c1056cf62d654922c635555c8b574d9f"},
 }
-"""Per identity and code version, the SHA-256 of its golden output (:func:`output_sha256`). An
-entry, once recorded, is never edited: an edit that moves an output bumps the identity's version
-in ``code_versions.py`` and adds the next entry here."""
+"""Per identity and code version, the SHA-256 of its golden output (:func:`output_sha256`).
+
+Two causes move an output. An edit to the identity's code: then the identity's version in
+``code_versions.py`` is bumped and the next entry added, and an entry so recorded is never edited.
+Or drift under the code: a change to a fixture the output rests on (``tests/common.py``'s fake
+Mimic, ``test_training.py``'s store, ``test_fit_definition.py``'s fit, the fixtures they build on in
+``test_target_kinds.py``, ``test_reduction.py``, ``test_calibration_spec.py`` and
+``tests/specs/mini-store-test.yaml``, or the Sobol design of ``mimic_bench/design.py``) or to a
+pinned library such as numpy or scipy. To tell them apart, run the previous commit's identity code
+against the new fixtures or library: if its output moves the same way, the move is drift, and the
+current version's entry is re-recorded without a bump."""
 
 SIGNIFICANT_DIGITS = 12
 """The significant digits a golden output's numbers are rounded to before hashing."""
@@ -194,9 +213,13 @@ def golden_failure(identity: str, digest: str, golden=GOLDEN_OUTPUTS) -> str | N
         )
     return (
         f"{identity}: at code version {version} the golden output is {digest}, but GOLDEN_OUTPUTS "
-        f"records {recorded}, so an edit moved what the code computes. Bump "
+        f"records {recorded}. If an edit to the identity's code moved it, bump "
         f"CODE_VERSIONS[{identity!r}] in code_versions.py and add the next entry, "
-        f"{version + 1}: {digest!r}; a recorded entry is never edited."
+        f"{version + 1}: {digest!r} (an entry so recorded is never edited). If instead a fixture "
+        "the output rests on (tests/common.py, test_training.py, test_fit_definition.py and the "
+        "fixtures they build on, the Sobol design) or a pinned library (numpy, scipy) changed, run "
+        "the previous commit's identity code against the new fixtures or library: if its output "
+        f"moves the same way, it is drift, so re-record entry {version} without a bump."
     )
 
 
@@ -235,10 +258,14 @@ def fingerprint_failure(row: CodeFile, root: Path) -> str | None:
 
 
 class TestStoredIdentities(unittest.TestCase):
-    """The table reproduces the identities the stored runs, emulators and benchmark carry."""
+    """At code version 1 the table reproduces the identities the stored runs, emulators, checks and
+    benchmark carry."""
 
     @classmethod
     def setUpClass(cls):
+        versions = mock.patch.dict(CODE_VERSIONS, VERSION_1)
+        versions.start()
+        cls.addClassCleanup(versions.stop)
         cls.spec = load_calibration_spec(SAGE16_SPEC, REPO_ROOT)
         cls.fit = load_fit_definition(SAGE16_FIT, cls.spec)
 
@@ -251,6 +278,12 @@ class TestStoredIdentities(unittest.TestCase):
     def test_fit_identity_of_the_shipped_sage16_fit(self):
         self.assertEqual(list(self.fit.identity_document["code"].items()), FIT_CODE)
         self.assertEqual(self.fit.identity, FIT_IDENTITY)
+
+    def test_check_identity_of_the_shipped_sage16_check(self):
+        """The held-back check definition's identity is built from the same fit code."""
+        check = load_check_definition(SAGE16_CHECK, self.spec)
+        self.assertEqual(list(check.identity_document["code"].items()), FIT_CODE)
+        self.assertEqual(check.identity, CHECK_IDENTITY)
 
     def test_training_code_and_a_training_identity(self):
         """The training code is exactly the table's three training rows; with the reducer-set
@@ -297,7 +330,7 @@ class TestStoredIdentities(unittest.TestCase):
 
 
 class TestTable(unittest.TestCase):
-    """The table's fourteen rows, their versions, and the guard on their fingerprints."""
+    """The table's fourteen rows, and the guard on their fingerprints."""
 
     def test_the_table_holds_the_fourteen_files(self):
         self.assertEqual(len(CODE_TABLE), 14)
@@ -310,7 +343,6 @@ class TestTable(unittest.TestCase):
             with self.subTest(identity=identity):
                 rows = [(r.label, r.sha256) for r in CODE_TABLE if identity in r.identities]
                 self.assertEqual(sorted(rows), sorted(code))
-        self.assertEqual(CODE_VERSIONS, {REDUCER_SET: 1, TRAINING: 1, FIT: 1})
 
     def test_every_fingerprint_is_recorded(self):
         """The guard: each file's source fingerprint is the one the table records."""
@@ -362,7 +394,8 @@ class TestTable(unittest.TestCase):
         )
         copy = root / row.path
         text = copy.read_text(encoding="utf-8")
-        copy.write_text(text.replace("The statistic reducers:", "The reducers:", 1))
+        self.assertEqual(text.count("The statistic reducers:"), 1)
+        copy.write_text(text.replace("The statistic reducers:", "The reducers:"))
         self.assertNotEqual(copy.read_bytes(), (REPO_ROOT / row.path).read_bytes())
         self.assertIsNone(fingerprint_failure(row, root))
 
@@ -449,8 +482,10 @@ class TestGoldenOutputs(StoreCase):
                 self.assertIsNone(golden_failure(identity, digest))
 
     def test_a_stored_reduction_records_the_frozen_code(self):
-        """The code mapping ``reduce_run`` records: the eight reducer-set rows, in their order."""
-        self.assertEqual(list(self.reduced().code.items()), REDUCER_SET_CODE)
+        """The code mapping ``reduce_run`` records at version 1: the eight reducer-set rows, in
+        their order."""
+        with mock.patch.dict(CODE_VERSIONS, VERSION_1):
+            self.assertEqual(list(self.reduced().code.items()), REDUCER_SET_CODE)
 
     def test_a_behavioural_change_fails_until_its_version_is_bumped(self):
         """A reducer's constant, the training transform, a target kind's conversion and an error
@@ -480,11 +515,12 @@ class TestGoldenOutputs(StoreCase):
                     after = self.outputs()
                 self.assertNotEqual(after[identity], before[identity])
                 self.assertIsNotNone(golden_failure(identity, after[identity]))
+                version = CODE_VERSIONS[identity] + 1
                 bumped = {
                     **GOLDEN_OUTPUTS,
-                    identity: {**GOLDEN_OUTPUTS[identity], 2: after[identity]},
+                    identity: {**GOLDEN_OUTPUTS[identity], version: after[identity]},
                 }
-                with mock.patch.dict(CODE_VERSIONS, {identity: 2}):
+                with mock.patch.dict(CODE_VERSIONS, {identity: version}):
                     self.assertIsNone(golden_failure(identity, after[identity], bumped))
 
 
@@ -500,6 +536,7 @@ class TestVersionBumps(unittest.TestCase):
             REDUCER_SET: reducer_identity,
             TRAINING: training_identity(reducer_identity, code, "0" * 64),
             FIT: fit.identity,
+            "check": load_check_definition(SAGE16_CHECK, spec).identity,
             "scoring code": scoring_code_sha256(spec, fit),
         }
 
@@ -512,27 +549,34 @@ class TestVersionBumps(unittest.TestCase):
         }
 
     def test_version_1_adds_no_key(self):
-        for identity, code in self.mappings().items():
+        with mock.patch.dict(CODE_VERSIONS, VERSION_1):
+            mappings = self.mappings()
+        for identity, code in mappings.items():
             with self.subTest(identity=identity):
                 self.assertNotIn(VERSION_KEY, code)
 
     def test_each_bump_moves_exactly_the_identities_that_embed_it(self):
-        base = self.identities()
+        """From the live versions, one identity's version advanced by one at a time; at version 1
+        the identities are the stored ones."""
+        with mock.patch.dict(CODE_VERSIONS, VERSION_1):
+            historical = self.identities()
         self.assertEqual(
-            (base[REDUCER_SET], base[TRAINING], base[FIT]),
-            (REDUCER_SET_IDENTITY, SYNTHETIC_TRAINING_IDENTITY, FIT_IDENTITY),
+            (historical[REDUCER_SET], historical[TRAINING], historical[FIT], historical["check"]),
+            (REDUCER_SET_IDENTITY, SYNTHETIC_TRAINING_IDENTITY, FIT_IDENTITY, CHECK_IDENTITY),
         )
+        base = self.identities()
         moved = {
             REDUCER_SET: {REDUCER_SET, TRAINING},
             TRAINING: {TRAINING, "scoring code"},
-            FIT: {FIT},
+            FIT: {FIT, "check"},
         }
         for bumped, expected in moved.items():
             with self.subTest(bumped=bumped):
-                with mock.patch.dict(CODE_VERSIONS, {bumped: 2}):
+                version = CODE_VERSIONS[bumped] + 1
+                with mock.patch.dict(CODE_VERSIONS, {bumped: version}):
                     current = self.identities()
                     code = self.mappings()[bumped]
-                self.assertEqual(code[VERSION_KEY], "2")
+                self.assertEqual(code[VERSION_KEY], str(version))
                 self.assertEqual({name for name in base if current[name] != base[name]}, expected)
         self.assertEqual(self.identities(), base)
 

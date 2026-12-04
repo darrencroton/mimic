@@ -42,11 +42,13 @@ order, the kind's declared ``raw_units``, the model-space edges, and the volume 
 a kind whose ``identity`` leaves its snapshots out still cannot reduce other snapshots under the
 same identity; and the volume once more at its top level. Observation-side fields (the target's
 value and error conversions, windows, matches, witnesses, notes) are not in it, so changing them
-never invalidates a stored reduction. An edit to a file of the table changes the identity only
+never invalidates a stored reduction. An edit to a file of the table enters the code mapping only
 through a bump of the reducer-set version, which the bump rule of :mod:`mimic_bench.code_versions`
-asks for when the edit changes what a reduction computes; an edit to such an extension file changes
-it directly; and a change to a target kind's ``model_coordinate`` shows in the edges although
-target-kind code is not in the mapping.
+asks for when the edit changes what a reduction computes (no reduced value is in the identity, so
+the bump is the only route for that); an edit that changes the definition itself (a kind's
+``identity``, the model-space edges) or such an extension file changes it directly; and a change
+to a target kind's ``model_coordinate`` shows in the edges although target-kind code is not in the
+mapping.
 
 Every problem raises :class:`mimic_bench.reducers.ReductionError`, naming the output and the
 statistic or key at fault.
