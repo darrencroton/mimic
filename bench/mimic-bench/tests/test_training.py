@@ -20,6 +20,7 @@ can be worked out by hand: ``LOG10E^2`` = log10(e)^2 = 0.4342944819032518^2 = 0.
 import json
 import math
 import os
+import shutil
 import sys
 import unittest
 from unittest import mock
@@ -739,10 +740,6 @@ class TestIdentity(StoreCase):
         )
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 PLANNED_TEMPLATE = """\
 model:
   name: fixmodel
@@ -786,9 +783,11 @@ class PlannedStore(StoreCase):
     def template(self) -> dict:
         return parse_template(self.spec.template.read_bytes(), self.spec.template)
 
-    def plan(self, set_name="a", executable=None) -> list:
+    def plan(self, set_name="a", executable=None, inputs=None) -> list:
         design = stored_design(self.spec, self.store, set_name)
-        return plan_runs(self.spec, self.template(), design, executable or self.EXE_A, INPUTS)
+        return plan_runs(
+            self.spec, self.template(), design, executable or self.EXE_A, inputs or INPUTS
+        )
 
     def write_planned(self, planned, statistics=None):
         """Write each planned run as a verified, reduced stored run."""
@@ -919,23 +918,39 @@ class TestStaleRuns(PlannedStore):
         self.assertEqual(len(entry.keys), 2)
         self.assertEqual([run.row_id for run in data.runs], ["a-0001", "a-0002", "a-0003"])
 
-    def test_known_bad_the_refusal_for_two_executables_names_a_new_store(self):
-        """Every row run by both executables: nothing trains, and the refusal says the runs of
-        two executables are not combined and the remedy is a new store, not new runs."""
-        self.write_planned(self.plan())
-        self.write_planned(self.plan(executable=self.EXE_B))
-        with self.assertRaises(TrainingError) as caught:
-            self.data(sets=("a",))
-        message = str(caught.exception)
-        self.assertIn("4 row(s) are listed by usable runs of more than one executable", message)
-        self.assertIn("a new store", message)
-        self.assertIn("not new runs", message)
-        self.assertNotIn("mimic-bench.py run", message)
+    def test_known_bad_the_refusal_for_two_executables_or_inputs_names_a_new_store(self):
+        """Rows run twice, by two executables or on two inputs hashes: nothing trains, and the
+        refusal names the differing field, says the runs are not combined and that the remedy is a
+        new store, not new runs. When only some rows are of that kind it says which rows each
+        remedy applies to."""
+        for field, other in (
+            ("executable_sha256", {"executable": self.EXE_B}),
+            ("inputs_sha256", {"inputs": "d" * 64}),
+        ):
+            with self.subTest(field=field):
+                shutil.rmtree(self.store / "runs", ignore_errors=True)
+                self.write_planned(self.plan())
+                self.write_planned(self.plan(**other))
+                with self.assertRaises(TrainingError) as caught:
+                    self.data(sets=("a",))
+                message = str(caught.exception)
+                self.assertIn(f"{training.SEVERAL_RUNS} (differ in {field}): 4", message)
+                self.assertIn("the remedy is a new store", message)
+                self.assertIn("not new runs", message)
+                self.assertNotIn("mimic-bench.py run", message)
+        with self.subTest(case="some rows"):
+            shutil.rmtree(self.store / "runs", ignore_errors=True)
+            self.write_planned(self.plan()[:1])
+            self.write_planned(self.plan(executable=self.EXE_B)[:1])
+            with self.assertRaises(TrainingError) as caught:
+                self.data(sets=("a",))
+            message = str(caught.exception)
+            self.assertIn("For the 1 row(s) excluded as listed by several usable runs", message)
+            self.assertIn("For the other 3 row(s): run `mimic-bench.py run", message)
 
     def test_a_record_without_the_run_files_fields_is_not_checked(self):
-        """Records whose key_fields are the executable alone (the empty ones, which the other
-        tests write, are used the same way) are used as before, even with a template that cannot plan a run.
-        """
+        """Records whose key_fields are the executable alone (as for the empty ones, which the
+        other tests write) are used as before, even with a template that cannot plan a run."""
         self.spec.template.write_text("model:\n  name: fixmodel\n")
         for key, row in ((K0, "a-0000"), (K1, "a-0001")):
             write_store_run(
@@ -951,3 +966,7 @@ class TestStaleRuns(PlannedStore):
         self.spec.template.write_text("model:\n  name: fixmodel\n")
         with self.assertRaisesRegex(TrainingError, "run-file template cannot be used"):
             self.data(sets=("a",))
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -580,10 +580,14 @@ class TestRescore(RescoreCase):
         self.assertEqual(
             differing_key_fields(*arguments, key, edited), ["parameters", "run_file_sha256"]
         )
+        # The run file's hash alone differs: rescoring reports the shared comparison's field.
+        edited = {**fields, "run_file_sha256": "f" * 64}
+        self.assertEqual(differing_key_fields(*arguments, key, edited), ["run_file_sha256"])
         refused, _ = rescore_module.incompatibility(
             self.spec, expected, key, {**record, "key_fields": edited}
         )
-        self.assertIn(refused.reason, (OTHER_HELD_FIXED, OTHER_RUN_FILE))
+        self.assertEqual(refused.reason, OTHER_RUN_FILE)
+        self.assertEqual(refused.detail, "differs in run_file_sha256")
         self.assertEqual(differing_key_fields(*arguments, "e" * 64, fields), [KEY_DIFFERS])
         refused, _ = rescore_module.incompatibility(self.spec, expected, "e" * 64, record)
         self.assertEqual(refused.reason, OTHER_KEY)

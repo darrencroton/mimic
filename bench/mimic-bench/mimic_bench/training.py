@@ -28,12 +28,14 @@ trains nor counts among the usable runs of its rows, and a row whose runs are al
 with :data:`STALE_RUN`, naming the key fields that differ. A record whose ``key_fields`` give none
 of the run file's fields (only a hand-written record has none) is not checked. When several usable
 runs still list a row, it is excluded, the reason naming the key fields in which they differ; when
-they differ in ``executable_sha256`` the refusal says runs of two executables are not combined and
-the remedy is a new store, not new runs.
+they differ in ``executable_sha256`` or ``inputs_sha256`` (the two hashes training does not bind)
+the refusal says runs of two executables or inputs are not combined and the remedy is a new store,
+not new runs, since a re-run in the same store reuses the existing key. A template that cannot be
+read or cannot carry the spec's runs, when a record is checked, is a :class:`TrainingError`.
 A run is usable for training when its latest attempt passed Mimic's checks (the store's reuse
 rule: ``verified``, or ``failed`` only by a reduction) and it holds a reduction under the spec's
 reducer-set identity (a run reduced under another reducer set is never mixed in). A row is trained
-on when exactly one usable run lists it; other runs listing it that are not usable (a stale failed,
+on when exactly one usable run lists it; other runs listing it that are not usable (a failed,
 unverified or unreduced record of an earlier attempt or executable) do not stand in its way. A row
 is excluded, with its reason, when no stored run lists it, when two or more usable runs do (two
 executables' runs of one row: which to train on is not the instrument's to guess), or when none of
@@ -162,7 +164,8 @@ EXTENSION_PREFIX = "extension:"
 class TrainingError(ValueError):
     """A training request that cannot be served: an unknown or unstored design set, a stored design
     that differs from the spec's, a statistic without a column transform, an unknown fixed column,
-    no usable run, or usable runs of more than one executable. A refused input (exit 1)."""
+    a run-file template that cannot be used to check the stored runs, no usable run, or usable runs
+    of more than one executable. A refused input (exit 1)."""
 
 
 @dataclass(frozen=True)
@@ -189,9 +192,12 @@ class ExcludedRun:
         row_id: The design row's id.
         keys: The run keys behind the reason: the usable runs for :data:`SEVERAL_RUNS`, else
             every run that lists the row (none for :data:`NO_RUN`).
-        reason: :data:`NO_RUN`, :data:`SEVERAL_RUNS`, the store's ``malformed run record:
-            <path>`` reason (:func:`mimic_bench.store.malformed_record`) naming each record listing
-            the row whose attempts cannot be read, :data:`UNVERIFIED` (with the latest status) or
+        reason: :data:`NO_RUN`; :data:`SEVERAL_RUNS`, with ``(differ in <fields>)`` naming the key
+            fields in which the usable runs differ when they do; :data:`STALE_RUN` with ``(differs
+            in <fields>)`` naming the key fields in which the runs listing the row differ from the
+            run the spec plans; the store's ``malformed run record: <path>`` reason
+            (:func:`mimic_bench.store.malformed_record`) naming each record listing the row whose
+            attempts cannot be read; :data:`UNVERIFIED` (with the latest status); or
             :data:`NO_REDUCTION`.
     """
 
@@ -367,8 +373,9 @@ def _one_executable(store: Path, keys: Sequence[str], sets: Sequence[str]) -> st
     raise TrainingError(
         f"{store}: the usable runs of set(s) {list(sets)} were made by {len(counts)} executables "
         f"(executable SHA-256 {listed}); an emulator is trained on one executable's runs, so the "
-        "request is refused: train on sets run by one executable, or re-run the others' rows "
-        "with it"
+        "request is refused: train on sets run by one executable. Runs of two executables are "
+        "not combined, and the remedy is a new store (a different `store` in the spec) run with "
+        "one executable, not new runs in this one"
     )
 
 
@@ -444,6 +451,83 @@ def _differing_between(records: Sequence[Mapping[str, Any] | None]) -> list[str]
     names = {name for given in fields for name in given}
     return sorted(
         name for name in names if any(given.get(name) != fields[0].get(name) for given in fields)
+    )
+
+
+def _exclusion(
+    keys: Sequence[str],
+    stale: Mapping[str, Sequence[str]],
+    current: Sequence[str],
+    usable: Sequence[str],
+    usability: Mapping[str, tuple[str | None, dict | None]],
+    records: Mapping[str, Mapping[str, Any] | None],
+) -> tuple[str, tuple[str, ...]]:
+    """``(reason, keys)`` of a design row that is not trained on: ``keys`` all list the row,
+    ``stale`` maps each of them that is not the run the spec plans to the fields that differ,
+    ``current`` are the others and ``usable`` those of them that are usable."""
+    if not keys:
+        return NO_RUN, tuple(keys)
+    if usable:
+        differing = _differing_between([records[key] for key in usable])
+        if not differing:
+            return SEVERAL_RUNS, tuple(usable)
+        return f"{SEVERAL_RUNS} (differ in {', '.join(differing)})", tuple(usable)
+    if not current:
+        names = sorted({name for fields in stale.values() for name in fields})
+        return f"{STALE_RUN} (differs in {', '.join(names)})", tuple(keys)
+    return _unusable_reason([usability[key][0] for key in current]), tuple(keys)
+
+
+def _needs_new_store(reason: str) -> bool:
+    """Whether an exclusion reason is that of usable runs listing a row that differ in the
+    executable or the inputs: runs this module does not combine, which a re-run in the same store
+    cannot clear (it reuses the existing key)."""
+    return reason.startswith(SEVERAL_RUNS) and any(
+        name in reason for name in ("executable_sha256", "inputs_sha256")
+    )
+
+
+def _no_usable_row(
+    store: Path,
+    spec: CalibrationSpec,
+    sets: Sequence[str],
+    reducer_identity: str,
+    excluded: Sequence[ExcludedRun],
+) -> TrainingError:
+    """The refusal of a request none of whose rows has a usable run: the exclusions counted by
+    reason (a stale or several-runs reason with the key fields that differ) and what the operator
+    can do, naming the rows each remedy applies to when the reasons mix."""
+    counts: dict[str, int] = {}
+    for entry in excluded:
+        keeps_detail = entry.reason.startswith((STALE_RUN, SEVERAL_RUNS))
+        category = entry.reason if keeps_detail else entry.reason.split(" (")[0]
+        counts[category] = counts.get(category, 0) + 1
+    by_reason = "; ".join(f"{reason}: {count}" for reason, count in sorted(counts.items()))
+    separate = sum(_needs_new_store(entry.reason) for entry in excluded)
+    run = (
+        f"Run `mimic-bench.py run --spec {spec.source} --set <set>` for each set to run or "
+        "reduce its rows under this reducer set (with --retry-failed to re-run rows whose "
+        "runs failed)"
+    )
+    new_store = (
+        "usable runs of more than one executable or inputs hash list the row, and runs of "
+        "two are not combined: the remedy is a new store (a different `store` in the spec), "
+        "not new runs in this one"
+    )
+    if separate == len(excluded):
+        remedy = new_store[0].upper() + new_store[1:]
+    elif separate:
+        remedy = (
+            f"For the {separate} row(s) excluded as listed by several usable runs that differ in "
+            f"executable_sha256 or inputs_sha256, {new_store}. For the other "
+            f"{len(excluded) - separate} row(s): {run[0].lower()}{run[1:]}"
+        )
+    else:
+        remedy = run
+    return TrainingError(
+        f"{store}: no row of set(s) {list(sets)} has a usable run (verified, or failed only "
+        f"by a reduction, and reduced under reducer set {reducer_identity}); "
+        f"{len(excluded)} row(s) excluded ({by_reason}). {remedy}"
     )
 
 
@@ -680,8 +764,9 @@ def training_data(
     Raises:
         TrainingError: If no set is named or one is repeated, a set's design is not stored or
             differs from the spec's, a statistic has no column transform, a fixed column is
-            unknown, a stored reduction is unreadable, no row has a usable run, or the rows'
-            runs were made by more than one executable.
+            unknown, a stored reduction is unreadable, the run-file template cannot be used to
+            check the stored runs, no row has a usable run, or the rows' runs were made by more
+            than one executable.
         SobolDesignError: If a set name is not one safe path component, or neither the spec's
             nor a stored proposed set that the resolver accepts.
         ExtensionError: If a column transform breaks its contract.
@@ -758,53 +843,10 @@ def training_data(
                 x_rows.append([float(row.value(name)) for name in names])
                 runs.append(TrainingRun(usable[0], set_name, row.row_id))
                 continue
-            if not keys:
-                reason, listed = NO_RUN, keys
-            elif usable:
-                differing = _differing_between([records[key] for key in usable])
-                reason = (
-                    f"{SEVERAL_RUNS} (differ in {', '.join(differing)})"
-                    if differing
-                    else SEVERAL_RUNS
-                )
-                listed = usable
-            elif not current:
-                stale_names = sorted({name for fields in stale.values() for name in fields})
-                reason, listed = f"{STALE_RUN} (differs in {', '.join(stale_names)})", keys
-            else:
-                reason = _unusable_reason([usability[key][0] for key in current])
-                listed = keys
+            reason, listed = _exclusion(keys, stale, current, usable, usability, records)
             excluded.append(ExcludedRun(set_name, row.row_id, listed, reason))
     if not runs:
-        counts: dict[str, int] = {}
-        for entry in excluded:
-            category = (
-                entry.reason if entry.reason.startswith(STALE_RUN) else entry.reason.split(" (")[0]
-            )
-            counts[category] = counts.get(category, 0) + 1
-        by_reason = "; ".join(f"{reason}: {count}" for reason, count in sorted(counts.items()))
-        by_executables = [
-            e
-            for e in excluded
-            if e.reason.startswith(SEVERAL_RUNS) and "executable_sha256" in e.reason
-        ]
-        remedy = (
-            f"Run `mimic-bench.py run --spec {spec.source} --set <set>` for each set to run or "
-            "reduce its rows under this reducer set (with --retry-failed to re-run rows whose "
-            "runs failed)"
-        )
-        if by_executables:
-            combined = (
-                f"{len(by_executables)} row(s) are listed by usable runs of more than one "
-                "executable, which are not combined: the remedy is a new store (a different "
-                "`store` in the spec) run with one executable, not new runs in this one"
-            )
-            remedy = combined if len(by_executables) == len(excluded) else f"{combined}; {remedy}"
-        raise TrainingError(
-            f"{store}: no row of set(s) {list(sets)} has a usable run (verified, or failed only "
-            f"by a reduction, and reduced under reducer set {reducer_identity}); "
-            f"{len(excluded)} row(s) excluded ({by_reason}). {remedy}"
-        )
+        raise _no_usable_row(store, spec, sets, reducer_identity, excluded)
     executable = _one_executable(store, tuple(dict.fromkeys(run.key for run in runs)), sets)
     X = np.asarray(x_rows, dtype=np.float64)
     Y = np.vstack([outputs[run.key][0] for run in runs])
