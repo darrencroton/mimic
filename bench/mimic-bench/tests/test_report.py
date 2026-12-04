@@ -887,6 +887,58 @@ class TestRefusals(ReportCase):
                 copy = self.region_copy(name, change, chain)
                 self.assert_refused("--region", str(copy), fragment=fragment)
 
+    def test_the_posterior_line_names_each_shortfall_by_its_reason(self):
+        """The posterior's shortfalls rewritten to name every kind a shortfall can: the report's
+        posterior line gives each by its own reason (an ESS figure only for an ESS shortfall, the
+        chain length and split R-hat thresholds as the posterior records them), every number
+        traced; a kind the posterior does not name, an empty list of kinds and kinds that are not
+        a list are each refused, exit 1, naming the field."""
+        names = [parameter.name for parameter in self.spec.parameters.searched]
+        alpha, beta = names[0], names[1]
+
+        def every_kind(document):
+            document["convergence"]["shortfall"] = [
+                {"name": alpha, "reason": "", "kinds": ["ess", "chain_length", "rhat"]},
+                {"name": beta, "reason": "", "kinds": ["window", "rhat_unavailable"]},
+            ]
+
+        copy = self.region_copy("every-kind", every_kind)
+        out = tmp_path(self) / "report"
+        status, _, err = self.report_main(out, "--region", str(copy))
+        self.assertEqual(status, 0, err)
+        markdown = (out / "report.md").read_text()
+        document = self.json_of(copy / "posterior.json")
+        ess = {e["name"]: e["ess"] for e in document["convergence"]["parameters"]}
+        settings = document["settings"]
+        self.assertIn(
+            f"; short of it: `{alpha}` ESS {cell(ess[alpha], 'posterior')}"
+            f"; short of it: `{alpha}` chain shorter than "
+            f"{cell(settings['min_chain_taus'], 'posterior')} tau"
+            f"; short of it: `{alpha}` split R-hat above {cell(settings['rhat_max'], 'posterior')}"
+            f"; short of it: `{beta}` tau not settled (no Sokal window, or a walker that never "
+            f"moves); short of it: `{beta}` split R-hat unavailable; the prior's support",
+            markdown,
+        )
+        self.assertNotIn(f"`{beta}` ESS", markdown)
+        self.assertEqual(untraced(markdown, self.free_text()), [])
+
+        for name, kinds, fragment in (
+            ("unknown-kind", ["x"], "'x' is not a shortfall kind"),
+            ("empty-kinds", [], "[] is not a non-empty list of shortfall kinds"),
+            ("string-kinds", "ess", "'ess' is not a non-empty list of shortfall kinds"),
+        ):
+
+            def change(document, kinds=kinds):
+                document["convergence"]["shortfall"] = [
+                    {"name": alpha, "reason": "", "kinds": kinds}
+                ]
+
+            with self.subTest(case=name):
+                err = self.assert_refused(
+                    "--region", str(self.region_copy(name, change)), fragment=fragment
+                )
+                self.assertIn("convergence.shortfall.0.kinds", err)
+
     def test_known_bad_a_field_missing_and_a_locked_store(self):
         """A benchmark.json without its agreement block is not of the layout the report reads
         (exit 1, naming the file); a locked store refuses the report before anything is read."""

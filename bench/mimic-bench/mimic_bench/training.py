@@ -20,10 +20,26 @@ builds, and a proposed set's must pass the resolver's checks. They are mapped to
 each ``<store>/runs/<key>/record.json``'s ``(set, row id)`` list
 (:func:`mimic_bench.store.read_record`). A run key excludes the inert coordinate, so several design
 rows may share one run: each gives its own X row (its own inert coordinate) with the run's outputs.
+A run is usable for a row only when it is the run the current spec and template plan for it: its
+record's ``key_fields`` are those :func:`mimic_bench.store.differing_key_fields` rebuilds from the
+spec, the run-file template (read once per call) and the design row, apart from the executable's
+and the inputs' SHA-256, which are taken from the record. A run that differs is stale: it neither
+trains nor counts among the usable runs of its rows, and a row whose runs are all stale is excluded
+with :data:`STALE_RUN`, naming the key fields that differ. A record whose ``key_fields`` give none
+of the run file's fields (only a hand-written record has none) is not checked. A run whose latest
+attempt records run-time inputs other than the current ones
+(:func:`mimic_bench.store.changed_run_inputs` against :func:`mimic_bench.store.run_time_inputs`,
+read only when a record holds them) is stale too, the reason naming each changed role as
+``run-time input <role>``; a run that records none is not checked. When several usable
+runs still list a row, it is excluded, the reason naming the key fields in which they differ; when
+they differ in ``executable_sha256`` or ``inputs_sha256`` (the two hashes training does not bind)
+the refusal says runs of two executables or inputs are not combined and the remedy is a new store,
+not new runs, since a re-run in the same store reuses the existing key. A template that cannot be
+read or cannot carry the spec's runs, when a record is checked, is a :class:`TrainingError`.
 A run is usable for training when its latest attempt passed Mimic's checks (the store's reuse
 rule: ``verified``, or ``failed`` only by a reduction) and it holds a reduction under the spec's
 reducer-set identity (a run reduced under another reducer set is never mixed in). A row is trained
-on when exactly one usable run lists it; other runs listing it that are not usable (a stale failed,
+on when exactly one usable run lists it; other runs listing it that are not usable (a failed,
 unverified or unreduced record of an earlier attempt or executable) do not stand in its way. A row
 is excluded, with its reason, when no stored run lists it, when two or more usable runs do (two
 executables' runs of one row: which to train on is not the instrument's to guess), or when none of
@@ -64,11 +80,16 @@ statistic under its top-level ``definition``. Scores and consistency labels read
 (:mod:`mimic_bench.benchmark`); training never uses the floored columns.
 
 Identity. The training identity is the SHA-256 of the canonical JSON of the reducer-set identity;
-the SHA-256 of :data:`CODE_FILES` (``statistic_columns.py``, ``training.py``,
-``component_contracts.py``) and of each extension file that registered a column transform the
-spec's statistics use; and the SHA-256 of ``X``, ``Y`` and ``V`` as little-endian float64 bytes
-with the column labels (:func:`data_sha256`). So a changed transform file or a changed stored value
-changes it, while neither changes the reducer-set identity.
+the code mapping (:func:`code_sha256`): the frozen SHA-256 of ``statistic_columns.py``,
+``training.py`` and ``component_contracts.py`` from the table of :mod:`mimic_bench.code_versions`
+(never read from the files), with the training code version when that is above 1, and the SHA-256
+of each extension file that registered a column transform the spec's statistics use, hashed as the
+spec was loaded; and the SHA-256 of ``X``, ``Y`` and ``V`` as little-endian float64 bytes with the
+column labels (:func:`data_sha256`). So a changed column (through ``Y`` and ``V``, whatever code
+changed it), a changed transform extension file, a bump of the training code version or a changed
+stored value changes it, while none of them changes the reducer-set identity. The version governs
+only the code mapping's part: an edit to one of the three files enters the mapping only through a
+bump, which the bump rule asks for when the edit changes a column.
 
 Usage:
     with StoreLock(spec.store):
@@ -85,10 +106,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Mapping, Sequence
 
-import mimic_bench.component_contracts as component_contracts
-import mimic_bench.statistic_columns as statistic_columns
 import numpy as np
 from mimic_bench.calibration_spec import CalibrationSpec, Statistic
+from mimic_bench.code_versions import TRAINING, code_digests
 from mimic_bench.component_contracts import (
     FLOORED_COLUMNS,
     Column,
@@ -96,22 +116,29 @@ from mimic_bench.component_contracts import (
     canonical_json,
     target_columns,
 )
-from mimic_bench.design import SUBSTEPS_UNIT_COLUMN, SobolDesign
+from mimic_bench.design import SUBSTEPS_COLUMN, SUBSTEPS_UNIT_COLUMN, SobolDesign
 from mimic_bench.extensions import COLUMN_TRANSFORM, ExtensionError
 from mimic_bench.provenance import sha256_bytes
 from mimic_bench.reduction import reducer_set_identity
+from mimic_bench.runfile import RunFileError, check_calibration_template, parse_template
 from mimic_bench.statistics import StatisticError, load_mimic_helpers
 from mimic_bench.store import (
     FAILED,
     MALFORMED_RECORD,
     RECORD,
     REDUCTIONS,
+    RUN_FILE_FIELDS,
     RUNS,
     VERIFIED,
     SpecSetNotStoredError,
+    StoreError,
+    changed_run_inputs,
     check_set_name,
+    differing_key_fields,
     malformed_record,
     read_record,
+    row_parameters,
+    run_time_inputs,
     stored_design,
 )
 
@@ -132,16 +159,13 @@ CONSTANT = "constant"
 
 NO_RUN = "no stored run lists the row"
 SEVERAL_RUNS = "several usable stored runs list the row"
+STALE_RUN = "no stored run listing the row is the one the spec plans"
 UNVERIFIED = "unverified"
 NO_REDUCTION = "no reduction under the reducer-set identity"
 """The reasons a design row is excluded (:class:`ExcludedRun`)."""
 
-CODE_FILES = {
-    "statistic_columns.py": Path(statistic_columns.__file__).resolve(),
-    "training.py": Path(__file__).resolve(),
-    "component_contracts.py": Path(component_contracts.__file__).resolve(),
-}
-"""The code files whose bytes the training identity hashes, by name."""
+RUN_INPUT_PREFIX = "run-time input "
+"""How a :data:`STALE_RUN` reason names a run-time input role that changed."""
 
 EXTENSION_PREFIX = "extension:"
 """The prefix of an extension file's entry among the training identity's code hashes."""
@@ -150,7 +174,8 @@ EXTENSION_PREFIX = "extension:"
 class TrainingError(ValueError):
     """A training request that cannot be served: an unknown or unstored design set, a stored design
     that differs from the spec's, a statistic without a column transform, an unknown fixed column,
-    no usable run, or usable runs of more than one executable. A refused input (exit 1)."""
+    a run-file template that cannot be used to check the stored runs, no usable run, or usable runs
+    of more than one executable. A refused input (exit 1)."""
 
 
 @dataclass(frozen=True)
@@ -177,9 +202,12 @@ class ExcludedRun:
         row_id: The design row's id.
         keys: The run keys behind the reason: the usable runs for :data:`SEVERAL_RUNS`, else
             every run that lists the row (none for :data:`NO_RUN`).
-        reason: :data:`NO_RUN`, :data:`SEVERAL_RUNS`, the store's ``malformed run record:
-            <path>`` reason (:func:`mimic_bench.store.malformed_record`) naming each record listing
-            the row whose attempts cannot be read, :data:`UNVERIFIED` (with the latest status) or
+        reason: :data:`NO_RUN`; :data:`SEVERAL_RUNS`, with ``(differ in <fields>)`` naming the key
+            fields in which the usable runs differ when they do; :data:`STALE_RUN` with ``(differs
+            in <fields>)`` naming the key fields in which the runs listing the row differ from the
+            run the spec plans; the store's ``malformed run record: <path>`` reason
+            (:func:`mimic_bench.store.malformed_record`) naming each record listing the row whose
+            attempts cannot be read; :data:`UNVERIFIED` (with the latest status); or
             :data:`NO_REDUCTION`.
     """
 
@@ -221,7 +249,9 @@ class TrainingData:
         unsupported: The unsupported columns with their reasons.
         floored: How many variances were raised to :data:`VARIANCE_FLOOR`, per column.
         reducer_set_identity: The spec's reducer-set identity, under which the runs were reduced.
-        code: The SHA-256 of each code file the training identity hashes, by name.
+        code: The training identity's code mapping (:func:`code_sha256`): each code file's frozen
+            SHA-256 from :mod:`mimic_bench.code_versions` and each transform extension file's, by
+            name.
         identity: The training identity.
         executable_sha256: The one executable SHA-256 the rows' runs were made by, as their
             records' ``key_fields`` give it; None when they give none (a record written by hand,
@@ -353,8 +383,9 @@ def _one_executable(store: Path, keys: Sequence[str], sets: Sequence[str]) -> st
     raise TrainingError(
         f"{store}: the usable runs of set(s) {list(sets)} were made by {len(counts)} executables "
         f"(executable SHA-256 {listed}); an emulator is trained on one executable's runs, so the "
-        "request is refused: train on sets run by one executable, or re-run the others' rows "
-        "with it"
+        "request is refused: train on sets run by one executable. Runs of two executables are "
+        "not combined, and the remedy is a new store (a different `store` in the spec) run with "
+        "one executable, not new runs in this one"
     )
 
 
@@ -369,6 +400,145 @@ def _unusable_reason(statuses: Sequence[str | None]) -> str:
     if all(status is not None for status in statuses):
         return f"{UNVERIFIED} (latest attempt {', '.join(sorted(set(statuses)))})"
     return NO_REDUCTION
+
+
+def _read_template(spec: CalibrationSpec) -> dict:
+    """The spec's run-file template, read and checked as the ``run`` command reads it.
+
+    Raises:
+        TrainingError: If it cannot be read or cannot carry the spec's runs.
+    """
+    try:
+        template = parse_template(spec.template.read_bytes(), spec.template)
+        check_calibration_template(template, spec)
+    except (OSError, RunFileError) as exc:
+        raise TrainingError(
+            f"{spec.template}: the run-file template cannot be used to check the stored runs "
+            f"({exc})"
+        ) from exc
+    return template
+
+
+def _stale_fields(
+    spec: CalibrationSpec,
+    template: Callable[[], Mapping[str, Any]],
+    row: Any,
+    record: Mapping[str, Any] | None,
+) -> list[str]:
+    """The key fields in which a stored run differs from the run the spec plans for ``row``
+    (:func:`mimic_bench.store.differing_key_fields`, the executable's and the inputs' hash taken
+    from the record); empty when it is that run, and when the record's ``key_fields`` give none
+    of the run file's fields, which is not checked (``template`` is then not called).
+
+    Raises:
+        TrainingError: If the template cannot be used or cannot build the row's run file.
+    """
+    fields = (record or {}).get("key_fields")
+    if not isinstance(fields, dict) or not any(name in fields for name in RUN_FILE_FIELDS):
+        return []
+    substeps = None if spec.substeps is None else int(row.value(SUBSTEPS_COLUMN))
+    try:
+        return differing_key_fields(
+            spec,
+            template(),
+            row_parameters(spec, row),
+            substeps,
+            record["key"],
+            fields,
+        )
+    except RunFileError as exc:
+        raise TrainingError(
+            f"{spec.template}: cannot rebuild row {row.row_id}'s run file ({exc})"
+        ) from exc
+
+
+def _differing_between(records: Sequence[Mapping[str, Any] | None]) -> list[str]:
+    """The key fields in which the records' ``key_fields`` are not all equal, sorted."""
+    fields = [
+        record.get("key_fields") if record and isinstance(record.get("key_fields"), dict) else {}
+        for record in records
+    ]
+    names = {name for given in fields for name in given}
+    return sorted(
+        name for name in names if any(given.get(name) != fields[0].get(name) for given in fields)
+    )
+
+
+def _exclusion(
+    keys: Sequence[str],
+    stale: Mapping[str, Sequence[str]],
+    current: Sequence[str],
+    usable: Sequence[str],
+    usability: Mapping[str, tuple[str | None, dict | None]],
+    records: Mapping[str, Mapping[str, Any] | None],
+) -> tuple[str, tuple[str, ...]]:
+    """``(reason, keys)`` of a design row that is not trained on: ``keys`` all list the row,
+    ``stale`` maps each of them that is not the run the spec plans to the fields that differ,
+    ``current`` are the others and ``usable`` those of them that are usable."""
+    if not keys:
+        return NO_RUN, tuple(keys)
+    if usable:
+        differing = _differing_between([records[key] for key in usable])
+        if not differing:
+            return SEVERAL_RUNS, tuple(usable)
+        return f"{SEVERAL_RUNS} (differ in {', '.join(differing)})", tuple(usable)
+    if not current:
+        names = sorted({name for fields in stale.values() for name in fields})
+        return f"{STALE_RUN} (differs in {', '.join(names)})", tuple(keys)
+    return _unusable_reason([usability[key][0] for key in current]), tuple(keys)
+
+
+def _needs_new_store(reason: str) -> bool:
+    """Whether an exclusion reason is that of usable runs listing a row that differ in the
+    executable or the inputs. The older run stays in the store and still lists the row, so a re-run
+    in the same store cannot clear the ambiguity; only a new store can."""
+    return reason.startswith(SEVERAL_RUNS) and any(
+        name in reason for name in ("executable_sha256", "inputs_sha256")
+    )
+
+
+def _no_usable_row(
+    store: Path,
+    spec: CalibrationSpec,
+    sets: Sequence[str],
+    reducer_identity: str,
+    excluded: Sequence[ExcludedRun],
+) -> TrainingError:
+    """The refusal of a request none of whose rows has a usable run: the exclusions counted by
+    reason (a stale or several-runs reason with the key fields that differ) and what the operator
+    can do: restore the changed file or use a new store when any run is stale by a changed
+    run-time input (the run command refuses such keys), else run the requested sets in a new store
+    when any row is listed by usable runs that differ in the executable or the inputs (one remedy
+    for the whole request, since ``run`` works on a set), else run or reduce the rows."""
+    counts: dict[str, int] = {}
+    for entry in excluded:
+        keeps_detail = entry.reason.startswith((STALE_RUN, SEVERAL_RUNS))
+        category = entry.reason if keeps_detail else entry.reason.split(" (")[0]
+        counts[category] = counts.get(category, 0) + 1
+    by_reason = "; ".join(f"{reason}: {count}" for reason, count in sorted(counts.items()))
+    if any(RUN_INPUT_PREFIX in entry.reason for entry in excluded):
+        remedy = (
+            "Runs made under other run-time inputs are not re-run in this store (the run command "
+            "refuses their keys, with --retry-failed too): restore the changed file named above, "
+            "or run the requested sets in a new store (a different `store` in the spec)"
+        )
+    elif any(_needs_new_store(entry.reason) for entry in excluded):
+        remedy = (
+            "Runs of two executables or two inputs hashes are not combined, and a re-run in this "
+            "store leaves the older run listing the row: the remedy is to run the requested sets "
+            "in a new store (a different `store` in the spec), not new runs in this one"
+        )
+    else:
+        remedy = (
+            f"Run `mimic-bench.py run --spec {spec.source} --set <set>` for each set to run or "
+            "reduce its rows under this reducer set (with --retry-failed to re-run rows whose "
+            "runs failed)"
+        )
+    return TrainingError(
+        f"{store}: no row of set(s) {list(sets)} has a usable run (verified, or failed only "
+        f"by a reduction, and reduced under reducer set {reducer_identity}); "
+        f"{len(excluded)} row(s) excluded ({by_reason}). {remedy}"
+    )
 
 
 def _reduction(store: Path, key: str, identity: str) -> dict | None:
@@ -544,22 +714,16 @@ def training_identity(reducer_identity: str, code: Mapping[str, str], data: str)
 
 def code_sha256(spec: CalibrationSpec, statistics: Sequence[Statistic]) -> dict[str, str]:
     """The SHA-256 of each code file that turns a stored reduction of ``statistics`` into columns:
-    :data:`CODE_FILES` and each extension file that registered one of their column transforms
-    (what the training identity hashes as its code; a score of a run rests on the same files).
-
-    Raises:
-        TrainingError: If a code file cannot be read.
+    the frozen digests of the training rows of :mod:`mimic_bench.code_versions` and the training
+    code version above 1, then each extension file that registered one of their column transforms
+    (what the training identity hashes as its code; a score of a run rests on the same files). No
+    code file is read.
     """
     return _code_sha256(spec, statistics)
 
 
 def _code_sha256(spec: CalibrationSpec, statistics: Sequence[Statistic]) -> dict[str, str]:
-    digests = {}
-    for name, path in CODE_FILES.items():
-        try:
-            digests[name] = sha256_bytes(Path(path).read_bytes())
-        except OSError as exc:
-            raise TrainingError(f"{path}: cannot read code file ({exc.strerror})") from exc
+    digests = code_digests(TRAINING)
     digests.update(_transform_extension_hashes(spec, statistics))
     return digests
 
@@ -610,8 +774,10 @@ def training_data(
     Raises:
         TrainingError: If no set is named or one is repeated, a set's design is not stored or
             differs from the spec's, a statistic has no column transform, a fixed column is
-            unknown, a stored reduction is unreadable, no row has a usable run, or the rows'
-            runs were made by more than one executable.
+            unknown, a stored reduction is unreadable, the run-file template cannot be used to
+            check the stored runs, the current run-time inputs cannot be read when a stored run
+            records its own, no row has a usable run, or the rows' runs were made by more than
+            one executable.
         SobolDesignError: If a set name is not one safe path component, or neither the spec's
             nor a stored proposed set that the resolver accepts.
         ExtensionError: If a column transform breaks its contract.
@@ -652,6 +818,26 @@ def training_data(
     names = input_names(spec)
 
     row_keys = _row_keys(store)
+    records: dict[str, dict | None] = {}
+    planned_template: list[dict] = []
+
+    def template() -> dict:
+        """The template, read on the first record that is checked."""
+        if not planned_template:
+            planned_template.append(_read_template(spec))
+        return planned_template[0]
+
+    current_inputs: list[dict[str, str]] = []
+
+    def run_inputs() -> dict[str, str]:
+        """The current run-time inputs, read on the first record that records its own."""
+        if not current_inputs:
+            try:
+                current_inputs.append(run_time_inputs(spec))
+            except StoreError as exc:
+                raise TrainingError(str(exc)) from exc
+        return current_inputs[0]
+
     x_rows: list[list[float]] = []
     runs: list[TrainingRun] = []
     excluded: list[ExcludedRun] = []
@@ -661,36 +847,32 @@ def training_data(
         design = _stored_design(spec, store, set_name)
         for row in design.rows:
             keys = tuple(row_keys.get((set_name, row.row_id), ()))
+            stale: dict[str, list[str]] = {}
             for key in keys:
+                if key not in records:
+                    records[key] = read_record(store, key)
+                differing = _stale_fields(spec, template, row, records[key])
+                differing += [
+                    f"{RUN_INPUT_PREFIX}{role}"
+                    for role, _, _ in changed_run_inputs(records[key], run_inputs)
+                ]
+                if differing:
+                    stale[key] = differing
+            current = tuple(key for key in keys if key not in stale)
+            for key in current:
                 if key not in usability:
                     usability[key] = _usability(store, key, reducer_identity)
                     if usability[key][1] is not None:
                         outputs[key] = _run_outputs(spec, statistics, selected, usability[key][1])
-            usable = tuple(key for key in keys if usability[key][1] is not None)
+            usable = tuple(key for key in current if usability[key][1] is not None)
             if len(usable) == 1:
                 x_rows.append([float(row.value(name)) for name in names])
                 runs.append(TrainingRun(usable[0], set_name, row.row_id))
                 continue
-            if not keys:
-                reason, listed = NO_RUN, keys
-            elif usable:
-                reason, listed = SEVERAL_RUNS, usable
-            else:
-                reason, listed = _unusable_reason([usability[key][0] for key in keys]), keys
+            reason, listed = _exclusion(keys, stale, current, usable, usability, records)
             excluded.append(ExcludedRun(set_name, row.row_id, listed, reason))
     if not runs:
-        counts: dict[str, int] = {}
-        for entry in excluded:
-            category = entry.reason.split(" (")[0]
-            counts[category] = counts.get(category, 0) + 1
-        by_reason = "; ".join(f"{reason}: {count}" for reason, count in sorted(counts.items()))
-        raise TrainingError(
-            f"{store}: no row of set(s) {list(sets)} has a usable run (verified, or failed only "
-            f"by a reduction, and reduced under reducer set {reducer_identity}); "
-            f"{len(excluded)} row(s) excluded ({by_reason}). Run `mimic-bench.py run --spec "
-            f"{spec.source} --set <set>` for each set to run or reduce its rows under this "
-            "reducer set (with --retry-failed to re-run rows whose runs failed)"
-        )
+        raise _no_usable_row(store, spec, sets, reducer_identity, excluded)
     executable = _one_executable(store, tuple(dict.fromkeys(run.key for run in runs)), sets)
     X = np.asarray(x_rows, dtype=np.float64)
     Y = np.vstack([outputs[run.key][0] for run in runs])

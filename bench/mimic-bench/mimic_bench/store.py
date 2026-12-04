@@ -37,6 +37,41 @@ only under the store lock, written atomically (a temporary file, then a rename),
 rebuilt when it is corrupt or unreadable; a write that fails is not fatal (its temporary file is
 removed and the hashes just computed are used). It is not in the manifest.
 
+Run-time inputs. Besides what the key hashes, a run reads two kinds of file at run time, which
+:func:`run_time_inputs` hashes into a mapping from a role to a SHA-256:
+
+* ``simulation_info``: ``simulations/<simulation.name>/simulation_info.yaml`` (cosmology, box and
+  input metadata), hashed as the SHA-256 of the canonical JSON (sorted keys, no spaces) of its
+  content read with YAML's base loader, which keeps every scalar as its text (so ``8`` and
+  ``0o10`` stay distinct, as Mimic's reader treats them), and with a repeated key refused
+  (:class:`StoreError`, naming the key), as the bench's own loader refuses one (a base loader keeps
+  the last of two repeated keys, where Mimic reads the first). An edit to a comment or the layout
+  changes nothing.
+* ``data:<path relative to the repository>``: every regular file below
+  ``models/<model.name>/modules/`` with no path component (below ``modules/``) beginning with
+  ``.``, not under a ``_tests`` or ``__pycache__`` directory, and whose suffix is not one of
+  :data:`NOT_DATA_SUFFIXES` (``.c``, ``.h``, ``.md``, ``.txt``, ``.py``, ``.yaml``), hashed by its
+  bytes: the package's data files (tables a module reads when it starts, such as
+  cooling-function tables). Directory links below ``modules/`` are followed (a file is named by
+  its path through the link; a loop is not followed again). A link whose target is missing is no
+  data file (a recorded role is then reported ``absent``); a directory that cannot be listed or a
+  candidate file that cannot be inspected for another reason is a :class:`StoreError`. A package
+  with none records only ``simulation_info``.
+
+Everything else a run reads is in the key: the compiled-in sources (the executable's hash), the
+run file, the tree files and the scale-factor list. Mimic reads another simulation config when the
+run file sets ``simulation.config``; the bench reads only the package's own, so a template that
+sets it is refused (:func:`~mimic_bench.runfile.check_calibration_template`). The run-time inputs
+are not in the key, so the stored runs keep their keys: each new attempt records them in
+``record.json`` under ``run_inputs`` (:data:`RUN_INPUTS`), and a key whose latest attempt records
+other ones is refused (below; :func:`changed_run_inputs`, the one comparison, which the readers of
+a stored run, :func:`mimic_bench.training.training_data`,
+:func:`mimic_bench.rescore.incompatibility` and ``confirm`` in :mod:`mimic_bench.benchmark`, apply
+too). A latest attempt that records none
+(every attempt written before they were recorded) is unrecorded: reused as before, never stamped,
+since nothing shows its inputs were the current ones. The record's layout version is unchanged: the
+field is additive.
+
 Layout::
 
     <store>/.lock                        held by one command at a time (host, PID, start time)
@@ -48,8 +83,9 @@ Layout::
                                          provenance; see store_proposed_design)
     <store>/runs/<key>/run.yaml          the run file of the latest attempt
     <store>/runs/<key>/mimic.log         its stdout and stderr
-    <store>/runs/<key>/record.json       the key's fields, every attempt, the rows mapped to it,
-                                         the reductions present (see RECORD_VERSION)
+    <store>/runs/<key>/record.json       the key's fields, every attempt (a new one with its
+                                         run_inputs), the rows mapped to it, the reductions
+                                         present (see RECORD_VERSION)
     <store>/runs/<key>/reductions/<reducer-set id>.json   NaN written as null; ``environment``
                                          last (below)
     <store>/output/<key>/                raw output while it is reduced; deleted after each run
@@ -88,6 +124,15 @@ and it decides nothing. ``output_kept`` says whether ``output/<key>/`` was kept.
 
 Rules, for each key a command needs:
 
+* a readable record whose latest attempt records ``run_inputs`` other than the current ones is a
+  failed key, reported as ``run-time inputs changed:`` with each changed role and its recorded and
+  current SHA-256 (shortened), saying the stored run was made under other run-time inputs, so the
+  file must be restored or a new store used; the reason is also a command error (``error: ...``,
+  in :attr:`SetRun.errors`). The command looks for such keys among all it needs before it starts
+  any work, so when there is one it runs nothing: no key is run or reduced (each needing it is
+  reported ``not run``), while stored keys are still judged and reported. The command exits 2,
+  and nothing is re-run, reduced or rewritten for the key, with or without ``--retry-failed``.
+  Every rule below applies to the other records;
 * a record whose latest attempt's run passed (``verified``, or ``failed`` only by a reduction,
   under whatever identity) and that holds a reduction under the requested reducer set, with its
   file, is reused, never re-run: a reduction failure under another identity does not undo it;
@@ -120,9 +165,15 @@ Rules, for each key a command needs:
   <path>`` with the remedy (archive the record by hand), and the command exits 2; it is never
   re-run, even with ``--retry-failed``, and its record is left byte-unchanged, since a new attempt
   would append to, or overwrite, a history that cannot be read;
-* a key with no record is run; a leftover ``output/<key>/`` or a ``runs/<key>/`` without a record,
-  or with a ``record.json`` that cannot be read at all (not JSON, not an object, another key's),
-  from an interrupted run, is removed before the key runs, never trusted.
+* a ``record.json`` that exists but cannot be read (truncated, not JSON, not an object, another
+  key's, a directory, a dangling link; decided by :func:`_load_record`) is a failed key, reported as
+  ``unreadable run record: <path>`` with the same remedy (archive the key's directory by hand),
+  and the command exits 2; it is never re-run, even with ``--retry-failed``, and nothing under the
+  key's directory is deleted or rewritten: records are written by temporary file and rename, so
+  a present record that cannot be read is corruption or a transient read error;
+* a key with no record is run; a leftover ``output/<key>/`` or a ``runs/<key>/`` without a
+  ``record.json`` (confirmed absent), from an interrupted run, is removed before the key runs,
+  never trusted.
 
 Each key is run at most once per command, by one worker, so two workers never write the same
 ``output/<key>/``. A finished run is verified by :func:`verify_stored_run` (every check
@@ -132,11 +183,11 @@ it a failed run. The git commit and version a run records in ``metadata/version_
 equal those of every other run of the same executable SHA-256 in the store; a difference stops the
 command (exit 2).
 
-Before a command the tree files the runs read are checked (as
-:func:`mimic_bench.capture.tree_files` and :func:`~mimic_bench.capture.tree_state` do) and hashed,
-and the executable, the template, ``simulation_info.yaml``, the scale-factor list and Mimic's two
-helpers are hashed; after each run and after the command they are checked again, and any change
-stops the command (exit 2), so an executable swapped mid-command cannot mislabel runs.
+Before a command the tree files the runs read are checked (as :func:`mimic_bench.capture.tree_files`
+and :func:`~mimic_bench.capture.tree_state` do) and hashed, and the executable, the template,
+``simulation_info.yaml`` (its bytes), the model package's data files, the scale-factor list and
+Mimic's two helpers are hashed; after each run and after the command they are checked again, and any
+change stops the command (exit 2), so an executable swapped mid-command cannot mislabel runs.
 
 The manifest is written (temp file and rename) after each run and at the end of each command (and
 once after a round's sets are stored, :func:`run_round`). It is not verified when a command
@@ -182,6 +233,7 @@ import re
 import shutil
 import signal
 import socket
+import stat
 import subprocess
 import threading
 import time
@@ -262,7 +314,23 @@ HASH_CHUNK_BYTES = 1 << 20
 """Bytes read at a time when a tree file is hashed."""
 RECORD_VERSION = 2
 """The ``record.json`` layout version: 2 adds ``inputs_sha256`` to the key fields, and
-``failed_reduction`` and the ``recovered`` list to an attempt."""
+``failed_reduction`` and the ``recovered`` list to an attempt. An attempt's ``run_inputs``
+(:data:`RUN_INPUTS`) is additive and leaves the version unchanged."""
+
+RUN_INPUTS = "run_inputs"
+"""The attempt field holding the run-time inputs it ran under (:func:`run_time_inputs`)."""
+SIMULATION_INFO_ROLE = "simulation_info"
+"""The run-time input role of the simulation package's ``simulation_info.yaml``."""
+DATA_ROLE_PREFIX = "data:"
+"""The prefix of a model package data file's role, followed by its path relative to the
+repository."""
+NOT_DATA_SUFFIXES = frozenset({".c", ".h", ".md", ".txt", ".py", ".yaml"})
+"""The suffixes of the files below a package's ``modules/`` that are not run-time data: sources
+(compiled into the executable), documentation and metadata."""
+NOT_DATA_DIRECTORIES = frozenset({"_tests", "__pycache__"})
+"""The directories below a package's ``modules/`` whose files are not run-time data."""
+RUN_INPUTS_CHANGED = "run-time inputs changed"
+"""The reason a key whose latest attempt recorded other run-time inputs is a failed key."""
 
 SET_NAME_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 """What a design set's name must match in full (``re.fullmatch``): it names files in
@@ -408,6 +476,8 @@ class StoreInputs:
         trees: The tree directory and files as :func:`mimic_bench.capture.tree_state` found them.
         tree_sha256: Each tree file's SHA-256, by file name.
         inputs_sha256: :func:`inputs_digest` of the tree files and the scale-factor list.
+        run_inputs: The run-time inputs (:func:`run_time_inputs`), as each new attempt records
+            them; each data file is also in ``files``, as ``data:<path>``.
     """
 
     mimic_root: Path
@@ -418,6 +488,7 @@ class StoreInputs:
     trees: Mapping[str, Any]
     tree_sha256: Mapping[str, str]
     inputs_sha256: str
+    run_inputs: Mapping[str, str]
 
     @property
     def executable_sha256(self) -> str:
@@ -535,6 +606,213 @@ def _write_hash_cache(path: Path, document: Mapping[str, Any]) -> bool:
     return True
 
 
+class _RepeatedKeyError(yaml.YAMLError):
+    """A repeated key in one mapping of ``simulation_info.yaml``; the message names it."""
+
+
+class _UniqueKeyBaseLoader(yaml.BaseLoader):
+    """YAML's base loader (every scalar kept as its text) that refuses a repeated key."""
+
+    def construct_mapping(self, node: yaml.MappingNode, deep: bool = False) -> dict:
+        """Build a mapping, raising :class:`_RepeatedKeyError` when a scalar key repeats."""
+        seen = set()
+        for key_node, _ in node.value:
+            if isinstance(key_node, yaml.ScalarNode):
+                if key_node.value in seen:
+                    raise _RepeatedKeyError(
+                        f"key {key_node.value!r} is repeated in one mapping (line "
+                        f"{key_node.start_mark.line + 1})"
+                    )
+                seen.add(key_node.value)
+        return super().construct_mapping(node, deep)
+
+
+def _simulation_info_path(mimic_root: Path, simulation: str) -> Path:
+    """``simulations/<simulation>/simulation_info.yaml`` under the Mimic root."""
+    return Path(mimic_root) / "simulations" / simulation / "simulation_info.yaml"
+
+
+def _parse_simulation_info(data: bytes, path: Path) -> dict:
+    """``simulation_info.yaml``'s content, read with :class:`_UniqueKeyBaseLoader`.
+
+    Raises:
+        StoreError: Naming the file, if it is not UTF-8 YAML whose top level is a mapping, or a
+            key repeats in one mapping (naming the key).
+    """
+    try:
+        document = yaml.load(data.decode("utf-8"), Loader=_UniqueKeyBaseLoader)
+    except (UnicodeDecodeError, yaml.YAMLError) as exc:
+        raise StoreError(f"{path}: cannot read the simulation's metadata ({exc})") from exc
+    if not isinstance(document, dict):
+        raise StoreError(f"{path}: cannot read the simulation's metadata (not a mapping)")
+    return document
+
+
+def _is_dangling_link(path: Path) -> bool:
+    """Whether ``path`` is itself found, without following it, as a symbolic link: called once
+    following it reported the target missing, so its target is confirmed missing."""
+    try:
+        return stat.S_ISLNK(os.lstat(path).st_mode)
+    except OSError:
+        return False
+
+
+def _model_data_files(mimic_root: Path, model: str) -> dict[str, Path]:
+    """The model package's data files below ``models/<model>/modules/`` (see the module
+    docstring), by role ``data:<path relative to the Mimic root>``, sorted; empty when the package
+    has no ``modules/`` directory.
+
+    Directory links are followed, as Mimic follows them when it opens a file through one, and a
+    file is named by its path through the link; a link back to a directory already on the path
+    being walked (a loop) is not followed again. A link whose target is confirmed missing (the
+    link itself is found, its target is not) is no data file, so a role recorded for it compares
+    as absent.
+
+    Raises:
+        StoreError: Naming the path, if a directory below ``modules/`` cannot be listed, or a
+            candidate file in it cannot be inspected for any other reason (an unsearchable
+            directory, a link loop).
+    """
+    root = Path(mimic_root)
+    modules = root / "models" / model / "modules"
+    found: dict[str, Path] = {}
+    if not modules.is_dir():
+        return found
+
+    def refuse(error: OSError) -> None:
+        raise StoreError(
+            f"{error.filename}: cannot list a directory of the model package's modules "
+            f"({error.strerror or error})"
+        ) from error
+
+    ancestors = {str(modules): (os.path.realpath(modules),)}
+    for directory, subdirectories, names in os.walk(modules, onerror=refuse, followlinks=True):
+        chain = ancestors[directory]
+        kept = []
+        for name in sorted(subdirectories):
+            if name.startswith(".") or name in NOT_DATA_DIRECTORIES:
+                continue
+            real = os.path.realpath(os.path.join(directory, name))
+            if real in chain:  # a link back to a directory on this path: a loop
+                continue
+            ancestors[os.path.join(directory, name)] = (*chain, real)
+            kept.append(name)
+        subdirectories[:] = kept
+        for name in names:
+            path = Path(directory) / name
+            if name.startswith(".") or path.suffix in NOT_DATA_SUFFIXES:
+                continue
+            try:
+                regular = stat.S_ISREG(os.stat(path).st_mode)
+            except FileNotFoundError as error:
+                if _is_dangling_link(path):  # its target was removed: no data file
+                    continue
+                raise StoreError(
+                    f"{path}: cannot inspect a file of the model package's modules "
+                    f"({error.strerror or error})"
+                ) from error
+            except OSError as error:  # an unsearchable directory, a link loop
+                raise StoreError(
+                    f"{path}: cannot inspect a file of the model package's modules "
+                    f"({error.strerror or error})"
+                ) from error
+            if regular:
+                found[f"{DATA_ROLE_PREFIX}{path.relative_to(root).as_posix()}"] = path
+    return dict(sorted(found.items()))
+
+
+def _run_time_digests(
+    mimic_root: Path, model: str, info_document: Mapping[str, Any]
+) -> tuple[dict[str, str], dict[str, Path]]:
+    """The run-time inputs from ``simulation_info.yaml``'s parsed content and the package's data
+    files, read here: the mapping :func:`run_time_inputs` returns, and each data file's path.
+
+    Raises:
+        StoreError: If a data file cannot be read.
+    """
+    digests = {SIMULATION_INFO_ROLE: sha256_bytes(_canonical(info_document).encode("utf-8"))}
+    paths = _model_data_files(mimic_root, model)
+    for role, path in paths.items():
+        digests[role] = sha256_bytes(_read(path, "a model data file"))
+    return dict(sorted(digests.items())), paths
+
+
+def run_time_inputs(spec: CalibrationSpec) -> dict[str, str]:
+    """The run-time inputs of a spec's runs (see the module docstring): per role,
+    ``simulation_info`` and ``data:<path relative to the repository>`` for each data file of the
+    model package, its SHA-256, sorted by role. Reads only those files (no executable, no tree
+    files), so any reader of a stored run can call it.
+
+    Raises:
+        StoreError: If ``simulation_info.yaml`` cannot be read or parsed, a key repeats in one of
+            its mappings (naming the key), or a data file cannot be read.
+    """
+    mimic_root = Path(spec.repo_root).resolve()
+    info_path = _simulation_info_path(mimic_root, spec.simulation)
+    document = _parse_simulation_info(_read(info_path, "the simulation's metadata"), info_path)
+    return _run_time_digests(mimic_root, spec.model, document)[0]
+
+
+def _run_inputs_refusal(changes: Sequence[tuple[str, Any, str | None]]) -> str:
+    """The reason a key whose stored run records other run-time inputs (``changes``, from
+    :func:`changed_run_inputs`) is refused by the ``run`` command."""
+    return (
+        f"{RUN_INPUTS_CHANGED}: {describe_run_inputs(changes)}; the stored run was made "
+        "under other run-time inputs, so it is neither reused nor re-run: restore the "
+        "file, or use a new store (a different `store` in the spec)"
+    )
+
+
+def changed_run_inputs(
+    record: Mapping[str, Any] | None,
+    current: Mapping[str, str] | Callable[[], Mapping[str, str]],
+) -> list[tuple[str, Any, str | None]]:
+    """The run-time inputs in which a stored run's latest attempt differs from ``current``: each
+    role, sorted, with its recorded and current SHA-256 (None where one side has no such role).
+    The one comparison of run-time inputs: the ``run`` command, training, rescoring and
+    ``confirm`` all use it.
+
+    Empty when the latest attempt records no ``run_inputs`` (an unrecorded run, reused as before),
+    when there is no record, or when its attempts cannot be read (:func:`attempts_problem`; the
+    callers that act on a record report that first). A recorded ``run_inputs`` that is not a
+    mapping differs in every current role. ``current`` may be a callable, called only when the
+    latest attempt records ``run_inputs``, so an unrecorded store costs no hashing.
+    """
+    if not record or attempts_problem(record) is not None:
+        return []
+    attempt = record["attempts"][-1]
+    if RUN_INPUTS not in attempt:
+        return []
+    return compare_run_inputs(attempt[RUN_INPUTS], current() if callable(current) else current)
+
+
+def compare_run_inputs(
+    recorded: Any, current: Mapping[str, str]
+) -> list[tuple[str, Any, str | None]]:
+    """The roles in which two run-time input mappings differ, sorted, each with its recorded and
+    current SHA-256 (None where one side has no such role); a ``recorded`` that is not a mapping
+    differs in every current role. The comparison :func:`changed_run_inputs` makes of a stored
+    run, for a caller that holds two mappings (``confirm``'s two runs)."""
+    recorded = recorded if isinstance(recorded, Mapping) else {}
+    return [
+        (role, recorded.get(role), current.get(role))
+        for role in sorted(set(recorded) | set(current))
+        if recorded.get(role) != current.get(role)
+    ]
+
+
+def describe_run_inputs(changes: Sequence[tuple[str, Any, str | None]]) -> str:
+    """:func:`changed_run_inputs`'s answer for a message: each role with its recorded and current
+    SHA-256 shortened to 12 digits (``absent`` where it has none)."""
+
+    def short(value: Any) -> str:
+        return "absent" if value is None else str(value)[:12]
+
+    return "; ".join(
+        f"{role} recorded {short(recorded)}, now {short(now)}" for role, recorded, now in changes
+    )
+
+
 def _tree_files_read(merged_input: Mapping[str, Any], spec: CalibrationSpec) -> str:
     """What the runs' tree files are, for a message: the tree type, with the box's file range
     only for ``lhalo_binary`` (the one type whose files are a range)."""
@@ -547,22 +825,25 @@ def _tree_files_read(merged_input: Mapping[str, Any], spec: CalibrationSpec) -> 
 def prepare_inputs(spec: CalibrationSpec, hash_cache: Path | None = None) -> StoreInputs:
     """Read, hash and check every Mimic input of a command, before any run.
 
-    Every tree file the runs read (:func:`mimic_bench.capture.tree_files`) and the scale-factor
-    list are hashed into ``inputs_sha256`` (:func:`inputs_digest`). With ``hash_cache`` (the
-    store's :data:`INPUTS_HASH_CACHE`, which the caller passes only while it holds the store
-    lock), a tree file whose resolved path, size and modification time the cache holds is not read
-    again, and the cache is rewritten atomically when a file had to be hashed; it is the only file
-    this writes, and a failure to write it is not fatal (the computed hashes are used). Without
-    it, nothing is written and every tree file is read.
+    Every tree file the runs read (:func:`mimic_bench.capture.tree_files`) and the scale-factor list
+    are hashed into ``inputs_sha256`` (:func:`inputs_digest`), and the run-time inputs into
+    ``run_inputs`` (as :func:`run_time_inputs` hashes them, ``simulation_info.yaml`` read once for
+    both); each data file also joins ``files``, so the mid-command check covers it. With
+    ``hash_cache`` (the store's :data:`INPUTS_HASH_CACHE`, which the caller passes only while it
+    holds the store lock), a tree file whose resolved path, size and modification time the cache
+    holds is not read again, and the cache is rewritten atomically when a file had to be hashed; it
+    is the only file this writes, and a failure to write it is not fatal (the computed hashes are
+    used). Without it, nothing is written and every tree file is read.
 
     Args:
         spec: The loaded calibration spec.
         hash_cache: The hash cache's path, or None to hash every tree file and write nothing.
 
     Raises:
-        StoreError: If the executable is missing, a file cannot be read, the simulation's
-            ``input`` block is unreadable or names no scale-factor list, a tree file the runs read
-            is absent, or a tree file changed while it was hashed.
+        StoreError: If the executable is missing, a file cannot be read, ``simulation_info.yaml``
+            cannot be parsed or repeats a key, the simulation's ``input`` block is unreadable or
+            names no scale-factor list, a tree file the runs read is absent, or a tree file
+            changed while it was hashed.
         RunFileError: If the template cannot carry the spec's runs.
         TreeLayoutError: If the run's ``tree_type`` is one whose tree files the bench cannot name
             (:func:`mimic_bench.capture.tree_files`).
@@ -576,13 +857,14 @@ def prepare_inputs(spec: CalibrationSpec, hash_cache: Path | None = None) -> Sto
     template_bytes = _read(spec.template, "the run-file template")
     template = parse_template(template_bytes, spec.template)
     check_calibration_template(template, spec)
-    info_path = mimic_root / "simulations" / spec.simulation / "simulation_info.yaml"
+    info_path = _simulation_info_path(mimic_root, spec.simulation)
     info_bytes = _read(info_path, "the simulation's metadata")
+    info_document = _parse_simulation_info(info_bytes, info_path)
     try:
-        info_input = yaml.load(info_bytes.decode("utf-8"), Loader=yaml.BaseLoader)["input"]
+        info_input = info_document["input"]
         if not isinstance(info_input, dict):
             raise TypeError("input is not a mapping")
-    except (UnicodeDecodeError, yaml.YAMLError, KeyError, TypeError) as exc:
+    except (KeyError, TypeError) as exc:
         raise StoreError(f"{info_path}: cannot read the simulation's input block ({exc})") from exc
     run_input = dict(template.get("input") or {})
     run_input.update(first_file=str(spec.box.first_file), last_file=str(spec.box.last_file))
@@ -616,9 +898,20 @@ def prepare_inputs(spec: CalibrationSpec, hash_cache: Path | None = None) -> Sto
     }
     for name, path in helpers.paths.items():
         files[f"helper:{name}"] = {"path": str(path), "sha256": helpers.sha256[name]}
+    run_inputs, data_files = _run_time_digests(mimic_root, spec.model, info_document)
+    for role, path in data_files.items():
+        files[role] = {"path": str(path), "sha256": run_inputs[role]}
     inputs_sha256 = inputs_digest(tree_sha256, files["scale_factors"]["sha256"])
     return StoreInputs(
-        mimic_root, template, helpers, files, tree_directory, trees, tree_sha256, inputs_sha256
+        mimic_root,
+        template,
+        helpers,
+        files,
+        tree_directory,
+        trees,
+        tree_sha256,
+        inputs_sha256,
+        run_inputs,
     )
 
 
@@ -699,6 +992,64 @@ def key_fields(
 def run_key(fields: Mapping[str, Any]) -> str:
     """The run key: the SHA-256 of the canonical JSON of :func:`key_fields`."""
     return sha256_bytes(_canonical(dict(fields)).encode("utf-8"))
+
+
+RUN_FILE_FIELDS = (
+    "model",
+    "simulation",
+    "first_file",
+    "last_file",
+    "substeps",
+    "parameters",
+    "run_file_sha256",
+)
+"""The key fields a run file gives (:func:`key_fields` without the executable's and the inputs'
+hashes)."""
+
+KEY_DIFFERS = "key"
+"""What :func:`differing_key_fields` names when every field agrees but the record's key is not
+the run key of its fields."""
+
+
+def differing_key_fields(
+    spec: CalibrationSpec,
+    template: Mapping[str, Any],
+    parameter_values: Mapping[str, float],
+    substeps: int | None,
+    key: str,
+    fields: Mapping[str, Any],
+    *,
+    executable_sha256: str | None = None,
+    inputs_sha256: str | None = None,
+) -> list[str]:
+    """The names of the key fields in which a stored run differs from the run the spec and
+    template plan for a design row, sorted; empty when the run is that one.
+
+    The run file is rebuilt as :func:`plan_runs` builds it (``parameter_values`` and ``substeps``
+    as :func:`row_parameters` and the design row give them) and its key fields compared with
+    ``fields``, the record's. ``executable_sha256`` and ``inputs_sha256`` are what the run is
+    compared against; each left None is taken from ``fields``, so the run is not bound to it.
+    When every field agrees but ``key`` is not the run key of the rebuilt fields, the answer is
+    :data:`KEY_DIFFERS`.
+
+    Raises:
+        RunFileError: If the template cannot build the run file (see
+            :func:`~mimic_bench.runfile.build_calibration_run_file`).
+    """
+    document = build_calibration_run_file(
+        template, spec, parameter_values, substeps, OUTPUT_PLACEHOLDER
+    )
+    rebuilt = key_fields(
+        document,
+        fields.get("executable_sha256") if executable_sha256 is None else executable_sha256,
+        fields.get("inputs_sha256") if inputs_sha256 is None else inputs_sha256,
+    )
+    differing = sorted(
+        name for name in set(rebuilt) | set(fields) if rebuilt.get(name) != fields.get(name)
+    )
+    if not differing and run_key(rebuilt) != key:
+        return [KEY_DIFFERS]
+    return differing
 
 
 def row_parameters(spec: CalibrationSpec, row: Any) -> dict[str, float]:
@@ -801,19 +1152,66 @@ def verify_stored_run(
 # Records.
 
 
-def read_record(store: Path, key: str) -> dict | None:
-    """A key's ``record.json``, or None when it is absent or cannot be read at all (not a file,
-    not JSON, not an object, or another key's): a partial run, which the ``run`` command clears
-    and runs (:meth:`StoreCommand._run`). A record it returns may still hold attempts that cannot
-    be read (:func:`malformed_record`), which is another case: never cleared, never re-run."""
+def _load_record(store: Path, key: str) -> tuple[dict | None, str | None]:
+    """A key's record and the reason it is unreadable: ``(record, None)`` for a readable one,
+    ``(None, None)`` only when looking up ``record.json`` itself, without following a link, reports
+    that it does not exist, and ``(None, reason)`` for anything else (a directory, a dangling
+    link, a file that cannot be read, is not JSON, is not an object or is another key's, or a
+    lookup that failed for another reason)."""
     path = Path(store) / RUNS / key / RECORD
     try:
+        path.lstat()
+    except FileNotFoundError:
+        return None, None
+    except OSError as error:
+        return None, f"it cannot be looked up: {error.strerror or error}"
+    try:
         record = json.loads(path.read_text())
-    except (OSError, ValueError):
-        return None
-    if not isinstance(record, dict) or record.get("key") != key:
-        return None
-    return record
+    except OSError as error:
+        return None, f"it cannot be read: {error.strerror or error}"
+    except ValueError:
+        return None, "it is not valid JSON"
+    if not isinstance(record, dict):
+        return None, "it is not a JSON object"
+    if record.get("key") != key:
+        return None, "it names another key"
+    return record, None
+
+
+def read_record(store: Path, key: str) -> dict | None:
+    """A key's ``record.json``, or None when it is absent or cannot be read at all (not a file,
+    not JSON, not an object, or another key's). Callers that only want the record treat both as no
+    record; the ``run`` command tells them apart (:func:`_load_record`): only an absent record
+    is a partial run, which it clears and runs (:meth:`StoreCommand._run`). A record it returns may
+    still hold attempts that cannot be read (:func:`malformed_record`), which is another case:
+    never cleared, never re-run."""
+    return _load_record(store, key)[0]
+
+
+UNREADABLE_RECORD = "unreadable run record"
+"""The reason a present ``record.json`` that cannot be read is a failed key
+(:func:`unreadable_record`)."""
+
+
+def unreadable_record(store: Path, key: str, problem: str) -> str:
+    """The failure reason of a key whose ``record.json`` exists but cannot be read, for the
+    ``problem`` :func:`_load_record` gave. It starts ``unreadable run record: <path>`` and states
+    the remedy: records are written by temporary file and rename, so a present record that cannot
+    be read is corruption or a transient read error, and the key is never re-run (a new attempt
+    would overwrite it), even with ``--retry-failed``; the directory is archived by hand. A
+    problem that is an operating-system error adds that, if it was temporary, running the command
+    again reuses the key untouched."""
+    path = Path(store) / RUNS / key / RECORD
+    temporary = (
+        "; if the error was temporary, run the command again (the key is reused untouched)"
+        if problem.startswith("it cannot be ")
+        else ""
+    )
+    return (
+        f"{UNREADABLE_RECORD}: {path} ({problem}); its history cannot be read, so the key is "
+        f"never re-run: archive {path.parent} by hand (move it out of the store) to run it again"
+        f"{temporary}"
+    )
 
 
 MALFORMED_RECORD = "malformed run record"
@@ -1538,6 +1936,32 @@ class StoreCommand:
             self.fatal.append(message)
         self.runner.halt(message, kill=False)
 
+    def refuse_changed_run_inputs(self, planned: Sequence[PlannedRun]) -> list[str]:
+        """Before any key is dispatched: halt the runner (:meth:`_halt`) for each planned key
+        whose stored latest attempt records other run-time inputs than the command's, as
+        :meth:`process` would refuse it, so that no key is run or reduced when the command will
+        exit 2 on such a key, whatever order the keys are processed in. Each such key's reason
+        (the one :meth:`process` reports for it) is a command error; the keys are then processed
+        as usual: each refused key is reported with its changed roles, each key that needs a run
+        or a reduction is reported ``not run``, and stored keys are judged and reported. A record
+        that cannot be read, or whose attempts cannot be read, is left to :meth:`process`.
+
+        Returns:
+            The refused keys, in planned order (empty when none).
+        """
+        refused = []
+        for key in dict.fromkeys(entry.key for entry in planned):
+            record, problem = _load_record(self.store, key)
+            if record is None or problem is not None:
+                continue
+            if malformed_record(self.store, key, record) is not None:
+                continue
+            changes = changed_run_inputs(record, self.inputs.run_inputs)
+            if changes:
+                self._halt(_run_inputs_refusal(changes))
+                refused.append(key)
+        return refused
+
     def failed_here(self, record: Mapping[str, Any]) -> bool:
         """Whether a key failed for this command, judged from its latest attempt only: that
         attempt is ``failed`` and either failed by its run (``failed_reduction`` is None) or its
@@ -1570,17 +1994,43 @@ class StoreCommand:
     def process(self, planned: PlannedRun) -> Outcome:
         """Bring one key to a verified run reduced under the command's reducer set.
 
-        A record :func:`read_record` cannot read at all is a partial run, cleared and run
-        (:meth:`_run`). A readable record whose attempts cannot be read
+        A key whose ``record.json`` is absent is a partial run, cleared and run (:meth:`_run`). A
+        ``record.json`` that exists but cannot be read (:func:`unreadable_record`) is a failed key,
+        reported with its reason, never re-run (with ``--retry-failed`` too) and left, with the
+        rest of the key's directory, unchanged. A readable record whose attempts cannot be read
         (:func:`malformed_record`) is a failed key, reported with its reason, never re-run (with
         ``--retry-failed`` too) and left byte-unchanged: a new attempt would append to, or
-        overwrite, a history that cannot be read."""
-        record = read_record(self.store, planned.key)
+        overwrite, a history that cannot be read. A record whose latest attempt records other
+        run-time inputs than the command's (:func:`changed_run_inputs`) is a failed key, naming
+        each changed role, never re-run, reduced or rewritten (with ``--retry-failed`` too), and
+        its reason is also one of the command's errors (``fatal``, so :attr:`SetRun.errors`
+        names it) that halts the runner: no further run starts, while stored keys are still
+        judged and reported (:meth:`refuse_changed_run_inputs` has already halted it before any
+        key was dispatched; this is the per-key backstop); one that records none is judged by
+        the rules that follow, as before."""
+        record, problem = _load_record(self.store, planned.key)
+        if problem is not None:
+            return Outcome(
+                planned.key,
+                "failed",
+                [f"{planned.key}: {unreadable_record(self.store, planned.key, problem)}"],
+            )
         if record is None:
             return self._run(planned, None, None)
         malformed = malformed_record(self.store, planned.key, record)
         if malformed is not None:
             return Outcome(planned.key, "failed", [f"{planned.key}: {malformed}"])
+        changes = changed_run_inputs(record, self.inputs.run_inputs)
+        if changes:
+            reason = _run_inputs_refusal(changes)
+            # Also a command error that starts no further run: a key with no record run now
+            # would be recorded under the changed inputs and refused for good once the file is
+            # restored. Stored keys are still judged and reported, and a caller that treats a
+            # failed key as a failed model run (the benchmark's search) stops on the error.
+            # :meth:`refuse_changed_run_inputs` has halted the runner before any key was
+            # dispatched; this is the per-key backstop (a record written since).
+            self._halt(reason)
+            return Outcome(planned.key, "failed", [f"{planned.key}: {reason}"])
         status = latest_status(record)
         output = self.store / OUTPUT / planned.key
         failures = "; ".join(record["attempts"][-1].get("failures") or []) or status
@@ -1720,23 +2170,39 @@ class StoreCommand:
         return Outcome(planned.key, "reduced")
 
     def _run(self, planned: PlannedRun, record: dict | None, reason: str | None) -> Outcome:
-        """Run Mimic for a key as a new attempt, then verify, check, reduce and record it.
+        """Run Mimic for a key as a new attempt, then verify, check, reduce and record it. The
+        attempt records the command's run-time inputs under ``run_inputs``.
 
-        ``record`` None is a key with no readable record: a leftover run directory is cleared
-        first. A record whose attempts cannot be read (:func:`malformed_record`) is never run
-        here (:meth:`process` reports it failed); this refuses it again, writing nothing."""
+        ``record`` None is a key with no ``record.json``: a leftover run directory is cleared
+        first, but only when this function's own lookup confirms ``record.json`` absent; one that
+        exists, readable or not (:func:`unreadable_record`), is never cleared, run or rewritten.
+        A record whose attempts cannot be read (:func:`malformed_record`) is never run here
+        (:meth:`process` reports it failed); this refuses it again, writing nothing."""
         key = planned.key
         if record is not None:
             malformed = malformed_record(self.store, key, record)
             if malformed is not None:
                 return Outcome(key, "failed", [f"{key}: {malformed}"])
+        if record is None:
+            found, problem = _load_record(self.store, key)
+            if problem is not None:
+                return Outcome(
+                    key, "failed", [f"{key}: {unreadable_record(self.store, key, problem)}"]
+                )
+            if found is not None:
+                path = self.store / RUNS / key / RECORD
+                return Outcome(
+                    key,
+                    "failed",
+                    [f"{key}: {path} exists, so nothing was cleared or run; run the command again"],
+                )
         messages = [f"{key}: {reason}"] if reason else []
         if self.runner.reason is not None:
             return Outcome(key, "failed", [*messages, f"{key}: not run: {self.runner.reason}"])
         run_directory = self.store / RUNS / key
         output = self.store / OUTPUT / key
         if record is None:
-            if run_directory.exists():  # a partial run from an interrupted command
+            if run_directory.exists():  # a partial run: record.json confirmed absent above
                 shutil.rmtree(run_directory)
             record = _new_record(planned)
         if output.exists():  # never trusted: a leftover or superseded output
@@ -1753,7 +2219,10 @@ class StoreCommand:
         document, run_bytes = self._stored_run_file(planned, output)
         run_file = run_directory / "run.yaml"
         _write_atomic(run_file, run_bytes)
-        attempt: dict[str, Any] = {"started_utc": _utc_now()}
+        attempt: dict[str, Any] = {
+            "started_utc": _utc_now(),
+            RUN_INPUTS: dict(self.inputs.run_inputs),
+        }
         started = time.monotonic()
         exit_status = None
         failures: list[str] = []
@@ -1992,7 +2461,8 @@ class SetRun:
         keys: Each key's :class:`KeyOutcome`.
         interrupted: Whether SIGINT or SIGTERM halted the command.
         errors: The command's fatal errors (an input changed during it, a commit or version
-            mismatch), each reported as ``error: ...``.
+            mismatch, a stored run made under other run-time inputs), each reported as
+            ``error: ...``.
         planned_with: What the command planned its run keys with: ``executable_sha256``,
             ``inputs_sha256`` and ``reducer_set_identity``.
     """
@@ -2025,6 +2495,7 @@ def run_set(
     retry_failed: bool = False,
     reuse_failures: bool = False,
     expected_planned_with: Mapping[str, str] | None = None,
+    expected_run_inputs: Mapping[str, str] | None = None,
     report: Callable[[str], None] = print,
 ) -> SetRun:
     """The ``run`` command on an already loaded spec, in-process: what :func:`run_command` does
@@ -2043,7 +2514,16 @@ def run_set(
     With ``expected_planned_with`` (the ``executable_sha256``, ``inputs_sha256`` and
     ``reducer_set_identity`` a caller requires, as :attr:`SetRun.planned_with` reports them) the
     command is refused (:class:`PlannedKeysChanged`) right after the inputs are hashed, before any
-    key is planned or run, when any differs; None (the ``run`` command) checks nothing.
+    key is planned or run, when any differs; None (the ``run`` command) checks nothing. With
+    ``expected_run_inputs`` (the run-time inputs a caller read, :attr:`StoreInputs.run_inputs`)
+    the command is refused the same way, at the same point, when the run-time inputs it reads
+    differ from them (:func:`compare_run_inputs`, naming each role), so no run is made under
+    inputs the caller did not read (``confirm``'s run against its reference run).
+
+    Once the keys are planned, and before any is dispatched, a planned key whose stored run records
+    other run-time inputs halts the command (:meth:`StoreCommand.refuse_changed_run_inputs`): no key
+    is run or reduced, each refused key is reported with its changed roles, and the status is
+    :data:`EXIT_ERROR`.
 
     Raises:
         As :func:`run_command`, but for the spec's loading.
@@ -2072,6 +2552,7 @@ def run_set(
                 report,
                 reuse_failures,
                 expected_planned_with,
+                expected_run_inputs,
             )
     finally:
         for signum, handler in previous.items():
@@ -2097,6 +2578,7 @@ def _run_locked(
     report: Callable[[str], None],
     reuse_failures: bool = False,
     expected: Mapping[str, str] | None = None,
+    expected_run_inputs: Mapping[str, str] | None = None,
 ) -> tuple[int, SobolDesign, list[PlannedRun], list[Outcome], tuple[str, ...], dict[str, str]]:
     """The body of :func:`run_set`, with the store locked: the exit status, the design, the
     planned runs, each key's outcome, the fatal errors and what the keys were planned with. A
@@ -2121,6 +2603,14 @@ def _run_locked(
                 f"set {set_name}: its run keys would be planned with another {'; '.join(changed)} "
                 "than expected (a rebuild, changed tree files or a reducer edit); nothing was run"
             )
+    if expected_run_inputs is not None:
+        moved = compare_run_inputs(expected_run_inputs, inputs.run_inputs)
+        if moved:
+            raise PlannedKeysChanged(
+                f"set {set_name}: its runs would read other run-time inputs than expected "
+                f"({describe_run_inputs(moved)}; a file changed since the caller read it); "
+                "nothing was run: restore the file, or run again"
+            )
     manifest = StoreManifest(spec.store)
     design = store_design(spec, set_name, keep, report)
     planned = plan_runs(
@@ -2129,6 +2619,8 @@ def _run_locked(
     command = StoreCommand(
         spec, inputs, identity, timeout_s, runner, manifest, retry_failed, reuse_failures
     )
+    # Decided before the pool starts, so no key is run in an order that reaches a refused key late.
+    command.refuse_changed_run_inputs(planned)
     report(
         f"store {spec.store}: set {set_name}, {len(design.rows)} rows, {len(planned)} runs, "
         f"reducer set {identity[:12]}, inputs {inputs.inputs_sha256[:12]}, "
@@ -2298,11 +2790,15 @@ def run_round(
     without a new attempt and adds no rows, here as set by set.
 
     A key that fails (or a Python exception raised while processing it) fails only its rows: it
-    is :data:`KEY_FAILED` in each set mapping to it, never in ``errors``, and the round goes on.
-    A set's ``status`` is :func:`run_set`'s rule over its own keys (:data:`EXIT_OK` unless one of
-    them failed, or the round has a fatal error or was interrupted); the round's own
-    ``status`` is :data:`EXIT_ERROR` when any key failed. A fatal error (an input changed during
-    the round, a commit or version mismatch) is in every set's ``errors``.
+    is :data:`KEY_FAILED` in each set mapping to it, not in ``errors``, and the round goes on;
+    the exception is a key refused because its stored run was made under other run-time inputs,
+    which is also a fatal error, found among the round's keys before any is dispatched, so the
+    round runs or reduces no key. A set's ``status`` is
+    :func:`run_set`'s rule over its own keys (:data:`EXIT_OK` unless one of them failed, or the
+    round has a fatal error or was interrupted); the round's own ``status`` is
+    :data:`EXIT_ERROR` when any key failed. A fatal error (an input changed during the round, a
+    commit or version mismatch, a stored run made under other run-time inputs) is in every set's
+    ``errors``.
 
     Args:
         spec: The loaded calibration spec, whose ``store`` is used.
@@ -2479,6 +2975,8 @@ def _round_locked(
     command = StoreCommand(
         spec, inputs, identity, timeout_s, runner, manifest, False, reuse_failures
     )
+    # As in run_set: decided before the pool starts.
+    command.refuse_changed_run_inputs(planned)
     report(
         f"store {spec.store}: round of {len(sets)} sets ({names}), "
         f"{sum(len(design.rows) for design in designs)} rows, {len(planned)} runs, "

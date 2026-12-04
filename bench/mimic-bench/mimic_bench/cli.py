@@ -61,13 +61,16 @@ Stages:
                     region should use a new ``--seed`` (the same seed draws the same sample points,
                     which can repeat earlier waves' run keys). A refused wave stores neither set.
                     With ``--posterior [--walkers N] [--ess 1000] [--min-draws 200000]
-                    [--max-steps 60000] [--posterior-seed 0] [--truth FILE]`` it also samples the
+                    [--max-steps 300000] [--posterior-seed 0] [--truth FILE]`` it also samples the
                     posterior inside the region with an affine-invariant ensemble (stretch-move)
                     sampler (:mod:`mimic_bench.posterior`), the searched parameters and the inert
                     coordinate (sampled flat on its unit range, where the region conditions it),
-                    writes ``posterior.json`` and ``posterior-draws.npz`` beside ``region.json``,
-                    and prints each sampled coordinate's ESS, intervals, any shortfall and, with
-                    ``--truth``, its CDF value on the whole chain and each half.
+                    until every sampled coordinate converges (its ESS at ``--ess``, the retained
+                    chain at least 50 autocorrelation times, its split R-hat at most 1.1) and the
+                    retained draws reach ``--min-draws``, or ``--max-steps``; writes
+                    ``posterior.json`` and ``posterior-draws.npz`` beside ``region.json``, and
+                    prints each sampled coordinate's ESS, split R-hat, intervals, any shortfall
+                    and, with ``--truth``, its CDF value on the whole chain and each half.
     benchmark       Run three searches on the real model inside a region, each a particle swarm
                     followed by trust-region regression polishes of ``--starts`` of its own
                     points, and write the best point with its consistency label, score breakdown
@@ -163,11 +166,12 @@ no template ``SubSteps`` to default to, ``--n`` not a power of two, a seed above
 store); 2 otherwise (a usage mistake, a negative seed, ``--draws`` below 2 or ``--n`` or
 ``--substeps`` below 1 among them, an unexpected exception). ``region`` exits 0 when the region is
 written (and the wave stored and the posterior written when asked), an empty region and a posterior
-short of its ESS target or minimum draws included; 1 for a refused input (an invalid calibration
-spec, parameter metadata or fit definition, a check definition given as the fit definition among
-them, a refused extension file, a store that does not exist, an unknown or altered emulator, an
-emulator whose recorded reducer set differs from the spec's current one or whose inputs are not the
-spec's, training data whose identity is not the emulator's recorded one, no usable masked column,
+that has not converged within ``--max-steps`` included; 1 for a refused input (an invalid
+calibration spec, parameter metadata or fit definition, a check definition given as the fit
+definition among them, a refused extension file, a store that does not exist, an unknown or
+altered emulator, an emulator whose recorded reducer set differs from the spec's current one or
+whose inputs are not the spec's, training data whose identity is not the emulator's recorded
+one, no usable masked column,
 ``--substeps`` refused as for ``sensitivity``, ``--n`` not a power of two, a seed above 2**32 - 1,
 ``--inert`` outside [0, 1], a region already written with these settings (refused before the sample
 is computed), a ``--previous`` region that is unreadable, of another fit definition or SubSteps, or

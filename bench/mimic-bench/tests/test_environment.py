@@ -50,14 +50,20 @@ def git_head() -> str | None:
         return None
 
 
+def git_subcommand(arguments: list) -> str:
+    """The git subcommand of an argument list: its first argument after ``-C <dir>`` that is not
+    a global option."""
+    return next(argument for argument in arguments[3:] if not argument.startswith("--"))
+
+
 def fake_git(outputs: dict):
-    """A ``subprocess.run`` stand-in answering each git subcommand from ``outputs`` (its first
-    argument after ``-C <dir>``), recording every argument list it is called with."""
+    """A ``subprocess.run`` stand-in answering each git subcommand from ``outputs``
+    (:func:`git_subcommand`), recording every argument list it is called with."""
     calls = []
 
     def run(arguments, **options):
         calls.append(list(arguments))
-        return subprocess.CompletedProcess(arguments, 0, outputs[arguments[3]], "")
+        return subprocess.CompletedProcess(arguments, 0, outputs[git_subcommand(arguments)], "")
 
     return run, calls
 
@@ -153,9 +159,13 @@ class TestGitState(CacheIsolated):
         self.assertEqual((bench["commit"], bench["local_changes"]), ("a" * 40, False))
         for arguments in calls:
             self.assertEqual(arguments[:3], ["git", "-C", str(PACKAGE_DIRECTORY)])
-        status = next(arguments for arguments in calls if arguments[3] == "status")
-        self.assertIn("--untracked-files=all", status)
-        self.assertEqual(status[-2:], ["--", "."])
+        status = next(arguments for arguments in calls if git_subcommand(arguments) == "status")
+        # --no-optional-locks is git's global option, so it precedes the subcommand: the status
+        # never takes the index lock or rewrites the index.
+        self.assertEqual(
+            status[3:],
+            ["--no-optional-locks", "status", "--porcelain", "--untracked-files=all", "--", "."],
+        )
 
     def test_an_untracked_or_modified_file_is_a_local_change(self):
         for line in ("?? mimic_bench/new.py\n", " M README.md\n"):

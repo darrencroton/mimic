@@ -22,11 +22,13 @@ was built for another model or simulation.
 
 import contextlib
 import decimal
+import errno
 import hashlib
 import io
 import json
 import math
 import os
+import shutil
 import signal
 import subprocess
 import sys
@@ -54,6 +56,7 @@ from common import (  # noqa: E402
     FAKE_MIMIC_MODE,
     FAKE_MIMIC_RUNS,
     MALFORMED_ATTEMPTS,
+    REPO_ROOT,
     class_tmp_path,
     design_units,
     fake_calibration_mimic_script,
@@ -86,16 +89,21 @@ from mimic_bench.store import (  # noqa: E402
     INPUTS_HASH_CACHE,
     MALFORMED_RECORD,
     OUTPUT_PLACEHOLDER,
+    RUN_FILE_FIELDS,
     SET_NAME_PATTERN,
+    UNREADABLE_RECORD,
     StoreLock,
     StoreLockedError,
+    differing_key_fields,
     key_fields,
     plan_runs,
+    row_parameters,
     run_key,
     store_proposed_design,
     stored_design,
     verify_stored_run,
 )
+from mimic_bench.training import training_data  # noqa: E402
 
 MINI_SPEC = Path(__file__).resolve().parent / "specs" / "mini-store-test.yaml"
 """The test calibration spec: sage16 on mini-Millennium files 0-7, ``smf_z0`` and ``sfrd``."""
@@ -364,6 +372,36 @@ class TestRunFiles(StoreCase):
 
 class TestStoreRules(StoreCase):
     """Layout, reuse, re-runs, deletion and keep."""
+
+    def test_every_record_carries_every_field_the_plan_gives(self):
+        """Each record the command writes holds, for its key, every key field the plan gives
+        (training and rescoring check a record against the plan, and a record without the run
+        file's fields is not checked), equal to the plan's, and
+        :func:`~mimic_bench.store.differing_key_fields` finds nothing differing in it."""
+        status, out, err = self.command()
+        self.assertEqual(status, 0, out + err)
+        spec = self.spec()
+        template = parse_template(spec.template.read_bytes(), spec.template)
+        design = sobol_design(spec, "test")
+        planned = self.planned(spec)
+        self.assertEqual(sorted(run.key for run in planned), self.keys())
+        rows = {row.row_id: row for row in design.rows}
+        for run in planned:
+            fields = self.record(run.key)["key_fields"]
+            self.assertEqual(fields, run.fields)
+            self.assertTrue(set(run.fields) >= set(RUN_FILE_FIELDS))
+            row = rows[run.rows[0][1]]
+            self.assertEqual(
+                differing_key_fields(
+                    spec,
+                    template,
+                    row_parameters(spec, row),
+                    int(row.value("SubSteps")),
+                    run.key,
+                    fields,
+                ),
+                [],
+            )
 
     def test_a_first_command_runs_records_reduces_and_deletes_raw_output(self):
         status, out, err = self.command()
@@ -1293,8 +1331,9 @@ class TestTreeTypeRefusals(StoreCase):
 class TestMalformedRecords(StoreCase):
     """R13: a readable record whose attempts cannot be read is a failed key, named, at every read
     of the run command: never re-run (with or without --retry-failed), its record byte-unchanged,
-    the command exiting 2; a record that cannot be read at all stays a partial run, cleared and
-    run (test_a_leftover_output_and_a_partial_run_directory_are_replaced)."""
+    the command exiting 2. A record that cannot be read at all is another failed key
+    (TestUnreadableRecords); only an absent one is a partial run, cleared and run
+    (test_a_leftover_output_and_a_partial_run_directory_are_replaced)."""
 
     def test_known_bad_each_shape_is_a_failed_key_never_rerun(self):
         status, out, _ = self.command()
@@ -1353,6 +1392,198 @@ class TestMalformedRecords(StoreCase):
         good = {"attempts": [{"status": "verified", "failures": []}]}
         self.assertIsNone(store_module.attempts_problem(good))
         self.assertEqual(store_module.latest_status(good), "verified")
+
+
+class TestUnreadableRecords(StoreCase):
+    """A ``record.json`` that exists but cannot be read is a failed key, named, never re-run (with
+    or without --retry-failed), the key's directory unchanged, the command exiting 2: only a
+    confirmed-absent record is a partial run, cleared and run."""
+
+    SHAPES = ("truncated", "not an object", "another key's", "a directory", "a dangling link")
+
+    def put(self, path: Path, key: str, shape: str) -> None:
+        """Replace ``path`` with a record of ``shape``."""
+        if path.is_symlink() or path.is_file():
+            path.unlink()
+        elif path.is_dir():
+            path.rmdir()
+        if shape == "truncated":
+            path.write_text('{"key": "' + key + '", "attempts": [{"status": "ver')
+        elif shape == "not an object":
+            path.write_text("[1, 2, 3]")
+        elif shape == "another key's":
+            path.write_text(json.dumps({"key": "f" * 64, "attempts": []}))
+        elif shape == "a directory":
+            path.mkdir()
+        else:
+            path.symlink_to(path.parent / "absent-target.json")
+
+    @staticmethod
+    def snapshot(directory: Path) -> dict[str, bytes | None]:
+        """Every path under ``directory`` with its bytes: a link by its target, a directory None."""
+        found: dict[str, bytes | None] = {}
+        for path in sorted(directory.rglob("*")):
+            name = str(path.relative_to(directory))
+            if path.is_symlink():
+                found[name] = os.readlink(path).encode()
+            else:
+                found[name] = None if path.is_dir() else path.read_bytes()
+        return found
+
+    def test_known_bad_each_shape_is_a_failed_key_never_rerun_or_deleted(self):
+        status, out, _ = self.command()
+        self.assertEqual(status, 0, out)
+        bad, good = self.keys()
+        directory = self.store / "runs" / bad
+        path = directory / "record.json"
+        original = path.read_bytes()
+        runs = self.runs_logged()
+        for shape in self.SHAPES:
+            self.put(path, bad, shape)
+            before = self.snapshot(directory)
+            for extra in ((), ("--retry-failed",)):
+                with self.subTest(shape=shape, extra=extra):
+                    status, out, err = self.command(*extra)
+                    self.assertEqual(status, 2, out + err)
+                    self.assertIn(f"{bad}: {UNREADABLE_RECORD}: {path} (", out)
+                    self.assertIn(f"archive {directory} by hand", out)
+                    self.assertIn("reused 1, reduced from kept output 0, run 0, failed 1", out)
+                    self.assertNotIn("internal error", err)
+                    self.assertEqual(self.snapshot(directory), before)
+                    self.assertEqual(self.runs_logged(), runs)
+                    self.assertEqual(self.record(good)["attempts"][-1]["status"], "verified")
+                    self.assertIsNone(store_module.read_record(self.store, bad))
+        self.put(path, bad, "a directory")
+        path.rmdir()
+        path.write_bytes(original)
+        status, out, _ = self.command()
+        self.assertEqual(status, 0, out)
+        self.assertIn("reused 2", out)
+
+    @contextlib.contextmanager
+    def failed_lookup(self, key: str, *, enabled: bool = True):
+        """Make looking up the key's ``record.json`` fail with EIO (the file stays on disk)."""
+        real = Path.lstat
+
+        def failing(path, *args, **kwargs):
+            if enabled and path.name == "record.json" and path.parent.name == key:
+                raise OSError(errno.EIO, "Input/output error")
+            return real(path, *args, **kwargs)
+
+        with mock.patch.object(Path, "lstat", failing):
+            yield
+
+    def test_run_does_not_delete_a_directory_whose_record_exists(self):
+        """Called directly with no record, ``_run`` clears only a confirmed-absent record: an
+        unreadable or an intact one leaves the directory byte-unchanged and fails the key."""
+        self.command()
+        bad = self.keys()[0]
+        directory = self.store / "runs" / bad
+        path = directory / "record.json"
+        intact = path.read_bytes()
+        planned = next(p for p in self.planned() if p.key == bad)
+        command = mock.Mock(store=self.store)
+        command.runner.reason = None
+        command.runner.start.side_effect = AssertionError("a run must not start")
+        for shape in ("truncated", "intact", "lookup fails"):
+            with self.subTest(shape=shape):
+                if shape == "truncated":
+                    self.put(path, bad, shape)
+                elif shape == "intact":
+                    path.unlink()
+                    path.write_bytes(intact)
+                before = self.snapshot(directory)
+                with self.failed_lookup(bad, enabled=shape == "lookup fails"):
+                    outcome = store_module.StoreCommand._run(command, planned, None, None)
+                self.assertEqual(outcome.action, "failed")
+                self.assertIn(str(path), outcome.messages[0])
+                self.assertEqual(self.snapshot(directory), before)
+
+    def test_one_transient_read_error_deletes_and_runs_nothing(self):
+        self.command()
+        bad = self.keys()[0]
+        directory = self.store / "runs" / bad
+        (directory / "sentinel").write_text("must survive")
+        before = self.snapshot(directory)
+        runs = self.runs_logged()
+        real = Path.read_text
+
+        def flaky(failing: int, reads: list, raised: list):
+            """Fail the ``failing``-th read of the record: the executor's scan is the first, the
+            scan for changed run-time inputs before any key is dispatched the second, the key's
+            own lookup (:meth:`StoreCommand.process`) the third."""
+
+            def read_text(path, *args, **kwargs):
+                if path.name == "record.json" and path.parent.name == bad:
+                    reads.append(path)
+                    if len(reads) == failing:
+                        raised.append(path)
+                        raise OSError(errno.EMFILE, "Too many open files")
+                return real(path, *args, **kwargs)
+
+            return read_text
+
+        # Failing in the key's own lookup: a failed key, nothing deleted or run.
+        raised = []
+        with mock.patch.object(Path, "read_text", flaky(3, [], raised)):
+            status, out, err = self.command()
+        self.assertEqual(raised, [directory / "record.json"])
+        self.assertEqual(status, 2, out + err)
+        self.assertIn(f"{bad}: {UNREADABLE_RECORD}", out)
+        self.assertEqual(self.snapshot(directory), before)
+        self.assertEqual(self.runs_logged(), runs)
+        # Failing in the scan before dispatch: the record is left to the key's own lookup, which
+        # reads it and reuses the key.
+        raised = []
+        with mock.patch.object(Path, "read_text", flaky(2, [], raised)):
+            status, out, err = self.command()
+        self.assertEqual(raised, [directory / "record.json"])
+        self.assertEqual(status, 0, out + err)
+        self.assertIn("reused 2", out)
+        self.assertEqual(self.snapshot(directory), before)
+        self.assertEqual(self.runs_logged(), runs)
+        status, out, _ = self.command()
+        self.assertEqual(status, 0, out)
+        self.assertIn("reused 2", out)
+
+    def test_a_failed_lookup_of_the_record_deletes_and_runs_nothing(self):
+        self.command()
+        bad = self.keys()[0]
+        directory = self.store / "runs" / bad
+        (directory / "sentinel").write_text("must survive")
+        before = self.snapshot(directory)
+        runs = self.runs_logged()
+        with self.failed_lookup(bad):
+            status, out, err = self.command("--retry-failed")
+        self.assertEqual(status, 2, out + err)
+        self.assertIn(f"{bad}: {UNREADABLE_RECORD}: {directory / 'record.json'} (", out)
+        self.assertIn("Input/output error", out)
+        self.assertIn("if the error was temporary, run the command again", out)
+        self.assertEqual(self.snapshot(directory), before)
+        self.assertEqual(self.runs_logged(), runs)
+
+    def test_training_data_treats_an_unreadable_record_as_no_record(self):
+        self.command()
+        bad = self.keys()[0]
+        path = self.store / "runs" / bad / "record.json"
+
+        def view():
+            data = training_data(self.spec(), self.store, ["test"])
+            return [run.key for run in data.runs], data.X.tolist(), data.excluded
+
+        self.put(path, bad, "truncated")
+        unreadable = view()
+        path.unlink()
+        self.assertEqual(view(), unreadable)
+
+    def test_an_absent_record_is_still_a_partial_run(self):
+        self.command()
+        bad = self.keys()[0]
+        path = self.store / "runs" / bad / "record.json"
+        path.unlink()
+        status, out, _ = self.command()
+        self.assertEqual(status, 0, out)
+        self.assertIsNotNone(store_module.read_record(self.store, bad))
 
 
 class TestFailedKeys(StoreCase):
@@ -1687,6 +1918,465 @@ class TestFailedKeys(StoreCase):
             record = self.record(key)
             self.assertEqual([a["status"] for a in record["attempts"]], ["verified", "verified"])
             self.assertEqual(len(record["reductions"]), 2)
+
+
+DATA_FILE = "models/sage16/modules/cooling/CoolFunctions/solar.cie"
+"""A model package data file the run-time input tests write into the fake root."""
+
+NOT_DATA_FILES = (
+    "models/sage16/modules/cooling/cooling.c",
+    "models/sage16/modules/cooling/cooling.h",
+    "models/sage16/modules/cooling/README.md",
+    "models/sage16/modules/cooling/CoolFunctions/ABOUT.txt",
+    "models/sage16/modules/cooling/helper.py",
+    "models/sage16/modules/cooling/module_info.yaml",
+    "models/sage16/modules/_tests/table.cie",
+    "models/sage16/modules/cooling/__pycache__/table.cie",
+    "models/sage16/modules/.DS_Store",
+    "models/sage16/modules/cooling/.hidden/table.cie",
+)
+"""Files below the package's ``modules/`` that are not run-time data: sources, documentation,
+metadata, test files and hidden files."""
+
+
+class TestRunTimeInputs(StoreCase):
+    """The files a run reads that its key does not hash: ``simulation_info.yaml`` (by its parsed
+    content) and the model package's data files (by their bytes). Each new attempt records them
+    under ``run_inputs``; a key whose latest attempt records other ones is a failed key, named,
+    never re-run, reduced or rewritten; a record that records none is reused as before."""
+
+    INFO = "simulations/mini-millennium/simulation_info.yaml"
+
+    def info_path(self) -> Path:
+        return self.root / self.INFO
+
+    def edit_info(self, old: str, new: str) -> None:
+        text = self.info_path().read_text()
+        self.assertIn(old, text)
+        self.info_path().write_text(text.replace(old, new, 1))
+
+    def record_bytes(self) -> dict[str, bytes]:
+        return {
+            key: (self.store / "runs" / key / "record.json").read_bytes() for key in self.keys()
+        }
+
+    def write_package_files(self) -> None:
+        for relative in (DATA_FILE, *NOT_DATA_FILES):
+            path = self.root / relative
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(f"{relative}\n")
+
+    def assert_refused(self, roles: list[str], recorded: dict, current: dict) -> None:
+        """A run, with and without --retry-failed, refuses every key naming each role with its
+        recorded and current hashes, runs nothing and leaves every record byte-unchanged."""
+        before = self.record_bytes()
+        runs = self.runs_logged()
+        for extra in ((), ("--retry-failed",)):
+            with self.subTest(extra=extra):
+                status, out, err = self.command(*extra)
+                self.assertEqual(status, 2, out + err)
+                for key in self.keys():
+                    self.assertIn(f"{key}: {store_module.RUN_INPUTS_CHANGED}: ", out)
+                for role in roles:
+                    self.assertIn(
+                        f"{role} recorded {recorded[role][:12]}, now {current[role][:12]}", out
+                    )
+                self.assertIn("made under other run-time inputs", out)
+                self.assertIn("restore the file, or use a new store", out)
+                self.assertIn(f"error: {store_module.RUN_INPUTS_CHANGED}: ", out)
+                self.assertIn("reused 0, reduced from kept output 0, run 0, failed 2", out)
+                self.assertEqual(self.runs_logged(), runs)
+                self.assertEqual(self.record_bytes(), before)
+
+    def test_an_edited_value_refuses_each_key_and_restoring_the_file_reuses_them(self):
+        status, out, _ = self.command()
+        self.assertEqual(status, 0, out)
+        recorded = store_module.run_time_inputs(self.spec())
+        self.assertEqual(list(recorded), ["simulation_info"])  # the fake package has no data
+        for key in self.keys():
+            record = self.record(key)
+            self.assertEqual(record["record_version"], store_module.RECORD_VERSION)
+            self.assertEqual(record["attempts"][-1][store_module.RUN_INPUTS], recorded)
+        self.assertEqual(store_module.RECORD_VERSION, 2)
+        original = self.info_path().read_bytes()
+        self.edit_info("omega_matter: 0.25", "omega_matter: 0.26")
+        current = store_module.run_time_inputs(self.spec())
+        self.assertNotEqual(current, recorded)
+        self.assert_refused(["simulation_info"], recorded, current)
+        self.info_path().write_bytes(original)
+        status, out, _ = self.command()
+        self.assertEqual(status, 0, out)
+        self.assertIn("reused 2", out)
+
+    def test_a_comment_or_layout_edit_refuses_nothing(self):
+        self.assertEqual(self.command()[0], 0)
+        recorded = store_module.run_time_inputs(self.spec())
+        before = self.record_bytes()
+        self.edit_info("# mini-Millennium", "# An edited comment\n\n# mini-Millennium")
+        self.edit_info("omega_matter: 0.25", "omega_matter:    0.25   # matter density")
+        self.edit_info("  box_size:\n", "\n  box_size:   \n")
+        self.assertEqual(store_module.run_time_inputs(self.spec()), recorded)
+        status, out, _ = self.command()
+        self.assertEqual(status, 0, out)
+        self.assertIn("reused 2", out)
+        self.assertEqual(self.record_bytes(), before)
+
+    def test_a_repeated_key_is_refused_naming_it(self):
+        spec = self.spec()  # loaded first: the spec's own loader refuses a repeated key too
+        self.edit_info("    hubble_h: 0.73\n", "    hubble_h: 0.73\n    omega_matter: 0.3\n")
+        with self.assertRaises(store_module.StoreError) as caught:
+            store_module.run_time_inputs(spec)
+        self.assertIn(str(self.info_path()), str(caught.exception))
+        self.assertIn("key 'omega_matter' is repeated", str(caught.exception))
+        # Scalars are kept as text: an integer written another way is another input.
+        self.edit_info("    omega_matter: 0.3\n", "")
+        plain = store_module.run_time_inputs(spec)
+        self.edit_info("first_file: 0", "first_file: 0o0")
+        self.assertNotEqual(store_module.run_time_inputs(spec), plain)
+
+    def test_a_data_file_edit_refuses_and_a_non_data_file_edit_does_not(self):
+        self.write_package_files()
+        status, out, _ = self.command()
+        self.assertEqual(status, 0, out)
+        role = f"data:{DATA_FILE}"
+        recorded = store_module.run_time_inputs(self.spec())
+        self.assertEqual(list(recorded), [role, "simulation_info"])
+        self.assertEqual(recorded[role], sha256(f"{DATA_FILE}\n".encode()))
+        for key in self.keys():
+            self.assertEqual(self.record(key)["attempts"][-1][store_module.RUN_INPUTS], recorded)
+        for relative in NOT_DATA_FILES:
+            with self.subTest(relative=relative):
+                (self.root / relative).write_text("edited\n")
+                status, out, _ = self.command()
+                self.assertEqual(status, 0, out)
+                self.assertIn("reused 2", out)
+        (self.root / DATA_FILE).write_text("edited\n")
+        current = store_module.run_time_inputs(self.spec())
+        self.assert_refused([role], recorded, current)
+
+    def test_a_data_file_edited_during_the_command_stops_it(self):
+        self.write_package_files()
+        data = self.root / DATA_FILE
+        real = store_module.verify_stored_run
+
+        def edit_then_verify(*arguments, **keywords):
+            with data.open("a") as handle:
+                handle.write("x")
+            return real(*arguments, **keywords)
+
+        with mock.patch.object(store_module, "verify_stored_run", edit_then_verify):
+            status, out, _ = self.command("--workers", "1")
+        self.assertEqual(status, 2)
+        self.assertIn(f"{data} changed during the command", out)
+        self.assertEqual(self.runs_logged(), 1)  # no run starts after the change
+
+    def test_a_record_without_run_inputs_is_reused_byte_unchanged(self):
+        """An unrecorded run (every run stored before the field existed) is reused as before,
+        even when the current inputs differ, and is never stamped."""
+        self.assertEqual(self.command()[0], 0)
+        for key in self.keys():
+            path = self.store / "runs" / key / "record.json"
+            record = json.loads(path.read_text())
+            for attempt in record["attempts"]:
+                del attempt[store_module.RUN_INPUTS]
+            path.write_text(json.dumps(record, indent=2) + "\n")
+        before = self.record_bytes()
+        self.edit_info("omega_matter: 0.25", "omega_matter: 0.26")
+        status, out, err = self.command()
+        self.assertEqual(status, 0, out + err)
+        self.assertIn("reused 2, reduced from kept output 0, run 0, failed 0", out)
+        self.assertNotIn("run-time input", out + err)
+        self.assertEqual(self.record_bytes(), before)
+
+    def test_the_comparison_reads_only_the_latest_attempt_and_hashes_lazily(self):
+        current = {"simulation_info": "a" * 64}
+        unrecorded = {"attempts": [{"status": "verified", "run_inputs": {}}, {"status": "failed"}]}
+        never = mock.Mock(side_effect=AssertionError("current inputs read for an unrecorded run"))
+        self.assertEqual(store_module.changed_run_inputs(unrecorded, never), [])
+        self.assertEqual(store_module.changed_run_inputs(None, never), [])
+        recorded = {"attempts": [{"status": "verified", "run_inputs": {"data:x": "b" * 64}}]}
+        self.assertEqual(
+            store_module.changed_run_inputs(recorded, lambda: current),
+            [("data:x", "b" * 64, None), ("simulation_info", None, "a" * 64)],
+        )
+        self.assertEqual(
+            store_module.describe_run_inputs([("data:x", "b" * 64, None)]),
+            f"data:x recorded {'b' * 12}, now absent",
+        )
+        same = {"attempts": [{"status": "failed", "run_inputs": dict(current)}]}
+        self.assertEqual(store_module.changed_run_inputs(same, current), [])
+        broken = {"attempts": [{"status": "verified", "run_inputs": "text"}]}
+        self.assertEqual(
+            store_module.changed_run_inputs(broken, current),
+            [("simulation_info", None, "a" * 64)],
+        )
+
+    def test_a_template_naming_a_simulation_config_is_refused_before_any_run(self):
+        template = self.root / "models/sage16/input/sage16_mini-millennium.yaml"
+        text = template.read_text()
+        template.write_text(
+            text.replace("  name: mini-millennium\n", "  name: mini-millennium\n  config: x.yaml\n")
+        )
+        status, _, err = self.command()
+        self.assertNotEqual(status, 0)
+        self.assertIn("simulation.config", err)
+        self.assertEqual(self.runs_logged(), 0)
+        self.assertEqual(self.keys(), [])
+
+    def test_the_repository_packages_data_files_are_its_tracked_cooling_tables(self):
+        """Against this repository: sage16's run-time inputs are its simulation metadata and the
+        ``.cie`` cooling tables git tracks below its ``modules/`` (an untracked stray file in the
+        working tree would be a data file too, so the files git tracks are the reference)."""
+        spec = load_calibration_spec(MINI_SPEC, REPO_ROOT)
+        inputs = store_module.run_time_inputs(spec)
+        listed = subprocess.run(
+            ["git", "ls-files", "--", "models/sage16/modules"],
+            cwd=REPO_ROOT,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if listed.returncode != 0:
+            self.skipTest(f"git ls-files failed: {listed.stderr.strip()}")
+        tracked = [
+            f"{store_module.DATA_ROLE_PREFIX}{name}"
+            for name in listed.stdout.splitlines()
+            if name.endswith(".cie")
+        ]
+        self.assertTrue(tracked)
+        data = [role for role in inputs if role.startswith(store_module.DATA_ROLE_PREFIX)]
+        self.assertEqual(list(inputs), sorted(inputs))
+        self.assertIn("simulation_info", inputs)
+        self.assertEqual(set(tracked) - set(data), set())
+        stray = [role for role in data if role not in tracked]
+        for role in stray:  # only an untracked file may add a role
+            relative = role.removeprefix(store_module.DATA_ROLE_PREFIX)
+            ignored = subprocess.run(
+                ["git", "ls-files", "--error-unmatch", "--", relative],
+                cwd=REPO_ROOT,
+                capture_output=True,
+                check=False,
+            )
+            self.assertNotEqual(ignored.returncode, 0, f"{role} is tracked but not a .cie table")
+
+    def test_a_refused_key_is_a_command_error_that_stops_a_round(self):
+        """A key refused for changed run-time inputs is a failed key and a command error: a round
+        holding it fails with the reason among its errors (so a caller such as the benchmark's
+        search stops on it rather than scoring a failed run), and runs nothing."""
+        self.assertEqual(self.command()[0], 0)
+        spec = self.spec()
+        u0 = design_units(spec, sobol_design(spec, "test"))[0]
+        self.edit_info("omega_matter: 0.25", "omega_matter: 0.26")
+        runs = self.runs_logged()
+        design = proposed_design(spec, "r-a", [u0], 11)
+        result = store_module.run_round(
+            spec,
+            [store_module.RoundSet("r-a", design, PROVENANCE)],
+            workers=1,
+            timeout_s=60.0,
+            report=lambda _: None,
+        )
+        self.assertEqual(result.status, store_module.EXIT_ERROR)
+        [error] = result.errors
+        self.assertTrue(error.startswith(f"{store_module.RUN_INPUTS_CHANGED}: simulation_info"))
+        [(_, key)] = result.sets["r-a"].rows
+        self.assertEqual(result.keys[key].outcome, store_module.KEY_FAILED)
+        self.assertIn(store_module.RUN_INPUTS_CHANGED, result.keys[key].reason)
+        self.assertEqual(result.sets["r-a"].errors, result.errors)
+        self.assertEqual(self.runs_logged(), runs)
+
+    def test_a_refused_key_starts_no_further_run_in_a_partly_run_set(self):
+        """With one key's run directory gone and the file edited, the refused key halts the
+        command: the missing key is not run (it would be recorded under the edited file and
+        refused for good once the file is restored). After restoring, the set completes."""
+        self.assertEqual(self.command()[0], 0)
+        first, second = (entry.key for entry in self.planned())
+        shutil.rmtree(self.store / "runs" / second)
+        original = self.info_path().read_bytes()
+        self.edit_info("omega_matter: 0.25", "omega_matter: 0.26")
+        runs = self.runs_logged()
+        status, out, err = self.command("--workers", "1")
+        self.assertEqual(status, 2, out + err)
+        self.assertIn(f"{first}: {store_module.RUN_INPUTS_CHANGED}: ", out)
+        self.assertIn(f"{second}: not run: {store_module.RUN_INPUTS_CHANGED}: ", out)
+        self.assertIn(f"error: {store_module.RUN_INPUTS_CHANGED}: ", out)
+        self.assertIn("reused 0, reduced from kept output 0, run 0, failed 2", out)
+        self.assertEqual(self.runs_logged(), runs)
+        self.assertFalse((self.store / "runs" / second / "record.json").exists())
+        self.info_path().write_bytes(original)
+        status, out, err = self.command()
+        self.assertEqual(status, 0, out + err)
+        self.assertIn("reused 1, reduced from kept output 0, run 1, failed 0", out)
+
+    def test_a_refused_key_later_in_the_planned_order_still_runs_nothing(self):
+        """The refusal is decided before any key is dispatched: with the first planned key's run
+        directory gone and a later key recorded under the original file, an edit runs nothing,
+        with one worker or two (the missing key would otherwise be run first, under the edited
+        file). After restoring, the set completes."""
+        self.assertEqual(self.command()[0], 0)
+        first, second = (entry.key for entry in self.planned())
+        original = self.info_path().read_bytes()
+        for workers in ("1", "2"):
+            with self.subTest(workers=workers):
+                shutil.rmtree(self.store / "runs" / first)
+                self.edit_info("omega_matter: 0.25", "omega_matter: 0.26")
+                runs = self.runs_logged()
+                status, out, err = self.command("--workers", workers)
+                self.assertEqual(status, 2, out + err)
+                self.assertIn(
+                    f"{second}: {store_module.RUN_INPUTS_CHANGED}: simulation_info recorded ", out
+                )
+                self.assertIn(f"{first}: not run: {store_module.RUN_INPUTS_CHANGED}: ", out)
+                self.assertIn(f"error: {store_module.RUN_INPUTS_CHANGED}: ", out)
+                self.assertIn("reused 0, reduced from kept output 0, run 0, failed 2", out)
+                self.assertEqual(self.runs_logged(), runs)
+                self.assertFalse((self.store / "runs" / first / "record.json").exists())
+                self.info_path().write_bytes(original)
+                status, out, err = self.command("--workers", workers)
+                self.assertEqual(status, 0, out + err)
+                self.assertIn("reused 1, reduced from kept output 0, run 1, failed 0", out)
+                self.assertEqual(self.runs_logged(), runs + 1)
+
+    def test_a_round_refuses_before_running_its_first_key(self):
+        """As in a set: a round whose first key has no record and whose second is recorded under
+        the original file runs nothing after an edit; after restoring, it completes."""
+        self.assertEqual(self.command()[0], 0)
+        spec = self.spec()
+        units = design_units(spec, sobol_design(spec, "test"))
+        design = proposed_design(spec, "r-b", list(units), 11)
+        first, second = (entry.key for entry in self.planned())
+        shutil.rmtree(self.store / "runs" / first)
+        original = self.info_path().read_bytes()
+        self.edit_info("omega_matter: 0.25", "omega_matter: 0.26")
+        runs = self.runs_logged()
+
+        def round_run():
+            return store_module.run_round(
+                spec,
+                [store_module.RoundSet("r-b", design, PROVENANCE)],
+                workers=1,
+                timeout_s=60.0,
+                report=lambda _: None,
+            )
+
+        result = round_run()
+        self.assertEqual(result.status, store_module.EXIT_ERROR)
+        self.assertEqual([key for _, key in result.sets["r-b"].rows], [first, second])
+        [error] = result.errors
+        self.assertTrue(error.startswith(f"{store_module.RUN_INPUTS_CHANGED}: simulation_info"))
+        self.assertIn(f"not run: {store_module.RUN_INPUTS_CHANGED}", result.keys[first].reason)
+        self.assertIn(
+            f"{store_module.RUN_INPUTS_CHANGED}: simulation_info recorded ",
+            result.keys[second].reason,
+        )
+        self.assertNotIn("not run", result.keys[second].reason)
+        self.assertEqual(self.runs_logged(), runs)
+        self.assertFalse((self.store / "runs" / first / "record.json").exists())
+        self.info_path().write_bytes(original)
+        result = round_run()
+        self.assertEqual(result.status, store_module.EXIT_OK, result.errors)
+        self.assertEqual(self.runs_logged(), runs + 1)
+
+    def test_the_refusal_comes_before_a_kept_output_reduction_and_a_failed_attempt(self):
+        """A kept output under a new reducer set is not reduced, and an unverified latest attempt
+        is not re-run, when the latest attempt records other run-time inputs."""
+        status, out, _ = self.command("--keep", "2")
+        self.assertEqual(status, 0, out)
+        raw = yaml.safe_load(self.spec_path.read_text())
+        raw["statistics"][1]["name"] = "sfrd_renamed"
+        renamed = self.write_spec(raw, "renamed.yaml")
+        self.edit_info("omega_matter: 0.25", "omega_matter: 0.26")
+        before = self.record_bytes()
+        status, out, _ = self.command(spec=renamed)
+        self.assertEqual(status, 2, out)
+        self.assertIn("reused 0, reduced from kept output 0, run 0, failed 2", out)
+        self.assertEqual(self.record_bytes(), before)
+        for key in self.keys():
+            self.assertEqual(len(list((self.store / "runs" / key / "reductions").iterdir())), 1)
+            self.assertTrue((self.store / "output" / key / "model.hdf5").is_file())
+        # A fresh store whose latest attempts are unverified, recorded under the original file;
+        # then the same edit.
+        self.edit_info("omega_matter: 0.26", "omega_matter: 0.25")
+        shutil.rmtree(self.store)
+        self.mode("unverified")
+        status, out, _ = self.command()
+        self.mode("")
+        statuses = {self.record(key)["attempts"][-1]["status"] for key in self.keys()}
+        self.assertEqual(statuses, {"unverified"}, out)
+        self.edit_info("omega_matter: 0.25", "omega_matter: 0.26")
+        before = self.record_bytes()
+        runs = self.runs_logged()
+        status, out, _ = self.command()
+        self.assertEqual(status, 2, out)
+        self.assertIn("reused 0, reduced from kept output 0, run 0, failed 2", out)
+        self.assertNotIn("previous attempt unverified", out)
+        self.assertEqual(self.runs_logged(), runs)
+        self.assertEqual(self.record_bytes(), before)
+
+    def test_a_linked_data_directory_is_followed_and_a_loop_is_not(self):
+        """A data directory reached through a link below ``modules/`` is followed (its files
+        named through the link, and an edit refuses); a link back up the tree is not followed
+        again; a directory that cannot be listed, or whose files cannot be inspected, is a
+        StoreError naming the path."""
+        shared = self.root / "shared_tables"
+        shared.mkdir()
+        (shared / "metals.cie").write_text("table\n")
+        cooling = self.root / "models/sage16/modules/cooling"
+        cooling.mkdir(parents=True)
+        (cooling / "Linked").symlink_to(shared, target_is_directory=True)
+        (cooling / "loop").symlink_to(cooling.parent, target_is_directory=True)
+        role = "data:models/sage16/modules/cooling/Linked/metals.cie"
+        spec = self.spec()
+        self.assertEqual(list(store_module.run_time_inputs(spec)), [role, "simulation_info"])
+        self.assertEqual(self.command()[0], 0)
+        recorded = store_module.run_time_inputs(spec)
+        (shared / "metals.cie").write_text("edited\n")
+        self.assert_refused([role], recorded, store_module.run_time_inputs(spec))
+        locked = cooling / "locked"
+        locked.mkdir()
+        locked.chmod(0)
+        self.addCleanup(locked.chmod, 0o755)
+        if os.access(locked, os.R_OK):
+            self.skipTest("this user can list a directory with no permissions")
+        with self.assertRaises(store_module.StoreError) as caught:
+            store_module.run_time_inputs(spec)
+        self.assertIn(str(locked), str(caught.exception))
+        self.assertIn("cannot list a directory", str(caught.exception))
+        # Listable but not searchable: its files cannot be inspected, which is refused too.
+        locked.chmod(0o755)
+        (locked / "table.cie").write_text("table\n")
+        locked.chmod(0o644)
+        with self.assertRaises(store_module.StoreError) as caught:
+            store_module.run_time_inputs(spec)
+        self.assertIn(str(locked / "table.cie"), str(caught.exception))
+        self.assertIn("cannot inspect a file", str(caught.exception))
+
+    def test_a_removed_link_target_is_an_absent_data_file(self):
+        """A data file reached through a file link whose target is then removed is no data file:
+        the inventory does not fail, and a run that recorded it is refused naming the role
+        ``now absent``; other errors (above) still stop the command."""
+        shared = self.root / "shared_tables"
+        shared.mkdir()
+        (shared / "metals.cie").write_text("table\n")
+        cooling = self.root / "models/sage16/modules/cooling"
+        cooling.mkdir(parents=True)
+        (cooling / "metals.cie").symlink_to(shared / "metals.cie")
+        role = "data:models/sage16/modules/cooling/metals.cie"
+        spec = self.spec()
+        self.assertEqual(self.command()[0], 0)
+        recorded = store_module.run_time_inputs(spec)
+        self.assertIn(role, recorded)
+        (shared / "metals.cie").unlink()
+        self.assertEqual(list(store_module.run_time_inputs(spec)), ["simulation_info"])
+        before = self.record_bytes()
+        runs = self.runs_logged()
+        status, out, err = self.command()
+        self.assertEqual(status, 2, out + err)
+        for key in self.keys():
+            self.assertIn(f"{key}: {store_module.RUN_INPUTS_CHANGED}: ", out)
+        self.assertIn(f"{role} recorded {recorded[role][:12]}, now absent", out)
+        self.assertEqual(self.runs_logged(), runs)
+        self.assertEqual(self.record_bytes(), before)
 
 
 class TestHeldFixed(StoreCase):
@@ -2402,7 +3092,7 @@ RUN_SET_FILES = {
         "d916e18c140ccee6b44236fb00d55c8b3d92c5a3313cca35c02452b7ea179add"
     ),
     "runs/127f8eb7ceb89288ad238bd6b69f464511c8d7f4eef39f52824920fae5bfd422/record.json": (
-        "c4bf17adc47ed7a005758e9fe4211e41a58ff4811c4e6b30501b87514c39bde0"
+        "8380ab1bb7aee0b8bae7a6e299e0699ea90e24e13aa708438ac170132a8352ac"
     ),
     "runs/127f8eb7ceb89288ad238bd6b69f464511c8d7f4eef39f52824920fae5bfd422/reductions/"
     "65d72204d344aefb2a3a748439b32e9e1d1b78479bdf7b590cb21d009ee35e79.json": (
@@ -2415,7 +3105,7 @@ RUN_SET_FILES = {
         "ab9ef376ff03f6eb5f3228689d90d2fe66402121c52c0fc5bea8e8b4828ea7fc"
     ),
     "runs/4c0c8e1beabea3828083875897848ad70739fa93fce099dedaf1da21ff45bce2/record.json": (
-        "269b248fc65f75337e37b0d7e3825501cfc3b65a858b30fd1fe5d7243776cc7c"
+        "28044aab396e33810905246959ac9c54a518565c79365aec656df4349f961efd"
     ),
     "runs/4c0c8e1beabea3828083875897848ad70739fa93fce099dedaf1da21ff45bce2/reductions/"
     "65d72204d344aefb2a3a748439b32e9e1d1b78479bdf7b590cb21d009ee35e79.json": (
@@ -2428,7 +3118,7 @@ RUN_SET_FILES = {
         "de099cf6edc2b632a78d2ab771b9f33ca2a05216aa0fda50cfc543eb25e50a5c"
     ),
     "runs/b2614be990e4f22f9faa1073a95a3ee66ebb05cd3a57aee3dea08095e7afe602/record.json": (
-        "2f23063b46fd6e887d61d28ced7eebd35e41adabc4f3e5fc1942ce9f54b2478a"
+        "7689616d22ef45d125cd83aadbd095368595a413c7abe0f066e030d4f9cf45d6"
     ),
     "runs/b2614be990e4f22f9faa1073a95a3ee66ebb05cd3a57aee3dea08095e7afe602/reductions/"
     "65d72204d344aefb2a3a748439b32e9e1d1b78479bdf7b590cb21d009ee35e79.json": (

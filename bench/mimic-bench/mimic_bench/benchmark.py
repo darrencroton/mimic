@@ -264,12 +264,13 @@ benchmark's best key (checked, holding the store lock, before anything is stored
 tree files or template since the benchmark is refused). On the declared box the run has its own key
 (the box is in the key) and its own reducer-set identity (the volume is in it). Before the set is
 stored, the best run's columns on the spec's box are read (refused, exit 1, when it is not stored,
-verified and reduced) and the declared box's inputs are hashed; a ``confirm-<h>.json`` already
-written for a run planned with another executable, inputs or reducer set, or one that is not a
-confirmation file (not JSON, not a JSON object, or without a ``runs.box`` mapping), is refused then
-(exit 1, nothing run), not after the run. ``--timeout-s`` is checked as the run command checks it
-(positive; exit 2, a usage mistake) before anything else. The set is stored
-(:func:`~mimic_bench.store.store_proposed_set`) and run through the store
+verified and reduced, or its latest attempt records run-time inputs other than the current ones,
+:func:`~mimic_bench.store.changed_run_inputs`) and the declared box's inputs are hashed; a
+``confirm-<h>.json`` already written for a run planned with another executable, inputs or reducer
+set, or one that is not a confirmation file (not JSON, not a JSON object, or without a ``runs.box``
+mapping), is refused then (exit 1, nothing run), not after the run. ``--timeout-s`` is checked as
+the run command checks it (positive; exit 2, a usage mistake) before anything else. The set is
+stored (:func:`~mimic_bench.store.store_proposed_set`) and run through the store
 (:func:`~mimic_bench.store.run_set` on the box-overridden spec, checked to plan its key with the
 executable, inputs and reducer set hashed before), the store lock taken to store it, released, and
 taken again to run it (safe, since a stored proposed set is immutable and the run re-resolves it
@@ -371,6 +372,7 @@ from mimic_bench.store import (
     KEY_REUSED,
     KEY_VERIFIED,
     RUN_TIMEOUT_S,
+    RUNS,
     PlannedKeysChanged,
     RoundSet,
     RoundSetError,
@@ -379,7 +381,10 @@ from mimic_bench.store import (
     StoreLock,
     StoreLockedError,
     _write_atomic,
+    changed_run_inputs,
     check_run_arguments,
+    compare_run_inputs,
+    describe_run_inputs,
     malformed_record,
     plan_runs,
     prepare_inputs,
@@ -3709,20 +3714,25 @@ def confirm_command(
             (:func:`read_benchmark_best`), the box is the spec's own, the spec's design mapping
             no longer gives the recorded point, or the spec now plans another key for the point
             on its own box than the benchmark's best (a rebuild, changed tree files or template
-            since the benchmark), or ``confirm-<h>.json`` already holds a confirmation whose run
-            was planned with another executable, inputs or reducer set (all before any set is
-            stored).
+            since the benchmark), the best run's latest attempt records run-time inputs other than
+            the current ones (:func:`mimic_bench.store.changed_run_inputs`, naming each changed
+            role; a run that records none is not checked), the run-time inputs changed while the
+            two runs' inputs were prepared, or ``confirm-<h>.json`` already holds a
+            confirmation whose run was planned with another executable, inputs or reducer set (all
+            before any set is stored).
         TrainingError: If the benchmark's best run is not stored, not verified or has no
             reduction under the spec's reducer set (before any set is stored).
         StoreLockedError: If the store is locked before the set is stored.
         StoreError: If ``timeout_s`` is not positive (a usage mistake, checked first, before
             anything is stored), the executable is missing or an input of either box cannot be
             read, or the run command stops on a changed input (``PlannedKeysChanged`` among
-            them).
+            them, raised before the box run when the run-time inputs differ from those read for
+            the best run).
         BenchmarkStopped: If, after the set is stored, the store is locked between the steps or
-            the run command refuses the set, the run fails, has no reduction or cannot be read or
-            compared (a column transform's refusal among them), or ``confirm-<h>.json`` already
-            holds a comparison of other content (exit 2).
+            the run command refuses the set, the run fails, was made under other run-time inputs
+            than the best run (a backstop: its key's run directory is then archived by hand), has
+            no reduction or cannot be read or compared (a column transform's refusal among them),
+            or ``confirm-<h>.json`` already holds a comparison of other content (exit 2).
         BenchmarkInterrupted: If SIGINT or SIGTERM halted the run.
     """
     check_run_arguments(1, timeout_s, None)  # the run's own check, before anything is stored
@@ -3758,10 +3768,25 @@ def confirm_command(
                 f"on its own box now ({planned.key}): Mimic was rebuilt, or the tree files or the "
                 "template changed, since the benchmark"
             )
+        changes = changed_run_inputs(read_record(store, best.key), inputs.run_inputs)
+        if changes:
+            raise BenchmarkError(
+                f"{best.path}: the best run {best.key} was made under other run-time inputs "
+                f"({describe_run_inputs(changes)}), so it cannot be the confirmation's reference: "
+                "restore the file, or benchmark again in a new store"
+            )
         spec_columns = run_columns(
             spec, store, best.key, statistics, reducer_identity=spec_identity
         )
         box_inputs = prepare_inputs(box_spec, store / INPUTS_HASH_CACHE)
+        # The reference reading first ("recorded"), the box run's later reading second ("now").
+        moved = compare_run_inputs(inputs.run_inputs, box_inputs.run_inputs)
+        if moved:
+            raise BenchmarkError(
+                f"{best.path}: the run-time inputs changed while confirm prepared its run "
+                f"({describe_run_inputs(moved)}), so the two runs would not share them: run "
+                "confirm again"
+            )
         expected = {
             "executable_sha256": box_inputs.executable_sha256,
             "inputs_sha256": box_inputs.inputs_sha256,
@@ -3790,6 +3815,7 @@ def confirm_command(
             timeout_s=timeout_s,
             retry_failed=True,
             expected_planned_with=expected,
+            expected_run_inputs=inputs.run_inputs,
             report=report,
         )
     except ValueError as exc:  # a store locked between the steps, or another refusal
@@ -3805,6 +3831,16 @@ def confirm_command(
         raise BenchmarkStopped(f"confirm: the run {key} of set {set_name} failed: {why}")
     try:
         with StoreLock(store):
+            # A backstop: run_set already refuses before any run when the run-time inputs moved.
+            moved = changed_run_inputs(read_record(store, key), inputs.run_inputs)
+            if moved:
+                raise BenchmarkStopped(
+                    f"confirm: the run {key} was made under other run-time inputs than the best "
+                    f"run {best.key} ({describe_run_inputs(moved)}; a file changed during the "
+                    f"command), so no comparison is written: archive {store / RUNS / key} by hand "
+                    "(move it out of the store; the run command refuses that key now), restore "
+                    "the file, and run confirm again"
+                )
             box_columns = run_columns(
                 box_spec,
                 store,

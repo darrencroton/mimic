@@ -517,7 +517,7 @@ help:
 	@echo "  make tests-distributed  - Run the distributed horizontal gate: the MPI collectives control test, serial-versus-MPI identity at -np 1, 2, 3, 4 and 8 for halos-only, sage16, sage26, sham and hod, chunked legs (input.forest_chunks 2, 3, 8 serial and -np 2 x 2, -np 3 x 3 for halos-only, sage16, sage26 and hod, with the sham/hod chunked refusal); needs mpicc/mpirun; MPIRUN=\"mpirun --oversubscribe\" for fewer cores; a few minutes; rebuild with make afterwards"
 	@echo "  make tests-rate         - Run the rate battery: the rate fixtures and test_rate_jump on halos-only, vertical against horizontal on the committed mini-Millennium tree file and its conversion (explicit fixed and dynamic, implicit fixed, and explicit with the rate coefficients scaled by 1e3) and the horizontal run in three orders of the rate modules, then on the forest_blocks fixture serial against -np 1, 2, 3, 4, 8 and forest_chunks 2, 3, 8, every order of the four rate modules under both schemes, and record creation (created rows with non-zero fixture state) across task counts; needs mpicc/mpirun; MPIRUN=\"mpirun --oversubscribe\" for fewer cores; rebuild with make afterwards. The integrator cost driver is separate: python3 tests/manual/run_rate_cost.py (needs a built tree)"
 	@echo "  make tests-converter    - Run the converter self-tests (manual, ~6 min; not run by make tests)"
-	@echo "  make tests-bench        - Run the bench self-tests (manual, ~5 min; the capture tests need ./mimic built and the mini-millennium trees and otherwise skip; not run by make tests)"
+	@echo "  make tests-bench        - Run the bench self-tests (manual, ~9 min; the three test classes that run ./mimic need it built for sage16 on mini-millennium with the mini-millennium trees and otherwise skip; not run by make tests)"
 	@echo "  make tests summary      - Run make tests with concise warning/failure/skip output"
 	@echo "  make test-clean         - Clean test artifacts"
 	@echo "  make generate-test-registry - Discover selected tests"
@@ -824,11 +824,12 @@ tests-converter:
 		echo ""; \
 	fi
 
-# Bench self-tests: stdlib-unittest suite for bench/mimic-bench/ (emulator-based history
-# matching on Mimic's run-file interface). Independent of MODEL/SIMULATION. Manual: `make
-# tests` does not run it; CI does. Like the converter suite it needs the venv stack (numpy,
-# scipy, h5py, scikit-learn), so it reuses CONVERTER_PYTHON. The capture tests also need a
-# built ./mimic and the mini-millennium trees, and skip with a stated reason without them.
+# Bench self-tests: stdlib-unittest suite for bench/mimic-bench/ (calibrating a model package
+# against observations through Mimic's run-file interface). Independent of MODEL/SIMULATION.
+# Manual, about 9 minutes: `make tests` does not run it; CI does. Like the converter suite it
+# needs the venv stack (numpy, scipy, h5py, PyYAML, matplotlib, scikit-learn), so it reuses
+# CONVERTER_PYTHON. The three test classes that run ./mimic need it built for sage16 on
+# mini-millennium, with the mini-millennium trees, and skip with a stated reason without them.
 tests-bench:
 	@. scripts/lib/colors.sh; \
 	printf "$${BLUE}============================================================$${NC}\n"; \

@@ -27,6 +27,7 @@ The fake runs' own values lie far from the targets, so they score far above both
 
 import contextlib
 import copy
+import dataclasses
 import io
 import json
 import math
@@ -66,12 +67,25 @@ from mimic_bench.rescore import (  # noqa: E402
     OTHER_EXECUTABLE,
     OTHER_HELD_FIXED,
     OTHER_INPUTS,
+    OTHER_KEY,
+    OTHER_RUN_FILE,
+    OTHER_RUN_INPUTS,
     OTHER_SUBSTEPS,
 )
+from mimic_bench.runfile import parse_template  # noqa: E402
 from mimic_bench.statistic_columns import LOG10E  # noqa: E402
 from mimic_bench.statistics import load_mimic_helpers  # noqa: E402
 from mimic_bench.store import MALFORMED_RECORD  # noqa: E402
-from mimic_bench.store import StoreLock, prepare_inputs, run_set, stored_design  # noqa: E402
+from mimic_bench.store import (  # noqa: E402
+    KEY_DIFFERS,
+    StoreLock,
+    differing_key_fields,
+    prepare_inputs,
+    read_record,
+    row_parameters,
+    run_set,
+    stored_design,
+)
 from mimic_bench.training import run_columns  # noqa: E402
 from test_store import raw_mini_spec  # noqa: E402
 
@@ -534,6 +548,83 @@ class TestRescore(RescoreCase):
         )
         self.assertEqual(status, 1, err)
         self.assertIn("does not exist", err)
+
+    def test_the_incompatibility_check_and_the_shared_comparison_agree(self):
+        """A stored candidate run: :func:`~mimic_bench.store.differing_key_fields` finds nothing
+        differing in it, names the field a record's edit changed (the executable's hash only when
+        asked to bind it), answers :data:`~mimic_bench.store.KEY_DIFFERS` when only its key is
+        wrong, and ``incompatibility`` reports the same fields (``differs in ...``) or key."""
+        key = self.candidates["A"]
+        with StoreLock(self.store):
+            design = stored_design(self.spec, self.store, "cand")
+        row = design.rows[self.sets["cand"].index(key)]
+        record = read_record(self.store, key)
+        fields = record["key_fields"]
+        template = parse_template(self.spec.template.read_bytes(), self.spec.template)
+        arguments = (
+            self.spec,
+            template,
+            row_parameters(self.spec, row),
+            int(row.value("SubSteps")),
+        )
+        self.assertEqual(differing_key_fields(*arguments, key, fields), [])
+        self.assertEqual(
+            differing_key_fields(*arguments, key, fields, executable_sha256="0" * 64),
+            ["executable_sha256"],
+        )
+        expected = rescore_module.expected_fields(self.spec, prepare_inputs(self.spec), SUBSTEPS)
+        self.assertEqual(rescore_module.incompatibility(self.spec, expected, key, record)[0], None)
+        edited = {
+            **fields,
+            "run_file_sha256": "f" * 64,
+            "parameters": {**fields["parameters"], "x": "1"},
+        }
+        self.assertEqual(
+            differing_key_fields(*arguments, key, edited), ["parameters", "run_file_sha256"]
+        )
+        # The run file's hash alone differs: rescoring reports the shared comparison's field.
+        edited = {**fields, "run_file_sha256": "f" * 64}
+        self.assertEqual(differing_key_fields(*arguments, key, edited), ["run_file_sha256"])
+        refused, _ = rescore_module.incompatibility(
+            self.spec, expected, key, {**record, "key_fields": edited}
+        )
+        self.assertEqual(refused.reason, OTHER_RUN_FILE)
+        self.assertEqual(refused.detail, "differs in run_file_sha256")
+        self.assertEqual(differing_key_fields(*arguments, "e" * 64, fields), [KEY_DIFFERS])
+        refused, _ = rescore_module.incompatibility(self.spec, expected, "e" * 64, record)
+        self.assertEqual(refused.reason, OTHER_KEY)
+        self.assertIn(rescore_module.run_key(fields), refused.detail)
+
+    def test_a_run_recorded_under_other_run_time_inputs_is_incompatible(self):
+        """Candidate A's record carries the run-time inputs it ran under, the current ones: it is
+        compatible. Recorded under another simulation_info.yaml it is incompatible, naming the
+        role; with no run-time inputs recorded (a run stored before they were) it is compatible.
+        A scan against other current inputs counts every recorded run under that reason."""
+        key = self.candidates["A"]
+        record = read_record(self.store, key)
+        inputs = prepare_inputs(self.spec)
+        expected = rescore_module.expected_fields(self.spec, inputs, SUBSTEPS)
+        self.assertEqual(dict(expected.run_inputs), dict(inputs.run_inputs))
+        attempt = record["attempts"][-1]
+        self.assertEqual(attempt["run_inputs"], dict(inputs.run_inputs))
+        self.assertIsNone(rescore_module.incompatibility(self.spec, expected, key, record)[0])
+        other = {**attempt["run_inputs"], "simulation_info": "0" * 64}
+        edited = {
+            **record,
+            "attempts": [*record["attempts"][:-1], {**attempt, "run_inputs": other}],
+        }
+        refused, _ = rescore_module.incompatibility(self.spec, expected, key, edited)
+        self.assertEqual(refused.reason, OTHER_RUN_INPUTS)
+        self.assertIn(f"simulation_info recorded {'0' * 12}, now ", refused.detail)
+        unrecorded = {k: v for k, v in attempt.items() if k != "run_inputs"}
+        bare = {**record, "attempts": [*record["attempts"][:-1], unrecorded]}
+        self.assertIsNone(rescore_module.incompatibility(self.spec, expected, key, bare)[0])
+        moved = dataclasses.replace(expected, run_inputs=other)
+        fit = load_fit_definition(self.f2_path, self.spec)
+        with StoreLock(self.store):
+            scan = rescore_module.scan_runs(self.spec, self.store, fit, moved, self.identity)
+        self.assertEqual(scan.candidates, ())
+        self.assertIn(OTHER_RUN_INPUTS, scan.counts())
 
 
 if __name__ == "__main__":

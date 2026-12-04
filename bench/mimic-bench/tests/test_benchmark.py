@@ -3288,6 +3288,107 @@ class TestConfirm(ConfirmCase):
         self.assertEqual(self.runs_logged(), runs + 1)
         self.assertEqual(self.confirmations(), [])
 
+    def test_known_bad_a_reference_run_of_other_run_time_inputs_is_refused(self):
+        """A best run whose latest attempt records another simulation_info.yaml is refused as the
+        reference (exit 1, naming the role), storing no set and running nothing; the same run with
+        no run-time inputs recorded (one stored before they were) is confirmed."""
+        path = self.benchmark()
+        key = benchmark_module.read_benchmark_best(path, self.spec).key
+        record_path = self.store / "runs" / key / "record.json"
+        record = json.loads(record_path.read_text())
+        self.assertIn("run_inputs", record["attempts"][-1])
+        record["attempts"][-1]["run_inputs"]["simulation_info"] = "0" * 64
+        edited = (json.dumps(record, indent=2) + "\n").encode()
+        record_path.write_bytes(edited)
+        before = (self.runs_logged(), self.designs())
+        status, _, err = self.confirm(path)
+        self.assertEqual(status, 1, err)
+        self.assertIn(f"the best run {key} was made under other run-time inputs", err)
+        self.assertIn(f"simulation_info recorded {'0' * 12}, now ", err)
+        self.assertEqual((self.runs_logged(), self.designs()), before)
+        self.assertEqual(self.confirmations(), [])
+        self.assertEqual(record_path.read_bytes(), edited)
+        del record["attempts"][-1]["run_inputs"]
+        record_path.write_text(json.dumps(record, indent=2) + "\n")
+        status, out, err = self.confirm(path)
+        self.assertEqual(status, 0, err + out)
+        self.assertEqual(len(self.confirmations()), 1)
+
+    def test_known_bad_run_time_inputs_changing_between_the_two_runs_are_refused(self):
+        """The box run must share the reference run's run-time inputs. Inputs that differ when
+        the box run's are prepared refuse before anything is stored (exit 1); a file edited after
+        that is refused by the run command's guard before the box run (exit 2, nothing run), and
+        confirm succeeds once it is restored; a box run recorded under other inputs anyway stops
+        confirm without writing a comparison, and archiving its run directory is the remedy."""
+        path = self.benchmark()
+        real_prepare = benchmark_module.prepare_inputs
+        calls = []
+
+        def second_differs(spec, *arguments, **keywords):
+            inputs = real_prepare(spec, *arguments, **keywords)
+            calls.append(spec)
+            if len(calls) == 2:  # the box run's inputs
+                moved = {**inputs.run_inputs, "simulation_info": "0" * 64}
+                return dataclasses.replace(inputs, run_inputs=moved)
+            return inputs
+
+        before = (self.runs_logged(), self.designs())
+        with mock.patch.object(benchmark_module, "prepare_inputs", second_differs):
+            status, _, err = self.confirm(path)
+        self.assertEqual(status, 1, err)
+        self.assertIn("the run-time inputs changed while confirm prepared its run", err)
+        self.assertRegex(err, r"simulation_info recorded [0-9a-f]{12}, now 0{12}\)")
+        self.assertEqual((self.runs_logged(), self.designs()), before)
+
+        info = self.root / "simulations" / self.spec.simulation / "simulation_info.yaml"
+        original = info.read_text()
+        self.assertIn("omega_matter: 0.25", original)
+        real_run_set = benchmark_module.run_set
+
+        def edit_then_run(*arguments, **keywords):
+            info.write_text(original.replace("omega_matter: 0.25", "omega_matter: 0.26"))
+            return real_run_set(*arguments, **keywords)
+
+        runs = self.runs_logged()
+        with mock.patch.object(benchmark_module, "run_set", edit_then_run):
+            status, _, err = self.confirm(path)
+        info.write_text(original)
+        # The run command's guard refuses before Mimic starts: no box run is made or stored, so
+        # restoring the file is enough.
+        self.assertEqual(status, 2, err)
+        self.assertIn("its runs would read other run-time inputs than expected", err)
+        self.assertIn("simulation_info recorded ", err)
+        self.assertEqual(self.runs_logged(), runs)
+        self.assertEqual(self.confirmations(), [])
+        status, out, err = self.confirm(path)
+        self.assertEqual(status, 0, err + out)
+        self.assertEqual(self.runs_logged(), runs + 1)
+        [written] = self.confirmations()
+        key = json.loads(written.read_text())["runs"]["box"]["key"]
+
+        # The backstop: a box run recorded under other run-time inputs (written here by hand)
+        # stops confirm, and its remedy holds: archive the key's run directory, run again.
+        def run_then_move_inputs(*arguments, **keywords):
+            outcome = real_run_set(*arguments, **keywords)
+            record_path = self.store / "runs" / key / "record.json"
+            record = json.loads(record_path.read_text())
+            record["attempts"][-1]["run_inputs"]["simulation_info"] = "0" * 64
+            record_path.write_text(json.dumps(record, indent=2) + "\n")
+            return outcome
+
+        with mock.patch.object(benchmark_module, "run_set", run_then_move_inputs):
+            status, _, err = self.confirm(path)
+        self.assertEqual(status, 2, err)
+        self.assertIn("was made under other run-time inputs than the best run", err)
+        self.assertIn(f"archive {self.store / 'runs' / key} by hand", err)
+        status, _, err = self.confirm(path)
+        self.assertEqual(status, 2, err)  # the run command refuses that key now
+        self.assertIn("run-time inputs changed", err)
+        shutil.move(self.store / "runs" / key, self.base / "archived-run")
+        status, out, err = self.confirm(path)
+        self.assertEqual(status, 0, err + out)
+        self.assertEqual(self.runs_logged(), runs + 2)
+
     def test_known_bad_a_confirmation_of_other_inputs_is_refused_before_any_run(self):
         """A written confirm-<h>.json whose run was planned with other inputs is refused (exit 1)
         before the set is run, the file untouched and nothing run."""

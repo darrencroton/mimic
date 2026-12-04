@@ -100,8 +100,13 @@ from mimic_bench.component_contracts import target_columns
 from mimic_bench.fit_definition import FitDefinition, load_fit_definition
 from mimic_bench.multi_emulator import EMULATORS
 from mimic_bench.posterior import (
+    ESS_SHORT,
+    LENGTH_SHORT,
     POSTERIOR_JSON,
     POSTERIOR_NPZ,
+    RHAT_SHORT,
+    RHAT_UNAVAILABLE,
+    WINDOW_SHORT,
     Interval,
     ParameterClass,
     ParameterSummary,
@@ -1173,21 +1178,55 @@ def _region_section(w: Writer, inputs: Inputs) -> None:
     )
     convergence = inputs.posterior["convergence"]
     ess = {entry["name"]: entry["ess"] for entry in convergence["parameters"]}
-    short = [entry["name"] for entry in convergence["shortfall"]]
+    settings = inputs.posterior["settings"]
     w.add(
         f"Posterior: {w.n(convergence['retained_draws'], 'posterior')} retained draws, ESS target "
-        f"{w.n(inputs.posterior['settings']['ess_target'], 'posterior')}, converged "
+        f"{w.n(settings['ess_target'], 'posterior')}, converged "
         f"{w.flag(convergence, 'converged')}"
         + "".join(
-            f"; short of it: {_code(name)} ESS {w.n(ess[name], 'posterior')}"
-            for name in short
-            if name in ess
+            f"; short of it: {_code(entry['name'])} {text}"
+            for entry in convergence["shortfall"]
+            if entry["name"] in ess
+            for text in _shortfall_texts(w, entry, ess[entry["name"]], settings)
         )
         + f"; the prior's support is {_code(inputs.posterior['prior_support'])}. The region "
         "above is judged with the inert coordinate at its recorded value; the posterior samples "
         "it, so its draws can reach beyond the region's ranges.",
         "",
     )
+
+
+def _shortfall_texts(w: Writer, entry: Record, ess: Any, settings: Record) -> list[str]:
+    """The posterior line's text for one coordinate's shortfall: each condition its ``kinds``
+    name, by its own reason (a posterior that records no ``kinds``, all of whose shortfalls were
+    judged on the ESS, by its ESS figure).
+
+    Raises:
+        ReportError: If ``kinds`` is present but not a non-empty list, or holds a kind the
+            posterior does not name.
+    """
+    if "kinds" not in entry:
+        return [f"ESS {w.n(ess, 'posterior')}"]
+    kinds = entry["kinds"]
+    if not isinstance(kinds, list) or not kinds:
+        raise ReportError(
+            f"{entry.where('kinds')}: {kinds!r} is not a non-empty list of shortfall kinds"
+        )
+    texts = []
+    for kind in kinds:
+        if kind == WINDOW_SHORT:
+            texts.append("tau not settled (no Sokal window, or a walker that never moves)")
+        elif kind == ESS_SHORT:
+            texts.append(f"ESS {w.n(ess, 'posterior')}")
+        elif kind == LENGTH_SHORT:
+            texts.append(f"chain shorter than {w.n(settings['min_chain_taus'], 'posterior')} tau")
+        elif kind == RHAT_SHORT:
+            texts.append(f"split R-hat above {w.n(settings['rhat_max'], 'posterior')}")
+        elif kind == RHAT_UNAVAILABLE:
+            texts.append("split R-hat unavailable")
+        else:
+            raise ReportError(f"{entry.where('kinds')}: {kind!r} is not a shortfall kind")
+    return texts
 
 
 def _figure_name(prefix: str, statistic: str) -> str:

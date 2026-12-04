@@ -27,6 +27,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from common import BENCH_DIR, REPO_ROOT, assert_approx, tmp_path  # noqa: E402
 from mimic_bench.calibration_spec import load_calibration_spec  # noqa: E402
+from mimic_bench.code_versions import FIT, code_digests  # noqa: E402
 from mimic_bench.extensions import ExtensionError  # noqa: E402
 from mimic_bench.fit_definition import (  # noqa: E402
     CENTRE_TOLERANCE,
@@ -189,7 +190,7 @@ class TestKnownGood(FitCase):
         )
         self.assertEqual(
             sorted(document["code"]),
-            ["component_contracts.py", "error_models.py", "fit_definition.py", "target_kinds.py"],
+            sorted(code_digests(FIT)),
         )
 
     def test_identity_changes_with_each_input(self):
@@ -623,7 +624,7 @@ class TestCheckDefinition(FitCase):
         self.assertNotIn("implausibility_cut", document["definition"])
         self.assertEqual(
             sorted(document["code"]),
-            ["component_contracts.py", "error_models.py", "fit_definition.py", "target_kinds.py"],
+            sorted(code_digests(FIT)),
         )
         self.assertEqual(
             sorted(document["files"]),

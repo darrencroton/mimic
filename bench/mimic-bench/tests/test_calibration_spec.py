@@ -1018,6 +1018,17 @@ class TestHeldSubstepsRunFilesAndDesign(unittest.TestCase):
         with self.assertRaises(RunFileError):
             build_calibration_run_file(bad, self.spec, self.values(row), None, "/out")
 
+    def test_a_template_naming_a_simulation_config_is_refused_naming_the_key(self):
+        """Mimic would read the named simulation config, but the bench reads and records only
+        the package's own ``simulation_info.yaml``; the template without the key is accepted."""
+        check_calibration_template(self.template, self.spec)
+        simulation = dict(self.template["simulation"], config="other_simulation.yaml")
+        bad = dict(self.template, simulation=simulation)
+        with self.assertRaises(RunFileError) as caught:
+            check_calibration_template(bad, self.spec)
+        self.assertIn("simulation.config", str(caught.exception))
+        self.assertIn("other_simulation.yaml", str(caught.exception))
+
 
 class TestHeldBack(LoaderCase):
     """The optional common key held_back: false by default, a boolean, and never seen by a kind."""
