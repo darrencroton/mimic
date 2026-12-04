@@ -166,11 +166,12 @@ no template ``SubSteps`` to default to, ``--n`` not a power of two, a seed above
 store); 2 otherwise (a usage mistake, a negative seed, ``--draws`` below 2 or ``--n`` or
 ``--substeps`` below 1 among them, an unexpected exception). ``region`` exits 0 when the region is
 written (and the wave stored and the posterior written when asked), an empty region and a posterior
-that has not converged within ``--max-steps`` included; 1 for a refused input (an invalid calibration
-spec, parameter metadata or fit definition, a check definition given as the fit definition among
-them, a refused extension file, a store that does not exist, an unknown or altered emulator, an
-emulator whose recorded reducer set differs from the spec's current one or whose inputs are not the
-spec's, training data whose identity is not the emulator's recorded one, no usable masked column,
+that has not converged within ``--max-steps`` included; 1 for a refused input (an invalid
+calibration spec, parameter metadata or fit definition, a check definition given as the fit
+definition among them, a refused extension file, a store that does not exist, an unknown or
+altered emulator, an emulator whose recorded reducer set differs from the spec's current one or
+whose inputs are not the spec's, training data whose identity is not the emulator's recorded
+one, no usable masked column,
 ``--substeps`` refused as for ``sensitivity``, ``--n`` not a power of two, a seed above 2**32 - 1,
 ``--inert`` outside [0, 1], a region already written with these settings (refused before the sample
 is computed), a ``--previous`` region that is unreadable, of another fit definition or SubSteps, or

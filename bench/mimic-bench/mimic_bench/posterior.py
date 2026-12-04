@@ -1043,6 +1043,8 @@ def stretch_sampler(
                 stopped=stopped,
                 rhat=rhat,
             )
+        # Release the check's view, so a buffer replaced when it next grows is freed at once.
+        del retained
         next_check = max(steps + settings.chunk, math.ceil(CHECK_FACTOR * steps))
 
 

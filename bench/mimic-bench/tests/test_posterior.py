@@ -77,6 +77,7 @@ from mimic_bench.posterior import (  # noqa: E402
     ABOVE,
     AGREE,
     BELOW,
+    CHUNK_STEPS,
     DEFAULT_BURN,
     DEFAULT_MAX_STEPS,
     EMPTY_PRIOR,
@@ -1651,6 +1652,26 @@ class TestStepLimit(unittest.TestCase):
                 self.assertGreaterEqual(min(np.diff(expected)), settings.chunk)
                 self.assertTrue(all(not owned and view for _, owned, view in checked), checked)
                 self.assertEqual((chain.stopped, chain.steps), ("max_steps", max_steps))
+
+    def test_the_draws_survive_the_buffers_growth(self):
+        """The same seed run to a limit of 5,000 steps in one chunk (one allocation, no growth)
+        and in the default chunks of 500 (buffers grown from 500 to 1,000, 2,000, 4,000 and
+        5,000): with nothing burned, so the whole chain is retained, and draws out of reach so
+        both stop at the limit, the chains and log posteriors are equal step for step."""
+        starts = np.random.default_rng(4).normal(size=(8, 2))
+        settings = SamplerSettings(
+            walkers=8, ess=10, min_draws=10**9, max_steps=5_000, burn_fraction=0.0
+        )
+        runs = [
+            stretch_sampler(
+                lambda X: -0.5 * np.sum(X * X, axis=1), starts, 8, 0, replace(settings, chunk=chunk)
+            )
+            for chunk in (5_000, CHUNK_STEPS)
+        ]
+        whole, grown = runs
+        self.assertEqual((whole.chain.shape[0], grown.chain.shape[0]), (5_000, 5_000))
+        np.testing.assert_array_equal(grown.chain, whole.chain)
+        np.testing.assert_array_equal(grown.log_prob, whole.log_prob)
 
     def test_a_huge_step_limit_allocates_only_what_it_runs(self):
         """A step limit of 10**12 (which a buffer for the whole limit could not hold) on a
