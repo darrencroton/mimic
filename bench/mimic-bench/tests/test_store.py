@@ -22,6 +22,7 @@ was built for another model or simulation.
 
 import contextlib
 import decimal
+import errno
 import hashlib
 import io
 import json
@@ -100,6 +101,7 @@ from mimic_bench.store import (  # noqa: E402
     stored_design,
     verify_stored_run,
 )
+from mimic_bench.training import training_data  # noqa: E402
 
 MINI_SPEC = Path(__file__).resolve().parent / "specs" / "mini-store-test.yaml"
 """The test calibration spec: sage16 on mini-Millennium files 0-7, ``smf_z0`` and ``sfrd``."""
@@ -1416,7 +1418,7 @@ class TestUnreadableRecords(StoreCase):
 
     @staticmethod
     def snapshot(directory: Path) -> dict[str, bytes | None]:
-        """Every path under ``directory`` (a link by its target) with its bytes, a directory None."""
+        """Every path under ``directory`` with its bytes: a link by its target, a directory None."""
         found: dict[str, bytes | None] = {}
         for path in sorted(directory.rglob("*")):
             name = str(path.relative_to(directory))
@@ -1457,18 +1459,72 @@ class TestUnreadableRecords(StoreCase):
         self.assertIn("reused 2", out)
 
     def test_run_does_not_delete_a_directory_whose_record_exists(self):
+        """Called directly with no record, ``_run`` clears only a confirmed-absent record: an
+        unreadable or an intact one leaves the directory byte-unchanged and fails the key."""
         self.command()
         bad = self.keys()[0]
         directory = self.store / "runs" / bad
-        self.put(directory / "record.json", bad, "truncated")
-        before = self.snapshot(directory)
+        path = directory / "record.json"
+        intact = path.read_bytes()
         planned = next(p for p in self.planned() if p.key == bad)
         command = mock.Mock(store=self.store)
+        command.runner.reason = None
         command.runner.start.side_effect = AssertionError("a run must not start")
-        outcome = store_module.StoreCommand._run(command, planned, None, None)
-        self.assertEqual(outcome.action, "failed")
-        self.assertIn(UNREADABLE_RECORD, outcome.messages[0])
+        for shape in ("truncated", "intact"):
+            with self.subTest(shape=shape):
+                if shape == "truncated":
+                    self.put(path, bad, shape)
+                else:
+                    path.unlink()
+                    path.write_bytes(intact)
+                before = self.snapshot(directory)
+                outcome = store_module.StoreCommand._run(command, planned, None, None)
+                self.assertEqual(outcome.action, "failed")
+                self.assertIn(str(path), outcome.messages[0])
+                self.assertEqual(self.snapshot(directory), before)
+
+    def test_one_transient_read_error_deletes_and_runs_nothing(self):
+        self.command()
+        bad = self.keys()[0]
+        directory = self.store / "runs" / bad
+        (directory / "sentinel").write_text("must survive")
+        before = self.snapshot(directory)
+        runs = self.runs_logged()
+        real, reads, raised = Path.read_text, [], []
+
+        def flaky(path, *args, **kwargs):
+            """Fail the second read of the record (the executor's scan is the first)."""
+            if path.name == "record.json" and path.parent.name == bad:
+                reads.append(path)
+                if len(reads) == 2:
+                    raised.append(path)
+                    raise OSError(errno.EMFILE, "Too many open files")
+            return real(path, *args, **kwargs)
+
+        with mock.patch.object(Path, "read_text", flaky):
+            status, out, err = self.command()
+        self.assertEqual(raised, [directory / "record.json"])
+        self.assertEqual(status, 2, out + err)
+        self.assertIn(f"{bad}: {UNREADABLE_RECORD}", out)
         self.assertEqual(self.snapshot(directory), before)
+        self.assertEqual(self.runs_logged(), runs)
+        status, out, _ = self.command()
+        self.assertEqual(status, 0, out)
+        self.assertIn("reused 2", out)
+
+    def test_training_data_treats_an_unreadable_record_as_no_record(self):
+        self.command()
+        bad = self.keys()[0]
+        path = self.store / "runs" / bad / "record.json"
+
+        def view():
+            data = training_data(self.spec(), self.store, ["test"])
+            return [run.key for run in data.runs], data.X.tolist(), data.excluded
+
+        self.put(path, bad, "truncated")
+        unreadable = view()
+        path.unlink()
+        self.assertEqual(view(), unreadable)
 
     def test_an_absent_record_is_still_a_partial_run(self):
         self.command()

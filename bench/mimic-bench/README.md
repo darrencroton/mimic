@@ -277,7 +277,7 @@ Makes every row of a design set (one of the spec's, or a stored proposed set) a 
 
 - **0**: every row has a verified run reduced under the spec's reducer set.
 - **1**, before any run: a set name outside the pattern, an unknown set, a stored design that differs from the rebuilt one, a tree type whose files the bench cannot name (any but `lhalo_binary` and `horizontal_hdf5`, or a `horizontal_hdf5` `tree_name` other than `snapshot_%03d.h5`), a locked store.
-- **2**: a failed run or reduction, a failed key skipped without `--retry-failed`, a malformed run record, a changed input, a commit or version mismatch, an interruption, a `--workers`, `--timeout-s` or `--keep` out of range.
+- **2**: a failed run or reduction, a failed key skipped without `--retry-failed`, a malformed or unreadable run record, a changed input, a commit or version mismatch, an interruption, a `--workers`, `--timeout-s` or `--keep` out of range.
 
 ### emulate
 
