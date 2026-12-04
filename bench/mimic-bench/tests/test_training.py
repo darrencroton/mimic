@@ -391,6 +391,7 @@ class TestOneExecutable(StoreCase):
         self.assertIn("were made by 2 executables", message)
         self.assertIn(f"{self.EXE_A}: 1 run(s)", message)
         self.assertIn(f"{self.EXE_B}: 1 run(s)", message)
+        self.assertIn("the remedy is a new store", message)
 
     def test_known_bad_a_run_with_no_recorded_executable_beside_one_with_one(self):
         """An unrecorded executable is not taken to equal a recorded one."""
@@ -935,7 +936,7 @@ class TestStaleRuns(PlannedStore):
                     self.data(sets=("a",))
                 message = str(caught.exception)
                 self.assertIn(f"{training.SEVERAL_RUNS} (differ in {field}): 4", message)
-                self.assertIn("the remedy is a new store", message)
+                self.assertIn("run the requested sets in a new store", message)
                 self.assertIn("not new runs", message)
                 self.assertNotIn("mimic-bench.py run", message)
         with self.subTest(case="some rows"):
@@ -945,8 +946,10 @@ class TestStaleRuns(PlannedStore):
             with self.assertRaises(TrainingError) as caught:
                 self.data(sets=("a",))
             message = str(caught.exception)
-            self.assertIn("For the 1 row(s) excluded as listed by several usable runs", message)
-            self.assertIn("For the other 3 row(s): run `mimic-bench.py run", message)
+            self.assertIn("run the requested sets in a new store", message)
+            self.assertIn(f"{training.SEVERAL_RUNS} (differ in executable_sha256): 1", message)
+            self.assertIn(f"{training.NO_RUN}: 3", message)
+            self.assertNotIn("mimic-bench.py run", message)
 
     def test_a_record_without_the_run_files_fields_is_not_checked(self):
         """Records whose key_fields are the executable alone (as for the empty ones, which the

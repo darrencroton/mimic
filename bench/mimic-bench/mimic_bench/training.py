@@ -480,8 +480,8 @@ def _exclusion(
 
 def _needs_new_store(reason: str) -> bool:
     """Whether an exclusion reason is that of usable runs listing a row that differ in the
-    executable or the inputs: runs this module does not combine, which a re-run in the same store
-    cannot clear (it reuses the existing key)."""
+    executable or the inputs. The older run stays in the store and still lists the row, so a re-run
+    in the same store cannot clear the ambiguity; only a new store can."""
     return reason.startswith(SEVERAL_RUNS) and any(
         name in reason for name in ("executable_sha256", "inputs_sha256")
     )
@@ -496,34 +496,27 @@ def _no_usable_row(
 ) -> TrainingError:
     """The refusal of a request none of whose rows has a usable run: the exclusions counted by
     reason (a stale or several-runs reason with the key fields that differ) and what the operator
-    can do, naming the rows each remedy applies to when the reasons mix."""
+    can do: run the requested sets in a new store when any row is listed by usable runs that differ
+    in the executable or the inputs (one remedy for the whole request, since ``run`` works on a
+    set), else run or reduce the rows."""
     counts: dict[str, int] = {}
     for entry in excluded:
         keeps_detail = entry.reason.startswith((STALE_RUN, SEVERAL_RUNS))
         category = entry.reason if keeps_detail else entry.reason.split(" (")[0]
         counts[category] = counts.get(category, 0) + 1
     by_reason = "; ".join(f"{reason}: {count}" for reason, count in sorted(counts.items()))
-    separate = sum(_needs_new_store(entry.reason) for entry in excluded)
-    run = (
-        f"Run `mimic-bench.py run --spec {spec.source} --set <set>` for each set to run or "
-        "reduce its rows under this reducer set (with --retry-failed to re-run rows whose "
-        "runs failed)"
-    )
-    new_store = (
-        "usable runs of more than one executable or inputs hash list the row, and runs of "
-        "two are not combined: the remedy is a new store (a different `store` in the spec), "
-        "not new runs in this one"
-    )
-    if separate == len(excluded):
-        remedy = new_store[0].upper() + new_store[1:]
-    elif separate:
+    if any(_needs_new_store(entry.reason) for entry in excluded):
         remedy = (
-            f"For the {separate} row(s) excluded as listed by several usable runs that differ in "
-            f"executable_sha256 or inputs_sha256, {new_store}. For the other "
-            f"{len(excluded) - separate} row(s): {run[0].lower()}{run[1:]}"
+            "Runs of two executables or two inputs hashes are not combined, and a re-run in this "
+            "store leaves the older run listing the row: the remedy is to run the requested sets "
+            "in a new store (a different `store` in the spec), not new runs in this one"
         )
     else:
-        remedy = run
+        remedy = (
+            f"Run `mimic-bench.py run --spec {spec.source} --set <set>` for each set to run or "
+            "reduce its rows under this reducer set (with --retry-failed to re-run rows whose "
+            "runs failed)"
+        )
     return TrainingError(
         f"{store}: no row of set(s) {list(sets)} has a usable run (verified, or failed only "
         f"by a reduction, and reduced under reducer set {reducer_identity}); "
