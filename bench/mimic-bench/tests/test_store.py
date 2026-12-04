@@ -2167,6 +2167,29 @@ class TestRunTimeInputs(StoreCase):
         self.assertEqual(result.sets["r-a"].errors, result.errors)
         self.assertEqual(self.runs_logged(), runs)
 
+    def test_a_refused_key_starts_no_further_run_in_a_partly_run_set(self):
+        """With one key's run directory gone and the file edited, the refused key halts the
+        command: the missing key is not run (it would be recorded under the edited file and
+        refused for good once the file is restored). After restoring, the set completes."""
+        self.assertEqual(self.command()[0], 0)
+        first, second = (entry.key for entry in self.planned())
+        shutil.rmtree(self.store / "runs" / second)
+        original = self.info_path().read_bytes()
+        self.edit_info("omega_matter: 0.25", "omega_matter: 0.26")
+        runs = self.runs_logged()
+        status, out, err = self.command("--workers", "1")
+        self.assertEqual(status, 2, out + err)
+        self.assertIn(f"{first}: {store_module.RUN_INPUTS_CHANGED}: ", out)
+        self.assertIn(f"{second}: not run: {store_module.RUN_INPUTS_CHANGED}: ", out)
+        self.assertIn(f"error: {store_module.RUN_INPUTS_CHANGED}: ", out)
+        self.assertIn("reused 0, reduced from kept output 0, run 0, failed 2", out)
+        self.assertEqual(self.runs_logged(), runs)
+        self.assertFalse((self.store / "runs" / second / "record.json").exists())
+        self.info_path().write_bytes(original)
+        status, out, err = self.command()
+        self.assertEqual(status, 0, out + err)
+        self.assertIn("reused 1, reduced from kept output 0, run 1, failed 0", out)
+
     def test_the_refusal_comes_before_a_kept_output_reduction_and_a_failed_attempt(self):
         """A kept output under a new reducer set is not reduced, and an unverified latest attempt
         is not re-run, when the latest attempt records other run-time inputs."""
@@ -2206,7 +2229,8 @@ class TestRunTimeInputs(StoreCase):
     def test_a_linked_data_directory_is_followed_and_a_loop_is_not(self):
         """A data directory reached through a link below ``modules/`` is followed (its files
         named through the link, and an edit refuses); a link back up the tree is not followed
-        again; a directory that cannot be listed is a StoreError naming it."""
+        again; a directory that cannot be listed, or whose files cannot be inspected, is a
+        StoreError naming the path."""
         shared = self.root / "shared_tables"
         shared.mkdir()
         (shared / "metals.cie").write_text("table\n")
@@ -2231,6 +2255,14 @@ class TestRunTimeInputs(StoreCase):
             store_module.run_time_inputs(spec)
         self.assertIn(str(locked), str(caught.exception))
         self.assertIn("cannot list a directory", str(caught.exception))
+        # Listable but not searchable: its files cannot be inspected, which is refused too.
+        locked.chmod(0o755)
+        (locked / "table.cie").write_text("table\n")
+        locked.chmod(0o644)
+        with self.assertRaises(store_module.StoreError) as caught:
+            store_module.run_time_inputs(spec)
+        self.assertIn(str(locked / "table.cie"), str(caught.exception))
+        self.assertIn("cannot inspect a file", str(caught.exception))
 
 
 class TestHeldFixed(StoreCase):

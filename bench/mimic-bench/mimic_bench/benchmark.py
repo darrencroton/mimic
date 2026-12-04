@@ -372,6 +372,7 @@ from mimic_bench.store import (
     KEY_REUSED,
     KEY_VERIFIED,
     RUN_TIMEOUT_S,
+    RUNS,
     PlannedKeysChanged,
     RoundSet,
     RoundSetError,
@@ -3725,12 +3726,13 @@ def confirm_command(
         StoreError: If ``timeout_s`` is not positive (a usage mistake, checked first, before
             anything is stored), the executable is missing or an input of either box cannot be
             read, or the run command stops on a changed input (``PlannedKeysChanged`` among
-            them).
+            them, raised before the box run when the run-time inputs differ from those read for
+            the best run).
         BenchmarkStopped: If, after the set is stored, the store is locked between the steps or
             the run command refuses the set, the run fails, was made under other run-time inputs
-            than the best run (a file changed during the command), has no reduction or cannot be
-            read or compared (a column transform's refusal among them), or ``confirm-<h>.json``
-            already holds a comparison of other content (exit 2).
+            than the best run (a backstop: its key's run directory is then archived by hand), has
+            no reduction or cannot be read or compared (a column transform's refusal among them),
+            or ``confirm-<h>.json`` already holds a comparison of other content (exit 2).
         BenchmarkInterrupted: If SIGINT or SIGTERM halted the run.
     """
     check_run_arguments(1, timeout_s, None)  # the run's own check, before anything is stored
@@ -3777,7 +3779,8 @@ def confirm_command(
             spec, store, best.key, statistics, reducer_identity=spec_identity
         )
         box_inputs = prepare_inputs(box_spec, store / INPUTS_HASH_CACHE)
-        moved = compare_run_inputs(box_inputs.run_inputs, inputs.run_inputs)
+        # The reference reading first ("recorded"), the box run's later reading second ("now").
+        moved = compare_run_inputs(inputs.run_inputs, box_inputs.run_inputs)
         if moved:
             raise BenchmarkError(
                 f"{best.path}: the run-time inputs changed while confirm prepared its run "
@@ -3812,6 +3815,7 @@ def confirm_command(
             timeout_s=timeout_s,
             retry_failed=True,
             expected_planned_with=expected,
+            expected_run_inputs=inputs.run_inputs,
             report=report,
         )
     except ValueError as exc:  # a store locked between the steps, or another refusal
@@ -3827,13 +3831,15 @@ def confirm_command(
         raise BenchmarkStopped(f"confirm: the run {key} of set {set_name} failed: {why}")
     try:
         with StoreLock(store):
+            # A backstop: run_set already refuses before any run when the run-time inputs moved.
             moved = changed_run_inputs(read_record(store, key), inputs.run_inputs)
             if moved:
                 raise BenchmarkStopped(
                     f"confirm: the run {key} was made under other run-time inputs than the best "
                     f"run {best.key} ({describe_run_inputs(moved)}; a file changed during the "
-                    "command), so no comparison is written: restore the file and run confirm "
-                    "again"
+                    f"command), so no comparison is written: archive {store / RUNS / key} by hand "
+                    "(move it out of the store; the run command refuses that key now), restore "
+                    "the file, and run confirm again"
                 )
             box_columns = run_columns(
                 box_spec,

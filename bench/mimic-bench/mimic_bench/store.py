@@ -54,7 +54,8 @@ Run-time inputs. Besides what the key hashes, a run reads two kinds of file at r
   bytes: the package's data files (tables a module reads when it starts, such as
   cooling-function tables). Directory links below ``modules/`` are followed (a file is named by
   its path through the link; a loop is not followed again), and a directory that cannot be listed
-  is a :class:`StoreError`. A package with none records only ``simulation_info``.
+  or a candidate file that cannot be inspected is a :class:`StoreError`. A package with none
+  records only ``simulation_info``.
 
 Everything else a run reads is in the key: the compiled-in sources (the executable's hash), the
 run file, the tree files and the scale-factor list. Mimic reads another simulation config when the
@@ -126,8 +127,9 @@ Rules, for each key a command needs:
   failed key, reported as ``run-time inputs changed:`` with each changed role and its recorded and
   current SHA-256 (shortened), saying the stored run was made under other run-time inputs, so the
   file must be restored or a new store used; the reason is also a command error (``error: ...``,
-  in :attr:`SetRun.errors`), the other keys still processed; the command exits 2, and nothing is
-  re-run, reduced or rewritten for the key, with or without ``--retry-failed``. Every rule below
+  in :attr:`SetRun.errors`) that starts no further run (stored keys are still judged and
+  reported); the command exits 2, and nothing is re-run, reduced or rewritten for the key, with
+  or without ``--retry-failed``. Every rule below
   applies to the other records;
 * a record whose latest attempt's run passed (``verified``, or ``failed`` only by a reduction,
   under whatever identity) and that holds a reduction under the requested reducer set, with its
@@ -229,6 +231,7 @@ import re
 import shutil
 import signal
 import socket
+import stat
 import subprocess
 import threading
 import time
@@ -653,7 +656,9 @@ def _model_data_files(mimic_root: Path, model: str) -> dict[str, Path]:
     being walked (a loop) is not followed again.
 
     Raises:
-        StoreError: Naming the path, if a directory below ``modules/`` cannot be listed.
+        StoreError: Naming the path, if a directory below ``modules/`` cannot be listed, or a
+            candidate file in it cannot be inspected (an unsearchable directory, a dangling
+            link).
     """
     root = Path(mimic_root)
     modules = root / "models" / model / "modules"
@@ -682,9 +687,17 @@ def _model_data_files(mimic_root: Path, model: str) -> dict[str, Path]:
         subdirectories[:] = kept
         for name in names:
             path = Path(directory) / name
-            if name.startswith(".") or path.suffix in NOT_DATA_SUFFIXES or not path.is_file():
+            if name.startswith(".") or path.suffix in NOT_DATA_SUFFIXES:
                 continue
-            found[f"{DATA_ROLE_PREFIX}{path.relative_to(root).as_posix()}"] = path
+            try:
+                regular = stat.S_ISREG(os.stat(path).st_mode)
+            except OSError as error:  # an unsearchable directory, a dangling link
+                raise StoreError(
+                    f"{path}: cannot inspect a file of the model package's modules "
+                    f"({error.strerror or error})"
+                ) from error
+            if regular:
+                found[f"{DATA_ROLE_PREFIX}{path.relative_to(root).as_posix()}"] = path
     return dict(sorted(found.items()))
 
 
@@ -1934,9 +1947,10 @@ class StoreCommand:
         overwrite, a history that cannot be read. A record whose latest attempt records other
         run-time inputs than the command's (:func:`changed_run_inputs`) is a failed key, naming
         each changed role, never re-run, reduced or rewritten (with ``--retry-failed`` too), and
-        its reason is also one of the command's errors (``fatal``, without halting the runner, so
-        :attr:`SetRun.errors` names it); one that records none is judged by the rules that
-        follow, as before."""
+        its reason is also one of the command's errors (``fatal``, so :attr:`SetRun.errors`
+        names it) that halts the runner: no further run starts, while stored keys are still
+        judged and reported; one that records none is judged by the rules that follow, as
+        before."""
         record, problem = _load_record(self.store, planned.key)
         if problem is not None:
             return Outcome(
@@ -1956,11 +1970,11 @@ class StoreCommand:
                 "under other run-time inputs, so it is neither reused nor re-run: restore the "
                 "file, or use a new store (a different `store` in the spec)"
             )
-            # Also a command error, so a caller that treats a failed key as a failed model run
-            # (the benchmark's search) stops on it; the runner is not halted, so the command's
-            # other keys are still processed.
-            with self._lock:
-                self.fatal.append(reason)
+            # Also a command error that starts no further run: a key with no record run now
+            # would be recorded under the changed inputs and refused for good once the file is
+            # restored. Stored keys are still judged and reported, and a caller that treats a
+            # failed key as a failed model run (the benchmark's search) stops on the error.
+            self._halt(reason)
             return Outcome(planned.key, "failed", [f"{planned.key}: {reason}"])
         status = latest_status(record)
         output = self.store / OUTPUT / planned.key
@@ -2392,7 +2406,8 @@ class SetRun:
         keys: Each key's :class:`KeyOutcome`.
         interrupted: Whether SIGINT or SIGTERM halted the command.
         errors: The command's fatal errors (an input changed during it, a commit or version
-            mismatch), each reported as ``error: ...``.
+            mismatch, a stored run made under other run-time inputs), each reported as
+            ``error: ...``.
         planned_with: What the command planned its run keys with: ``executable_sha256``,
             ``inputs_sha256`` and ``reducer_set_identity``.
     """
@@ -2425,6 +2440,7 @@ def run_set(
     retry_failed: bool = False,
     reuse_failures: bool = False,
     expected_planned_with: Mapping[str, str] | None = None,
+    expected_run_inputs: Mapping[str, str] | None = None,
     report: Callable[[str], None] = print,
 ) -> SetRun:
     """The ``run`` command on an already loaded spec, in-process: what :func:`run_command` does
@@ -2443,7 +2459,11 @@ def run_set(
     With ``expected_planned_with`` (the ``executable_sha256``, ``inputs_sha256`` and
     ``reducer_set_identity`` a caller requires, as :attr:`SetRun.planned_with` reports them) the
     command is refused (:class:`PlannedKeysChanged`) right after the inputs are hashed, before any
-    key is planned or run, when any differs; None (the ``run`` command) checks nothing.
+    key is planned or run, when any differs; None (the ``run`` command) checks nothing. With
+    ``expected_run_inputs`` (the run-time inputs a caller read, :attr:`StoreInputs.run_inputs`)
+    the command is refused the same way, at the same point, when the run-time inputs it reads
+    differ from them (:func:`compare_run_inputs`, naming each role), so no run is made under
+    inputs the caller did not read (``confirm``'s run against its reference run).
 
     Raises:
         As :func:`run_command`, but for the spec's loading.
@@ -2472,6 +2492,7 @@ def run_set(
                 report,
                 reuse_failures,
                 expected_planned_with,
+                expected_run_inputs,
             )
     finally:
         for signum, handler in previous.items():
@@ -2497,6 +2518,7 @@ def _run_locked(
     report: Callable[[str], None],
     reuse_failures: bool = False,
     expected: Mapping[str, str] | None = None,
+    expected_run_inputs: Mapping[str, str] | None = None,
 ) -> tuple[int, SobolDesign, list[PlannedRun], list[Outcome], tuple[str, ...], dict[str, str]]:
     """The body of :func:`run_set`, with the store locked: the exit status, the design, the
     planned runs, each key's outcome, the fatal errors and what the keys were planned with. A
@@ -2520,6 +2542,14 @@ def _run_locked(
             raise PlannedKeysChanged(
                 f"set {set_name}: its run keys would be planned with another {'; '.join(changed)} "
                 "than expected (a rebuild, changed tree files or a reducer edit); nothing was run"
+            )
+    if expected_run_inputs is not None:
+        moved = compare_run_inputs(expected_run_inputs, inputs.run_inputs)
+        if moved:
+            raise PlannedKeysChanged(
+                f"set {set_name}: its runs would read other run-time inputs than expected "
+                f"({describe_run_inputs(moved)}; a file changed since the caller read it); "
+                "nothing was run: restore the file, or run again"
             )
     manifest = StoreManifest(spec.store)
     design = store_design(spec, set_name, keep, report)
@@ -2698,11 +2728,14 @@ def run_round(
     without a new attempt and adds no rows, here as set by set.
 
     A key that fails (or a Python exception raised while processing it) fails only its rows: it
-    is :data:`KEY_FAILED` in each set mapping to it, never in ``errors``, and the round goes on.
-    A set's ``status`` is :func:`run_set`'s rule over its own keys (:data:`EXIT_OK` unless one of
-    them failed, or the round has a fatal error or was interrupted); the round's own
-    ``status`` is :data:`EXIT_ERROR` when any key failed. A fatal error (an input changed during
-    the round, a commit or version mismatch) is in every set's ``errors``.
+    is :data:`KEY_FAILED` in each set mapping to it, not in ``errors``, and the round goes on;
+    the exception is a key refused because its stored run was made under other run-time inputs,
+    which is also a fatal error and starts no further run. A set's ``status`` is
+    :func:`run_set`'s rule over its own keys (:data:`EXIT_OK` unless one of them failed, or the
+    round has a fatal error or was interrupted); the round's own ``status`` is
+    :data:`EXIT_ERROR` when any key failed. A fatal error (an input changed during the round, a
+    commit or version mismatch, a stored run made under other run-time inputs) is in every set's
+    ``errors``.
 
     Args:
         spec: The loaded calibration spec, whose ``store`` is used.
