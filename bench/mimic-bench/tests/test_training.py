@@ -20,7 +20,6 @@ can be worked out by hand: ``LOG10E^2`` = log10(e)^2 = 0.4342944819032518^2 = 0.
 import json
 import math
 import os
-import shutil
 import sys
 import unittest
 from unittest import mock
@@ -36,16 +35,21 @@ from common import (  # noqa: E402
     REPO_ROOT,
     assert_approx,
     malform_record,
-    tmp_path,
     write_proposed_design,
     write_store_design,
     write_store_run,
 )
 from mimic_bench.calibration_spec import load_calibration_spec  # noqa: E402
+from mimic_bench.code_versions import (  # noqa: E402
+    CODE_VERSIONS,
+    REDUCER_SET,
+    TRAINING,
+    VERSION_KEY,
+    code_digests,
+)
 from mimic_bench.component_contracts import target_columns  # noqa: E402
 from mimic_bench.design import SobolDesignError  # noqa: E402
 from mimic_bench.extensions import ExtensionError  # noqa: E402
-from mimic_bench.reduction import CODE_FILES as REDUCTION_CODE_FILES  # noqa: E402
 from mimic_bench.reduction import reducer_set_identity  # noqa: E402
 from mimic_bench.statistic_columns import LOG10E, MEDIAN_EFFICIENCY  # noqa: E402
 from mimic_bench.statistics import load_mimic_helpers  # noqa: E402
@@ -716,18 +720,17 @@ class TestIdentity(StoreCase):
         self.assertEqual(reducer_set_identity(spec, load_mimic_helpers(self.root)), self.identity)
         self.assertNotEqual(training_data(spec, self.store, ["a", "b"]).identity, before)
 
-    def test_statistic_columns_changes_the_training_identity_only(self):
-        """A changed statistic_columns.py (simulated by hashing a modified copy) changes the
-        training identity; the reducer-set identity does not hash it at all."""
-        self.assertNotIn("statistic_columns.py", REDUCTION_CODE_FILES)
-        before = self.data().identity
-        copy = tmp_path(self) / "statistic_columns.py"
-        shutil.copyfile(training.CODE_FILES["statistic_columns.py"], copy)
-        copy.write_text(copy.read_text() + "\n# an edit\n")
-        files = {**training.CODE_FILES, "statistic_columns.py": copy}
-        with mock.patch.object(training, "CODE_FILES", files):
+    def test_a_training_version_bump_changes_the_training_identity_only(self):
+        """Bumping the training code version (what an edit to statistic_columns.py that changes a
+        column calls for) changes the training identity; the reducer-set identity, whose code
+        mapping does not list statistic_columns.py, does not move."""
+        self.assertNotIn("statistic_columns.py", code_digests(REDUCER_SET))
+        before = self.data()
+        self.assertNotIn(VERSION_KEY, before.code)
+        with mock.patch.dict(CODE_VERSIONS, {TRAINING: 2}):
             after = self.data()
-        self.assertNotEqual(after.identity, before)
+        self.assertEqual(after.code, {**before.code, VERSION_KEY: "2"})
+        self.assertNotEqual(after.identity, before.identity)
         self.assertEqual(after.reducer_set_identity, self.identity)
         self.assertEqual(
             reducer_set_identity(self.spec, load_mimic_helpers(self.root)), self.identity

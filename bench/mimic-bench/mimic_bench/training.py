@@ -64,11 +64,14 @@ statistic under its top-level ``definition``. Scores and consistency labels read
 (:mod:`mimic_bench.benchmark`); training never uses the floored columns.
 
 Identity. The training identity is the SHA-256 of the canonical JSON of the reducer-set identity;
-the SHA-256 of :data:`CODE_FILES` (``statistic_columns.py``, ``training.py``,
-``component_contracts.py``) and of each extension file that registered a column transform the
-spec's statistics use; and the SHA-256 of ``X``, ``Y`` and ``V`` as little-endian float64 bytes
-with the column labels (:func:`data_sha256`). So a changed transform file or a changed stored value
-changes it, while neither changes the reducer-set identity.
+the code mapping (:func:`code_sha256`): the frozen SHA-256 of ``statistic_columns.py``,
+``training.py`` and ``component_contracts.py`` from the table of :mod:`mimic_bench.code_versions`
+(never read from the files), with the training code version when that is above 1, and the SHA-256
+of each extension file that registered a column transform the spec's statistics use, hashed as the
+spec was loaded; and the SHA-256 of ``X``, ``Y`` and ``V`` as little-endian float64 bytes with the
+column labels (:func:`data_sha256`). So a changed transform extension file, a bump of the training
+code version (which the bump rule asks for when an edit to one of the three files changes a column)
+or a changed stored value changes it, while none of them changes the reducer-set identity.
 
 Usage:
     with StoreLock(spec.store):
@@ -85,10 +88,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Mapping, Sequence
 
-import mimic_bench.component_contracts as component_contracts
-import mimic_bench.statistic_columns as statistic_columns
 import numpy as np
 from mimic_bench.calibration_spec import CalibrationSpec, Statistic
+from mimic_bench.code_versions import TRAINING, code_digests
 from mimic_bench.component_contracts import (
     FLOORED_COLUMNS,
     Column,
@@ -135,13 +137,6 @@ SEVERAL_RUNS = "several usable stored runs list the row"
 UNVERIFIED = "unverified"
 NO_REDUCTION = "no reduction under the reducer-set identity"
 """The reasons a design row is excluded (:class:`ExcludedRun`)."""
-
-CODE_FILES = {
-    "statistic_columns.py": Path(statistic_columns.__file__).resolve(),
-    "training.py": Path(__file__).resolve(),
-    "component_contracts.py": Path(component_contracts.__file__).resolve(),
-}
-"""The code files whose bytes the training identity hashes, by name."""
 
 EXTENSION_PREFIX = "extension:"
 """The prefix of an extension file's entry among the training identity's code hashes."""
@@ -221,7 +216,9 @@ class TrainingData:
         unsupported: The unsupported columns with their reasons.
         floored: How many variances were raised to :data:`VARIANCE_FLOOR`, per column.
         reducer_set_identity: The spec's reducer-set identity, under which the runs were reduced.
-        code: The SHA-256 of each code file the training identity hashes, by name.
+        code: The training identity's code mapping (:func:`code_sha256`): each code file's frozen
+            SHA-256 from :mod:`mimic_bench.code_versions` and each transform extension file's, by
+            name.
         identity: The training identity.
         executable_sha256: The one executable SHA-256 the rows' runs were made by, as their
             records' ``key_fields`` give it; None when they give none (a record written by hand,
@@ -544,22 +541,16 @@ def training_identity(reducer_identity: str, code: Mapping[str, str], data: str)
 
 def code_sha256(spec: CalibrationSpec, statistics: Sequence[Statistic]) -> dict[str, str]:
     """The SHA-256 of each code file that turns a stored reduction of ``statistics`` into columns:
-    :data:`CODE_FILES` and each extension file that registered one of their column transforms
-    (what the training identity hashes as its code; a score of a run rests on the same files).
-
-    Raises:
-        TrainingError: If a code file cannot be read.
+    the frozen digests of the training rows of :mod:`mimic_bench.code_versions` and the training
+    code version above 1, then each extension file that registered one of their column transforms
+    (what the training identity hashes as its code; a score of a run rests on the same files). No
+    code file is read.
     """
     return _code_sha256(spec, statistics)
 
 
 def _code_sha256(spec: CalibrationSpec, statistics: Sequence[Statistic]) -> dict[str, str]:
-    digests = {}
-    for name, path in CODE_FILES.items():
-        try:
-            digests[name] = sha256_bytes(Path(path).read_bytes())
-        except OSError as exc:
-            raise TrainingError(f"{path}: cannot read code file ({exc.strerror})") from exc
+    digests = code_digests(TRAINING)
     digests.update(_transform_extension_hashes(spec, statistics))
     return digests
 

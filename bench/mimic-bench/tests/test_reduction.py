@@ -8,7 +8,7 @@ worked out here: the sub-volume of 4 of 8 files, the h^3 that makes it h-free, t
 edges, and the h conversion of masses written in ``1e10 Msun/h``. The known-bad outputs (a
 missing snapshot, a missing field, an unsupported unit label, a run whose h, box or files differ
 from the spec's) are each refused. The identity is shown to follow the model-side definition and
-the code, and not the observation side.
+the reducer-set code version, and not the observation side or the bytes of a hashed file.
 """
 
 import contextlib
@@ -37,9 +37,9 @@ from common import (  # noqa: E402
     write_synthetic_output,
 )
 from mimic_bench.calibration_spec import load_calibration_spec  # noqa: E402
+from mimic_bench.code_versions import CODE_VERSIONS, REDUCER_SET, code_digests  # noqa: E402
 from mimic_bench.reducers import ReductionError  # noqa: E402
 from mimic_bench.reduction import (  # noqa: E402
-    CODE_FILES,
     RunInfo,
     read_run_info,
     reduce_run,
@@ -349,10 +349,7 @@ class TestReduceRun(ReductionCase):
         """The identity from the spec and code alone equals the one the reduction records."""
         helpers = load_mimic_helpers(self.root)
         self.assertEqual(self.result.identity, reducer_set_identity(self.spec, helpers))
-        self.assertEqual(
-            set(self.result.code),
-            {*CODE_FILES, "mimic:hdf5_reader.py", "mimic:output_schema.py"},
-        )
+        self.assertEqual(self.result.code, code_digests(REDUCER_SET))
 
     def test_json_writes_nan_as_null(self):
         """The empty median bin is written as null, and no NaN token appears."""
@@ -420,7 +417,7 @@ class TestRefusedOutputs(ReductionCase):
 
 
 class TestIdentity(ReductionCase):
-    """The identity follows the model side and the code, never the observation side."""
+    """The identity follows the model side and the code version, never the observation side."""
 
     def identity(self, raw=None, root=None):
         spec = self.spec if raw is None else self.load(raw)
@@ -492,28 +489,23 @@ class TestIdentity(ReductionCase):
                 self.assertNotEqual(spec, self.spec)
                 self.assertEqual(self.identity(raw), base)
 
-    def test_code_file_changes_change_it(self):
-        """An edit to any bench code file it lists, or to a Mimic helper, changes it."""
-        directory = tmp_path(self)
-        copies = {}
-        for name, path in CODE_FILES.items():
-            copies[name] = directory / name
-            shutil.copyfile(path, copies[name])
-        with mock.patch.dict(CODE_FILES, copies):
-            previous = self.identity()
-            for name, path in copies.items():
-                with self.subTest(file=name):
-                    path.write_bytes(path.read_bytes() + b"\n# an edit\n")
+    def test_code_version_bumps_change_it(self):
+        """A bump of the reducer-set code version changes it, each version giving its own; an edit
+        to a Mimic helper's bytes does not (the helpers are rows of the frozen code table)."""
+        base = self.identity()
+        seen = {base}
+        for version in (2, 3):
+            with self.subTest(version=version):
+                with mock.patch.dict(CODE_VERSIONS, {REDUCER_SET: version}):
                     current = self.identity()
-                    self.assertNotEqual(current, previous)
-                    previous = current
+                self.assertNotIn(current, seen)
+                seen.add(current)
+        self.assertEqual(self.identity(), base)
         for name in HELPER_MODULES:
             with self.subTest(file=name):
                 path = self.root / HELPER_DIRECTORY / f"{name}.py"
                 path.write_bytes(path.read_bytes() + b"\n# an edit\n")
-                current = self.identity()
-                self.assertNotEqual(current, previous)
-                previous = current
+                self.assertEqual(self.identity(), base)
 
 
 class TestRealSpec(unittest.TestCase):

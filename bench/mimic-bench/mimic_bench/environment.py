@@ -141,7 +141,10 @@ def _bench() -> dict[str, Any]:
         if not _git("ls-files", "--", PACKAGE_NAME).strip():
             return {**identity, "commit": None, "local_changes": None}
         commit = _git("rev-parse", "HEAD").strip()
-        status = _git("status", "--porcelain", "--untracked-files=all", "--", ".")
+        # A global option, before the subcommand: recording provenance never rewrites the index.
+        status = _git(
+            "--no-optional-locks", "status", "--porcelain", "--untracked-files=all", "--", "."
+        )
     except Exception:  # provenance only: git missing or failing records None
         return {**identity, "commit": None, "local_changes": None}
     return {**identity, "commit": commit or None, "local_changes": bool(status.strip())}

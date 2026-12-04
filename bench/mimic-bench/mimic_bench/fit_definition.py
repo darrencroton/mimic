@@ -33,10 +33,14 @@ column and why.
 
 The identity (:attr:`FitDefinition.identity`) is the SHA-256 of the canonical JSON of the loaded
 definition, each masked column's observed value, sigma and provenance (which holds the target
-block as parsed), the SHA-256 of each table CSV and sidecar the targets read, and the SHA-256 of
-the code it depends on (:data:`CODE_FILES` and each extension file that registered a target kind,
-target function or error model it uses). So an edit to a table, its sidecar or the spec's target
-block changes it.
+block as parsed), the SHA-256 of each table CSV and sidecar the targets read, and the code it
+depends on: the frozen SHA-256 of ``fit_definition.py``, ``target_kinds.py``, ``error_models.py``
+and ``component_contracts.py`` from the table of :mod:`mimic_bench.code_versions` (never read from
+the files), with the fit code version when that is above 1, and the SHA-256 of each extension file
+that registered a target kind, target function or error model it uses, hashed as the spec was
+loaded. So an edit to a table, its sidecar, the spec's target block or such an extension file
+changes it, and an edit to one of the four files changes it only through a bump of the fit code
+version, which the bump rule asks for when the edit changes an observed value or sigma.
 
 A check definition (:func:`load_check_definition`) is the same format for held-back statistics
 only, judged against a run and never an objective (nothing that scores or searches accepts one)::
@@ -85,7 +89,6 @@ from pathlib import Path
 from typing import Any, Callable, Mapping, NoReturn, Sequence
 
 import yaml
-from mimic_bench import component_contracts, error_models, target_kinds
 from mimic_bench.calibration_spec import (
     CalibrationSpec,
     Statistic,
@@ -98,6 +101,7 @@ from mimic_bench.calibration_spec import (
     _Refusal,
     _text,
 )
+from mimic_bench.code_versions import FIT, code_digests
 from mimic_bench.component_contracts import (
     OBSERVED_ROWS,
     ErrorModelUse,
@@ -122,14 +126,6 @@ MASK_KEYS = ("columns", "centres", "snapshots")
 
 CENTRE_TOLERANCE = 1e-6
 """A mask centre names the bin whose declared centre it equals to this."""
-
-CODE_FILES = {
-    "fit_definition.py": Path(__file__).resolve(),
-    "target_kinds.py": Path(target_kinds.__file__).resolve(),
-    "error_models.py": Path(error_models.__file__).resolve(),
-    "component_contracts.py": Path(component_contracts.__file__).resolve(),
-}
-"""The code the fit-definition identity hashes, by name."""
 
 
 class FitDefinitionError(ValueError):
@@ -702,21 +698,18 @@ def _parse_statistic(
     return FitStatistic(statistic.name, weight, sigma_disc, use, mask, observed, notes)
 
 
-def _sha256(path: Path) -> str:
-    """The SHA-256 of a file's bytes."""
-    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
-
-
 def _files_and_code(
     statistics: Sequence[FitStatistic | CheckStatistic], spec: CalibrationSpec
 ) -> tuple[dict[str, str], dict[str, str]]:
-    """The SHA-256 of each table CSV and sidecar the statistics' targets read, and of the code
-    the identity depends on (:data:`CODE_FILES` and each extension file that registered a target
-    kind, target function or error model they use), each sorted by name."""
+    """The SHA-256 of each table CSV and sidecar the statistics' targets read, and the code the
+    identity depends on (the frozen digests of the fit rows of :mod:`mimic_bench.code_versions`
+    and the fit code version above 1, no code file read, and the SHA-256 of each extension file
+    that registered a target kind, target function or error model they use), each sorted by
+    name."""
     registry = spec.registry
     extension_hashes = dict(spec.extension_hashes)
     files: dict[str, str] = {}
-    code = {label: _sha256(path) for label, path in CODE_FILES.items()}
+    code = code_digests(FIT)
     for entry in statistics:
         statistic = next(s for s in spec.statistics if s.name == entry.name)
         files.update(dict(statistic.target.files))

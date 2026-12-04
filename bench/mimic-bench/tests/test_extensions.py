@@ -42,6 +42,7 @@ from common import (  # noqa: E402
 )
 from mimic_bench.builtin_components import register_builtins  # noqa: E402
 from mimic_bench.calibration_spec import CalibrationSpecError, load_calibration_spec  # noqa: E402
+from mimic_bench.code_versions import CODE_VERSIONS, REDUCER_SET, code_digests  # noqa: E402
 from mimic_bench.component_contracts import (  # noqa: E402
     ErrorModelUse,
     TargetColumn,
@@ -64,7 +65,6 @@ from mimic_bench.extensions import (  # noqa: E402
 )
 from mimic_bench.reducers import ReductionError  # noqa: E402
 from mimic_bench.reduction import (  # noqa: E402
-    CODE_FILES,
     model_edges,
     read_run_info,
     reduce_run,
@@ -962,12 +962,7 @@ class TestIdentity(FixtureCase):
         self.assertEqual(code[f"extension:{FRACTION_FILE}"], digest)
         self.assertEqual(
             set(code),
-            {
-                *CODE_FILES,
-                "mimic:hdf5_reader.py",
-                "mimic:output_schema.py",
-                f"extension:{FRACTION_FILE}",
-            },
+            {*code_digests(REDUCER_SET), f"extension:{FRACTION_FILE}"},
         )
         base = self.identity(spec)
         path = self.root / FRACTION_FILE
@@ -975,22 +970,19 @@ class TestIdentity(FixtureCase):
         self.assertNotEqual(self.identity(self.load(with_fraction(fixture_spec_raw()))), base)
 
     def test_statistic_kinds_and_extensions_are_hashed(self):
-        """An edit to statistic_kinds.py or extensions.py (copies patched into the list)
-        changes the identity."""
-        self.assertIn("statistic_kinds.py", CODE_FILES)
-        self.assertIn("extensions.py", CODE_FILES)
-        self.assertNotIn("component_contracts.py", CODE_FILES)
-        self.assertNotIn("builtin_components.py", CODE_FILES)
+        """statistic_kinds.py and extensions.py are rows of the reducer-set code table
+        (component_contracts.py and builtin_components.py are not), so a bump of the reducer-set
+        code version, which a behavioural edit to either calls for, changes the identity."""
+        code = code_digests(REDUCER_SET)
+        self.assertIn("statistic_kinds.py", code)
+        self.assertIn("extensions.py", code)
+        self.assertNotIn("component_contracts.py", code)
+        self.assertNotIn("builtin_components.py", code)
         spec = self.load(fixture_spec_raw())
-        directory = tmp_path(self)
-        for name in ("statistic_kinds.py", "extensions.py"):
-            with self.subTest(file=name):
-                copy = directory / name
-                shutil.copyfile(CODE_FILES[name], copy)
-                with mock.patch.dict(CODE_FILES, {name: copy}):
-                    before = self.identity(spec)
-                    copy.write_bytes(copy.read_bytes() + b"\n# an edit\n")
-                    self.assertNotEqual(self.identity(spec), before)
+        before = self.identity(spec)
+        with mock.patch.dict(CODE_VERSIONS, {REDUCER_SET: 2}):
+            self.assertNotEqual(self.identity(spec), before)
+        self.assertEqual(self.identity(spec), before)
 
     def test_an_observation_side_extension_file_is_not_hashed(self):
         """A file registering only a target function is loaded but changes no identity."""

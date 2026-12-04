@@ -31,17 +31,22 @@ attribute may be a float32 round trip) and its first and last tree file exactly,
 assumes them.
 
 Identity. The reducer set is named by :func:`reducer_set_identity`: the SHA-256 of a canonical
-JSON holding the model-side definition (:func:`reducer_set_definition`) and the SHA-256 of each
-code file the reduction runs (:data:`CODE_FILES`, Mimic's two helpers, and each extension file
-that registered a statistic kind the spec uses, as ``extension:<path>``). The definition holds, per
+JSON holding the model-side definition (:func:`reducer_set_definition`) and the code mapping
+(:func:`code_sha256`): the SHA-256 of each code file the reduction runs, as the frozen table of
+:mod:`mimic_bench.code_versions` records it (never read from the file), with the reducer-set code
+version when that is above 1, and the SHA-256 of each extension file that registered a statistic
+kind the spec uses, as ``extension:<path>``, hashed at spec load. The definition holds, per
 statistic, what the core adds whatever the kind (its name, the kind's name, its snapshots in spec
 order, the kind's declared ``raw_units``, the model-space edges, and the volume with the box size,
 ``hubble_h``, ``n_files`` and ``total_files`` it came from) beside the kind's own ``identity``, so
 a kind whose ``identity`` leaves its snapshots out still cannot reduce other snapshots under the
 same identity; and the volume once more at its top level. Observation-side fields (the target's
 value and error conversions, windows, matches, witnesses, notes) are not in it, so changing them
-never invalidates a stored reduction; a code edit to any hashed file does, and a change to a
-target kind's ``model_coordinate`` shows in the edges although target-kind code is not hashed.
+never invalidates a stored reduction. An edit to a file of the table changes the identity only
+through a bump of the reducer-set version, which the bump rule of :mod:`mimic_bench.code_versions`
+asks for when the edit changes what a reduction computes; an edit to such an extension file changes
+it directly; and a change to a target kind's ``model_coordinate`` shows in the edges although
+target-kind code is not in the mapping.
 
 Every problem raises :class:`mimic_bench.reducers.ReductionError`, naming the output and the
 statistic or key at fault.
@@ -62,12 +67,9 @@ from pathlib import Path
 from typing import Any, Mapping
 
 import h5py
-import mimic_bench.extensions as extensions
-import mimic_bench.statistic_kinds as statistic_kinds
-import mimic_bench.statistics as statistics
 import numpy as np
-from mimic_bench import reducers
-from mimic_bench.calibration_spec import OBSERVATIONS_MODULE, CalibrationSpec, Statistic
+from mimic_bench.calibration_spec import CalibrationSpec, Statistic
+from mimic_bench.code_versions import REDUCER_SET, code_digests
 from mimic_bench.component_contracts import CoordinateContext
 from mimic_bench.extensions import STATISTIC_KIND, Field, ReduceContext, is_strictly_increasing
 from mimic_bench.provenance import sha256_bytes
@@ -82,18 +84,6 @@ RATE_LABEL = "Msun/yr"
 
 RUN_TOLERANCE = 1e-6
 """The relative tolerance between the run's ``Hubble_h`` or ``BoxSize`` and the spec's."""
-
-CODE_FILES = {
-    "reducers.py": Path(reducers.__file__).resolve(),
-    "reduction.py": Path(__file__).resolve(),
-    "statistics.py": Path(statistics.__file__).resolve(),
-    "mimic_observations.py": OBSERVATIONS_MODULE,
-    "statistic_kinds.py": Path(statistic_kinds.__file__).resolve(),
-    "extensions.py": Path(extensions.__file__).resolve(),
-}
-"""The bench's code files whose bytes the reducer-set identity hashes, by name (not
-``builtin_components.py`` or ``component_contracts.py``, nor the target kinds: the observation
-and training sides never re-key a stored reduction)."""
 
 EXTENSION_PREFIX = "extension:"
 """The prefix of an extension file's entry among the hashed code files."""
@@ -129,7 +119,8 @@ class Reduction:
     Attributes:
         identity: The reducer set's identity (:func:`reducer_set_identity`).
         definition: The model-side definition the identity hashes.
-        code: The SHA-256 of each code file the identity hashes, by name.
+        code: The identity's code mapping (:func:`code_sha256`): each code file's frozen SHA-256
+            from :mod:`mimic_bench.code_versions` and each statistic-kind extension file's, by name.
         run: The run's ``Hubble_h``, ``BoxSize``, first and last file.
         statistics: Per statistic name, in spec order, its arrays, counts and units.
     """
@@ -289,16 +280,15 @@ def reduction_extension_hashes(spec: CalibrationSpec) -> dict[str, str]:
 
 
 def code_sha256(spec: CalibrationSpec, helpers: MimicHelpers) -> dict[str, str]:
-    """The SHA-256 of each code file the reduction runs: :data:`CODE_FILES`, Mimic's helpers and
-    each extension file that registered a statistic kind the spec uses."""
-    digests = {}
-    for name, path in CODE_FILES.items():
-        try:
-            digests[name] = sha256_bytes(Path(path).read_bytes())
-        except OSError as exc:
-            raise ReductionError(f"{path}: cannot read code file ({exc.strerror})") from exc
-    for name, digest in sorted(helpers.sha256.items()):
-        digests[f"mimic:{name}.py"] = digest
+    """The reducer-set identity's code mapping: the frozen SHA-256 of each code file the reduction
+    runs (Mimic's two helpers among them) and the reducer-set code version above 1
+    (:func:`mimic_bench.code_versions.code_digests`), then the SHA-256 of each extension file that
+    registered a statistic kind the spec uses. No code file is read.
+
+    ``helpers`` is unused: Mimic's helpers are rows of the frozen table. It is kept so the
+    signature does not change.
+    """
+    digests = code_digests(REDUCER_SET)
     digests.update(reduction_extension_hashes(spec))
     return digests
 
@@ -315,9 +305,10 @@ def _identity(definition: dict[str, Any], code: dict[str, str]) -> str:
 
 
 def reducer_set_identity(spec: CalibrationSpec, helpers: MimicHelpers) -> str:
-    """The reducer set's identity: the SHA-256 of its definition and its code files' SHA-256s.
+    """The reducer set's identity: the SHA-256 of its definition and its code mapping.
 
-    It depends on the spec and the code alone, so it is known before any run.
+    It depends on the spec and the frozen code table alone, so it is known before any run.
+    ``helpers`` is unused (see :func:`code_sha256`); it is kept so the signature does not change.
     """
     return _identity(reducer_set_definition(spec), code_sha256(spec, helpers))
 
