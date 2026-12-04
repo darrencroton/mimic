@@ -14,8 +14,10 @@ identity stored before this table existed carries. An edit to a listed file ther
 enter the code mapping by itself, so a stored run, emulator, region or benchmark is not orphaned by
 an edit that changes nothing it computed. The training and fit-definition identities also hold
 what the code computes (the training data; each observed value and sigma), so an edit that moves
-those values moves them directly, bump or not; the reducer-set identity holds no reduced value, so
-for a change to what a reduction computes its version is the only route.
+those values moves them directly, bump or not. The reducer-set identity holds no reduced value, and
+the scoring code's SHA-256 (:func:`mimic_bench.benchmark.scoring_code_sha256`) hashes only the
+training code mapping, so for them a change to what a reduction or a column computes arrives only
+through a version bump.
 
 What changes a code mapping is its identity's version in :data:`CODE_VERSIONS`
 (:func:`code_digests`): at version 1 the mapping is the table's rows alone, and at version ``n``
@@ -28,7 +30,10 @@ fit-definition and check-definition identities.
 The bump rule. Bump a version when an edit to a listed file would give a different stored
 reduction, column or score, or a different identity document, for the same inputs; a docstring,
 comment, formatting or behaviour-neutral refactor edit bumps nothing. A file listed under two
-identities bumps each identity whose output the edit moves.
+identities bumps each identity whose output the edit moves. A reducer-set bump also re-records the
+literals of ``tests/test_store.py``'s ``TestRunSetUnchanged`` (``RUN_SET_FILES``, and
+``RUN_SET_RESULTS_SHA256`` if a summary moves), since the stored reduction file names carry the
+reducer-set identity.
 
 The guard. Each row also records the file's source fingerprint: the SHA-256 of ``ast.unparse`` of
 the file's parsed source with every bare string-expression statement removed (docstrings and

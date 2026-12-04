@@ -8,8 +8,10 @@ in every stored run record, the fit-definition identity the one ``bench/calibrat
 The golden outputs, the ``sham`` fit identity and the check-definition identity were computed from
 the code before the table existed, when each identity still hashed its files' bytes. Those
 historical values are asserted with every code version patched to 1 (:data:`VERSION_1`), so they
-hold whatever the live versions become; the bump controls advance from the live version, and only
-the golden outputs are bound to it.
+hold whatever the live versions become; the bump controls advance from the live version, and the
+golden outputs are bound to it. Outside this file, ``test_store.py``'s ``TestRunSetUnchanged`` pins
+the fixture store's reduction file names and records, which carry the reducer-set identity, so a
+reducer-set bump also re-records its literals (:data:`REDUCER_SET_BUMP_NOTE`).
 
 The guard recomputes each row's source fingerprint (:func:`source_fingerprint`) from the file in
 the repository and fails, naming the file, its identities and both remedies, when the table does
@@ -151,6 +153,13 @@ pinned library such as numpy or scipy. To tell them apart, run the previous comm
 against the new fixtures or library: if its output moves the same way, the move is drift, and the
 current version's entry is re-recorded without a bump."""
 
+REDUCER_SET_BUMP_NOTE = (
+    "A reducer_set bump also re-records test_store.py's TestRunSetUnchanged literals "
+    "(RUN_SET_FILES, and RUN_SET_RESULTS_SHA256 if a summary moves), since the stored reduction "
+    "file names carry the reducer-set identity."
+)
+"""Part of the remedy of a reducer-set bump that lies outside this file."""
+
 SIGNIFICANT_DIGITS = 12
 """The significant digits a golden output's numbers are rounded to before hashing."""
 
@@ -220,6 +229,7 @@ def golden_failure(identity: str, digest: str, golden=GOLDEN_OUTPUTS) -> str | N
         "fixtures they build on, the Sobol design) or a pinned library (numpy, scipy) changed, run "
         "the previous commit's identity code against the new fixtures or library: if its output "
         f"moves the same way, it is drift, so re-record entry {version} without a bump."
+        + (f" {REDUCER_SET_BUMP_NOTE}" if identity == REDUCER_SET else "")
     )
 
 
@@ -254,6 +264,7 @@ def fingerprint_failure(row: CodeFile, root: Path) -> str | None:
         f"bump {versions} for each identity whose output it moves, add the next GOLDEN_OUTPUTS "
         "entry and record the new fingerprint; if it is not behavioural (a docstring, comment, "
         "formatting or behaviour-neutral refactor), record the new fingerprint only."
+        + (f" {REDUCER_SET_BUMP_NOTE}" if REDUCER_SET in row.identities else "")
     )
 
 
