@@ -49,6 +49,7 @@ from unittest import mock
 
 import numpy as np
 from scipy import stats
+from scipy.signal import lfilter
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -435,24 +436,61 @@ class TestAutocorrelation(unittest.TestCase):
         self.assertFalse(result.window_found[0])
         self.assertEqual(len(shortfalls(result, 10)), 1)
 
-    def test_known_bad_a_still_walker_far_from_the_bulk_only_raises_tau(self):
+    def test_known_bad_a_still_walker_far_from_the_bulk_is_a_shortfall(self):
         """56 AR(1) walkers (rho 0.9, tau 19, sd 2.29), one of them held still 6 and 9 sd from
-        the bulk: it enters neither the mean nor the pooled variance, so rho(0) stays 1 and its
-        term of 1 at every lag can only raise tau, above both the same chain with that walker
-        moving and the chain without it (were it pooled, it would inflate the variance, rho(0)
-        would fall below 1 and tau towards 0 or below)."""
+        the bulk: it enters neither the mean nor the pooled variance, so rho(0) stays 1 and tau
+        is the same at both offsets (were it pooled, it would inflate the variance, rho(0) would
+        fall below 1 and tau towards 0 or below); the coordinate is a shortfall, its window
+        reported as not found, although the chain is long enough to find one."""
         chain = ar1(0.9, 2000, 56, 8)
         sd = 1.0 / math.sqrt(1.0 - 0.9**2)
-        moving = float(autocorrelation(chain).tau[0])
-        without = float(autocorrelation(chain[:, 1:]).tau[0])
+        self.assertEqual(shortfalls(autocorrelation(chain), 1000), ())
+        taus = []
         for distance in (6.0, 9.0):
             still = chain.copy()
             still[:, 0] = distance * sd
-            rho = _walker_acf(still)
-            assert_approx(float(rho[0]), 1.0, rel_tol=1e-12)
-            tau = float(autocorrelation(still).tau[0])
-            self.assertGreater(tau, 0.0)
-            self.assertGreaterEqual(tau, max(moving, without), (distance, tau, moving, without))
+            assert_approx(float(_walker_acf(still)[0]), 1.0, rel_tol=1e-12)
+            result = autocorrelation(still)
+            self.assertGreater(result.tau[0], 0.0)
+            self.assertFalse(result.window_found[0])
+            [short] = shortfalls(result, 1000)
+            self.assertEqual(short.index, 0)
+            taus.append(float(result.tau[0]))
+        self.assertEqual(taus[0], taus[1])
+
+    def test_known_bad_a_still_walker_beside_a_dominant_alternating_one(self):
+        """Four walkers: one still, one alternating +-10 (white noise added), two small white
+        noise. Pooled, the alternating walker's lag-1 term is about -3, which overwhelms the still
+        walker's 1 / 4: the rule finds a window at lag 1 with tau about 0.02 and an ESS far above
+        1,000, which would clear a shortfall the per-walker-centred estimator reported on this chain
+        (tau >= 160, no window). A coordinate with a still walker is a shortfall whatever the
+        window."""
+        rng = np.random.default_rng(1)
+        chain = np.zeros((320, 4))
+        chain[:, 1] = 10.0 * (-1.0) ** np.arange(320) + rng.normal(size=320)
+        chain[:, 2:] = 0.1 * rng.normal(size=(320, 2))
+        result = autocorrelation(chain)
+        self.assertLess(result.tau[0], 1.0)
+        self.assertGreater(result.ess[0], 1000)
+        self.assertFalse(result.window_found[0])
+        self.assertEqual([entry.index for entry in shortfalls(result, 1000)], [0])
+
+    def test_known_bad_adding_a_still_walker_can_move_the_window_and_lower_tau(self):
+        """56 walkers of an oscillating AR(2) process (poles at radius 0.944 and angle 0.505,
+        397 steps after 200 discarded): tau about 1.08 at the window lag 6, no shortfall. With
+        a 57th walker that never moves, the averaged function is raised at every lag, yet the
+        window moves to lag 7, where the moving walkers' sum has fallen, and tau drops to about
+        0.09: the still walker's floor cannot be relied on, so the coordinate is a shortfall."""
+        r, angle = 0.944, 0.505
+        noise = np.random.default_rng(0).normal(size=(597, 56))
+        chain = lfilter([1.0], [1.0, -2.0 * r * math.cos(angle), r * r], noise, axis=0)[200:]
+        moving = autocorrelation(chain)
+        self.assertEqual(shortfalls(moving, 1000), ())
+        result = autocorrelation(np.column_stack([chain, np.zeros(397)]))
+        self.assertGreater(result.window[0], moving.window[0])
+        self.assertLess(result.tau[0], moving.tau[0])
+        self.assertFalse(result.window_found[0])
+        self.assertEqual([entry.index for entry in shortfalls(result, 1000)], [0])
 
 
 def per_walker_tau(x: np.ndarray, c: float = WINDOW_C) -> float:
@@ -527,8 +565,9 @@ class TestSplitRhat(unittest.TestCase):
 
     def test_unchanged_by_adding_a_large_constant_to_a_narrow_chain(self):
         """Two-valued draws 32 float64 spacings apart (k 2^-53, k 0 or 32), and the same draws
-        plus 0.5, exactly (0.5 + k 2^-53 is a float64): R-hat is the same, since each parameter is
-        centred on its own mean first, so a sequence's mean keeps the spread's precision."""
+        plus 0.5, exactly (0.5 + k 2^-53 is a float64): R-hat is the same, since each sequence's
+        variance is taken less its first draw and the means after centring, so both keep the
+        spread's precision."""
         rng = np.random.default_rng(21)
         narrow = rng.integers(0, 2, size=(1000, 56, 1)) * 32 * 2.0**-53
         shifted = narrow + 0.5
@@ -536,6 +575,15 @@ class TestSplitRhat(unittest.TestCase):
         expected = float(split_rhat(narrow)[0])
         assert_approx(expected, 1.0, abs_tol=0.01)
         assert_approx(float(split_rhat(shifted)[0]), expected, rel_tol=1e-9)
+
+    def test_a_tiny_move_beside_a_wide_walker_is_not_erased(self):
+        """Two walkers over four steps: one moves between 0 and 1e-18, the other between 0.5 and
+        0.75. Centring the draws on their mean (0.3125) would round both of the first walker's
+        values to -0.3125 and judge its sequences still (NaN); judged on the draws as given, it
+        moves. W = (2 x 5e-37 + 2 x 0.03125) / 4 = 0.015625, the means (5e-19, 0.625) give
+        B = 2 x 0.3125^2 x 4 / 3 = 0.2604, so R = sqrt((W / 2 + B / 2) / W) = 2.972."""
+        chain = np.array([[0.0, 0.5], [1e-18, 0.75], [0.0, 0.5], [1e-18, 0.75]])
+        assert_approx(float(split_rhat(chain)[0]), 2.972092, rel_tol=1e-6)
 
     def test_unavailable_for_three_steps_and_for_walkers_that_never_move(self):
         """NaN for a chain of three steps (a sequence of one step has no variance), for walkers

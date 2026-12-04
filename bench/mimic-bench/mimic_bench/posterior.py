@@ -58,10 +58,13 @@ each moving walker's retained chain with one mean subtracted from every walker, 
 (over the moving walkers and retained steps), each walker's autocorrelation normalised by the
 pooled variance (the lag-0 term averaged over the moving walkers), then averaged over all the
 walkers, a walker that never moves counting as fully correlated (``rho(t) = 1`` at every lag), so
-``rho(0) = 1`` and a still walker can only raise ``tau``. ``tau(M) = 1 + 2 sum_{t=1}^{M}
-rho(t)``, with Sokal's automatic window: the smallest ``M >= c tau(M)``, ``c`` =
-:data:`WINDOW_C`. When no lag satisfies it the window is the chain's last lag and ``tau`` is a
-lower bound, reported as a shortfall. ESS = retained draws (steps times walkers) / ``tau``.
+``rho(0) = 1``. ``tau(M) = 1 + 2 sum_{t=1}^{M} rho(t)``, with Sokal's automatic window: the
+smallest ``M >= c tau(M)``, ``c`` = :data:`WINDOW_C`. When no lag satisfies it the window is the
+chain's last lag and ``tau`` is a lower bound, reported as a shortfall. A coordinate in which any
+walker never moves is always a shortfall: its window is treated as not found, whatever lag
+satisfies the rule (a moving walker's pooled term can exceed 1 in size, so a still walker's floor
+of ``1 / walkers`` can neither be relied on to keep the window out of reach nor to keep ``tau``
+from falling). ESS = retained draws (steps times walkers) / ``tau``.
 Centring each walker on its own mean instead removes the part of the walker's slow excursion that
 its own mean absorbs, which biases ``tau`` low unless the chain is many ``tau`` long: on
 stationary AR(1) walkers (56, ``tau`` 39) it gives about 0.64 of the true ``tau`` at a retained
@@ -548,9 +551,9 @@ def _walker_acf(x: np.ndarray) -> np.ndarray:
     normalised by the pooled variance (the lag-0 term averaged over the moving walkers), then
     averaged over all the walkers. A walker that never moves counts as fully correlated: its term
     is 1 at every lag (so is every walker's when none moves). The still walkers are kept out of
-    the mean and the pooled variance, so the average is 1 at lag 0 and is never below the moving
-    walkers' own average at any lag (a moving walker's term is at most its lag-0 term): a still
-    walker can only raise ``tau``, wherever it sits."""
+    the mean and the pooled variance, so the average is 1 at lag 0 and never below the moving
+    walkers' own average at any lag, and does not depend on where a still walker sits; the
+    coordinate is still a shortfall (:func:`autocorrelation`)."""
     steps = x.shape[0]
     moving = ~np.all(x == x[0], axis=0)
     normalised = np.ones_like(x)
@@ -565,7 +568,9 @@ def _walker_acf(x: np.ndarray) -> np.ndarray:
 
 def autocorrelation(chain: Any, c: float = WINDOW_C) -> Autocorrelation:
     """Each parameter's integrated autocorrelation time from the walker-averaged autocorrelation
-    with Sokal's automatic window (see the module docstring), and the draws it rests on.
+    with Sokal's automatic window (see the module docstring), and the draws it rests on. A
+    parameter in which any walker never moves has its window reported as not found (so it is a
+    shortfall), with ``tau`` at the lag the rule selects.
 
     Args:
         chain: Shape (steps, walkers, parameters), or (steps, walkers) for one parameter.
@@ -580,12 +585,13 @@ def autocorrelation(chain: Any, c: float = WINDOW_C) -> Autocorrelation:
     found = np.zeros(dimension, dtype=bool)
     if steps >= 2:
         for d in range(dimension):
-            rho = _walker_acf(chain[:, :, d])
+            x = chain[:, :, d]
+            rho = _walker_acf(x)
             taus = 2.0 * np.cumsum(rho) - 1.0
             satisfied = np.flatnonzero(np.arange(steps) >= c * taus)
-            found[d] = satisfied.size > 0
-            window[d] = satisfied[0] if found[d] else steps - 1
+            window[d] = satisfied[0] if satisfied.size else steps - 1
             tau[d] = taus[window[d]]
+            found[d] = satisfied.size > 0 and not np.all(x == x[0], axis=0).any()
     return Autocorrelation(tau, window, found, steps * walkers, float(c))
 
 
@@ -597,8 +603,12 @@ def split_rhat(chain: Any) -> np.ndarray:
     of an odd chain in neither), so ``m = 2 x walkers`` sequences of ``n``: with ``W`` the mean of
     the sequences' variances and ``B / n`` the variance of their means, ``R = sqrt(((n - 1) / n W
     + B / n) / W)``. Splitting each walker makes a mean that drifts within every walker raise
-    ``R``, as walkers that disagree do. Each parameter is first centred on its mean over the
-    whole chain, so a narrow parameter far from zero keeps the precision of its spread.
+    ``R``, as walkers that disagree do. A sequence that never moves is judged on the draws as
+    given; each sequence's variance is taken on its draws less its own first draw (a shift that
+    never turns a move into none, and is exact for draws within a factor of 2 of one another),
+    and the sequences' means after the parameter is centred on its overall mean, so a narrow
+    parameter far from zero keeps the precision of its spread. One parameter at a time, so no
+    whole-chain copy is made.
 
     Args:
         chain: Shape (steps, walkers, parameters), or (steps, walkers) for one parameter.
@@ -615,14 +625,14 @@ def split_rhat(chain: Any) -> np.ndarray:
     if steps < 4:
         return rhat
     n = steps // 2
-    chain = chain - chain.mean(axis=(0, 1))
-    sequences = np.concatenate([chain[:n], chain[steps - n :]], axis=1)
-    still = np.any(np.all(sequences == sequences[0], axis=0), axis=0)
-    within = sequences.var(axis=0, ddof=1).mean(axis=0)
-    between = n * sequences.mean(axis=0).var(axis=0, ddof=1)
-    moving = ~still
-    pooled = (n - 1) / n * within[moving] + between[moving] / n
-    rhat[moving] = np.sqrt(pooled / within[moving])
+    for d in range(dimension):
+        x = chain[:, :, d]
+        sequences = np.concatenate([x[:n], x[steps - n :]], axis=1)
+        if np.all(sequences == sequences[0], axis=0).any():
+            continue
+        within = float((sequences - sequences[0]).var(axis=0, ddof=1).mean())
+        between = n * float((sequences - sequences.mean()).mean(axis=0).var(ddof=1))
+        rhat[d] = math.sqrt(((n - 1) / n * within + between / n) / within)
     return rhat
 
 
@@ -1584,8 +1594,9 @@ def convergence_json(
             "function, every moving walker centred on the ensemble mean (over the moving walkers "
             "and retained steps) and normalised by the pooled variance (the lag-0 term averaged "
             "over the moving walkers), a walker that never moves counted as fully correlated "
-            "(1 at every lag), with Sokal's "
-            f"automatic window (c = {correlation.c:g}); ess: retained draws / tau; chain_taus: "
+            "(1 at every lag), with Sokal's automatic window (c = "
+            f"{correlation.c:g}), a coordinate with a walker that never moves a shortfall (its "
+            "window treated as not found); ess: retained draws / tau; chain_taus: "
             "retained steps / tau; rhat: the split potential scale reduction factor over the two "
             "halves of every walker's retained steps, a diagnostic (null when a sequence never "
             "moves or the chain has fewer than 4 retained steps)"
