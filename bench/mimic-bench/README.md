@@ -2,7 +2,7 @@
 
 **Purpose**: The manual for `bench/mimic-bench/`, the offline instrument that calibrates a Mimic model package against observations. A calibration spec declares what is run and what is varied; the bench fills a run store with verified Mimic runs reduced to the spec's statistics, fits an emulator of those statistics, and from it gives the parameters' sensitivities, the region of parameter space consistent with the observations and its posterior, and a best point found and checked on the real model. It sits beside `plot/mimic-plot/` and `convert/mimic-convert/` as Mimic's third standalone tool; most Mimic users never need it.
 
-The bench consumes Mimic through its public interface only: a run file in, an HDF5 output and its metadata out, read with Mimic's own `plot/mimic-plot/hdf5_reader.py` and `plot/mimic-plot/output_schema.py`. Its code names no model, parameter, galaxy property or paper (a test enforces it): everything specific to a model lives in a calibration spec, a fit or check definition, the model package's `parameter_ranges.yaml` and the tables under `observations/`. For how the bench relates to the rest of the tree, see the [Developer Guide](../../docs/DEVELOPER-GUIDE.md#the-bench).
+The bench consumes Mimic through its public interface only: a run file in, an HDF5 output and its metadata out, read with Mimic's own `plot/mimic-plot/hdf5_reader.py` and `plot/mimic-plot/output_schema.py`. Its code names no model, parameter, galaxy property or paper (a test enforces it): everything specific to a model lives in a calibration spec, a fit or check definition, the model package's `parameter_ranges.yaml` and the tables under `observations/`. For how the bench relates to the rest of the tree, see the [Developer Guide](../../docs/DEVELOPER-GUIDE.md#the-bench). What the bench is for and the principles it follows are in [VISION.md](VISION.md).
 
 ## Contents
 
@@ -510,4 +510,5 @@ All modules are in `bench/mimic-bench/mimic_bench/`; `mimic-bench.py` is a thin 
 - [observations/README.md](../../observations/README.md): the observational tables and their reader
 - [plot/mimic-plot/README.md](../../plot/mimic-plot/README.md): plotting manual
 - [convert/mimic-convert/README.md](../../convert/mimic-convert/README.md): merger-tree converter manual
+- [VISION.md](VISION.md): what the bench is for, how it is used, its boundary and the principles it follows
 - [tests/README.md](../../tests/README.md): test-suite quick reference
