@@ -86,11 +86,14 @@ from mimic_bench.store import (  # noqa: E402
     INPUTS_HASH_CACHE,
     MALFORMED_RECORD,
     OUTPUT_PLACEHOLDER,
+    RUN_FILE_FIELDS,
     SET_NAME_PATTERN,
     StoreLock,
     StoreLockedError,
+    differing_key_fields,
     key_fields,
     plan_runs,
+    row_parameters,
     run_key,
     store_proposed_design,
     stored_design,
@@ -364,6 +367,36 @@ class TestRunFiles(StoreCase):
 
 class TestStoreRules(StoreCase):
     """Layout, reuse, re-runs, deletion and keep."""
+
+    def test_every_record_carries_every_field_the_plan_gives(self):
+        """Each record the command writes holds, for its key, every key field the plan gives
+        (training and rescoring check a record against the plan, and a record without the run
+        file's fields is not checked), equal to the plan's, and
+        :func:`~mimic_bench.store.differing_key_fields` finds nothing differing in it."""
+        status, out, err = self.command()
+        self.assertEqual(status, 0, out + err)
+        spec = self.spec()
+        template = parse_template(spec.template.read_bytes(), spec.template)
+        design = sobol_design(spec, "test")
+        planned = self.planned(spec)
+        self.assertEqual(sorted(run.key for run in planned), self.keys())
+        rows = {row.row_id: row for row in design.rows}
+        for run in planned:
+            fields = self.record(run.key)["key_fields"]
+            self.assertEqual(fields, run.fields)
+            self.assertTrue(set(run.fields) >= set(RUN_FILE_FIELDS))
+            row = rows[run.rows[0][1]]
+            self.assertEqual(
+                differing_key_fields(
+                    spec,
+                    template,
+                    row_parameters(spec, row),
+                    int(row.value("SubSteps")),
+                    run.key,
+                    fields,
+                ),
+                [],
+            )
 
     def test_a_first_command_runs_records_reduces_and_deletes_raw_output(self):
         status, out, err = self.command()

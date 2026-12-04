@@ -701,6 +701,64 @@ def run_key(fields: Mapping[str, Any]) -> str:
     return sha256_bytes(_canonical(dict(fields)).encode("utf-8"))
 
 
+RUN_FILE_FIELDS = (
+    "model",
+    "simulation",
+    "first_file",
+    "last_file",
+    "substeps",
+    "parameters",
+    "run_file_sha256",
+)
+"""The key fields a run file gives (:func:`key_fields` without the executable's and the inputs'
+hashes)."""
+
+KEY_DIFFERS = "key"
+"""What :func:`differing_key_fields` names when every field agrees but the record's key is not
+the run key of its fields."""
+
+
+def differing_key_fields(
+    spec: CalibrationSpec,
+    template: Mapping[str, Any],
+    parameter_values: Mapping[str, float],
+    substeps: int | None,
+    key: str,
+    fields: Mapping[str, Any],
+    *,
+    executable_sha256: str | None = None,
+    inputs_sha256: str | None = None,
+) -> list[str]:
+    """The names of the key fields in which a stored run differs from the run the spec and
+    template plan for a design row, sorted; empty when the run is that one.
+
+    The run file is rebuilt as :func:`plan_runs` builds it (``parameter_values`` and ``substeps``
+    as :func:`row_parameters` and the design row give them) and its key fields compared with
+    ``fields``, the record's. ``executable_sha256`` and ``inputs_sha256`` are what the run is
+    compared against; each left None is taken from ``fields``, so the run is not bound to it.
+    When every field agrees but ``key`` is not the run key of the rebuilt fields, the answer is
+    :data:`KEY_DIFFERS`.
+
+    Raises:
+        RunFileError: If the template cannot build the run file (see
+            :func:`~mimic_bench.runfile.build_calibration_run_file`).
+    """
+    document = build_calibration_run_file(
+        template, spec, parameter_values, substeps, OUTPUT_PLACEHOLDER
+    )
+    rebuilt = key_fields(
+        document,
+        fields.get("executable_sha256") if executable_sha256 is None else executable_sha256,
+        fields.get("inputs_sha256") if inputs_sha256 is None else inputs_sha256,
+    )
+    differing = sorted(
+        name for name in set(rebuilt) | set(fields) if rebuilt.get(name) != fields.get(name)
+    )
+    if not differing and run_key(rebuilt) != key:
+        return [KEY_DIFFERS]
+    return differing
+
+
 def row_parameters(spec: CalibrationSpec, row: Any) -> dict[str, float]:
     """A design row's value of each searched parameter, by name."""
     return {

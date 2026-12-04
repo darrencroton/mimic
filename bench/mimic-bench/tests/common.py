@@ -514,6 +514,7 @@ def write_store_run(
     failed_reduction: str | None = None,
     definition: dict | None = None,
     executable: str | None = None,
+    key_fields: dict | None = None,
 ) -> None:
     """Write one stored run by hand: ``<store>/runs/<key>/record.json`` listing ``rows`` (``(set,
     row id)`` pairs) with one attempt of ``status`` (and ``failed_reduction``), and its reduction
@@ -521,14 +522,18 @@ def write_store_run(
     as None) and ``definition`` (the reducer set's definition; empty when None), as the store
     writes them (a record version 2 layout, trimmed to what readers use). ``executable``, when
     given, is the record's ``key_fields.executable_sha256``; otherwise ``key_fields`` is empty.
+    ``key_fields``, when given, is the record's whole ``key_fields`` (a planned run's, as
+    :func:`mimic_bench.store.plan_runs` gives it), and ``executable`` is then ignored.
     """
     directory = Path(store) / "runs" / key
     (directory / "reductions").mkdir(parents=True, exist_ok=True)
     attempt = {"status": status, "failed_reduction": failed_reduction}
+    if key_fields is None:
+        key_fields = {} if executable is None else {"executable_sha256": executable}
     record = {
         "record_version": 2,
         "key": key,
-        "key_fields": {} if executable is None else {"executable_sha256": executable},
+        "key_fields": key_fields,
         "rows": sorted([list(row) for row in rows]),
         "attempts": [attempt],
         "status": status,

@@ -51,9 +51,10 @@ from mimic_bench.component_contracts import target_columns  # noqa: E402
 from mimic_bench.design import SobolDesignError  # noqa: E402
 from mimic_bench.extensions import ExtensionError  # noqa: E402
 from mimic_bench.reduction import reducer_set_identity  # noqa: E402
+from mimic_bench.runfile import parse_template  # noqa: E402
 from mimic_bench.statistic_columns import LOG10E, MEDIAN_EFFICIENCY  # noqa: E402
 from mimic_bench.statistics import load_mimic_helpers  # noqa: E402
-from mimic_bench.store import MALFORMED_RECORD  # noqa: E402
+from mimic_bench.store import MALFORMED_RECORD, plan_runs, stored_design  # noqa: E402
 from mimic_bench.training import (  # noqa: E402
     NO_REDUCTION,
     NO_RUN,
@@ -740,3 +741,213 @@ class TestIdentity(StoreCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+PLANNED_TEMPLATE = """\
+model:
+  name: fixmodel
+simulation:
+  name: fixsim
+output:
+  output_directory: output
+  output_filename: model
+  output_format: hdf5
+  snapshot_list: [0]
+SubSteps: 10
+modules:
+  parameters:
+    Alpha: 0.05
+    Beta: 3.0
+    Gamma: 0.0
+    Mode: 2
+    Label: some text
+"""
+"""The fixture's template with the keys a run file needs (the fixture's own has only the model,
+simulation and parameters, which is all its hand-written records use)."""
+
+INPUTS = "c" * 64
+"""The inputs hash the planned records carry."""
+
+
+class PlannedStore(StoreCase):
+    """A store whose records are the runs the spec plans for set ``a`` (their ``key_fields`` and
+    keys from :func:`mimic_bench.store.plan_runs`), as the ``run`` command writes them."""
+
+    EXE_A = "a" * 64
+    EXE_B = "b" * 64
+
+    def write_runs(self, k0=None, k1=None):
+        """No hand-written runs: each test writes the planned ones."""
+
+    def setUp(self):
+        super().setUp()
+        self.spec.template.write_text(PLANNED_TEMPLATE)
+
+    def template(self) -> dict:
+        return parse_template(self.spec.template.read_bytes(), self.spec.template)
+
+    def plan(self, set_name="a", executable=None) -> list:
+        design = stored_design(self.spec, self.store, set_name)
+        return plan_runs(self.spec, self.template(), design, executable or self.EXE_A, INPUTS)
+
+    def write_planned(self, planned, statistics=None):
+        """Write each planned run as a verified, reduced stored run."""
+        for number, run in enumerate(planned):
+            stats = statistics or (stored_k0() if number % 2 == 0 else stored_k1())
+            write_store_run(
+                self.store, run.key, list(run.rows), stats, self.identity, key_fields=run.fields
+            )
+
+    def change_held(self, text="Beta: 4.0"):
+        """Change a held template parameter (Beta 3.0)."""
+        self.spec.template.write_text(PLANNED_TEMPLATE.replace("Beta: 3.0", text))
+
+
+UNCHANGED_RUNS = [
+    ("667e1448eafd3b9b4052961d41ed20d0030ab2f6ec9a945be690dd0231ea90e1", "a-0000"),
+    ("87dd5f8185aa640db1401ffafad359ed7243f16840b82f1af1c829c7b03236f5", "a-0001"),
+    ("ca38c067a781231b4d396fcac58c10db8140c85e366960bd7d935cdc12666ccc", "a-0002"),
+    ("9ab8a0aa5285391cc7b9b78060689698a6296757038baebb25e41fefec8e0478", "a-0003"),
+]
+"""The runs of :class:`TestStaleRuns`' unchanged store, recorded from the code before the
+stale-run rule: the planned key of each row of set ``a``."""
+
+UNCHANGED_IDENTITY = "bcfaf158b9c849b0070c2c0ff1028a543cbebca95e69c717dd8e1e4dc454f60a"
+"""The training identity the code before the stale-run rule gave on that store."""
+
+UNCHANGED_X_FIRST_ROW = [
+    0.6504268515855074,
+    0.9173101615160704,
+    0.11328275255937845,
+    0.9323312602937222,
+]
+"""Its first X row, as the same code gave it."""
+
+
+class TestStaleRuns(PlannedStore):
+    """A design row trains on a stored run only when it is the run the current spec and template
+    plan for it, apart from the executable's and the inputs' hash, which the record gives."""
+
+    def test_known_good_a_store_of_planned_runs_is_unchanged(self):
+        """Every record is what the spec plans: no row is excluded, and the rows, X, the
+        executable and the identity are what the code before the rule gave."""
+        self.write_planned(self.plan())
+        data = self.data(sets=("a",))
+        self.assertEqual(data.excluded, ())
+        self.assertEqual([(run.key, run.row_id) for run in data.runs], UNCHANGED_RUNS)
+        self.assertEqual(data.executable_sha256, self.EXE_A)
+        self.assertEqual(data.X[0].tolist(), UNCHANGED_X_FIRST_ROW)
+        self.assertEqual(data.identity, UNCHANGED_IDENTITY)
+
+    def test_known_bad_a_changed_held_parameter_with_no_re_run_is_refused(self):
+        """After Beta (held) changes in the template and nothing is re-run, every stored run is
+        stale: training is refused, naming the key fields."""
+        self.write_planned(self.plan())
+        self.change_held()
+        with self.assertRaises(TrainingError) as caught:
+            self.data(sets=("a",))
+        message = str(caught.exception)
+        self.assertIn(f"{training.STALE_RUN} (differs in parameters, run_file_sha256)", message)
+        self.assertIn("4 row(s) excluded", message)
+
+    def test_the_stale_refusal_exits_1_through_emulate(self):
+        """``emulate --train a`` after the template changed prints the refusal and exits 1."""
+        import contextlib
+        import io
+
+        import mimic_bench.cli as cli
+
+        self.write_planned(self.plan())
+        self.change_held()
+        out, err = io.StringIO(), io.StringIO()
+        argv = ["emulate", "--spec", str(self.spec_path), "--train", "a", "--restarts", "0"]
+        with mock.patch.object(cli, "REPO_ROOT", self.root):
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                status = cli.main(argv)
+        self.assertEqual(status, 1, out.getvalue() + err.getvalue())
+        self.assertRegex(err.getvalue(), r"^error: .*differs in parameters, run_file_sha256")
+
+    def test_a_partial_re_run_trains_on_the_new_runs_and_excludes_the_rest(self):
+        """After the change, two rows are re-run: they train on their new runs, the other two are
+        excluded as stale, and no row is excluded as listed by several usable runs."""
+        self.write_planned(self.plan())
+        self.change_held()
+        again = self.plan()
+        self.write_planned(again[:2])
+        data = self.data(sets=("a",))
+        self.assertEqual(
+            [(run.key, run.row_id) for run in data.runs],
+            [(again[0].key, "a-0000"), (again[1].key, "a-0001")],
+        )
+        self.assertEqual(
+            [(e.row_id, e.reason) for e in data.excluded],
+            [
+                ("a-0002", f"{training.STALE_RUN} (differs in parameters, run_file_sha256)"),
+                ("a-0003", f"{training.STALE_RUN} (differs in parameters, run_file_sha256)"),
+            ],
+        )
+        self.assertFalse([e for e in data.excluded if e.reason.startswith(training.SEVERAL_RUNS)])
+
+    def test_a_stale_run_is_not_counted_among_the_usable_ones(self):
+        """Row a-0000 is listed by its old (stale) run and its re-run: it trains on the re-run
+        alone, never excluded as listed by two usable runs."""
+        self.write_planned(self.plan())
+        self.change_held()
+        again = self.plan()
+        self.write_planned(again)
+        data = self.data(sets=("a",))
+        self.assertEqual([run.key for run in data.runs], [run.key for run in again])
+        self.assertEqual(data.excluded, ())
+
+    def test_a_changed_spec_box_is_stale(self):
+        """A record whose box is not the spec's differs in that key field."""
+        planned = self.plan()
+        for run in planned:
+            run.fields["last_file"] = 99
+        self.write_planned(planned)
+        with self.assertRaisesRegex(TrainingError, r"differs in last_file\)"):
+            self.data(sets=("a",))
+
+    def test_known_bad_usable_runs_of_two_executables_name_the_executable(self):
+        """Row a-0000 run by two executables: excluded, the reason naming executable_sha256; the
+        other rows train."""
+        self.write_planned(self.plan())
+        self.write_planned(self.plan(executable=self.EXE_B)[:1])
+        data = self.data(sets=("a",))
+        entry = next(e for e in data.excluded if e.row_id == "a-0000")
+        self.assertEqual(entry.reason, f"{training.SEVERAL_RUNS} (differ in executable_sha256)")
+        self.assertEqual(len(entry.keys), 2)
+        self.assertEqual([run.row_id for run in data.runs], ["a-0001", "a-0002", "a-0003"])
+
+    def test_known_bad_the_refusal_for_two_executables_names_a_new_store(self):
+        """Every row run by both executables: nothing trains, and the refusal says the runs of
+        two executables are not combined and the remedy is a new store, not new runs."""
+        self.write_planned(self.plan())
+        self.write_planned(self.plan(executable=self.EXE_B))
+        with self.assertRaises(TrainingError) as caught:
+            self.data(sets=("a",))
+        message = str(caught.exception)
+        self.assertIn("4 row(s) are listed by usable runs of more than one executable", message)
+        self.assertIn("a new store", message)
+        self.assertIn("not new runs", message)
+        self.assertNotIn("mimic-bench.py run", message)
+
+    def test_a_record_without_the_run_files_fields_is_not_checked(self):
+        """Records whose key_fields are the executable alone (the empty ones, which the other
+        tests write, are used the same way) are used as before, even with a template that cannot plan a run.
+        """
+        self.spec.template.write_text("model:\n  name: fixmodel\n")
+        for key, row in ((K0, "a-0000"), (K1, "a-0001")):
+            write_store_run(
+                self.store, key, [("a", row)], stored_k1(), self.identity, executable=self.EXE_A
+            )
+        data = self.data(sets=("a",))
+        self.assertEqual([run.key for run in data.runs], [K0, K1])
+
+    def test_a_template_that_cannot_plan_refuses_when_a_record_is_checked(self):
+        """A planned record with a template that cannot carry the spec's runs is a TrainingError
+        naming the template, not a crash."""
+        self.write_planned(self.plan())
+        self.spec.template.write_text("model:\n  name: fixmodel\n")
+        with self.assertRaisesRegex(TrainingError, "run-file template cannot be used"):
+            self.data(sets=("a",))

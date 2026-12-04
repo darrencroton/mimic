@@ -163,7 +163,7 @@ CODE_TABLE = (
         "training.py",
         (TRAINING,),
         "1f7994d11e45a58eff359f9489ff79a26f2257e67e6d0050e2a0587ee173b04e",
-        "587a6e8d862a50d1a1a3d2e92ca8dfcf55b1b87e648befd38891f0e80278e3e6",
+        "4eee44e8e7bda962d583d9345737a91ac6cce7104b56f4d42e7b477e2a57cd4f",
     ),
     CodeFile(
         f"{_BENCH}/component_contracts.py",

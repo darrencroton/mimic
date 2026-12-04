@@ -66,12 +66,24 @@ from mimic_bench.rescore import (  # noqa: E402
     OTHER_EXECUTABLE,
     OTHER_HELD_FIXED,
     OTHER_INPUTS,
+    OTHER_KEY,
+    OTHER_RUN_FILE,
     OTHER_SUBSTEPS,
 )
+from mimic_bench.runfile import parse_template  # noqa: E402
 from mimic_bench.statistic_columns import LOG10E  # noqa: E402
 from mimic_bench.statistics import load_mimic_helpers  # noqa: E402
 from mimic_bench.store import MALFORMED_RECORD  # noqa: E402
-from mimic_bench.store import StoreLock, prepare_inputs, run_set, stored_design  # noqa: E402
+from mimic_bench.store import (  # noqa: E402
+    KEY_DIFFERS,
+    StoreLock,
+    differing_key_fields,
+    prepare_inputs,
+    read_record,
+    row_parameters,
+    run_set,
+    stored_design,
+)
 from mimic_bench.training import run_columns  # noqa: E402
 from test_store import raw_mini_spec  # noqa: E402
 
@@ -534,6 +546,48 @@ class TestRescore(RescoreCase):
         )
         self.assertEqual(status, 1, err)
         self.assertIn("does not exist", err)
+
+    def test_the_incompatibility_check_and_the_shared_comparison_agree(self):
+        """A stored candidate run: :func:`~mimic_bench.store.differing_key_fields` finds nothing
+        differing in it, names the field a record's edit changed (the executable's hash only when
+        asked to bind it), answers :data:`~mimic_bench.store.KEY_DIFFERS` when only its key is
+        wrong, and ``incompatibility`` reports the same fields (``differs in ...``) or key."""
+        key = self.candidates["A"]
+        with StoreLock(self.store):
+            design = stored_design(self.spec, self.store, "cand")
+        row = design.rows[self.sets["cand"].index(key)]
+        record = read_record(self.store, key)
+        fields = record["key_fields"]
+        template = parse_template(self.spec.template.read_bytes(), self.spec.template)
+        arguments = (
+            self.spec,
+            template,
+            row_parameters(self.spec, row),
+            int(row.value("SubSteps")),
+        )
+        self.assertEqual(differing_key_fields(*arguments, key, fields), [])
+        self.assertEqual(
+            differing_key_fields(*arguments, key, fields, executable_sha256="0" * 64),
+            ["executable_sha256"],
+        )
+        expected = rescore_module.expected_fields(self.spec, prepare_inputs(self.spec), SUBSTEPS)
+        self.assertEqual(rescore_module.incompatibility(self.spec, expected, key, record)[0], None)
+        edited = {
+            **fields,
+            "run_file_sha256": "f" * 64,
+            "parameters": {**fields["parameters"], "x": "1"},
+        }
+        self.assertEqual(
+            differing_key_fields(*arguments, key, edited), ["parameters", "run_file_sha256"]
+        )
+        refused, _ = rescore_module.incompatibility(
+            self.spec, expected, key, {**record, "key_fields": edited}
+        )
+        self.assertIn(refused.reason, (OTHER_HELD_FIXED, OTHER_RUN_FILE))
+        self.assertEqual(differing_key_fields(*arguments, "e" * 64, fields), [KEY_DIFFERS])
+        refused, _ = rescore_module.incompatibility(self.spec, expected, "e" * 64, record)
+        self.assertEqual(refused.reason, OTHER_KEY)
+        self.assertIn(rescore_module.run_key(fields), refused.detail)
 
 
 if __name__ == "__main__":

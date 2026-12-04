@@ -101,17 +101,17 @@ from mimic_bench.region import (
     emulator_training,
     region,
 )
-from mimic_bench.runfile import PARAMETERS_PATH, RunFileError, build_calibration_run_file, get_path
+from mimic_bench.runfile import PARAMETERS_PATH, RunFileError, get_path
 from mimic_bench.sensitivity import resolve_substeps
 from mimic_bench.store import (
     INPUTS_HASH_CACHE,
-    OUTPUT_PLACEHOLDER,
+    KEY_DIFFERS,
     RECORD,
     RUNS,
     StoreInputs,
     StoreLock,
     _write_atomic,
-    key_fields,
+    differing_key_fields,
     prepare_inputs,
     read_record,
     run_key,
@@ -348,19 +348,22 @@ def incompatibility(
     if values is None:
         return Incompatible(key, OTHER_SEARCHED_TEXT, why), None
     try:
-        document = build_calibration_run_file(
-            expected.template, spec, values, expected.substeps_argument, OUTPUT_PLACEHOLDER
+        differing = differing_key_fields(
+            spec,
+            expected.template,
+            values,
+            expected.substeps_argument,
+            key,
+            fields,
+            executable_sha256=expected.executable_sha256,
+            inputs_sha256=expected.inputs_sha256,
         )
     except RunFileError as exc:
         return Incompatible(key, OTHER_RUN_FILE, str(exc)), None
-    rebuilt = key_fields(document, expected.executable_sha256, expected.inputs_sha256)
-    differing = sorted(
-        name for name in set(rebuilt) | set(fields) if rebuilt.get(name) != fields.get(name)
-    )
+    if differing == [KEY_DIFFERS]:
+        return Incompatible(key, OTHER_KEY, f"its fields give {run_key(fields)}"), None
     if differing:
         return Incompatible(key, OTHER_RUN_FILE, f"differs in {', '.join(differing)}"), None
-    if run_key(rebuilt) != key:
-        return Incompatible(key, OTHER_KEY, f"its fields give {run_key(rebuilt)}"), None
     return None, values
 
 
