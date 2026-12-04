@@ -54,10 +54,11 @@ chunk, and never before the retained draws reach the minimum: at 56 walkers the 
 retained draws need at least about 7,143 steps, whatever ``tau``.
 
 Effective sample size (:func:`autocorrelation`). Per coordinate, the autocorrelation function of
-each walker's retained chain with one mean subtracted from every walker, the ensemble mean (over
-all walkers and retained steps), each walker's autocorrelation normalised by the pooled variance
-(the lag-0 term averaged over the walkers), then averaged over the walkers; a walker that never
-moves counts as fully correlated (``rho(t) = 1`` at every lag). ``tau(M) = 1 + 2 sum_{t=1}^{M}
+each moving walker's retained chain with one mean subtracted from every walker, the ensemble mean
+(over the moving walkers and retained steps), each walker's autocorrelation normalised by the
+pooled variance (the lag-0 term averaged over the moving walkers), then averaged over all the
+walkers, a walker that never moves counting as fully correlated (``rho(t) = 1`` at every lag), so
+``rho(0) = 1`` and a still walker can only raise ``tau``. ``tau(M) = 1 + 2 sum_{t=1}^{M}
 rho(t)``, with Sokal's automatic window: the smallest ``M >= c tau(M)``, ``c`` =
 :data:`WINDOW_C`. When no lag satisfies it the window is the chain's last lag and ``tau`` is a
 lower bound, reported as a shortfall. ESS = retained draws (steps times walkers) / ``tau``.
@@ -542,21 +543,23 @@ class Autocorrelation:
 
 
 def _walker_acf(x: np.ndarray) -> np.ndarray:
-    """The walker-averaged autocorrelation function of ``x`` (steps, walkers): every walker
-    centred on the ensemble mean (over all walkers and steps) and its autocorrelation normalised
-    by the pooled variance (the lag-0 term averaged over the walkers), then averaged over the
-    walkers. A walker that never moves counts as fully correlated: its term is 1 at every lag (so
-    is every walker's when none moves)."""
+    """The walker-averaged autocorrelation function of ``x`` (steps, walkers): every moving walker
+    centred on the ensemble mean (over the moving walkers and steps) and its autocorrelation
+    normalised by the pooled variance (the lag-0 term averaged over the moving walkers), then
+    averaged over all the walkers. A walker that never moves counts as fully correlated: its term
+    is 1 at every lag (so is every walker's when none moves). The still walkers are kept out of
+    the mean and the pooled variance, so the average is 1 at lag 0 and is never below the moving
+    walkers' own average at any lag (a moving walker's term is at most its lag-0 term): a still
+    walker can only raise ``tau``, wherever it sits."""
     steps = x.shape[0]
-    centred = x - x.mean()
-    size = 1 << (2 * steps - 1).bit_length()
-    spectrum = np.fft.rfft(centred, n=size, axis=0)
-    acf = np.fft.irfft(spectrum * np.conj(spectrum), n=size, axis=0)[:steps]
-    still = np.all(x == x[0], axis=0)
-    pooled = acf[0].mean()
-    normalised = np.ones_like(acf)
-    if pooled > 0.0:
-        normalised[:, ~still] = acf[:, ~still] / pooled
+    moving = ~np.all(x == x[0], axis=0)
+    normalised = np.ones_like(x)
+    if moving.any():
+        centred = x[:, moving] - x[:, moving].mean()
+        size = 1 << (2 * steps - 1).bit_length()
+        spectrum = np.fft.rfft(centred, n=size, axis=0)
+        acf = np.fft.irfft(spectrum * np.conj(spectrum), n=size, axis=0)[:steps]
+        normalised[:, moving] = acf / acf[0].mean()
     return normalised.mean(axis=1)
 
 
@@ -594,7 +597,8 @@ def split_rhat(chain: Any) -> np.ndarray:
     of an odd chain in neither), so ``m = 2 x walkers`` sequences of ``n``: with ``W`` the mean of
     the sequences' variances and ``B / n`` the variance of their means, ``R = sqrt(((n - 1) / n W
     + B / n) / W)``. Splitting each walker makes a mean that drifts within every walker raise
-    ``R``, as walkers that disagree do.
+    ``R``, as walkers that disagree do. Each parameter is first centred on its mean over the
+    whole chain, so a narrow parameter far from zero keeps the precision of its spread.
 
     Args:
         chain: Shape (steps, walkers, parameters), or (steps, walkers) for one parameter.
@@ -611,6 +615,7 @@ def split_rhat(chain: Any) -> np.ndarray:
     if steps < 4:
         return rhat
     n = steps // 2
+    chain = chain - chain.mean(axis=(0, 1))
     sequences = np.concatenate([chain[:n], chain[steps - n :]], axis=1)
     still = np.any(np.all(sequences == sequences[0], axis=0), axis=0)
     within = sequences.var(axis=0, ddof=1).mean(axis=0)
@@ -1576,9 +1581,10 @@ def convergence_json(
     return {
         "estimator": (
             "tau: the integrated autocorrelation time of the walker-averaged autocorrelation "
-            "function, every walker centred on the ensemble mean (over all walkers and retained "
-            "steps) and normalised by the pooled variance (the lag-0 term averaged over the "
-            "walkers), a walker that never moves counted as fully correlated, with Sokal's "
+            "function, every moving walker centred on the ensemble mean (over the moving walkers "
+            "and retained steps) and normalised by the pooled variance (the lag-0 term averaged "
+            "over the moving walkers), a walker that never moves counted as fully correlated "
+            "(1 at every lag), with Sokal's "
             f"automatic window (c = {correlation.c:g}); ess: retained draws / tau; chain_taus: "
             "retained steps / tau; rhat: the split potential scale reduction factor over the two "
             "halves of every walker's retained steps, a diagnostic (null when a sequence never "

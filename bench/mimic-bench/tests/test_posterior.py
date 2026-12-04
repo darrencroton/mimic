@@ -88,6 +88,7 @@ from mimic_bench.posterior import (  # noqa: E402
     SamplerSettings,
     Summary,
     _terms,
+    _walker_acf,
     autocorrelation,
     choose_starts,
     classify,
@@ -99,6 +100,7 @@ from mimic_bench.posterior import (  # noqa: E402
     posterior_document,
     prior_region,
     refuse_format,
+    report_posterior,
     sampled_parameters,
     shortfalls,
     split_rhat,
@@ -433,6 +435,25 @@ class TestAutocorrelation(unittest.TestCase):
         self.assertFalse(result.window_found[0])
         self.assertEqual(len(shortfalls(result, 10)), 1)
 
+    def test_known_bad_a_still_walker_far_from_the_bulk_only_raises_tau(self):
+        """56 AR(1) walkers (rho 0.9, tau 19, sd 2.29), one of them held still 6 and 9 sd from
+        the bulk: it enters neither the mean nor the pooled variance, so rho(0) stays 1 and its
+        term of 1 at every lag can only raise tau, above both the same chain with that walker
+        moving and the chain without it (were it pooled, it would inflate the variance, rho(0)
+        would fall below 1 and tau towards 0 or below)."""
+        chain = ar1(0.9, 2000, 56, 8)
+        sd = 1.0 / math.sqrt(1.0 - 0.9**2)
+        moving = float(autocorrelation(chain).tau[0])
+        without = float(autocorrelation(chain[:, 1:]).tau[0])
+        for distance in (6.0, 9.0):
+            still = chain.copy()
+            still[:, 0] = distance * sd
+            rho = _walker_acf(still)
+            assert_approx(float(rho[0]), 1.0, rel_tol=1e-12)
+            tau = float(autocorrelation(still).tau[0])
+            self.assertGreater(tau, 0.0)
+            self.assertGreaterEqual(tau, max(moving, without), (distance, tau, moving, without))
+
 
 def per_walker_tau(x: np.ndarray, c: float = WINDOW_C) -> float:
     """The retired estimator, kept only as the control that must fail: each walker of ``x``
@@ -503,6 +524,18 @@ class TestSplitRhat(unittest.TestCase):
         chain = self.chain.copy()
         chain[:, :, 2] += np.linspace(0.0, 3.0, 1000)[:, None]
         self.assertGreater(split_rhat(chain)[2], 1.1)
+
+    def test_unchanged_by_adding_a_large_constant_to_a_narrow_chain(self):
+        """Two-valued draws 32 float64 spacings apart (k 2^-53, k 0 or 32), and the same draws
+        plus 0.5, exactly (0.5 + k 2^-53 is a float64): R-hat is the same, since each parameter is
+        centred on its own mean first, so a sequence's mean keeps the spread's precision."""
+        rng = np.random.default_rng(21)
+        narrow = rng.integers(0, 2, size=(1000, 56, 1)) * 32 * 2.0**-53
+        shifted = narrow + 0.5
+        np.testing.assert_array_equal(shifted - 0.5, narrow)  # exact
+        expected = float(split_rhat(narrow)[0])
+        assert_approx(expected, 1.0, abs_tol=0.01)
+        assert_approx(float(split_rhat(shifted)[0]), expected, rel_tol=1e-9)
 
     def test_unavailable_for_three_steps_and_for_walkers_that_never_move(self):
         """NaN for a chain of three steps (a sequence of one step has no variance), for walkers
@@ -1566,6 +1599,39 @@ class TestPosteriorCommand(RegionCommandCase):
         )
         self.assertIn("Posterior: ", report_after[0])  # the convergence block is read
         self.assertEqual(report_after, report_before)
+
+        # A coordinate whose split R-hat is unavailable (one walker of Alpha never moves) prints
+        # as such; the others print their value.
+        still = chain.copy()
+        still[:, 3, 0] = still[0, 3, 0]
+        correlation = autocorrelation(still)
+        record = Chain(
+            chain=still,
+            log_prob=np.zeros(still.shape[:2]),
+            steps=2 * still.shape[0],
+            burn=still.shape[0],
+            accepted=0.5,
+            autocorrelation=correlation,
+            shortfalls=shortfalls(correlation, 20),
+            settings=SamplerSettings(walkers=12, ess=20, min_draws=400, max_steps=300),
+            stopped="max_steps",
+        )
+        summary = summarise(Draws(still, sampled_parameters(spec), inert=True))
+        lines = []
+        report_posterior(record, summary, SimpleNamespace(empty=False), lines.append)
+        rhat = split_rhat(still)
+        self.assertTrue(np.isnan(rhat[0]) and np.all(np.isfinite(rhat[1:])), rhat)
+        printed = "\n".join(lines)
+        self.assertIn(
+            f"  Alpha: ESS {correlation.ess[0]:.0f} (tau {correlation.tau[0]:.4g}), split R-hat "
+            "unavailable; mean ",
+            printed,
+        )
+        self.assertIn(
+            f"  Gamma: ESS {correlation.ess[1]:.0f} (tau {correlation.tau[1]:.4g}), "
+            f"split R-hat {rhat[1]:.4f}; mean ",
+            printed,
+        )
 
     def test_known_good_a_truth_file_giving_the_inert_coordinate(self):
         """The command-level pair of the truth without an inert value (the test above): a truth
