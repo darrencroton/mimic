@@ -88,6 +88,7 @@ from mimic_bench.store import (  # noqa: E402
     OUTPUT_PLACEHOLDER,
     RUN_FILE_FIELDS,
     SET_NAME_PATTERN,
+    UNREADABLE_RECORD,
     StoreLock,
     StoreLockedError,
     differing_key_fields,
@@ -1326,8 +1327,9 @@ class TestTreeTypeRefusals(StoreCase):
 class TestMalformedRecords(StoreCase):
     """R13: a readable record whose attempts cannot be read is a failed key, named, at every read
     of the run command: never re-run (with or without --retry-failed), its record byte-unchanged,
-    the command exiting 2; a record that cannot be read at all stays a partial run, cleared and
-    run (test_a_leftover_output_and_a_partial_run_directory_are_replaced)."""
+    the command exiting 2. A record that cannot be read at all is another failed key
+    (TestUnreadableRecords); only an absent one is a partial run, cleared and run
+    (test_a_leftover_output_and_a_partial_run_directory_are_replaced)."""
 
     def test_known_bad_each_shape_is_a_failed_key_never_rerun(self):
         status, out, _ = self.command()
@@ -1386,6 +1388,96 @@ class TestMalformedRecords(StoreCase):
         good = {"attempts": [{"status": "verified", "failures": []}]}
         self.assertIsNone(store_module.attempts_problem(good))
         self.assertEqual(store_module.latest_status(good), "verified")
+
+
+class TestUnreadableRecords(StoreCase):
+    """A ``record.json`` that exists but cannot be read is a failed key, named, never re-run (with
+    or without --retry-failed), the key's directory unchanged, the command exiting 2: only a
+    confirmed-absent record is a partial run, cleared and run."""
+
+    SHAPES = ("truncated", "not an object", "another key's", "a directory", "a dangling link")
+
+    def put(self, path: Path, key: str, shape: str) -> None:
+        """Replace ``path`` with a record of ``shape``."""
+        if path.is_symlink() or path.is_file():
+            path.unlink()
+        elif path.is_dir():
+            path.rmdir()
+        if shape == "truncated":
+            path.write_text('{"key": "' + key + '", "attempts": [{"status": "ver')
+        elif shape == "not an object":
+            path.write_text("[1, 2, 3]")
+        elif shape == "another key's":
+            path.write_text(json.dumps({"key": "f" * 64, "attempts": []}))
+        elif shape == "a directory":
+            path.mkdir()
+        else:
+            path.symlink_to(path.parent / "absent-target.json")
+
+    @staticmethod
+    def snapshot(directory: Path) -> dict[str, bytes | None]:
+        """Every path under ``directory`` (a link by its target) with its bytes, a directory None."""
+        found: dict[str, bytes | None] = {}
+        for path in sorted(directory.rglob("*")):
+            name = str(path.relative_to(directory))
+            if path.is_symlink():
+                found[name] = os.readlink(path).encode()
+            else:
+                found[name] = None if path.is_dir() else path.read_bytes()
+        return found
+
+    def test_known_bad_each_shape_is_a_failed_key_never_rerun_or_deleted(self):
+        status, out, _ = self.command()
+        self.assertEqual(status, 0, out)
+        bad, good = self.keys()
+        directory = self.store / "runs" / bad
+        path = directory / "record.json"
+        original = path.read_bytes()
+        runs = self.runs_logged()
+        for shape in self.SHAPES:
+            self.put(path, bad, shape)
+            before = self.snapshot(directory)
+            for extra in ((), ("--retry-failed",)):
+                with self.subTest(shape=shape, extra=extra):
+                    status, out, err = self.command(*extra)
+                    self.assertEqual(status, 2, out + err)
+                    self.assertIn(f"{bad}: {UNREADABLE_RECORD}: {path} (", out)
+                    self.assertIn(f"archive {directory} by hand", out)
+                    self.assertIn("reused 1, reduced from kept output 0, run 0, failed 1", out)
+                    self.assertNotIn("internal error", err)
+                    self.assertEqual(self.snapshot(directory), before)
+                    self.assertEqual(self.runs_logged(), runs)
+                    self.assertEqual(self.record(good)["attempts"][-1]["status"], "verified")
+                    self.assertIsNone(store_module.read_record(self.store, bad))
+        self.put(path, bad, "a directory")
+        path.rmdir()
+        path.write_bytes(original)
+        status, out, _ = self.command()
+        self.assertEqual(status, 0, out)
+        self.assertIn("reused 2", out)
+
+    def test_run_does_not_delete_a_directory_whose_record_exists(self):
+        self.command()
+        bad = self.keys()[0]
+        directory = self.store / "runs" / bad
+        self.put(directory / "record.json", bad, "truncated")
+        before = self.snapshot(directory)
+        planned = next(p for p in self.planned() if p.key == bad)
+        command = mock.Mock(store=self.store)
+        command.runner.start.side_effect = AssertionError("a run must not start")
+        outcome = store_module.StoreCommand._run(command, planned, None, None)
+        self.assertEqual(outcome.action, "failed")
+        self.assertIn(UNREADABLE_RECORD, outcome.messages[0])
+        self.assertEqual(self.snapshot(directory), before)
+
+    def test_an_absent_record_is_still_a_partial_run(self):
+        self.command()
+        bad = self.keys()[0]
+        path = self.store / "runs" / bad / "record.json"
+        path.unlink()
+        status, out, _ = self.command()
+        self.assertEqual(status, 0, out)
+        self.assertIsNotNone(store_module.read_record(self.store, bad))
 
 
 class TestFailedKeys(StoreCase):

@@ -223,7 +223,8 @@ The run store (`mimic_bench.store`) holds one verified, reduced Mimic run per ph
 - a verified run without the requested reduction and with no kept output is re-run as a new attempt (`record.json` keeps every attempt);
 - an `unverified` or `interrupted` latest attempt is re-run;
 - a record whose attempts cannot be read is a failed key, reported as `malformed run record: <path>`, never re-run, even with `--retry-failed`, and left unchanged: archive the record by hand to run the key again;
-- a key with no record is run; leftovers of an interrupted run (an output directory, or a run directory with no readable record) are removed first, never trusted.
+- a `record.json` that exists but cannot be read (truncated, not JSON, not an object, another key's, a directory or a dangling link) is a failed key, reported as `unreadable run record: <path>`, never re-run, even with `--retry-failed`, and left unchanged with the rest of the key's directory: archive the directory by hand to run the key again; only a key with no `record.json` is a partial run, cleared and run;
+- a key with no record is run; leftovers of an interrupted run (an output directory, or a run directory with no `record.json`) are removed first, never trusted.
 
 **Keep.** Raw output is deleted once a run is reduced unless a row of the command's set for that key is marked `keep`. `run --keep N` marks the set's first N rows (and only them) and rewrites the stored design's `keep` column; without `--keep` the stored marks stand (a new set's rows are all 0).
 

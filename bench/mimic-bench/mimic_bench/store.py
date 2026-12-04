@@ -120,9 +120,15 @@ Rules, for each key a command needs:
   <path>`` with the remedy (archive the record by hand), and the command exits 2; it is never
   re-run, even with ``--retry-failed``, and its record is left byte-unchanged, since a new attempt
   would append to, or overwrite, a history that cannot be read;
-* a key with no record is run; a leftover ``output/<key>/`` or a ``runs/<key>/`` without a record,
-  or with a ``record.json`` that cannot be read at all (not JSON, not an object, another key's),
-  from an interrupted run, is removed before the key runs, never trusted.
+* a ``record.json`` that exists but cannot be read (truncated, not JSON, not an object, another
+  key's, a directory, a dangling link; :func:`unreadable_record`) is a failed key, reported as
+  ``unreadable run record: <path>`` with the same remedy (archive the key's directory by hand),
+  and the command exits 2; it is never re-run, even with ``--retry-failed``, and nothing under the
+  key's directory is deleted or rewritten: records are written by temporary file and rename, so
+  a present record that cannot be read is corruption or a transient read error;
+* a key with no record is run; a leftover ``output/<key>/`` or a ``runs/<key>/`` without a
+  ``record.json`` (confirmed absent), from an interrupted run, is removed before the key runs,
+  never trusted.
 
 Each key is run at most once per command, by one worker, so two workers never write the same
 ``output/<key>/``. A finished run is verified by :func:`verify_stored_run` (every check
@@ -859,19 +865,61 @@ def verify_stored_run(
 # Records.
 
 
-def read_record(store: Path, key: str) -> dict | None:
-    """A key's ``record.json``, or None when it is absent or cannot be read at all (not a file,
-    not JSON, not an object, or another key's): a partial run, which the ``run`` command clears
-    and runs (:meth:`StoreCommand._run`). A record it returns may still hold attempts that cannot
-    be read (:func:`malformed_record`), which is another case: never cleared, never re-run."""
+def _load_record(store: Path, key: str) -> tuple[dict | None, str | None]:
+    """A key's record and the reason it is unreadable: ``(record, None)`` for a readable one,
+    ``(None, None)`` only when looking up ``record.json`` itself, without following a link, reports
+    that it does not exist, and ``(None, reason)`` for anything else (a directory, a dangling
+    link, a file that cannot be read, is not JSON, is not an object or is another key's, or a
+    lookup that failed for another reason)."""
     path = Path(store) / RUNS / key / RECORD
     try:
+        path.lstat()
+    except FileNotFoundError:
+        return None, None
+    except OSError as error:
+        return None, f"it cannot be looked up: {error.strerror or error}"
+    try:
         record = json.loads(path.read_text())
-    except (OSError, ValueError):
+    except OSError as error:
+        return None, f"it cannot be read: {error.strerror or error}"
+    except ValueError:
+        return None, "it is not valid JSON"
+    if not isinstance(record, dict):
+        return None, "it is not a JSON object"
+    if record.get("key") != key:
+        return None, "it names another key"
+    return record, None
+
+
+def read_record(store: Path, key: str) -> dict | None:
+    """A key's ``record.json``, or None when it is absent or cannot be read at all (not a file,
+    not JSON, not an object, or another key's). Callers that only want the record treat both as no
+    record; the ``run`` command tells them apart (:func:`unreadable_record`): only an absent record
+    is a partial run, which it clears and runs (:meth:`StoreCommand._run`). A record it returns may
+    still hold attempts that cannot be read (:func:`malformed_record`), which is another case:
+    never cleared, never re-run."""
+    return _load_record(store, key)[0]
+
+
+UNREADABLE_RECORD = "unreadable run record"
+"""The reason a present ``record.json`` that cannot be read is a failed key
+(:func:`unreadable_record`)."""
+
+
+def unreadable_record(store: Path, key: str) -> str | None:
+    """The failure reason of a key whose ``record.json`` exists but cannot be read, or None when
+    it is readable or absent. The reason starts ``unreadable run record: <path>`` and states the
+    remedy: records are written by temporary file and rename, so a present record that cannot be
+    read is corruption or a transient read error, and the key is never re-run (a new attempt would
+    overwrite it), even with ``--retry-failed``; the directory is archived by hand."""
+    problem = _load_record(store, key)[1]
+    if problem is None:
         return None
-    if not isinstance(record, dict) or record.get("key") != key:
-        return None
-    return record
+    path = Path(store) / RUNS / key / RECORD
+    return (
+        f"{UNREADABLE_RECORD}: {path} ({problem}); its history cannot be read, so the key is "
+        f"never re-run: archive {path.parent} by hand (move it out of the store) to run it again"
+    )
 
 
 MALFORMED_RECORD = "malformed run record"
@@ -1628,14 +1676,16 @@ class StoreCommand:
     def process(self, planned: PlannedRun) -> Outcome:
         """Bring one key to a verified run reduced under the command's reducer set.
 
-        A record :func:`read_record` cannot read at all is a partial run, cleared and run
-        (:meth:`_run`). A readable record whose attempts cannot be read
+        A key whose ``record.json`` is absent is a partial run, cleared and run (:meth:`_run`). A
+        ``record.json`` that exists but cannot be read (:func:`unreadable_record`) is a failed key,
+        reported with its reason, never re-run (with ``--retry-failed`` too) and left, with the
+        rest of the key's directory, unchanged. A readable record whose attempts cannot be read
         (:func:`malformed_record`) is a failed key, reported with its reason, never re-run (with
         ``--retry-failed`` too) and left byte-unchanged: a new attempt would append to, or
         overwrite, a history that cannot be read."""
         record = read_record(self.store, planned.key)
         if record is None:
-            return self._run(planned, None, None)
+            return self._run(planned, None, None)  # refuses a record that exists
         malformed = malformed_record(self.store, planned.key, record)
         if malformed is not None:
             return Outcome(planned.key, "failed", [f"{planned.key}: {malformed}"])
@@ -1780,21 +1830,26 @@ class StoreCommand:
     def _run(self, planned: PlannedRun, record: dict | None, reason: str | None) -> Outcome:
         """Run Mimic for a key as a new attempt, then verify, check, reduce and record it.
 
-        ``record`` None is a key with no readable record: a leftover run directory is cleared
-        first. A record whose attempts cannot be read (:func:`malformed_record`) is never run
+        ``record`` None is a key with no ``record.json``: a leftover run directory is cleared
+        first, but only when ``record.json`` is confirmed absent; one that exists and cannot be
+        read (:func:`unreadable_record`) is never cleared, run or rewritten. A record whose attempts cannot be read (:func:`malformed_record`) is never run
         here (:meth:`process` reports it failed); this refuses it again, writing nothing."""
         key = planned.key
         if record is not None:
             malformed = malformed_record(self.store, key, record)
             if malformed is not None:
                 return Outcome(key, "failed", [f"{key}: {malformed}"])
+        if record is None:
+            unreadable = unreadable_record(self.store, key)
+            if unreadable is not None:
+                return Outcome(key, "failed", [f"{key}: {unreadable}"])
         messages = [f"{key}: {reason}"] if reason else []
         if self.runner.reason is not None:
             return Outcome(key, "failed", [*messages, f"{key}: not run: {self.runner.reason}"])
         run_directory = self.store / RUNS / key
         output = self.store / OUTPUT / key
         if record is None:
-            if run_directory.exists():  # a partial run from an interrupted command
+            if run_directory.exists():  # a partial run: no record.json (checked above)
                 shutil.rmtree(run_directory)
             record = _new_record(planned)
         if output.exists():  # never trusted: a leftover or superseded output
