@@ -21,6 +21,7 @@ was built for another model or simulation.
 """
 
 import contextlib
+import decimal
 import hashlib
 import io
 import json
@@ -45,6 +46,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import mimic_bench.cli as cli  # noqa: E402
+import mimic_bench.design as design_module  # noqa: E402
 import mimic_bench.environment as environment_module  # noqa: E402
 import mimic_bench.store as store_module  # noqa: E402
 from common import (  # noqa: E402
@@ -2366,18 +2368,17 @@ FRESH_POINT = [((2 * j) % 17) / 16.0 for j in range(14)]
 
 GOLDEN_KEYS = {
     "test": [
-        "0e03e4aa9855b868676378ba8b27262082326f68ba436eaec1f8eac3f10d2ca2",
-        "f70b93b58ff2e44e8f4eac15f455309e228f29fc92e5a7f2c565f0e1cc3c63fa",
+        "6f075d6605e02430d15d676aa2c590b5d48e2d2651859a6ba68603ee86918bc2",
+        "9d2f84a9f92a66a3336317e65bbb088dd3e2ada8a08ea4639e114cb84c5b46ba",
     ],
     "golden": [
-        "9da4004e61ac9d4de72a97d5773f997f687a0f476b971ae6950b498fefe3750e",
-        "1a56cc9bde18f70087827bd7359fa74700e4deba2a7b58c1f0c24ff27cec9992",
-        "280e421e589c29fa64fa8eb22bd7a4026c0f341636795a0568f41c2f8ac5c675",
+        "ee6431ab021021fc8a828cdf261e7d138f224435f37543b60c48a6d97dfae8c4",
+        "9d01239a63b020806befc55ed0d29bfdcf7f3691c9e7052019af1690f2d0baf6",
+        "bd9652e7e950027b9108c852e3bc6bd990cf4938963ef2675d0e9e3a89548e61",
     ],
 }
-"""The run keys :func:`golden_keys` computed before :func:`mimic_bench.store.run_round` was added
-(recorded once with the same code on the store as it then was): a stored run's key never changes
-when the store gains a function."""
+"""The run keys :func:`golden_keys` computes under :func:`portable_from_unit`, recorded once: a
+stored run's key never changes when the store gains a function."""
 
 FIXED_FAKE_MIMIC = (
     "#!/bin/sh\n"
@@ -2393,56 +2394,56 @@ FIXED_UTC = "2026-01-01T00:00:00+00:00"
 """The time a fixed clock (:func:`fixed_clock`) gives every timestamp the store writes."""
 
 RUN_SET_FILES = {
-    "designs/prop-a.csv": "09ec23acfd199486aaf165d373fed59ee7d694817775d06e0c3f01fd39d54c9c",
-    "designs/prop-a.json": "2491249efe6493c39e1c31497c8a04c6902660c43534606efe6c78cf53d3f5c3",
-    "designs/test.csv": "cb8b2780bc8a897a3cb010b47cf49a6c9923eea6a91cc486ed4ce10edf325bd3",
+    "designs/prop-a.csv": "aed026fc30a88309370285f6ee864911fb6b5a3b32ba2ad2f902299d6c308c41",
+    "designs/prop-a.json": "8fe9890eb6bbf8f3ccf795ee1c88bb3d620b89b24acafb28fc748441a062827b",
+    "designs/test.csv": "3d67ce220781c06f549f0a67e39c2bc1e3e790d9591b347d960c33f0745d3194",
     "designs/test.json": "6f23f973d21faadfe80f610a6ce5ee82d3ab95159cf8ad07209c87d7b8d898e5",
-    "runs/2141f3d5eff7b7dcb94c6ab18098ffdd9b07cc6bfb871097f6512c15c2a55d8d/mimic.log": (
-        "cda24b96c0875279a793eb016b44eb1941120f420ac42864dbcfa24fc1a6e168"
+    "runs/127f8eb7ceb89288ad238bd6b69f464511c8d7f4eef39f52824920fae5bfd422/mimic.log": (
+        "d916e18c140ccee6b44236fb00d55c8b3d92c5a3313cca35c02452b7ea179add"
     ),
-    "runs/2141f3d5eff7b7dcb94c6ab18098ffdd9b07cc6bfb871097f6512c15c2a55d8d/record.json": (
-        "22d0975f2895c476e2584623fccf276d96d84c9ef603c3c62f54b1afbcf8991e"
+    "runs/127f8eb7ceb89288ad238bd6b69f464511c8d7f4eef39f52824920fae5bfd422/record.json": (
+        "c4bf17adc47ed7a005758e9fe4211e41a58ff4811c4e6b30501b87514c39bde0"
     ),
-    "runs/2141f3d5eff7b7dcb94c6ab18098ffdd9b07cc6bfb871097f6512c15c2a55d8d/reductions/"
+    "runs/127f8eb7ceb89288ad238bd6b69f464511c8d7f4eef39f52824920fae5bfd422/reductions/"
     "65d72204d344aefb2a3a748439b32e9e1d1b78479bdf7b590cb21d009ee35e79.json": (
-        "c3e9329d6ce169944ad15d62f4280c6af2616e07960c4fc263d0c26423f3f60d"
+        "3f12e3b156595e8575d7f26a7d5b9be13c58b4ca37788c394a55dd82124f2089"
     ),
-    "runs/2141f3d5eff7b7dcb94c6ab18098ffdd9b07cc6bfb871097f6512c15c2a55d8d/run.yaml": (
-        "de0d47b8a90e28ffec882d19f5d2a0665193fd7731ed5b6e2b513fb79c6d68e8"
+    "runs/127f8eb7ceb89288ad238bd6b69f464511c8d7f4eef39f52824920fae5bfd422/run.yaml": (
+        "eb26de3081504d0d2f7e56dd2934a6cfead70e2a62c2687cc4254733635595c5"
     ),
-    "runs/67c200a1c5c839afeda5176ceca7e44011df8c84085900ce44c56e1f232f2871/mimic.log": (
-        "7ad95d02087eb119d82f3334ea107d4fb43a75d6b419d355a0881ba88bc545a1"
+    "runs/4c0c8e1beabea3828083875897848ad70739fa93fce099dedaf1da21ff45bce2/mimic.log": (
+        "ab9ef376ff03f6eb5f3228689d90d2fe66402121c52c0fc5bea8e8b4828ea7fc"
     ),
-    "runs/67c200a1c5c839afeda5176ceca7e44011df8c84085900ce44c56e1f232f2871/record.json": (
-        "7da607440b1115cb4a12c9915575dc25591f97176632152402e6ae965f321819"
+    "runs/4c0c8e1beabea3828083875897848ad70739fa93fce099dedaf1da21ff45bce2/record.json": (
+        "269b248fc65f75337e37b0d7e3825501cfc3b65a858b30fd1fe5d7243776cc7c"
     ),
-    "runs/67c200a1c5c839afeda5176ceca7e44011df8c84085900ce44c56e1f232f2871/reductions/"
+    "runs/4c0c8e1beabea3828083875897848ad70739fa93fce099dedaf1da21ff45bce2/reductions/"
     "65d72204d344aefb2a3a748439b32e9e1d1b78479bdf7b590cb21d009ee35e79.json": (
-        "15700a8ab987af2316bcca89ea109395f79335a1cb100f00cfe4ffef5bb38e20"
+        "11ba01c42cc05d7f4d74d99bd4234e9365228aad9326acf0a728cdedfd2ad60c"
     ),
-    "runs/67c200a1c5c839afeda5176ceca7e44011df8c84085900ce44c56e1f232f2871/run.yaml": (
-        "06ce9ebb283a32214b413355fb763e04afb299230ee269de39fa0757c05140d2"
+    "runs/4c0c8e1beabea3828083875897848ad70739fa93fce099dedaf1da21ff45bce2/run.yaml": (
+        "2984ac100fb9c088e9b61047a574db983bffe5089c180b3fb8b34586b6f3df4b"
     ),
-    "runs/ef63db261e3e93830922077e006053242e9478190ae31b5e3d5816bc6c7b0b78/mimic.log": (
-        "5953c03c6bb6100e5fd6601dc1068c20ba08b95d8de69c740c644a203d7710b7"
+    "runs/b2614be990e4f22f9faa1073a95a3ee66ebb05cd3a57aee3dea08095e7afe602/mimic.log": (
+        "de099cf6edc2b632a78d2ab771b9f33ca2a05216aa0fda50cfc543eb25e50a5c"
     ),
-    "runs/ef63db261e3e93830922077e006053242e9478190ae31b5e3d5816bc6c7b0b78/record.json": (
-        "e11135f60511a2ffc1d1f11f6e2c8dae1f42c271dafa13d1cccd463e41e13b05"
+    "runs/b2614be990e4f22f9faa1073a95a3ee66ebb05cd3a57aee3dea08095e7afe602/record.json": (
+        "2f23063b46fd6e887d61d28ced7eebd35e41adabc4f3e5fc1942ce9f54b2478a"
     ),
-    "runs/ef63db261e3e93830922077e006053242e9478190ae31b5e3d5816bc6c7b0b78/reductions/"
+    "runs/b2614be990e4f22f9faa1073a95a3ee66ebb05cd3a57aee3dea08095e7afe602/reductions/"
     "65d72204d344aefb2a3a748439b32e9e1d1b78479bdf7b590cb21d009ee35e79.json": (
-        "ae7bf4c7208baae628915913cdfc60f353685aaa7750ca69260fe9f59841c869"
+        "2977386d40b0fdbfd326366a82c479c9e888f481ab6e6f1c17c105e59d34df67"
     ),
-    "runs/ef63db261e3e93830922077e006053242e9478190ae31b5e3d5816bc6c7b0b78/run.yaml": (
-        "6a39ec2aee44f386cd8810b7976015ca47c5140cdb7b29048be88503670dbbba"
+    "runs/b2614be990e4f22f9faa1073a95a3ee66ebb05cd3a57aee3dea08095e7afe602/run.yaml": (
+        "49316894c7ac8d955d9925e203186e42cda5cba081612146cc9b8effc7bdbcf4"
     ),
 }
 """Per file :func:`run_set_fingerprint`'s store holds, the SHA-256 of its bytes with the test
-directory's path replaced by ``<DIR>``, as recorded before ``run_round`` was added."""
+directory's path replaced by ``<DIR>``, recorded once under :func:`portable_from_unit`."""
 
-RUN_SET_RESULTS_SHA256 = "d7a62289af738e903fc70bb07b3dca4145603afa3922a8aafe203df17e9b25f6"
+RUN_SET_RESULTS_SHA256 = "cc7943dd05968de93c1fcd7e23825ae31c4cf4b58998558e4f967360cf423586"
 """The SHA-256 of the canonical JSON (sorted keys, no spaces) of :func:`run_set_fingerprint`'s
-three :class:`~mimic_bench.store.SetRun` summaries, as recorded before ``run_round`` was added."""
+three :class:`~mimic_bench.store.SetRun` summaries, recorded once under :func:`portable_from_unit`."""
 
 ROUND_ARGUMENTS = {"workers": 2, "timeout_s": 60.0}
 """The worker count and timeout the round tests pass to ``run_round`` and ``run_set`` alike."""
@@ -2459,6 +2460,21 @@ def fixed_clock():
         mock.patch.object(store_module, "time", clock),
     ):
         yield
+
+
+_PLATFORM_FROM_UNIT = design_module._from_unit
+
+
+def portable_from_unit(unit: float, bounds: tuple[float, float], scale: str) -> float:
+    """:func:`mimic_bench.design._from_unit` with its log scale in decimal arithmetic, which gives
+    the same float on every platform: the C library's ``log10`` and ``pow`` can differ in the last
+    bit between platforms, and a run key hashes the value's digits. The linear scale is IEEE
+    arithmetic, the same everywhere, so it is left to the code under test."""
+    if scale != "log":
+        return _PLATFORM_FROM_UNIT(unit, bounds, scale)
+    with decimal.localcontext(prec=40):
+        low, high = (decimal.Decimal(bound).log10() for bound in bounds)
+        return float(decimal.Decimal(10) ** (low + decimal.Decimal(unit) * (high - low)))
 
 
 def golden_keys(spec) -> dict[str, list[str]]:
@@ -2486,7 +2502,11 @@ def tree_bytes(store: Path) -> dict[str, bytes]:
 
 
 class TestGoldenRunKeys(StoreCase):
-    """The run keys of a fixed fixture design equal those recorded before ``run_round`` existed."""
+    """The run keys of a fixed fixture design equal the recorded literals, on every platform."""
+
+    def setUp(self):
+        super().setUp()
+        self.enterContext(mock.patch.object(design_module, "_from_unit", portable_from_unit))
 
     def test_known_good_the_fixture_keys_equal_the_recorded_literals(self):
         self.assertEqual(golden_keys(self.spec()), GOLDEN_KEYS)
@@ -2506,7 +2526,7 @@ class TestGoldenRunKeys(StoreCase):
 
 
 class TestRunSetUnchanged(StoreCase):
-    """``run_set``'s records, manifest and results equal those recorded before ``run_round``.
+    """``run_set``'s records, manifest and results equal the recorded literals, on every platform.
 
     :func:`run_set_fingerprint` fills a store with :data:`FIXED_FAKE_MIMIC` under a fixed clock and
     a fixed reduction ``environment``: the spec set ``test`` (two runs), then a proposed set
@@ -2518,6 +2538,10 @@ class TestRunSetUnchanged(StoreCase):
     each with the SHA-256 of the file's actual bytes (so its bytes are the ones the recorded
     store's manifest had at this path); and the three results' summaries hash as recorded.
     """
+
+    def setUp(self):
+        super().setUp()
+        self.enterContext(mock.patch.object(design_module, "_from_unit", portable_from_unit))
 
     def run_set_fingerprint(self, directory: Path) -> tuple[dict[str, str], list[str], str]:
         """The store's normalised file digests, the manifest's paths and the results' digest."""

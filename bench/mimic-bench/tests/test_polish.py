@@ -867,7 +867,10 @@ class TestTrrModel(unittest.TestCase):
         ladder = [e for e in result.evaluations if e.iteration == 1 and e.kind == "ladder"]
         np.testing.assert_allclose(ladder[1].point, solution, rtol=0, atol=1e-10)
         self.assertEqual(ladder[1].rung, 1)
-        self.assertIs(result.best, ladder[1])
+        # A later iteration can evaluate the minimiser again, its score differing in the last bit
+        # with the platform's linear algebra, so the best is the minimiser, not that evaluation.
+        np.testing.assert_allclose(result.best.point, ladder[1].point, rtol=0, atol=1e-10)
+        self.assertAlmostEqual(result.best.score, ladder[1].score, places=12)
         self.assertAlmostEqual(result.best.score, minimum, places=10)
         # An improvement by a step inside its rung's sphere keeps the radius.
         self.assertEqual((first.source, first.rung, first.delta_next), ("ladder", 1, DELTA_START))
