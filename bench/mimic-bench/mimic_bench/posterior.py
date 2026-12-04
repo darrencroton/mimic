@@ -54,11 +54,20 @@ chunk, and never before the retained draws reach the minimum: at 56 walkers the 
 retained draws need at least about 7,143 steps, whatever ``tau``.
 
 Effective sample size (:func:`autocorrelation`). Per coordinate, the autocorrelation function of
-each walker's retained chain (its own mean subtracted, normalised at lag 0), averaged over the
-walkers; ``tau(M) = 1 + 2 sum_{t=1}^{M} rho(t)``, with Sokal's automatic window: the smallest
-``M >= c tau(M)``, ``c`` = :data:`WINDOW_C`. When no lag satisfies it the window is the chain's
-last lag and ``tau`` is a lower bound, reported as a shortfall. ESS = retained draws (steps times
-walkers) / ``tau``.
+each walker's retained chain with one mean subtracted from every walker, the ensemble mean (over
+all walkers and retained steps), each walker's autocorrelation normalised by the pooled variance
+(the lag-0 term averaged over the walkers), then averaged over the walkers; a walker that never
+moves counts as fully correlated (``rho(t) = 1`` at every lag). ``tau(M) = 1 + 2 sum_{t=1}^{M}
+rho(t)``, with Sokal's automatic window: the smallest ``M >= c tau(M)``, ``c`` =
+:data:`WINDOW_C`. When no lag satisfies it the window is the chain's last lag and ``tau`` is a
+lower bound, reported as a shortfall. ESS = retained draws (steps times walkers) / ``tau``.
+Centring each walker on its own mean instead removes the part of the walker's slow excursion that
+its own mean absorbs, which biases ``tau`` low unless the chain is many ``tau`` long: on
+stationary AR(1) walkers (56, ``tau`` 39) it gives about 0.64 of the true ``tau`` at a retained
+chain of 18 ``tau``, where this estimator gives about 0.97 (and 1.00 at 100 ``tau``). Beside
+``tau``, two diagnostics that decide nothing: each coordinate's split R-hat (:func:`split_rhat`)
+over the two halves of every walker's retained chain, and the retained steps as a multiple of
+``tau``.
 
 Summaries (:func:`summarise`, :func:`classify`). Per sampled coordinate (the inert one under the
 spec's ``inert_control`` name, on its declared scale and range, and marked as the inert
@@ -533,18 +542,21 @@ class Autocorrelation:
 
 
 def _walker_acf(x: np.ndarray) -> np.ndarray:
-    """The autocorrelation function of each column of ``x`` (steps, walkers), each walker's mean
-    subtracted and normalised at lag 0 (a walker that never moves counts as fully correlated),
-    averaged over the walkers."""
+    """The walker-averaged autocorrelation function of ``x`` (steps, walkers): every walker
+    centred on the ensemble mean (over all walkers and steps) and its autocorrelation normalised
+    by the pooled variance (the lag-0 term averaged over the walkers), then averaged over the
+    walkers. A walker that never moves counts as fully correlated: its term is 1 at every lag (so
+    is every walker's when none moves)."""
     steps = x.shape[0]
-    centred = x - x.mean(axis=0, keepdims=True)
+    centred = x - x.mean()
     size = 1 << (2 * steps - 1).bit_length()
     spectrum = np.fft.rfft(centred, n=size, axis=0)
     acf = np.fft.irfft(spectrum * np.conj(spectrum), n=size, axis=0)[:steps]
-    zero = acf[0] <= 0.0
-    with np.errstate(invalid="ignore", divide="ignore"):
-        normalised = acf / acf[0]
-    normalised[:, zero] = 1.0
+    still = np.all(x == x[0], axis=0)
+    pooled = acf[0].mean()
+    normalised = np.ones_like(acf)
+    if pooled > 0.0:
+        normalised[:, ~still] = acf[:, ~still] / pooled
     return normalised.mean(axis=1)
 
 
@@ -572,6 +584,41 @@ def autocorrelation(chain: Any, c: float = WINDOW_C) -> Autocorrelation:
             window[d] = satisfied[0] if found[d] else steps - 1
             tau[d] = taus[window[d]]
     return Autocorrelation(tau, window, found, steps * walkers, float(c))
+
+
+def split_rhat(chain: Any) -> np.ndarray:
+    """Each parameter's split potential scale reduction factor (Gelman et al. 2013, sec. 11.4)
+    over the two halves of every walker's chain, a diagnostic.
+
+    Each walker's ``n = steps // 2`` first and ``n`` last steps are two sequences (the middle step
+    of an odd chain in neither), so ``m = 2 x walkers`` sequences of ``n``: with ``W`` the mean of
+    the sequences' variances and ``B / n`` the variance of their means, ``R = sqrt(((n - 1) / n W
+    + B / n) / W)``. Splitting each walker makes a mean that drifts within every walker raise
+    ``R``, as walkers that disagree do.
+
+    Args:
+        chain: Shape (steps, walkers, parameters), or (steps, walkers) for one parameter.
+
+    Returns:
+        ``R`` per parameter: NaN when the chain has fewer than 4 steps (a sequence needs 2) or a
+        sequence never moves (its variance is zero).
+    """
+    chain = np.asarray(chain, dtype=np.float64)
+    if chain.ndim == 2:
+        chain = chain[:, :, None]
+    steps, _, dimension = chain.shape
+    rhat = np.full(dimension, np.nan)
+    if steps < 4:
+        return rhat
+    n = steps // 2
+    sequences = np.concatenate([chain[:n], chain[steps - n :]], axis=1)
+    still = np.any(np.all(sequences == sequences[0], axis=0), axis=0)
+    within = sequences.var(axis=0, ddof=1).mean(axis=0)
+    between = n * sequences.mean(axis=0).var(axis=0, ddof=1)
+    moving = ~still
+    pooled = (n - 1) / n * within[moving] + between[moving] / n
+    rhat[moving] = np.sqrt(pooled / within[moving])
+    return rhat
 
 
 @dataclass(frozen=True)
@@ -1522,10 +1569,24 @@ def convergence_json(
     correlation = chain.autocorrelation
     ess = correlation.ess
     target = chain.settings.ess
+    retained = int(chain.chain.shape[0])
+    rhat = split_rhat(chain.chain)
+    with np.errstate(invalid="ignore", divide="ignore"):
+        chain_taus = retained / correlation.tau
     return {
+        "estimator": (
+            "tau: the integrated autocorrelation time of the walker-averaged autocorrelation "
+            "function, every walker centred on the ensemble mean (over all walkers and retained "
+            "steps) and normalised by the pooled variance (the lag-0 term averaged over the "
+            "walkers), a walker that never moves counted as fully correlated, with Sokal's "
+            f"automatic window (c = {correlation.c:g}); ess: retained draws / tau; chain_taus: "
+            "retained steps / tau; rhat: the split potential scale reduction factor over the two "
+            "halves of every walker's retained steps, a diagnostic (null when a sequence never "
+            "moves or the chain has fewer than 4 retained steps)"
+        ),
         "steps": chain.steps,
         "burn_in_steps": chain.burn,
-        "retained_steps": int(chain.chain.shape[0]),
+        "retained_steps": retained,
         "retained_draws": chain.draws,
         "acceptance_fraction": chain.accepted,
         "stopped": chain.stopped,
@@ -1539,6 +1600,8 @@ def convergence_json(
                 "window": int(correlation.window[d]),
                 "window_found": bool(correlation.window_found[d]),
                 "ess": float(ess[d]),
+                "chain_taus": _finite_or_none(chain_taus[d]),
+                "rhat": _finite_or_none(rhat[d]),
             }
             for d, name in enumerate(names)
         ],
@@ -1647,8 +1710,8 @@ def report_posterior(
     starts: Starts | None = None,
 ) -> None:
     """Print the posterior: the sampler's run, the starts' inert draws, each sampled coordinate's
-    ESS and intervals (the inert one marked), any shortfall, the strong pairs and, with a truth,
-    its ``q`` on the whole chain and both halves."""
+    ESS, split R-hat and intervals (the inert one marked), any shortfall, the strong pairs and,
+    with a truth, its ``q`` on the whole chain and both halves."""
     settings = chain.settings
     names = summary.names
     report(
@@ -1668,15 +1731,17 @@ def report_posterior(
         )
     report(f"levels: {', '.join(f'{level:g}' for level in summary.levels)}")
     ess = chain.autocorrelation.ess
+    rhat = split_rhat(chain.chain)
     for d, entry in enumerate(summary.parameters):
         intervals = "; ".join(
             f"{i.level:g} [{i.physical[0]:.6g}, {i.physical[1]:.6g}] (width {i.width:.3f})"
             for i in entry.intervals
         )
         label = f"{entry.name} (inert coordinate)" if entry.inert else entry.name
+        rhat_text = f"{rhat[d]:.4f}" if math.isfinite(rhat[d]) else "unavailable"
         report(
-            f"  {label}: ESS {ess[d]:.0f} (tau {chain.autocorrelation.tau[d]:.4g}); mean "
-            f"{entry.mean[2]:.6g}, mode {entry.mode[2]:.6g}; {intervals}"
+            f"  {label}: ESS {ess[d]:.0f} (tau {chain.autocorrelation.tau[d]:.4g}), split R-hat "
+            f"{rhat_text}; mean {entry.mean[2]:.6g}, mode {entry.mode[2]:.6g}; {intervals}"
         )
     if chain.converged:
         report("ESS target and minimum draws reached for every sampled coordinate")

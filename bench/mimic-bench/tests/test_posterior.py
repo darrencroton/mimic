@@ -9,7 +9,11 @@ exact means and variances) over test_target_kinds' analytic fixture spec (search
 * the prior inside and outside the region and the box, over the whole box for an empty region, and
   one prediction per point shared with the likelihood;
 * the ESS estimator on AR(1) chains against tau = (1 + rho) / (1 - rho), and a short chain
-  reported as a shortfall;
+  reported as a shortfall; its mean over eight seeds within 10% of the truth at 18 and 100 tau,
+  where centring each walker on its own mean (the control that must fail) is biased low;
+* the split R-hat: about 1 for independent walkers, above 1.1 for walkers in two groups and for a
+  mean drifting within every walker, unavailable (``null`` in ``posterior.json``) for a chain of
+  three steps and for walkers that never move;
 * the sampler on a correlated two-dimensional Gaussian likelihood (an exact emulator, no region
   restriction; the inert coordinate sampled beside it): the mean, the 68% and 90% intervals and
   the correlation within Monte Carlo tolerances, and each marginal by a Kolmogorov-Smirnov test;
@@ -21,10 +25,13 @@ exact means and variances) over test_target_kinds' analytic fixture spec (search
   depends on it, constrained where a column responds to it; the starts' inert draws, their
   fallback to the region's value and the refusal when fewer than half keep a draw; its optional
   truth; and its classification, which never makes a searched parameter degenerate;
-* the step limit's default, 60,000, on a curved ridge whose tau lies between the 20,000-step and
-  the 60,000-step limits' reach at 56 walkers;
+* the step limit's default, 60,000, unchanged, and the stopping rule on a curved ridge whose tau
+  lies beyond the default's reach at 56 walkers: given the steps its tau needs it converges, and
+  a 20,000-step limit falls short;
 * the starts (too few distinct ones refused) and ``region --posterior`` on test_validation's
   fixture store: its files, identities, settings, seeds, shortfall and truth, its format-2 layout,
+  its convergence diagnostics (the estimator, each coordinate's split R-hat and chain length in
+  tau, also printed), a posterior without them still read alike by the benchmark and the report,
   and its refusals.
 """
 
@@ -46,23 +53,33 @@ from scipy import stats
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
+import mimic_bench.benchmark as benchmark_module  # noqa: E402
 import mimic_bench.cli as cli  # noqa: E402
 import mimic_bench.region as region_module  # noqa: E402
 import mimic_bench.report as report_module  # noqa: E402
 import test_region  # noqa: E402
 from common import assert_approx  # noqa: E402
+from mimic_bench.calibration_spec import load_calibration_spec  # noqa: E402
 from mimic_bench.component_contracts import ObservedColumn  # noqa: E402
-from mimic_bench.fit_definition import CheckDefinition, FitDefinition, FitStatistic  # noqa: E402
+from mimic_bench.fit_definition import (  # noqa: E402
+    CheckDefinition,
+    FitDefinition,
+    FitStatistic,
+    load_fit_definition,
+)
 from mimic_bench.posterior import (  # noqa: E402
     ABOVE,
     AGREE,
     BELOW,
     DEFAULT_MAX_STEPS,
     EMPTY_PRIOR,
+    FORMAT_VERSION,
     INSIDE,
     POSTERIOR_JSON,
     POSTERIOR_NPZ,
     SPLIT,
+    WINDOW_C,
+    Chain,
     Draws,
     Interval,
     LogPosterior,
@@ -75,6 +92,7 @@ from mimic_bench.posterior import (  # noqa: E402
     choose_starts,
     classify,
     column_weights,
+    convergence_json,
     default_split_bounds,
     log_likelihood,
     log_prior,
@@ -83,6 +101,7 @@ from mimic_bench.posterior import (  # noqa: E402
     refuse_format,
     sampled_parameters,
     shortfalls,
+    split_rhat,
     stretch_sampler,
     summarise,
 )
@@ -95,6 +114,7 @@ from mimic_bench.region import (  # noqa: E402
     region,
     usable_columns,
 )
+from mimic_bench.store import StoreLock  # noqa: E402
 from test_region import (  # noqa: E402
     C0,
     C1,
@@ -412,6 +432,108 @@ class TestAutocorrelation(unittest.TestCase):
         result = autocorrelation(chain)
         self.assertFalse(result.window_found[0])
         self.assertEqual(len(shortfalls(result, 10)), 1)
+
+
+def per_walker_tau(x: np.ndarray, c: float = WINDOW_C) -> float:
+    """The retired estimator, kept only as the control that must fail: each walker of ``x``
+    (steps, walkers) centred on its own mean and normalised by its own lag-0 term, averaged over
+    the walkers, with the same Sokal window."""
+    steps = x.shape[0]
+    centred = x - x.mean(axis=0, keepdims=True)
+    size = 1 << (2 * steps - 1).bit_length()
+    spectrum = np.fft.rfft(centred, n=size, axis=0)
+    acf = np.fft.irfft(spectrum * np.conj(spectrum), n=size, axis=0)[:steps]
+    taus = 2.0 * np.cumsum((acf / acf[0]).mean(axis=1)) - 1.0
+    satisfied = np.flatnonzero(np.arange(steps) >= c * taus)
+    return float(taus[satisfied[0] if satisfied.size else steps - 1])
+
+
+class TestAutocorrelationBias(unittest.TestCase):
+    """Stationary AR(1) walkers, rho 0.95, so tau = 1.95 / 0.05 = 39, 56 walkers, seeds 0 to 7.
+    A single seed's estimate scatters by about 12% at 18 tau (about 6% at 100 tau), so each
+    criterion is on the mean of the eight ratios tau-hat / tau, whose sd is about 4% (2%).
+    Measured on these seeds: 0.92 at 18 tau and 1.01 at 100 tau (over 300 other seeds, 0.97 and,
+    over 100, 1.00); the per-walker-centred estimator gives 0.64 at 18 tau."""
+
+    RHO = 0.95
+    TAU = (1 + RHO) / (1 - RHO)
+    SEEDS = range(8)
+
+    def ratios(self, taus: float, estimate) -> list:
+        steps = round(taus * self.TAU)
+        return [estimate(ar1(self.RHO, steps, 56, seed)) / self.TAU for seed in self.SEEDS]
+
+    def test_known_good_the_mean_ratio_is_within_10_percent_at_18_and_100_tau(self):
+        for taus in (18, 100):
+            ratios = self.ratios(taus, lambda x: float(autocorrelation(x).tau[0]))
+            self.assertLessEqual(abs(float(np.mean(ratios)) - 1.0), 0.10, (taus, ratios))
+
+    def test_known_bad_centring_each_walker_on_its_own_mean_is_biased_low(self):
+        ratios = self.ratios(18, per_walker_tau)
+        self.assertLessEqual(float(np.mean(ratios)), 0.8, ratios)
+
+
+class TestSplitRhat(unittest.TestCase):
+    """The split R-hat on 1,000 steps of 56 walkers, so m = 112 sequences of n = 500: for
+    independent N(0, 1) draws R^2 - 1 = (B / (n W) - 1) / n, whose sd is about sqrt(2 / (m - 1))
+    / n = 2.7e-4, so R lies within about 1e-3 of 1 and 0.01 is a wide tolerance; walkers in two
+    groups 5 sd apart (B / n about 6.3, so R about 2.7) and a mean drifting by 3 sd within every
+    walker (W about 1.19, B / n about 0.57, so R about 1.2) each exceed 1.1."""
+
+    def setUp(self):
+        self.chain = np.random.default_rng(20).normal(size=(1000, 56, 3))
+
+    def test_known_good_independent_walkers_give_1(self):
+        rhat = split_rhat(self.chain)
+        self.assertEqual(rhat.shape, (3,))
+        for value in rhat:
+            assert_approx(float(value), 1.0, abs_tol=0.01)
+
+    def test_known_bad_two_groups_of_walkers(self):
+        chain = self.chain.copy()
+        chain[:, :28, 1] += 5.0
+        rhat = split_rhat(chain)
+        self.assertGreater(rhat[1], 1.1)
+        for d in (0, 2):
+            assert_approx(float(rhat[d]), 1.0, abs_tol=0.01)
+
+    def test_known_bad_a_mean_drifting_within_every_walker(self):
+        """Every walker drifts alike, so the walkers agree with one another: only the split into
+        halves sees it."""
+        chain = self.chain.copy()
+        chain[:, :, 2] += np.linspace(0.0, 3.0, 1000)[:, None]
+        self.assertGreater(split_rhat(chain)[2], 1.1)
+
+    def test_unavailable_for_three_steps_and_for_walkers_that_never_move(self):
+        """NaN for a chain of three steps (a sequence of one step has no variance), for walkers
+        that never move (here at distinct points), and for one walker that never moves among
+        moving ones (its sequences' variance is zero); recorded as null in posterior.json's
+        convergence block, which the JSON writer (no NaN allowed) then accepts."""
+        self.assertTrue(np.all(np.isnan(split_rhat(self.chain[:3]))))
+        self.assertFalse(np.any(np.isnan(split_rhat(self.chain[:4]))))
+        still = self.chain[:200].copy()
+        still[:, :, 0] = np.arange(56)
+        still[:, 7, 1] = 0.25
+        rhat = split_rhat(still)
+        self.assertTrue(np.isnan(rhat[0]) and np.isnan(rhat[1]))
+        assert_approx(float(rhat[2]), 1.0, abs_tol=0.05)
+        for chain in (self.chain[:3], still):
+            correlation = autocorrelation(chain)
+            record = Chain(
+                chain=chain,
+                log_prob=np.zeros(chain.shape[:2]),
+                steps=2 * chain.shape[0],
+                burn=chain.shape[0],
+                accepted=0.5,
+                autocorrelation=correlation,
+                shortfalls=shortfalls(correlation, 1000),
+                settings=SamplerSettings(),
+                stopped="max_steps",
+            )
+            parameters = convergence_json(record, ("Alpha", "Gamma", "Inert"), 2)["parameters"]
+            expected = [None] * 3 if chain.shape[0] == 3 else [None, None, float(rhat[2])]
+            self.assertEqual([p["rhat"] for p in parameters], expected)
+            json.dumps(convergence_json(record, ("Alpha", "Gamma", "Inert"), 2), allow_nan=False)
 
 
 # The sampler on a Gaussian likelihood.
@@ -1209,10 +1331,13 @@ class TestStepLimit(unittest.TestCase):
     """The step limit's default and the unchanged stopping rule, on a fake likelihood (no emulator):
     :func:`banana` with 56 walkers (4 x 14, the posterior's walkers for 13 searched parameters and
     the inert coordinate, fixed explicitly since the window scales with them). With half the
-    steps retained, ESS = 56 x steps / 2 / tau, so ESS 1,000 is reached by 60,000 steps when tau <
-    1,680 and by 20,000 only when tau < 560. The precondition asserts the measured tau of the
-    converged chain lies in that window (measured about 1,060, both coordinates). Each run takes
-    under 10 s (about 5 s and 1 s on the development machine)."""
+    steps retained, ESS = 56 x steps / 2 / tau, so ESS 1,000 is reached by 150,000 steps when tau
+    < 4,200, by the default 60,000 only when tau < 1,680 and by 20,000 only when tau < 560. The
+    ridge's tau lies beyond the default's reach (measured about 2,080 and 2,270 at the stop, 82,000
+    steps), so the converging run is given 150,000 steps, checked every 2,000 (fewer re-analyses
+    of the whole retained chain, the same rule); the precondition asserts its tau lies between the
+    default's reach and the run's. Each run takes under 10 s (about 6 s and 1 s on the development
+    machine)."""
 
     WALKERS = 56
 
@@ -1221,16 +1346,16 @@ class TestStepLimit(unittest.TestCase):
         x = rng.normal(0.0, 1.0, self.WALKERS)
         return np.column_stack([x, 2.0 * x * x + rng.normal(0.0, 0.1, self.WALKERS)])
 
-    def test_known_good_the_default_limit_converges(self):
+    def test_known_good_converges_given_the_steps_its_tau_needs(self):
         self.assertEqual(DEFAULT_MAX_STEPS, 60_000)
-        settings = SamplerSettings(walkers=self.WALKERS)
-        self.assertEqual(settings.max_steps, 60_000)
+        self.assertEqual(SamplerSettings().max_steps, 60_000)
+        settings = SamplerSettings(walkers=self.WALKERS, max_steps=150_000, chunk=2_000)
         chain = stretch_sampler(banana, self.starts(), self.WALKERS, 0, settings)
         tau = float(np.max(chain.autocorrelation.tau))
-        self.assertTrue(560 < tau < 1_680, tau)  # the precondition: the window
+        self.assertTrue(1_680 < tau < 4_200, tau)  # the precondition: the window
         self.assertEqual(chain.stopped, "converged")
         self.assertTrue(chain.converged)
-        self.assertLess(chain.steps, 60_000)
+        self.assertTrue(DEFAULT_MAX_STEPS < chain.steps < 150_000, chain.steps)
         self.assertEqual(chain.steps % settings.chunk, 0)  # stopped at a chunk's check
         self.assertTrue(np.all(chain.autocorrelation.ess >= 1000), chain.autocorrelation.ess)
 
@@ -1365,6 +1490,82 @@ class TestPosteriorCommand(RegionCommandCase):
         document["format_version"] = 1
         with self.assertRaisesRegex(PosteriorError, "format version 1, not 2"):
             refuse_format(document, path, PosteriorError)
+
+    def test_known_good_convergence_diagnostics_and_a_posterior_without_them(self):
+        """posterior.json (format 2) records the estimator and, per sampled coordinate, its split
+        R-hat and its retained steps over tau, recomputed here from the stored chain; the printed
+        line of each coordinate gives the same split R-hat. The same document with those fields
+        deleted is read by the benchmark's loader and by the report as before: the same
+        records, chain and report, apart from the posterior file's SHA-256."""
+        status, out, err = self.region("--posterior", *self.QUICK, fit=self.wide_path)
+        self.assertEqual(status, 0, err)
+        [path] = self.posterior_files()
+        document = json.loads(path.read_text())
+        self.assertEqual(document["format_version"], FORMAT_VERSION)
+        self.assertEqual(FORMAT_VERSION, 2)
+        convergence = document["convergence"]
+        self.assertIn("ensemble mean", convergence["estimator"])
+        self.assertIn("split potential scale reduction factor", convergence["estimator"])
+        chain = np.load(path.parent / POSTERIOR_NPZ)["chain"]
+        rhat = split_rhat(chain)
+        tau = autocorrelation(chain).tau
+        for d, entry in enumerate(convergence["parameters"]):
+            assert_approx(entry["rhat"], float(rhat[d]), rel_tol=1e-12)
+            assert_approx(entry["tau"], float(tau[d]), rel_tol=1e-12)
+            assert_approx(entry["chain_taus"], chain.shape[0] / float(tau[d]), rel_tol=1e-12)
+            label = "Inert (inert coordinate)" if entry["inert"] else entry["name"]
+            self.assertIn(
+                f"  {label}: ESS {entry['ess']:.0f} (tau {entry['tau']:.4g}), split R-hat "
+                f"{entry['rhat']:.4f}; mean ",
+                out,
+            )
+
+        spec = load_calibration_spec(self.spec_path, self.root)
+        fit = load_fit_definition(self.wide_path, spec)
+
+        def read(moved):
+            """The benchmark's records and the report (Markdown and report.json), each written
+            to the same --out (the last one moved aside), the digests that differ only because
+            posterior.json's bytes do replaced by placeholders."""
+            with StoreLock(self.store):
+                region, posterior = benchmark_module.load_region_inputs(
+                    path.parent, spec, fit, self.emulator_id
+                )
+            out = self.root / "report"
+            if out.exists():
+                out.rename(self.root / moved)
+            lines = []
+            status = report_module.report_command(
+                self.spec_path,
+                self.root,
+                self.wide_path,
+                out=out,
+                region=path.parent,
+                report=lines.append,
+            )
+            self.assertEqual(status, 0, lines)
+            listing = (out / "report.json").read_bytes()
+            text = (out / "report.md").read_text().replace(sha256_bytes(listing), "<report.json>")
+            report = (text, listing.decode())
+            report = tuple(t.replace(posterior.sha256, "<posterior.json>") for t in report)
+            return region, posterior, report
+
+        region_before, before, report_before = read(None)
+        del convergence["estimator"]
+        for entry in convergence["parameters"]:
+            del entry["rhat"], entry["chain_taus"]
+        path.write_text(json.dumps(document, indent=2))
+        region_after, after, report_after = read("report-before")
+        self.assertNotEqual(before.sha256, after.sha256)
+        self.assertEqual(region_after, region_before)
+        self.assertEqual(after.document, document)
+        np.testing.assert_array_equal(after.chain, before.chain)
+        self.assertEqual(
+            (after.draws_path, after.draws_sha256, after.levels),
+            (before.draws_path, before.draws_sha256, before.levels),
+        )
+        self.assertIn("Posterior: ", report_after[0])  # the convergence block is read
+        self.assertEqual(report_after, report_before)
 
     def test_known_good_a_truth_file_giving_the_inert_coordinate(self):
         """The command-level pair of the truth without an inert value (the test above): a truth
