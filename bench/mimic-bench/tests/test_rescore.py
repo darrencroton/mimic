@@ -27,6 +27,7 @@ The fake runs' own values lie far from the targets, so they score far above both
 
 import contextlib
 import copy
+import dataclasses
 import io
 import json
 import math
@@ -68,6 +69,7 @@ from mimic_bench.rescore import (  # noqa: E402
     OTHER_INPUTS,
     OTHER_KEY,
     OTHER_RUN_FILE,
+    OTHER_RUN_INPUTS,
     OTHER_SUBSTEPS,
 )
 from mimic_bench.runfile import parse_template  # noqa: E402
@@ -592,6 +594,37 @@ class TestRescore(RescoreCase):
         refused, _ = rescore_module.incompatibility(self.spec, expected, "e" * 64, record)
         self.assertEqual(refused.reason, OTHER_KEY)
         self.assertIn(rescore_module.run_key(fields), refused.detail)
+
+    def test_a_run_recorded_under_other_run_time_inputs_is_incompatible(self):
+        """Candidate A's record carries the run-time inputs it ran under, the current ones: it is
+        compatible. Recorded under another simulation_info.yaml it is incompatible, naming the
+        role; with no run-time inputs recorded (a run stored before they were) it is compatible.
+        A scan against other current inputs counts every recorded run under that reason."""
+        key = self.candidates["A"]
+        record = read_record(self.store, key)
+        inputs = prepare_inputs(self.spec)
+        expected = rescore_module.expected_fields(self.spec, inputs, SUBSTEPS)
+        self.assertEqual(dict(expected.run_inputs), dict(inputs.run_inputs))
+        attempt = record["attempts"][-1]
+        self.assertEqual(attempt["run_inputs"], dict(inputs.run_inputs))
+        self.assertIsNone(rescore_module.incompatibility(self.spec, expected, key, record)[0])
+        other = {**attempt["run_inputs"], "simulation_info": "0" * 64}
+        edited = {
+            **record,
+            "attempts": [*record["attempts"][:-1], {**attempt, "run_inputs": other}],
+        }
+        refused, _ = rescore_module.incompatibility(self.spec, expected, key, edited)
+        self.assertEqual(refused.reason, OTHER_RUN_INPUTS)
+        self.assertIn(f"simulation_info recorded {'0' * 12}, now ", refused.detail)
+        unrecorded = {k: v for k, v in attempt.items() if k != "run_inputs"}
+        bare = {**record, "attempts": [*record["attempts"][:-1], unrecorded]}
+        self.assertIsNone(rescore_module.incompatibility(self.spec, expected, key, bare)[0])
+        moved = dataclasses.replace(expected, run_inputs=other)
+        fit = load_fit_definition(self.f2_path, self.spec)
+        with StoreLock(self.store):
+            scan = rescore_module.scan_runs(self.spec, self.store, fit, moved, self.identity)
+        self.assertEqual(scan.candidates, ())
+        self.assertIn(OTHER_RUN_INPUTS, scan.counts())
 
 
 if __name__ == "__main__":

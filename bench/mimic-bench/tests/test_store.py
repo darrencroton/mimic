@@ -55,6 +55,7 @@ from common import (  # noqa: E402
     FAKE_MIMIC_MODE,
     FAKE_MIMIC_RUNS,
     MALFORMED_ATTEMPTS,
+    REPO_ROOT,
     class_tmp_path,
     design_units,
     fake_calibration_mimic_script,
@@ -1900,6 +1901,222 @@ class TestFailedKeys(StoreCase):
             self.assertEqual(len(record["reductions"]), 2)
 
 
+DATA_FILE = "models/sage16/modules/cooling/CoolFunctions/solar.cie"
+"""A model package data file the run-time input tests write into the fake root."""
+
+NOT_DATA_FILES = (
+    "models/sage16/modules/cooling/cooling.c",
+    "models/sage16/modules/cooling/cooling.h",
+    "models/sage16/modules/cooling/README.md",
+    "models/sage16/modules/cooling/CoolFunctions/ABOUT.txt",
+    "models/sage16/modules/cooling/helper.py",
+    "models/sage16/modules/cooling/module_info.yaml",
+    "models/sage16/modules/_tests/table.cie",
+    "models/sage16/modules/cooling/__pycache__/table.cie",
+    "models/sage16/modules/.DS_Store",
+    "models/sage16/modules/cooling/.hidden/table.cie",
+)
+"""Files below the package's ``modules/`` that are not run-time data: sources, documentation,
+metadata, test files and hidden files."""
+
+
+class TestRunTimeInputs(StoreCase):
+    """The files a run reads that its key does not hash: ``simulation_info.yaml`` (by its parsed
+    content) and the model package's data files (by their bytes). Each new attempt records them
+    under ``run_inputs``; a key whose latest attempt records other ones is a failed key, named,
+    never re-run, reduced or rewritten; a record that records none is reused as before."""
+
+    INFO = "simulations/mini-millennium/simulation_info.yaml"
+
+    def info_path(self) -> Path:
+        return self.root / self.INFO
+
+    def edit_info(self, old: str, new: str) -> None:
+        text = self.info_path().read_text()
+        self.assertIn(old, text)
+        self.info_path().write_text(text.replace(old, new, 1))
+
+    def record_bytes(self) -> dict[str, bytes]:
+        return {
+            key: (self.store / "runs" / key / "record.json").read_bytes() for key in self.keys()
+        }
+
+    def write_package_files(self) -> None:
+        for relative in (DATA_FILE, *NOT_DATA_FILES):
+            path = self.root / relative
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(f"{relative}\n")
+
+    def assert_refused(self, roles: list[str], recorded: dict, current: dict) -> None:
+        """A run, with and without --retry-failed, refuses every key naming each role with its
+        recorded and current hashes, runs nothing and leaves every record byte-unchanged."""
+        before = self.record_bytes()
+        runs = self.runs_logged()
+        for extra in ((), ("--retry-failed",)):
+            with self.subTest(extra=extra):
+                status, out, err = self.command(*extra)
+                self.assertEqual(status, 2, out + err)
+                for key in self.keys():
+                    self.assertIn(f"{key}: {store_module.RUN_INPUTS_CHANGED}: ", out)
+                for role in roles:
+                    self.assertIn(
+                        f"{role} recorded {recorded[role][:12]}, now {current[role][:12]}", out
+                    )
+                self.assertIn("made under other run-time inputs", out)
+                self.assertIn("restore the file, or use a new store", out)
+                self.assertIn("reused 0, reduced from kept output 0, run 0, failed 2", out)
+                self.assertEqual(self.runs_logged(), runs)
+                self.assertEqual(self.record_bytes(), before)
+
+    def test_an_edited_value_refuses_each_key_and_restoring_the_file_reuses_them(self):
+        status, out, _ = self.command()
+        self.assertEqual(status, 0, out)
+        recorded = store_module.run_time_inputs(self.spec())
+        self.assertEqual(list(recorded), ["simulation_info"])  # the fake package has no data
+        for key in self.keys():
+            record = self.record(key)
+            self.assertEqual(record["record_version"], store_module.RECORD_VERSION)
+            self.assertEqual(record["attempts"][-1][store_module.RUN_INPUTS], recorded)
+        self.assertEqual(store_module.RECORD_VERSION, 2)
+        original = self.info_path().read_bytes()
+        self.edit_info("omega_matter: 0.25", "omega_matter: 0.26")
+        current = store_module.run_time_inputs(self.spec())
+        self.assertNotEqual(current, recorded)
+        self.assert_refused(["simulation_info"], recorded, current)
+        self.info_path().write_bytes(original)
+        status, out, _ = self.command()
+        self.assertEqual(status, 0, out)
+        self.assertIn("reused 2", out)
+
+    def test_a_comment_or_layout_edit_refuses_nothing(self):
+        self.assertEqual(self.command()[0], 0)
+        recorded = store_module.run_time_inputs(self.spec())
+        before = self.record_bytes()
+        self.edit_info("# mini-Millennium", "# An edited comment\n\n# mini-Millennium")
+        self.edit_info("omega_matter: 0.25", "omega_matter:    0.25   # matter density")
+        self.edit_info("  box_size:\n", "\n  box_size:   \n")
+        self.assertEqual(store_module.run_time_inputs(self.spec()), recorded)
+        status, out, _ = self.command()
+        self.assertEqual(status, 0, out)
+        self.assertIn("reused 2", out)
+        self.assertEqual(self.record_bytes(), before)
+
+    def test_a_repeated_key_is_refused_naming_it(self):
+        spec = self.spec()  # loaded first: the spec's own loader refuses a repeated key too
+        self.edit_info("    hubble_h: 0.73\n", "    hubble_h: 0.73\n    omega_matter: 0.3\n")
+        with self.assertRaises(store_module.StoreError) as caught:
+            store_module.run_time_inputs(spec)
+        self.assertIn(str(self.info_path()), str(caught.exception))
+        self.assertIn("key 'omega_matter' is repeated", str(caught.exception))
+        # Scalars are kept as text: an integer written another way is another input.
+        self.edit_info("    omega_matter: 0.3\n", "")
+        plain = store_module.run_time_inputs(spec)
+        self.edit_info("first_file: 0", "first_file: 0o0")
+        self.assertNotEqual(store_module.run_time_inputs(spec), plain)
+
+    def test_a_data_file_edit_refuses_and_a_non_data_file_edit_does_not(self):
+        self.write_package_files()
+        status, out, _ = self.command()
+        self.assertEqual(status, 0, out)
+        role = f"data:{DATA_FILE}"
+        recorded = store_module.run_time_inputs(self.spec())
+        self.assertEqual(list(recorded), [role, "simulation_info"])
+        self.assertEqual(recorded[role], sha256(f"{DATA_FILE}\n".encode()))
+        for key in self.keys():
+            self.assertEqual(self.record(key)["attempts"][-1][store_module.RUN_INPUTS], recorded)
+        for relative in NOT_DATA_FILES:
+            with self.subTest(relative=relative):
+                (self.root / relative).write_text("edited\n")
+                status, out, _ = self.command()
+                self.assertEqual(status, 0, out)
+                self.assertIn("reused 2", out)
+        (self.root / DATA_FILE).write_text("edited\n")
+        current = store_module.run_time_inputs(self.spec())
+        self.assert_refused([role], recorded, current)
+
+    def test_a_data_file_edited_during_the_command_stops_it(self):
+        self.write_package_files()
+        data = self.root / DATA_FILE
+        real = store_module.verify_stored_run
+
+        def edit_then_verify(*arguments, **keywords):
+            with data.open("a") as handle:
+                handle.write("x")
+            return real(*arguments, **keywords)
+
+        with mock.patch.object(store_module, "verify_stored_run", edit_then_verify):
+            status, out, _ = self.command("--workers", "1")
+        self.assertEqual(status, 2)
+        self.assertIn(f"{data} changed during the command", out)
+        self.assertEqual(self.runs_logged(), 1)  # no run starts after the change
+
+    def test_a_record_without_run_inputs_is_reused_byte_unchanged(self):
+        """An unrecorded run (every run stored before the field existed) is reused as before,
+        even when the current inputs differ, and is never stamped."""
+        self.assertEqual(self.command()[0], 0)
+        for key in self.keys():
+            path = self.store / "runs" / key / "record.json"
+            record = json.loads(path.read_text())
+            for attempt in record["attempts"]:
+                del attempt[store_module.RUN_INPUTS]
+            path.write_text(json.dumps(record, indent=2) + "\n")
+        before = self.record_bytes()
+        self.edit_info("omega_matter: 0.25", "omega_matter: 0.26")
+        status, out, err = self.command()
+        self.assertEqual(status, 0, out + err)
+        self.assertIn("reused 2, reduced from kept output 0, run 0, failed 0", out)
+        self.assertNotIn("run-time input", out + err)
+        self.assertEqual(self.record_bytes(), before)
+
+    def test_the_comparison_reads_only_the_latest_attempt_and_hashes_lazily(self):
+        current = {"simulation_info": "a" * 64}
+        unrecorded = {"attempts": [{"status": "verified", "run_inputs": {}}, {"status": "failed"}]}
+        never = mock.Mock(side_effect=AssertionError("current inputs read for an unrecorded run"))
+        self.assertEqual(store_module.changed_run_inputs(unrecorded, never), [])
+        self.assertEqual(store_module.changed_run_inputs(None, never), [])
+        recorded = {"attempts": [{"status": "verified", "run_inputs": {"data:x": "b" * 64}}]}
+        self.assertEqual(
+            store_module.changed_run_inputs(recorded, lambda: current),
+            [("data:x", "b" * 64, None), ("simulation_info", None, "a" * 64)],
+        )
+        self.assertEqual(
+            store_module.describe_run_inputs([("data:x", "b" * 64, None)]),
+            f"data:x recorded {'b' * 12}, now absent",
+        )
+        same = {"attempts": [{"status": "failed", "run_inputs": dict(current)}]}
+        self.assertEqual(store_module.changed_run_inputs(same, current), [])
+        broken = {"attempts": [{"status": "verified", "run_inputs": "text"}]}
+        self.assertEqual(
+            store_module.changed_run_inputs(broken, current),
+            [("simulation_info", None, "a" * 64)],
+        )
+
+    def test_a_template_naming_a_simulation_config_is_refused_before_any_run(self):
+        template = self.root / "models/sage16/input/sage16_mini-millennium.yaml"
+        text = template.read_text()
+        template.write_text(
+            text.replace("  name: mini-millennium\n", "  name: mini-millennium\n  config: x.yaml\n")
+        )
+        status, _, err = self.command()
+        self.assertNotEqual(status, 0)
+        self.assertIn("simulation.config", err)
+        self.assertEqual(self.runs_logged(), 0)
+        self.assertEqual(self.keys(), [])
+
+    def test_the_repository_packages_data_files_are_the_cooling_tables(self):
+        """Against this repository: sage16's run-time inputs are its simulation metadata and its
+        sixteen ``.cie`` cooling tables; no ``ABOUT.txt``, hidden or test file is among them."""
+        spec = load_calibration_spec(MINI_SPEC, REPO_ROOT)
+        inputs = store_module.run_time_inputs(spec)
+        data = [role for role in inputs if role.startswith(store_module.DATA_ROLE_PREFIX)]
+        self.assertEqual(list(inputs), sorted(inputs))
+        self.assertIn("simulation_info", inputs)
+        self.assertEqual(len(data), 16)
+        self.assertTrue(all(role.endswith(".cie") for role in data), data)
+        prefix = "data:models/sage16/modules/sage_calculate_cooling_budget/CoolFunctions/"
+        self.assertTrue(all(role.startswith(prefix) for role in data), data)
+
+
 class TestHeldFixed(StoreCase):
     """``run`` prints the keys a spec holds; a spec without substeps or switches runs."""
 
@@ -2613,7 +2830,7 @@ RUN_SET_FILES = {
         "d916e18c140ccee6b44236fb00d55c8b3d92c5a3313cca35c02452b7ea179add"
     ),
     "runs/127f8eb7ceb89288ad238bd6b69f464511c8d7f4eef39f52824920fae5bfd422/record.json": (
-        "c4bf17adc47ed7a005758e9fe4211e41a58ff4811c4e6b30501b87514c39bde0"
+        "8380ab1bb7aee0b8bae7a6e299e0699ea90e24e13aa708438ac170132a8352ac"
     ),
     "runs/127f8eb7ceb89288ad238bd6b69f464511c8d7f4eef39f52824920fae5bfd422/reductions/"
     "65d72204d344aefb2a3a748439b32e9e1d1b78479bdf7b590cb21d009ee35e79.json": (
@@ -2626,7 +2843,7 @@ RUN_SET_FILES = {
         "ab9ef376ff03f6eb5f3228689d90d2fe66402121c52c0fc5bea8e8b4828ea7fc"
     ),
     "runs/4c0c8e1beabea3828083875897848ad70739fa93fce099dedaf1da21ff45bce2/record.json": (
-        "269b248fc65f75337e37b0d7e3825501cfc3b65a858b30fd1fe5d7243776cc7c"
+        "28044aab396e33810905246959ac9c54a518565c79365aec656df4349f961efd"
     ),
     "runs/4c0c8e1beabea3828083875897848ad70739fa93fce099dedaf1da21ff45bce2/reductions/"
     "65d72204d344aefb2a3a748439b32e9e1d1b78479bdf7b590cb21d009ee35e79.json": (
@@ -2639,7 +2856,7 @@ RUN_SET_FILES = {
         "de099cf6edc2b632a78d2ab771b9f33ca2a05216aa0fda50cfc543eb25e50a5c"
     ),
     "runs/b2614be990e4f22f9faa1073a95a3ee66ebb05cd3a57aee3dea08095e7afe602/record.json": (
-        "2f23063b46fd6e887d61d28ced7eebd35e41adabc4f3e5fc1942ce9f54b2478a"
+        "7689616d22ef45d125cd83aadbd095368595a413c7abe0f066e030d4f9cf45d6"
     ),
     "runs/b2614be990e4f22f9faa1073a95a3ee66ebb05cd3a57aee3dea08095e7afe602/reductions/"
     "65d72204d344aefb2a3a748439b32e9e1d1b78479bdf7b590cb21d009ee35e79.json": (

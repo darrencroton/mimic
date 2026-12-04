@@ -20,6 +20,9 @@ but the searched parameters' values is what the spec gives now, read from the ru
 * the executable's SHA-256 and ``inputs_sha256`` (the tree files and scale factors), as the run
   command would hash them now (:func:`mimic_bench.store.prepare_inputs`) (:data:`OTHER_EXECUTABLE`,
   :data:`OTHER_INPUTS`);
+* the run-time inputs its latest attempt records, when it records them, as the run command reads
+  them now (:func:`mimic_bench.store.changed_run_inputs`; the changed roles in the detail; a run
+  that records none is not checked) (:data:`OTHER_RUN_INPUTS`);
 * every run-file parameter that is not searched (the switches among them) equal, as text, to the
   template's (:data:`OTHER_HELD_FIXED`, the parameters named in the detail);
 * the searched parameters written as the store writes them (``repr`` of a float), and the whole
@@ -111,6 +114,8 @@ from mimic_bench.store import (
     StoreInputs,
     StoreLock,
     _write_atomic,
+    changed_run_inputs,
+    describe_run_inputs,
     differing_key_fields,
     prepare_inputs,
     read_record,
@@ -131,6 +136,7 @@ OTHER_BOX = "another box"
 OTHER_SUBSTEPS = "another SubSteps"
 OTHER_EXECUTABLE = "another executable"
 OTHER_INPUTS = "another inputs_sha256"
+OTHER_RUN_INPUTS = "other run-time inputs"
 OTHER_HELD_FIXED = "another held-fixed run-file value"
 OTHER_SEARCHED_TEXT = "searched values not written as the store writes them"
 OTHER_RUN_FILE = "another run file"
@@ -246,6 +252,8 @@ class Expected:
         first_file, last_file: The spec's box.
         substeps: The SubSteps value (resolved).
         executable_sha256, inputs_sha256: As the run command would hash them now.
+        run_inputs: The run-time inputs, as the run command would hash them now
+            (:attr:`~mimic_bench.store.StoreInputs.run_inputs`).
         held: Every run-file parameter that is not searched, with the template's text.
         searched: The searched parameters' names.
         template: The template, as the run command reads it.
@@ -260,6 +268,7 @@ class Expected:
     substeps: int
     executable_sha256: str
     inputs_sha256: str
+    run_inputs: Mapping[str, str]
     held: Mapping[str, Any]
     searched: tuple[str, ...]
     template: Mapping[str, Any]
@@ -280,6 +289,7 @@ def expected_fields(spec: CalibrationSpec, inputs: StoreInputs, substeps: int) -
         substeps=int(substeps),
         executable_sha256=inputs.executable_sha256,
         inputs_sha256=inputs.inputs_sha256,
+        run_inputs=dict(inputs.run_inputs),
         held=held,
         searched=searched,
         template=inputs.template,
@@ -333,6 +343,9 @@ def incompatibility(
     for reason, found, wanted in checks:
         if found != wanted:
             return Incompatible(key, reason, f"{found!r}, not {wanted!r}"), None
+    changes = changed_run_inputs(record, expected.run_inputs)
+    if changes:
+        return Incompatible(key, OTHER_RUN_INPUTS, describe_run_inputs(changes)), None
     parameters = fields["parameters"]
     held = [
         name

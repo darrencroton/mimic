@@ -264,12 +264,13 @@ benchmark's best key (checked, holding the store lock, before anything is stored
 tree files or template since the benchmark is refused). On the declared box the run has its own key
 (the box is in the key) and its own reducer-set identity (the volume is in it). Before the set is
 stored, the best run's columns on the spec's box are read (refused, exit 1, when it is not stored,
-verified and reduced) and the declared box's inputs are hashed; a ``confirm-<h>.json`` already
-written for a run planned with another executable, inputs or reducer set, or one that is not a
-confirmation file (not JSON, not a JSON object, or without a ``runs.box`` mapping), is refused then
-(exit 1, nothing run), not after the run. ``--timeout-s`` is checked as the run command checks it
-(positive; exit 2, a usage mistake) before anything else. The set is stored
-(:func:`~mimic_bench.store.store_proposed_set`) and run through the store
+verified and reduced, or its latest attempt records run-time inputs other than the current ones,
+:func:`~mimic_bench.store.changed_run_inputs`) and the declared box's inputs are hashed; a
+``confirm-<h>.json`` already written for a run planned with another executable, inputs or reducer
+set, or one that is not a confirmation file (not JSON, not a JSON object, or without a ``runs.box``
+mapping), is refused then (exit 1, nothing run), not after the run. ``--timeout-s`` is checked as
+the run command checks it (positive; exit 2, a usage mistake) before anything else. The set is
+stored (:func:`~mimic_bench.store.store_proposed_set`) and run through the store
 (:func:`~mimic_bench.store.run_set` on the box-overridden spec, checked to plan its key with the
 executable, inputs and reducer set hashed before), the store lock taken to store it, released, and
 taken again to run it (safe, since a stored proposed set is immutable and the run re-resolves it
@@ -379,7 +380,9 @@ from mimic_bench.store import (
     StoreLock,
     StoreLockedError,
     _write_atomic,
+    changed_run_inputs,
     check_run_arguments,
+    describe_run_inputs,
     malformed_record,
     plan_runs,
     prepare_inputs,
@@ -3709,9 +3712,11 @@ def confirm_command(
             (:func:`read_benchmark_best`), the box is the spec's own, the spec's design mapping
             no longer gives the recorded point, or the spec now plans another key for the point
             on its own box than the benchmark's best (a rebuild, changed tree files or template
-            since the benchmark), or ``confirm-<h>.json`` already holds a confirmation whose run
-            was planned with another executable, inputs or reducer set (all before any set is
-            stored).
+            since the benchmark), the best run's latest attempt records run-time inputs other than
+            the current ones (:func:`mimic_bench.store.changed_run_inputs`, naming each changed
+            role; a run that records none is not checked), or ``confirm-<h>.json`` already holds a
+            confirmation whose run was planned with another executable, inputs or reducer set (all
+            before any set is stored).
         TrainingError: If the benchmark's best run is not stored, not verified or has no
             reduction under the spec's reducer set (before any set is stored).
         StoreLockedError: If the store is locked before the set is stored.
@@ -3757,6 +3762,13 @@ def confirm_command(
                 f"{best.path}: the best run {best.key} is not the run the spec plans for its point "
                 f"on its own box now ({planned.key}): Mimic was rebuilt, or the tree files or the "
                 "template changed, since the benchmark"
+            )
+        changes = changed_run_inputs(read_record(store, best.key), inputs.run_inputs)
+        if changes:
+            raise BenchmarkError(
+                f"{best.path}: the best run {best.key} was made under other run-time inputs "
+                f"({describe_run_inputs(changes)}), so it cannot be the confirmation's reference: "
+                "restore the file, or benchmark again in a new store"
             )
         spec_columns = run_columns(
             spec, store, best.key, statistics, reducer_identity=spec_identity

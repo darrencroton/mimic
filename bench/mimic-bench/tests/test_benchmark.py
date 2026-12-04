@@ -3288,6 +3288,32 @@ class TestConfirm(ConfirmCase):
         self.assertEqual(self.runs_logged(), runs + 1)
         self.assertEqual(self.confirmations(), [])
 
+    def test_known_bad_a_reference_run_of_other_run_time_inputs_is_refused(self):
+        """A best run whose latest attempt records another simulation_info.yaml is refused as the
+        reference (exit 1, naming the role), storing no set and running nothing; the same run with
+        no run-time inputs recorded (one stored before they were) is confirmed."""
+        path = self.benchmark()
+        key = benchmark_module.read_benchmark_best(path, self.spec).key
+        record_path = self.store / "runs" / key / "record.json"
+        record = json.loads(record_path.read_text())
+        self.assertIn("run_inputs", record["attempts"][-1])
+        record["attempts"][-1]["run_inputs"]["simulation_info"] = "0" * 64
+        edited = (json.dumps(record, indent=2) + "\n").encode()
+        record_path.write_bytes(edited)
+        before = (self.runs_logged(), self.designs())
+        status, _, err = self.confirm(path)
+        self.assertEqual(status, 1, err)
+        self.assertIn(f"the best run {key} was made under other run-time inputs", err)
+        self.assertIn(f"simulation_info recorded {'0' * 12}, now ", err)
+        self.assertEqual((self.runs_logged(), self.designs()), before)
+        self.assertEqual(self.confirmations(), [])
+        self.assertEqual(record_path.read_bytes(), edited)
+        del record["attempts"][-1]["run_inputs"]
+        record_path.write_text(json.dumps(record, indent=2) + "\n")
+        status, out, err = self.confirm(path)
+        self.assertEqual(status, 0, err + out)
+        self.assertEqual(len(self.confirmations()), 1)
+
     def test_known_bad_a_confirmation_of_other_inputs_is_refused_before_any_run(self):
         """A written confirm-<h>.json whose run was planned with other inputs is refused (exit 1)
         before the set is run, the file untouched and nothing run."""

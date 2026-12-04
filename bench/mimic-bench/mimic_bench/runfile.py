@@ -162,7 +162,9 @@ def check_calibration_template(template: Mapping[str, Any], spec: CalibrationSpe
             the output directory, file name, format, ``SubSteps`` or snapshot list is missing,
             the output format is not HDF5, ``SubSteps`` is not a positive integer written in
             ASCII digits when the spec has no ``substeps`` (every run keeps it), an ``input`` key
-            is not a mapping, or ``model.name`` or ``simulation.name`` is not the spec's.
+            is not a mapping, ``model.name`` or ``simulation.name`` is not the spec's, or the
+            template sets ``simulation.config`` (Mimic would read that simulation config, but
+            the bench reads and records only the package's own ``simulation_info.yaml``).
     """
     parameters = get_path(template, PARAMETERS_PATH)
     if not isinstance(parameters, dict):
@@ -191,6 +193,13 @@ def check_calibration_template(template: Mapping[str, Any], spec: CalibrationSpe
             raise RunFileError(
                 f"{'.'.join(path)}: the run file names {found!r}, the spec {wanted!r}"
             )
+    simulation = template.get(SIMULATION_PATH[0])
+    if isinstance(simulation, dict) and "config" in simulation:
+        raise RunFileError(
+            f"{SIMULATION_PATH[0]}.config: the template names a simulation config "
+            f"({simulation['config']!r}); the bench reads and records only the simulation "
+            f"package's own simulations/{spec.simulation}/simulation_info.yaml, so remove the key"
+        )
 
 
 def _check_held_substeps(value: Any) -> None:

@@ -37,6 +37,37 @@ only under the store lock, written atomically (a temporary file, then a rename),
 rebuilt when it is corrupt or unreadable; a write that fails is not fatal (its temporary file is
 removed and the hashes just computed are used). It is not in the manifest.
 
+Run-time inputs. Besides what the key hashes, a run reads two kinds of file at run time, which
+:func:`run_time_inputs` hashes into a mapping from a role to a SHA-256:
+
+* ``simulation_info``: ``simulations/<simulation.name>/simulation_info.yaml`` (cosmology, box and
+  input metadata), hashed as the SHA-256 of the canonical JSON (sorted keys, no spaces) of its
+  content read with YAML's base loader, which keeps every scalar as its text (so ``8`` and
+  ``0o10`` stay distinct, as Mimic's reader treats them), and with a repeated key refused
+  (:class:`StoreError`, naming the key), as the bench's own loader refuses one (a base loader keeps
+  the last of two repeated keys, where Mimic reads the first). An edit to a comment or the layout
+  changes nothing.
+* ``data:<path relative to the repository>``: every regular file below
+  ``models/<model.name>/modules/`` with no path component (below ``modules/``) beginning with
+  ``.``, not under a ``_tests`` or ``__pycache__`` directory, and whose suffix is not one of
+  :data:`NOT_DATA_SUFFIXES` (``.c``, ``.h``, ``.md``, ``.txt``, ``.py``, ``.yaml``), hashed by its
+  bytes: the package's data files (tables a module reads when it starts, such as
+  cooling-function tables). A package with none records only ``simulation_info``.
+
+Everything else a run reads is in the key: the compiled-in sources (the executable's hash), the
+run file, the tree files and the scale-factor list. Mimic reads another simulation config when the
+run file sets ``simulation.config``; the bench reads only the package's own, so a template that
+sets it is refused (:func:`~mimic_bench.runfile.check_calibration_template`). The run-time inputs
+are not in the key, so the stored runs keep their keys: each new attempt records them in
+``record.json`` under ``run_inputs`` (:data:`RUN_INPUTS`), and a key whose latest attempt records
+other ones is refused (below; :func:`changed_run_inputs`, the one comparison, which the readers of
+a stored run, :func:`mimic_bench.training.training_data`,
+:func:`mimic_bench.rescore.incompatibility` and ``confirm`` in :mod:`mimic_bench.benchmark`, apply
+too). A latest attempt that records none
+(every attempt written before they were recorded) is unrecorded: reused as before, never stamped,
+since nothing shows its inputs were the current ones. The record's layout version is unchanged: the
+field is additive.
+
 Layout::
 
     <store>/.lock                        held by one command at a time (host, PID, start time)
@@ -48,8 +79,9 @@ Layout::
                                          provenance; see store_proposed_design)
     <store>/runs/<key>/run.yaml          the run file of the latest attempt
     <store>/runs/<key>/mimic.log         its stdout and stderr
-    <store>/runs/<key>/record.json       the key's fields, every attempt, the rows mapped to it,
-                                         the reductions present (see RECORD_VERSION)
+    <store>/runs/<key>/record.json       the key's fields, every attempt (a new one with its
+                                         run_inputs), the rows mapped to it, the reductions
+                                         present (see RECORD_VERSION)
     <store>/runs/<key>/reductions/<reducer-set id>.json   NaN written as null; ``environment``
                                          last (below)
     <store>/output/<key>/                raw output while it is reduced; deleted after each run
@@ -88,6 +120,12 @@ and it decides nothing. ``output_kept`` says whether ``output/<key>/`` was kept.
 
 Rules, for each key a command needs:
 
+* a readable record whose latest attempt records ``run_inputs`` other than the current ones is a
+  failed key, reported as ``run-time inputs changed:`` with each changed role and its recorded and
+  current SHA-256 (shortened), saying the stored run was made under other run-time inputs, so the
+  file must be restored or a new store used; the command exits 2, and nothing is re-run, reduced
+  or rewritten for the key, with or without ``--retry-failed``. Every rule below applies to the
+  other records;
 * a record whose latest attempt's run passed (``verified``, or ``failed`` only by a reduction,
   under whatever identity) and that holds a reduction under the requested reducer set, with its
   file, is reused, never re-run: a reduction failure under another identity does not undo it;
@@ -138,11 +176,11 @@ it a failed run. The git commit and version a run records in ``metadata/version_
 equal those of every other run of the same executable SHA-256 in the store; a difference stops the
 command (exit 2).
 
-Before a command the tree files the runs read are checked (as
-:func:`mimic_bench.capture.tree_files` and :func:`~mimic_bench.capture.tree_state` do) and hashed,
-and the executable, the template, ``simulation_info.yaml``, the scale-factor list and Mimic's two
-helpers are hashed; after each run and after the command they are checked again, and any change
-stops the command (exit 2), so an executable swapped mid-command cannot mislabel runs.
+Before a command the tree files the runs read are checked (as :func:`mimic_bench.capture.tree_files`
+and :func:`~mimic_bench.capture.tree_state` do) and hashed, and the executable, the template,
+``simulation_info.yaml`` (its bytes), the model package's data files, the scale-factor list and
+Mimic's two helpers are hashed; after each run and after the command they are checked again, and any
+change stops the command (exit 2), so an executable swapped mid-command cannot mislabel runs.
 
 The manifest is written (temp file and rename) after each run and at the end of each command (and
 once after a round's sets are stored, :func:`run_round`). It is not verified when a command
@@ -268,7 +306,23 @@ HASH_CHUNK_BYTES = 1 << 20
 """Bytes read at a time when a tree file is hashed."""
 RECORD_VERSION = 2
 """The ``record.json`` layout version: 2 adds ``inputs_sha256`` to the key fields, and
-``failed_reduction`` and the ``recovered`` list to an attempt."""
+``failed_reduction`` and the ``recovered`` list to an attempt. An attempt's ``run_inputs``
+(:data:`RUN_INPUTS`) is additive and leaves the version unchanged."""
+
+RUN_INPUTS = "run_inputs"
+"""The attempt field holding the run-time inputs it ran under (:func:`run_time_inputs`)."""
+SIMULATION_INFO_ROLE = "simulation_info"
+"""The run-time input role of the simulation package's ``simulation_info.yaml``."""
+DATA_ROLE_PREFIX = "data:"
+"""The prefix of a model package data file's role, followed by its path relative to the
+repository."""
+NOT_DATA_SUFFIXES = frozenset({".c", ".h", ".md", ".txt", ".py", ".yaml"})
+"""The suffixes of the files below a package's ``modules/`` that are not run-time data: sources
+(compiled into the executable), documentation and metadata."""
+NOT_DATA_DIRECTORIES = frozenset({"_tests", "__pycache__"})
+"""The directories below a package's ``modules/`` whose files are not run-time data."""
+RUN_INPUTS_CHANGED = "run-time inputs changed"
+"""The reason a key whose latest attempt recorded other run-time inputs is a failed key."""
 
 SET_NAME_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 """What a design set's name must match in full (``re.fullmatch``): it names files in
@@ -414,6 +468,8 @@ class StoreInputs:
         trees: The tree directory and files as :func:`mimic_bench.capture.tree_state` found them.
         tree_sha256: Each tree file's SHA-256, by file name.
         inputs_sha256: :func:`inputs_digest` of the tree files and the scale-factor list.
+        run_inputs: The run-time inputs (:func:`run_time_inputs`), as each new attempt records
+            them; each data file is also in ``files``, as ``data:<path>``.
     """
 
     mimic_root: Path
@@ -424,6 +480,7 @@ class StoreInputs:
     trees: Mapping[str, Any]
     tree_sha256: Mapping[str, str]
     inputs_sha256: str
+    run_inputs: Mapping[str, str]
 
     @property
     def executable_sha256(self) -> str:
@@ -541,6 +598,145 @@ def _write_hash_cache(path: Path, document: Mapping[str, Any]) -> bool:
     return True
 
 
+class _RepeatedKeyError(yaml.YAMLError):
+    """A repeated key in one mapping of ``simulation_info.yaml``; the message names it."""
+
+
+class _UniqueKeyBaseLoader(yaml.BaseLoader):
+    """YAML's base loader (every scalar kept as its text) that refuses a repeated key."""
+
+    def construct_mapping(self, node: yaml.MappingNode, deep: bool = False) -> dict:
+        """Build a mapping, raising :class:`_RepeatedKeyError` when a scalar key repeats."""
+        seen = set()
+        for key_node, _ in node.value:
+            if isinstance(key_node, yaml.ScalarNode):
+                if key_node.value in seen:
+                    raise _RepeatedKeyError(
+                        f"key {key_node.value!r} is repeated in one mapping (line "
+                        f"{key_node.start_mark.line + 1})"
+                    )
+                seen.add(key_node.value)
+        return super().construct_mapping(node, deep)
+
+
+def _simulation_info_path(mimic_root: Path, simulation: str) -> Path:
+    """``simulations/<simulation>/simulation_info.yaml`` under the Mimic root."""
+    return Path(mimic_root) / "simulations" / simulation / "simulation_info.yaml"
+
+
+def _parse_simulation_info(data: bytes, path: Path) -> dict:
+    """``simulation_info.yaml``'s content, read with :class:`_UniqueKeyBaseLoader`.
+
+    Raises:
+        StoreError: Naming the file, if it is not UTF-8 YAML whose top level is a mapping, or a
+            key repeats in one mapping (naming the key).
+    """
+    try:
+        document = yaml.load(data.decode("utf-8"), Loader=_UniqueKeyBaseLoader)
+    except (UnicodeDecodeError, yaml.YAMLError) as exc:
+        raise StoreError(f"{path}: cannot read the simulation's metadata ({exc})") from exc
+    if not isinstance(document, dict):
+        raise StoreError(f"{path}: cannot read the simulation's metadata (not a mapping)")
+    return document
+
+
+def _model_data_files(mimic_root: Path, model: str) -> dict[str, Path]:
+    """The model package's data files below ``models/<model>/modules/`` (see the module
+    docstring), by role ``data:<path relative to the Mimic root>``, sorted; empty when the package
+    has no ``modules/`` directory. Directories are walked without following links."""
+    root = Path(mimic_root)
+    modules = root / "models" / model / "modules"
+    found: dict[str, Path] = {}
+    if not modules.is_dir():
+        return found
+    for directory, subdirectories, names in os.walk(modules):
+        subdirectories[:] = [
+            name
+            for name in subdirectories
+            if not name.startswith(".") and name not in NOT_DATA_DIRECTORIES
+        ]
+        for name in names:
+            path = Path(directory) / name
+            if name.startswith(".") or path.suffix in NOT_DATA_SUFFIXES or not path.is_file():
+                continue
+            found[f"{DATA_ROLE_PREFIX}{path.relative_to(root).as_posix()}"] = path
+    return dict(sorted(found.items()))
+
+
+def _run_time_digests(
+    mimic_root: Path, model: str, info_document: Mapping[str, Any]
+) -> tuple[dict[str, str], dict[str, Path]]:
+    """The run-time inputs from ``simulation_info.yaml``'s parsed content and the package's data
+    files, read here: the mapping :func:`run_time_inputs` returns, and each data file's path.
+
+    Raises:
+        StoreError: If a data file cannot be read.
+    """
+    digests = {SIMULATION_INFO_ROLE: sha256_bytes(_canonical(info_document).encode("utf-8"))}
+    paths = _model_data_files(mimic_root, model)
+    for role, path in paths.items():
+        digests[role] = sha256_bytes(_read(path, "a model data file"))
+    return dict(sorted(digests.items())), paths
+
+
+def run_time_inputs(spec: CalibrationSpec) -> dict[str, str]:
+    """The run-time inputs of a spec's runs (see the module docstring): per role,
+    ``simulation_info`` and ``data:<path relative to the repository>`` for each data file of the
+    model package, its SHA-256, sorted by role. Reads only those files (no executable, no tree
+    files), so any reader of a stored run can call it.
+
+    Raises:
+        StoreError: If ``simulation_info.yaml`` cannot be read or parsed, a key repeats in one of
+            its mappings (naming the key), or a data file cannot be read.
+    """
+    mimic_root = Path(spec.repo_root).resolve()
+    info_path = _simulation_info_path(mimic_root, spec.simulation)
+    document = _parse_simulation_info(_read(info_path, "the simulation's metadata"), info_path)
+    return _run_time_digests(mimic_root, spec.model, document)[0]
+
+
+def changed_run_inputs(
+    record: Mapping[str, Any] | None,
+    current: Mapping[str, str] | Callable[[], Mapping[str, str]],
+) -> list[tuple[str, Any, str | None]]:
+    """The run-time inputs in which a stored run's latest attempt differs from ``current``: each
+    role, sorted, with its recorded and current SHA-256 (None where one side has no such role).
+    The one comparison of run-time inputs: the ``run`` command, training, rescoring and
+    ``confirm`` all use it.
+
+    Empty when the latest attempt records no ``run_inputs`` (an unrecorded run, reused as before),
+    when there is no record, or when its attempts cannot be read (:func:`attempts_problem`; the
+    callers that act on a record report that first). A recorded ``run_inputs`` that is not a
+    mapping differs in every current role. ``current`` may be a callable, called only when the
+    latest attempt records ``run_inputs``, so an unrecorded store costs no hashing.
+    """
+    if not record or attempts_problem(record) is not None:
+        return []
+    attempt = record["attempts"][-1]
+    if RUN_INPUTS not in attempt:
+        return []
+    recorded = attempt[RUN_INPUTS]
+    recorded = recorded if isinstance(recorded, Mapping) else {}
+    now = current() if callable(current) else current
+    return [
+        (role, recorded.get(role), now.get(role))
+        for role in sorted(set(recorded) | set(now))
+        if recorded.get(role) != now.get(role)
+    ]
+
+
+def describe_run_inputs(changes: Sequence[tuple[str, Any, str | None]]) -> str:
+    """:func:`changed_run_inputs`'s answer for a message: each role with its recorded and current
+    SHA-256 shortened to 12 digits (``absent`` where it has none)."""
+
+    def short(value: Any) -> str:
+        return "absent" if value is None else str(value)[:12]
+
+    return "; ".join(
+        f"{role} recorded {short(recorded)}, now {short(now)}" for role, recorded, now in changes
+    )
+
+
 def _tree_files_read(merged_input: Mapping[str, Any], spec: CalibrationSpec) -> str:
     """What the runs' tree files are, for a message: the tree type, with the box's file range
     only for ``lhalo_binary`` (the one type whose files are a range)."""
@@ -553,22 +749,25 @@ def _tree_files_read(merged_input: Mapping[str, Any], spec: CalibrationSpec) -> 
 def prepare_inputs(spec: CalibrationSpec, hash_cache: Path | None = None) -> StoreInputs:
     """Read, hash and check every Mimic input of a command, before any run.
 
-    Every tree file the runs read (:func:`mimic_bench.capture.tree_files`) and the scale-factor
-    list are hashed into ``inputs_sha256`` (:func:`inputs_digest`). With ``hash_cache`` (the
-    store's :data:`INPUTS_HASH_CACHE`, which the caller passes only while it holds the store
-    lock), a tree file whose resolved path, size and modification time the cache holds is not read
-    again, and the cache is rewritten atomically when a file had to be hashed; it is the only file
-    this writes, and a failure to write it is not fatal (the computed hashes are used). Without
-    it, nothing is written and every tree file is read.
+    Every tree file the runs read (:func:`mimic_bench.capture.tree_files`) and the scale-factor list
+    are hashed into ``inputs_sha256`` (:func:`inputs_digest`), and the run-time inputs into
+    ``run_inputs`` (as :func:`run_time_inputs` hashes them, ``simulation_info.yaml`` read once for
+    both); each data file also joins ``files``, so the mid-command check covers it. With
+    ``hash_cache`` (the store's :data:`INPUTS_HASH_CACHE`, which the caller passes only while it
+    holds the store lock), a tree file whose resolved path, size and modification time the cache
+    holds is not read again, and the cache is rewritten atomically when a file had to be hashed; it
+    is the only file this writes, and a failure to write it is not fatal (the computed hashes are
+    used). Without it, nothing is written and every tree file is read.
 
     Args:
         spec: The loaded calibration spec.
         hash_cache: The hash cache's path, or None to hash every tree file and write nothing.
 
     Raises:
-        StoreError: If the executable is missing, a file cannot be read, the simulation's
-            ``input`` block is unreadable or names no scale-factor list, a tree file the runs read
-            is absent, or a tree file changed while it was hashed.
+        StoreError: If the executable is missing, a file cannot be read, ``simulation_info.yaml``
+            cannot be parsed or repeats a key, the simulation's ``input`` block is unreadable or
+            names no scale-factor list, a tree file the runs read is absent, or a tree file
+            changed while it was hashed.
         RunFileError: If the template cannot carry the spec's runs.
         TreeLayoutError: If the run's ``tree_type`` is one whose tree files the bench cannot name
             (:func:`mimic_bench.capture.tree_files`).
@@ -582,13 +781,14 @@ def prepare_inputs(spec: CalibrationSpec, hash_cache: Path | None = None) -> Sto
     template_bytes = _read(spec.template, "the run-file template")
     template = parse_template(template_bytes, spec.template)
     check_calibration_template(template, spec)
-    info_path = mimic_root / "simulations" / spec.simulation / "simulation_info.yaml"
+    info_path = _simulation_info_path(mimic_root, spec.simulation)
     info_bytes = _read(info_path, "the simulation's metadata")
+    info_document = _parse_simulation_info(info_bytes, info_path)
     try:
-        info_input = yaml.load(info_bytes.decode("utf-8"), Loader=yaml.BaseLoader)["input"]
+        info_input = info_document["input"]
         if not isinstance(info_input, dict):
             raise TypeError("input is not a mapping")
-    except (UnicodeDecodeError, yaml.YAMLError, KeyError, TypeError) as exc:
+    except (KeyError, TypeError) as exc:
         raise StoreError(f"{info_path}: cannot read the simulation's input block ({exc})") from exc
     run_input = dict(template.get("input") or {})
     run_input.update(first_file=str(spec.box.first_file), last_file=str(spec.box.last_file))
@@ -622,9 +822,20 @@ def prepare_inputs(spec: CalibrationSpec, hash_cache: Path | None = None) -> Sto
     }
     for name, path in helpers.paths.items():
         files[f"helper:{name}"] = {"path": str(path), "sha256": helpers.sha256[name]}
+    run_inputs, data_files = _run_time_digests(mimic_root, spec.model, info_document)
+    for role, path in data_files.items():
+        files[role] = {"path": str(path), "sha256": run_inputs[role]}
     inputs_sha256 = inputs_digest(tree_sha256, files["scale_factors"]["sha256"])
     return StoreInputs(
-        mimic_root, template, helpers, files, tree_directory, trees, tree_sha256, inputs_sha256
+        mimic_root,
+        template,
+        helpers,
+        files,
+        tree_directory,
+        trees,
+        tree_sha256,
+        inputs_sha256,
+        run_inputs,
     )
 
 
@@ -1687,7 +1898,10 @@ class StoreCommand:
         rest of the key's directory, unchanged. A readable record whose attempts cannot be read
         (:func:`malformed_record`) is a failed key, reported with its reason, never re-run (with
         ``--retry-failed`` too) and left byte-unchanged: a new attempt would append to, or
-        overwrite, a history that cannot be read."""
+        overwrite, a history that cannot be read. A record whose latest attempt records other
+        run-time inputs than the command's (:func:`changed_run_inputs`) is a failed key, naming
+        each changed role, never re-run, reduced or rewritten (with ``--retry-failed`` too); one
+        that records none is judged by the rules that follow, as before."""
         record, problem = _load_record(self.store, planned.key)
         if problem is not None:
             return Outcome(
@@ -1700,6 +1914,17 @@ class StoreCommand:
         malformed = malformed_record(self.store, planned.key, record)
         if malformed is not None:
             return Outcome(planned.key, "failed", [f"{planned.key}: {malformed}"])
+        changes = changed_run_inputs(record, self.inputs.run_inputs)
+        if changes:
+            return Outcome(
+                planned.key,
+                "failed",
+                [
+                    f"{planned.key}: {RUN_INPUTS_CHANGED}: {describe_run_inputs(changes)}; the "
+                    "stored run was made under other run-time inputs, so it is neither reused nor "
+                    "re-run: restore the file, or use a new store (a different `store` in the spec)"
+                ],
+            )
         status = latest_status(record)
         output = self.store / OUTPUT / planned.key
         failures = "; ".join(record["attempts"][-1].get("failures") or []) or status
@@ -1839,7 +2064,8 @@ class StoreCommand:
         return Outcome(planned.key, "reduced")
 
     def _run(self, planned: PlannedRun, record: dict | None, reason: str | None) -> Outcome:
-        """Run Mimic for a key as a new attempt, then verify, check, reduce and record it.
+        """Run Mimic for a key as a new attempt, then verify, check, reduce and record it. The
+        attempt records the command's run-time inputs under ``run_inputs``.
 
         ``record`` None is a key with no ``record.json``: a leftover run directory is cleared
         first, but only when this function's own lookup confirms ``record.json`` absent; one that
@@ -1887,7 +2113,10 @@ class StoreCommand:
         document, run_bytes = self._stored_run_file(planned, output)
         run_file = run_directory / "run.yaml"
         _write_atomic(run_file, run_bytes)
-        attempt: dict[str, Any] = {"started_utc": _utc_now()}
+        attempt: dict[str, Any] = {
+            "started_utc": _utc_now(),
+            RUN_INPUTS: dict(self.inputs.run_inputs),
+        }
         started = time.monotonic()
         exit_status = None
         failures: list[str] = []

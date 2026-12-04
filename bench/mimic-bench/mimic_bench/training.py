@@ -26,7 +26,11 @@ spec, the run-file template (read once per call) and the design row, apart from 
 and the inputs' SHA-256, which are taken from the record. A run that differs is stale: it neither
 trains nor counts among the usable runs of its rows, and a row whose runs are all stale is excluded
 with :data:`STALE_RUN`, naming the key fields that differ. A record whose ``key_fields`` give none
-of the run file's fields (only a hand-written record has none) is not checked. When several usable
+of the run file's fields (only a hand-written record has none) is not checked. A run whose latest
+attempt records run-time inputs other than the current ones
+(:func:`mimic_bench.store.changed_run_inputs` against :func:`mimic_bench.store.run_time_inputs`,
+read only when a record holds them) is stale too, the reason naming each changed role as
+``run-time input <role>``; a run that records none is not checked. When several usable
 runs still list a row, it is excluded, the reason naming the key fields in which they differ; when
 they differ in ``executable_sha256`` or ``inputs_sha256`` (the two hashes training does not bind)
 the refusal says runs of two executables or inputs are not combined and the remedy is a new store,
@@ -127,11 +131,14 @@ from mimic_bench.store import (
     RUNS,
     VERIFIED,
     SpecSetNotStoredError,
+    StoreError,
+    changed_run_inputs,
     check_set_name,
     differing_key_fields,
     malformed_record,
     read_record,
     row_parameters,
+    run_time_inputs,
     stored_design,
 )
 
@@ -758,8 +765,9 @@ def training_data(
         TrainingError: If no set is named or one is repeated, a set's design is not stored or
             differs from the spec's, a statistic has no column transform, a fixed column is
             unknown, a stored reduction is unreadable, the run-file template cannot be used to
-            check the stored runs, no row has a usable run, or the rows' runs were made by more
-            than one executable.
+            check the stored runs, the current run-time inputs cannot be read when a stored run
+            records its own, no row has a usable run, or the rows' runs were made by more than
+            one executable.
         SobolDesignError: If a set name is not one safe path component, or neither the spec's
             nor a stored proposed set that the resolver accepts.
         ExtensionError: If a column transform breaks its contract.
@@ -809,6 +817,17 @@ def training_data(
             planned_template.append(_read_template(spec))
         return planned_template[0]
 
+    current_inputs: list[dict[str, str]] = []
+
+    def run_inputs() -> dict[str, str]:
+        """The current run-time inputs, read on the first record that records its own."""
+        if not current_inputs:
+            try:
+                current_inputs.append(run_time_inputs(spec))
+            except StoreError as exc:
+                raise TrainingError(str(exc)) from exc
+        return current_inputs[0]
+
     x_rows: list[list[float]] = []
     runs: list[TrainingRun] = []
     excluded: list[ExcludedRun] = []
@@ -823,6 +842,10 @@ def training_data(
                 if key not in records:
                     records[key] = read_record(store, key)
                 differing = _stale_fields(spec, template, row, records[key])
+                differing += [
+                    f"run-time input {role}"
+                    for role, _, _ in changed_run_inputs(records[key], run_inputs)
+                ]
                 if differing:
                     stale[key] = differing
             current = tuple(key for key in keys if key not in stale)

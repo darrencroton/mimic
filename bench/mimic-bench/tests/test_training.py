@@ -55,7 +55,12 @@ from mimic_bench.reduction import reducer_set_identity  # noqa: E402
 from mimic_bench.runfile import parse_template  # noqa: E402
 from mimic_bench.statistic_columns import LOG10E, MEDIAN_EFFICIENCY  # noqa: E402
 from mimic_bench.statistics import load_mimic_helpers  # noqa: E402
-from mimic_bench.store import MALFORMED_RECORD, plan_runs, stored_design  # noqa: E402
+from mimic_bench.store import (  # noqa: E402
+    MALFORMED_RECORD,
+    plan_runs,
+    run_time_inputs,
+    stored_design,
+)
 from mimic_bench.training import (  # noqa: E402
     NO_REDUCTION,
     NO_RUN,
@@ -961,6 +966,50 @@ class TestStaleRuns(PlannedStore):
             )
         data = self.data(sets=("a",))
         self.assertEqual([run.key for run in data.runs], [K0, K1])
+
+    def stamp_run_inputs(self, planned, run_inputs) -> None:
+        """Record ``run_inputs`` on each planned run's latest attempt, as the store writes it."""
+        for run in planned:
+            path = self.store / "runs" / run.key / "record.json"
+            record = json.loads(path.read_text())
+            record["attempts"][-1]["run_inputs"] = dict(run_inputs)
+            path.write_text(json.dumps(record, indent=2))
+
+    def test_a_run_recorded_under_other_run_time_inputs_is_stale(self):
+        """Runs recorded under the current run-time inputs train as before; two recorded under
+        another simulation_info.yaml are excluded as stale, naming the role, and the others train;
+        when every run is, training is refused naming it."""
+        planned = self.plan()
+        self.write_planned(planned)
+        current = run_time_inputs(self.spec)
+        self.stamp_run_inputs(planned, current)
+        data = self.data(sets=("a",))
+        self.assertEqual(data.excluded, ())
+        self.assertEqual(data.identity, UNCHANGED_IDENTITY)
+        other = {**current, "simulation_info": "0" * 64}
+        self.stamp_run_inputs(planned[:2], other)
+        data = self.data(sets=("a",))
+        reason = f"{training.STALE_RUN} (differs in run-time input simulation_info)"
+        self.assertEqual(
+            [(e.row_id, e.reason) for e in data.excluded],
+            [("a-0000", reason), ("a-0001", reason)],
+        )
+        self.assertEqual([run.row_id for run in data.runs], ["a-0002", "a-0003"])
+        self.stamp_run_inputs(planned, other)
+        with self.assertRaises(TrainingError) as caught:
+            self.data(sets=("a",))
+        self.assertIn(f"{reason}: 4", str(caught.exception))
+
+    def test_a_run_without_run_time_inputs_is_not_checked(self):
+        """Records that record no run-time inputs (every run stored before they were recorded)
+        are used as before, and the current inputs are not even read."""
+        self.write_planned(self.plan())
+        refuse = mock.Mock(side_effect=AssertionError("run-time inputs read"))
+        with mock.patch.object(training, "run_time_inputs", refuse):
+            data = self.data(sets=("a",))
+        self.assertEqual(data.excluded, ())
+        self.assertEqual(data.identity, UNCHANGED_IDENTITY)
+        refuse.assert_not_called()
 
     def test_a_template_that_cannot_plan_refuses_when_a_record_is_checked(self):
         """A planned record with a template that cannot carry the spec's runs is a TrainingError
