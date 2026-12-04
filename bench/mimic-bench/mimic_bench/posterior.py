@@ -50,8 +50,9 @@ naming each condition it misses, never raised. A coordinate converges when its w
 its effective sample size reaches a target, the retained chain is at least
 :data:`MIN_CHAIN_TAUS` (50) times its ``tau``, and its split R-hat is at most :data:`RHAT_MAX`
 (1.1; an unavailable one is a shortfall): the ESS target alone is met at about 18 ``tau`` with 56
-walkers, and walkers that keep to separate modes can each look well mixed, which only the
-between-walker R-hat shows.
+walkers. The split R-hat is a second guard, independent of ``tau``: it compares the walkers and
+the halves of each walker, so it also catches walkers that keep to separate modes and a mean
+drifting within every walker, which a ``tau`` estimate can miss.
 
 Cost. A chain stops at the first check after about ``100 x tau_max`` steps (50 ``tau_max``
 retained), where ``tau_max`` is the largest ``tau`` (the ESS target binds first only below 20
@@ -203,7 +204,8 @@ CHUNK_STEPS = 500
 CHECK_FACTOR = 1.25
 """The spacing of the convergence checks: the first after the first chunk, each later one at the
 end of the first chunk at least ``CHECK_FACTOR`` times the steps of the last check and at least
-one chunk after it (and one at the step limit). Each check re-analyses the whole retained chain,
+one chunk after it, and one at the step limit (a scheduled check within one chunk of the limit is
+skipped, so no two checks are closer than a chunk). Each check re-analyses the whole retained chain,
 so geometric spacing keeps their total work a small multiple of the last one's."""
 
 MIN_CHAIN_TAUS = 50
@@ -224,7 +226,8 @@ are computed on the whole retained chain."""
 
 CHECK_RULE = (
     "a check after the first chunk, then at the end of the first chunk at least check_factor x "
-    "the steps of the last check and at least one chunk after it, and at max_steps"
+    "the steps of the last check and at least one chunk after it, and at max_steps (a check "
+    "within one chunk of max_steps skipped)"
 )
 """The statement of the checks' spacing every output carries."""
 
@@ -800,7 +803,8 @@ class SamplerSettings:
         max_steps: The step limit.
         burn_fraction: The fraction of steps discarded as burn-in, in [0, 1).
         seed: The sampler's seed (also the starts' choice), 0 to 2**32 - 1.
-        chunk: The steps between convergence checks.
+        chunk: The steps run at a time; a convergence check falls only at the end of a chunk
+            (spaced geometrically, :data:`CHECK_FACTOR`).
     """
 
     walkers: int | None = None
@@ -946,8 +950,9 @@ def stretch_sampler(
     steps: its window found, its ESS at ``settings.ess``, the retained chain at least
     :data:`MIN_CHAIN_TAUS` times its ``tau``, its split R-hat at most :data:`RHAT_MAX`) and the
     retained draws at ``settings.min_draws``, or ``settings.max_steps`` steps (see the module
-    docstring). The checks are spaced geometrically (:data:`CHECK_FACTOR`) and each analyses the
-    retained steps in place, a view of the chain, never a copy of it.
+    docstring). The checks are spaced geometrically (:data:`CHECK_FACTOR`), none within one chunk
+    of the step limit but the limit's own, and each analyses the retained steps in place, a view
+    of the chain, never a copy of it.
 
     Each step moves the first half of the walkers, each against a walker of the second half drawn
     uniformly, by ``Y = X_j + z (X_k - X_j)`` with ``z`` drawn from ``g(z) ~ 1 / sqrt(z)`` on [1/a,
@@ -983,15 +988,22 @@ def stretch_sampler(
         )
     halves = (np.arange(walkers // 2), np.arange(walkers // 2, walkers))
     a = STRETCH_SCALE
-    # The chain and its log posterior, each in one buffer for the step limit, so a check's
-    # retained steps are a view and nothing is ever copied; only the steps written take memory
-    # (the operating system commits a page when it is first written).
-    positions = np.empty((settings.max_steps, walkers, dimension))
-    log_values = np.empty((settings.max_steps, walkers))
+    # The chain and its log posterior, in buffers allocated for the first check and grown
+    # geometrically (to at least twice their size, or the next check's steps, never beyond the
+    # step limit) when full: memory follows the steps run, a buffer is copied only when it grows,
+    # and a check's retained steps are a view of it.
+    next_check = min(settings.chunk, settings.max_steps)
+    positions = np.empty((next_check, walkers, dimension))
+    log_values = np.empty((next_check, walkers))
     steps = accepted = 0
-    next_check = settings.chunk
     while True:
         length = min(settings.chunk, settings.max_steps - steps)
+        if steps + length > positions.shape[0]:
+            capacity = min(
+                settings.max_steps, max(steps + length, 2 * positions.shape[0], next_check)
+            )
+            positions = _grown(positions, capacity, steps)
+            log_values = _grown(log_values, capacity, steps)
         for step in range(steps, steps + length):
             for moving, partners in (halves, halves[::-1]):
                 z = ((a - 1.0) * rng.random(moving.size) + 1.0) ** 2 / a
@@ -1007,7 +1019,9 @@ def stretch_sampler(
             positions[step] = position
             log_values[step] = current
         steps += length
-        if steps < next_check and steps < settings.max_steps:
+        # A scheduled check within one chunk of the step limit is left to the limit's own.
+        scheduled = steps >= next_check and settings.max_steps - steps >= settings.chunk
+        if not scheduled and steps < settings.max_steps:
             continue
         burn = int(math.floor(settings.burn_fraction * steps))
         retained = positions[burn:steps]
@@ -1030,6 +1044,13 @@ def stretch_sampler(
                 rhat=rhat,
             )
         next_check = max(steps + settings.chunk, math.ceil(CHECK_FACTOR * steps))
+
+
+def _grown(buffer: np.ndarray, capacity: int, filled: int) -> np.ndarray:
+    """``buffer`` with room for ``capacity`` steps, its first ``filled`` steps copied."""
+    grown = np.empty((capacity, *buffer.shape[1:]))
+    grown[:filled] = buffer[:filled]
+    return grown
 
 
 @dataclass(frozen=True)

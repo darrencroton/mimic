@@ -297,8 +297,8 @@ For sensitivity:
      among them), an internal error
 For region:
   0  the region is written (an empty region included), the wave stored and the posterior written
-     when asked (a posterior short of its ESS target or minimum draws included: the shortfall is
-     printed per parameter and recorded)
+     when asked (a posterior that has not converged within --max-steps included: the shortfall
+     is printed per parameter and recorded)
   1  a refused input: an invalid calibration spec, parameter metadata or fit definition (a check
      definition given as the fit definition among them), a refused extension file, a store that
      does not exist, an unknown or altered emulator, an emulator whose recorded reducer set differs

@@ -77,7 +77,6 @@ from mimic_bench.posterior import (  # noqa: E402
     ABOVE,
     AGREE,
     BELOW,
-    CHECK_FACTOR,
     DEFAULT_BURN,
     DEFAULT_MAX_STEPS,
     EMPTY_PRIOR,
@@ -1523,8 +1522,10 @@ class TestTwoModes(unittest.TestCase):
     """Eight walkers started four in each mode of :func:`two_modes`. The stretch move takes a
     walker X_k to X_j + z (X_k - X_j) with z in [1/2, 2], so it never lands near its partner X_j:
     with walkers in both modes, none crosses, and the draws split 50/50 where the masses are
-    90/10. Within each mode every walker looks well mixed; only the between-walker split R-hat
-    (about 9 here) shows the walkers disagree. Under 1 s on the development machine."""
+    90/10. The ensemble-centred tau already rejects this chain (each walker sits about 4 sd from
+    the ensemble mean, so no window is found within it); the split R-hat, a second and
+    independent guard, rejects it too (about 9 here, the walkers' means disagreeing). Under 1 s
+    on the development machine."""
 
     def test_known_bad_walkers_kept_in_their_modes_are_not_converged(self):
         rng = np.random.default_rng(1)
@@ -1621,29 +1622,60 @@ class TestStepLimit(unittest.TestCase):
     def test_checks_are_spaced_geometrically_on_views_of_the_chain(self):
         """A chain that never converges (its minimum draws out of reach) is checked after its
         first chunk, then at the end of the first chunk at least 1.25 times the steps of the last
-        check and a chunk after it, and at the step limit; every check analyses a view of the
-        chain, never a copy (the retained steps are steps / 2)."""
-        settings = SamplerSettings(walkers=8, ess=10, min_draws=10**9, max_steps=10_000)
-        checked = []
+        check and a chunk after it, and at the step limit, a scheduled check within one chunk of
+        the limit skipped: at a limit of 10,000 the check at 9,500 stays (a chunk before it), at
+        9,501 it is skipped, so no two checks are closer than a chunk. Every check analyses a
+        view of the chain, never a copy (the retained steps are steps less the burned half,
+        rounded down)."""
+        common = [500, 1000, 1500, 2000, 2500, 3500, 4500, 6000, 7500]
+        for max_steps, expected in (
+            (10_000, [*common, 9500, 10_000]),
+            (9_501, [*common, 9501]),
+        ):
+            with self.subTest(max_steps=max_steps):
+                settings = SamplerSettings(walkers=8, ess=10, min_draws=10**9, max_steps=max_steps)
+                checked = []
 
-        def spy(chain, *args, **kwargs):
-            checked.append((chain.shape[0], chain.flags.owndata, chain.base is not None))
-            return autocorrelation(chain, *args, **kwargs)
+                def spy(chain, *args, checked=checked, **kwargs):
+                    checked.append((chain.shape[0], chain.flags.owndata, chain.base is not None))
+                    return autocorrelation(chain, *args, **kwargs)
 
-        starts = np.random.default_rng(2).normal(size=(8, 2))
-        with mock.patch.object(posterior_module, "autocorrelation", side_effect=spy):
-            chain = stretch_sampler(lambda X: -0.5 * np.sum(X * X, axis=1), starts, 8, 0, settings)
-        expected, steps = [], settings.chunk
-        while True:
-            expected.append(steps)
-            if steps >= settings.max_steps:
-                break
-            due = max(steps + settings.chunk, math.ceil(CHECK_FACTOR * steps))
-            steps = min(settings.max_steps, settings.chunk * math.ceil(due / settings.chunk))
-        self.assertEqual(expected[:9], [500, 1000, 1500, 2000, 2500, 3500, 4500, 6000, 7500])
-        self.assertEqual([length for length, _, _ in checked], [s // 2 for s in expected])
-        self.assertTrue(all(not owned and view for _, owned, view in checked), checked)
-        self.assertEqual((chain.stopped, chain.steps), ("max_steps", 10_000))
+                starts = np.random.default_rng(2).normal(size=(8, 2))
+                with mock.patch.object(posterior_module, "autocorrelation", side_effect=spy):
+                    chain = stretch_sampler(
+                        lambda X: -0.5 * np.sum(X * X, axis=1), starts, 8, 0, settings
+                    )
+                self.assertEqual(
+                    [length for length, _, _ in checked], [s - s // 2 for s in expected]
+                )
+                self.assertGreaterEqual(min(np.diff(expected)), settings.chunk)
+                self.assertTrue(all(not owned and view for _, owned, view in checked), checked)
+                self.assertEqual((chain.stopped, chain.steps), ("max_steps", max_steps))
+
+    def test_a_huge_step_limit_allocates_only_what_it_runs(self):
+        """A step limit of 10**12 (which a buffer for the whole limit could not hold) on a
+        Gaussian that converges within a few thousand steps: the sampler allocates as the chain
+        grows, so it converges without error, and its chain matches the same run under a
+        limit of 100,000 draw for draw."""
+        starts = np.random.default_rng(3).normal(size=(8, 2))
+
+        def gaussian(X):
+            return -0.5 * np.sum(X * X, axis=1)
+
+        chains = [
+            stretch_sampler(
+                gaussian,
+                starts,
+                8,
+                0,
+                SamplerSettings(walkers=8, ess=100, min_draws=1000, max_steps=limit),
+            )
+            for limit in (10**12, 100_000)
+        ]
+        huge, small = chains
+        self.assertEqual(huge.stopped, "converged", huge.shortfalls)
+        self.assertEqual(huge.steps, small.steps)
+        np.testing.assert_array_equal(huge.chain, small.chain)
 
 
 class TestStoredThinning(unittest.TestCase):

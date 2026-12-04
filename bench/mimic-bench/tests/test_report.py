@@ -891,7 +891,8 @@ class TestRefusals(ReportCase):
         """The posterior's shortfalls rewritten to name every kind a shortfall can: the report's
         posterior line gives each by its own reason (an ESS figure only for an ESS shortfall, the
         chain length and split R-hat thresholds as the posterior records them), every number
-        traced; a kind the posterior does not name is refused, exit 1."""
+        traced; a kind the posterior does not name, an empty list of kinds and kinds that are not
+        a list are each refused, exit 1, naming the field."""
         names = [parameter.name for parameter in self.spec.parameters.searched]
         alpha, beta = names[0], names[1]
 
@@ -921,12 +922,22 @@ class TestRefusals(ReportCase):
         self.assertNotIn(f"`{beta}` ESS", markdown)
         self.assertEqual(untraced(markdown, self.free_text()), [])
 
-        def unknown(document):
-            document["convergence"]["shortfall"] = [{"name": alpha, "reason": "", "kinds": ["x"]}]
+        for name, kinds, fragment in (
+            ("unknown-kind", ["x"], "'x' is not a shortfall kind"),
+            ("empty-kinds", [], "[] is not a non-empty list of shortfall kinds"),
+            ("string-kinds", "ess", "'ess' is not a non-empty list of shortfall kinds"),
+        ):
 
-        self.assert_refused(
-            "--region", str(self.region_copy("unknown-kind", unknown)), fragment="'x' is not a"
-        )
+            def change(document, kinds=kinds):
+                document["convergence"]["shortfall"] = [
+                    {"name": alpha, "reason": "", "kinds": kinds}
+                ]
+
+            with self.subTest(case=name):
+                err = self.assert_refused(
+                    "--region", str(self.region_copy(name, change)), fragment=fragment
+                )
+                self.assertIn("convergence.shortfall.0.kinds", err)
 
     def test_known_bad_a_field_missing_and_a_locked_store(self):
         """A benchmark.json without its agreement block is not of the layout the report reads

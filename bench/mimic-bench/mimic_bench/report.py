@@ -1202,11 +1202,16 @@ def _shortfall_texts(w: Writer, entry: Record, ess: Any, settings: Record) -> li
     judged on the ESS, by its ESS figure).
 
     Raises:
-        ReportError: If a kind is not one the posterior names.
+        ReportError: If ``kinds`` is present but not a non-empty list, or holds a kind the
+            posterior does not name.
     """
-    kinds = entry.get("kinds")
-    if kinds is None:
+    if "kinds" not in entry:
         return [f"ESS {w.n(ess, 'posterior')}"]
+    kinds = entry["kinds"]
+    if not isinstance(kinds, list) or not kinds:
+        raise ReportError(
+            f"{entry.where('kinds')}: {kinds!r} is not a non-empty list of shortfall kinds"
+        )
     texts = []
     for kind in kinds:
         if kind == WINDOW_SHORT:
