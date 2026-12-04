@@ -998,7 +998,13 @@ class TestStaleRuns(PlannedStore):
         self.stamp_run_inputs(planned, other)
         with self.assertRaises(TrainingError) as caught:
             self.data(sets=("a",))
-        self.assertIn(f"{reason}: 4", str(caught.exception))
+        message = str(caught.exception)
+        self.assertIn(f"{reason}: 4", message)
+        # The run command refuses those keys: the remedy is the file or a new store, not a re-run.
+        self.assertIn("restore the changed file named above", message)
+        self.assertIn("in a new store", message)
+        self.assertNotIn("mimic-bench.py run", message)
+        self.assertNotIn("--retry-failed to re-run", message)
 
     def test_a_run_without_run_time_inputs_is_not_checked(self):
         """Records that record no run-time inputs (every run stored before they were recorded)

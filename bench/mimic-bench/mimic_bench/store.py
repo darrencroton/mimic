@@ -52,7 +52,9 @@ Run-time inputs. Besides what the key hashes, a run reads two kinds of file at r
   ``.``, not under a ``_tests`` or ``__pycache__`` directory, and whose suffix is not one of
   :data:`NOT_DATA_SUFFIXES` (``.c``, ``.h``, ``.md``, ``.txt``, ``.py``, ``.yaml``), hashed by its
   bytes: the package's data files (tables a module reads when it starts, such as
-  cooling-function tables). A package with none records only ``simulation_info``.
+  cooling-function tables). Directory links below ``modules/`` are followed (a file is named by
+  its path through the link; a loop is not followed again), and a directory that cannot be listed
+  is a :class:`StoreError`. A package with none records only ``simulation_info``.
 
 Everything else a run reads is in the key: the compiled-in sources (the executable's hash), the
 run file, the tree files and the scale-factor list. Mimic reads another simulation config when the
@@ -123,9 +125,10 @@ Rules, for each key a command needs:
 * a readable record whose latest attempt records ``run_inputs`` other than the current ones is a
   failed key, reported as ``run-time inputs changed:`` with each changed role and its recorded and
   current SHA-256 (shortened), saying the stored run was made under other run-time inputs, so the
-  file must be restored or a new store used; the command exits 2, and nothing is re-run, reduced
-  or rewritten for the key, with or without ``--retry-failed``. Every rule below applies to the
-  other records;
+  file must be restored or a new store used; the reason is also a command error (``error: ...``,
+  in :attr:`SetRun.errors`), the other keys still processed; the command exits 2, and nothing is
+  re-run, reduced or rewritten for the key, with or without ``--retry-failed``. Every rule below
+  applies to the other records;
 * a record whose latest attempt's run passed (``verified``, or ``failed`` only by a reduction,
   under whatever identity) and that holds a reduction under the requested reducer set, with its
   file, is reused, never re-run: a reduction failure under another identity does not undo it;
@@ -643,18 +646,40 @@ def _parse_simulation_info(data: bytes, path: Path) -> dict:
 def _model_data_files(mimic_root: Path, model: str) -> dict[str, Path]:
     """The model package's data files below ``models/<model>/modules/`` (see the module
     docstring), by role ``data:<path relative to the Mimic root>``, sorted; empty when the package
-    has no ``modules/`` directory. Directories are walked without following links."""
+    has no ``modules/`` directory.
+
+    Directory links are followed, as Mimic follows them when it opens a file through one, and a
+    file is named by its path through the link; a link back to a directory already on the path
+    being walked (a loop) is not followed again.
+
+    Raises:
+        StoreError: Naming the path, if a directory below ``modules/`` cannot be listed.
+    """
     root = Path(mimic_root)
     modules = root / "models" / model / "modules"
     found: dict[str, Path] = {}
     if not modules.is_dir():
         return found
-    for directory, subdirectories, names in os.walk(modules):
-        subdirectories[:] = [
-            name
-            for name in subdirectories
-            if not name.startswith(".") and name not in NOT_DATA_DIRECTORIES
-        ]
+
+    def refuse(error: OSError) -> None:
+        raise StoreError(
+            f"{error.filename}: cannot list a directory of the model package's modules "
+            f"({error.strerror or error})"
+        ) from error
+
+    ancestors = {str(modules): (os.path.realpath(modules),)}
+    for directory, subdirectories, names in os.walk(modules, onerror=refuse, followlinks=True):
+        chain = ancestors[directory]
+        kept = []
+        for name in sorted(subdirectories):
+            if name.startswith(".") or name in NOT_DATA_DIRECTORIES:
+                continue
+            real = os.path.realpath(os.path.join(directory, name))
+            if real in chain:  # a link back to a directory on this path: a loop
+                continue
+            ancestors[os.path.join(directory, name)] = (*chain, real)
+            kept.append(name)
+        subdirectories[:] = kept
         for name in names:
             path = Path(directory) / name
             if name.startswith(".") or path.suffix in NOT_DATA_SUFFIXES or not path.is_file():
@@ -715,13 +740,21 @@ def changed_run_inputs(
     attempt = record["attempts"][-1]
     if RUN_INPUTS not in attempt:
         return []
-    recorded = attempt[RUN_INPUTS]
+    return compare_run_inputs(attempt[RUN_INPUTS], current() if callable(current) else current)
+
+
+def compare_run_inputs(
+    recorded: Any, current: Mapping[str, str]
+) -> list[tuple[str, Any, str | None]]:
+    """The roles in which two run-time input mappings differ, sorted, each with its recorded and
+    current SHA-256 (None where one side has no such role); a ``recorded`` that is not a mapping
+    differs in every current role. The comparison :func:`changed_run_inputs` makes of a stored
+    run, for a caller that holds two mappings (``confirm``'s two runs)."""
     recorded = recorded if isinstance(recorded, Mapping) else {}
-    now = current() if callable(current) else current
     return [
-        (role, recorded.get(role), now.get(role))
-        for role in sorted(set(recorded) | set(now))
-        if recorded.get(role) != now.get(role)
+        (role, recorded.get(role), current.get(role))
+        for role in sorted(set(recorded) | set(current))
+        if recorded.get(role) != current.get(role)
     ]
 
 
@@ -1900,8 +1933,10 @@ class StoreCommand:
         ``--retry-failed`` too) and left byte-unchanged: a new attempt would append to, or
         overwrite, a history that cannot be read. A record whose latest attempt records other
         run-time inputs than the command's (:func:`changed_run_inputs`) is a failed key, naming
-        each changed role, never re-run, reduced or rewritten (with ``--retry-failed`` too); one
-        that records none is judged by the rules that follow, as before."""
+        each changed role, never re-run, reduced or rewritten (with ``--retry-failed`` too), and
+        its reason is also one of the command's errors (``fatal``, without halting the runner, so
+        :attr:`SetRun.errors` names it); one that records none is judged by the rules that
+        follow, as before."""
         record, problem = _load_record(self.store, planned.key)
         if problem is not None:
             return Outcome(
@@ -1916,15 +1951,17 @@ class StoreCommand:
             return Outcome(planned.key, "failed", [f"{planned.key}: {malformed}"])
         changes = changed_run_inputs(record, self.inputs.run_inputs)
         if changes:
-            return Outcome(
-                planned.key,
-                "failed",
-                [
-                    f"{planned.key}: {RUN_INPUTS_CHANGED}: {describe_run_inputs(changes)}; the "
-                    "stored run was made under other run-time inputs, so it is neither reused nor "
-                    "re-run: restore the file, or use a new store (a different `store` in the spec)"
-                ],
+            reason = (
+                f"{RUN_INPUTS_CHANGED}: {describe_run_inputs(changes)}; the stored run was made "
+                "under other run-time inputs, so it is neither reused nor re-run: restore the "
+                "file, or use a new store (a different `store` in the spec)"
             )
+            # Also a command error, so a caller that treats a failed key as a failed model run
+            # (the benchmark's search) stops on it; the runner is not halted, so the command's
+            # other keys are still processed.
+            with self._lock:
+                self.fatal.append(reason)
+            return Outcome(planned.key, "failed", [f"{planned.key}: {reason}"])
         status = latest_status(record)
         output = self.store / OUTPUT / planned.key
         failures = "; ".join(record["attempts"][-1].get("failures") or []) or status

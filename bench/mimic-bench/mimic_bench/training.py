@@ -164,6 +164,9 @@ UNVERIFIED = "unverified"
 NO_REDUCTION = "no reduction under the reducer-set identity"
 """The reasons a design row is excluded (:class:`ExcludedRun`)."""
 
+RUN_INPUT_PREFIX = "run-time input "
+"""How a :data:`STALE_RUN` reason names a run-time input role that changed."""
+
 EXTENSION_PREFIX = "extension:"
 """The prefix of an extension file's entry among the training identity's code hashes."""
 
@@ -503,16 +506,23 @@ def _no_usable_row(
 ) -> TrainingError:
     """The refusal of a request none of whose rows has a usable run: the exclusions counted by
     reason (a stale or several-runs reason with the key fields that differ) and what the operator
-    can do: run the requested sets in a new store when any row is listed by usable runs that differ
-    in the executable or the inputs (one remedy for the whole request, since ``run`` works on a
-    set), else run or reduce the rows."""
+    can do: restore the changed file or use a new store when any run is stale by a changed
+    run-time input (the run command refuses such keys), else run the requested sets in a new store
+    when any row is listed by usable runs that differ in the executable or the inputs (one remedy
+    for the whole request, since ``run`` works on a set), else run or reduce the rows."""
     counts: dict[str, int] = {}
     for entry in excluded:
         keeps_detail = entry.reason.startswith((STALE_RUN, SEVERAL_RUNS))
         category = entry.reason if keeps_detail else entry.reason.split(" (")[0]
         counts[category] = counts.get(category, 0) + 1
     by_reason = "; ".join(f"{reason}: {count}" for reason, count in sorted(counts.items()))
-    if any(_needs_new_store(entry.reason) for entry in excluded):
+    if any(RUN_INPUT_PREFIX in entry.reason for entry in excluded):
+        remedy = (
+            "Runs made under other run-time inputs are not re-run in this store (the run command "
+            "refuses their keys, with --retry-failed too): restore the changed file named above, "
+            "or run the requested sets in a new store (a different `store` in the spec)"
+        )
+    elif any(_needs_new_store(entry.reason) for entry in excluded):
         remedy = (
             "Runs of two executables or two inputs hashes are not combined, and a re-run in this "
             "store leaves the older run listing the row: the remedy is to run the requested sets "
@@ -843,7 +853,7 @@ def training_data(
                     records[key] = read_record(store, key)
                 differing = _stale_fields(spec, template, row, records[key])
                 differing += [
-                    f"run-time input {role}"
+                    f"{RUN_INPUT_PREFIX}{role}"
                     for role, _, _ in changed_run_inputs(records[key], run_inputs)
                 ]
                 if differing:

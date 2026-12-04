@@ -28,6 +28,7 @@ import io
 import json
 import math
 import os
+import shutil
 import signal
 import subprocess
 import sys
@@ -1964,6 +1965,7 @@ class TestRunTimeInputs(StoreCase):
                     )
                 self.assertIn("made under other run-time inputs", out)
                 self.assertIn("restore the file, or use a new store", out)
+                self.assertIn(f"error: {store_module.RUN_INPUTS_CHANGED}: ", out)
                 self.assertIn("reused 0, reduced from kept output 0, run 0, failed 2", out)
                 self.assertEqual(self.runs_logged(), runs)
                 self.assertEqual(self.record_bytes(), before)
@@ -2103,18 +2105,132 @@ class TestRunTimeInputs(StoreCase):
         self.assertEqual(self.runs_logged(), 0)
         self.assertEqual(self.keys(), [])
 
-    def test_the_repository_packages_data_files_are_the_cooling_tables(self):
-        """Against this repository: sage16's run-time inputs are its simulation metadata and its
-        sixteen ``.cie`` cooling tables; no ``ABOUT.txt``, hidden or test file is among them."""
+    def test_the_repository_packages_data_files_are_its_tracked_cooling_tables(self):
+        """Against this repository: sage16's run-time inputs are its simulation metadata and the
+        ``.cie`` cooling tables git tracks below its ``modules/`` (an untracked stray file in the
+        working tree would be a data file too, so the files git tracks are the reference)."""
         spec = load_calibration_spec(MINI_SPEC, REPO_ROOT)
         inputs = store_module.run_time_inputs(spec)
+        listed = subprocess.run(
+            ["git", "ls-files", "--", "models/sage16/modules"],
+            cwd=REPO_ROOT,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if listed.returncode != 0:
+            self.skipTest(f"git ls-files failed: {listed.stderr.strip()}")
+        tracked = [
+            f"{store_module.DATA_ROLE_PREFIX}{name}"
+            for name in listed.stdout.splitlines()
+            if name.endswith(".cie")
+        ]
+        self.assertTrue(tracked)
         data = [role for role in inputs if role.startswith(store_module.DATA_ROLE_PREFIX)]
         self.assertEqual(list(inputs), sorted(inputs))
         self.assertIn("simulation_info", inputs)
-        self.assertEqual(len(data), 16)
-        self.assertTrue(all(role.endswith(".cie") for role in data), data)
-        prefix = "data:models/sage16/modules/sage_calculate_cooling_budget/CoolFunctions/"
-        self.assertTrue(all(role.startswith(prefix) for role in data), data)
+        self.assertEqual(set(tracked) - set(data), set())
+        stray = [role for role in data if role not in tracked]
+        for role in stray:  # only an untracked file may add a role
+            relative = role.removeprefix(store_module.DATA_ROLE_PREFIX)
+            ignored = subprocess.run(
+                ["git", "ls-files", "--error-unmatch", "--", relative],
+                cwd=REPO_ROOT,
+                capture_output=True,
+                check=False,
+            )
+            self.assertNotEqual(ignored.returncode, 0, f"{role} is tracked but not a .cie table")
+
+    def test_a_refused_key_is_a_command_error_that_stops_a_round(self):
+        """A key refused for changed run-time inputs is a failed key and a command error: a round
+        holding it fails with the reason among its errors (so a caller such as the benchmark's
+        search stops on it rather than scoring a failed run), and runs nothing."""
+        self.assertEqual(self.command()[0], 0)
+        spec = self.spec()
+        u0 = design_units(spec, sobol_design(spec, "test"))[0]
+        self.edit_info("omega_matter: 0.25", "omega_matter: 0.26")
+        runs = self.runs_logged()
+        design = proposed_design(spec, "r-a", [u0], 11)
+        result = store_module.run_round(
+            spec,
+            [store_module.RoundSet("r-a", design, PROVENANCE)],
+            workers=1,
+            timeout_s=60.0,
+            report=lambda _: None,
+        )
+        self.assertEqual(result.status, store_module.EXIT_ERROR)
+        [error] = result.errors
+        self.assertTrue(error.startswith(f"{store_module.RUN_INPUTS_CHANGED}: simulation_info"))
+        [(_, key)] = result.sets["r-a"].rows
+        self.assertEqual(result.keys[key].outcome, store_module.KEY_FAILED)
+        self.assertIn(store_module.RUN_INPUTS_CHANGED, result.keys[key].reason)
+        self.assertEqual(result.sets["r-a"].errors, result.errors)
+        self.assertEqual(self.runs_logged(), runs)
+
+    def test_the_refusal_comes_before_a_kept_output_reduction_and_a_failed_attempt(self):
+        """A kept output under a new reducer set is not reduced, and an unverified latest attempt
+        is not re-run, when the latest attempt records other run-time inputs."""
+        status, out, _ = self.command("--keep", "2")
+        self.assertEqual(status, 0, out)
+        raw = yaml.safe_load(self.spec_path.read_text())
+        raw["statistics"][1]["name"] = "sfrd_renamed"
+        renamed = self.write_spec(raw, "renamed.yaml")
+        self.edit_info("omega_matter: 0.25", "omega_matter: 0.26")
+        before = self.record_bytes()
+        status, out, _ = self.command(spec=renamed)
+        self.assertEqual(status, 2, out)
+        self.assertIn("reused 0, reduced from kept output 0, run 0, failed 2", out)
+        self.assertEqual(self.record_bytes(), before)
+        for key in self.keys():
+            self.assertEqual(len(list((self.store / "runs" / key / "reductions").iterdir())), 1)
+            self.assertTrue((self.store / "output" / key / "model.hdf5").is_file())
+        # A fresh store whose latest attempts are unverified, recorded under the original file;
+        # then the same edit.
+        self.edit_info("omega_matter: 0.26", "omega_matter: 0.25")
+        shutil.rmtree(self.store)
+        self.mode("unverified")
+        status, out, _ = self.command()
+        self.mode("")
+        statuses = {self.record(key)["attempts"][-1]["status"] for key in self.keys()}
+        self.assertEqual(statuses, {"unverified"}, out)
+        self.edit_info("omega_matter: 0.25", "omega_matter: 0.26")
+        before = self.record_bytes()
+        runs = self.runs_logged()
+        status, out, _ = self.command()
+        self.assertEqual(status, 2, out)
+        self.assertIn("reused 0, reduced from kept output 0, run 0, failed 2", out)
+        self.assertNotIn("previous attempt unverified", out)
+        self.assertEqual(self.runs_logged(), runs)
+        self.assertEqual(self.record_bytes(), before)
+
+    def test_a_linked_data_directory_is_followed_and_a_loop_is_not(self):
+        """A data directory reached through a link below ``modules/`` is followed (its files
+        named through the link, and an edit refuses); a link back up the tree is not followed
+        again; a directory that cannot be listed is a StoreError naming it."""
+        shared = self.root / "shared_tables"
+        shared.mkdir()
+        (shared / "metals.cie").write_text("table\n")
+        cooling = self.root / "models/sage16/modules/cooling"
+        cooling.mkdir(parents=True)
+        (cooling / "Linked").symlink_to(shared, target_is_directory=True)
+        (cooling / "loop").symlink_to(cooling.parent, target_is_directory=True)
+        role = "data:models/sage16/modules/cooling/Linked/metals.cie"
+        spec = self.spec()
+        self.assertEqual(list(store_module.run_time_inputs(spec)), [role, "simulation_info"])
+        self.assertEqual(self.command()[0], 0)
+        recorded = store_module.run_time_inputs(spec)
+        (shared / "metals.cie").write_text("edited\n")
+        self.assert_refused([role], recorded, store_module.run_time_inputs(spec))
+        locked = cooling / "locked"
+        locked.mkdir()
+        locked.chmod(0)
+        self.addCleanup(locked.chmod, 0o755)
+        if os.access(locked, os.R_OK):
+            self.skipTest("this user can list a directory with no permissions")
+        with self.assertRaises(store_module.StoreError) as caught:
+            store_module.run_time_inputs(spec)
+        self.assertIn(str(locked), str(caught.exception))
+        self.assertIn("cannot list a directory", str(caught.exception))
 
 
 class TestHeldFixed(StoreCase):

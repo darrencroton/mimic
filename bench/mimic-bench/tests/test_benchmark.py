@@ -3314,6 +3314,50 @@ class TestConfirm(ConfirmCase):
         self.assertEqual(status, 0, err + out)
         self.assertEqual(len(self.confirmations()), 1)
 
+    def test_known_bad_run_time_inputs_changing_between_the_two_runs_are_refused(self):
+        """The box run must share the reference run's run-time inputs. Inputs that differ when
+        the box run's are prepared refuse before anything is stored (exit 1); a file edited after
+        that, so the box run is made and recorded under other inputs, stops confirm (exit 2)
+        without writing a comparison."""
+        path = self.benchmark()
+        real_prepare = benchmark_module.prepare_inputs
+        calls = []
+
+        def second_differs(spec, *arguments, **keywords):
+            inputs = real_prepare(spec, *arguments, **keywords)
+            calls.append(spec)
+            if len(calls) == 2:  # the box run's inputs
+                moved = {**inputs.run_inputs, "simulation_info": "0" * 64}
+                return dataclasses.replace(inputs, run_inputs=moved)
+            return inputs
+
+        before = (self.runs_logged(), self.designs())
+        with mock.patch.object(benchmark_module, "prepare_inputs", second_differs):
+            status, _, err = self.confirm(path)
+        self.assertEqual(status, 1, err)
+        self.assertIn("the run-time inputs changed while confirm prepared its run", err)
+        self.assertIn("simulation_info recorded 000000000000, now ", err)
+        self.assertEqual((self.runs_logged(), self.designs()), before)
+
+        info = self.root / "simulations" / self.spec.simulation / "simulation_info.yaml"
+        original = info.read_text()
+        self.assertIn("omega_matter: 0.25", original)
+        real_run_set = benchmark_module.run_set
+
+        def edit_then_run(*arguments, **keywords):
+            info.write_text(original.replace("omega_matter: 0.25", "omega_matter: 0.26"))
+            return real_run_set(*arguments, **keywords)
+
+        runs = self.runs_logged()
+        with mock.patch.object(benchmark_module, "run_set", edit_then_run):
+            status, _, err = self.confirm(path)
+        info.write_text(original)
+        self.assertEqual(status, 2, err)
+        self.assertIn("was made under other run-time inputs than the best run", err)
+        self.assertIn("no comparison is written", err)
+        self.assertEqual(self.runs_logged(), runs + 1)
+        self.assertEqual(self.confirmations(), [])
+
     def test_known_bad_a_confirmation_of_other_inputs_is_refused_before_any_run(self):
         """A written confirm-<h>.json whose run was planned with other inputs is refused (exit 1)
         before the set is run, the file untouched and nothing run."""
