@@ -1,27 +1,18 @@
-"""A capture directory's manifests, and the reader of the CSV files they bind.
+"""The SHA-256 manifest format, and its writer, parser and checker.
 
-A capture has two manifests, each in the format ``shasum -a 256 -c`` reads from inside its own
-directory (``<sha256>  <relative path>`` per line, sorted by path):
-
-* ``<capture>/runs/manifest.sha256`` lists every file under ``runs/``, with paths relative to
-  ``runs/``;
-* ``<capture>/manifest.sha256`` lists the small files directly in the capture (``context.json``,
-  ``design.csv``, ``runs.csv``, ``outputs.csv``, ``bins.csv``) and ``runs/manifest.sha256``.
-
-The stages that read a capture check only the top level (:func:`check_manifest`), so a copy of
-the small files and ``runs/manifest.sha256``, without the per-run files, is a capture they accept.
+A manifest is a file named :data:`MANIFEST` in the format ``shasum -a 256 -c`` reads from inside
+its own directory: ``<sha256>  <relative path>`` per line, sorted by path. The run store writes its
+manifest in this format (:class:`mimic_bench.store.StoreManifest`); :func:`write_manifest` writes
+one over given files, :func:`parse_manifest` reads one, and :func:`check_manifest` checks every
+file one lists against its entry.
 
 Usage:
-    write_manifests(capture)
-    files = check_manifest(capture, ("context.json", "runs.csv"))
-    rows = read_csv_rows(files["runs.csv"], capture / "runs.csv", ("id", "set"))
+    write_manifest(directory, ["a.json", "runs/b.csv"])
+    files = check_manifest(directory, ("a.json",))
 """
 
 from __future__ import annotations
 
-import csv
-import io
-import json
 import re
 from pathlib import Path
 from typing import Iterable, Sequence
@@ -29,13 +20,12 @@ from typing import Iterable, Sequence
 from mimic_bench.provenance import sha256_bytes
 
 MANIFEST = "manifest.sha256"
-RUNS_DIRECTORY = "runs"
 
 _DIGEST = re.compile(r"[0-9a-f]{64}")
 
 
 class ManifestError(ValueError):
-    """A capture whose manifest, or a file it binds, cannot be used; the message names the file."""
+    """A manifest, or a file it lists, that cannot be used; the message names the file."""
 
 
 def write_manifest(directory: Path, relatives: Iterable[str]) -> Path:
@@ -58,29 +48,6 @@ def write_manifest(directory: Path, relatives: Iterable[str]) -> Path:
     return manifest
 
 
-def write_manifests(capture: Path) -> Path:
-    """Write a capture's two manifests: ``runs/`` first, then the top level that binds it.
-
-    The top level lists every file directly in ``capture`` (its manifest excepted) and
-    ``runs/manifest.sha256``; ``runs/manifest.sha256`` lists every file under ``runs/``.
-
-    Returns:
-        The top-level manifest's path.
-    """
-    capture = Path(capture)
-    runs = capture / RUNS_DIRECTORY
-    write_manifest(
-        runs,
-        (
-            path.relative_to(runs).as_posix()
-            for path in runs.rglob("*")
-            if path.is_file() and path != runs / MANIFEST
-        ),
-    )
-    small = [p.name for p in capture.iterdir() if p.is_file() and p.name != MANIFEST]
-    return write_manifest(capture, [*small, f"{RUNS_DIRECTORY}/{MANIFEST}"])
-
-
 def parse_manifest(data: bytes, path: Path) -> dict[str, str]:
     """Parse a manifest into ``{relative path: sha256}``.
 
@@ -99,14 +66,15 @@ def parse_manifest(data: bytes, path: Path) -> dict[str, str]:
 
 
 def check_manifest(directory: Path, required: Sequence[str]) -> dict[str, bytes]:
-    """Check a capture's top-level manifest; return its bytes and those of every file it lists.
+    """Check a directory's manifest; return its bytes and those of every file it lists.
 
     Each listed file is read once and its SHA-256 taken from the bytes returned, so a caller
-    parses exactly what was checked. The per-run files are not read; ``runs/manifest.sha256``,
-    which binds them, is checked like any other listed file.
+    parses exactly what was checked. A file the manifest does not list is not read; a listed
+    manifest of a subdirectory, which binds that subdirectory's files, is checked like any other
+    listed file.
 
     Args:
-        directory: The capture directory.
+        directory: The directory holding the manifest.
         required: Files the caller reads, each of which must be listed.
 
     Returns:
@@ -121,7 +89,7 @@ def check_manifest(directory: Path, required: Sequence[str]) -> dict[str, bytes]
     try:
         manifest = path.read_bytes()
     except OSError as exc:
-        raise ManifestError(f"{path}: cannot read the capture's manifest ({exc.strerror})") from exc
+        raise ManifestError(f"{path}: cannot read the manifest ({exc.strerror})") from exc
     entries = parse_manifest(manifest, path)
     missing = [name for name in required if name not in entries]
     if missing:
@@ -138,54 +106,3 @@ def check_manifest(directory: Path, required: Sequence[str]) -> dict[str, bytes]
         if sha256_bytes(files[relative]) != digest:
             raise ManifestError(f"{target}: SHA-256 differs from its {MANIFEST} entry")
     return files
-
-
-def read_json_object(data: bytes, path: Path) -> dict:
-    """Parse a capture's JSON object (``context.json``).
-
-    Raises:
-        ManifestError: If the bytes are not a UTF-8 JSON object.
-    """
-    try:
-        document = json.loads(data.decode("utf-8"))
-    except ValueError as exc:
-        raise ManifestError(f"{path}: not valid JSON ({exc})") from exc
-    if not isinstance(document, dict):
-        raise ManifestError(f"{path}: not a JSON object")
-    return document
-
-
-def read_csv_rows(data: bytes, path: Path, header: Sequence[str] | None = None) -> list[list[str]]:
-    """Parse a capture CSV whose first column is a unique identifier; return its rows.
-
-    Args:
-        data: The file's bytes (UTF-8).
-        path: The file, named in messages.
-        header: The exact header expected, or ``None`` to accept any header beginning ``id``.
-
-    Returns:
-        The header, then every row, as lists of cells.
-
-    Raises:
-        ManifestError: If the file is empty, the header differs, a line is blank, a row's width
-            differs from the header's, or an identifier is empty or repeats.
-    """
-    rows = list(csv.reader(io.StringIO(data.decode("utf-8", errors="replace"))))
-    if not rows:
-        raise ManifestError(f"{path}: empty")
-    if (header is not None and rows[0] != list(header)) or rows[0][:1] != ["id"]:
-        raise ManifestError(f"{path}: header must be {','.join(header or ['id', '...'])}")
-    seen: dict[str, int] = {}
-    for number, row in enumerate(rows[1:], start=2):
-        if not row:
-            raise ManifestError(f"{path}:{number}: blank line")
-        if len(row) != len(rows[0]):
-            raise ManifestError(f"{path}:{number}: {len(row)} cells, the header has {len(rows[0])}")
-        if not row[0]:
-            raise ManifestError(f"{path}:{number}: empty id")
-        if row[0] in seen:
-            raise ManifestError(
-                f"{path}:{number}: id {row[0]} is on more than one row (first line {seen[row[0]]})"
-            )
-        seen[row[0]] = number
-    return rows

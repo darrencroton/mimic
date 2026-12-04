@@ -1,0 +1,1329 @@
+"""The report (:mod:`mimic_bench.report`): ``report.md``, its figures and ``report.json`` written
+from a calibration's stored outputs only, every number traced to its file, mismatched inputs
+refused.
+
+The stored outputs are made once, by the commands that write them, on a fake Mimic root
+(:func:`common.fake_mimic_root`) carrying the test spec ``tests/specs/mini-store-test.yaml`` on
+tree files 0-3 (so a confirmation can run on 0-7), with ``sfrd`` held back and its snapshot 63
+matched to two table rows (rows 0 and 1 of Driver et al.'s table, inside a window [0, 0.14]), and
+a fixture ``models/sage16/parameter_ranges.yaml`` whose descriptions and reasons are rewritten to
+text only this test writes (:data:`FIXTURE_DESCRIPTION`, :data:`FIXTURE_REASON`):
+
+* a training set of 16 fake runs and an emulator fitted to it (``emulate``);
+* a fit definition on ``smf_z0`` (two bins, sigma_disc 100, so the whole box is
+  non-implausible) and ``region --posterior`` (n 256, a short chain);
+* ``sensitivity`` of the emulator (n 64, 2 draws);
+* ``benchmark`` (three searches of 2 particles and 1 batch, each polishing one start for one
+  iteration: a ``benchmark.json`` of format 3), ``check`` of its best run against a check
+  definition of the held-back ``sfrd`` (snapshots 63 and 58: three points, snapshot 63's two rows
+  each its own point) and ``confirm`` of it on files 0-7.
+
+The report is then written once with every input and read back; the known-good controls compare
+its numbers, at stated places, with the values the fixture files hold (formatted as the report
+formats them); the tracing controls apply the Campaign Manager's ruling on the citation form (every
+number followed by a tag, every tag resolved by the Sources table, every listed file present at
+its path from the store with its recorded SHA-256, no listed file uncited, tags unique).
+"""
+
+import contextlib
+import hashlib
+import io
+import json
+import math
+import os
+import re
+import shutil
+import sys
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
+
+import numpy as np
+import yaml
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+import mimic_bench.benchmark as benchmark_module  # noqa: E402
+import mimic_bench.cli as cli  # noqa: E402
+import mimic_bench.posterior as posterior_module  # noqa: E402
+import mimic_bench.report as report_module  # noqa: E402
+from common import (  # noqa: E402
+    BENCHMARK_FORMAT_2,
+    FAKE_MIMIC_RUNS,
+    as_format_2,
+    fake_calibration_mimic_script,
+    fake_mimic_root,
+    layout_differences,
+    module_tmp_path,
+    tmp_path,
+    write_proposed_design,
+)
+from mimic_bench.calibration_spec import load_calibration_spec  # noqa: E402
+from mimic_bench.multi_emulator import emulate_command  # noqa: E402
+from mimic_bench.report import (  # noqa: E402
+    NOT_FINITE,
+    _format,
+    heldback_figure,
+    shipped_cdf,
+)
+from mimic_bench.store import LOCK_NAME, run_set  # noqa: E402
+from test_store import raw_mini_spec  # noqa: E402
+
+FIXTURE_DESCRIPTION = "fixture description of {name}"
+FIXTURE_REASON = "fixture reason for {name}, from the test's own ranges file"
+
+SAVED_EMULATOR = re.compile(r"emulator ([0-9a-f]{64}) \(")
+
+TAG = re.compile(r"\[([a-z][a-z0-9.-]*)\]")
+
+NUMBER = re.compile(r"(?<![\w.\-+])[-+]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[-+]?\d+)?")
+"""A number as the report writes one (``_format``: an integer, or ``%.6g``)."""
+
+
+def fit_of(sigma_disc: float = 100.0) -> dict:
+    return {
+        "name": "report fit",
+        "statistics": [
+            {
+                "name": "smf_z0",
+                "weight": 1,
+                "sigma_disc": sigma_disc,
+                "error_model": {"kind": "table_linear", "column": "sigma_phi"},
+                "mask": {"centres": [9.55, 10.05]},
+            }
+        ],
+        "implausibility_cut": 3,
+    }
+
+
+CHECK = {
+    "name": "report check",
+    "statistics": [
+        {
+            "name": "sfrd",
+            "sigma_disc": 0,
+            "error_model": {
+                "kind": "table_sum",
+                "columns": ["err_sum_1", "err_sum_2", "err_sum_3"],
+            },
+            "mask": {"snapshots": [63, 58]},
+        }
+    ],
+}
+
+
+def untraced(markdown: str, free_text=()) -> list[str]:
+    """Every number in ``markdown`` outside code spans and ``free_text`` (the parameters'
+    descriptions and reasons) that no tag follows: what the ruling forbids."""
+    text = re.sub(r"`[^`]*`", " ", markdown)
+    for phrase in free_text:
+        text = text.replace(phrase, " ")
+    found = []
+    for match in NUMBER.finditer(text):
+        if not re.match(r" \[[a-z][a-z0-9.-]*\]", text[match.end() :]):
+            context = text[max(0, match.start() - 30) : match.end() + 30].replace("\n", " ")
+            found.append(f"{match.group(0)!r} in {context!r}")
+    return found
+
+
+def sources_of(markdown: str) -> dict:
+    """The Sources table: tag -> (relative path, SHA-256)."""
+    section = markdown.split("## Sources", 1)[1].split("\n## ", 1)[0]
+    rows = re.findall(
+        r"^\| \[([a-z][a-z0-9.-]*)\] \| `([^`]*)` \| `([0-9a-f]{64})` \|", section, re.MULTILINE
+    )
+    return {tag: (path, digest) for tag, path, digest in rows}, len(rows)
+
+
+def cell(value, tag: str) -> str:
+    """A number as the report cites it."""
+    return f"{_format(value)} [{tag}]"
+
+
+_BUILT: dict = {}
+"""The fixture's attributes, built by the first :class:`ReportCase` subclass and shared."""
+
+
+class ReportCase(unittest.TestCase):
+    """The stored outputs of the module docstring, made once per module, and the report of them
+    all."""
+
+    @classmethod
+    def setUpClass(cls):
+        if not _BUILT:
+            before = set(vars(cls))
+            cls.build()
+            _BUILT.update({k: v for k, v in vars(cls).items() if k not in before})
+        for name, value in _BUILT.items():
+            setattr(cls, name, value)
+
+    @classmethod
+    def build(cls):
+        cls.base = module_tmp_path()
+        raw = raw_mini_spec()
+        raw["store"] = str(cls.base / "store")
+        raw["box"] = {"first_file": 0, "last_file": 3}
+        sfrd = raw["statistics"][1]
+        sfrd["held_back"] = True
+        sfrd["target"]["matches"][0] = {"snapshot": 63, "rows": [0, 1], "window": [0.0, 0.14]}
+        cls.spec_path = cls.base / "spec.yaml"
+        cls.spec_path.write_text(yaml.safe_dump(raw, sort_keys=False))
+        cls.root = fake_mimic_root(
+            cls.base, fake_calibration_mimic_script(), calibration_spec=cls.spec_path
+        )
+        ranges_path = cls.root / "models" / "sage16" / "parameter_ranges.yaml"
+        ranges = yaml.safe_load(ranges_path.read_text())
+        for entry in ranges["parameters"]:
+            entry["description"] = FIXTURE_DESCRIPTION.format(name=entry["name"])
+            entry["reason"] = FIXTURE_REASON.format(name=entry["name"])
+        ranges_path.write_text(yaml.safe_dump(ranges, sort_keys=False))
+        cls.spec = spec = load_calibration_spec(cls.spec_path, cls.root)
+        cls.store = spec.store
+        rng = np.random.default_rng(3)
+        write_proposed_design(
+            spec, "train", [[*rng.random(13).tolist(), u] for u in rng.random(16)]
+        )
+        assert run_set(spec, "train", workers=4, report=lambda _: None).status == 0
+        lines = []
+        assert (
+            emulate_command(cls.spec_path, cls.root, ["train"], restarts=0, report=lines.append)
+            == 0
+        ), lines
+        cls.emulator = next(m.group(1) for m in map(SAVED_EMULATOR.match, lines) if m)
+        cls.fit_path = cls.base / "fit.yaml"
+        cls.fit_path.write_text(yaml.safe_dump(fit_of(), sort_keys=False))
+        cls.other_fit_path = cls.base / "other-fit.yaml"
+        cls.other_fit_path.write_text(yaml.safe_dump(fit_of(50.0), sort_keys=False))
+        check_path = cls.base / "check.yaml"
+        check_path.write_text(yaml.safe_dump(CHECK, sort_keys=False))
+        spec_fit = ["--spec", str(cls.spec_path), "--fit", str(cls.fit_path)]
+        cls.command(
+            "region",
+            *spec_fit,
+            "--emulator",
+            cls.emulator,
+            "--n",
+            "256",
+            "--posterior",
+            "--ess",
+            "20",
+            "--min-draws",
+            "400",
+            "--max-steps",
+            "60",
+        )
+        cls.command(
+            "sensitivity",
+            "--spec",
+            str(cls.spec_path),
+            "--emulator",
+            cls.emulator,
+            "--n",
+            "64",
+            "--draws",
+            "2",
+        )
+        [cls.region] = sorted((cls.store / "regions").iterdir())
+        cls.command(
+            "benchmark",
+            *spec_fit,
+            "--emulator",
+            cls.emulator,
+            "--region",
+            str(cls.region),
+            "--size",
+            "2",
+            "--generations",
+            "1",
+            "--starts",
+            "1",
+            "--polish-max-iterations",
+            "1",
+            "--workers",
+            "4",
+        )
+        [cls.benchmark] = sorted((cls.store / "benchmarks").glob("*/benchmark.json"))
+        cls.command(
+            "check",
+            "--spec",
+            str(cls.spec_path),
+            "--check",
+            str(check_path),
+            "--benchmark",
+            str(cls.benchmark),
+        )
+        cls.command(
+            "confirm",
+            "--spec",
+            str(cls.spec_path),
+            "--benchmark",
+            str(cls.benchmark),
+            "--box",
+            "0,7",
+        )
+        [cls.check] = sorted((cls.store / "checks").glob("*/check.json"))
+        [cls.confirm] = sorted((cls.store / "benchmarks").glob("*/confirm-*.json"))
+        [cls.sensitivity] = sorted((cls.store / "emulators").glob("*/sensitivity-*.json"))
+        cls.runs_before = cls.runs_logged()
+        cls.store_before = cls.store_digest()
+        cls.out = cls.base / "report"
+        cls.status, cls.stdout, cls.stderr = cls.report_main(cls.out, *cls.every_input())
+        cls.markdown = (cls.out / "report.md").read_text()
+
+    @classmethod
+    def command(cls, *argv):
+        status, out, err = cls.main(*argv)
+        assert status == 0, (argv[0], out, err)
+
+    @classmethod
+    def main(cls, *argv):
+        out, err = io.StringIO(), io.StringIO()
+        with mock.patch.object(cli, "REPO_ROOT", cls.root):
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                status = cli.main(list(argv))
+        return status, out.getvalue(), err.getvalue()
+
+    @classmethod
+    def every_input(cls) -> list:
+        return [
+            "--region",
+            str(cls.region),
+            "--sensitivity",
+            str(cls.sensitivity),
+            "--benchmark",
+            str(cls.benchmark),
+            "--check",
+            str(cls.check),
+            "--confirm",
+            str(cls.confirm),
+        ]
+
+    @classmethod
+    def report_main(cls, out, *arguments, fit=None):
+        return cls.main(
+            "report",
+            "--spec",
+            str(cls.spec_path),
+            "--fit",
+            str(fit or cls.fit_path),
+            "--out",
+            str(out),
+            *arguments,
+        )
+
+    @classmethod
+    def runs_logged(cls) -> int:
+        path = cls.root / FAKE_MIMIC_RUNS
+        return len(path.read_text().splitlines()) if path.exists() else 0
+
+    @classmethod
+    def store_digest(cls) -> dict:
+        """Every file under the store with its SHA-256."""
+        return {
+            str(path.relative_to(cls.store)): hashlib.sha256(path.read_bytes()).hexdigest()
+            for path in sorted(cls.store.rglob("*"))
+            if path.is_file()
+        }
+
+    def json_of(self, path: Path) -> dict:
+        return json.loads(Path(path).read_text())
+
+    def free_text(self) -> list:
+        return [text for p in self.spec.parameters.searched for text in (p.description, p.reason)]
+
+
+class TestKnownGood(ReportCase):
+    def test_the_report_is_written_from_stored_outputs_only(self):
+        """Exit 0; report.md, report.json and the figures under --out; no Mimic run, no new or
+        changed file in the store (no emulator fitted, nothing recomputed into it)."""
+        self.assertEqual(self.status, 0, self.stderr)
+        self.assertEqual(self.runs_logged(), self.runs_before)
+        self.assertEqual(self.store_digest(), self.store_before)
+        self.assertIn("wrote", self.stdout)
+        self.assertTrue((self.out / "report.json").is_file())
+
+    def test_the_parameter_table_holds_the_fixture_values(self):
+        """Each searched parameter's row: its description and reason from the fixture ranges
+        file, its range [ranges], its 68% and 90% intervals as posterior.json records them, its
+        non-implausible min-max as region.json records it, its 90% width fraction and its flags
+        (constrained exactly when that width is at most 0.7)."""
+        posterior = self.json_of(self.region / "posterior.json")
+        region = self.json_of(self.region / "region.json")
+        ranged = {entry["name"]: entry for entry in region["ranges"]}
+        rows = {}
+        for line in self.markdown.splitlines():
+            match = re.match(r"^\| `(\w+)` \| (fixture description of \w+) \|", line)
+            if match:
+                rows[match.group(1)] = line
+        self.assertEqual(list(rows), [p.name for p in self.spec.parameters.searched])
+        *searched, inert = posterior["summary"]["parameters"]
+        for entry in searched:
+            name = entry["name"]
+            row = rows[name]
+            self.assertIn(f"| {FIXTURE_REASON.format(name=name)} |", row)
+            low, high = next(p.range for p in self.spec.parameters.searched if p.name == name)
+            self.assertIn(f"| {cell(low, 'ranges')} to {cell(high, 'ranges')} |", row)
+            for level in (0.68, 0.9):
+                interval = next(i for i in entry["intervals"] if i["level"] == level)
+                a, b = interval["physical"]
+                self.assertIn(f"| {cell(a, 'posterior')} to {cell(b, 'posterior')} |", row)
+            a, b = ranged[name]["physical"]
+            self.assertIn(f"| {cell(a, 'region')} to {cell(b, 'region')} |", row)
+            width = next(i for i in entry["intervals"] if i["level"] == 0.9)[
+                "width_fraction_of_searched_range"
+            ]
+            constrained = "yes" if width <= 0.7 else "no"
+            self.assertIn(f"| {cell(width, 'posterior')} | {constrained} |", row)
+
+    def test_the_inert_coordinate_row(self):
+        """The last row is the inert coordinate, under the spec's inert-control name and marked
+        as such: its range [spec] and scale, its 68% and 90% intervals as posterior.json records
+        them, a region cell stating the region's conditioned value [region] (not "empty region"),
+        its width and its flags. The table says the region's ranges are judged at the region's
+        inert value."""
+        posterior = self.json_of(self.region / "posterior.json")
+        region = self.json_of(self.region / "region.json")
+        control = self.spec.inert_control
+        entry = posterior["summary"]["parameters"][-1]
+        self.assertEqual((entry["name"], entry["inert"]), (control.name, True))
+        self.assertEqual(posterior["inert"]["name"], control.name)
+        [row] = [
+            line
+            for line in self.markdown.splitlines()
+            if line.startswith(f"| `{control.name}` (inert coordinate) |")
+        ]
+        low, high = control.range
+        self.assertIn(f"| {cell(low, 'spec')} to {cell(high, 'spec')} | `{control.scale}` |", row)
+        for level in (0.68, 0.9):
+            interval = next(i for i in entry["intervals"] if i["level"] == level)
+            a, b = interval["physical"]
+            self.assertIn(f"| {cell(a, 'posterior')} to {cell(b, 'posterior')} |", row)
+        unit = region["settings"]["inert"]
+        self.assertIn(f"| the region conditions it at unit value {cell(unit, 'region')} |", row)
+        self.assertNotIn("empty region", row)
+        width = next(i for i in entry["intervals"] if i["level"] == 0.9)[
+            "width_fraction_of_searched_range"
+        ]
+        self.assertIn(f"| {cell(width, 'posterior')} | {'yes' if width <= 0.7 else 'no'} |", row)
+        self.assertIn("max abs r with the searched parameters", row)
+        self.assertIn("non-implausible min-max (at the region's inert value)", self.markdown)
+        self.assertIn("judged with the inert coordinate at the region's value", self.markdown)
+
+    def test_held_values_and_switches(self):
+        """The template's held parameter and the spec's switch, with their values."""
+        self.assertIn(
+            "| `modules.parameters.GlobalBaryonFraction` | 0.17 [template] | held by the "
+            "parameter ranges |",
+            self.markdown,
+        )
+        self.assertIn("| `modules.parameters.AGNrecipe` | 2 [template] | a switch |", self.markdown)
+
+    def test_the_shipped_point(self):
+        """The shipped point's I per column and second-largest I as region.json records them, and
+        its CDF per parameter worked out here from the stored draws: the fraction of draws whose
+        unit coordinate is below the shipped one."""
+        shipped = self.json_of(self.region / "region.json")["shipped"]
+        self.assertIn(
+            f"second-largest I {cell(shipped['second_largest'], 'region')}", self.markdown
+        )
+        for entry in shipped["I"]:
+            self.assertIn(
+                f"| `{entry['statistic']} {entry['label']}` | {cell(entry['I'], 'region')} |",
+                self.markdown,
+            )
+        chain = np.load(self.region / "posterior-draws.npz")["chain"]
+        draws = chain.reshape(-1, chain.shape[-1])
+        for d, parameter in enumerate(self.spec.parameters.searched):
+            q = np.mean(draws[:, d] < shipped["unit"][parameter.name])
+            value = shipped["physical"][parameter.name]
+            self.assertIn(
+                f"| `{parameter.name}` | {cell(value, 'region')} | {cell(float(q), 'draws')} |",
+                self.markdown,
+            )
+
+    def test_the_sensitivity_tables(self):
+        """A section per statistic; the first row of smf_z0's table as the file holds it."""
+        document = self.json_of(self.sensitivity)
+        for statistic in document["statistics"]:
+            self.assertIn(f"### `{statistic['name']}` (`{statistic['kind']}`)", self.markdown)
+        column = document["statistics"][0]["columns"][0]
+        entry = column["inputs"][0]
+        self.assertIn(
+            f"| `{column['label']}` | `{entry['input']}` | {cell(entry['first'], 'sensitivity')} | "
+            f"{cell(entry['total'], 'sensitivity')} |",
+            self.markdown,
+        )
+
+    def test_the_region(self):
+        region = self.json_of(self.region / "region.json")
+        volume, columns = region["volume"], region["masked_columns"]
+        self.assertIn(
+            f"Volume fraction {cell(volume['fraction'], 'region')} "
+            f"({cell(volume['non_implausible'], 'region')} of {cell(volume['sample'], 'region')} "
+            "points)",
+            self.markdown,
+        )
+        self.assertIn(
+            f"declared columns {cell(columns['declared'], 'region')}, emulated "
+            f"{cell(columns['emulated'], 'region')}, usable {cell(columns['usable'], 'region')}",
+            self.markdown,
+        )
+
+    def test_the_benchmark(self):
+        """Its best run's seed and where it was made (a swarm point's generation; a polish
+        point's start, batch and role), label, score, per-column breakdown, consistency and
+        agreement values."""
+        document = self.json_of(self.benchmark)
+        best = document["best"]
+        self.assertEqual(document["format_version"], 3)
+        self.assertIn(best["phase"], ("swarm", "polish"))
+        if best["phase"] == "swarm":
+            made = f"`swarm` generation {cell(best['generation'], 'benchmark')}"
+        else:
+            made = (
+                f"`polish` start {cell(best['start'], 'benchmark')} batch "
+                f"{cell(best['batch'], 'benchmark')} (`{best['role']}`)"
+            )
+        self.assertIn(
+            f"(swarm seed {cell(best['seed'], 'benchmark')}, {made}, SubSteps", self.markdown
+        )
+        self.assertIn(
+            f"**{best['label']}**, score {cell(best['score'], 'benchmark')}", self.markdown
+        )
+        for column in best["score_breakdown"]["columns"]:
+            self.assertIn(
+                f"| `{column['statistic']} {column['label']}` | "
+                f"{cell(column['weight'], 'benchmark')} | {cell(column['y'], 'benchmark')} | "
+                f"{cell(column['target'], 'benchmark')} |",
+                self.markdown,
+            )
+        consistency = best["consistency"]
+        self.assertIn(
+            f"second-largest I {cell(consistency['second_largest'], 'benchmark')}: "
+            f"{consistency['label']}",
+            self.markdown,
+        )
+        agreement = document["agreement"]
+        self.assertIn(
+            f"spread {cell(agreement['spread'], 'benchmark')} against "
+            f"{cell(agreement['allowed'], 'benchmark')}",
+            self.markdown,
+        )
+
+    def test_the_held_back_check_every_row_its_own_point(self):
+        """Three points: snapshot 63's rows 0 and 1, each its own table row, and snapshot 58."""
+        statistic = self.json_of(self.check)["check"]["statistics"][0]
+        self.assertEqual(
+            [(p["label"], p["rows"]) for p in statistic["points"]],
+            [("snap063", [0]), ("snap063", [1]), ("snap058", [1])],
+        )
+        for point in statistic["points"]:
+            self.assertIn(
+                f"| `{point['label']}` | {cell(point['rows'][0], 'check')} | "
+                f"{cell(point['y'], 'check')} | {cell(point['target'], 'check')} | "
+                f"{cell(point['sigma_obs'], 'check')} | {cell(point['sigma_disc'], 'check')} | "
+                f"{cell(point['variance'], 'check')} | "
+                f"{cell(point['residual'], 'check')} | {cell(point['chi2'], 'check')} |",
+                self.markdown,
+            )
+        self.assertIn(f"per point {cell(statistic['chi2_per_point'], 'check')}", self.markdown)
+
+    def test_the_agreement_lines_and_the_benchmarks_own_thresholds(self):
+        """The overall verdict is labelled; the benchmark's classification thresholds are cited
+        [benchmark] beside it; it judged no parameter constrained (90% widths above 0.7), which
+        the report says instead of an empty table."""
+        document = self.json_of(self.benchmark)
+        agreement = document["agreement"]
+        self.assertEqual(document["constrained"], [])
+        self.assertIn(
+            f"x the lowest): the scores agree {'yes' if agreement['scores_agree'] else 'no'}.",
+            self.markdown,
+        )
+        self.assertIn(
+            "Overall agreement (the scores, and the best values of every parameter the benchmark "
+            f"judged constrained): {'yes' if agreement['agree'] else 'no'}. The benchmark's own "
+            "classification: constrained at a width of at most 0.7 [benchmark], degenerate above "
+            "abs r 0.5 [benchmark]; the benchmark judged no parameter constrained, so no "
+            "parameter's best values are compared.",
+            self.markdown,
+        )
+        self.assertNotIn("| constrained parameter |", self.markdown)
+        self.assertNotIn("differ from the report's", self.markdown)
+
+    def test_units_labels_and_encoding(self):
+        """The confirmation's volumes carry their unit; the sensitivity's draws are the
+        emulator's; report.md is UTF-8."""
+        box = self.json_of(self.confirm)["box"]
+        self.assertIn(
+            f"(volume {cell(box['volume_mpc3_h3'], 'confirm')} `(Mpc/h)^3`)", self.markdown
+        )
+        self.assertIn("[sensitivity] emulator draws (of the latent function)", self.markdown)
+        self.assertNotIn("posterior draws", self.markdown)
+        self.assertEqual((self.out / "report.md").read_bytes().decode("utf-8"), self.markdown)
+
+    def test_the_confirmation(self):
+        document = self.json_of(self.confirm)
+        for entry in document["statistics"]:
+            self.assertIn(
+                f"| `{entry['statistic']}` | {cell(entry['columns'], 'confirm')} | "
+                f"{cell(entry['compared'], 'confirm')} | "
+                f"{cell(entry['largest_abs_difference_sigma'], 'confirm')} |",
+                self.markdown,
+            )
+
+    def test_every_figure_is_written_and_non_empty(self):
+        """The corner figure, one per fitted statistic, one per held-back statistic: PNG files,
+        each non-empty, and report.json lists the inputs and settings."""
+        figures = sorted(path.name for path in (self.out / "figures").iterdir())
+        self.assertEqual(figures, ["benchmark-smf_z0.png", "corner.png", "heldback-sfrd.png"])
+        for name in figures:
+            data = (self.out / "figures" / name).read_bytes()
+            self.assertGreater(len(data), 1000, name)
+            self.assertEqual(data[:8], b"\x89PNG\r\n\x1a\n", name)
+            self.assertIn(f"`figures/{name}`", self.markdown)
+        document = self.json_of(self.out / "report.json")
+        self.assertEqual(document["settings"], {"width_threshold": 0.7, "r_threshold": 0.5})
+        self.assertEqual(
+            set(document["inputs"]),
+            {
+                "spec",
+                "template",
+                "ranges",
+                "fit",
+                "region",
+                "region.npz",
+                "posterior",
+                "draws",
+                "benchmark",
+                "sensitivity",
+                "check",
+                "confirm",
+            },
+        )
+
+
+class TestTracing(ReportCase):
+    """The Campaign Manager's ruling on the citation form."""
+
+    def test_every_number_is_followed_by_a_tag_the_sources_table_resolves(self):
+        """Condition (2), its first part: no number without a tag, and every tag outside code
+        spans (where labels such as ``[9.5, 9.6)`` live) resolved by the Sources table; condition
+        (1): each tag listed once; condition (3): every listed tag cited by some number."""
+        self.assertEqual(untraced(self.markdown, self.free_text()), [])
+        sources, rows = sources_of(self.markdown)
+        self.assertEqual(rows, len(sources), "a tag is listed twice")
+        before, after = self.markdown.split("## Sources", 1)
+        text = re.sub(r"`[^`]*`", " ", before + after.split("\n## ", 1)[1])
+        self.assertLessEqual(set(TAG.findall(text)), set(sources))
+        cited = {
+            match.group(1)
+            for match in re.finditer(NUMBER.pattern + r" \[([a-z][a-z0-9.-]*)\]", text)
+        }
+        self.assertEqual(set(sources), cited)
+
+    def test_every_listed_file_is_at_its_path_with_its_sha256_and_names_one_file(self):
+        sources, _ = sources_of(self.markdown)
+        paths = []
+        for tag, (relative, digest) in sources.items():
+            path = (self.store / relative).resolve()
+            self.assertTrue(path.is_file(), f"[{tag}] {relative}")
+            self.assertEqual(hashlib.sha256(path.read_bytes()).hexdigest(), digest, tag)
+            paths.append(path)
+        self.assertEqual(len(set(paths)), len(paths), "two tags name one file")
+        stored = {
+            "region",
+            "region.npz",
+            "posterior",
+            "draws",
+            "benchmark",
+            "sensitivity",
+            "check",
+            "confirm",
+        }
+        for tag in stored & set(sources):
+            self.assertFalse(sources[tag][0].startswith(".."), f"[{tag}] is under the store")
+        self.assertEqual(
+            sources["settings"][0], os.path.relpath(self.out / "report.json", self.store.resolve())
+        )
+
+    def test_known_bad_the_checker_finds_an_untagged_number(self):
+        """The control of the check itself: an untagged number, one followed by text, and one in
+        a code span (ignored)."""
+        self.assertEqual(untraced("score 3 [benchmark] and `0.5` here"), [])
+        self.assertEqual(len(untraced("score 3 and 0.25 [check]")), 1)
+        self.assertEqual(len(untraced("width 0.7.")), 1)
+
+
+class TestRefusals(ReportCase):
+    def assert_refused(self, *arguments, fit=None, fragment=""):
+        out = tmp_path(self) / "report"
+        status, _, err = self.report_main(out, *arguments, fit=fit)
+        self.assertEqual(status, 1, err)
+        self.assertIn(fragment, err)
+        self.assertFalse(out.exists(), "a refused report writes nothing")
+        return err
+
+    def test_known_bad_an_output_of_another_fit_definition_is_refused(self):
+        """The region and the benchmark were written under the fit definition with sigma_disc
+        100; a report under the one with 50 (another identity) refuses each, naming the file."""
+        err = self.assert_refused(
+            "--region", str(self.region), fit=self.other_fit_path, fragment="records fit definition"
+        )
+        self.assertIn("region.json", err)
+        err = self.assert_refused(
+            "--benchmark",
+            str(self.benchmark),
+            fit=self.other_fit_path,
+            fragment="records fit definition",
+        )
+        self.assertIn("benchmark.json", err)
+
+    def test_known_bad_altered_or_mismatched_inputs(self):
+        """A region.npz whose SHA-256 is not the recorded one; a confirmation without
+        --benchmark; a check of another run than the benchmark's best; a spec edited after the
+        outputs were written; an --out that exists; a width threshold out of range."""
+        copy = tmp_path(self) / "region"
+        shutil.copytree(self.region, copy)
+        (copy / "region.npz").write_bytes(b"altered")
+        self.assert_refused("--region", str(copy), fragment="SHA-256")
+        self.assert_refused("--confirm", str(self.confirm), fragment="give --benchmark")
+        check = json.loads(self.check.read_text())
+        check["run"] = "0" * 64
+        other = tmp_path(self) / "check.json"
+        other.write_text(json.dumps(check))
+        self.assert_refused(
+            "--benchmark",
+            str(self.benchmark),
+            "--check",
+            str(other),
+            fragment="the benchmark's best run",
+        )
+        self.assert_refused("--width-threshold", "1.5", fragment="--width-threshold")
+        status, _, err = self.report_main(self.out, "--region", str(self.region))
+        self.assertEqual(status, 1)
+        self.assertIn("exists", err)
+
+    def test_known_bad_a_benchmark_of_another_format_version_is_refused(self):
+        """The fixture's ``benchmark.json`` is format 3 (each search's polish starts and polishes)
+        and is read (the report above); the same file stamped 1 (the layout before the polish) or
+        4 is refused, exit 1, naming the version and the ones the report reads. ``check.json``
+        and the confirmation still carry format 1: their layouts did not change."""
+        document = self.json_of(self.benchmark)
+        self.assertEqual(document["format_version"], 3)
+        self.assertEqual([len(swarm["polishes"]) for swarm in document["swarms"]], [1, 1, 1])
+        self.assertEqual(self.json_of(self.check)["format_version"], 1)
+        self.assertEqual(self.json_of(self.confirm)["format_version"], 1)
+        for version in (1, 4):
+            with self.subTest(version=version):
+                document["format_version"] = version
+                old = tmp_path(self) / "benchmark.json"
+                old.write_text(json.dumps(document, indent=2) + "\n")
+                self.assert_refused(
+                    "--benchmark",
+                    str(old),
+                    fragment=f"records format version {version}, not 2 or 3 (benchmark.json",
+                )
+
+    def test_a_benchmark_of_format_2_is_read_and_reported(self):
+        """The fixture's benchmark rewritten in format 2's layout (:func:`common.as_format_2`; its
+        field paths those of a real format-2 file, :data:`common.BENCHMARK_FORMAT_2`) is read and
+        reported (exit 0) with the region and the held-back check of its best run, its best
+        placed by its phase and generation as format 2 records it, and every number the
+        benchmark section cites the format-3 file's."""
+        document = self.json_of(self.benchmark)
+        old = as_format_2(document)
+        self.assertEqual(layout_differences(old, self.json_of(BENCHMARK_FORMAT_2)), [])
+        path = tmp_path(self) / "benchmark.json"
+        path.write_text(json.dumps(old, indent=2) + "\n")
+        out = tmp_path(self) / "report"
+        status, _, err = self.report_main(
+            out, "--region", str(self.region), "--benchmark", str(path), "--check", str(self.check)
+        )
+        self.assertEqual(status, 0, err)
+        markdown = (out / "report.md").read_text()
+        best = old["best"]
+        self.assertIn(
+            f"(swarm seed {cell(best['seed'], 'benchmark')}, `{best['phase']}` generation "
+            f"{cell(best['generation'], 'benchmark')}, SubSteps",
+            markdown,
+        )
+        self.assertIn(f"**{best['label']}**, score {cell(best['score'], 'benchmark')}", markdown)
+
+    def test_a_polish_best_is_placed_by_its_start_batch_and_role(self):
+        """A format-3 file whose best is a polish point (the fixture's, its best replaced by its
+        first polish evaluation, with that point's own fields): the report names its start,
+        batch and role, as a polish point has no generation; the same point as format 2 records
+        a polish point (a generation, no start) is placed by its generation."""
+        document = self.json_of(self.benchmark)
+        swarm = document["swarms"][0]
+        point = next(p for p in swarm["history"] if p["phase"] == "polish")
+        document["best"] = {**document["best"], **point, "seed": swarm["seed"]}
+        path = tmp_path(self) / "benchmark.json"
+        path.write_text(json.dumps(document, indent=2) + "\n")
+        out = tmp_path(self) / "report"
+        status, _, err = self.report_main(
+            out, "--region", str(self.region), "--benchmark", str(path)
+        )
+        self.assertEqual(status, 0, err)
+        markdown = (out / "report.md").read_text()
+        self.assertIn(
+            f"(swarm seed {cell(swarm['seed'], 'benchmark')}, `polish` start "
+            f"{cell(point['start'], 'benchmark')} batch {cell(point['batch'], 'benchmark')} "
+            f"(`{point['role']}`), SubSteps",
+            markdown,
+        )
+        self.assertNotIn("`polish` generation", markdown)
+        old = as_format_2(document)
+        path.write_text(json.dumps(old, indent=2) + "\n")
+        out = tmp_path(self) / "report-2"
+        status, _, err = self.report_main(
+            out, "--region", str(self.region), "--benchmark", str(path)
+        )
+        self.assertEqual(status, 0, err)
+        self.assertIn(
+            f"`polish` generation {cell(old['best']['generation'], 'benchmark')}",
+            (out / "report.md").read_text(),
+        )
+
+    def region_copy(self, name: str, change=None, chain=None) -> Path:
+        """A copy of the region directory whose ``posterior.json`` is changed by ``change`` (a
+        function of its document) and, with ``chain``, whose draws are ``chain`` (``posterior.json``
+        then records their SHA-256)."""
+        copy = tmp_path(self) / name
+        shutil.copytree(self.region, copy)
+        document = json.loads((copy / "posterior.json").read_text())
+        if chain is not None:
+            buffer = io.BytesIO()
+            np.savez(buffer, chain=chain)
+            (copy / "posterior-draws.npz").write_bytes(buffer.getvalue())
+            document["npz"]["sha256"] = hashlib.sha256(buffer.getvalue()).hexdigest()
+        if change is not None:
+            change(document)
+        (copy / "posterior.json").write_text(json.dumps(document, indent=2) + "\n")
+        return copy
+
+    def test_known_bad_a_posterior_of_another_format_version_is_refused(self):
+        """A format-1 posterior (the inert coordinate conditioned, listed in ``conditioned``, the
+        chain of the searched parameters only, no ``inert`` record), and the written one stamped
+        3: each refused, exit 1, by the version check before any other field (naming the file,
+        the version found and the remedy), nothing written."""
+        names = [parameter.name for parameter in self.spec.parameters.searched]
+        stored = np.load(self.region / "posterior-draws.npz")["chain"]
+
+        def format_1(document):
+            document["format_version"] = 1
+            del document["inert"], document["sampled"]
+            document["conditioned"]["u_" + self.spec.inert_control.name] = 0.5
+            document["summary"]["parameters"] = document["summary"]["parameters"][:-1]
+
+        def format_3(document):
+            document["format_version"] = 3
+
+        for name, change, chain, found in (
+            ("format-1", format_1, stored[:, :, : len(names)], 1),
+            ("format-3", format_3, None, 3),
+        ):
+            with self.subTest(case=name):
+                copy = self.region_copy(name, change, chain)
+                err = self.assert_refused(
+                    "--region",
+                    str(copy),
+                    fragment=(
+                        f"{copy / 'posterior.json'}: a posterior of format version {found}, not 2"
+                    ),
+                )
+                self.assertIn(
+                    "refit the emulator and compute a new region with --posterior (a written "
+                    "region is never replaced, and the old posterior's emulator is refused at "
+                    "load)",
+                    err,
+                )
+
+    def test_known_bad_the_format_2_layout_is_checked(self):
+        """Format 2 with a chain of the searched parameters only, another inert coordinate or
+        column, and summary rows that are not the searched parameters in their order then the
+        inert one (its row missing, an extra row, two rows swapped, or the last not marked
+        inert): each refused, exit 1, nothing written."""
+        names = [parameter.name for parameter in self.spec.parameters.searched]
+        stored = np.load(self.region / "posterior-draws.npz")["chain"]
+
+        def rows(change):
+            def apply(document):
+                change(document["summary"]["parameters"])
+
+            return apply
+
+        def missing(entries):
+            entries.pop()
+
+        def extra(entries):
+            entries.append(dict(entries[-1], name="Extra"))
+
+        def swapped(entries):
+            entries[0], entries[1] = entries[1], entries[0]
+
+        def unmarked(entries):
+            entries[-1]["inert"] = False
+
+        def other_inert(document):
+            document["inert"]["name"] = "NotInert"
+
+        def other_column(document):
+            document["inert"]["column"] = 0
+
+        cases = (
+            ("narrow", None, stored[:, :, : len(names)], "and the inert coordinate"),
+            ("other-inert", other_inert, None, "records inert coordinate 'NotInert'"),
+            ("other-column", other_column, None, "records inert coordinate's column 0"),
+            ("missing", rows(missing), None, "summary.parameters rows"),
+            ("extra", rows(extra), None, "summary.parameters rows"),
+            ("swapped", rows(swapped), None, "summary.parameters rows"),
+            ("unmarked", rows(unmarked), None, "summary.parameters rows"),
+        )
+        for name, change, chain, fragment in cases:
+            with self.subTest(case=name):
+                copy = self.region_copy(name, change, chain)
+                self.assert_refused("--region", str(copy), fragment=fragment)
+
+    def test_known_bad_a_field_missing_and_a_locked_store(self):
+        """A benchmark.json without its agreement block is not of the layout the report reads
+        (exit 1, naming the file); a locked store refuses the report before anything is read."""
+        document = json.loads(self.benchmark.read_text())
+        del document["agreement"]
+        other = tmp_path(self) / "benchmark.json"
+        other.write_text(json.dumps(document))
+        err = self.assert_refused("--benchmark", str(other), fragment="no such field")
+        self.assertIn(f"{other}: agreement", err)
+        document = json.loads(self.benchmark.read_text())
+        document["best"]["score"] = "high"
+        other.write_text(json.dumps(document))
+        err = self.assert_refused("--benchmark", str(other), fragment="is not a number")
+        self.assertIn(str(other), err)
+        lock = self.store / LOCK_NAME
+        lock.write_text("held by the test\n")
+        try:
+            self.assert_refused("--region", str(self.region), fragment=LOCK_NAME)
+        finally:
+            lock.unlink()
+
+    def test_known_bad_an_out_inside_the_store(self):
+        """--out inside the store (its root, a new directory under it, one under runs/) is
+        refused and nothing is written there."""
+        before = self.store_digest()
+        for out in (self.store / "report", self.store / "runs" / "report", self.store):
+            status, _, err = self.report_main(out, "--region", str(self.region))
+            self.assertEqual(status, 1, err)
+            self.assertTrue("inside the store" in err or "exists" in err, err)
+        self.assertFalse((self.store / "report").exists())
+        self.assertFalse((self.store / "runs" / "report").exists())
+        self.assertEqual(self.store_digest(), before)
+
+    def test_known_bad_a_sensitivity_elsewhere_or_of_another_emulator(self):
+        """A copy of the sensitivity analysis outside the store; one under another emulator's
+        directory of the store, recording that emulator (refused against the region's and the
+        benchmark's emulator); a benchmark of another region or posterior than the one given."""
+        copy = tmp_path(self) / self.sensitivity.name
+        shutil.copyfile(self.sensitivity, copy)
+        self.assert_refused("--sensitivity", str(copy), fragment="not under")
+        other_id = "e" * 64
+        directory = self.store / "emulators" / other_id
+        directory.mkdir()
+        try:
+            document = json.loads(self.sensitivity.read_text())
+            document["emulator"] = other_id
+            other = directory / self.sensitivity.name
+            other.write_text(json.dumps(document))
+            self.assert_refused(
+                "--region",
+                str(self.region),
+                "--sensitivity",
+                str(other),
+                fragment="the region's emulator",
+            )
+            self.assert_refused(
+                "--benchmark",
+                str(self.benchmark),
+                "--sensitivity",
+                str(other),
+                fragment="the benchmark's emulator",
+            )
+        finally:
+            shutil.rmtree(directory)
+        for field in ("region", "posterior"):
+            document = json.loads(self.benchmark.read_text())
+            document[field]["sha256"] = "0" * 64
+            other = tmp_path(self) / "benchmark.json"
+            other.write_text(json.dumps(document))
+            self.assert_refused(
+                "--region",
+                str(self.region),
+                "--benchmark",
+                str(other),
+                fragment=f"records {field} SHA-256",
+            )
+
+    def test_a_fault_in_rendering_is_an_error_not_a_refusal(self):
+        """A ValueError raised while a figure is drawn exits 2 (an internal error) and writes
+        nothing; it is not mapped to a refused input."""
+        out = tmp_path(self) / "report"
+        with mock.patch.object(report_module, "render", side_effect=ValueError("drawing broke")):
+            status, _, err = self.report_main(out, "--region", str(self.region))
+        self.assertEqual(status, 2, err)
+        self.assertIn("internal error", err)
+        self.assertIn("drawing broke", err)
+        self.assertFalse(out.exists())
+
+    def test_a_benchmark_judged_with_other_thresholds(self):
+        """A benchmark whose classification used a width threshold of 0.9 and judged one
+        parameter constrained: its thresholds are cited [benchmark], the parameter named, its
+        agreement row tabled, and the difference from the report's thresholds stated."""
+        document = json.loads(self.benchmark.read_text())
+        document["settings"]["width_threshold"] = 0.9
+        document["constrained"] = ["SfrEfficiency"]
+        document["agreement"]["parameters"] = [
+            {
+                "name": "SfrEfficiency",
+                "best_scale_coordinates": [-1.5, -1.25, -1.0],
+                "spread": 0.5,
+                "interval_68_width": 0.75,
+                "agree": True,
+            }
+        ]
+        other = tmp_path(self) / "benchmark.json"
+        other.write_text(json.dumps(document))
+        out = tmp_path(self) / "report"
+        status, _, err = self.report_main(out, "--benchmark", str(other))
+        self.assertEqual(status, 0, err)
+        markdown = (out / "report.md").read_text(encoding="utf-8")
+        self.assertIn(
+            "constrained at a width of at most 0.9 [benchmark], degenerate above abs r "
+            "0.5 [benchmark]; the benchmark judged constrained `SfrEfficiency`.",
+            markdown,
+        )
+        self.assertIn(
+            "These thresholds differ from the report's, which the parameter table "
+            "above uses (0.7 [settings] and 0.5 [settings])",
+            markdown,
+        )
+        self.assertIn(
+            "| `SfrEfficiency` | -1.5 [benchmark], -1.25 [benchmark], -1 [benchmark] | "
+            "0.5 [benchmark] | 0.75 [benchmark] | yes |",
+            markdown,
+        )
+        self.assertEqual(untraced(markdown, self.free_text()), [])
+
+    def test_a_scale_only_override_keeps_the_ranges_tag(self):
+        """A spec overriding SfrEfficiency's scale only (its range still the ranges file's) and
+        Yield's range: the first range is tagged [ranges], the second [spec]."""
+        raw = yaml.safe_load(self.spec_path.read_text())
+        raw["parameters"]["overrides"] = [
+            {"name": "SfrEfficiency", "scale": "linear"},
+            {"name": "Yield", "range": [0.012, 0.05]},
+        ]
+        base = tmp_path(self)
+        raw["store"] = str(base / "store")
+        (base / "store").mkdir()
+        spec_path = base / "spec.yaml"
+        spec_path.write_text(yaml.safe_dump(raw, sort_keys=False))
+        out = base / "report"
+        status, _, err = self.main(
+            "report", "--spec", str(spec_path), "--fit", str(self.fit_path), "--out", str(out)
+        )
+        self.assertEqual(status, 0, err)
+        markdown = (out / "report.md").read_text(encoding="utf-8")
+        self.assertIn("| 0.01 [ranges] to 0.25 [ranges] | `linear` |", markdown)
+        self.assertIn("| 0.012 [spec] to 0.05 [spec] | `linear` |", markdown)
+        self.assertEqual(untraced(markdown, self.free_text()), [])
+
+    def test_known_bad_a_spec_changed_since_the_outputs(self):
+        original = self.spec_path.read_bytes()
+        try:
+            self.spec_path.write_bytes(original + b"\n# edited\n")
+            self.assert_refused("--region", str(self.region), fragment="records spec SHA-256")
+        finally:
+            self.spec_path.write_bytes(original)
+
+    def test_a_report_without_outputs_and_another_width_threshold(self):
+        """With no stored output the parameter table still reads the fixture ranges file (no
+        posterior column); with --width-threshold 1 every parameter is constrained."""
+        out = tmp_path(self) / "bare"
+        status, _, err = self.report_main(out)
+        self.assertEqual(status, 0, err)
+        markdown = (out / "report.md").read_text()
+        for parameter in self.spec.parameters.searched:
+            self.assertIn(
+                f"| `{parameter.name}` | {FIXTURE_DESCRIPTION.format(name=parameter.name)}"
+                f" | {FIXTURE_REASON.format(name=parameter.name)} |",
+                markdown,
+            )
+        self.assertNotIn("[posterior]", markdown)
+        self.assertEqual(untraced(markdown, self.free_text()), [])
+        wide = tmp_path(self) / "wide"
+        status, _, err = self.report_main(
+            wide, "--region", str(self.region), "--width-threshold", "1"
+        )
+        self.assertEqual(status, 0, err)
+        rows = [
+            line
+            for line in (wide / "report.md").read_text().splitlines()
+            if "fixture description of" in line
+        ]
+        self.assertEqual(len(rows), len(self.spec.parameters.searched))
+        for row in rows:
+            self.assertRegex(row, r"\[posterior\] \| yes \| (yes|no) \(")
+
+
+class TestFigures(ReportCase):
+    def test_a_multi_row_column_plots_each_row_as_a_held_back_point(self):
+        """The held-back figure of sfrd: one target point per matched row (snapshot 63's rows 0
+        and 1 apart, snapshot 58's row 1), each labelled held back, and one model point per
+        column."""
+        statistic = self.json_of(self.check)["check"]["statistics"][0]
+        figure = heldback_figure(self.spec, statistic)
+        [ax] = figure.axes
+        labels = [container.get_label() for container in ax.containers]
+        held = [label for label in labels if label.startswith("held back:")]
+        self.assertEqual(
+            held,
+            ["held back: snap063 row 0", "held back: snap063 row 1", "held back: snap058 row 1"],
+        )
+        xs = [ax.containers[labels.index(label)].lines[0].get_xdata()[0] for label in held]
+        self.assertNotEqual(xs[0], xs[1], "two rows of one column are drawn apart")
+        [model] = [c for c in ax.containers if c.get_label().startswith("run")]
+        self.assertEqual(len(model.lines[0].get_xdata()), 2)
+
+
+class TestHelpers(unittest.TestCase):
+    def test_known_good_shipped_cdf_by_hand(self):
+        """Draws 0.1, 0.2, 0.3, 0.4 of one parameter and 0.9 x 4 of another; shipped 0.25 and
+        0.9: 2 of 4 below 0.25 (0.5), none strictly below 0.9 (0)."""
+        draws = np.array([[0.1, 0.9], [0.2, 0.9], [0.3, 0.9], [0.4, 0.9]])
+        self.assertEqual(shipped_cdf(draws, [0.25, 0.9]), [0.5, 0.0])
+
+    def test_known_bad_shipped_cdf_at_the_edges(self):
+        """Below every draw 0, above every draw 1."""
+        draws = np.array([[0.2], [0.4]])
+        self.assertEqual(shipped_cdf(draws, [0.0]), [0.0])
+        self.assertEqual(shipped_cdf(draws, [1.0]), [1.0])
+
+    def test_number_format(self):
+        self.assertEqual(_format(3), "3")
+        self.assertEqual(_format(0.123456789), "0.123457")
+        self.assertEqual(_format(None), NOT_FINITE)
+        self.assertEqual(_format(math.inf), NOT_FINITE)
+        with self.assertRaises(TypeError):
+            _format("3")
+        with self.assertRaises(TypeError):
+            _format(True)
+
+
+def posterior_record(r_ab: float, r_az: float = 0.9) -> report_module.Record:
+    """``posterior.json`` with the fields the parameter table reads: three linear parameters A, B,
+    C on [0, 1], then the inert coordinate Z (marked), each with 68% and 90% intervals, and the
+    correlation r(A, B) = ``r_ab``, r(A, C) = 0.1, r(B, C) = 0, r(A, Z) = ``r_az`` (a strong
+    inert correlation planted), r(B, Z) = r(C, Z) = 0."""
+    intervals = [
+        {"level": level, "unit": pair, "scale_coordinate": pair, "physical": pair}
+        for level, pair in ((0.68, [0.4, 0.6]), (0.9, [0.3, 0.7]))
+    ]
+    parameters = [
+        {
+            "name": name,
+            "inert": name == "Z",
+            "scale": "linear",
+            "searched_range": [0.0, 1.0],
+            "intervals": intervals,
+        }
+        for name in "ABCZ"
+    ]
+    r = [
+        [1.0, r_ab, 0.1, r_az],
+        [r_ab, 1.0, 0.0, 0.0],
+        [0.1, 0.0, 1.0, 0.0],
+        [r_az, 0.0, 0.0, 1.0],
+    ]
+    summary = {
+        "levels": [0.68, 0.9],
+        "parameters": parameters,
+        "correlation": {"r": r},
+        "r_threshold": 0.5,
+        "draws": 400,
+    }
+    return report_module.Record({"summary": summary}, Path("posterior.json"))
+
+
+def sensitivity_record(entries) -> report_module.Record:
+    """A sensitivity analysis of one column ``c0`` of statistic ``s`` with one input per entry
+    ``(input, acts_only_together, moves)``, the fields the report's table reads."""
+    inputs = [
+        {
+            "input": name,
+            "first": 0.0,
+            "total": 0.5,
+            "total_draws": {"sd": 0.0},
+            "acts_only_together": together,
+            "moves": moves,
+            "range": 0.1,
+            "direction": "flat",
+        }
+        for name, together, moves in entries
+    ]
+    document = {
+        "emulator": "e" * 64,
+        "settings": {"substeps": 10, "n": 64, "draws": 2},
+        "inert_inputs": [],
+        "statistics": [
+            {
+                "name": "s",
+                "kind": "mass_function",
+                "range_units": "dex",
+                "columns": [{"label": "c0", "inputs": inputs}],
+            }
+        ],
+    }
+    return report_module.Record(document, Path("sensitivity.json"))
+
+
+class TestDerivedFields(unittest.TestCase):
+    """The fields the report derives rather than copies, each through the report's own code. Read
+    from report.py: the parameter table's *degenerate* cell (``_parameters_section``: the summary
+    rebuilt from ``posterior.json`` by ``summary_of``, then ``posterior.classify`` at the report's
+    thresholds, then the flag, ``max abs r`` and partners written into one cell) and the
+    sensitivity table's *role* (``_sensitivity_section``: "acts only together" when the entry's
+    ``acts_only_together`` flag is set, else "moves it" when ``moves`` is, else empty). Every
+    other field of those tables is a value copied from its file."""
+
+    def writer(self) -> report_module.Writer:
+        sources = report_module.Sources(Path("store"))
+        for tag in ("posterior", "settings", "ranges", "region", "sensitivity", "spec"):
+            sources.add(tag, Path(f"{tag}.json"), b"", tag)
+        return report_module.Writer(sources)
+
+    def degenerate_cells(self, r_ab: float) -> dict:
+        """Each parameter's last cell of the parameter table, by name."""
+        searched = tuple(
+            SimpleNamespace(name=n, description="d", reason="r", range=[0.0, 1.0], scale="linear")
+            for n in "ABC"
+        )
+        spec = SimpleNamespace(
+            parameters=SimpleNamespace(overrides=(), searched=searched),
+            held_fixed=(),
+            inert_control=SimpleNamespace(name="Z", range=(0.0, 1.0), scale="linear"),
+        )
+        inputs = SimpleNamespace(
+            spec=spec,
+            posterior=posterior_record(r_ab),
+            region=report_module.Record(
+                {"ranges": [], "settings": {"inert": 0.5}}, Path("region.json")
+            ),
+            width_threshold=0.7,
+            r_threshold=0.5,
+        )
+        w = self.writer()
+        report_module._parameters_section(w, inputs)
+        cells = {}
+        for name in "ABC":
+            [row] = [line for line in w.lines if line.startswith(f"| `{name}` |")]
+            cells[name] = row[2:-2].split(" | ")[-1]
+        [row] = [line for line in w.lines if line.startswith("| `Z` (inert coordinate) |")]
+        cells["Z"] = row[2:-2].split(" | ")[-1]
+        return cells
+
+    def roles(self, entries) -> dict:
+        """Each input's role cell of the sensitivity table, by input."""
+        w = self.writer()
+        report_module._sensitivity_section(
+            w, SimpleNamespace(sensitivity=sensitivity_record(entries))
+        )
+        rows = [line[2:-2].split(" | ") for line in w.lines if line.startswith("| `c0` |")]
+        return {cells[1].strip("`"): cells[5] for cells in rows}
+
+    def test_known_good_degenerate_partner_and_max_abs_r(self):
+        """r(A, B) 0.8 > 0.5: A is degenerate with partner B, its max |r| max(0.8, 0.1) = 0.8 (its
+        0.9 with the inert coordinate Z not counted); B likewise with A (max(0.8, 0)); C's max |r|
+        is max(0.1, 0) = 0.1, not degenerate. Z, judged against A, B and C, is degenerate with A
+        (0.9)."""
+        cells = self.degenerate_cells(0.8)
+        self.assertEqual(cells["A"], "yes (max abs r 0.8 [posterior]; with `B`)")
+        self.assertEqual(cells["B"], "yes (max abs r 0.8 [posterior]; with `A`)")
+        self.assertEqual(cells["C"], "no (max abs r 0.1 [posterior])")
+        self.assertEqual(
+            cells["Z"], "yes (max abs r with the searched parameters 0.9 [posterior]; with `A`)"
+        )
+
+    def test_known_bad_an_r_of_0_4_is_not_degenerate(self):
+        """r(A, B) 0.4 is not above 0.5: A is not degenerate and has no partner, max |r| 0.4,
+        although its r with the inert coordinate Z is 0.9 (the inert coordinate never makes a
+        searched parameter degenerate)."""
+        cells = self.degenerate_cells(0.4)
+        self.assertEqual(cells["A"], "no (max abs r 0.4 [posterior])")
+        self.assertEqual(cells["B"], "no (max abs r 0.4 [posterior])")
+
+    def test_known_good_the_report_and_the_benchmark_classify_alike(self):
+        """One posterior with a strong inert correlation planted (Z = A + small noise, r about
+        0.99): the report's classes (:func:`report.posterior_classes`, on the summary the
+        posterior records, inert row included) and the benchmark's
+        (:func:`benchmark.posterior_classes`, on the draws' searched columns) are the same for A,
+        B and C, flags, partners and values, and neither pairs a searched parameter with Z."""
+        rng = np.random.default_rng(31)
+        a, b = rng.random((400, 8)), rng.random((400, 8))
+        c = np.clip(0.5 * a + 0.5 * rng.random((400, 8)), 0, 1)
+        z = np.clip(a + rng.normal(0.0, 0.02, (400, 8)), 0, 1)
+        chain = np.stack([a, b, c, z], axis=2)
+        parameters = tuple(
+            SimpleNamespace(name=n, scale="linear", range=(0.0, 1.0)) for n in "ABC"
+        ) + (
+            SimpleNamespace(name="Z", scale="log", range=(0.1, 10.0)),
+        )
+        levels = (0.68, 0.9, 0.9974)
+        summary = posterior_module.summarise(
+            posterior_module.Draws(chain, parameters, None, inert=True), levels
+        )
+        self.assertGreater(summary.correlation[0, 3], 0.95)
+        document = json.loads(json.dumps({"summary": summary.as_json()}))
+        record = report_module.Record(document, Path("posterior.json"))
+        report_classes = report_module.posterior_classes(record, 0.7, 0.5)
+        stored = SimpleNamespace(chain=chain[:, :, :3], levels=levels)
+        _, bench_classes = benchmark_module.posterior_classes(stored, parameters[:3], 0.7, 0.5)
+        self.assertEqual([c.name for c in bench_classes], ["A", "B", "C"])
+        for cls in bench_classes:
+            other = report_classes[cls.name]
+            self.assertEqual(
+                (other.constrained, other.degenerate, other.partners, other.inert),
+                (cls.constrained, cls.degenerate, cls.partners, False),
+            )
+            assert_close = math.isclose(other.max_abs_r, cls.max_abs_r, rel_tol=1e-12)
+            self.assertTrue(assert_close, (other.max_abs_r, cls.max_abs_r))
+            self.assertEqual(other.width, cls.width)
+            self.assertNotIn("Z", other.partners)
+        self.assertTrue(report_classes["A"].degenerate)  # with C, r about 0.7
+        self.assertEqual(report_classes["A"].partners, ("C",))
+        z_class = report_classes["Z"]
+        self.assertEqual((z_class.inert, z_class.degenerate), (True, True))
+        self.assertIn("A", z_class.partners)
+
+    def test_known_bad_a_summary_whose_rows_break_the_layout(self):
+        """:func:`report.check_summary_rows` accepts exactly the searched names then the inert
+        one, marked; the inert row missing, an extra row or a swapped order is refused."""
+        record = posterior_record(0.4)
+        report_module.check_summary_rows(record, ["A", "B", "C"], "Z")
+        for searched, inert in ((["A", "B", "C", "Z"], "Y"), (["B", "A", "C"], "Z"), (["A"], "Z")):
+            with self.assertRaisesRegex(report_module.ReportError, "summary.parameters rows"):
+                report_module.check_summary_rows(record, searched, inert)
+
+    def test_known_good_an_input_acting_only_together_shows_that_role(self):
+        """An input acting only together also moves the column (its total is at least its total
+        minus first-order, 0.05): the role shown is "acts only together", not "moves it"."""
+        roles = self.roles([("x1", True, True)])
+        self.assertEqual(roles, {"x1": "acts only together"})
+
+    def test_known_bad_a_mover_alone_is_not_shown_acting_only_together(self):
+        """The same entry without the flag shows "moves it", and one with neither flag no role."""
+        roles = self.roles([("x2", False, True), ("x3", False, False)])
+        self.assertEqual(roles, {"x2": "moves it", "x3": ""})
+
+
+if __name__ == "__main__":
+    unittest.main()

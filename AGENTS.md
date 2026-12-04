@@ -81,7 +81,9 @@ build/generated/     Build-time generated files (git_version.h, test lists, modu
 tests/               Unit, integration, scientific tests
 plot/mimic-plot/     Plotting system (registry is model-local)
 convert/mimic-convert/  Merger-tree converters and the horizontal HDF5 format specification
-bench/mimic-bench/   Offline evaluation bench: designs, captures and analyses Mimic runs over a parameter space
+bench/mimic-bench/   Offline calibration bench: run, emulate, sensitivity, region, benchmark,
+                     check, confirm, rescore, report (run store, emulator, specs)
+bench/calibrations/  Benchmark parameter sets: the values a calibration found, with their receipts
 ```
 
 **Load-bearing boundaries** (details in the architecture skill):
@@ -114,7 +116,7 @@ Full rules: `docs/STYLE-GUIDE.md` (human readability) and the formatter (mechani
 - `docs/STYLE-GUIDE.md` — naming, comments, metadata, tests, review conventions
 - `convert/mimic-convert/README.md` — merger-tree converter manual (producing horizontal HDF5 input)
 - `convert/mimic-convert/HORIZONTAL-HDF5-FORMAT.md` — horizontal HDF5 input contract (`format_version` ratchet)
-- `bench/mimic-bench/README.md` — bench manual (design, capture and analysis of Mimic runs over a parameter space; spec format)
+- `bench/mimic-bench/README.md` — bench manual (calibrating a model against observations: commands, calibration spec, fit and check definitions, run store)
 - `docs/dev/` — Mimic's own development pathway (plans and briefs); not user documentation. **Reference rule:** documents inside `docs/dev/` may reference anything, but no document outside it (the guides, READMEs, CHANGELOG, skills, code comments, tests) may reference a `docs/dev/` document; completed plans leave the tree for the gitignored `archive/`, so such a reference would break for anyone who clones the repository
 - `plot/mimic-plot/README.md` — plotting manual · `tests/README.md` — test-suite quick reference
 - `models/<model>/README.md` — package science scope, pipeline, parameters, plots, references

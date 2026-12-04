@@ -1,0 +1,15 @@
+quantity: "stellar mass density compilation: log10 density per redshift bin, by survey"
+paper: "Marchesini+ 2009 compilation"
+source: "models/sage16/plots/figures/stellar_mass_density_evolution.py at d181c887, the seven survey arrays and the comment above them"
+redshift: "0.0 to 4.0, per row (z_min, z_max)"
+columns:
+  - {name: survey, kind: label, units: none, h_power: 0, log: false}
+  - {name: z_min, kind: number, units: none, h_power: 0, log: false}
+  - {name: z_max, kind: number, units: none, h_power: 0, log: false}
+  - {name: log10_rho, kind: number, units: not stated, h_power: 0, log: true}
+  - {name: err_minus, kind: number, units: not stated, h_power: not stated, log: not stated}
+  - {name: err_plus, kind: number, units: not stated, h_power: not stated, log: not stated}
+table_h: 0.7
+imf: not stated
+errors: not stated
+checked: "not checked: the paper was not consulted"

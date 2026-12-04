@@ -1,0 +1,16 @@
+quantity: "galaxy stellar mass function of all galaxies, in redshift bins"
+paper: "Muzzin et al. 2013, ApJ 777, 18"
+source: "SAGEswarm 89ff292 (MIT licence) data/SMF_Muzzin2013.dat; data obtained from authors by Michelle Furlong, as the header states"
+redshift: "0.2 to 4.0, per row (z_low, z_up)"
+columns:
+  - {name: z_low, kind: number, units: none, h_power: 0, log: false}
+  - {name: z_up, kind: number, units: none, h_power: 0, log: false}
+  - {name: log10_mass, kind: number, units: not stated, h_power: not stated, log: not stated}
+  - {name: err_log10_mass, kind: number, units: not stated, h_power: not stated, log: not stated}
+  - {name: log10_phi, kind: number, units: number / Mpc^3 / dex, h_power: not stated, log: true}
+  - {name: err_up_log10_phi, kind: number, units: not stated, h_power: not stated, log: not stated}
+  - {name: err_low_log10_phi, kind: number, units: not stated, h_power: not stated, log: not stated}
+table_h: 0.7
+imf: "Kroupa (2001); the source states M(Kroupa) = M(Chabrier) + 0.04 dex"
+errors: "upper and lower 1-sigma total random error of logPhi, including Poisson error, cosmic variance and photometric-redshift uncertainties"
+checked: "not checked: the paper was not consulted"

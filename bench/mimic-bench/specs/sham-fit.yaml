@@ -1,0 +1,28 @@
+# Fit definition: the fit of specs/sham-calibration.yaml.
+#
+# SECOND-PACKAGE AND MODULARITY CHECK (D9): NO RESULT IS QUOTED. This definition exists to run
+# the bench's fit, region and benchmark steps on a second package against an analytic target;
+# its error model is an assumed one, declared as such, and nothing it produces is a calibration.
+#
+# Read by mimic_bench.fit_definition.load_fit_definition against the spec, which checks the
+# statistic (it must have a target and not be held back), every masked column (its target value
+# and sigma must be finite) and the error model (an analytic target provides no table data, so
+# only an error model that requires none, an assumed error, can serve it). Scalars follow
+# YAML 1.2 (only true/false are booleans).
+name: sham-fit
+
+statistics:
+  # The z = 0 stellar mass function at every one of its 14 bins (10^8 to 10^11.5 h-free Msun),
+  # with an assumed error of 0.1 dex on the analytic target.
+  - name: smf_z0
+    weight: 1
+    sigma_disc: 0
+    error_model:
+      kind: assumed
+      sigma: 0.1
+      label: "assumed 0.1 dex on the analytic target (second-package check: no error is claimed)"
+    mask:
+      centres: [8.125, 8.375, 8.625, 8.875, 9.125, 9.375, 9.625, 9.875, 10.125, 10.375, 10.625,
+                10.875, 11.125, 11.375]
+
+implausibility_cut: 3

@@ -1,0 +1,1890 @@
+{
+  "format_version": 2,
+  "spec": {
+    "source": "/path/to/spec.yaml",
+    "sha256": "685fb2b7c395173da271ba787f7d7839c1d9b847abd74506c4a07d915209266a"
+  },
+  "reducer_set_identity": "65d72204d344aefb2a3a748439b32e9e1d1b78479bdf7b590cb21d009ee35e79",
+  "fit_definition": {
+    "name": "mini fit",
+    "source": "/path/to/fit.yaml",
+    "sha256": "5cc9689f94ee0099f61583a6b91023cf654569fc305fa69f217e2ee61d769d79",
+    "identity": "f7a925ac4f710b2d902da4f02374b0f641d034289b948403a595721439f50e9f",
+    "implausibility_cut": 3.0
+  },
+  "emulator": "d2f16897511112ce00002585704506e607b7780c8f91a0056b66771a74ce6b3c",
+  "region": {
+    "file": "regions/fixture/region.json",
+    "sha256": "4a5488cca383e5f31da6ac7a201f41f77b4dd219bc862ce8e233d7070868d77e",
+    "settings": {
+      "n": 256,
+      "seed": 0,
+      "substeps": 14,
+      "inert": 0.5
+    },
+    "training": {
+      "identity": "1111111111111111111111111111111111111111111111111111111111111111",
+      "sets": [
+        "fixture"
+      ]
+    },
+    "empty": false,
+    "bounding_box_unit": {
+      "SfrEfficiency": [
+        0.3,
+        0.7
+      ],
+      "StarFormingDiskFactor": [
+        0.3,
+        0.7
+      ],
+      "FeedbackReheatingEpsilon": [
+        0.3,
+        0.7
+      ],
+      "FeedbackEjectionEfficiency": [
+        0.3,
+        0.7
+      ],
+      "ReIncorporationFactor": [
+        0.3,
+        0.7
+      ],
+      "RadioModeEfficiency": [
+        0.3,
+        0.7
+      ],
+      "BlackHoleGrowthRate": [
+        0.3,
+        0.7
+      ],
+      "QuasarModeEfficiency": [
+        0.3,
+        0.7
+      ],
+      "RecycleFraction": [
+        0.3,
+        0.7
+      ],
+      "Yield": [
+        0.3,
+        0.7
+      ],
+      "FracZleaveDisk": [
+        0.3,
+        0.7
+      ],
+      "ThresholdMajorMerger": [
+        0.3,
+        0.7
+      ],
+      "ThresholdSatDisruption": [
+        0.3,
+        0.7
+      ]
+    }
+  },
+  "posterior": {
+    "file": "regions/fixture/posterior.json",
+    "sha256": "88ef864490540c4443669921d2ea84948427dff4e93ebeecf1a6ef2a507ae13f",
+    "draws": {
+      "file": "regions/fixture/posterior-draws.npz",
+      "sha256": "a0bd7603fa844cb2326e49f83abf2cfa6c5b6a7215bb969e1f655a8602e5d838"
+    },
+    "levels": [
+      0.68,
+      0.9,
+      0.9974
+    ],
+    "settings": {
+      "walkers": 8
+    }
+  },
+  "settings": {
+    "seeds": [
+      1,
+      2,
+      3
+    ],
+    "size": 1,
+    "generations": 1,
+    "polish_iterations": 1,
+    "start_rule": 2,
+    "score_margin": 2.0,
+    "score_fraction": 0.05,
+    "width_threshold": 0.7,
+    "r_threshold": 0.5,
+    "run_keys_from": {
+      "executable_sha256": "f27e53b5aea6f9dd0b30e0971bb6446a7d59b7e7fab0c9b71ca131f02d13fd39",
+      "inputs_sha256": "cceb4bd3084ca88d15f374022cf1cc79230fdb0707f11faa584debd8a75c7de2",
+      "reducer_set_identity": "65d72204d344aefb2a3a748439b32e9e1d1b78479bdf7b590cb21d009ee35e79",
+      "scoring_code_sha256": "e7b4b8583504d17fe59f5ba2d6c21b77516217a5f4d2a98acecf9a11a1c0ff40"
+    },
+    "settings_sha256_12": "47da777c67d2"
+  },
+  "substeps": 14,
+  "searched": [
+    "SfrEfficiency",
+    "StarFormingDiskFactor",
+    "FeedbackReheatingEpsilon",
+    "FeedbackEjectionEfficiency",
+    "ReIncorporationFactor",
+    "RadioModeEfficiency",
+    "BlackHoleGrowthRate",
+    "QuasarModeEfficiency",
+    "RecycleFraction",
+    "Yield",
+    "FracZleaveDisk",
+    "ThresholdMajorMerger",
+    "ThresholdSatDisruption"
+  ],
+  "libraries": {
+    "numpy": "2.3.4",
+    "scipy": "1.18.1"
+  },
+  "score_rule": "score = sum over the fit's masked columns of weight x (y - z)^2 / (sigma_obs^2 + sigma_disc^2 + V), V the run's own noise variance from its column transform floored at 1e-10 as in training; a column without a run value takes its count-floored value (count floored at 1) when its transform gives one, otherwise it scores +inf",
+  "best": {
+    "seed": 2,
+    "generation": 2,
+    "phase": "polish",
+    "set": "sw-d7891518afb9-s2-p02",
+    "row_id": "sw-d7891518afb9-s2-p02-0000",
+    "unit": {
+      "SfrEfficiency": 0.6905620068156518,
+      "StarFormingDiskFactor": 0.5616564434169525,
+      "FeedbackReheatingEpsilon": 0.48471425338727364,
+      "FeedbackEjectionEfficiency": 0.5264478985164586,
+      "ReIncorporationFactor": 0.3108753289170702,
+      "RadioModeEfficiency": 0.3960318584254346,
+      "BlackHoleGrowthRate": 0.6898756226335166,
+      "QuasarModeEfficiency": 0.3324126080116482,
+      "RecycleFraction": 0.35668035761827754,
+      "Yield": 0.529230904467088,
+      "FracZleaveDisk": 0.609588850136448,
+      "ThresholdMajorMerger": 0.6411492641136886,
+      "ThresholdSatDisruption": 0.6444913131368872
+    },
+    "physical": {
+      "SfrEfficiency": 0.09233455442999904,
+      "StarFormingDiskFactor": 2.9134694832273325,
+      "FeedbackReheatingEpsilon": 2.346382196989834,
+      "FeedbackEjectionEfficiency": 0.326658399756817,
+      "ReIncorporationFactor": 0.08160303561654489,
+      "RadioModeEfficiency": 0.057246476643931475,
+      "BlackHoleGrowthRate": 0.027639233100960562,
+      "QuasarModeEfficiency": 0.002915364654348704,
+      "RecycleFraction": 0.34267214304731103,
+      "Yield": 0.031169236178683522,
+      "FracZleaveDisk": 0.3657533100818688,
+      "ThresholdMajorMerger": 0.35645970564547547,
+      "ThresholdSatDisruption": 1.4927424300152279
+    },
+    "substeps": 14,
+    "key": "9024a6e6bd59230fe301221a4e27a4d44a9fa5aa0bd4131163ddc39638d544cd",
+    "score": 160.01173964917726,
+    "reason": null,
+    "score_breakdown": {
+      "key": "9024a6e6bd59230fe301221a4e27a4d44a9fa5aa0bd4131163ddc39638d544cd",
+      "score": 160.01173964917726,
+      "rule": "score = sum over the fit's masked columns of weight x (y - z)^2 / (sigma_obs^2 + sigma_disc^2 + V), V the run's own noise variance from its column transform floored at 1e-10 as in training; a column without a run value takes its count-floored value (count floored at 1) when its transform gives one, otherwise it scores +inf",
+      "statistics": [
+        {
+          "statistic": "smf_z0",
+          "weighted_chi2": 160.01173964917726
+        }
+      ],
+      "largest_abs_residual_column": {
+        "statistic": "smf_z0",
+        "label": "[9.5, 9.6)",
+        "signed_residual": -9.179212335511284,
+        "abs_residual": 9.179212335511284
+      },
+      "floored": [],
+      "without_value": [],
+      "columns": [
+        {
+          "statistic": "smf_z0",
+          "label": "[9.5, 9.6)",
+          "weight": 1.0,
+          "y": -4.0195202212872125,
+          "target": -2.0181087982642882,
+          "sigma_obs": 0.07813460789562926,
+          "sigma_disc": 0.1,
+          "variance": 0.03143528283526899,
+          "residual": -9.179212335511284,
+          "weighted_chi2": 84.25793910040252,
+          "floored": false,
+          "has_value": true
+        },
+        {
+          "statistic": "smf_z0",
+          "label": "[10, 10.1)",
+          "weight": 1.0,
+          "y": -4.098701467334838,
+          "target": -2.134374610101618,
+          "sigma_obs": 0.05668734334686283,
+          "sigma_disc": 0.1,
+          "variance": 0.03772233940232279,
+          "residual": -8.703665925848414,
+          "weighted_chi2": 75.75380054877473,
+          "floored": false,
+          "has_value": true
+        }
+      ],
+      "unmasked_information": [
+        {
+          "statistic": "smf_z0",
+          "label": "[7, 7.1)",
+          "y": -4.797671471670856,
+          "target": -1.2787015255958225,
+          "sigma_obs": 0.19495588740880507,
+          "residual": -7.2341964158359096,
+          "floored": true
+        },
+        {
+          "statistic": "smf_z0",
+          "label": "[7.1, 7.2)",
+          "y": -4.79767147167086,
+          "target": -1.2805348766219729,
+          "sigma_obs": 0.19374355805790827,
+          "residual": -7.237637997248155,
+          "floored": true
+        },
+        {
+          "statistic": "smf_z0",
+          "label": "[7.2, 7.3)",
+          "y": -4.797671471670856,
+          "target": -1.0884122793913573,
+          "sigma_obs": 0.16145996510222224,
+          "residual": -7.82535395863322,
+          "floored": true
+        },
+        {
+          "statistic": "smf_z0",
+          "label": "[7.3, 7.4)",
+          "y": -3.8434289622315356,
+          "target": -1.1754888283271039,
+          "sigma_obs": 0.08058021442970363,
+          "residual": -13.786372774819188,
+          "floored": false
+        },
+        {
+          "statistic": "smf_z0",
+          "label": "[7.4, 7.5)",
+          "y": -3.894581484678913,
+          "target": -1.0746136403850846,
+          "sigma_obs": 0.11602050294451614,
+          "residual": -13.002394440432926,
+          "floored": false
+        },
+        {
+          "statistic": "smf_z0",
+          "label": "[7.5, 7.6)",
+          "y": -3.894581484678913,
+          "target": -1.0746738294894569,
+          "sigma_obs": 0.08023362320326742,
+          "residual": -14.097089750306075,
+          "floored": false
+        },
+        {
+          "statistic": "smf_z0",
+          "label": "[7.6, 7.7)",
+          "y": -3.6837281193640234,
+          "target": -1.0911962279109684,
+          "sigma_obs": 0.10152990880142584,
+          "residual": -13.894053512969942,
+          "floored": false
+        },
+        {
+          "statistic": "smf_z0",
+          "label": "[7.7, 7.8)",
+          "y": -3.894581484678913,
+          "target": -1.100358676409366,
+          "sigma_obs": 0.14913785754643527,
+          "residual": -11.826921348945993,
+          "floored": false
+        },
+        {
+          "statistic": "smf_z0",
+          "label": "[7.8, 7.9)",
+          "y": -4.098701467334841,
+          "target": -1.2186922070747028,
+          "sigma_obs": 0.10952964978072355,
+          "residual": -11.785209762463806,
+          "floored": false
+        },
+        {
+          "statistic": "smf_z0",
+          "label": "[7.9, 8)",
+          "y": -3.68372811936402,
+          "target": -1.2272744885982332,
+          "sigma_obs": 0.07648053559987412,
+          "residual": -14.098501737626494,
+          "floored": false
+        },
+        {
+          "statistic": "smf_z0",
+          "label": "[8, 8.1)",
+          "y": -3.7562787865126315,
+          "target": -1.2320046313681996,
+          "sigma_obs": 0.14073135849501803,
+          "residual": -11.649579355291811,
+          "floored": false
+        },
+        {
+          "statistic": "smf_z0",
+          "label": "[8.1, 8.2)",
+          "y": -4.0195202212872125,
+          "target": -1.2950203483381795,
+          "sigma_obs": 0.07295560771812452,
+          "residual": -12.599686551123868,
+          "floored": false
+        },
+        {
+          "statistic": "smf_z0",
+          "label": "[8.2, 8.3)",
+          "y": -3.756278786512639,
+          "target": -1.311560753988003,
+          "sigma_obs": 0.12298721214902289,
+          "residual": -11.89050954039839,
+          "floored": false
+        },
+        {
+          "statistic": "smf_z0",
+          "label": "[8.3, 8.4)",
+          "y": -4.195611480342894,
+          "target": -1.4167186609601137,
+          "sigma_obs": 0.1198773083984512,
+          "residual": -10.390762960681624,
+          "floored": false
+        },
+        {
+          "statistic": "smf_z0",
+          "label": "[8.4, 8.5)",
+          "y": -3.8434289622315316,
+          "target": -1.4695448183820226,
+          "sigma_obs": 0.1411803230675009,
+          "residual": -10.523220622139577,
+          "floored": false
+        },
+        {
+          "statistic": "smf_z0",
+          "label": "[8.5, 8.6)",
+          "y": -4.496641476006875,
+          "target": -1.560255870715237,
+          "sigma_obs": 0.12771417478508246,
+          "residual": -8.454915259039424,
+          "floored": false
+        },
+        {
+          "statistic": "smf_z0",
+          "label": "[8.6, 8.7)",
+          "y": -3.7562787865126315,
+          "target": -1.6451830624452215,
+          "sigma_obs": 0.09970338518208526,
+          "residual": -10.962141846682558,
+          "floored": false
+        },
+        {
+          "statistic": "smf_z0",
+          "label": "[8.7, 8.8)",
+          "y": -4.098701467334846,
+          "target": -1.6614015677111231,
+          "sigma_obs": 0.10468250244352602,
+          "residual": -10.061461841720305,
+          "floored": false
+        },
+        {
+          "statistic": "smf_z0",
+          "label": "[8.8, 8.9)",
+          "y": -3.8434289622315316,
+          "target": -1.699237319708305,
+          "sigma_obs": 0.10832004253776123,
+          "residual": -10.377675337585275,
+          "floored": false
+        },
+        {
+          "statistic": "smf_z0",
+          "label": "[8.9, 9)",
+          "y": -3.593551489014932,
+          "target": -1.764550200288513,
+          "sigma_obs": 0.09516438782979773,
+          "residual": -10.414182932728053,
+          "floored": false
+        },
+        {
+          "statistic": "smf_z0",
+          "label": "[9, 9.1)",
+          "y": -4.098701467334838,
+          "target": -1.79567213415496,
+          "sigma_obs": 0.10732558717038485,
+          "residual": -9.462106574147661,
+          "floored": false
+        },
+        {
+          "statistic": "smf_z0",
+          "label": "[9.1, 9.2)",
+          "y": -3.7184902256232317,
+          "target": -1.8664724184649777,
+          "sigma_obs": 0.08434945717059125,
+          "residual": -10.22099944161636,
+          "floored": false
+        },
+        {
+          "statistic": "smf_z0",
+          "label": "[9.2, 9.3)",
+          "y": -4.0195202212872205,
+          "target": -1.8900591223681804,
+          "sigma_obs": 0.10978884755286698,
+          "residual": -9.207420621872,
+          "floored": false
+        },
+        {
+          "statistic": "smf_z0",
+          "label": "[9.3, 9.4)",
+          "y": -4.320550216951194,
+          "target": -1.9309169910954394,
+          "sigma_obs": 0.06879571590863078,
+          "residual": -8.578094537660835,
+          "floored": false
+        },
+        {
+          "statistic": "smf_z0",
+          "label": "[9.4, 9.5)",
+          "y": -4.098701467334838,
+          "target": -1.9836503034598987,
+          "sigma_obs": 0.08953540778006158,
+          "residual": -8.958629359145332,
+          "floored": false
+        },
+        {
+          "statistic": "smf_z0",
+          "label": "[9.6, 9.7)",
+          "y": -3.894581484678913,
+          "target": -2.050480502875314,
+          "sigma_obs": 0.07195226253599211,
+          "residual": -9.367608408420862,
+          "floored": false
+        },
+        {
+          "statistic": "smf_z0",
+          "label": "[9.7, 9.8)",
+          "y": -3.756278786512639,
+          "target": -2.0705998549646996,
+          "sigma_obs": 0.07913466022944877,
+          "residual": -9.22240818349332,
+          "floored": false
+        },
+        {
+          "statistic": "smf_z0",
+          "label": "[9.8, 9.9)",
+          "y": -3.7184902256232317,
+          "target": -2.10076331516151,
+          "sigma_obs": 0.07016296565311331,
+          "residual": -9.241817863424686,
+          "floored": false
+        },
+        {
+          "statistic": "smf_z0",
+          "label": "[9.9, 10)",
+          "y": -4.0195202212872125,
+          "target": -2.1105459124774204,
+          "sigma_obs": 0.06400335658336347,
+          "residual": -8.946292455959439,
+          "floored": false
+        },
+        {
+          "statistic": "smf_z0",
+          "label": "[10.1, 10.2)",
+          "y": -3.7976714716708564,
+          "target": -2.151489912520171,
+          "sigma_obs": 0.06036444254420584,
+          "residual": -9.13066500310051,
+          "floored": false
+        },
+        {
+          "statistic": "smf_z0",
+          "label": "[10.2, 10.3)",
+          "y": -3.7976714716708644,
+          "target": -2.163114502623707,
+          "sigma_obs": 0.05956453230022681,
+          "residual": -9.079596623353861,
+          "floored": false
+        },
+        {
+          "statistic": "smf_z0",
+          "label": "[10.3, 10.4)",
+          "y": -3.9525734316565995,
+          "target": -2.18950493611159,
+          "sigma_obs": 0.05955082736930482,
+          "residual": -8.76174984990204,
+          "floored": false
+        },
+        {
+          "statistic": "smf_z0",
+          "label": "[10.4, 10.5)",
+          "y": -3.7562787865126315,
+          "target": -2.2028280603306025,
+          "sigma_obs": 0.058708183562731386,
+          "residual": -8.881478145552151,
+          "floored": false
+        },
+        {
+          "statistic": "smf_z0",
+          "label": "[10.5, 10.6)",
+          "y": -3.7976714716708564,
+          "target": -2.2526955575413523,
+          "sigma_obs": 0.056891186516339246,
+          "residual": -8.623513286719446,
+          "floored": false
+        },
+        {
+          "statistic": "smf_z0",
+          "label": "[10.6, 10.7)",
+          "y": -3.6515434359926187,
+          "target": -2.3100746853974496,
+          "sigma_obs": 0.0629602796334004,
+          "residual": -8.098751965920039,
+          "floored": false
+        },
+        {
+          "statistic": "smf_z0",
+          "label": "[10.7, 10.8)",
+          "y": -3.843428962231539,
+          "target": -2.354194568620228,
+          "sigma_obs": 0.055130804966191896,
+          "residual": -8.076951610191102,
+          "floored": false
+        },
+        {
+          "statistic": "smf_z0",
+          "label": "[10.8, 10.9)",
+          "y": -4.0195202212872125,
+          "target": -2.449974679710283,
+          "sigma_obs": 0.07530507192814434,
+          "residual": -7.231613013467728,
+          "floored": false
+        },
+        {
+          "statistic": "smf_z0",
+          "label": "[10.9, 11)",
+          "y": -3.894581484678913,
+          "target": -2.623812547506956,
+          "sigma_obs": 0.0687304322403453,
+          "residual": -6.493297590060718,
+          "floored": false
+        },
+        {
+          "statistic": "smf_z0",
+          "label": "[11, 11.1)",
+          "y": -3.9525734316565995,
+          "target": -2.7673394242860696,
+          "sigma_obs": 0.09517241777910343,
+          "residual": -5.5260428683366545,
+          "floored": false
+        },
+        {
+          "statistic": "smf_z0",
+          "label": "[11.1, 11.2)",
+          "y": -4.0195202212872125,
+          "target": -3.004121849594714,
+          "sigma_obs": 0.08534433211120021,
+          "residual": -4.600314856837258,
+          "floored": false
+        },
+        {
+          "statistic": "smf_z0",
+          "label": "[11.2, 11.3)",
+          "y": -3.621580212615183,
+          "target": -3.2547561269085326,
+          "sigma_obs": 0.1300514235359465,
+          "residual": -1.8459847199247574,
+          "floored": false
+        },
+        {
+          "statistic": "smf_z0",
+          "label": "[11.3, 11.4)",
+          "y": -3.8434289622315316,
+          "target": -3.5980076067026006,
+          "sigma_obs": 0.1100616182035173,
+          "residual": -1.1825590122679333,
+          "floored": false
+        },
+        {
+          "statistic": "smf_z0",
+          "label": "[11.4, 11.5)",
+          "y": -3.7976714716708564,
+          "target": -3.9583370704450904,
+          "sigma_obs": 0.1531849685426685,
+          "residual": 0.7023616506089263,
+          "floored": false
+        },
+        {
+          "statistic": "smf_z0",
+          "label": "[11.5, 11.6)",
+          "y": -4.797671471670856,
+          "target": -4.384029602281455,
+          "sigma_obs": 0.20078501124819736,
+          "residual": -0.8462379492267437,
+          "floored": false
+        },
+        {
+          "statistic": "smf_z0",
+          "label": "[11.6, 11.7)",
+          "y": -4.797671471670856,
+          "target": -4.895457105436984,
+          "sigma_obs": 0.3259798285363959,
+          "residual": 0.17709833240988576,
+          "floored": true
+        },
+        {
+          "statistic": "smf_z0",
+          "label": "[11.7, 11.8)",
+          "y": -4.797671471670864,
+          "target": -5.310661593248794,
+          "sigma_obs": 0.43429448190325176,
+          "residual": 0.824381445655557,
+          "floored": true
+        },
+        {
+          "statistic": "smf_z0",
+          "label": "[11.8, 11.9)",
+          "y": -4.797671471670856,
+          "target": -5.482717528820706,
+          "sigma_obs": 0.4342944819032518,
+          "residual": 1.1008774539297672,
+          "floored": true
+        },
+        {
+          "statistic": "smf_z0",
+          "label": "[11.9, 12)",
+          "y": -4.797671471670856,
+          "target": -5.536338890823547,
+          "sigma_obs": 0.4342944819032518,
+          "residual": 1.1870476433087582,
+          "floored": true
+        }
+      ]
+    },
+    "consistency": {
+      "key": "9024a6e6bd59230fe301221a4e27a4d44a9fa5aa0bd4131163ddc39638d544cd",
+      "label": "best attainable, outside the region",
+      "cut": 3.0,
+      "largest": 9.179212335511284,
+      "largest_column": [
+        "smf_z0",
+        "[9.5, 9.6)"
+      ],
+      "second_largest": 8.703665925848414,
+      "second_largest_column": [
+        "smf_z0",
+        "[10, 10.1)"
+      ],
+      "I": [
+        {
+          "statistic": "smf_z0",
+          "label": "[9.5, 9.6)",
+          "I": 9.179212335511284
+        },
+        {
+          "statistic": "smf_z0",
+          "label": "[10, 10.1)",
+          "I": 8.703665925848414
+        }
+      ],
+      "without_value": [],
+      "floored": [],
+      "variance": "no emulator variance (Var_k = 0): the run's real values"
+    },
+    "label": "best attainable, outside the region"
+  },
+  "classification": [
+    {
+      "name": "SfrEfficiency",
+      "inert": false,
+      "constrained": true,
+      "width_90_fraction": 0.35393288906190606,
+      "width_threshold": 0.7,
+      "degenerate": false,
+      "max_abs_r": 0.05896187508813107,
+      "partners": [],
+      "abs_r": {
+        "StarFormingDiskFactor": 0.04115654879255907,
+        "FeedbackReheatingEpsilon": 0.007843354327088697,
+        "FeedbackEjectionEfficiency": 0.01299473529498334,
+        "ReIncorporationFactor": 0.0009891202068048307,
+        "RadioModeEfficiency": 0.004138194260913923,
+        "BlackHoleGrowthRate": 0.05504919224500237,
+        "QuasarModeEfficiency": 0.050119993846273816,
+        "RecycleFraction": 0.017150453825551356,
+        "Yield": 0.05896187508813107,
+        "FracZleaveDisk": 0.030758031105091482,
+        "ThresholdMajorMerger": 0.016749777450921276,
+        "ThresholdSatDisruption": 0.016601554631078985
+      },
+      "r_threshold": 0.5
+    },
+    {
+      "name": "StarFormingDiskFactor",
+      "inert": false,
+      "constrained": true,
+      "width_90_fraction": 0.3506137301117687,
+      "width_threshold": 0.7,
+      "degenerate": false,
+      "max_abs_r": 0.08482665046282688,
+      "partners": [],
+      "abs_r": {
+        "SfrEfficiency": 0.04115654879255906,
+        "FeedbackReheatingEpsilon": 0.02309661467397099,
+        "FeedbackEjectionEfficiency": 0.04178326404537398,
+        "ReIncorporationFactor": 0.02198894290023243,
+        "RadioModeEfficiency": 0.013798530059975573,
+        "BlackHoleGrowthRate": 0.08064121693379052,
+        "QuasarModeEfficiency": 0.08482665046282688,
+        "RecycleFraction": 0.048988128959389046,
+        "Yield": 0.03450806005144752,
+        "FracZleaveDisk": 0.04414742829191977,
+        "ThresholdMajorMerger": 0.007001775005433865,
+        "ThresholdSatDisruption": 0.024732976066709926
+      },
+      "r_threshold": 0.5
+    },
+    {
+      "name": "FeedbackReheatingEpsilon",
+      "inert": false,
+      "constrained": true,
+      "width_90_fraction": 0.3581022406913601,
+      "width_threshold": 0.7,
+      "degenerate": false,
+      "max_abs_r": 0.0829435042850978,
+      "partners": [],
+      "abs_r": {
+        "SfrEfficiency": 0.007843354327088697,
+        "StarFormingDiskFactor": 0.02309661467397099,
+        "FeedbackEjectionEfficiency": 0.03769068930440929,
+        "ReIncorporationFactor": 0.07729948319983909,
+        "RadioModeEfficiency": 0.05146789975878498,
+        "BlackHoleGrowthRate": 0.004618025738369465,
+        "QuasarModeEfficiency": 0.014126933237762783,
+        "RecycleFraction": 0.0022082793026616185,
+        "Yield": 0.0829435042850978,
+        "FracZleaveDisk": 0.003572151386065096,
+        "ThresholdMajorMerger": 0.02089847634567685,
+        "ThresholdSatDisruption": 0.053548002075911864
+      },
+      "r_threshold": 0.5
+    },
+    {
+      "name": "FeedbackEjectionEfficiency",
+      "inert": false,
+      "constrained": true,
+      "width_90_fraction": 0.34486515677721086,
+      "width_threshold": 0.7,
+      "degenerate": false,
+      "max_abs_r": 0.0650533564801446,
+      "partners": [],
+      "abs_r": {
+        "SfrEfficiency": 0.01299473529498334,
+        "StarFormingDiskFactor": 0.04178326404537398,
+        "FeedbackReheatingEpsilon": 0.037690689304409296,
+        "ReIncorporationFactor": 0.018752424982200745,
+        "RadioModeEfficiency": 0.03185765394778853,
+        "BlackHoleGrowthRate": 0.01685937835803729,
+        "QuasarModeEfficiency": 0.0027526880890299723,
+        "RecycleFraction": 0.03161442647170611,
+        "Yield": 0.023278877033593163,
+        "FracZleaveDisk": 0.004336097854041943,
+        "ThresholdMajorMerger": 0.0650533564801446,
+        "ThresholdSatDisruption": 0.0424348047905793
+      },
+      "r_threshold": 0.5
+    },
+    {
+      "name": "ReIncorporationFactor",
+      "inert": false,
+      "constrained": true,
+      "width_90_fraction": 0.36462138553322204,
+      "width_threshold": 0.7,
+      "degenerate": false,
+      "max_abs_r": 0.07967733887994316,
+      "partners": [],
+      "abs_r": {
+        "SfrEfficiency": 0.0009891202068048307,
+        "StarFormingDiskFactor": 0.02198894290023243,
+        "FeedbackReheatingEpsilon": 0.0772994831998391,
+        "FeedbackEjectionEfficiency": 0.018752424982200745,
+        "RadioModeEfficiency": 0.05550313421222679,
+        "BlackHoleGrowthRate": 0.02382045540454361,
+        "QuasarModeEfficiency": 0.025742054882933723,
+        "RecycleFraction": 0.04910876983280564,
+        "Yield": 0.07967733887994316,
+        "FracZleaveDisk": 0.0027248609816175875,
+        "ThresholdMajorMerger": 0.010005330324726367,
+        "ThresholdSatDisruption": 0.016531633023740055
+      },
+      "r_threshold": 0.5
+    },
+    {
+      "name": "RadioModeEfficiency",
+      "inert": false,
+      "constrained": true,
+      "width_90_fraction": 0.35989789147364865,
+      "width_threshold": 0.7,
+      "degenerate": false,
+      "max_abs_r": 0.09120200261844859,
+      "partners": [],
+      "abs_r": {
+        "SfrEfficiency": 0.004138194260913923,
+        "StarFormingDiskFactor": 0.013798530059975573,
+        "FeedbackReheatingEpsilon": 0.05146789975878498,
+        "FeedbackEjectionEfficiency": 0.03185765394778853,
+        "ReIncorporationFactor": 0.05550313421222679,
+        "BlackHoleGrowthRate": 0.002667204276968769,
+        "QuasarModeEfficiency": 0.0911448779708568,
+        "RecycleFraction": 0.04079280465904236,
+        "Yield": 0.024899119050021214,
+        "FracZleaveDisk": 0.06458729567626408,
+        "ThresholdMajorMerger": 0.017585828946155752,
+        "ThresholdSatDisruption": 0.09120200261844859
+      },
+      "r_threshold": 0.5
+    },
+    {
+      "name": "BlackHoleGrowthRate",
+      "inert": false,
+      "constrained": true,
+      "width_90_fraction": 0.36379427575486256,
+      "width_threshold": 0.7,
+      "degenerate": false,
+      "max_abs_r": 0.12588345608877743,
+      "partners": [],
+      "abs_r": {
+        "SfrEfficiency": 0.05504919224500236,
+        "StarFormingDiskFactor": 0.08064121693379052,
+        "FeedbackReheatingEpsilon": 0.004618025738369465,
+        "FeedbackEjectionEfficiency": 0.01685937835803729,
+        "ReIncorporationFactor": 0.02382045540454361,
+        "RadioModeEfficiency": 0.002667204276968769,
+        "QuasarModeEfficiency": 0.12588345608877743,
+        "RecycleFraction": 0.031026681547295758,
+        "Yield": 5.109195387739317e-05,
+        "FracZleaveDisk": 0.0002770660471245273,
+        "ThresholdMajorMerger": 0.03662951809517892,
+        "ThresholdSatDisruption": 0.023558463395072452
+      },
+      "r_threshold": 0.5
+    },
+    {
+      "name": "QuasarModeEfficiency",
+      "inert": false,
+      "constrained": true,
+      "width_90_fraction": 0.35795829803731677,
+      "width_threshold": 0.7,
+      "degenerate": false,
+      "max_abs_r": 0.12588345608877746,
+      "partners": [],
+      "abs_r": {
+        "SfrEfficiency": 0.05011999384627381,
+        "StarFormingDiskFactor": 0.08482665046282688,
+        "FeedbackReheatingEpsilon": 0.014126933237762783,
+        "FeedbackEjectionEfficiency": 0.0027526880890299723,
+        "ReIncorporationFactor": 0.025742054882933723,
+        "RadioModeEfficiency": 0.09114487797085678,
+        "BlackHoleGrowthRate": 0.12588345608877746,
+        "RecycleFraction": 0.04407542370300492,
+        "Yield": 0.07678834161359784,
+        "FracZleaveDisk": 0.09538672459416248,
+        "ThresholdMajorMerger": 0.05274962273432168,
+        "ThresholdSatDisruption": 0.01286365824651939
+      },
+      "r_threshold": 0.5
+    },
+    {
+      "name": "RecycleFraction",
+      "inert": false,
+      "constrained": true,
+      "width_90_fraction": 0.3561722873495421,
+      "width_threshold": 0.7,
+      "degenerate": false,
+      "max_abs_r": 0.09056180232620821,
+      "partners": [],
+      "abs_r": {
+        "SfrEfficiency": 0.017150453825551356,
+        "StarFormingDiskFactor": 0.04898812895938905,
+        "FeedbackReheatingEpsilon": 0.0022082793026616185,
+        "FeedbackEjectionEfficiency": 0.03161442647170612,
+        "ReIncorporationFactor": 0.04910876983280565,
+        "RadioModeEfficiency": 0.04079280465904236,
+        "BlackHoleGrowthRate": 0.03102668154729576,
+        "QuasarModeEfficiency": 0.04407542370300492,
+        "Yield": 0.030825507955851487,
+        "FracZleaveDisk": 0.029523164576764436,
+        "ThresholdMajorMerger": 0.020722873656747715,
+        "ThresholdSatDisruption": 0.09056180232620821
+      },
+      "r_threshold": 0.5
+    },
+    {
+      "name": "Yield",
+      "inert": false,
+      "constrained": true,
+      "width_90_fraction": 0.35098421771515437,
+      "width_threshold": 0.7,
+      "degenerate": false,
+      "max_abs_r": 0.09215587600519302,
+      "partners": [],
+      "abs_r": {
+        "SfrEfficiency": 0.05896187508813107,
+        "StarFormingDiskFactor": 0.03450806005144752,
+        "FeedbackReheatingEpsilon": 0.08294350428509778,
+        "FeedbackEjectionEfficiency": 0.023278877033593166,
+        "ReIncorporationFactor": 0.07967733887994315,
+        "RadioModeEfficiency": 0.024899119050021214,
+        "BlackHoleGrowthRate": 5.109195387739317e-05,
+        "QuasarModeEfficiency": 0.07678834161359784,
+        "RecycleFraction": 0.030825507955851487,
+        "FracZleaveDisk": 0.09215587600519302,
+        "ThresholdMajorMerger": 0.031738882375402844,
+        "ThresholdSatDisruption": 0.006003182225547124
+      },
+      "r_threshold": 0.5
+    },
+    {
+      "name": "FracZleaveDisk",
+      "inert": false,
+      "constrained": true,
+      "width_90_fraction": 0.35960768814093774,
+      "width_threshold": 0.7,
+      "degenerate": false,
+      "max_abs_r": 0.09538672459416249,
+      "partners": [],
+      "abs_r": {
+        "SfrEfficiency": 0.030758031105091482,
+        "StarFormingDiskFactor": 0.04414742829191977,
+        "FeedbackReheatingEpsilon": 0.003572151386065096,
+        "FeedbackEjectionEfficiency": 0.004336097854041943,
+        "ReIncorporationFactor": 0.0027248609816175875,
+        "RadioModeEfficiency": 0.06458729567626408,
+        "BlackHoleGrowthRate": 0.00027706604712452734,
+        "QuasarModeEfficiency": 0.09538672459416249,
+        "RecycleFraction": 0.029523164576764436,
+        "Yield": 0.09215587600519301,
+        "ThresholdMajorMerger": 0.036176287976057424,
+        "ThresholdSatDisruption": 0.08249288815227046
+      },
+      "r_threshold": 0.5
+    },
+    {
+      "name": "ThresholdMajorMerger",
+      "inert": false,
+      "constrained": true,
+      "width_90_fraction": 0.3621711069999478,
+      "width_threshold": 0.7,
+      "degenerate": false,
+      "max_abs_r": 0.06505335648014461,
+      "partners": [],
+      "abs_r": {
+        "SfrEfficiency": 0.016749777450921276,
+        "StarFormingDiskFactor": 0.007001775005433864,
+        "FeedbackReheatingEpsilon": 0.02089847634567685,
+        "FeedbackEjectionEfficiency": 0.06505335648014461,
+        "ReIncorporationFactor": 0.010005330324726367,
+        "RadioModeEfficiency": 0.01758582894615575,
+        "BlackHoleGrowthRate": 0.03662951809517892,
+        "QuasarModeEfficiency": 0.052749622734321676,
+        "RecycleFraction": 0.02072287365674771,
+        "Yield": 0.03173888237540284,
+        "FracZleaveDisk": 0.036176287976057424,
+        "ThresholdSatDisruption": 0.034261542132763015
+      },
+      "r_threshold": 0.5
+    },
+    {
+      "name": "ThresholdSatDisruption",
+      "inert": false,
+      "constrained": true,
+      "width_90_fraction": 0.3535788572973124,
+      "width_threshold": 0.7,
+      "degenerate": false,
+      "max_abs_r": 0.0912020026184486,
+      "partners": [],
+      "abs_r": {
+        "SfrEfficiency": 0.016601554631078982,
+        "StarFormingDiskFactor": 0.02473297606670993,
+        "FeedbackReheatingEpsilon": 0.053548002075911864,
+        "FeedbackEjectionEfficiency": 0.042434804790579296,
+        "ReIncorporationFactor": 0.016531633023740055,
+        "RadioModeEfficiency": 0.0912020026184486,
+        "BlackHoleGrowthRate": 0.02355846339507245,
+        "QuasarModeEfficiency": 0.01286365824651939,
+        "RecycleFraction": 0.09056180232620821,
+        "Yield": 0.006003182225547124,
+        "FracZleaveDisk": 0.08249288815227046,
+        "ThresholdMajorMerger": 0.03426154213276302
+      },
+      "r_threshold": 0.5
+    }
+  ],
+  "constrained": [
+    "SfrEfficiency",
+    "StarFormingDiskFactor",
+    "FeedbackReheatingEpsilon",
+    "FeedbackEjectionEfficiency",
+    "ReIncorporationFactor",
+    "RadioModeEfficiency",
+    "BlackHoleGrowthRate",
+    "QuasarModeEfficiency",
+    "RecycleFraction",
+    "Yield",
+    "FracZleaveDisk",
+    "ThresholdMajorMerger",
+    "ThresholdSatDisruption"
+  ],
+  "agreement": {
+    "best_scores": [
+      162.6804663135909,
+      160.01173964917726,
+      166.52071827271863
+    ],
+    "lowest": 160.01173964917726,
+    "spread": 6.508978623541367,
+    "allowed": 10.000586982458863,
+    "score_margin": 2.0,
+    "score_fraction": 0.05,
+    "scores_agree": true,
+    "parameters": [
+      {
+        "name": "SfrEfficiency",
+        "best_scale_coordinates": [
+          -1.049991465729679,
+          -1.0346357422035481,
+          -1.3468357597138985
+        ],
+        "spread": 0.3122000175103503,
+        "interval_68_width": 0.35727715810919847,
+        "agree": true
+      },
+      {
+        "name": "StarFormingDiskFactor",
+        "best_scale_coordinates": [
+          0.3695481065613111,
+          0.4644104734866169,
+          0.36417412880666655
+        ],
+        "spread": 0.10023634467995035,
+        "interval_68_width": 0.3284477934445509,
+        "agree": true
+      },
+      {
+        "name": "FeedbackReheatingEpsilon",
+        "best_scale_coordinates": [
+          0.515037892143823,
+          0.3703987548061096,
+          0.1492004502310045
+        ],
+        "spread": 0.36583744191281853,
+        "interval_68_width": 0.3322924061227749,
+        "agree": false
+      },
+      {
+        "name": "FeedbackEjectionEfficiency",
+        "best_scale_coordinates": [
+          -0.524319912117293,
+          -0.48590616979888235,
+          -0.546734681584571
+        ],
+        "spread": 0.0608285117856886,
+        "interval_68_width": 0.364812263589148,
+        "agree": true
+      },
+      {
+        "name": "ReIncorporationFactor",
+        "best_scale_coordinates": [
+          -0.8075180843524511,
+          -1.088293685278086,
+          -0.8076396720588265
+        ],
+        "spread": 0.2807756009256349,
+        "interval_68_width": 0.36526175184131915,
+        "agree": true
+      },
+      {
+        "name": "RadioModeEfficiency",
+        "best_scale_coordinates": [
+          -0.9371055070343748,
+          -1.24225123774242,
+          -1.066053780437735
+        ],
+        "spread": 0.3051457307080452,
+        "interval_68_width": 0.38694610719998757,
+        "agree": true
+      },
+      {
+        "name": "BlackHoleGrowthRate",
+        "best_scale_coordinates": [
+          -1.8716311420210552,
+          -1.558474011393412,
+          -1.570200628538061
+        ],
+        "spread": 0.3131571306276433,
+        "interval_68_width": 0.3654323233089114,
+        "agree": true
+      },
+      {
+        "name": "QuasarModeEfficiency",
+        "best_scale_coordinates": [
+          -2.15872888904269,
+          -2.535307115873502,
+          -2.534623932401523
+        ],
+        "spread": 0.37657822683081177,
+        "interval_68_width": 0.4057085657213797,
+        "agree": true
+      },
+      {
+        "name": "RecycleFraction",
+        "best_scale_coordinates": [
+          0.43378286047835996,
+          0.34267214304731103,
+          0.36969521364324287
+        ],
+        "spread": 0.09111071743104893,
+        "interval_68_width": 0.11318986920635221,
+        "agree": true
+      },
+      {
+        "name": "Yield",
+        "best_scale_coordinates": [
+          0.036912954985814046,
+          0.031169236178683522,
+          0.028815543651664742
+        ],
+        "spread": 0.008097411334149304,
+        "interval_68_width": 0.011009874077767517,
+        "agree": true
+      },
+      {
+        "name": "FracZleaveDisk",
+        "best_scale_coordinates": [
+          0.20758383198741723,
+          0.3657533100818688,
+          0.37848994918644385
+        ],
+        "spread": 0.17090611719902662,
+        "interval_68_width": 0.1611730008375781,
+        "agree": false
+      },
+      {
+        "name": "ThresholdMajorMerger",
+        "best_scale_coordinates": [
+          0.3366424187322095,
+          0.35645970564547547,
+          0.3245061073091665
+        ],
+        "spread": 0.03195359833630895,
+        "interval_68_width": 0.10910407660366708,
+        "agree": true
+      },
+      {
+        "name": "ThresholdSatDisruption",
+        "best_scale_coordinates": [
+          0.20586787740885293,
+          0.17398487746832048,
+          0.1467552074565448
+        ],
+        "spread": 0.05911266995230813,
+        "interval_68_width": 0.33545149597043095,
+        "agree": true
+      }
+    ],
+    "agree": false
+  },
+  "failed_runs": {
+    "count": 0,
+    "runs": []
+  },
+  "swarms": [
+    {
+      "seed": 1,
+      "size": 1,
+      "generations": 1,
+      "bounds": [
+        [
+          0.3,
+          0.7
+        ],
+        [
+          0.3,
+          0.7
+        ],
+        [
+          0.3,
+          0.7
+        ],
+        [
+          0.3,
+          0.7
+        ],
+        [
+          0.3,
+          0.7
+        ],
+        [
+          0.3,
+          0.7
+        ],
+        [
+          0.3,
+          0.7
+        ],
+        [
+          0.3,
+          0.7
+        ],
+        [
+          0.3,
+          0.7
+        ],
+        [
+          0.3,
+          0.7
+        ],
+        [
+          0.3,
+          0.7
+        ],
+        [
+          0.3,
+          0.7
+        ],
+        [
+          0.3,
+          0.7
+        ]
+      ],
+      "substeps": 14,
+      "swarm_sha256_12": "d7891518afb9",
+      "sets": [
+        "sw-d7891518afb9-s1-g01"
+      ],
+      "inert_seeds": [
+        2749604155
+      ],
+      "starts": [
+        [
+          0.679577469975106,
+          0.48401805572363843,
+          0.6030915381233165,
+          0.49896907819504754,
+          0.5117248640787081,
+          0.6143142802855229,
+          0.4658623397422683,
+          0.5937934287154917,
+          0.5844571511958999,
+          0.6728238746453512,
+          0.34597305331236206,
+          0.5916060468305238,
+          0.6709695714498239
+        ]
+      ],
+      "best": {
+        "generation": 2,
+        "phase": "polish",
+        "set": "sw-d7891518afb9-s1-p02",
+        "row_id": "sw-d7891518afb9-s1-p02-0007",
+        "unit": {
+          "SfrEfficiency": 0.679577469975106,
+          "StarFormingDiskFactor": 0.48401805572363843,
+          "FeedbackReheatingEpsilon": 0.6030915381233165,
+          "FeedbackEjectionEfficiency": 0.49896907819504754,
+          "ReIncorporationFactor": 0.5117248640787081,
+          "RadioModeEfficiency": 0.6143142802855229,
+          "BlackHoleGrowthRate": 0.4658623397422683,
+          "QuasarModeEfficiency": 0.6017934287154917,
+          "RecycleFraction": 0.5844571511958999,
+          "Yield": 0.6728238746453512,
+          "FracZleaveDisk": 0.34597305331236206,
+          "ThresholdMajorMerger": 0.5916060468305238,
+          "ThresholdSatDisruption": 0.6709695714498239
+        },
+        "physical": {
+          "SfrEfficiency": 0.08912684521742904,
+          "StarFormingDiskFactor": 2.3417908596908665,
+          "FeedbackReheatingEpsilon": 3.2736925656297235,
+          "FeedbackEjectionEfficiency": 0.2990061271678556,
+          "ReIncorporationFactor": 0.15576931699530797,
+          "RadioModeEfficiency": 0.11558314116410302,
+          "BlackHoleGrowthRate": 0.013439058919609415,
+          "QuasarModeEfficiency": 0.006938588164110201,
+          "RecycleFraction": 0.43378286047835996,
+          "Yield": 0.036912954985814046,
+          "FracZleaveDisk": 0.20758383198741723,
+          "ThresholdMajorMerger": 0.3366424187322095,
+          "ThresholdSatDisruption": 1.6064524580616408
+        },
+        "substeps": 14,
+        "key": "d29e1cbc7bf29ee84943420ebb2a415d7240abd81051208bf66fab5fa8ee0ad7",
+        "score": 162.6804663135909,
+        "reason": null
+      },
+      "failed": [],
+      "polish": {
+        "iterations_asked": 1,
+        "iterations": 1,
+        "accepted_steps": 1,
+        "final_mu": 0.0001,
+        "stop": "iterations",
+        "frozen": [],
+        "sets": [
+          "sw-d7891518afb9-s1-p01",
+          "sw-d7891518afb9-s1-p02",
+          "sw-d7891518afb9-s1-p03"
+        ],
+        "inert_seeds": [
+          297086206,
+          4255910803,
+          2780703334
+        ],
+        "evaluations": 15,
+        "runs_made": 14
+      },
+      "history": [
+        {
+          "generation": 1,
+          "phase": "swarm",
+          "set": "sw-d7891518afb9-s1-g01",
+          "row_id": "sw-d7891518afb9-s1-g01-0000",
+          "unit": {
+            "SfrEfficiency": 0.679577469975106,
+            "StarFormingDiskFactor": 0.48401805572363843,
+            "FeedbackReheatingEpsilon": 0.6030915381233165,
+            "FeedbackEjectionEfficiency": 0.49896907819504754,
+            "ReIncorporationFactor": 0.5117248640787081,
+            "RadioModeEfficiency": 0.6143142802855229,
+            "BlackHoleGrowthRate": 0.4658623397422683,
+            "QuasarModeEfficiency": 0.5937934287154917,
+            "RecycleFraction": 0.5844571511958999,
+            "Yield": 0.6728238746453512,
+            "FracZleaveDisk": 0.34597305331236206,
+            "ThresholdMajorMerger": 0.5916060468305238,
+            "ThresholdSatDisruption": 0.6709695714498239
+          },
+          "physical": {
+            "SfrEfficiency": 0.08912684521742904,
+            "StarFormingDiskFactor": 2.3417908596908665,
+            "FeedbackReheatingEpsilon": 3.2736925656297235,
+            "FeedbackEjectionEfficiency": 0.2990061271678556,
+            "ReIncorporationFactor": 0.15576931699530797,
+            "RadioModeEfficiency": 0.11558314116410302,
+            "BlackHoleGrowthRate": 0.013439058919609415,
+            "QuasarModeEfficiency": 0.006762193452579995,
+            "RecycleFraction": 0.43378286047835996,
+            "Yield": 0.036912954985814046,
+            "FracZleaveDisk": 0.20758383198741723,
+            "ThresholdMajorMerger": 0.3366424187322095,
+            "ThresholdSatDisruption": 1.6064524580616408
+          },
+          "substeps": 14,
+          "key": "39fd75bdf93b3399d58a9363fe88f650fda36373fbf092f3848065145aa0de26",
+          "score": 177.1124717042356,
+          "reason": null
+        },
+        {
+          "generation": 1,
+          "phase": "polish",
+          "set": "sw-d7891518afb9-s1-p01",
+          "row_id": "sw-d7891518afb9-s1-p01-0000",
+          "unit": {
+            "SfrEfficiency": 0.679577469975106,
+            "StarFormingDiskFactor": 0.48401805572363843,
+            "FeedbackReheatingEpsilon": 0.6030915381233165,
+            "FeedbackEjectionEfficiency": 0.49896907819504754,
+            "ReIncorporationFactor": 0.5117248640787081,
+            "RadioModeEfficiency": 0.6143142802855229,
+            "BlackHoleGrowthRate": 0.4658623397422683,
+            "QuasarModeEfficiency": 0.5937934287154917,
+            "RecycleFraction": 0.5844571511958999,
+            "Yield": 0.6728238746453512,
+            "FracZleaveDisk": 0.34597305331236206,
+            "ThresholdMajorMerger": 0.5916060468305238,
+            "ThresholdSatDisruption": 0.6709695714498239
+          },
+          "physical": {
+            "SfrEfficiency": 0.08912684521742904,
+            "StarFormingDiskFactor": 2.3417908596908665,
+            "FeedbackReheatingEpsilon": 3.2736925656297235,
+            "FeedbackEjectionEfficiency": 0.2990061271678556,
+            "ReIncorporationFactor": 0.15576931699530797,
+            "RadioModeEfficiency": 0.11558314116410302,
+            "BlackHoleGrowthRate": 0.013439058919609415,
+            "QuasarModeEfficiency": 0.006762193452579995,
+            "RecycleFraction": 0.43378286047835996,
+            "Yield": 0.036912954985814046,
+            "FracZleaveDisk": 0.20758383198741723,
+            "ThresholdMajorMerger": 0.3366424187322095,
+            "ThresholdSatDisruption": 1.6064524580616408
+          },
+          "substeps": 14,
+          "key": "39fd75bdf93b3399d58a9363fe88f650fda36373fbf092f3848065145aa0de26",
+          "score": 177.1124717042356,
+          "reason": null
+        }
+      ]
+    },
+    {
+      "seed": 2,
+      "size": 1,
+      "generations": 1,
+      "bounds": [
+        [
+          0.3,
+          0.7
+        ],
+        [
+          0.3,
+          0.7
+        ],
+        [
+          0.3,
+          0.7
+        ],
+        [
+          0.3,
+          0.7
+        ],
+        [
+          0.3,
+          0.7
+        ],
+        [
+          0.3,
+          0.7
+        ],
+        [
+          0.3,
+          0.7
+        ],
+        [
+          0.3,
+          0.7
+        ],
+        [
+          0.3,
+          0.7
+        ],
+        [
+          0.3,
+          0.7
+        ],
+        [
+          0.3,
+          0.7
+        ],
+        [
+          0.3,
+          0.7
+        ],
+        [
+          0.3,
+          0.7
+        ]
+      ],
+      "substeps": 14,
+      "swarm_sha256_12": "d7891518afb9",
+      "sets": [
+        "sw-d7891518afb9-s2-g01"
+      ],
+      "inert_seeds": [
+        1311118443
+      ],
+      "starts": [
+        [
+          0.6985620068156518,
+          0.5616564434169525,
+          0.48471425338727364,
+          0.5264478985164586,
+          0.3108753289170702,
+          0.3960318584254346,
+          0.6898756226335166,
+          0.3324126080116482,
+          0.35668035761827754,
+          0.529230904467088,
+          0.609588850136448,
+          0.6411492641136886,
+          0.6444913131368872
+        ]
+      ],
+      "best": {
+        "generation": 2,
+        "phase": "polish",
+        "set": "sw-d7891518afb9-s2-p02",
+        "row_id": "sw-d7891518afb9-s2-p02-0000",
+        "unit": {
+          "SfrEfficiency": 0.6905620068156518,
+          "StarFormingDiskFactor": 0.5616564434169525,
+          "FeedbackReheatingEpsilon": 0.48471425338727364,
+          "FeedbackEjectionEfficiency": 0.5264478985164586,
+          "ReIncorporationFactor": 0.3108753289170702,
+          "RadioModeEfficiency": 0.3960318584254346,
+          "BlackHoleGrowthRate": 0.6898756226335166,
+          "QuasarModeEfficiency": 0.3324126080116482,
+          "RecycleFraction": 0.35668035761827754,
+          "Yield": 0.529230904467088,
+          "FracZleaveDisk": 0.609588850136448,
+          "ThresholdMajorMerger": 0.6411492641136886,
+          "ThresholdSatDisruption": 0.6444913131368872
+        },
+        "physical": {
+          "SfrEfficiency": 0.09233455442999904,
+          "StarFormingDiskFactor": 2.9134694832273325,
+          "FeedbackReheatingEpsilon": 2.346382196989834,
+          "FeedbackEjectionEfficiency": 0.326658399756817,
+          "ReIncorporationFactor": 0.08160303561654489,
+          "RadioModeEfficiency": 0.057246476643931475,
+          "BlackHoleGrowthRate": 0.027639233100960562,
+          "QuasarModeEfficiency": 0.002915364654348704,
+          "RecycleFraction": 0.34267214304731103,
+          "Yield": 0.031169236178683522,
+          "FracZleaveDisk": 0.3657533100818688,
+          "ThresholdMajorMerger": 0.35645970564547547,
+          "ThresholdSatDisruption": 1.4927424300152279
+        },
+        "substeps": 14,
+        "key": "9024a6e6bd59230fe301221a4e27a4d44a9fa5aa0bd4131163ddc39638d544cd",
+        "score": 160.01173964917726,
+        "reason": null
+      },
+      "failed": [],
+      "polish": {
+        "iterations_asked": 1,
+        "iterations": 1,
+        "accepted_steps": 1,
+        "final_mu": 0.0001,
+        "stop": "iterations",
+        "frozen": [],
+        "sets": [
+          "sw-d7891518afb9-s2-p01",
+          "sw-d7891518afb9-s2-p02",
+          "sw-d7891518afb9-s2-p03"
+        ],
+        "inert_seeds": [
+          2587130170,
+          264732774,
+          2665643313
+        ],
+        "evaluations": 15,
+        "runs_made": 14
+      },
+      "history": [
+        {
+          "generation": 1,
+          "phase": "swarm",
+          "set": "sw-d7891518afb9-s2-g01",
+          "row_id": "sw-d7891518afb9-s2-g01-0000",
+          "unit": {
+            "SfrEfficiency": 0.6985620068156518,
+            "StarFormingDiskFactor": 0.5616564434169525,
+            "FeedbackReheatingEpsilon": 0.48471425338727364,
+            "FeedbackEjectionEfficiency": 0.5264478985164586,
+            "ReIncorporationFactor": 0.3108753289170702,
+            "RadioModeEfficiency": 0.3960318584254346,
+            "BlackHoleGrowthRate": 0.6898756226335166,
+            "QuasarModeEfficiency": 0.3324126080116482,
+            "RecycleFraction": 0.35668035761827754,
+            "Yield": 0.529230904467088,
+            "FracZleaveDisk": 0.609588850136448,
+            "ThresholdMajorMerger": 0.6411492641136886,
+            "ThresholdSatDisruption": 0.6444913131368872
+          },
+          "physical": {
+            "SfrEfficiency": 0.09474314081652657,
+            "StarFormingDiskFactor": 2.9134694832273325,
+            "FeedbackReheatingEpsilon": 2.346382196989834,
+            "FeedbackEjectionEfficiency": 0.326658399756817,
+            "ReIncorporationFactor": 0.08160303561654489,
+            "RadioModeEfficiency": 0.057246476643931475,
+            "BlackHoleGrowthRate": 0.027639233100960562,
+            "QuasarModeEfficiency": 0.002915364654348704,
+            "RecycleFraction": 0.34267214304731103,
+            "Yield": 0.031169236178683522,
+            "FracZleaveDisk": 0.3657533100818688,
+            "ThresholdMajorMerger": 0.35645970564547547,
+            "ThresholdSatDisruption": 1.4927424300152279
+          },
+          "substeps": 14,
+          "key": "806fe8e233d38af17aac4a5f02a75cafd246545ae56e765b911f8b203d392532",
+          "score": 175.3778172508877,
+          "reason": null
+        },
+        {
+          "generation": 1,
+          "phase": "polish",
+          "set": "sw-d7891518afb9-s2-p01",
+          "row_id": "sw-d7891518afb9-s2-p01-0000",
+          "unit": {
+            "SfrEfficiency": 0.6985620068156518,
+            "StarFormingDiskFactor": 0.5616564434169525,
+            "FeedbackReheatingEpsilon": 0.48471425338727364,
+            "FeedbackEjectionEfficiency": 0.5264478985164586,
+            "ReIncorporationFactor": 0.3108753289170702,
+            "RadioModeEfficiency": 0.3960318584254346,
+            "BlackHoleGrowthRate": 0.6898756226335166,
+            "QuasarModeEfficiency": 0.3324126080116482,
+            "RecycleFraction": 0.35668035761827754,
+            "Yield": 0.529230904467088,
+            "FracZleaveDisk": 0.609588850136448,
+            "ThresholdMajorMerger": 0.6411492641136886,
+            "ThresholdSatDisruption": 0.6444913131368872
+          },
+          "physical": {
+            "SfrEfficiency": 0.09474314081652657,
+            "StarFormingDiskFactor": 2.9134694832273325,
+            "FeedbackReheatingEpsilon": 2.346382196989834,
+            "FeedbackEjectionEfficiency": 0.326658399756817,
+            "ReIncorporationFactor": 0.08160303561654489,
+            "RadioModeEfficiency": 0.057246476643931475,
+            "BlackHoleGrowthRate": 0.027639233100960562,
+            "QuasarModeEfficiency": 0.002915364654348704,
+            "RecycleFraction": 0.34267214304731103,
+            "Yield": 0.031169236178683522,
+            "FracZleaveDisk": 0.3657533100818688,
+            "ThresholdMajorMerger": 0.35645970564547547,
+            "ThresholdSatDisruption": 1.4927424300152279
+          },
+          "substeps": 14,
+          "key": "806fe8e233d38af17aac4a5f02a75cafd246545ae56e765b911f8b203d392532",
+          "score": 175.3778172508877,
+          "reason": null
+        }
+      ]
+    },
+    {
+      "seed": 3,
+      "size": 1,
+      "generations": 1,
+      "bounds": [
+        [
+          0.3,
+          0.7
+        ],
+        [
+          0.3,
+          0.7
+        ],
+        [
+          0.3,
+          0.7
+        ],
+        [
+          0.3,
+          0.7
+        ],
+        [
+          0.3,
+          0.7
+        ],
+        [
+          0.3,
+          0.7
+        ],
+        [
+          0.3,
+          0.7
+        ],
+        [
+          0.3,
+          0.7
+        ],
+        [
+          0.3,
+          0.7
+        ],
+        [
+          0.3,
+          0.7
+        ],
+        [
+          0.3,
+          0.7
+        ],
+        [
+          0.3,
+          0.7
+        ],
+        [
+          0.3,
+          0.7
+        ]
+      ],
+      "substeps": 14,
+      "swarm_sha256_12": "d7891518afb9",
+      "sets": [
+        "sw-d7891518afb9-s3-g01"
+      ],
+      "inert_seeds": [
+        3451799802
+      ],
+      "starts": [
+        [
+          0.46723338357457134,
+          0.47961982087146715,
+          0.3036785035495312,
+          0.48293493557932066,
+          0.5036378877380775,
+          0.5220726443044098,
+          0.6814871245063411,
+          0.3329013153007599,
+          0.4242380341081072,
+          0.47038859129161853,
+          0.6308165819774064,
+          0.5612652682729163,
+          0.6218775616802299
+        ]
+      ],
+      "best": {
+        "generation": 2,
+        "phase": "polish",
+        "set": "sw-d7891518afb9-s3-p02",
+        "row_id": "sw-d7891518afb9-s3-p02-0004",
+        "unit": {
+          "SfrEfficiency": 0.46723338357457134,
+          "StarFormingDiskFactor": 0.47961982087146715,
+          "FeedbackReheatingEpsilon": 0.3036785035495312,
+          "FeedbackEjectionEfficiency": 0.48293493557932066,
+          "ReIncorporationFactor": 0.5116378877380775,
+          "RadioModeEfficiency": 0.5220726443044098,
+          "BlackHoleGrowthRate": 0.6814871245063411,
+          "QuasarModeEfficiency": 0.3329013153007599,
+          "RecycleFraction": 0.4242380341081072,
+          "Yield": 0.47038859129161853,
+          "FracZleaveDisk": 0.6308165819774064,
+          "ThresholdMajorMerger": 0.5612652682729163,
+          "ThresholdSatDisruption": 0.6218775616802299
+        },
+        "physical": {
+          "SfrEfficiency": 0.04499499835622884,
+          "StarFormingDiskFactor": 2.3129919900833547,
+          "FeedbackReheatingEpsilon": 1.4099394110353844,
+          "FeedbackEjectionEfficiency": 0.2839653294599833,
+          "ReIncorporationFactor": 0.155725712980552,
+          "RadioModeEfficiency": 0.0858907152981733,
+          "BlackHoleGrowthRate": 0.026902916981438606,
+          "QuasarModeEfficiency": 0.0029199543888123298,
+          "RecycleFraction": 0.36969521364324287,
+          "Yield": 0.028815543651664742,
+          "FracZleaveDisk": 0.37848994918644385,
+          "ThresholdMajorMerger": 0.3245061073091665,
+          "ThresholdSatDisruption": 1.40202322347594
+        },
+        "substeps": 14,
+        "key": "b543d84199011279fcf921cbd7d7b2288b47b20f53f599ed2bc66df24f7dfa37",
+        "score": 166.52071827271863,
+        "reason": null
+      },
+      "failed": [],
+      "polish": {
+        "iterations_asked": 1,
+        "iterations": 1,
+        "accepted_steps": 1,
+        "final_mu": 0.0001,
+        "stop": "iterations",
+        "frozen": [],
+        "sets": [
+          "sw-d7891518afb9-s3-p01",
+          "sw-d7891518afb9-s3-p02",
+          "sw-d7891518afb9-s3-p03"
+        ],
+        "inert_seeds": [
+          283124244,
+          1221903086,
+          3224542176
+        ],
+        "evaluations": 15,
+        "runs_made": 14
+      },
+      "history": [
+        {
+          "generation": 1,
+          "phase": "swarm",
+          "set": "sw-d7891518afb9-s3-g01",
+          "row_id": "sw-d7891518afb9-s3-g01-0000",
+          "unit": {
+            "SfrEfficiency": 0.46723338357457134,
+            "StarFormingDiskFactor": 0.47961982087146715,
+            "FeedbackReheatingEpsilon": 0.3036785035495312,
+            "FeedbackEjectionEfficiency": 0.48293493557932066,
+            "ReIncorporationFactor": 0.5036378877380775,
+            "RadioModeEfficiency": 0.5220726443044098,
+            "BlackHoleGrowthRate": 0.6814871245063411,
+            "QuasarModeEfficiency": 0.3329013153007599,
+            "RecycleFraction": 0.4242380341081072,
+            "Yield": 0.47038859129161853,
+            "FracZleaveDisk": 0.6308165819774064,
+            "ThresholdMajorMerger": 0.5612652682729163,
+            "ThresholdSatDisruption": 0.6218775616802299
+          },
+          "physical": {
+            "SfrEfficiency": 0.04499499835622884,
+            "StarFormingDiskFactor": 2.3129919900833547,
+            "FeedbackReheatingEpsilon": 1.4099394110353844,
+            "FeedbackEjectionEfficiency": 0.2839653294599833,
+            "ReIncorporationFactor": 0.15176681074145898,
+            "RadioModeEfficiency": 0.0858907152981733,
+            "BlackHoleGrowthRate": 0.026902916981438606,
+            "QuasarModeEfficiency": 0.0029199543888123298,
+            "RecycleFraction": 0.36969521364324287,
+            "Yield": 0.028815543651664742,
+            "FracZleaveDisk": 0.37848994918644385,
+            "ThresholdMajorMerger": 0.3245061073091665,
+            "ThresholdSatDisruption": 1.40202322347594
+          },
+          "substeps": 14,
+          "key": "a5c3ba97daea88d08843661c61683d9d58376db52a3ca9652290770e2e75394f",
+          "score": 170.8495352749129,
+          "reason": null
+        },
+        {
+          "generation": 1,
+          "phase": "polish",
+          "set": "sw-d7891518afb9-s3-p01",
+          "row_id": "sw-d7891518afb9-s3-p01-0000",
+          "unit": {
+            "SfrEfficiency": 0.46723338357457134,
+            "StarFormingDiskFactor": 0.47961982087146715,
+            "FeedbackReheatingEpsilon": 0.3036785035495312,
+            "FeedbackEjectionEfficiency": 0.48293493557932066,
+            "ReIncorporationFactor": 0.5036378877380775,
+            "RadioModeEfficiency": 0.5220726443044098,
+            "BlackHoleGrowthRate": 0.6814871245063411,
+            "QuasarModeEfficiency": 0.3329013153007599,
+            "RecycleFraction": 0.4242380341081072,
+            "Yield": 0.47038859129161853,
+            "FracZleaveDisk": 0.6308165819774064,
+            "ThresholdMajorMerger": 0.5612652682729163,
+            "ThresholdSatDisruption": 0.6218775616802299
+          },
+          "physical": {
+            "SfrEfficiency": 0.04499499835622884,
+            "StarFormingDiskFactor": 2.3129919900833547,
+            "FeedbackReheatingEpsilon": 1.4099394110353844,
+            "FeedbackEjectionEfficiency": 0.2839653294599833,
+            "ReIncorporationFactor": 0.15176681074145898,
+            "RadioModeEfficiency": 0.0858907152981733,
+            "BlackHoleGrowthRate": 0.026902916981438606,
+            "QuasarModeEfficiency": 0.0029199543888123298,
+            "RecycleFraction": 0.36969521364324287,
+            "Yield": 0.028815543651664742,
+            "FracZleaveDisk": 0.37848994918644385,
+            "ThresholdMajorMerger": 0.3245061073091665,
+            "ThresholdSatDisruption": 1.40202322347594
+          },
+          "substeps": 14,
+          "key": "a5c3ba97daea88d08843661c61683d9d58376db52a3ca9652290770e2e75394f",
+          "score": 170.8495352749129,
+          "reason": null
+        }
+      ]
+    }
+  ],
+  "manifest": "benchmarks/ is outside the store's manifest (runs/ and designs/); this file records the SHA-256 of the spec, fit-definition, region, posterior and draws files"
+}

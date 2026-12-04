@@ -1,0 +1,13 @@
+quantity: "black hole mass against spheroid mass, individual galaxies (log10)"
+paper: "Scott+2013 (75), Davis+2019 (41) and Sahu+2019 (41), as the file header states them"
+source: "SAGEswarm 89ff292 (MIT licence) data/bhbm_obs_combined.csv; a compilation, as its header says rebuilt by build_bhbm_obs_combined.py, so not a primary table"
+redshift: not stated
+columns:
+  - {name: log10_msph, kind: number, units: Msun, h_power: not stated, log: true}
+  - {name: log10_mbh, kind: number, units: Msun, h_power: not stated, log: true}
+  - {name: err_msph, kind: number, units: not stated, h_power: not stated, log: not stated}
+  - {name: err_mbh, kind: number, units: not stated, h_power: not stated, log: not stated}
+table_h: not stated
+imf: not stated
+errors: "per-galaxy uncertainties; level not stated"
+checked: "not checked: the paper was not consulted"

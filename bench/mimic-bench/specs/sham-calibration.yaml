@@ -1,0 +1,85 @@
+# Calibration spec: sham on the real micro-Uchuu horizontal box, against its own analytic target.
+#
+# SECOND-PACKAGE AND MODULARITY CHECK (D9): NO RESULT IS QUOTED. This spec exists to run the
+# bench's whole chain on a package with no galaxy physics, under the horizontal driver, against an
+# analytic target named by an extension file, with a small design; nothing it produces is a
+# calibration of sham or a statement about its target.
+#
+# Read by mimic_bench.calibration_spec.load_calibration_spec, which checks every entry against
+# the repository: the template, models/sham/parameter_ranges.yaml, the simulation's metadata
+# (simulations/micro-uchuu-horizontal/simulation_info.yaml and the scale-factor list it names)
+# and the extension file below. Scalars follow YAML 1.2 (only true/false are booleans).
+#
+# Snapshot 49 is the last of simulations/micro-uchuu-horizontal/micro-uchuu.a_list (a = 0.99951,
+# z = 0.0005), the template's one output epoch.
+
+# --- What is run -------------------------------------------------------------------------
+model: sham
+simulation: micro-uchuu-horizontal
+template: models/sham/input/sham_micro-uchuu-horizontal.yaml
+
+# The whole box: files 0-3 of 0-3, a volume of 100^3 (Mpc/h)^3. The tree type is
+# horizontal_hdf5, whose reader reads every snapshot file whatever the file range, so the loader
+# refuses any other box.
+box:
+  first_file: 0
+  last_file: 3
+
+# No substeps: SubSteps is held at the template's value (1).
+
+# --- What is varied ----------------------------------------------------------------------
+# The searched parameters (the target function's five coefficients), their ranges and scales are
+# models/sham/parameter_ranges.yaml's; the four it holds stay at the template's values. The
+# package has no switches.
+parameters:
+  from_metadata: true
+  overrides: []
+
+# A design coordinate that is never written to a run file, so any response the emulator finds
+# to it measures the emulator, not the model.
+inert_control:
+  name: InertControl
+  range: [0.1, 10]
+  scale: log
+
+extensions:
+  - bench/mimic-bench/specs/extensions/double_schechter.py
+
+# --- What each run is reduced to, and compared with ------------------------------------------
+statistics:
+  - name: smf_z0
+    kind: mass_function
+    property: StellarMass
+    snapshots: [49]
+    bins:
+      # Model coordinates, log10 of h-free Msun (an analytic target's edges are declared in model
+      # coordinates): from the template's mass floor, 10^8, to the published fit's upper
+      # validity, 10^11.5, in 0.25 dex bins.
+      edges: [8.0, 8.25, 8.5, 8.75, 9.0, 9.25, 9.5, 9.75, 10.0, 10.25, 10.5, 10.75, 11.0, 11.25,
+              11.5]
+    target:
+      kind: analytic
+      function: double_schechter
+      # The template's coefficients (the published values), h_obs = ShamTargetHubble's template
+      # value and h_sim = the simulation's hubble_h; the function converts the coefficients to
+      # h_sim as models/sham/README.md states.
+      params:
+        log_mstar: 10.66
+        phi1: 3.96e-3
+        alpha1: -0.35
+        phi2: 0.79e-3
+        alpha2: -1.47
+        h_obs: 0.7
+        h_sim: 0.6774
+      label: "Baldry et al. (2012) GAMA z < 0.06 double Schechter stellar mass function, per dex"
+      note: "sham's template coefficients at h_obs 0.7, converted to micro-Uchuu's h 0.6774"
+
+# --- The design and the store --------------------------------------------------------------
+design:
+  seed: 20261125
+  sets:
+    - {name: design, size: 32}
+    - {name: validation, size: 16}
+
+# Declared here; populated by the run command.
+store: /Volumes/Scratch/calibration-campaign/workspace/store/sham-micro-uchuu-horizontal
