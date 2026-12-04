@@ -25,9 +25,13 @@ exact means and variances) over test_target_kinds' analytic fixture spec (search
   depends on it, constrained where a column responds to it; the starts' inert draws, their
   fallback to the region's value and the refusal when fewer than half keep a draw; its optional
   truth; and its classification, which never makes a searched parameter degenerate;
-* the step limit's default, 60,000, unchanged, and the stopping rule on a curved ridge whose tau
-  lies beyond the default's reach at 56 walkers: given the steps its tau needs it converges, and
-  a 20,000-step limit falls short;
+* the stop rule: the convergence gate on its own (a split R-hat above 1.1 or unavailable, or a
+  chain shorter than 50 tau, is a shortfall named as such), a two-mode target whose walkers never
+  cross between the modes reported not converged by its split R-hat, a curved ridge whose chain
+  length binds (it converges at 50 tau and would stop near 18 tau on the ESS alone, where it is now
+  short), the checks' geometric spacing on views of the chain, and the step limit's default,
+  300,000, covering 100 tau up to tau 3,000;
+* the stored draws thinned to at most 30,000 steps, the chain and its log posterior alike;
 * the starts (too few distinct ones refused) and ``region --posterior`` on test_validation's
   fixture store: its files, identities, settings, seeds, shortfall and truth, its format-2 layout,
   its convergence diagnostics (the estimator, each coordinate's split R-hat and chain length in
@@ -56,6 +60,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import mimic_bench.benchmark as benchmark_module  # noqa: E402
 import mimic_bench.cli as cli  # noqa: E402
+import mimic_bench.posterior as posterior_module  # noqa: E402
 import mimic_bench.region as region_module  # noqa: E402
 import mimic_bench.report as report_module  # noqa: E402
 import test_region  # noqa: E402
@@ -72,14 +77,23 @@ from mimic_bench.posterior import (  # noqa: E402
     ABOVE,
     AGREE,
     BELOW,
+    CHECK_FACTOR,
+    DEFAULT_BURN,
     DEFAULT_MAX_STEPS,
     EMPTY_PRIOR,
     FORMAT_VERSION,
     INSIDE,
+    LENGTH_SHORT,
+    MAX_STORED_STEPS,
+    MIN_CHAIN_TAUS,
     POSTERIOR_JSON,
     POSTERIOR_NPZ,
+    RHAT_MAX,
+    RHAT_SHORT,
+    RHAT_UNAVAILABLE,
     SPLIT,
     WINDOW_C,
+    Autocorrelation,
     Chain,
     Draws,
     Interval,
@@ -99,6 +113,7 @@ from mimic_bench.posterior import (  # noqa: E402
     log_likelihood,
     log_prior,
     posterior_document,
+    posterior_npz_bytes,
     prior_region,
     refuse_format,
     report_posterior,
@@ -678,6 +693,9 @@ class TestGaussianSampler(GaussianCase):
         self.assertTrue(result.non_implausible.all())
         self.assertEqual(chain.stopped, "converged", chain.shortfalls)
         self.assertTrue(chain.converged)
+        tau = float(chain.autocorrelation.tau.max())
+        self.assertGreaterEqual(chain.chain.shape[0], MIN_CHAIN_TAUS * tau)
+        self.assertLessEqual(float(split_rhat(chain.chain).max()), RHAT_MAX)
         self.assertGreater(chain.accepted, 0.2)
         n_eff = float(chain.autocorrelation.ess.min())
         self.assertGreaterEqual(n_eff, 1000)
@@ -1397,56 +1415,286 @@ class TestPosteriorDocumentInvariant(unittest.TestCase):
         self.assertIn("do not end in the one inert coordinate", str(caught.exception))
 
 
-# The step limit.
+# The stop rule, the step limit and the stored draws.
+
+
+def gate(rhat, steps=1000, walkers=56) -> tuple[tuple, Chain]:
+    """Two coordinates whose window is found with tau 10: at ``steps`` retained steps of
+    ``walkers`` walkers the ESS is ``steps x walkers / 10`` (5,600 at the defaults, above the
+    target 1,000) and the chain ``steps / 10`` tau long (100, above 50). Returns the shortfalls
+    with the split R-hat ``rhat`` and a chain of those steps that records them."""
+    correlation = Autocorrelation(
+        tau=np.array([10.0, 10.0]),
+        window=np.array([50, 50]),
+        window_found=np.array([True, True]),
+        draws=steps * walkers,
+        c=WINDOW_C,
+    )
+    short = shortfalls(correlation, 1000, np.asarray(rhat, dtype=np.float64), steps)
+    chain = Chain(
+        chain=np.broadcast_to(np.zeros((1, walkers, 2)), (steps, walkers, 2)),
+        log_prob=np.zeros((steps, walkers)),
+        steps=2 * steps,
+        burn=steps,
+        accepted=0.5,
+        autocorrelation=correlation,
+        shortfalls=short,
+        settings=SamplerSettings(walkers=walkers, min_draws=1000),
+        stopped="max_steps",
+        rhat=np.asarray(rhat, dtype=np.float64),
+    )
+    return short, chain
+
+
+class TestConvergenceGate(unittest.TestCase):
+    """The convergence conditions on their own (:func:`shortfalls` given the split R-hat and the
+    retained steps), on a correlation that meets the ESS target and the 50 tau length."""
+
+    def test_known_bad_a_split_rhat_of_1_3_is_the_only_shortfall(self):
+        short, chain = gate([1.3, 1.0])
+        self.assertEqual([(entry.index, entry.kinds) for entry in short], [(0, (RHAT_SHORT,))])
+        self.assertEqual(short[0].reason(1000), "split R-hat 1.3000 above 1.1")
+        self.assertFalse(chain.converged)
+        self.assertFalse(chain.draws_short)
+
+    def test_known_good_a_split_rhat_of_1_05_converges(self):
+        short, chain = gate([1.05, 1.0])
+        self.assertEqual(short, ())
+        self.assertTrue(chain.converged)
+
+    def test_known_bad_an_unavailable_split_rhat_is_a_shortfall(self):
+        short, chain = gate([math.nan, 1.0])
+        self.assertEqual(
+            [(entry.index, entry.kinds) for entry in short], [(0, (RHAT_UNAVAILABLE,))]
+        )
+        self.assertIn("split R-hat unavailable", short[0].reason(1000))
+        self.assertFalse(chain.converged)
+
+    def test_known_bad_a_chain_of_40_tau_is_short_by_its_length_only(self):
+        """400 steps of 56 walkers: ESS 2,240 (above 1,000) and 22,400 draws (above the minimum
+        1,000), but 40 tau."""
+        short, chain = gate([1.0, 1.0], steps=400)
+        self.assertEqual([entry.kinds for entry in short], [(LENGTH_SHORT,)] * 2)
+        self.assertEqual(short[0].reason(1000), "chain length 40 tau, below 50 tau")
+        self.assertFalse(chain.converged)
+        self.assertFalse(chain.draws_short)
+
+    def test_the_conditions_are_recorded(self):
+        """posterior.json's settings record both thresholds and the checks' spacing, and each
+        shortfall its kinds."""
+        settings = SamplerSettings().as_json(3)
+        self.assertEqual(
+            (settings["min_chain_taus"], settings["rhat_max"], settings["check_factor"]),
+            (50, 1.1, 1.25),
+        )
+        self.assertEqual(settings["max_stored_steps"], 30_000)
+        self.assertIn("check_factor", settings["check_rule"])
+        _, chain = gate([1.3, math.nan], steps=400)
+        convergence = convergence_json(chain, ("Alpha", "Inert"), 1)
+        self.assertEqual(
+            convergence["shortfall"],
+            [
+                {
+                    "name": "Alpha",
+                    "reason": "chain length 40 tau, below 50 tau; split R-hat 1.3000 above 1.1",
+                    "kinds": [LENGTH_SHORT, RHAT_SHORT],
+                },
+                {
+                    "name": "Inert",
+                    "reason": "chain length 40 tau, below 50 tau; split R-hat unavailable (half "
+                    "of a walker's retained chain never moves, or fewer than 4 steps are "
+                    "retained)",
+                    "kinds": [LENGTH_SHORT, RHAT_UNAVAILABLE],
+                },
+            ],
+        )
+        self.assertEqual(convergence["stored_thinning"], 1)
+
+
+def two_modes(X: np.ndarray) -> np.ndarray:
+    """log p of two well separated Gaussians in two dimensions, masses 0.9 and 0.1, sd 0.5,
+    centred 16 sd apart at (-4, 0) and (4, 0)."""
+    first = -0.5 * np.sum((X - [-4.0, 0.0]) ** 2, axis=1) / 0.25 + math.log(0.9)
+    second = -0.5 * np.sum((X - [4.0, 0.0]) ** 2, axis=1) / 0.25 + math.log(0.1)
+    return np.logaddexp(first, second)
+
+
+class TestTwoModes(unittest.TestCase):
+    """Eight walkers started four in each mode of :func:`two_modes`. The stretch move takes a
+    walker X_k to X_j + z (X_k - X_j) with z in [1/2, 2], so it never lands near its partner X_j:
+    with walkers in both modes, none crosses, and the draws split 50/50 where the masses are
+    90/10. Within each mode every walker looks well mixed; only the between-walker split R-hat
+    (about 9 here) shows the walkers disagree. Under 1 s on the development machine."""
+
+    def test_known_bad_walkers_kept_in_their_modes_are_not_converged(self):
+        rng = np.random.default_rng(1)
+        starts = np.concatenate(
+            [
+                [-4.0, 0.0] + 0.5 * rng.normal(size=(4, 2)),
+                [4.0, 0.0] + 0.5 * rng.normal(size=(4, 2)),
+            ]
+        )
+        settings = SamplerSettings(walkers=8, ess=100, min_draws=1000, max_steps=4000)
+        chain = stretch_sampler(two_modes, starts, 8, 0, settings)
+        side = chain.chain[:, :, 0] > 0
+        self.assertTrue(np.all(side == side[0]))  # no walker ever changes mode
+        self.assertEqual(float(side.mean()), 0.5)
+        self.assertFalse(chain.converged)
+        self.assertEqual(chain.stopped, "max_steps")
+        short = {entry.index: entry for entry in chain.shortfalls}
+        self.assertIn(RHAT_SHORT, short[0].kinds)
+        self.assertIn("split R-hat", short[0].reason(100))
+        self.assertGreater(float(chain.rhat[0]), RHAT_MAX)
 
 
 def banana(X: np.ndarray) -> np.ndarray:
-    """log p of a curved ridge: x ~ N(0, 1), y = 2 x^2 + N(0, 0.1^2). Its curvature is what the
-    affine-invariant stretch move cannot undo, so its tau is long (a Gaussian's conditioning,
-    any covariance, would barely change it)."""
+    """log p of a curved ridge: x ~ N(0, 1), y = x^2 + N(0, 0.3^2). Its curvature is what the
+    affine-invariant stretch move cannot undo, so its tau is long (about 220 steps at 56 walkers;
+    a Gaussian's conditioning, any covariance, would barely change it)."""
     x, y = X[:, 0], X[:, 1]
-    return -0.5 * x**2 - 0.5 * ((y - 2.0 * x * x) / 0.1) ** 2
+    return -0.5 * x**2 - 0.5 * ((y - x * x) / 0.3) ** 2
 
 
 class TestStepLimit(unittest.TestCase):
-    """The step limit's default and the unchanged stopping rule, on a fake likelihood (no emulator):
-    :func:`banana` with 56 walkers (4 x 14, the posterior's walkers for 13 searched parameters and
-    the inert coordinate, fixed explicitly since the window scales with them). With half the
-    steps retained, ESS = 56 x steps / 2 / tau, so ESS 1,000 is reached by 150,000 steps when tau
-    < 4,200, by the default 60,000 only when tau < 1,680 and by 20,000 only when tau < 560. The
-    ridge's tau lies beyond the default's reach (measured about 2,080 and 2,270 at the stop, 82,000
-    steps), so the converging run is given 150,000 steps, checked every 2,000 (fewer re-analyses
-    of the whole retained chain, the same rule); the precondition asserts its tau lies between the
-    default's reach and the run's. Each run takes under 10 s (about 6 s and 1 s on the development
-    machine)."""
+    """The stop rule on :func:`banana` with 56 walkers (4 x 14, the posterior's walkers for 13
+    searched parameters and the inert coordinate), the ESS target 1,000 and a minimum of 1,000
+    draws. With half the steps retained the ESS reaches 1,000 at ``2,000 tau / 56``, about 36 tau
+    of steps (18 retained), and 50 tau retained needs 100 tau of steps: the chain length binds
+    first. Measured on the development machine: tau about 220, converged at 24,000 steps (54 tau
+    retained) in about 1 s; on the ESS alone (the length rule set to 0) it would stop at 6,000
+    steps, 18 tau. The default limit's sufficiency rests on the arithmetic in
+    :data:`mimic_bench.posterior.DEFAULT_MAX_STEPS`, checked here."""
 
     WALKERS = 56
+    SETTINGS = SamplerSettings(walkers=WALKERS, ess=1000, min_draws=1000, max_steps=100_000)
 
-    def starts(self) -> np.ndarray:
+    def run_ridge(self, settings=SETTINGS) -> Chain:
         rng = np.random.default_rng(100)
         x = rng.normal(0.0, 1.0, self.WALKERS)
-        return np.column_stack([x, 2.0 * x * x + rng.normal(0.0, 0.1, self.WALKERS)])
+        starts = np.column_stack([x, x * x + rng.normal(0.0, 0.3, self.WALKERS)])
+        return stretch_sampler(banana, starts, self.WALKERS, 0, settings)
 
-    def test_known_good_converges_given_the_steps_its_tau_needs(self):
-        self.assertEqual(DEFAULT_MAX_STEPS, 60_000)
-        self.assertEqual(SamplerSettings().max_steps, 60_000)
-        settings = SamplerSettings(walkers=self.WALKERS, max_steps=150_000, chunk=2_000)
-        chain = stretch_sampler(banana, self.starts(), self.WALKERS, 0, settings)
-        tau = float(np.max(chain.autocorrelation.tau))
-        self.assertTrue(1_680 < tau < 4_200, tau)  # the precondition: the window
-        self.assertEqual(chain.stopped, "converged")
+    def test_known_good_the_default_covers_100_tau_up_to_3000(self):
+        """Every step counts and the first half is burned, so 50 tau retained is 100 tau of
+        steps: 300,000 steps cover tau 3,000, and the two largest tau the docstring names (1,722
+        and 2,657) need about 172,000 and 266,000."""
+        self.assertEqual(DEFAULT_MAX_STEPS, 300_000)
+        self.assertEqual(SamplerSettings().max_steps, 300_000)
+        self.assertEqual((MIN_CHAIN_TAUS, DEFAULT_BURN), (50, 0.5))
+        steps_per_tau = MIN_CHAIN_TAUS / (1 - DEFAULT_BURN)
+        self.assertEqual(steps_per_tau * 3_000, DEFAULT_MAX_STEPS)
+        for tau, steps in ((1_722, 172_200), (2_657, 265_700)):
+            self.assertEqual(steps_per_tau * tau, steps)
+            self.assertLess(steps, DEFAULT_MAX_STEPS)
+
+    def test_known_good_the_chain_length_binds_and_converges(self):
+        chain = self.run_ridge()
+        self.assertEqual(chain.stopped, "converged", chain.shortfalls)
         self.assertTrue(chain.converged)
-        self.assertTrue(DEFAULT_MAX_STEPS < chain.steps < 150_000, chain.steps)
-        self.assertEqual(chain.steps % settings.chunk, 0)  # stopped at a chunk's check
+        tau = float(chain.autocorrelation.tau.max())
+        self.assertTrue(100 < tau < 1_000, tau)  # the precondition: a long tau
+        self.assertGreaterEqual(chain.chain.shape[0], MIN_CHAIN_TAUS * tau)
+        self.assertLessEqual(float(split_rhat(chain.chain).max()), RHAT_MAX)
         self.assertTrue(np.all(chain.autocorrelation.ess >= 1000), chain.autocorrelation.ess)
+        with mock.patch.object(posterior_module, "MIN_CHAIN_TAUS", 0):
+            early = self.run_ridge()
+        self.assertEqual(early.stopped, "converged")
+        self.assertLess(early.steps, chain.steps)
+        self.assertLess(early.chain.shape[0], 25 * float(early.autocorrelation.tau.max()))
 
-    def test_known_bad_the_old_limit_falls_short(self):
-        settings = SamplerSettings(walkers=self.WALKERS, max_steps=20_000)
-        chain = stretch_sampler(banana, self.starts(), self.WALKERS, 0, settings)
-        self.assertEqual((chain.stopped, chain.steps), ("max_steps", 20_000))
+    def test_known_bad_a_chain_shorter_than_50_tau_is_not_converged(self):
+        """Stopped at the steps where the ESS alone would have converged: the ESS target and the
+        minimum draws are met, the split R-hat too, and the chain-length shortfall is the only
+        one, named as such."""
+        with mock.patch.object(posterior_module, "MIN_CHAIN_TAUS", 0):
+            early = self.run_ridge()
+        chain = self.run_ridge(replace(self.SETTINGS, max_steps=early.steps))
+        self.assertEqual((chain.stopped, chain.steps), ("max_steps", early.steps))
         self.assertFalse(chain.converged)
+        self.assertFalse(chain.draws_short)
+        self.assertTrue(np.all(chain.autocorrelation.ess >= 1000), chain.autocorrelation.ess)
         self.assertTrue(chain.shortfalls)
-        self.assertTrue(any(entry.ess < 1000 for entry in chain.shortfalls))
+        for entry in chain.shortfalls:
+            self.assertEqual(entry.kinds, (LENGTH_SHORT,))
+            self.assertRegex(entry.reason(1000), r"^chain length [0-9.]+ tau, below 50 tau$")
+
+    def test_checks_are_spaced_geometrically_on_views_of_the_chain(self):
+        """A chain that never converges (its minimum draws out of reach) is checked after its
+        first chunk, then at the end of the first chunk at least 1.25 times the steps of the last
+        check and a chunk after it, and at the step limit; every check analyses a view of the
+        chain, never a copy (the retained steps are steps / 2)."""
+        settings = SamplerSettings(walkers=8, ess=10, min_draws=10**9, max_steps=10_000)
+        checked = []
+
+        def spy(chain, *args, **kwargs):
+            checked.append((chain.shape[0], chain.flags.owndata, chain.base is not None))
+            return autocorrelation(chain, *args, **kwargs)
+
+        starts = np.random.default_rng(2).normal(size=(8, 2))
+        with mock.patch.object(posterior_module, "autocorrelation", side_effect=spy):
+            chain = stretch_sampler(lambda X: -0.5 * np.sum(X * X, axis=1), starts, 8, 0, settings)
+        expected, steps = [], settings.chunk
+        while True:
+            expected.append(steps)
+            if steps >= settings.max_steps:
+                break
+            due = max(steps + settings.chunk, math.ceil(CHECK_FACTOR * steps))
+            steps = min(settings.max_steps, settings.chunk * math.ceil(due / settings.chunk))
+        self.assertEqual(expected[:9], [500, 1000, 1500, 2000, 2500, 3500, 4500, 6000, 7500])
+        self.assertEqual([length for length, _, _ in checked], [s // 2 for s in expected])
+        self.assertTrue(all(not owned and view for _, owned, view in checked), checked)
+        self.assertEqual((chain.stopped, chain.steps), ("max_steps", 10_000))
+
+
+class TestStoredThinning(unittest.TestCase):
+    """``posterior-draws.npz`` stores at most 30,000 retained steps, every k-th with ``k =
+    ceil(retained / 30,000)``, the chain and its log posterior taking the same steps."""
+
+    @staticmethod
+    def chain_of(steps, walkers=2, dimension=1) -> Chain:
+        values = np.arange(steps * walkers * dimension, dtype=np.float64)
+        correlation = Autocorrelation(
+            np.ones(dimension), np.ones(dimension, dtype=np.int64), np.ones(dimension, bool), 1, 5.0
+        )
+        return Chain(
+            chain=values.reshape(steps, walkers, dimension),
+            log_prob=-values[: steps * walkers].reshape(steps, walkers),
+            steps=2 * steps,
+            burn=steps,
+            accepted=0.5,
+            autocorrelation=correlation,
+            shortfalls=(),
+            settings=SamplerSettings(),
+            stopped="converged",
+        )
+
+    def test_known_good_every_kth_step_of_the_chain_and_its_log_posterior(self):
+        summary = SimpleNamespace(pairs=(), histograms=np.zeros((0, 2, 2)))
+        for steps, k in ((30_000, 1), (30_001, 2), (61_000, 3)):
+            with self.subTest(steps=steps):
+                chain = self.chain_of(steps)
+                self.assertEqual(chain.stored_thinning, k)
+                stored = np.load(io.BytesIO(posterior_npz_bytes(chain, summary)))
+                self.assertLessEqual(stored["chain"].shape[0], MAX_STORED_STEPS)
+                np.testing.assert_array_equal(stored["chain"], chain.chain[::k])
+                np.testing.assert_array_equal(stored["log_prob"], chain.log_prob[::k])
+                self.assertEqual(convergence_json(chain, ("Alpha",))["stored_thinning"], k)
+
+    def test_the_draws_file_at_the_default_limit_from_shapes(self):
+        """At 300,000 steps half are retained, 150,000, stored every 5th: 30,000 steps of 56
+        walkers and 14 coordinates, 188,160,000 bytes of chain (and 13,440,000 of log posterior),
+        as a chain retaining 30,000 steps stored before."""
+        retained = int(DEFAULT_MAX_STEPS * (1 - DEFAULT_BURN))
+        chain = replace(
+            self.chain_of(1),
+            chain=np.broadcast_to(np.zeros((1, 56, 14)), (retained, 56, 14)),
+        )
+        k = chain.stored_thinning
+        stored = len(range(0, retained, k))
+        self.assertEqual((retained, k, stored), (150_000, 5, 30_000))
+        self.assertEqual(stored * 56 * 14 * 8, 188_160_000)
+        self.assertLessEqual(stored * 56 * 14 * 8, 190_000_000)
+        self.assertEqual(stored * 56 * 8, 13_440_000)
 
 
 # The command.
@@ -1495,6 +1743,10 @@ class TestPosteriorCommand(RegionCommandCase):
         )
         self.assertEqual((settings["max_steps"], settings["posterior_seed"]), (300, 5))
         self.assertEqual((settings["burn_fraction"], settings["stretch_scale"]), (0.5, 2.0))
+        self.assertEqual(
+            (settings["min_chain_taus"], settings["rhat_max"], settings["check_factor"]),
+            (50, 1.1, 1.25),
+        )
         self.assertEqual(document["levels"], [0.68, 0.9, 0.9974])
         self.assertFalse(document["region_empty"])
         self.assertIn("unweighted", document["likelihood"])
@@ -1506,6 +1758,9 @@ class TestPosteriorCommand(RegionCommandCase):
         chain = np.load(npz)["chain"]
         self.assertEqual(chain.shape, (convergence["retained_steps"], 12, 3))
         self.assertEqual(convergence["retained_draws"], chain.shape[0] * 12)
+        self.assertEqual(convergence["stored_thinning"], 1)
+        for entry in convergence["shortfall"]:
+            self.assertTrue(entry["kinds"], entry)
         self.assertEqual(
             [(p["name"], p["inert"]) for p in convergence["parameters"]],
             [("Alpha", False), ("Gamma", False), ("Inert", True)],
@@ -1577,7 +1832,11 @@ class TestPosteriorCommand(RegionCommandCase):
         R-hat and its retained steps over tau, recomputed here from the stored chain; the printed
         line of each coordinate gives the same split R-hat. The same document with those fields
         deleted is read by the benchmark's loader and by the report as before: the same
-        records, chain and report, apart from the posterior file's SHA-256."""
+        records, chain and report, apart from the posterior file's SHA-256. With the stop rule's
+        fields deleted too (its thresholds, the checks' spacing, the stored thinning and each
+        shortfall's kinds: a posterior written before the rule), both still read it, and the
+        report differs only in its posterior line, which gives each shortfall as an ESS figure,
+        as it did."""
         status, out, err = self.region("--posterior", *self.QUICK, fit=self.wide_path)
         self.assertEqual(status, 0, err)
         [path] = self.posterior_files()
@@ -1647,6 +1906,30 @@ class TestPosteriorCommand(RegionCommandCase):
         )
         self.assertIn("Posterior: ", report_after[0])  # the convergence block is read
         self.assertEqual(report_after, report_before)
+
+        for key in ("check_factor", "check_rule", "min_chain_taus", "rhat_max", "max_stored_steps"):
+            del document["settings"][key]
+        del convergence["stored_thinning"]
+        self.assertTrue(convergence["shortfall"])  # the quick chain is short
+        for entry in convergence["shortfall"]:
+            del entry["kinds"]
+        path.write_text(json.dumps(document, indent=2))
+        region_older, older, report_older = read("report-after")
+        self.assertEqual(region_older, region_before)
+        self.assertEqual(older.document, document)
+        np.testing.assert_array_equal(older.chain, before.chain)
+
+        def posterior_line(text):
+            [line] = [line for line in text.splitlines() if line.startswith("Posterior: ")]
+            return line, text.replace(line, "<posterior line>")
+
+        line_before, rest_before = posterior_line(report_before[0])
+        line_older, rest_older = posterior_line(report_older[0])
+        self.assertEqual(rest_older, rest_before)
+        self.assertNotEqual(line_older, line_before)
+        for entry in convergence["shortfall"]:
+            self.assertIn(f"short of it: `{entry['name']}` ESS ", line_older)
+        self.assertNotIn("R-hat", line_older)
 
         # A coordinate whose split R-hat is unavailable (one walker of Alpha never moves) prints
         # as such; the others print their value.

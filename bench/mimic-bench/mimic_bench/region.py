@@ -89,8 +89,10 @@ computed, too few distinct starts for the walkers, or too few keeping a drawn in
 after it but before anything is written, and the posterior is computed with the lock released and
 written, holding it,
 as ``posterior.json`` and ``posterior-draws.npz`` beside ``region.json`` (whose SHA-256
-``posterior.json`` records), after the region and before a wave. A posterior short of its ESS
-target or minimum draws is still written, its shortfall printed and recorded.
+``posterior.json`` records), after the region and before a wave. A posterior that has not
+converged (a coordinate short of its ESS target, of a retained chain of 50 autocorrelation times
+or of a split R-hat of at most 1.1, or the draws short of their minimum) within ``--max-steps``
+(default 300,000) is still written, its shortfall printed and recorded.
 
 A written region is never replaced (the plan's decision D1): a wave's sets hold ``region.json``'s
 SHA-256, and a rewritten file (its wall time and change block differ on every run) would leave
@@ -1346,8 +1348,7 @@ def region_command(
     :class:`mimic_bench.posterior.SamplerSettings`), compute its posterior in the same call and
     write it beside the region (``truth``, a truth file, adds each parameter's ``q``); with
     ``wave``, store the next wave's two proposed sets (see the module docstring). Returns 0, a
-    posterior short of its ESS target or minimum draws included (the shortfall is printed and
-    recorded).
+    posterior that has not converged included (the shortfall is printed and recorded).
 
     Raises:
         CalibrationSpecError, MetadataError, ExtensionError: If the spec is refused.

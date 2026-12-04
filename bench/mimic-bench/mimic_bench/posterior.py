@@ -41,17 +41,26 @@ walkers defaults to :data:`WALKERS_PER_DIMENSION` times the sampled coordinates.
 draw, redrawn up to :data:`INERT_START_TRIES` times while the start has no posterior density, then
 the region's value; a posterior where fewer than half the starts keep a drawn inert value is
 refused, since the stretch move moves walkers only along lines between walkers and starts that
-share one inert value would never leave it. It runs in chunks of :data:`CHUNK_STEPS` steps until
-every sampled coordinate's effective sample size reaches a target and the retained draws a minimum,
-or a step limit (:data:`DEFAULT_MAX_STEPS`) is reached; the first ``burn_fraction`` of the steps
-(default half) is discarded as burn-in, and a shortfall is reported per coordinate, never raised.
+share one inert value would never leave it. It runs in chunks of :data:`CHUNK_STEPS` steps,
+checking for convergence at the end of a chunk, at geometrically spaced steps
+(:data:`CHECK_FACTOR`), until every sampled coordinate converges and the retained draws reach a
+minimum, or a step limit (:data:`DEFAULT_MAX_STEPS`) is reached; the first ``burn_fraction`` of
+the steps (default half) is discarded as burn-in, and a shortfall is reported per coordinate,
+naming each condition it misses, never raised. A coordinate converges when its window is found,
+its effective sample size reaches a target, the retained chain is at least
+:data:`MIN_CHAIN_TAUS` (50) times its ``tau``, and its split R-hat is at most :data:`RHAT_MAX`
+(1.1; an unavailable one is a shortfall): the ESS target alone is met at about 18 ``tau`` with 56
+walkers, and walkers that keep to separate modes can each look well mixed, which only the
+between-walker R-hat shows.
 
-Cost. A chain that runs to the step limit retains ``(1 - burn_fraction)`` of its steps: at the
-default 60,000 steps and 4 x 14 = 56 walkers, 30,000 steps x 56 walkers x 14 coordinates x 8 bytes,
-about 190 MB in ``posterior-draws.npz``. One that converges earlier stops at the first check after
-about ``2 x ESS target x tau_max / walkers`` steps (half of them retained), rounded up to the next
-chunk, and never before the retained draws reach the minimum: at 56 walkers the default 200,000
-retained draws need at least about 7,143 steps, whatever ``tau``.
+Cost. A chain stops at the first check after about ``100 x tau_max`` steps (50 ``tau_max``
+retained), where ``tau_max`` is the largest ``tau`` (the ESS target binds first only below 20
+walkers at the default target of 1,000), up to about a quarter more from the checks' spacing, and
+never before the retained draws reach the minimum: at 56 walkers the default 200,000 retained
+draws need at least about 7,143 steps, whatever ``tau``. One that runs to the default limit of
+300,000 steps holds them all in memory (at 4 x 14 = 56 walkers, 300,000 x 56 x 14 x 8 bytes,
+about 1.9 GB) and retains 150,000; ``posterior-draws.npz`` stores the retained chain thinned to
+at most :data:`MAX_STORED_STEPS` steps (30,000 x 56 x 14 x 8 bytes, about 190 MB).
 
 Effective sample size (:func:`autocorrelation`). Per coordinate, the autocorrelation function of
 each moving walker's retained chain with one mean subtracted from every walker, the ensemble mean
@@ -69,9 +78,8 @@ Centring each walker on its own mean instead removes the part of the walker's sl
 its own mean absorbs, which biases ``tau`` low unless the chain is many ``tau`` long: on
 stationary AR(1) walkers (56, ``tau`` 39) it gives about 0.64 of the true ``tau`` at a retained
 chain of 18 ``tau``, where this estimator gives about 0.97 (and 1.00 at 100 ``tau``). Beside
-``tau``, two diagnostics that decide nothing: each coordinate's split R-hat (:func:`split_rhat`)
-over the two halves of every walker's retained chain, and the retained steps as a multiple of
-``tau``.
+``tau``, two conditions of convergence: each coordinate's split R-hat (:func:`split_rhat`) over
+the two halves of every walker's retained chain, and the retained steps as a multiple of ``tau``.
 
 Summaries (:func:`summarise`, :func:`classify`). Per sampled coordinate (the inert one under the
 spec's ``inert_control`` name, on its declared scale and range, and marked as the inert
@@ -99,8 +107,10 @@ identities the region rests on, the settings and seeds, the likelihood's and pri
 the sampler's convergence and every summary; ``searched`` lists the searched parameters, ``inert``
 the inert coordinate's name and its column in the chain, and ``sampled`` both, in the chain's
 order. ``posterior-draws.npz`` holds the retained chain (unit coordinates: the searched parameters
-in their order, then the inert coordinate), its log posterior and the pair histograms, and its
-SHA-256 is in ``posterior.json``. Every reader refuses another format version
+in their order, then the inert coordinate) and its log posterior, thinned to every k-th retained
+step when the retained chain is longer than :data:`MAX_STORED_STEPS` (``k`` recorded as
+``convergence.stored_thinning``), and the pair histograms, and its SHA-256 is in
+``posterior.json``. Every reader refuses another format version
 (:func:`refuse_format`).
 
 Usage:
@@ -171,20 +181,52 @@ DEFAULT_ESS = 1000
 DEFAULT_MIN_DRAWS = 200_000
 """The default minimum of retained draws (steps after burn-in times walkers)."""
 
-DEFAULT_MAX_STEPS = 60_000
-"""The default step limit (each step moves every walker once). A chain whose ``tau`` is ``T``
-reaches the ESS target ``E`` with ``W`` walkers and half its steps retained after about ``2 E T /
-W`` steps, so at 56 walkers 60,000 steps reach an ESS of 1,000 for ``tau`` up to 1,680 (20,000
-steps only up to 560); it also stops no earlier than the minimum of retained draws allows (at 56
-walkers, 200,000 retained draws need at least about 7,143 steps, whatever ``tau``). A chain that
-runs to the limit retains up to 30,000 steps (about 190 MB of draws at 56 walkers and 14
+DEFAULT_MAX_STEPS = 300_000
+"""The default step limit (each step moves every walker once). Every step counts and the first
+half is burned (:data:`DEFAULT_BURN`), so a retained chain of :data:`MIN_CHAIN_TAUS` (50) ``tau``
+needs ``2 x 50 tau = 100 tau`` steps: 300,000 steps cover a largest ``tau`` up to 3,000 (a
+largest ``tau`` of 1,722 needs about 172,000 steps, one of 2,657 about 266,000). At 56 walkers
+the ESS target of 1,000 needs only about ``2 x 1,000 tau / 56``, 36 ``tau`` of steps, so the
+chain length binds first; the chain also stops no earlier than the minimum of retained draws
+allows (at 56 walkers, 200,000 retained draws need at least about 7,143 steps, whatever
+``tau``). A chain that runs to the limit holds 300,000 steps x 56 walkers x 14 coordinates x 8
+bytes, about 1.9 GB, in memory, and stores its 150,000 retained steps thinned to at most
+:data:`MAX_STORED_STEPS` (every 5th; about 190 MB of draws at 56 walkers and 14
 coordinates)."""
 
 DEFAULT_BURN = 0.5
 """The default burn-in: the first half of the steps."""
 
 CHUNK_STEPS = 500
-"""The steps run between two convergence checks."""
+"""The steps run at a time; a convergence check falls only at the end of a chunk."""
+
+CHECK_FACTOR = 1.25
+"""The spacing of the convergence checks: the first after the first chunk, each later one at the
+end of the first chunk at least ``CHECK_FACTOR`` times the steps of the last check and at least
+one chunk after it (and one at the step limit). Each check re-analyses the whole retained chain,
+so geometric spacing keeps their total work a small multiple of the last one's."""
+
+MIN_CHAIN_TAUS = 50
+"""The shortest retained chain, in units of the largest ``tau``, that can be declared converged:
+an ESS target alone is met at about 18 ``tau`` with 56 walkers, too short a chain to trust its own
+``tau``."""
+
+RHAT_MAX = 1.1
+"""The largest split R-hat (:func:`split_rhat`) a converged chain may have: a guard against
+walkers that never mix (each keeping to its own mode, or a mean still drifting), not a statement
+of precision. An unavailable R-hat (a half-sequence that never moves) is a shortfall too."""
+
+MAX_STORED_STEPS = 30_000
+"""The most retained steps ``posterior-draws.npz`` stores: a longer retained chain is stored
+thinned to every k-th step, ``k = ceil(retained steps / MAX_STORED_STEPS)``, its log posterior
+taking the same steps (:attr:`Chain.stored_thinning`). The summaries, intervals and diagnostics
+are computed on the whole retained chain."""
+
+CHECK_RULE = (
+    "a check after the first chunk, then at the end of the first chunk at least check_factor x "
+    "the steps of the last check and at least one chunk after it, and at max_steps"
+)
+"""The statement of the checks' spacing every output carries."""
 
 WINDOW_C = 5.0
 """Sokal's automatic window constant ``c``."""
@@ -636,29 +678,111 @@ def split_rhat(chain: Any) -> np.ndarray:
     return rhat
 
 
+WINDOW_SHORT = "window"
+ESS_SHORT = "ess"
+LENGTH_SHORT = "chain_length"
+RHAT_SHORT = "rhat"
+RHAT_UNAVAILABLE = "rhat_unavailable"
+"""The conditions a coordinate's shortfall can name (:attr:`Shortfall.kinds`): ``tau`` not
+settled (no Sokal window within the chain, or a walker that never moves), the ESS below its
+target, the retained chain shorter than :data:`MIN_CHAIN_TAUS` ``tau``, the split R-hat above
+:data:`RHAT_MAX`, and the split R-hat unavailable."""
+
+
 @dataclass(frozen=True)
 class Shortfall:
-    """One parameter's shortfall: its ESS below the target, or its window not found."""
+    """One sampled coordinate's shortfall: every convergence condition it does not meet.
+
+    Attributes:
+        index: The coordinate's column in the chain.
+        ess: Its ESS.
+        tau: Its ``tau``.
+        window_found: Whether its window was found (:class:`Autocorrelation`).
+        kinds: The conditions unmet, in the order of :data:`WINDOW_SHORT`, :data:`ESS_SHORT`
+            (never with the window's: an unsettled ``tau`` gives no ESS to judge),
+            :data:`LENGTH_SHORT`, and :data:`RHAT_SHORT` or :data:`RHAT_UNAVAILABLE`.
+        chain_taus: The retained steps over ``tau`` (NaN when not judged or ``tau`` is not
+            finite).
+        rhat: The split R-hat (NaN when not judged or unavailable).
+    """
 
     index: int
     ess: float
     tau: float
     window_found: bool
+    kinds: tuple[str, ...]
+    chain_taus: float = math.nan
+    rhat: float = math.nan
 
     def reason(self, target: int) -> str:
-        if not self.window_found:
-            return f"no Sokal window within the chain (tau >= {self.tau:.4g} is a lower bound)"
-        return f"ESS {self.ess:.0f} below the target {target}"
+        """Each unmet condition by its own reason, joined by ``; ``."""
+        texts = []
+        for kind in self.kinds:
+            if kind == WINDOW_SHORT:
+                texts.append(
+                    f"tau {self.tau:.4g} not settled: no Sokal window within the chain (tau is "
+                    "then a lower bound) or a walker that never moves"
+                )
+            elif kind == ESS_SHORT:
+                texts.append(f"ESS {self.ess:.0f} below the target {target}")
+            elif kind == LENGTH_SHORT:
+                if math.isfinite(self.chain_taus):
+                    texts.append(
+                        f"chain length {self.chain_taus:.3g} tau, below {MIN_CHAIN_TAUS} tau"
+                    )
+                else:
+                    texts.append(f"chain length in tau unavailable (tau {self.tau:.4g})")
+            elif kind == RHAT_SHORT:
+                texts.append(f"split R-hat {self.rhat:.4f} above {RHAT_MAX:g}")
+            else:
+                texts.append(
+                    "split R-hat unavailable (half of a walker's retained chain never moves, "
+                    "or fewer than 4 steps are retained)"
+                )
+        return "; ".join(texts)
 
 
-def shortfalls(correlation: Autocorrelation, target: int) -> tuple[Shortfall, ...]:
-    """The parameters whose ESS is below ``target`` or whose window was not found."""
+def shortfalls(
+    correlation: Autocorrelation,
+    target: int,
+    rhat: Any = None,
+    steps: int | None = None,
+) -> tuple[Shortfall, ...]:
+    """The coordinates that do not meet the convergence conditions, each with every condition it
+    misses (:attr:`Shortfall.kinds`): its window not found, or its ESS below ``target``; with
+    ``steps`` (the retained steps), a chain shorter than :data:`MIN_CHAIN_TAUS` times its ``tau``;
+    with ``rhat`` (each coordinate's split R-hat, :func:`split_rhat`), an R-hat above
+    :data:`RHAT_MAX` or unavailable (NaN). The sampler passes both; without them only the
+    first two conditions are judged."""
     ess = correlation.ess
-    return tuple(
-        Shortfall(d, float(ess[d]), float(correlation.tau[d]), bool(correlation.window_found[d]))
-        for d in range(ess.size)
-        if ess[d] < target or not correlation.window_found[d]
-    )
+    dimension = ess.size
+    with np.errstate(invalid="ignore", divide="ignore"):
+        chain_taus = np.full(dimension, np.nan) if steps is None else steps / correlation.tau
+    rhats = np.full(dimension, np.nan) if rhat is None else np.asarray(rhat, dtype=np.float64)
+    entries = []
+    for d in range(dimension):
+        kinds = []
+        if not correlation.window_found[d]:
+            kinds.append(WINDOW_SHORT)
+        elif ess[d] < target:
+            kinds.append(ESS_SHORT)
+        if steps is not None and not chain_taus[d] >= MIN_CHAIN_TAUS:
+            kinds.append(LENGTH_SHORT)
+        if rhat is not None and not rhats[d] <= RHAT_MAX:
+            kinds.append(RHAT_SHORT if math.isfinite(rhats[d]) else RHAT_UNAVAILABLE)
+        if kinds:
+            entries.append(
+                Shortfall(
+                    d,
+                    float(ess[d]),
+                    float(correlation.tau[d]),
+                    bool(correlation.window_found[d]),
+                    tuple(kinds),
+                    float(chain_taus[d]),
+                    float(rhats[d]),
+                )
+            )
+    return tuple(entries)
 
 
 # The sampler.
@@ -742,6 +866,11 @@ class SamplerSettings:
             "burn_fraction": self.burn_fraction,
             "posterior_seed": self.seed,
             "chunk_steps": self.chunk,
+            "check_factor": CHECK_FACTOR,
+            "check_rule": CHECK_RULE,
+            "min_chain_taus": MIN_CHAIN_TAUS,
+            "rhat_max": RHAT_MAX,
+            "max_stored_steps": MAX_STORED_STEPS,
             "stretch_scale": STRETCH_SCALE,
             "window_c": WINDOW_C,
         }
@@ -762,9 +891,11 @@ class Chain:
         burn: The steps discarded as burn-in.
         accepted: The fraction of proposals accepted, over every step.
         autocorrelation: The retained chain's autocorrelation (:func:`autocorrelation`).
-        shortfalls: The parameters short of the ESS target (:func:`shortfalls`).
+        shortfalls: The coordinates short of a convergence condition (:func:`shortfalls`).
         settings: The settings it ran with.
         stopped: Why it stopped: ``converged`` or ``max_steps``.
+        rhat: The retained chain's split R-hat per coordinate (:func:`split_rhat`), as the last
+            check computed it (None: computed from ``chain`` when needed).
     """
 
     chain: np.ndarray = field(repr=False)
@@ -776,6 +907,7 @@ class Chain:
     shortfalls: tuple[Shortfall, ...]
     settings: SamplerSettings
     stopped: str
+    rhat: np.ndarray | None = field(default=None, repr=False)
 
     @property
     def draws(self) -> int:
@@ -789,8 +921,16 @@ class Chain:
 
     @property
     def converged(self) -> bool:
-        """Every parameter's ESS reached the target and the retained draws the minimum."""
+        """No coordinate is short (each one's window found, its ESS at the target, the retained
+        chain at least :data:`MIN_CHAIN_TAUS` times its ``tau`` and its split R-hat at most
+        :data:`RHAT_MAX`) and the retained draws reach the minimum."""
         return not self.shortfalls and not self.draws_short
+
+    @property
+    def stored_thinning(self) -> int:
+        """``k``: ``posterior-draws.npz`` stores every k-th retained step, at most
+        :data:`MAX_STORED_STEPS` of them (1 for a retained chain no longer)."""
+        return max(1, math.ceil(self.chain.shape[0] / MAX_STORED_STEPS))
 
 
 def stretch_sampler(
@@ -801,9 +941,13 @@ def stretch_sampler(
     settings: SamplerSettings | None = None,
 ) -> Chain:
     """Sample ``log_prob`` (vectorised: points, shape (n, D), to values, shape (n,)) with the
-    affine-invariant stretch move, from ``start`` (one distinct point per walker), until every
-    parameter's ESS reaches ``settings.ess`` and the retained draws ``settings.min_draws``, or
-    ``settings.max_steps`` steps (see the module docstring).
+    affine-invariant stretch move, from ``start`` (one distinct point per walker), until a check
+    finds every coordinate converged (:func:`shortfalls` with the split R-hat and the retained
+    steps: its window found, its ESS at ``settings.ess``, the retained chain at least
+    :data:`MIN_CHAIN_TAUS` times its ``tau``, its split R-hat at most :data:`RHAT_MAX`) and the
+    retained draws at ``settings.min_draws``, or ``settings.max_steps`` steps (see the module
+    docstring). The checks are spaced geometrically (:data:`CHECK_FACTOR`) and each analyses the
+    retained steps in place, a view of the chain, never a copy of it.
 
     Each step moves the first half of the walkers, each against a walker of the second half drawn
     uniformly, by ``Y = X_j + z (X_k - X_j)`` with ``z`` drawn from ``g(z) ~ 1 / sqrt(z)`` on [1/a,
@@ -839,14 +983,16 @@ def stretch_sampler(
         )
     halves = (np.arange(walkers // 2), np.arange(walkers // 2, walkers))
     a = STRETCH_SCALE
-    chunks: list[np.ndarray] = []
-    values: list[np.ndarray] = []
+    # The chain and its log posterior, each in one buffer for the step limit, so a check's
+    # retained steps are a view and nothing is ever copied; only the steps written take memory
+    # (the operating system commits a page when it is first written).
+    positions = np.empty((settings.max_steps, walkers, dimension))
+    log_values = np.empty((settings.max_steps, walkers))
     steps = accepted = 0
+    next_check = settings.chunk
     while True:
         length = min(settings.chunk, settings.max_steps - steps)
-        positions = np.empty((length, walkers, dimension))
-        log_values = np.empty((length, walkers))
-        for step in range(length):
+        for step in range(steps, steps + length):
             for moving, partners in (halves, halves[::-1]):
                 z = ((a - 1.0) * rng.random(moving.size) + 1.0) ** 2 / a
                 partner = position[partners[rng.integers(partners.size, size=moving.size)]]
@@ -860,19 +1006,20 @@ def stretch_sampler(
                 accepted += int(accept.sum())
             positions[step] = position
             log_values[step] = current
-        chunks.append(positions)
-        values.append(log_values)
         steps += length
+        if steps < next_check and steps < settings.max_steps:
+            continue
         burn = int(math.floor(settings.burn_fraction * steps))
-        retained = np.concatenate(chunks)[burn:]
+        retained = positions[burn:steps]
         correlation = autocorrelation(retained)
-        short = shortfalls(correlation, settings.ess)
+        rhat = split_rhat(retained)
+        short = shortfalls(correlation, settings.ess, rhat, retained.shape[0])
         enough = retained.shape[0] * walkers >= settings.min_draws
         if (not short and enough) or steps >= settings.max_steps:
             stopped = "converged" if not short and enough else "max_steps"
             return Chain(
                 chain=retained,
-                log_prob=np.concatenate(values)[burn:],
+                log_prob=log_values[burn:steps],
                 steps=steps,
                 burn=burn,
                 accepted=accepted / (steps * walkers),
@@ -880,7 +1027,9 @@ def stretch_sampler(
                 shortfalls=short,
                 settings=settings,
                 stopped=stopped,
+                rhat=rhat,
             )
+        next_check = max(steps + settings.chunk, math.ceil(CHECK_FACTOR * steps))
 
 
 @dataclass(frozen=True)
@@ -1559,13 +1708,16 @@ def refuse_written(directory: Path) -> None:
 
 
 def posterior_npz_bytes(chain: Chain, summary: Summary) -> bytes:
-    """``posterior-draws.npz``: the retained chain (unit coordinates), its log posterior, the
-    pairs and their histograms."""
+    """``posterior-draws.npz``: the retained chain (unit coordinates) and its log posterior, both
+    thinned to the same every k-th retained step (:attr:`Chain.stored_thinning`, at most
+    :data:`MAX_STORED_STEPS` steps), the pairs and their histograms (computed on the whole
+    retained chain)."""
+    k = chain.stored_thinning
     buffer = io.BytesIO()
     np.savez(
         buffer,
-        chain=chain.chain,
-        log_prob=chain.log_prob,
+        chain=chain.chain[::k],
+        log_prob=chain.log_prob[::k],
         pairs=np.array(summary.pairs, dtype=np.int64).reshape(-1, 2),
         histograms=summary.histograms,
     )
@@ -1580,12 +1732,15 @@ def convergence_json(
     chain: Chain, names: Sequence[str], inert: int | None = None
 ) -> dict[str, Any]:
     """The sampler's run and convergence, per sampled coordinate (``names``, in the chain's
-    order; ``inert`` the inert coordinate's column, marked), with any shortfall."""
+    order; ``inert`` the inert coordinate's column, marked), with any shortfall and the conditions
+    it names (``kinds``). ``retained_steps`` and ``retained_draws`` describe the whole retained
+    chain, on which every figure is computed; ``stored_thinning`` is the ``k`` of the every k-th
+    step ``posterior-draws.npz`` stores."""
     correlation = chain.autocorrelation
     ess = correlation.ess
     target = chain.settings.ess
     retained = int(chain.chain.shape[0])
-    rhat = split_rhat(chain.chain)
+    rhat = split_rhat(chain.chain) if chain.rhat is None else chain.rhat
     with np.errstate(invalid="ignore", divide="ignore"):
         chain_taus = retained / correlation.tau
     return {
@@ -1598,13 +1753,16 @@ def convergence_json(
             f"{correlation.c:g}), a coordinate with a walker that never moves a shortfall (its "
             "window treated as not found); ess: retained draws / tau; chain_taus: "
             "retained steps / tau; rhat: the split potential scale reduction factor over the two "
-            "halves of every walker's retained steps, a diagnostic (null when a sequence never "
-            "moves or the chain has fewer than 4 retained steps)"
+            "halves of every walker's retained steps (null when a sequence never moves or the "
+            "chain has fewer than 4 retained steps); a coordinate converges when its window is "
+            "found, its ess reaches the target, its chain_taus min_chain_taus and its rhat is at "
+            "most rhat_max (an unavailable rhat a shortfall)"
         ),
         "steps": chain.steps,
         "burn_in_steps": chain.burn,
         "retained_steps": retained,
         "retained_draws": chain.draws,
+        "stored_thinning": chain.stored_thinning,
         "acceptance_fraction": chain.accepted,
         "stopped": chain.stopped,
         "converged": chain.converged,
@@ -1623,7 +1781,11 @@ def convergence_json(
             for d, name in enumerate(names)
         ],
         "shortfall": [
-            {"name": names[entry.index], "reason": entry.reason(target)}
+            {
+                "name": names[entry.index],
+                "reason": entry.reason(target),
+                "kinds": list(entry.kinds),
+            }
             for entry in chain.shortfalls
         ],
     }

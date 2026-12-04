@@ -68,18 +68,20 @@ Stages:
                          [--n 131072] [--seed 0] [--substeps N] [--inert 0.5]
                          [--previous <region.json>] [--propose-wave NAME --runs N --holdout N]
                          [--posterior [--walkers N] [--ess 1000] [--min-draws 200000]
-                          [--max-steps 60000] [--posterior-seed 0] [--truth <file>]]
+                          [--max-steps 300000] [--posterior-seed 0] [--truth <file>]]
                   With --posterior it also samples the posterior of the fit definition inside
                   the region (a Gaussian likelihood with the implausibility's variances, each
                   statistic's weight on its chi^2 term; a flat prior in the unit coordinates on
                   the non-implausible region, the whole box when it is empty) with an
                   affine-invariant ensemble sampler (stretch move), started from distinct
                   non-implausible sample points, until every parameter's effective sample size
-                  reaches --ess and the retained draws --min-draws, or --max-steps; writes
-                  posterior.json and posterior-draws.npz beside region.json and prints each
-                  parameter's ESS, mean, mode and central intervals (0.68, 0.9, 0.9974), the
-                  pairs with |r| > 0.5, any shortfall per parameter and, with --truth, each
-                  parameter's CDF value q on the whole chain and each half of it
+                  reaches --ess, the retained chain is at least 50 autocorrelation times and its
+                  split R-hat at most 1.1, and the retained draws reach --min-draws, or
+                  --max-steps; writes posterior.json and posterior-draws.npz beside region.json
+                  and prints each parameter's ESS, split R-hat, mean, mode and central intervals
+                  (0.68, 0.9, 0.9974), the pairs with |r| > 0.5, any shortfall per parameter
+                  and, with --truth, each parameter's CDF value q on the whole chain and each
+                  half of it
   benchmark       Run three particle swarms (one after another) on the real model inside a
                   region's bounding box (the whole box when the region is empty), started from
                   its posterior's draws, every evaluation a stored Mimic run: each generation is
@@ -212,7 +214,7 @@ Options:
   --ess=<n>         Effective-sample-size target per parameter [default: 1000] (region --posterior)
   --min-draws=<n>   Minimum retained draws [default: 200000] (region --posterior)
   --max-steps=<n>   Step limit; reaching it reports any shortfall and still exits 0 [default:
-                    60000] (region --posterior)
+                    300000] (region --posterior)
   --posterior-seed=<n>  Seed of the starts' choice and the sampler, separate from --seed, 0 to
                     2**32 - 1 [default: 0] (region --posterior)
   --truth=<file>    Planted values, YAML or JSON (each searched parameter to its value in physical

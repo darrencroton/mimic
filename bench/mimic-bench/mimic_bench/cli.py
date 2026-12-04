@@ -61,13 +61,16 @@ Stages:
                     region should use a new ``--seed`` (the same seed draws the same sample points,
                     which can repeat earlier waves' run keys). A refused wave stores neither set.
                     With ``--posterior [--walkers N] [--ess 1000] [--min-draws 200000]
-                    [--max-steps 60000] [--posterior-seed 0] [--truth FILE]`` it also samples the
+                    [--max-steps 300000] [--posterior-seed 0] [--truth FILE]`` it also samples the
                     posterior inside the region with an affine-invariant ensemble (stretch-move)
                     sampler (:mod:`mimic_bench.posterior`), the searched parameters and the inert
                     coordinate (sampled flat on its unit range, where the region conditions it),
-                    writes ``posterior.json`` and ``posterior-draws.npz`` beside ``region.json``,
-                    and prints each sampled coordinate's ESS, intervals, any shortfall and, with
-                    ``--truth``, its CDF value on the whole chain and each half.
+                    until every sampled coordinate converges (its ESS at ``--ess``, the retained
+                    chain at least 50 autocorrelation times, its split R-hat at most 1.1) and the
+                    retained draws reach ``--min-draws``, or ``--max-steps``; writes
+                    ``posterior.json`` and ``posterior-draws.npz`` beside ``region.json``, and
+                    prints each sampled coordinate's ESS, split R-hat, intervals, any shortfall
+                    and, with ``--truth``, its CDF value on the whole chain and each half.
     benchmark       Run three searches on the real model inside a region, each a particle swarm
                     followed by trust-region regression polishes of ``--starts`` of its own
                     points, and write the best point with its consistency label, score breakdown
