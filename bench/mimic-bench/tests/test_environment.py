@@ -26,6 +26,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import mimic_bench.environment as environment_module  # noqa: E402
 from common import tmp_path  # noqa: E402
 from mimic_bench import __version__  # noqa: E402
+from mimic_bench.code_versions import CODE_TABLE  # noqa: E402
 from mimic_bench.environment import (  # noqa: E402
     LIBRARIES,
     OUTSIDE_HELPERS,
@@ -208,6 +209,13 @@ class TestHelperChanges(CacheIsolated):
             check=True,
             capture_output=True,
         )
+
+    def test_the_helpers_are_the_code_tables_files_outside_the_package(self):
+        """The list the status covers is the hashed files outside ``bench/mimic-bench/``, as
+        ``CODE_TABLE`` names them (so a mistyped or dropped path cannot change code and test
+        together)."""
+        outside = {row.path for row in CODE_TABLE if not row.path.startswith("bench/mimic-bench/")}
+        self.assertEqual(set(OUTSIDE_HELPERS), outside)
 
     def test_an_edit_of_each_helper_outside_the_package_is_a_local_change(self):
         root = tmp_path(self)

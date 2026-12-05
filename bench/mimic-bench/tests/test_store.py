@@ -1943,7 +1943,9 @@ class TestRunTimeInputs(StoreCase):
     """The files a run reads that its key does not hash: ``simulation_info.yaml`` (by its parsed
     content) and the model package's data files (by their bytes). Each new attempt records them
     under ``run_inputs``; a key whose latest attempt records other ones is a failed key, named,
-    never re-run, reduced or rewritten; a record that records none is reused as before."""
+    never re-run, reduced or rewritten, when any attempt of it passed, and otherwise (every attempt
+    failed, was unverified or was interrupted) follows the status rules and is re-run with the
+    current inputs; a record that records none is reused as before."""
 
     INFO = "simulations/mini-millennium/simulation_info.yaml"
 

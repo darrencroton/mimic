@@ -621,6 +621,9 @@ def _run_check(args: argparse.Namespace) -> int:
     except REFUSED_INPUT_ERRORS as exc:
         print(f"error: {exc}", file=sys.stderr)
         return EXIT_FAIL
+    except StoreError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return EXIT_ERROR
 
 
 def _run_confirm(args: argparse.Namespace) -> int:

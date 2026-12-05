@@ -713,6 +713,25 @@ class TestCheckCommand(CheckCase):
         record["attempts"][-1]["run_inputs"] = run_inputs
         path.write_text(json.dumps(record, indent=2))
 
+    def test_a_simulation_info_that_cannot_be_read_is_an_error_not_an_internal_error(self):
+        """``check`` reads the run-time inputs of a run that records them; a file that cannot be
+        read then (removed after the spec was loaded, which itself refuses a spec whose file is
+        absent) is the command's error, exit 2 with the file named, not an uncaught exception."""
+        self.record_run_inputs(self.key, run_time_inputs(self.spec))
+        info = self.root / "simulations" / self.spec.simulation / "simulation_info.yaml"
+        real = benchmark_module.run_time_inputs
+
+        def removed_then_read(spec):
+            info.unlink()
+            return real(spec)
+
+        with mock.patch.object(benchmark_module, "run_time_inputs", removed_then_read):
+            status, _, err = self.main("--run", self.key)
+        self.assertEqual(status, 2)
+        self.assertIn(str(info), err)
+        self.assertNotIn("internal error", err)
+        self.assertFalse((self.store / "checks").exists())
+
     def test_a_run_made_under_other_run_time_inputs_is_refused_and_writes_nothing(self):
         """A run whose latest attempt records the current run-time inputs is checked; one that
         records other ones exits 1 naming the role, before anything is written; one that records

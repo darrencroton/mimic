@@ -136,7 +136,10 @@ also makes the region stale: its reducer set is not the spec's, or its emulator'
 identity (which hashes the transforms' and the training code) is not the one its training sets give
 under the current code, and the benchmark refuses it before any run. The remedy is to refit the
 emulator (``emulate``) and recompute the region with its posterior (``region --posterior``); new
-``--seeds`` alone would reuse the stale region.
+``--seeds`` alone would reuse the stale region. The run-time inputs (``simulation_info.yaml`` and
+the model's data files) read before the emulator check are held across every round too: an edit
+after that check, or between rounds, stops the benchmark before the round runs anything under the
+new file, and its remedy is to restore the file or use a new store, not new ``--seeds``.
 
 A round that cannot go on stops the benchmark (:class:`BenchmarkStopped`, exit 2, naming the seed,
 the generation or the start and polish batch, and why; ``benchmark.json`` not written; the sets
