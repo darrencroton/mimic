@@ -138,7 +138,7 @@ POLISH = "polish"
 
 GENERATION = "generation"
 """The role of a swarm generation's batch and its evaluations. A polish batch's role is its kind,
-one of :data:`mimic_bench.polish.TRR_KINDS`."""
+``start``, ``repair`` or ``ladder``."""
 
 
 class SearchError(ValueError):

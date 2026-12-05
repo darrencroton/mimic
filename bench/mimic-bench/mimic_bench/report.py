@@ -19,10 +19,9 @@ another format version than :data:`mimic_bench.posterior.FORMAT_VERSION` (checke
 other of its fields; refit the emulator and compute a new region with ``--posterior``), records
 another ``region.json`` or another inert coordinate, or whose summary's rows are not the searched
 parameters in their order then the inert coordinate; a benchmark of a layout other than
-:data:`mimic_bench.benchmark.READABLE_BENCHMARK_FORMATS` (2 and 3, whose fields the report reads
-mean the same; a format-3 best made by a polish is placed by its start, batch and role, having no
-generation), or of another region, posterior or emulator than the region given; a sensitivity
-analysis that is not under the store's directory of the emulator it records
+:data:`mimic_bench.benchmark.BENCHMARK_FORMAT_VERSION` (a best made by a polish is placed by its
+start, batch and role, having no generation), or of another region, posterior or emulator than the
+region given; a sensitivity analysis that is not under the store's directory of the emulator it records
 (``<store>/emulators/<id>/``), or is of another emulator than the region's or the benchmark's, or
 of other inputs; a check of another run than the benchmark's best; a confirmation without
 ``--benchmark`` or of another benchmark file or best run; a file that is unreadable or not of the
@@ -94,7 +93,7 @@ from pathlib import Path
 from typing import Any, Callable, Mapping, Sequence
 
 import numpy as np
-from mimic_bench.benchmark import READABLE_BENCHMARK_FORMATS
+from mimic_bench.benchmark import BENCHMARK_FORMAT_VERSION
 from mimic_bench.calibration_spec import CalibrationSpec, load_calibration_spec
 from mimic_bench.component_contracts import target_columns
 from mimic_bench.fit_definition import FitDefinition, load_fit_definition
@@ -658,15 +657,10 @@ def _load_sensitivity(inputs: Inputs, path: Path) -> None:
 def _load_benchmark(inputs: Inputs, path: Path) -> None:
     document, data = _read_json(path, "benchmark record")
     version = document.get("format_version")
-    if (
-        isinstance(version, bool)
-        or not isinstance(version, int)
-        or version not in READABLE_BENCHMARK_FORMATS
-    ):
-        readable = " or ".join(str(v) for v in READABLE_BENCHMARK_FORMATS)
+    if type(version) is not int or version != BENCHMARK_FORMAT_VERSION:
         raise ReportError(
-            f"{path}: records format version {version!r}, not {readable} (benchmark.json's "
-            "layouts the report reads)"
+            f"{path}: records format version {version!r}, not {BENCHMARK_FORMAT_VERSION} "
+            "(the benchmark.json layout the report reads)"
         )
     _check_common(inputs, path, document, fit=True)
     names = [parameter.name for parameter in inputs.spec.parameters.searched]
@@ -1238,8 +1232,8 @@ def _benchmark_section(w: Writer, inputs: Inputs, figures: list[str]) -> None:
     best = document["best"]
     breakdown, consistency = best["score_breakdown"], best["consistency"]
     names = [parameter.name for parameter in inputs.spec.parameters.searched]
-    if best["phase"] == "polish" and document["format_version"] != 2:
-        # A polish point of format 3 has no generation: its start, batch and role place it.
+    if best["phase"] == "polish":
+        # A polish point has no generation: its start, batch and role place it.
         made = (
             f"{_code(best['phase'])} start {w.n(best['start'], 'benchmark')} batch "
             f"{w.n(best['batch'], 'benchmark')} ({_code(best['role'])})"

@@ -82,7 +82,7 @@ Layout::
 
     <store>/.lock                        held by one command at a time (host, PID, start time)
     <store>/inputs-hash-cache.json       the tree files' SHA-256 by path, size and mtime (above)
-    <store>/manifest.sha256              every file under runs/ and designs/ (manifest.py's format)
+    <store>/manifest.sha256              every file under runs/ and designs/ (``shasum -a 256 -c`` format)
     <store>/designs/<set>.csv            the design rows (mimic_bench.design's columns)
     <store>/designs/<set>.json           its provenance: seed, set index, size, scipy and numpy
                                          (a proposed set's: kind, CSV SHA-256, the caller's
@@ -286,7 +286,6 @@ from mimic_bench.design import (
     with_keep,
 )
 from mimic_bench.environment import environment
-from mimic_bench.manifest import MANIFEST
 from mimic_bench.provenance import sha256_bytes
 from mimic_bench.reducers import ReductionError
 from mimic_bench.reduction import read_run_info, reduce_run, reducer_set_identity, reduction_json
@@ -317,6 +316,8 @@ OUTPUT = "output"
 DESIGNS = "designs"
 RECORD = "record.json"
 REDUCTIONS = "reductions"
+MANIFEST = "manifest.sha256"
+"""The store manifest's name: the format ``shasum -a 256 -c`` reads from inside the store."""
 INPUTS_HASH_CACHE = "inputs-hash-cache.json"
 """The tree files' hash cache, in the store's top directory (see the module docstring)."""
 INPUTS_HASH_CACHE_VERSION = 1
@@ -1353,7 +1354,7 @@ class StoreManifest:
     """The store's one flat manifest of every file under ``runs/`` and ``designs/``.
 
     Lines are ``<sha256>  <path relative to the store>``, sorted by path, as
-    :mod:`mimic_bench.manifest` writes them. The file is written through a temporary file and a
+    the format ``shasum -a 256 -c`` reads. The file is written through a temporary file and a
     rename. A file whose size and modification time are unchanged since this writer last hashed
     it keeps its previous line. Hidden files (the temporary files of atomic writes) are not
     listed.

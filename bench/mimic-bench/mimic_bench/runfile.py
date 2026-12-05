@@ -9,9 +9,11 @@ not read them.
 
 Before any run, :func:`check_calibration_template` checks that the template can carry a calibration
 spec's (:mod:`mimic_bench.calibration_spec`) runs; :func:`build_calibration_run_file` then writes
-only :data:`CALIBRATION_OWNED_PATHS` and the searched parameters (the box's tree files,
-``SubSteps`` from the design row, or the template's when the spec has no ``substeps``, and the
-sorted union of the statistics' snapshots); the inert control is never written. A problem raises
+only the run-file keys it owns and the searched parameters. The owned keys are the output
+directory (written), file name (kept, and read back to find the master file) and format (must be
+HDF5); the box's first and last tree file, ``SubSteps`` from the design row (kept as the template
+has it when the spec has no ``substeps``) and the snapshot list, the sorted union of the
+statistics' snapshots (written). The inert control is never written. A problem raises
 :class:`RunFileError`.
 
 Usage:
@@ -118,22 +120,6 @@ def _set_path(document: dict, path: Sequence[str], value: Any) -> None:
 
 
 SNAPSHOT_LIST_PATH = ("output", "snapshot_list")
-INPUT_PATH = ("input",)
-
-CALIBRATION_OWNED_PATHS = (
-    OUTPUT_DIRECTORY_PATH,
-    OUTPUT_FILENAME_PATH,
-    OUTPUT_FORMAT_PATH,
-    FIRST_FILE_PATH,
-    LAST_FILE_PATH,
-    SUBSTEPS_PATH,
-    SNAPSHOT_LIST_PATH,
-)
-"""Run-file keys a calibration run file writes or verifies, besides the searched parameters: the
-output directory (written), file name (kept, and read back to find the master file) and format
-(must be HDF5); the box's first and last tree file, ``SubSteps`` from the design row (kept as the
-template has it when the spec has no ``substeps``) and the snapshot list, the sorted union of the
-statistics' snapshots (written)."""
 
 
 def calibration_snapshots(spec: CalibrationSpec) -> list[int]:
@@ -234,9 +220,9 @@ def build_calibration_run_file(
 ) -> dict:
     """Build a calibration run file's document for one design row.
 
-    The template is copied and only :data:`CALIBRATION_OWNED_PATHS` and the searched parameters
-    change: ``output.output_directory`` is ``output_directory`` as given (the caller passes an
-    absolute path, or the store's fixed placeholder when hashing); ``input.first_file`` and
+    The template is copied and only the run-file keys the module docstring lists as owned and the
+    searched parameters change: ``output.output_directory`` is ``output_directory`` as given (the
+    caller passes an absolute path, or the store's fixed placeholder when hashing); ``input.first_file`` and
     ``input.last_file`` are the spec's box (the ``input`` mapping and its keys are created when
     the template lacks them, after ``simulation``); ``SubSteps`` is ``substeps``, or the
     template's own value when ``substeps`` is None (a spec without ``substeps``);

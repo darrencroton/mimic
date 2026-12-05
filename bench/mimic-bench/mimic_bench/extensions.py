@@ -570,10 +570,6 @@ class Registry:
         """The target function named ``name``."""
         return self.entry(TARGET_FUNCTION, name).component
 
-    def column_transform(self, statistic_kind: str) -> Any:
-        """The column transform of the statistic kind named ``statistic_kind``."""
-        return self.entry(COLUMN_TRANSFORM, statistic_kind).component
-
     def default_target_kind(self) -> Any | None:
         """The target kind whose ``default`` is true, or None when none is registered."""
         entry = self._default_entry()

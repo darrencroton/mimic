@@ -169,10 +169,6 @@ a non-finite residual; a repair batch of new points none of which has a value; a
 non-finite coefficient (a guard: a fit on valued evaluations only is finite, so this stop means
 something other than valued evaluations reached the fit, and the step is refused)."""
 
-TRR_KINDS = ("start", "repair", "ladder")
-"""The batches a trust-region regression polish evaluates: the start's re-read, a repair batch and a
-ladder batch."""
-
 _EIGEN_RCOND = 1e-12
 """Eigenvalues of ``M^T M`` below this fraction of the largest are treated as zero when the
 unconstrained Gauss-Newton step is formed (its minimum-norm solution), a numerical guard: such a
@@ -190,7 +186,7 @@ class TrrBatch:
     Attributes:
         number: The batch's number, 1 for the start's re-read and one more for each later batch.
         iteration: The iteration that asked for it (0 for the start).
-        kind: One of :data:`TRR_KINDS`.
+        kind: ``start``, ``repair`` or ``ladder``.
         points: The points, shape (n, dimensions), in the box's coordinates.
     """
 
@@ -207,7 +203,7 @@ class TrrEvaluation:
     Attributes:
         batch: Its batch's number.
         iteration: Its iteration (0 for the start).
-        kind: One of :data:`TRR_KINDS`.
+        kind: ``start``, ``repair`` or ``ladder``.
         point: The point, in the box's coordinates.
         score: ``sum_j r_j^2`` (``+inf`` when a residual is not finite: the point has no value).
         rung: For a ladder point, the index of the first rung (shortest first) whose trial it is;

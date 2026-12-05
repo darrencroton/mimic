@@ -135,7 +135,7 @@ CODE_TABLE = (
         "extensions.py",
         (REDUCER_SET,),
         "ac22585be1bcbe87bdc556fb27cdf75895041d0e6217de40487835f659778e34",
-        "7d8e9436680a10b7851cf8a3f837e337b8cf695e2cef9070de8e170cebb3bf3f",
+        "6aa4738481786c75fe302d91470ebe442377087f02d429cad3b0badee19f108d",
     ),
     CodeFile(
         "plot/mimic-plot/hdf5_reader.py",
@@ -170,7 +170,7 @@ CODE_TABLE = (
         "component_contracts.py",
         (TRAINING, FIT),
         "74b040b19b9e03416e1dc2d37efb790f51a92e44fe8afd3ca620eba47053e072",
-        "419bcf634823ff1387d2ffb480d42d2121e0be8d244931dcddd9bacc67e91d78",
+        "ba894cfb37684757d478376fefe8a9e5e53265562ca7b6e5655b72e51acecc69",
     ),
     CodeFile(
         f"{_BENCH}/fit_definition.py",

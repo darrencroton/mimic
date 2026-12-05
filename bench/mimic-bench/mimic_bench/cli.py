@@ -308,7 +308,6 @@ from mimic_bench.capture import CaptureError, TreeLayoutError
 from mimic_bench.design import SobolDesignError
 from mimic_bench.extensions import ExtensionError
 from mimic_bench.fit_definition import FitDefinitionError
-from mimic_bench.manifest import ManifestError
 from mimic_bench.metadata import MetadataError
 from mimic_bench.multi_emulator import EmulatorError, emulate_command
 from mimic_bench.posterior import (
@@ -343,17 +342,15 @@ EXIT_ERROR = 2
 
 
 STAGE_ERRORS = (
-    ManifestError,
     RunFileError,
     StatisticError,
     CaptureError,
 )
 """Errors a stage reports as ``error: <message>`` and exit status 2 rather than a traceback: a
-manifest that cannot be used, a run-file template that cannot carry the spec's runs, Mimic's
-helpers or a run's output schema that cannot be read, or a run's tree files that cannot be named
-from its inputs (:class:`~mimic_bench.capture.CaptureError`: an ``input`` key missing, a file range
-that is not two integers, a scale-factor list that cannot be read or lists none). A ``tree_type``
-whose tree files the bench cannot name at all is a refused input instead
+run-file template that cannot carry the spec's runs, Mimic's helpers or a run's output schema that
+cannot be read, or a run's tree files that cannot be named from its inputs
+(:class:`~mimic_bench.capture.CaptureError`: an ``input`` key missing, a file range that is not two
+integers, a scale-factor list that cannot be read or lists none). A ``tree_type`` whose tree files the bench cannot name at all is a refused input instead
 (:class:`~mimic_bench.capture.TreeLayoutError`, in :data:`REFUSED_INPUT_ERRORS`, exit 1)."""
 
 
@@ -1028,7 +1025,7 @@ def build_parser() -> argparse.ArgumentParser:
     named.add_argument(
         "--benchmark",
         type=Path,
-        help="a benchmark.json (format 2 or 3) of the same spec file: its best run",
+        help="a benchmark.json (format 3) of the same spec file: its best run",
     )
     check.set_defaults(handler=_run_check)
 
@@ -1042,7 +1039,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--benchmark",
         type=Path,
         required=True,
-        help="the benchmark.json (format 2 or 3, of the same spec file, held in its store) whose "
+        help="the benchmark.json (format 3, of the same spec file, held in its store) whose "
         "best point runs",
     )
     confirm.add_argument(
@@ -1101,7 +1098,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="a region directory holding region.json, region.npz, posterior.json and "
         "posterior-draws.npz (written by region --posterior)",
     )
-    written.add_argument("--benchmark", type=Path, help="a benchmark.json (format 2 or 3)")
+    written.add_argument("--benchmark", type=Path, help="a benchmark.json (format 3)")
     written.add_argument("--check", type=Path, help="a check.json of the benchmark's best run")
     written.add_argument(
         "--confirm", type=Path, help="a confirm-<h>.json of the benchmark (needs --benchmark)"

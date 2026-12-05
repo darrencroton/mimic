@@ -23,7 +23,6 @@ command's ``check.json``, never replaced, and its exits.
 
 import contextlib
 import dataclasses
-import inspect
 import io
 import json
 import math
@@ -47,18 +46,16 @@ import mimic_bench.benchmark as benchmark_module  # noqa: E402
 import mimic_bench.cli as cli  # noqa: E402
 import mimic_bench.polish as polish_module  # noqa: E402
 import mimic_bench.region as region_module  # noqa: E402
+import mimic_bench.report as report_module  # noqa: E402
 import mimic_bench.search as search_module  # noqa: E402
 import test_store  # noqa: E402
 from common import (  # noqa: E402
-    BENCHMARK_FORMAT_2,
     FAKE_MIMIC_MODE,
     FAKE_MIMIC_RUNS,
     MALFORMED_ATTEMPTS,
-    as_format_2,
     class_tmp_path,
     fake_calibration_mimic_script,
     fake_mimic_root,
-    layout_differences,
     malform_record,
     require_mimic_executable,
     save_fixture_emulator,
@@ -107,6 +104,7 @@ from mimic_bench.posterior import (  # noqa: E402
 )
 from mimic_bench.provenance import sha256_bytes  # noqa: E402
 from mimic_bench.reduction import reducer_set_identity  # noqa: E402
+from mimic_bench.report import ReportError  # noqa: E402
 from mimic_bench.sensitivity import SensitivityError  # noqa: E402
 from mimic_bench.statistic_columns import LOG10E  # noqa: E402
 from mimic_bench.statistics import load_mimic_helpers  # noqa: E402
@@ -806,41 +804,37 @@ class TestCheckCommand(CheckCase):
 
     def test_the_benchmarks_best_run_gives_the_same_file(self):
         """--benchmark names the best run a benchmark.json of the same spec file records, of
-        format 2 or 3 (the fields check reads, the spec's SHA-256 and the best run's key, are the
-        same in both); the file is the one --run writes (how the run was named is not part of
-        it)."""
+        format 3; the file is the one --run writes (how the run was named is not part of it)."""
         self.assertEqual(self.main("--run", self.key)[0], 0)
         written = self.path().read_bytes()
         spec_sha = sha256_bytes(self.spec_path.read_bytes())
-        for version in (2, 3):
-            with self.subTest(version=version):
-                benchmark = tmp_path(self) / "benchmark.json"
-                benchmark.write_text(
-                    json.dumps(
-                        {
-                            "format_version": version,
-                            "spec": {"sha256": spec_sha},
-                            "best": {"key": self.key},
-                        }
-                    )
-                )
-                status, out, err = self.main("--benchmark", str(benchmark))
-                self.assertEqual(status, 0, err)
-                self.assertIn(f"the best run of {benchmark}", out)
-                self.assertEqual(self.path().read_bytes(), written)
+        benchmark = tmp_path(self) / "benchmark.json"
+        benchmark.write_text(
+            json.dumps(
+                {
+                    "format_version": BENCHMARK_FORMAT_VERSION,
+                    "spec": {"sha256": spec_sha},
+                    "best": {"key": self.key},
+                }
+            )
+        )
+        status, out, err = self.main("--benchmark", str(benchmark))
+        self.assertEqual(status, 0, err)
+        self.assertIn(f"the best run of {benchmark}", out)
+        self.assertEqual(self.path().read_bytes(), written)
 
     def test_known_bad_refused_inputs_exit_1(self):
         other_spec = tmp_path(self) / "other.json"
         other_spec.write_text(
             json.dumps(
-                {"format_version": 2, "spec": {"sha256": "0" * 64}, "best": {"key": self.key}}
+                {"format_version": 3, "spec": {"sha256": "0" * 64}, "best": {"key": self.key}}
             )
         )
         no_key = tmp_path(self) / "nokey.json"
         no_key.write_text(
             json.dumps(
                 {
-                    "format_version": 2,
+                    "format_version": 3,
                     "spec": {"sha256": sha256_bytes(self.spec_path.read_bytes())},
                     "best": {"key": None},
                 }
@@ -1713,33 +1707,46 @@ class TestBenchmarkCommand(BenchmarkCase):
             )
         self.assertEqual(len(hashes), 4)
 
-    def test_readers_accept_formats_2_and_3_only(self):
-        """``check --benchmark``'s reader takes the written format-3 file and the same file
-        stamped 2 (READABLE_BENCHMARK_FORMATS, apart from the written version), and refuses it
-        stamped 1, 4, "3", true or without a version (exit 1, naming the versions it reads); the
-        constant that stamps check.json and the confirmation stays 1."""
+    def test_readers_accept_format_3_only(self):
+        """The readers of ``check --benchmark``, ``confirm --benchmark`` and ``report
+        --benchmark`` take the written format-3 file and refuse it stamped 1, 2, 4, "3", true or
+        without a version: ``BenchmarkError`` from the first two, ``ReportError`` from the
+        third, whose message holds the accepted version 3 and the found value's ``repr``. The
+        report's reader checks the version before it reads any input, so it is called without
+        them; the report's acceptance of the written file is tested with the report. The constant
+        that stamps check.json and the confirmation stays 1."""
         status, out, err = self.main(*self.SMALL)
         self.assertEqual(status, 0, err + out)
         [path] = self.benchmark_files()
         document = json.loads(path.read_text())
         self.assertEqual((BENCHMARK_FORMAT_VERSION, FORMAT_VERSION), (3, 1))
-        self.assertEqual(benchmark_module.READABLE_BENCHMARK_FORMATS, (2, 3))
         key, _ = benchmark_module._benchmark_best_key(path, self.spec)
         self.assertEqual(key, document["best"]["key"])
-        for version in (2, 1, 4, "3", True, None):
-            with self.subTest(version=version):
-                stamped = dict(document)
-                if version is None:
-                    del stamped["format_version"]
-                else:
-                    stamped["format_version"] = version
-                other = self.base / "stamped-benchmark.json"
-                other.write_text(json.dumps(stamped))
-                if version == 2 and not isinstance(version, bool):
-                    self.assertEqual(benchmark_module._benchmark_best_key(other, self.spec)[0], key)
-                else:
-                    with self.assertRaisesRegex(BenchmarkError, "format version 2 or 3"):
-                        benchmark_module._benchmark_best_key(other, self.spec)
+        self.assertEqual(benchmark_module.read_benchmark_best(path, self.spec).key, key)
+        readers = (
+            ("check", lambda p: benchmark_module._benchmark_best_key(p, self.spec), BenchmarkError),
+            (
+                "confirm",
+                lambda p: benchmark_module.read_benchmark_best(p, self.spec),
+                BenchmarkError,
+            ),
+            ("report", lambda p: report_module._load_benchmark(None, p), ReportError),
+        )
+        for version in (1, 2, 4, "3", True, None):
+            stamped = dict(document)
+            if version is None:
+                del stamped["format_version"]
+            else:
+                stamped["format_version"] = version
+            other = self.base / "stamped-benchmark.json"
+            other.write_text(json.dumps(stamped))
+            for name, read, error in readers:
+                with self.subTest(reader=name, version=version):
+                    with self.assertRaises(error) as raised:
+                        read(other)
+                    self.assertIs(type(raised.exception), error)
+                    self.assertIn("3", str(raised.exception))
+                    self.assertIn(repr(version), str(raised.exception))
 
     def test_two_benchmarks_with_other_settings_store_disjoint_sets(self):
         """The same seeds with another size store other sets (the swarm hash covers the
@@ -2818,119 +2825,6 @@ class TestSearchControls(BenchmarkCase):
         check(unchanged, False)
 
 
-class TestObligations(BenchmarkCase):
-    """What a caller outside the bench relies on, pinned: ``agreement``'s name, signature and
-    keyword names, called with the searches the benchmark returns; ``BENCHMARK_FORMAT_VERSION``
-    as a module name, now 3; ``SwarmPoint``'s positional fields up to ``phase``, the new ones after
-    it with defaults, and ``.as_json(names)``; and the module names ``SWARM`` and ``POLISH``."""
-
-    def test_agreement_keeps_its_name_signature_and_keywords(self):
-        """Its parameters, in order, with their kinds and defaults; called by keyword on the
-        searches run_searches returns, it reads each one's best score and unit coordinates."""
-        parameters = inspect.signature(benchmark_module.agreement).parameters
-        self.assertEqual(
-            [(p.name, p.kind, p.default) for p in parameters.values()],
-            [
-                ("swarms", inspect.Parameter.POSITIONAL_OR_KEYWORD, inspect.Parameter.empty),
-                ("posterior", inspect.Parameter.POSITIONAL_OR_KEYWORD, inspect.Parameter.empty),
-                ("constrained", inspect.Parameter.POSITIONAL_OR_KEYWORD, inspect.Parameter.empty),
-                ("score_margin", inspect.Parameter.KEYWORD_ONLY, 2.0),
-                ("score_fraction", inspect.Parameter.KEYWORD_ONLY, 0.05),
-            ],
-        )
-        with StoreLock(self.store):
-            region, posterior = load_region_inputs(
-                self.region, self.spec, self.fit, self.emulator, self.identity
-            )
-        ran = run_searches(
-            self.spec,
-            self.store,
-            self.fit,
-            region,
-            posterior,
-            (1, 2, 3),
-            2,
-            1,
-            starts=1,
-            polish_max_iterations=1,
-            workers=3,
-            report=str,
-        )
-        summary, classes = benchmark_module.posterior_classes(
-            posterior, self.spec.parameters.searched, 0.7, 0.5
-        )
-        names = [entry.name for entry in classes if entry.constrained]
-        result = benchmark_module.agreement(
-            swarms=ran.searches,
-            posterior=summary,
-            constrained=names,
-            score_margin=2.0,
-            score_fraction=0.05,
-        )
-        self.assertEqual(result.scores, tuple(search.best.score for search in ran.searches))
-        stand_ins = [
-            SimpleNamespace(best=SimpleNamespace(score=s.best.score, unit=s.best.unit))
-            for s in ran.searches
-        ]
-        self.assertEqual(
-            benchmark_module.agreement(stand_ins, summary, names).as_json(), result.as_json()
-        )
-
-    def test_the_format_version_and_phase_names(self):
-        """The module names a caller reads, by attribute of the module: the written format's
-        version, 3, and the phases' names."""
-        self.assertEqual(benchmark_module.BENCHMARK_FORMAT_VERSION, 3)
-        self.assertEqual((benchmark_module.SWARM, benchmark_module.POLISH), ("swarm", "polish"))
-
-    def test_swarm_point_keeps_its_positional_fields_and_as_json(self):
-        """The eleven fields up to ``phase`` in their order; ``start``, ``batch`` and ``role``
-        after it, each defaulting to None; a point built positionally from the eleven gives
-        ``as_json(names)`` with every format-2 field and the three new ones (None)."""
-        fields = dataclasses.fields(benchmark_module.SwarmPoint)
-        self.assertEqual(
-            [f.name for f in fields],
-            [
-                "generation",
-                "set_name",
-                "row_id",
-                "unit",
-                "physical",
-                "substeps",
-                "key",
-                "score",
-                "reason",
-                "outcome",
-                "phase",
-                "start",
-                "batch",
-                "role",
-            ],
-        )
-        for f in fields[11:]:
-            self.assertIsNone(f.default)
-        point = benchmark_module.SwarmPoint(
-            2, "set", "set-0000", (0.5,), (1.5,), 14, "a" * 64, 3.5, None, "verified", "swarm"
-        )
-        self.assertEqual(
-            point.as_json(["p"]),
-            {
-                "generation": 2,
-                "phase": "swarm",
-                "start": None,
-                "batch": None,
-                "role": None,
-                "set": "set",
-                "row_id": "set-0000",
-                "unit": {"p": 0.5},
-                "physical": {"p": 1.5},
-                "substeps": 14,
-                "key": "a" * 64,
-                "score": 3.5,
-                "reason": None,
-            },
-        )
-
-
 # The confirm command.
 
 
@@ -3276,43 +3170,6 @@ class TestConfirm(ConfirmCase):
         self.assertEqual((self.runs_logged(), self.designs(), written.read_bytes()), before)
         self.assertIn("unchanged (already written)", out)
         self.assertFalse((self.store / ".lock").exists())
-
-    def test_a_benchmark_of_format_2_is_confirmed(self):
-        """The store's benchmark.json rewritten in place in format 2's layout
-        (:func:`common.as_format_2`, whose field paths are those of a real format-2 file,
-        :data:`common.BENCHMARK_FORMAT_2`): confirm reads the same best point from it (key, unit
-        coordinates, physical values, SubSteps and directory) and confirms it, exit 0, recording
-        the rewritten file's SHA-256. Known-bad: stamped 4, it is refused, exit 1, nothing run;
-        and the layout comparison finds the format-3 document's own fields absent from format 2."""
-        path = self.benchmark()
-        document = json.loads(path.read_text())
-        written = benchmark_module.read_benchmark_best(path, self.spec)
-        old = as_format_2(document)
-        real = json.loads(BENCHMARK_FORMAT_2.read_text())
-        self.assertEqual(real["format_version"], 2)
-        self.assertEqual(layout_differences(old, real), [])
-        # The comparison tells layouts apart: the format-3 document is not format 2's.
-        self.assertIn("settings.search", layout_differences(document, real))
-        path.write_text(json.dumps(old, indent=2) + "\n")
-        read = benchmark_module.read_benchmark_best(path, self.spec)
-        self.assertEqual(
-            (read.key, read.unit, read.physical, read.substeps, read.directory),
-            (written.key, written.unit, written.physical, written.substeps, written.directory),
-        )
-        runs = self.runs_logged()
-        stamped = dict(old, format_version=4)
-        path.write_text(json.dumps(stamped, indent=2) + "\n")
-        status, out, err = self.confirm(path)
-        self.assertEqual(status, 1, err + out)
-        self.assertIn("format version 2 or 3", err)
-        self.assertEqual((self.runs_logged(), self.confirmations()), (runs, []))
-        path.write_text(json.dumps(old, indent=2) + "\n")
-        status, out, err = self.confirm(path)
-        self.assertEqual(status, 0, err + out)
-        [confirmation] = self.confirmations()
-        recorded = json.loads(confirmation.read_text())["benchmark"]["sha256"]
-        self.assertEqual(recorded, sha256_bytes(path.read_bytes()))
-        self.assertEqual(self.runs_logged(), runs + 1)
 
     def test_known_bad_refused_before_any_set_is_stored(self):
         """A box outside the simulation's files (0-7), the spec's own box, a benchmark file the

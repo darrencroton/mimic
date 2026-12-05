@@ -20,7 +20,7 @@ but cannot be compared with anything. A target kind (:class:`TargetKind`) has th
 
 * ``name``: the kind's name, the value of a target's ``kind`` key;
 * ``default``: a boolean; True for at most one registered target kind;
-* ``provides(target) -> frozenset[str]``: the capabilities (:data:`CAPABILITIES`) this parsed
+* ``provides(target) -> frozenset[str]``: the capabilities (:data:`TABLE_ROWS`, :data:`TABLE_OBJECTS`) this parsed
   target can hand an error model; an error model whose ``requires`` it does not hold is refused
   for it;
 * ``parse(entry, needs, definition, ctx) -> target``: validate the target block (every key but
@@ -67,7 +67,7 @@ hands it. It is registered under a unique name (a fit definition's ``error_model
 these attributes (:data:`mimic_bench.extensions.ERROR_MODEL_ATTRIBUTES`):
 
 * ``name``: its name;
-* ``requires``: the capabilities (a frozenset of :data:`CAPABILITIES`) it needs a target to
+* ``requires``: the capabilities (a frozenset of :data:`TABLE_ROWS` and :data:`TABLE_OBJECTS`) it needs a target to
   provide; empty for one that reads no table;
 * ``scales``: the ``(table scale, output scale)`` pairs it supports, a frozenset. The table scale
   is the scale of the table cells it reads (``linear`` or ``log10``, the scale of their declared
@@ -197,9 +197,6 @@ TABLE_ROWS = "table_rows"
 
 TABLE_OBJECTS = "table_objects"
 """The capability of a table holding one row per object: :class:`TableObjects`."""
-
-CAPABILITIES = (TABLE_ROWS, TABLE_OBJECTS)
-"""The capability names a target kind may provide and an error model may require."""
 
 TABLE_SCALES = ("linear", "log10")
 """The scales of a table's value or error cells (a coordinate cell has none)."""

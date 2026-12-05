@@ -1,0 +1,110 @@
+"""The command line: the commands it offers and how a stage's refusal is reported.
+
+``--help`` lists exactly the nine commands, an unknown command exits 2 as argparse's usage error,
+and ``run`` meeting a :class:`~mimic_bench.capture.CaptureError` prints ``error: <message>`` and
+exits 2 rather than raising a traceback.
+"""
+
+import argparse
+import contextlib
+import io
+import os
+import re
+import subprocess
+import sys
+import unittest
+from pathlib import Path
+from unittest import mock
+
+import yaml
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+import mimic_bench.cli as cli  # noqa: E402
+from common import (  # noqa: E402
+    BENCH_DIR,
+    MINI_STORE_SPEC,
+    fake_calibration_mimic_script,
+    fake_mimic_root,
+    tmp_path,
+)
+
+COMMANDS = (
+    "run",
+    "emulate",
+    "sensitivity",
+    "region",
+    "benchmark",
+    "check",
+    "confirm",
+    "rescore",
+    "report",
+)
+"""The command-line stages, in the order ``--help`` lists them."""
+
+
+class TestCommands(unittest.TestCase):
+    """The command line offers exactly the nine commands."""
+
+    def test_help_lists_exactly_the_commands(self):
+        result = subprocess.run(
+            [sys.executable, str(BENCH_DIR / "mimic-bench.py"), "--help"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        listed = re.findall(r"^    (\S+)(?:\s|$)", result.stdout, flags=re.MULTILINE)
+        self.assertEqual(tuple(listed), COMMANDS)
+        (stages,) = [
+            action
+            for action in cli.build_parser()._actions
+            if isinstance(action, argparse._SubParsersAction)
+        ]
+        self.assertEqual(tuple(stages.choices), COMMANDS)
+
+    def test_an_unknown_command_exits_2(self):
+        stderr = io.StringIO()
+        with contextlib.redirect_stderr(stderr), self.assertRaises(SystemExit) as exit:
+            cli.main(["no-such-command", "--spec", str(MINI_STORE_SPEC)])
+        self.assertEqual(exit.exception.code, 2)
+        self.assertIn("invalid choice: 'no-such-command'", stderr.getvalue())
+
+
+def write_spec(directory: Path, store: Path) -> Path:
+    """The test calibration spec with its store at ``store``."""
+    raw = yaml.safe_load(MINI_STORE_SPEC.read_text())
+    raw["store"] = str(store)
+    path = directory / "spec.yaml"
+    path.write_text(yaml.safe_dump(raw, sort_keys=False))
+    return path
+
+
+class TestStageErrors(unittest.TestCase):
+    """A stage's refusal is an ``error:`` line and exit 2, not a traceback."""
+
+    def test_run_meeting_a_capture_error_prints_it_and_exits_2(self):
+        """Known-good: an ``input`` key the tree files are named from (``tree_name``), set by
+        neither the simulation nor the template, stops ``run`` with ``error: <message>`` and exit
+        2, before any run, and no traceback."""
+        base = tmp_path(self)
+        root = fake_mimic_root(base, fake_calibration_mimic_script())
+        info = root / "simulations" / "mini-millennium" / "simulation_info.yaml"
+        lines = info.read_text().splitlines(keepends=True)
+        kept = [line for line in lines if not line.strip().startswith("tree_name:")]
+        self.assertEqual(len(lines) - len(kept), 1)
+        info.write_text("".join(kept))
+        spec = write_spec(base, base / "store")
+        out, err = io.StringIO(), io.StringIO()
+        with mock.patch.object(cli, "REPO_ROOT", root):
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                status = cli.main(["run", "--spec", str(spec), "--set", "test", "--workers", "1"])
+        self.assertEqual(status, 2, out.getvalue() + err.getvalue())
+        self.assertRegex(err.getvalue(), r"^error: input\.tree_name: set by neither the simulation")
+        self.assertNotIn("Traceback", err.getvalue())
+        self.assertFalse((root / "fake_mimic_runs.log").exists())
+
+
+if __name__ == "__main__":
+    unittest.main()

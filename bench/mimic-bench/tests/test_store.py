@@ -447,7 +447,8 @@ class TestStoreRules(StoreCase):
         self.assertFalse((self.store / ".lock").exists())
 
     def test_the_manifest_lists_every_file_under_runs_and_designs(self):
-        """One flat manifest in manifest.py's line format, each digest the file's SHA-256."""
+        """One flat manifest in the line format ``shasum -a 256 -c`` reads, each digest the file's
+        SHA-256."""
         self.assertEqual(self.command()[0], 0)
         lines = (self.store / "manifest.sha256").read_text().splitlines()
         listed = {}

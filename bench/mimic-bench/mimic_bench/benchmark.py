@@ -215,8 +215,7 @@ at the top rung, the last three realised decreases, the poised flag, the valued 
 parameters and the projected gradient), its best and where it came from, its failures and its
 history, in canonical order (the swarm by generation and row, then each start by batch and row;
 ``failed_runs`` in the same order, search by search). Its readers (``check``, ``confirm`` and
-``report``) accept the layouts :data:`READABLE_BENCHMARK_FORMATS`; the fields they read mean the
-same in each. It exits 0 when every run succeeded and 2, its output still written, when any run
+``report``) accept exactly layout :data:`BENCHMARK_FORMAT_VERSION`. It exits 0 when every run succeeded and 2, its output still written, when any run
 failed; 2, ``benchmark.json`` not written, when a round stops or is interrupted.
 
 The held-back check (:func:`check`, D4 item 7). A check definition
@@ -417,13 +416,6 @@ regression polish, so its settings record the search's and the polish's settings
 polish iterations, each search records its polish starts, its polishes and where its best came
 from, and each evaluation (the best included) its ``start``, ``batch`` and ``role``, a polish
 point's ``generation`` null."""
-
-READABLE_BENCHMARK_FORMATS = (2, 3)
-"""The ``benchmark.json`` layouts its readers (``check``, ``confirm`` and ``report``) accept: every
-field they read (the best run's key, unit coordinates and physical values, seed, phase, SubSteps,
-label and score breakdown; the searched parameters; the fit identity; the settings hash and
-thresholds; the spec's, region's and posterior's SHA-256; the agreement, the constrained
-parameters and the failed runs' count) means the same in both. Any other version is refused."""
 
 BENCHMARKS = "benchmarks"
 BENCHMARK_JSON = "benchmark.json"
@@ -1568,7 +1560,7 @@ class SwarmPoint:
         batch: Its batch within its phase: the generation of a swarm point, the polish batch (from
             1, the start's re-read) of a polish point.
         role: :data:`mimic_bench.search.GENERATION` for a swarm point; the polish batch's kind
-            (``start``, ``repair`` or ``ladder``, :data:`mimic_bench.polish.TRR_KINDS`) for a
+            (``start``, ``repair`` or ``ladder``) for a
             polish point.
     """
 
@@ -3134,7 +3126,7 @@ def _benchmark_best_key(path: Path, spec: CalibrationSpec) -> tuple[str, str]:
 
     Raises:
         BenchmarkError: If the file is unreadable, not a benchmark of a layout its readers accept
-            (:data:`READABLE_BENCHMARK_FORMATS`), written for another spec file (its SHA-256), or
+            (:data:`BENCHMARK_FORMAT_VERSION`), written for another spec file (its SHA-256), or
             records no best run key.
     """
     data = _read_bytes(path)
@@ -3143,14 +3135,10 @@ def _benchmark_best_key(path: Path, spec: CalibrationSpec) -> tuple[str, str]:
     except (UnicodeDecodeError, ValueError) as exc:
         raise BenchmarkError(f"{path}: not a benchmark.json ({exc})") from exc
     version = document.get("format_version") if isinstance(document, dict) else None
-    if (
-        isinstance(version, bool)
-        or not isinstance(version, int)
-        or version not in READABLE_BENCHMARK_FORMATS
-    ):
-        readable = " or ".join(str(v) for v in READABLE_BENCHMARK_FORMATS)
+    if type(version) is not int or version != BENCHMARK_FORMAT_VERSION:
         raise BenchmarkError(
-            f"{path}: not a benchmark.json of format version {readable} (found {version!r})"
+            f"{path}: not a benchmark.json of format version {BENCHMARK_FORMAT_VERSION} "
+            f"(found {version!r})"
         )
     recorded = document.get("spec")
     spec_sha256 = _file_sha256(spec.source)
