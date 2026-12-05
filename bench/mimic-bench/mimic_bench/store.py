@@ -200,15 +200,17 @@ and :func:`~mimic_bench.capture.tree_state` do) and hashed, and the executable, 
 Mimic's two helpers are hashed; after each run and after the command they are checked again, and any
 change stops the command (exit 2), so an executable swapped mid-command cannot mislabel runs.
 
-The manifest (:class:`StoreManifest`) is updated once per command, when the command ends, however
-it ends (temp file and rename): the lines under each key the command wrote, and under
-``designs/``, are recomputed, and every other line is kept as it was. A file present that cannot
-be read is left out, counted and reported in one line, and never fails the command. When
-``manifest.sha256`` is absent, unreadable or malformed, the command rebuilds it from every file
-under ``runs/`` and ``designs/``. It is not verified when a command starts: a key's directory
-edited or archived by hand keeps its old lines until a command writes under that key, and a
-command killed, or whose manifest write failed, leaves it behind; removing ``manifest.sha256``
-makes the next command rebuild it in full.
+The manifest (:class:`StoreManifest`) is updated once per storing step, when the step ends,
+however it ends (temp file and rename): once per command for ``run``, once per round for the
+benchmark, and once for each proposed set or region wave stored on its own (so ``confirm``, which
+stores its set and then runs it, updates it twice). The lines under each key the step wrote, and
+under ``designs/``, are recomputed, and every other line is kept as it was. A file present that
+cannot be read is left out, counted and reported in one line, and never fails the command. When
+``manifest.sha256`` is absent, unreadable or malformed, the step rebuilds it from every file under
+``runs/`` and ``designs/``. It is not verified when a command starts: a key's directory edited or
+archived by hand keeps its old lines until a command writes under that key, and a command killed,
+or whose manifest write failed, leaves it behind; removing ``manifest.sha256`` makes the next
+command that writes to the store rebuild it in full.
 
 A command holds ``<store>/.lock``, created with ``O_EXCL``, and removes it when it ends, interrupted
 or not. An existing lock refuses the command (:class:`StoreLockedError`); a stale lock, left only
@@ -252,6 +254,7 @@ import signal
 import socket
 import stat
 import subprocess
+import sys
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -1365,14 +1368,18 @@ class StoreManifest:
 
     Lines are ``<sha256>  <path relative to the store>``, sorted by path, as the format
     ``shasum -a 256 -c`` reads. The file is written through a temporary file and a rename. Hidden
-    files (the temporary files of atomic writes) are not listed. A file removed while it is listed
-    is left out; a file present that cannot be inspected or read (an ``OSError``: permission
-    denied, a link loop, a link below a regular file) is left out and counted, and the count is
-    reported in one line; neither raises. A failure writing the manifest itself raises.
+    names (the temporary files of atomic writes) are not listed. ``runs/`` and ``designs/`` are
+    followed when they are links; no link below them is (a linked directory is neither listed nor
+    entered, a linked file is listed by its target's bytes). An entry gone while it is listed is
+    left out; one present that cannot be inspected, read or (a directory) scanned, an ``OSError``
+    such as permission denied, a link loop, a link below a regular file or a dangling link, is
+    left out and counted, and the count is reported in one line after the manifest is written;
+    neither raises. A failure writing the manifest itself raises.
 
-    A command updates the manifest once, when it ends (:meth:`update`): only the lines under the
-    keys it wrote (:meth:`touch_run`) and, when asked, under ``designs/`` are recomputed; every
-    other line is kept as the existing manifest has it.
+    Each storing step (a ``run`` command, a benchmark round, a stored proposed set, a region wave)
+    updates the manifest once, when it ends (:meth:`update`): only the lines under the keys it
+    wrote (:meth:`touch_run`) and, when asked, under ``designs/`` are recomputed, by the same walk
+    as :meth:`write`; every other line is kept as the existing manifest has it.
     """
 
     def __init__(self, store: Path) -> None:
@@ -1389,16 +1396,16 @@ class StoreManifest:
 
     def write(self, report: Callable[[str], None] = print) -> Path:
         """Write ``<store>/manifest.sha256`` from every file under ``runs/`` and ``designs/``;
-        return its path. The count of files that could not be read goes to ``report``."""
+        return its path. The count of entries that could not be read goes to ``report``."""
         with self._lock:
             return self._list({}, [self.store / RUNS, self.store / DESIGNS], report)
 
     def update(self, *, designs: bool = False, report: Callable[[str], None] = print) -> Path:
         """Rewrite ``<store>/manifest.sha256`` with the lines under each touched key, and with
         ``designs`` under ``designs/``, recomputed (the lines of files gone are dropped) and every
-        other existing line kept; return its path. An absent, unreadable or malformed manifest (a
-        line not ``<64 hex digits>  <path>``, or a path given twice) is rebuilt in full, as
-        :meth:`write` does. The count of files that could not be read goes to ``report``."""
+        other existing line kept; return its path. An absent, unreadable or malformed manifest
+        (:meth:`_read`) is rebuilt in full, as :meth:`write` does. The count of entries that could
+        not be read goes to ``report``."""
         with self._lock:
             lines = self._read()
             if lines is None:
@@ -1411,54 +1418,77 @@ class StoreManifest:
                 if top == RUNS and rest.partition("/")[0] in self._touched:
                     continue
                 kept[name] = digest
-            directories = [self.store / RUNS / key for key in sorted(self._touched)]
+            entries = [self.store / RUNS / key for key in sorted(self._touched)]
             if designs:
-                directories.append(self.store / DESIGNS)
-            return self._list(kept, directories, report)
+                entries.append(self.store / DESIGNS)
+            return self._list(kept, entries, report)
 
     def _read(self) -> dict[str, str] | None:
         """The existing manifest's SHA-256 by path, or None when it is absent, unreadable or
-        malformed."""
+        malformed: empty, without a final newline, a line not ``<64 hex digits>  <path>``, a path
+        given twice, or a path not relative below ``runs/`` or ``designs/`` with no empty or
+        hidden component (so not absolute, and with no ``..``)."""
         try:
             text = (self.store / MANIFEST).read_bytes().decode("utf-8")
         except (OSError, UnicodeDecodeError):
             return None
-        if text and not text.endswith("\n"):
+        if not text.endswith("\n"):
             return None
         lines: dict[str, str] = {}
         for line in text.split("\n")[:-1]:
             match = MANIFEST_LINE.fullmatch(line)
             if match is None or match[2] in lines:
                 return None
+            parts = match[2].split("/")
+            if parts[0] not in (RUNS, DESIGNS) or len(parts) < 2:
+                return None
+            if any(not part or part.startswith(".") for part in parts):
+                return None
             lines[match[2]] = match[1]
         return lines
 
     def _list(
-        self, lines: dict[str, str], directories: list[Path], report: Callable[[str], None]
+        self, lines: dict[str, str], entries: list[Path], report: Callable[[str], None]
     ) -> Path:
-        """Add to ``lines`` every listed file below ``directories`` and write the manifest."""
+        """Add to ``lines`` every listed file at or below ``entries`` (``runs/``, ``designs/``
+        or a key's directory), write the manifest, then report the entries that could not be
+        read."""
         unreadable = 0
-        for directory in directories:
-            if not directory.is_dir():
+        pending = list(entries)
+        while pending:
+            path = pending.pop()
+            relative = path.relative_to(self.store)
+            if any(part.startswith(".") for part in relative.parts):
                 continue
-            for path in directory.rglob("*"):
-                relative = path.relative_to(self.store)
-                if any(part.startswith(".") for part in relative.parts):
-                    continue
-                try:
-                    if not stat.S_ISREG(path.stat().st_mode):
-                        continue
+            try:
+                if path.parent == self.store:  # runs/ or designs/, followed when a link
+                    if path.is_dir():
+                        pending.extend(path.iterdir())
+                elif stat.S_ISDIR(path.lstat().st_mode):  # a link below them is never entered
+                    pending.extend(path.iterdir())
+                elif stat.S_ISREG(path.stat().st_mode):
                     lines[relative.as_posix()] = sha256_bytes(path.read_bytes())
-                except FileNotFoundError:  # removed since the walk (a partial run)
-                    continue
-                except OSError:  # present but unreadable: left out and counted
+            except OSError:
+                if os.path.lexists(path):  # present (a dangling link too) but unreadable
                     unreadable += 1
-        if unreadable:
-            report(f"manifest: {unreadable} files could not be read and are not listed")
         text = "".join(f"{lines[name]}  {name}\n" for name in sorted(lines))
         path = self.store / MANIFEST
         _write_atomic(path, text.encode("utf-8"))
+        if unreadable:
+            report(f"manifest: {unreadable} files could not be read and are not listed")
         return path
+
+
+def _update_manifest_raising(manifest: StoreManifest, report: Callable[[str], None]) -> None:
+    """Update the manifest (with the designs) while another exception propagates: a failure of
+    the update is printed on stderr and does not replace that exception."""
+    try:
+        manifest.update(designs=True, report=report)
+    except Exception as exc:  # reported; the caller re-raises its own exception
+        print(
+            f"error: the store's manifest could not be updated ({type(exc).__name__}: {exc})",
+            file=sys.stderr,
+        )
 
 
 # The design in the store.
@@ -1870,8 +1900,13 @@ def store_proposed_set(
     """
     spec.store.mkdir(parents=True, exist_ok=True)
     with StoreLock(spec.store):
-        stored = store_proposed_design(spec, set_name, design, provenance, report)
-        StoreManifest(spec.store).update(designs=True, report=report)
+        manifest = StoreManifest(spec.store)
+        try:
+            stored = store_proposed_design(spec, set_name, design, provenance, report)
+        except BaseException:  # its files may be written: listed, as the run bodies list theirs
+            _update_manifest_raising(manifest, report)
+            raise
+        manifest.update(designs=True, report=report)
     return stored
 
 
@@ -2293,6 +2328,7 @@ class StoreCommand:
         if record is None:
             found, problem = _load_record(self.store, key)
             if problem is not None:
+                self.manifest.touch_run(key)  # its listed files are inspected again
                 return Outcome(
                     key, "failed", [f"{key}: {unreadable_record(self.store, key, problem)}"]
                 )
@@ -2749,30 +2785,33 @@ def _run_locked(
                 for message in outcome.messages:
                     report(message)
                 outcomes.append(outcome)
-        changed = changed_store_inputs(inputs)
-        if changed:
-            command.fatal.append(f"{', '.join(changed)} changed during the command")
-        counts = {
-            action: sum(1 for outcome in outcomes if outcome.action == action) for action in ACTIONS
-        }
-        for message in dict.fromkeys(command.fatal):
-            report(f"error: {message}")
-        if runner.interrupted:
-            report("error: interrupted")
-        report(
-            f"reused {counts['reused']}, reduced from kept output {counts['reduced']}, "
-            f"run {counts['run']}, failed {counts['failed']}, skipped failed {counts['skipped']}"
-        )
-        ok = (
-            counts["failed"] == 0
-            and counts["skipped"] == 0
-            and not command.fatal
-            and not runner.interrupted
-        )
-        errors = tuple(dict.fromkeys(command.fatal))
-        return EXIT_OK if ok else EXIT_ERROR, design, planned, outcomes, errors, planned_with
-    finally:
-        manifest.update(designs=True, report=report)
+    except BaseException:  # listed too; an update failure does not replace the exception
+        _update_manifest_raising(manifest, report)
+        raise
+    # Before the status is decided, so a signal that arrives during the update counts.
+    manifest.update(designs=True, report=report)
+    changed = changed_store_inputs(inputs)
+    if changed:
+        command.fatal.append(f"{', '.join(changed)} changed during the command")
+    counts = {
+        action: sum(1 for outcome in outcomes if outcome.action == action) for action in ACTIONS
+    }
+    for message in dict.fromkeys(command.fatal):
+        report(f"error: {message}")
+    if runner.interrupted:
+        report("error: interrupted")
+    report(
+        f"reused {counts['reused']}, reduced from kept output {counts['reduced']}, "
+        f"run {counts['run']}, failed {counts['failed']}, skipped failed {counts['skipped']}"
+    )
+    ok = (
+        counts["failed"] == 0
+        and counts["skipped"] == 0
+        and not command.fatal
+        and not runner.interrupted
+    )
+    errors = tuple(dict.fromkeys(command.fatal))
+    return EXIT_OK if ok else EXIT_ERROR, design, planned, outcomes, errors, planned_with
 
 
 # A round of several proposed sets.
@@ -3126,22 +3165,25 @@ def _round_locked(
                 for message in outcome.messages:
                     report(message)
                 outcomes[entry.key] = outcome
-        changed = changed_store_inputs(inputs)
-        if changed:
-            command.fatal.append(f"{', '.join(changed)} changed during the command")
-        counts = {
-            action: sum(1 for outcome in outcomes.values() if outcome.action == action)
-            for action in ACTIONS
-        }
-        for message in dict.fromkeys(command.fatal):
-            report(f"error: {message}")
-        if runner.interrupted:
-            report("error: interrupted")
-        report(
-            f"round: reused {counts['reused']}, reduced from kept output {counts['reduced']}, "
-            f"run {counts['run']}, failed {counts['failed']}, skipped failed {counts['skipped']}"
-        )
-        errors = tuple(dict.fromkeys(command.fatal))
-        return per_set, planned, first_set, outcomes, errors, planned_with
-    finally:
-        manifest.update(designs=True, report=report)
+    except BaseException:  # listed too; an update failure does not replace the exception
+        _update_manifest_raising(manifest, report)
+        raise
+    # Before the status is decided, so a signal that arrives during the update counts.
+    manifest.update(designs=True, report=report)
+    changed = changed_store_inputs(inputs)
+    if changed:
+        command.fatal.append(f"{', '.join(changed)} changed during the command")
+    counts = {
+        action: sum(1 for outcome in outcomes.values() if outcome.action == action)
+        for action in ACTIONS
+    }
+    for message in dict.fromkeys(command.fatal):
+        report(f"error: {message}")
+    if runner.interrupted:
+        report("error: interrupted")
+    report(
+        f"round: reused {counts['reused']}, reduced from kept output {counts['reduced']}, "
+        f"run {counts['run']}, failed {counts['failed']}, skipped failed {counts['skipped']}"
+    )
+    errors = tuple(dict.fromkeys(command.fatal))
+    return per_set, planned, first_set, outcomes, errors, planned_with

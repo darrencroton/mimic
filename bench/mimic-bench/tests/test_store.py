@@ -498,8 +498,9 @@ class TestStoreRules(InProcessStoreCase):
         """After a normal run, a cleared partial run, a stored proposed set and a re-run key the
         manifest's bytes equal a full rebuild's. Known-bad: a record edited by hand after it was
         listed keeps its old line through a command that does not touch its key, and is corrected
-        by the next that does; a key's directory archived by hand keeps its lines until
-        ``manifest.sha256`` is removed, and the next command then rebuilds it in full."""
+        by the next that does; a key's directory archived by hand keeps its lines until a command
+        touches the key (here: a record that cannot be read put back in its place), when the
+        lines of its files gone disappear."""
         manifest = self.store / "manifest.sha256"
         spec = self.spec()
         self.assertEqual(self.command()[0], 0)
@@ -523,10 +524,11 @@ class TestStoreRules(InProcessStoreCase):
         self.assertEqual(manifest.read_bytes(), rebuilt_manifest(self.store))
         (self.store / "runs" / first).rename(self.base / "archived")
         self.assertEqual(self.command(set_name="p")[0], 0)  # reused: no key touched
-        self.assertIn(f"runs/{first}/record.json", manifest.read_text())
-        manifest.unlink()
-        self.assertEqual(self.command(set_name="p")[0], 0)
-        self.assertNotIn(f"runs/{first}/", manifest.read_text())
+        self.assertIn(f"runs/{first}/mimic.log", manifest.read_text())
+        (self.store / "runs" / first).mkdir()
+        (self.store / "runs" / first / "record.json").write_text("{")
+        self.assertEqual(self.command()[0], 2)  # the unreadable record: a failed key, touched
+        self.assertNotIn(f"runs/{first}/mimic.log", manifest.read_text())
         self.assertEqual(manifest.read_bytes(), rebuilt_manifest(self.store))
 
     def test_a_command_that_raises_after_its_runs_lists_them(self):
@@ -545,6 +547,47 @@ class TestStoreRules(InProcessStoreCase):
             self.assertIn(f"runs/{key}/record.json", listed)
         self.assertEqual(listed.encode(), rebuilt_manifest(self.store))
 
+    def test_a_report_raising_inside_the_pool_or_a_raising_worker_leaves_its_keys_listed(self):
+        """A ``report`` that raises on a key's line inside the pool (both runs fail, so each has
+        one), and then a worker that raises after writing its record: the manifest lists both
+        keys and equals a full rebuild."""
+
+        def report(line):
+            if re.match(r"[0-9a-f]{64}: ", line):
+                raise RuntimeError("report failed")
+
+        self.mode("exit1")
+        with self.assertRaises(RuntimeError):
+            store_module.run_set(self.spec(), "test", workers=1, timeout_s=60.0, report=report)
+        manifest = self.store / "manifest.sha256"
+        for key in self.keys():
+            self.assertIn(f"runs/{key}/record.json", manifest.read_text())
+        self.assertEqual(manifest.read_bytes(), rebuilt_manifest(self.store))
+        self.mode("")
+        real = store_module.write_record
+
+        def write_then_raise(store, record):
+            real(store, record)
+            raise RuntimeError("after the write")
+
+        with mock.patch.object(store_module, "write_record", write_then_raise):
+            status, out, _ = self.command("--retry-failed")
+        self.assertEqual((status, out.count("error: RuntimeError")), (2, 2), out)
+        self.assertEqual(manifest.read_bytes(), rebuilt_manifest(self.store))
+
+    def test_a_signal_during_the_manifest_update_interrupts_the_command(self):
+        """SIGINT delivered while the manifest is updated: the command exits 2 as interrupted."""
+        real = store_module.StoreManifest
+
+        class SignalledManifest(real):
+            def update(inner, *args, **kwargs):
+                os.kill(os.getpid(), signal.SIGINT)
+                return super().update(*args, **kwargs)
+
+        with mock.patch.object(store_module, "StoreManifest", SignalledManifest):
+            status, out, _ = self.command()
+        self.assertEqual((status, out.count("error: interrupted")), (2, 1), out)
+
     def test_a_file_that_cannot_be_read_is_left_out_counted_and_raises_nothing(self):
         """One file under a run key that cannot be read, in each shape: a command rebuilding the
         manifest in full (it was removed) while it runs the other key, an update touching the
@@ -556,9 +599,11 @@ class TestStoreRules(InProcessStoreCase):
         shapes = {
             "a link loop": lambda: bad.symlink_to(bad.name),
             "a link below a regular file": lambda: bad.symlink_to("record.json/x"),
+            "a dangling link": lambda: bad.symlink_to("missing"),
         }
-        if os.geteuid() != 0:  # root reads a mode-0 file
+        if os.geteuid() != 0:  # root reads a mode-0 file and scans a mode-0 directory
             shapes["mode 0"] = lambda: (bad.write_text("x"), bad.chmod(0))
+            shapes["a mode-0 directory"] = lambda: (bad.mkdir(), (bad / "f").touch(), bad.chmod(0))
         manifest = self.store / "manifest.sha256"
         count = "manifest: 1 files could not be read and are not listed"
         for shape, plant in shapes.items():
@@ -589,7 +634,11 @@ class TestStoreRules(InProcessStoreCase):
                             (reported, manifest.read_text()), ([count], expected), writer
                         )
                 finally:  # the next shape starts clean, whatever this one did
-                    bad.unlink(missing_ok=True)
+                    if bad.is_dir() and not bad.is_symlink():
+                        bad.chmod(0o700)
+                        shutil.rmtree(bad)
+                    else:
+                        bad.unlink(missing_ok=True)
 
     def test_a_second_command_reuses_every_run(self):
         self.assertEqual(self.command()[0], 0)
@@ -639,6 +688,8 @@ class TestStoreRules(InProcessStoreCase):
             # The stored keep marks still say keep, so the output stays.
             self.assertTrue(record["output_kept"])
             self.assertTrue((self.store / "output" / key).is_dir())
+        manifest = (self.store / "manifest.sha256").read_bytes()
+        self.assertEqual(manifest, rebuilt_manifest(self.store))
 
     def test_kept_output_reduced_under_a_command_not_marking_keep_is_then_deleted(self):
         """Raw output is deleted after each reduction unless a row of that command says keep:
@@ -859,30 +910,13 @@ class TestStoreChecks(StoreCase):
         self.assertEqual(status, 2)
         self.assertIn("error: interrupted", out)
         self.assertFalse((self.store / ".lock").exists())
-        for key in self.keys():
-            self.assertEqual(self.record(key)["status"], "interrupted")
-        self.assertIs(signal.getsignal(signal.SIGINT), signal.default_int_handler)
-
-    def test_an_interrupted_command_lists_the_runs_it_recorded(self):
-        """SIGINT while both runs sleep: the command exits 2, each key is recorded interrupted and
-        listed, and the manifest equals a full rebuild."""
-        self.mode("sleep")
-
-        def interrupt():
-            deadline = time.monotonic() + 30
-            while self.runs_logged() < 2 and time.monotonic() < deadline:
-                time.sleep(0.05)
-            time.sleep(0.2)
-            os.kill(os.getpid(), signal.SIGINT)
-
-        threading.Thread(target=interrupt, daemon=True).start()
-        self.assertEqual(self.command()[0], 2)
         listed = (self.store / "manifest.sha256").read_text()
         self.assertEqual(len(self.keys()), 2)
         for key in self.keys():
             self.assertEqual(self.record(key)["status"], "interrupted")
             self.assertIn(f"runs/{key}/record.json", listed)
         self.assertEqual(listed.encode(), rebuilt_manifest(self.store))
+        self.assertIs(signal.getsignal(signal.SIGINT), signal.default_int_handler)
 
     def test_sigterm_stops_the_command_and_leaves_no_child_process(self):
         """Each ``./mimic`` (a shell that starts a background ``sleep``, then becomes ``sleep``)
@@ -1275,6 +1309,10 @@ class TestManifestUpdate(unittest.TestCase):
             "a path given twice": full + full.split(b"\n")[0] + b"\n",
             "no final newline": full[:-1],
             "not UTF-8": b"\xff" + full,
+            "empty": b"",
+            "an absolute path": full + b"0" * 64 + b"  /runs/k/record.json\n",
+            "a parent component": full + b"0" * 64 + b"  runs/../designs/s.csv\n",
+            "a hidden name": full + b"0" * 64 + b"  runs/k/.record.json.tmp\n",
         }
         for case, text in cases.items():
             with self.subTest(case):
@@ -1286,6 +1324,46 @@ class TestManifestUpdate(unittest.TestCase):
                 self.assertEqual((calls, manifest.read_bytes()), (rebuild + 1, full))
         calls = self.inspections(store_module.StoreManifest(store).update)
         self.assertLess(calls, rebuild)
+
+    def test_a_linked_run_directory_is_walked_alike_by_update_and_write(self):
+        """A run key's directory that is a link to a directory is neither listed nor entered by
+        a full rebuild, and an update touching that key agrees."""
+        store = self.base / "store"
+        write_synthetic_store(store, 2)
+        elsewhere = self.base / "elsewhere"
+        elsewhere.mkdir()
+        (elsewhere / "record.json").write_text("{}")
+        (store / "runs" / "linked").symlink_to(elsewhere)
+        manifest = store / "manifest.sha256"
+        store_module.StoreManifest(store).write()
+        full = manifest.read_bytes()
+        self.assertNotIn(b"runs/linked", full)
+        update = store_module.StoreManifest(store)
+        update.touch_run("linked")
+        update.update()
+        self.assertEqual(manifest.read_bytes(), full)
+
+    def test_a_raising_report_comes_after_the_manifest_is_written(self):
+        """An unreadable file and a ``report`` that raises: the exception propagates, and the
+        manifest is already written without the file, by ``write`` and by ``update``."""
+        store = self.base / "store"
+        keys = write_synthetic_store(store, 2)
+        manifest = store / "manifest.sha256"
+        store_module.StoreManifest(store).write()
+        full = manifest.read_bytes()
+        loop = store / "runs" / keys[0] / "loop"
+        loop.symlink_to(loop.name)
+
+        def report(_):
+            raise RuntimeError("report failed")
+
+        for writer in ("write", "update"):
+            manifest.unlink()
+            listing = store_module.StoreManifest(store)
+            listing.touch_run(keys[0])
+            with self.assertRaises(RuntimeError):
+                getattr(listing, writer)(report=report)
+            self.assertEqual(manifest.read_bytes(), full, writer)
 
 
 class TestInputsHash(StoreCase):
