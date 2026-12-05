@@ -34,23 +34,22 @@ from mimic_bench.scoring import RunValue, run_value
 from mimic_bench.searches import check_region_substeps, drawn_substeps, row_substeps
 from mimic_bench.store import (
     EXIT_OK,
-    INPUTS_HASH_CACHE,
     RUN_TIMEOUT_S,
-    RUNS,
     RoundSet,
-    StoreInputs,
-    StoreLock,
-    StoreLockedError,
-    _write_atomic,
-    changed_run_inputs,
     check_run_arguments,
-    compare_run_inputs,
-    describe_run_inputs,
     plan_runs,
-    prepare_inputs,
     read_record,
     run_round,
-    store_proposed_set,
+)
+from mimic_bench.store_designs import store_proposed_set
+from mimic_bench.store_files import RUNS, StoreLock, StoreLockedError, _write_atomic
+from mimic_bench.store_inputs import (
+    INPUTS_HASH_CACHE,
+    StoreInputs,
+    changed_run_inputs,
+    compare_run_inputs,
+    describe_run_inputs,
+    prepare_inputs,
 )
 from mimic_bench.training import VARIANCE_FLOOR, RunColumns, TrainingError, code_sha256, run_columns
 
@@ -424,9 +423,9 @@ def confirm_command(
             no longer gives the recorded point, or the spec now plans another key for the point
             on its own box than the benchmark's best (a rebuild, changed tree files or template
             since the benchmark), the best run's latest attempt records run-time inputs other than
-            the current ones (:func:`mimic_bench.store.changed_run_inputs`, naming each changed
-            role; a run that records none is not checked), the run-time inputs changed while the
-            two runs' inputs were prepared, or ``confirm-<h>.json`` already holds a
+            the current ones (:func:`mimic_bench.store_inputs.changed_run_inputs`, naming each
+            changed role; a run that records none is not checked), the run-time inputs changed while
+            the two runs' inputs were prepared, or ``confirm-<h>.json`` already holds a
             confirmation whose run was planned with another executable, inputs or reducer set (all
             before any set is stored).
         TrainingError: If the benchmark's best run is not stored, not verified or has no

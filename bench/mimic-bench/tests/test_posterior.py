@@ -138,7 +138,7 @@ from mimic_bench.region import (  # noqa: E402
     region,
     usable_columns,
 )
-from mimic_bench.store import StoreLock  # noqa: E402
+from mimic_bench.store_files import StoreLock  # noqa: E402
 from test_benchmark import BenchmarkCase  # noqa: E402
 from test_region import (  # noqa: E402
     C0,

@@ -18,11 +18,11 @@ but the searched parameters' values is what the spec gives now, read from the ru
   (:func:`mimic_bench.sensitivity.resolve_substeps`: the template's value by default)
   (:data:`OTHER_SUBSTEPS`);
 * the executable's SHA-256 and ``inputs_sha256`` (the tree files and scale factors), as the run
-  command would hash them now (:func:`mimic_bench.store.prepare_inputs`) (:data:`OTHER_EXECUTABLE`,
-  :data:`OTHER_INPUTS`);
+  command would hash them now (:func:`mimic_bench.store_inputs.prepare_inputs`)
+  (:data:`OTHER_EXECUTABLE`, :data:`OTHER_INPUTS`);
 * the run-time inputs its latest attempt records, when it records them, as the run command reads
-  them now (:func:`mimic_bench.store.changed_run_inputs`; the changed roles in the detail; a run
-  that records none is not checked) (:data:`OTHER_RUN_INPUTS`);
+  them now (:func:`mimic_bench.store_inputs.changed_run_inputs`; the changed roles in the detail; a
+  run that records none is not checked) (:data:`OTHER_RUN_INPUTS`);
 * every run-file parameter that is not searched (the switches among them) equal, as text, to the
   template's (:data:`OTHER_HELD_FIXED`, the parameters named in the detail);
 * the searched parameters written as the store writes them (``repr`` of a float), and the whole
@@ -106,20 +106,14 @@ from mimic_bench.scoring import (
     scoring_code_sha256,
 )
 from mimic_bench.sensitivity import resolve_substeps
-from mimic_bench.store import (
+from mimic_bench.store import KEY_DIFFERS, RECORD, differing_key_fields, read_record, run_key
+from mimic_bench.store_files import RUNS, StoreLock, _write_atomic
+from mimic_bench.store_inputs import (
     INPUTS_HASH_CACHE,
-    KEY_DIFFERS,
-    RECORD,
-    RUNS,
     StoreInputs,
-    StoreLock,
-    _write_atomic,
     changed_run_inputs,
     describe_run_inputs,
-    differing_key_fields,
     prepare_inputs,
-    read_record,
-    run_key,
 )
 from mimic_bench.training import RunColumns, TrainingError, run_columns
 
@@ -253,7 +247,7 @@ class Expected:
         substeps: The SubSteps value (resolved).
         executable_sha256, inputs_sha256: As the run command would hash them now.
         run_inputs: The run-time inputs, as the run command would hash them now
-            (:attr:`~mimic_bench.store.StoreInputs.run_inputs`).
+            (:attr:`~mimic_bench.store_inputs.StoreInputs.run_inputs`).
         held: Every run-file parameter that is not searched, with the template's text.
         searched: The searched parameters' names.
         template: The template, as the run command reads it.
@@ -276,8 +270,8 @@ class Expected:
 
 
 def expected_fields(spec: CalibrationSpec, inputs: StoreInputs, substeps: int) -> Expected:
-    """:class:`Expected` from the spec, the inputs :func:`~mimic_bench.store.prepare_inputs` read
-    and the resolved SubSteps value."""
+    """:class:`Expected` from the spec, the inputs
+    :func:`~mimic_bench.store_inputs.prepare_inputs` read and the resolved SubSteps value."""
     searched = tuple(parameter.name for parameter in spec.parameters.searched)
     parameters = get_path(inputs.template, PARAMETERS_PATH)
     held = {str(name): value for name, value in parameters.items() if name not in searched}

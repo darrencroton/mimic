@@ -53,8 +53,8 @@ SubSteps is a range) is drawn uniformly on [0, 1) as the spec's own Sobol sets d
 training data keeps the design's SubSteps mix (the region itself was judged at one SubSteps value,
 recorded in the sets' provenance). The first ``n_runs`` points become the proposed set ``<name>``
 (training) and the rest ``<name>-holdout`` (for ``emulate --validate``), stored through
-:func:`mimic_bench.store.store_proposed_design` with the written region file and its SHA-256 as
-their provenance. Both sets are built and checked against every refusal of the store's before
+:func:`mimic_bench.store_designs.store_proposed_design` with the written region file and its SHA-256
+as their provenance. Both sets are built and checked against every refusal of the store's before
 either is stored, so a refused wave stores neither (never half a wave). An empty region, or one
 with fewer non-implausible points than requested, is a refused input. Each wave's region should be
 computed with a new ``--seed``: the same seed draws the same Sobol sample and the same choice of
@@ -143,16 +143,13 @@ from mimic_bench.fit_definition import CheckDefinition, FitDefinition, load_fit_
 from mimic_bench.multi_emulator import load_emulator
 from mimic_bench.provenance import sha256_bytes
 from mimic_bench.sensitivity import check_emulator, resolve_substeps
-from mimic_bench.store import (
-    DESIGNS,
-    StoreLock,
-    StoreManifest,
+from mimic_bench.store_designs import (
     check_proposed_name,
     check_proposed_set,
     check_set_name,
     store_proposed_design,
-    write_atomic,
 )
+from mimic_bench.store_files import DESIGNS, StoreLock, StoreManifest, write_atomic
 from mimic_bench.training import TrainingData, column_id, training_data
 from mimic_bench.validation import NOT_EMULATED, NOT_SUPPORTED, DroppedColumn
 from scipy.spatial import cKDTree
@@ -1271,8 +1268,8 @@ def propose_wave(
     """Draw and store the next wave's training set ``name`` and hold-out set ``name-holdout`` from
     a written region's non-implausible sample (see the module docstring; the caller holds the
     store lock and updates the manifest afterwards). Both sets are built and checked against every
-    refusal of :func:`~mimic_bench.store.store_proposed_design` (:func:`check_storable`) before
-    either is stored, so a refusal stores neither.
+    refusal of :func:`~mimic_bench.store_designs.store_proposed_design` (:func:`check_storable`)
+    before either is stored, so a refusal stores neither.
 
     The seed's :class:`numpy.random.SeedSequence` spawns four streams: the choice of points, the
     drawn SubSteps coordinates, and the two sets' inert draws (each set's seed for
@@ -1381,15 +1378,15 @@ def check_storable(
     spec: CalibrationSpec, design: SobolDesign, provenance: Mapping[str, Any]
 ) -> None:
     """Refuse, writing nothing, a proposed set that
-    :func:`~mimic_bench.store.store_proposed_design` would refuse: every refusal is the store's
-    own (:func:`~mimic_bench.store.check_proposed_set`, the one function both call): a name
-    outside the pattern, a spec set's name or one differing from a spec set's or a stored set's
-    only in case, rows the spec does not map to, provenance that is not canonical JSON, or another
-    set already stored under the name (with its JSON, or as a CSV left without it). The caller
-    holds the store lock.
+    :func:`~mimic_bench.store_designs.store_proposed_design` would refuse: every refusal is the
+    store's own (:func:`~mimic_bench.store_designs.check_proposed_set`, the one function both call):
+    a name outside the pattern, a spec set's name or one differing from a spec set's or a stored
+    set's only in case, rows the spec does not map to, provenance that is not canonical JSON, or
+    another set already stored under the name (with its JSON, or as a CSV left without it). The
+    caller holds the store lock.
 
     Raises:
-        SobolDesignError: As :func:`~mimic_bench.store.check_proposed_set` raises it.
+        SobolDesignError: As :func:`~mimic_bench.store_designs.check_proposed_set` raises it.
     """
     check_proposed_set(spec, design.set_name, design, provenance)
 

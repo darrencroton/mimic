@@ -118,7 +118,7 @@ import sklearn
 from mimic_bench.calibration_spec import load_calibration_spec
 from mimic_bench.component_contracts import TargetColumn
 from mimic_bench.environment import environment
-from mimic_bench.store import LOCK_NAME, StoreLock, StoreLockedError
+from mimic_bench.store_files import LOCK_NAME, StoreLock, StoreLockedError
 from mimic_bench.training import (
     VARIANCE_FLOOR,
     TrainingData,

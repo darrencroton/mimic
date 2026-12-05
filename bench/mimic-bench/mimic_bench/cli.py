@@ -60,7 +60,8 @@ from mimic_bench.sensitivity import (
     sensitivity_command,
 )
 from mimic_bench.statistics import StatisticError
-from mimic_bench.store import RUN_TIMEOUT_S, StoreError, StoreLockedError, run_command
+from mimic_bench.store import RUN_TIMEOUT_S, run_command
+from mimic_bench.store_files import StoreError, StoreLockedError
 from mimic_bench.training import TrainingError
 from mimic_bench.validation import ValidationError, check_validation_request, validate_command
 

@@ -480,7 +480,10 @@ All modules are in `bench/mimic-bench/mimic_bench/`; `mimic-bench.py` is a thin 
 | `metadata.py` | A package's `parameter_ranges.yaml`. |
 | `design.py` | Sobol design sets, their CSV, and proposed sets. |
 | `runfile.py` | Run files from the template and a design row; the template checks. |
-| `store.py` | The run store and the `run` command: run keys, inputs, reuse, records, proposed sets, the manifest and the lock. |
+| `store_files.py` | The store's filesystem primitives: the lock, the manifest, atomic writes, the errors and the clock. |
+| `store_inputs.py` | The inputs a command hashes before and after it runs, and the run-time inputs a record holds. |
+| `store_designs.py` | The designs the store holds: set names, proposed sets and their checks, and the stored design. |
+| `store.py` | The run store and the `run` command: run keys, the plan and its verification, records, reuse, and the round of proposed sets. |
 | `capture.py` | Verifying a run, naming its tree files, and running `./mimic` in process groups. |
 | `provenance.py` | The SHA-256 of the bytes read. |
 | `code_versions.py` | The frozen code table of the reducer-set, training and fit-definition identities, their versions and the bump rule. |

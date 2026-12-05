@@ -117,7 +117,7 @@ from mimic_bench.provenance import sha256_bytes
 from mimic_bench.reduction import reducer_set_identity
 from mimic_bench.region import REGION_JSON, REGION_NPZ, read_region_directory
 from mimic_bench.statistics import StatisticError, load_mimic_helpers
-from mimic_bench.store import StoreLock
+from mimic_bench.store_files import StoreLock
 from mimic_bench.training import input_names
 
 FORMAT_VERSION = 1

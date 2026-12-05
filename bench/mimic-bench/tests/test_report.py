@@ -72,7 +72,7 @@ from mimic_bench.report import (  # noqa: E402
     heldback_figure,
     shipped_cdf,
 )
-from mimic_bench.store import LOCK_NAME, StoreLock  # noqa: E402
+from mimic_bench.store_files import LOCK_NAME, StoreLock  # noqa: E402
 from test_store import raw_mini_spec  # noqa: E402
 
 FIXTURE_DESCRIPTION = "fixture description of {name}"

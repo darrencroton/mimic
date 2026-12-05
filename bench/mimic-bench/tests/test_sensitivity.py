@@ -87,7 +87,7 @@ from mimic_bench.sensitivity import (  # noqa: E402
     saltelli_design,
     saltelli_indices,
 )
-from mimic_bench.store import LOCK_NAME  # noqa: E402
+from mimic_bench.store_files import LOCK_NAME  # noqa: E402
 from mimic_bench.training import TrainingData  # noqa: E402
 from test_extensions import FRACTION_FILE  # noqa: E402
 from test_target_kinds import analytic_spec_raw  # noqa: E402

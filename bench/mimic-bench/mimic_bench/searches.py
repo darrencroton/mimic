@@ -54,26 +54,21 @@ from mimic_bench.search import (
     canonical_key,
 )
 from mimic_bench.store import (
-    DESIGNS,
     EXIT_OK,
-    INPUTS_HASH_CACHE,
     KEY_FAILED,
     RECORD,
     RUN_TIMEOUT_S,
-    RUNS,
     UNREADABLE_RECORD,
-    PlannedKeysChanged,
     RoundSet,
     RoundSetError,
     RunInputsChanged,
-    StoreError,
-    StoreLock,
     load_record,
     malformed_record,
-    prepare_inputs,
     run_round,
     unreadable_record,
 )
+from mimic_bench.store_files import DESIGNS, RUNS, PlannedKeysChanged, StoreError, StoreLock
+from mimic_bench.store_inputs import INPUTS_HASH_CACHE, prepare_inputs
 from mimic_bench.swarm import START_RULE_VERSION
 from mimic_bench.training import RunColumns, TrainingError, run_columns
 
@@ -524,8 +519,8 @@ KEY_FIELDS = ("executable_sha256", "inputs_sha256", "reducer_set_identity")
 
 def planned_keys(spec: CalibrationSpec) -> dict[str, str]:
     """The executable's SHA-256, ``inputs_sha256`` and the reducer-set identity the run command
-    would plan its keys with now (:func:`mimic_bench.store.prepare_inputs`; the caller holds the
-    store lock).
+    would plan its keys with now (:func:`mimic_bench.store_inputs.prepare_inputs`; the caller holds
+    the store lock).
 
     Raises:
         StoreError, RunFileError, CaptureError, StatisticError: As ``prepare_inputs``.
@@ -650,9 +645,10 @@ def run_searches(
         timeout_s: Seconds one run may take.
         run_keys: What the run keys must be planned with (:func:`planned_keys`; computed here,
             holding the lock, when None); every round is checked against it.
-        run_inputs: The run-time inputs the caller read (:func:`~mimic_bench.store.run_time_inputs`),
-            or None; every round is checked against them, so a file edited since stops the
-            searches before it runs anything under it.
+        run_inputs: The run-time inputs the caller read
+            (:func:`~mimic_bench.store_inputs.run_time_inputs`), or None; every round is checked
+            against them, so a file edited since stops the searches before it runs anything under
+            it.
         schedule: :data:`LOCKSTEP` (every unstopped search's next batches in one round) or
             :data:`ONE_AFTER_ANOTHER` (each search's rounds alone, one search after another). The
             searches' batches, sets, runs and records are the same either way; only the rounds

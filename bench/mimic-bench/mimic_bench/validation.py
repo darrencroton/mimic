@@ -83,7 +83,8 @@ from mimic_bench.fit_definition import FitDefinition, load_fit_definition
 from mimic_bench.multi_emulator import EMULATORS, MultiEmulator, load_emulator
 from mimic_bench.reduction import reducer_set_identity
 from mimic_bench.statistics import StatisticError, load_mimic_helpers
-from mimic_bench.store import StoreLock, _write_json, check_set_name, stored_design
+from mimic_bench.store_designs import check_set_name, stored_design
+from mimic_bench.store_files import StoreLock, _write_json
 from mimic_bench.training import (
     ExcludedRun,
     TrainingData,
@@ -838,8 +839,8 @@ def check_validation_request(
 ) -> None:
     """Refuse, before a fit, a validation that cannot be made: an invalid spec or fit definition,
     a held-out set that is neither one of the spec's nor a stored proposed set the store's
-    resolver accepts (:func:`mimic_bench.store.stored_design`, read holding the store lock), or
-    one among the training sets.
+    resolver accepts (:func:`mimic_bench.store_designs.stored_design`, read holding the store lock),
+    or one among the training sets.
 
     Raises:
         CalibrationSpecError, MetadataError, ExtensionError: If the spec is refused.
@@ -885,7 +886,7 @@ def validate_command(
         EmulatorError: If the emulator is unknown or fails verification.
         SobolDesignError, TrainingError: If the held-out set or its data is refused; the set is
             resolved by :func:`mimic_bench.training.training_data` through the store's resolver
-            (:func:`mimic_bench.store.stored_design`), so a stored proposed set is accepted.
+            (:func:`mimic_bench.store_designs.stored_design`), so a stored proposed set is accepted.
         ValidationError: As :func:`validate_emulator`.
         StoreLockedError: If the store is locked.
     """

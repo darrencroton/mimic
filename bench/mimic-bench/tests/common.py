@@ -577,7 +577,8 @@ def write_proposed_design(spec, set_name: str, points, seed: int = 0, provenance
     ``points`` (:func:`mimic_bench.design.proposed_design`, inert draw seeded by ``seed``), with
     ``provenance`` (a fixed test record when None); return the stored design."""
     from mimic_bench.design import proposed_design
-    from mimic_bench.store import StoreLock, store_proposed_design
+    from mimic_bench.store_designs import store_proposed_design
+    from mimic_bench.store_files import StoreLock
 
     design = proposed_design(spec, set_name, points, seed)
     if provenance is None:

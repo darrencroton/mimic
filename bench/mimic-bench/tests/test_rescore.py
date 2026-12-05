@@ -78,16 +78,10 @@ from mimic_bench.runfile import parse_template  # noqa: E402
 from mimic_bench.statistic_columns import LOG10E  # noqa: E402
 from mimic_bench.statistics import load_mimic_helpers  # noqa: E402
 from mimic_bench.store import MALFORMED_RECORD  # noqa: E402
-from mimic_bench.store import (  # noqa: E402
-    KEY_DIFFERS,
-    StoreLock,
-    differing_key_fields,
-    prepare_inputs,
-    read_record,
-    row_parameters,
-    run_time_inputs,
-    stored_design,
-)
+from mimic_bench.store import KEY_DIFFERS, differing_key_fields, read_record, row_parameters
+from mimic_bench.store_designs import stored_design
+from mimic_bench.store_files import StoreLock
+from mimic_bench.store_inputs import prepare_inputs, run_time_inputs
 from mimic_bench.training import run_columns  # noqa: E402
 from test_store import raw_mini_spec  # noqa: E402
 

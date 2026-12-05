@@ -55,12 +55,9 @@ from mimic_bench.reduction import reducer_set_identity  # noqa: E402
 from mimic_bench.runfile import parse_template  # noqa: E402
 from mimic_bench.statistic_columns import LOG10E, MEDIAN_EFFICIENCY  # noqa: E402
 from mimic_bench.statistics import load_mimic_helpers  # noqa: E402
-from mimic_bench.store import (  # noqa: E402
-    MALFORMED_RECORD,
-    plan_runs,
-    run_time_inputs,
-    stored_design,
-)
+from mimic_bench.store import MALFORMED_RECORD, plan_runs
+from mimic_bench.store_designs import stored_design
+from mimic_bench.store_inputs import run_time_inputs
 from mimic_bench.training import (  # noqa: E402
     NO_REDUCTION,
     NO_RUN,

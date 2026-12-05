@@ -87,7 +87,7 @@ from mimic_bench.design import SUBSTEPS_UNIT_COLUMN
 from mimic_bench.multi_emulator import EMULATORS, MultiEmulator, load_emulator
 from mimic_bench.reduction import reducer_set_identity
 from mimic_bench.statistics import StatisticError, load_mimic_helpers
-from mimic_bench.store import StoreLock, _write_atomic, _write_json
+from mimic_bench.store_files import StoreLock, _write_atomic, _write_json
 from mimic_bench.training import TrainingError, column_id, input_names
 from scipy.linalg import LinAlgError, cholesky
 from scipy.stats import qmc, sobol_indices

@@ -157,7 +157,7 @@ from mimic_bench.region import (
     searched_inputs,
     usable_columns,
 )
-from mimic_bench.store import _write_atomic
+from mimic_bench.store_files import _write_atomic
 from mimic_bench.training import TrainingData
 from scipy.signal import fftconvolve
 

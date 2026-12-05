@@ -155,8 +155,8 @@ a round, interrupt the benchmark (exit 2, :class:`BenchmarkInterrupted`); SIGTER
 is not handled (the process ends by the signal's default action). An interruption after
 ``benchmark.json`` is written says so. A refusal before any set is stored is a refused input
 (:class:`BenchmarkError`, exit 1) whose message carries the same seed, batch and reason (a
-differing stored set at the first generation, say); a :class:`~mimic_bench.store.StoreError` before
-any set is stored (a missing executable, unreadable inputs) exits 2, as for ``run``.
+differing stored set at the first generation, say); a :class:`~mimic_bench.store_files.StoreError`
+before any set is stored (a missing executable, unreadable inputs) exits 2, as for ``run``.
 
 Agreement (:func:`agreement`, D4 item 6(e)): the best scores of the searches agree when their
 spread (largest minus smallest) is at most ``score_margin + score_fraction x`` the lowest (2 and
@@ -271,12 +271,12 @@ tree files or template since the benchmark is refused). On the declared box the 
 (the box is in the key) and its own reducer-set identity (the volume is in it). Before the set is
 stored, the best run's columns on the spec's box are read (refused, exit 1, when it is not stored,
 verified and reduced, or its latest attempt records run-time inputs other than the current ones,
-:func:`~mimic_bench.store.changed_run_inputs`) and the declared box's inputs are hashed; a
+:func:`~mimic_bench.store_inputs.changed_run_inputs`) and the declared box's inputs are hashed; a
 ``confirm-<h>.json`` already written for a run planned with another executable, inputs or reducer
 set, or one that is not a confirmation file (not JSON, not a JSON object, or without a ``runs.box``
 mapping), is refused then (exit 1, nothing run), not after the run. ``--timeout-s`` is checked as
 the run command checks it (positive; exit 2, a usage mistake) before anything else. The set is
-stored (:func:`~mimic_bench.store.store_proposed_set`) and run through the store
+stored (:func:`~mimic_bench.store_designs.store_proposed_set`) and run through the store
 (:func:`~mimic_bench.store.run_round` on the box-overridden spec, checked to plan its key with the
 executable, inputs and reducer set hashed before), the store lock taken to store it, released, and
 taken again to run it (safe, since a stored proposed set is immutable and the run re-resolves it
@@ -372,16 +372,9 @@ from mimic_bench.searches import (
     search_settings,
 )
 from mimic_bench.sensitivity import SensitivityError
-from mimic_bench.store import (
-    KEY_FAILED,
-    KEY_REUSED,
-    KEY_VERIFIED,
-    RUN_TIMEOUT_S,
-    StoreError,
-    StoreLock,
-    _write_atomic,
-    run_time_inputs,
-)
+from mimic_bench.store import KEY_FAILED, KEY_REUSED, KEY_VERIFIED, RUN_TIMEOUT_S
+from mimic_bench.store_files import StoreError, StoreLock, _write_atomic
+from mimic_bench.store_inputs import run_time_inputs
 from mimic_bench.swarm import START_RULE_VERSION
 from mimic_bench.training import run_columns
 

@@ -57,7 +57,7 @@ from mimic_bench.multi_emulator import (  # noqa: E402
     fit_emulator,
     load_emulator,
 )
-from mimic_bench.store import LOCK_NAME  # noqa: E402
+from mimic_bench.store_files import LOCK_NAME  # noqa: E402
 from mimic_bench.training import TrainingData, TrainingRun, training_data  # noqa: E402
 from mimic_bench.validation import (  # noqa: E402
     MIN_GROUP_PAIRS,

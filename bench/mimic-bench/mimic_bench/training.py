@@ -15,8 +15,8 @@ holds reduced under the spec's reducer-set identity and returns:
   per column, and the training identity.
 
 Rows and runs. The design rows are read from ``<store>/designs/<set>.csv`` through the store's
-resolver (:func:`mimic_bench.store.stored_design`): a spec set's must equal the design the spec
-builds, and a proposed set's must pass the resolver's checks. They are mapped to runs through
+resolver (:func:`mimic_bench.store_designs.stored_design`): a spec set's must equal the design the
+spec builds, and a proposed set's must pass the resolver's checks. They are mapped to runs through
 each ``<store>/runs/<key>/record.json``'s ``(set, row id)`` list
 (:func:`mimic_bench.store.read_record`). A run key excludes the inert coordinate, so several design
 rows may share one run: each gives its own X row (its own inert coordinate) with the run's outputs.
@@ -28,22 +28,22 @@ trains nor counts among the usable runs of its rows, and a row whose runs are al
 with :data:`STALE_RUN`, naming the key fields that differ. A record whose ``key_fields`` give none
 of the run file's fields (only a hand-written record has none) is not checked. A run whose latest
 attempt records run-time inputs other than the current ones
-(:func:`mimic_bench.store.changed_run_inputs` against :func:`mimic_bench.store.run_time_inputs`,
-read only when a record holds them) is stale too, the reason naming each changed role as
-``run-time input <role>``; a run that records none is not checked. When several usable
-runs still list a row, it is excluded, the reason naming the key fields in which they differ; when
-they differ in ``executable_sha256`` or ``inputs_sha256`` (the two hashes training does not bind)
-the refusal says runs of two executables or inputs are not combined and the remedy is a new store,
-not new runs, since a re-run in the same store reuses the existing key. A template that cannot be
-read or cannot carry the spec's runs, when a record is checked, is a :class:`TrainingError`.
-A run is usable for training when its latest attempt passed Mimic's checks (the store's reuse
-rule: ``verified``, or ``failed`` only by a reduction) and it holds a reduction under the spec's
-reducer-set identity (a run reduced under another reducer set is never mixed in). A row is trained
-on when exactly one usable run lists it; other runs listing it that are not usable (a failed,
-unverified or unreduced record of an earlier attempt or executable) do not stand in its way. A row
-is excluded, with its reason, when no stored run lists it, when two or more usable runs do (two
-executables' runs of one row: which to train on is not the instrument's to guess), or when none of
-the runs listing it is usable: the store's ``malformed run record: <path>`` reason when a record
+(:func:`mimic_bench.store_inputs.changed_run_inputs` against
+:func:`mimic_bench.store_inputs.run_time_inputs`, read only when a record holds them) is stale too,
+the reason naming each changed role as ``run-time input <role>``; a run that records none is not
+checked. When several usable runs still list a row, it is excluded, the reason naming the key fields
+in which they differ; when they differ in ``executable_sha256`` or ``inputs_sha256`` (the two hashes
+training does not bind) the refusal says runs of two executables or inputs are not combined and the
+remedy is a new store, not new runs, since a re-run in the same store reuses the existing key. A
+template that cannot be read or cannot carry the spec's runs, when a record is checked, is a
+:class:`TrainingError`. A run is usable for training when its latest attempt passed Mimic's checks
+(the store's reuse rule: ``verified``, or ``failed`` only by a reduction) and it holds a reduction
+under the spec's reducer-set identity (a run reduced under another reducer set is never mixed in). A
+row is trained on when exactly one usable run lists it; other runs listing it that are not usable (a
+failed, unverified or unreduced record of an earlier attempt or executable) do not stand in its way.
+A row is excluded, with its reason, when no stored run lists it, when two or more usable runs do
+(two executables' runs of one row: which to train on is not the instrument's to guess), or when none
+of the runs listing it is usable: the store's ``malformed run record: <path>`` reason when a record
 listing it holds attempts that cannot be read (:func:`mimic_bench.store.malformed_record`: such a
 run is a failed run, named, never a crash), else ``unverified`` when none passed Mimic's checks,
 otherwise no reduction under the reducer-set identity. When no row is usable, the refusal counts the
@@ -128,19 +128,15 @@ from mimic_bench.store import (
     RECORD,
     REDUCTIONS,
     RUN_FILE_FIELDS,
-    RUNS,
     VERIFIED,
-    SpecSetNotStoredError,
-    StoreError,
-    changed_run_inputs,
-    check_set_name,
     differing_key_fields,
     malformed_record,
     read_record,
     row_parameters,
-    run_time_inputs,
-    stored_design,
 )
+from mimic_bench.store_designs import SpecSetNotStoredError, check_set_name, stored_design
+from mimic_bench.store_files import RUNS, StoreError
+from mimic_bench.store_inputs import changed_run_inputs, run_time_inputs
 
 VARIANCE_FLOOR = 1e-10
 """The smallest noise variance a training value carries, in output units squared."""
@@ -296,11 +292,11 @@ def input_names(spec: CalibrationSpec) -> tuple[str, ...]:
 
 
 def _stored_design(spec: CalibrationSpec, store: Path, set_name: str) -> SobolDesign:
-    """A set's stored design through the store's resolver (:func:`mimic_bench.store.stored_design`):
-    a spec set's must equal the one the spec builds, a proposed set's must pass the resolver's
-    checks. A spec set's design that is not stored or differs is a :class:`TrainingError`, as it
-    always was; every other refusal stays the resolver's
-    :class:`~mimic_bench.design.SobolDesignError`."""
+    """A set's stored design through the store's resolver
+    (:func:`mimic_bench.store_designs.stored_design`): a spec set's must equal the one the spec
+    builds, a proposed set's must pass the resolver's checks. A spec set's design that is not
+    stored or differs is a :class:`TrainingError`, as it always was; every other refusal stays the
+    resolver's :class:`~mimic_bench.design.SobolDesignError`."""
     check_set_name(spec, set_name)
     try:
         return stored_design(spec, store, set_name)

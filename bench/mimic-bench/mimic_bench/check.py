@@ -28,15 +28,9 @@ from mimic_bench.component_contracts import canonical_json, target_columns
 from mimic_bench.fit_definition import CheckDefinition, load_check_definition
 from mimic_bench.provenance import sha256_bytes
 from mimic_bench.scoring import run_value
-from mimic_bench.store import (
-    EXIT_OK,
-    StoreLock,
-    _write_atomic,
-    changed_run_inputs,
-    describe_run_inputs,
-    read_record,
-    run_time_inputs,
-)
+from mimic_bench.store import EXIT_OK, read_record
+from mimic_bench.store_files import StoreLock, _write_atomic
+from mimic_bench.store_inputs import changed_run_inputs, describe_run_inputs, run_time_inputs
 from mimic_bench.training import RunColumns, TrainingError, code_sha256, run_columns
 
 
@@ -388,8 +382,8 @@ def check_command(
         BenchmarkError: If not exactly one of ``run_key`` and ``benchmark_file`` is given, the key
             is not a run key, the benchmark file is refused, the store does not exist, the check
             has no point, the run records run-time inputs other than the current ones
-            (:func:`~mimic_bench.store.changed_run_inputs`; a run that records none is checked as
-            before), or ``check.json`` already holds other content.
+            (:func:`~mimic_bench.store_inputs.changed_run_inputs`; a run that records none is
+            checked as before), or ``check.json`` already holds other content.
         TrainingError: If the run is not stored, not verified or has no reduction under the
             spec's reducer set.
         StoreLockedError: If the store is locked.

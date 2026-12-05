@@ -273,7 +273,8 @@ def proposed_cells(
     ``10**(log10 low + u (log10 high - log10 low))``, rounded to the nearest integer (half up) and
     clipped to the range, with ``u_SubSteps`` the unit coordinate of that integer; a fixed SubSteps
     is its constant; the inert control's unit value maps to its range in its scale.
-    :func:`mimic_bench.store.stored_design` recomputes a stored proposed row through this function.
+    :func:`mimic_bench.store_designs.stored_design` recomputes a stored proposed row through this
+    function.
 
     Args:
         spec: The loaded calibration spec.
@@ -333,8 +334,8 @@ def proposed_design(
     exactly passes that integer's ``u_SubSteps`` as the drawn coordinate, which maps back to the
     same integer. The inert control's unit coordinate of row i is the i-th value of
     ``numpy.random.Generator(numpy.random.PCG64(seed)).random(n)``, uniform on [0, 1); the caller
-    records ``seed`` (in the provenance :func:`mimic_bench.store.store_proposed_design` stores).
-    Every ``keep`` is 0.
+    records ``seed`` (in the provenance :func:`mimic_bench.store_designs.store_proposed_design`
+    stores). Every ``keep`` is 0.
 
     Args:
         spec: The loaded calibration spec.

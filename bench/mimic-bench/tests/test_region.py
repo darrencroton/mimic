@@ -47,7 +47,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import mimic_bench.cli as cli  # noqa: E402
 import mimic_bench.region as region_module  # noqa: E402
-import mimic_bench.store as store_module  # noqa: E402
+import mimic_bench.store_designs as store_designs_module  # noqa: E402
 from common import assert_approx, write_proposed_design, write_store_run  # noqa: E402
 from mimic_bench.calibration_spec import load_calibration_spec  # noqa: E402
 from mimic_bench.component_contracts import ObservedColumn, TargetColumn  # noqa: E402
@@ -80,13 +80,8 @@ from mimic_bench.region import (  # noqa: E402
     write_region,
 )
 from mimic_bench.sensitivity import SensitivityError  # noqa: E402
-from mimic_bench.store import (  # noqa: E402
-    LOCK_NAME,
-    StoreLock,
-    StoreManifest,
-    store_proposed_design,
-    stored_design,
-)
+from mimic_bench.store_designs import store_proposed_design, stored_design
+from mimic_bench.store_files import LOCK_NAME, StoreLock, StoreManifest
 from mimic_bench.training import TrainingData, Unsupported, input_names  # noqa: E402
 from mimic_bench.validation import NOT_EMULATED, NOT_SUPPORTED  # noqa: E402
 from test_benchmark import BOX, BenchmarkCase  # noqa: E402
@@ -585,7 +580,7 @@ class TestOneStoreRefusal(DiscCase):
         imported = [
             alias.name
             for node in ast.walk(tree)
-            if isinstance(node, ast.ImportFrom) and node.module == "mimic_bench.store"
+            if isinstance(node, ast.ImportFrom) and node.module == "mimic_bench.store_designs"
             for alias in node.names
         ]
         self.assertIn("check_proposed_set", imported)
@@ -599,7 +594,7 @@ class TestOneStoreRefusal(DiscCase):
 
     def checked(self, provenance):
         """check_storable on the design, counting the store's check and returning the refusal."""
-        counted = mock.Mock(wraps=store_module.check_proposed_set)
+        counted = mock.Mock(wraps=store_designs_module.check_proposed_set)
         with mock.patch.object(region_module, "check_proposed_set", counted):
             with StoreLock(self.spec.store):
                 try:
@@ -616,13 +611,13 @@ class TestOneStoreRefusal(DiscCase):
 
     def test_known_bad_a_refusal_raised_once_from_the_store(self):
         """Provenance that canonical JSON cannot write (a NaN): the refusal through the region's
-        check is raised in store.py, by the one store check, called once, and is the message
+        check is raised in store_designs.py, by the one store check, called once, and is the message
         store_proposed_design gives for the same set; nothing is written."""
         counted, refusal = self.checked({"source": "x", "value": math.nan})
         self.assertIsNotNone(refusal)
         self.assertEqual(counted.call_count, 1)
         frames = traceback.extract_tb(refusal.__traceback__)
-        self.assertEqual(Path(frames[-1].filename).name, "store.py")
+        self.assertEqual(Path(frames[-1].filename).name, "store_designs.py")
         self.assertIn("check_proposed_set", [frame.name for frame in frames])
         with StoreLock(self.spec.store):
             with self.assertRaises(SobolDesignError) as caught:

@@ -71,7 +71,7 @@ from mimic_bench.multi_emulator import (  # noqa: E402
     load_emulator,
     save_emulator,
 )
-from mimic_bench.store import LOCK_NAME  # noqa: E402
+from mimic_bench.store_files import LOCK_NAME  # noqa: E402
 from mimic_bench.training import VARIANCE_FLOOR, TrainingData, TrainingRun  # noqa: E402
 from mimic_bench.validation import compute_measures  # noqa: E402
 from sklearn.exceptions import ConvergenceWarning  # noqa: E402
