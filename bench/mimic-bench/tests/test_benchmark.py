@@ -21,6 +21,7 @@ counted without real data); a check definition refused by every objective; and t
 command's ``check.json``, never replaced, and its exits.
 """
 
+import ast
 import contextlib
 import dataclasses
 import io
@@ -43,10 +44,15 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import mimic_bench.benchmark as benchmark_module  # noqa: E402
+import mimic_bench.benchmark_base as base_module  # noqa: E402
+import mimic_bench.check as check_module  # noqa: E402
 import mimic_bench.cli as cli  # noqa: E402
+import mimic_bench.confirm as confirm_module  # noqa: E402
 import mimic_bench.polish as polish_module  # noqa: E402
 import mimic_bench.region as region_module  # noqa: E402
+import mimic_bench.scoring as scoring_module  # noqa: E402
 import mimic_bench.search as search_module  # noqa: E402
+import mimic_bench.searches as searches_module  # noqa: E402
 import test_store  # noqa: E402
 from common import (  # noqa: E402
     FAKE_MIMIC_MODE,
@@ -66,27 +72,17 @@ from common import (  # noqa: E402
     write_store_design,
     write_store_run,
 )
-from mimic_bench.benchmark import (  # noqa: E402
+from mimic_bench.agreement import agreement  # noqa: E402
+from mimic_bench.benchmark import load_region_inputs  # noqa: E402
+from mimic_bench.benchmark_base import (  # noqa: E402
     BENCHMARK_FORMAT_VERSION,
     CONSISTENT,
     OUTSIDE,
     BenchmarkError,
-    agreement,
-    check,
-    check_command,
-    check_region_substeps,
-    checks_directory,
-    consistency,
     default_size,
-    load_region_inputs,
-    polish_set_name,
-    run_searches,
-    score,
-    swarm_hash,
-    swarm_set_name,
-    weighted_residuals,
 )
 from mimic_bench.calibration_spec import load_calibration_spec, with_box  # noqa: E402
+from mimic_bench.check import check, check_command, checks_directory  # noqa: E402
 from mimic_bench.component_contracts import ObservedColumn, TargetColumn, column_of  # noqa: E402
 from mimic_bench.fit_definition import (  # noqa: E402
     FitDefinitionError,
@@ -106,6 +102,14 @@ from mimic_bench.posterior import (  # noqa: E402
 )
 from mimic_bench.provenance import sha256_bytes  # noqa: E402
 from mimic_bench.reduction import reducer_set_identity  # noqa: E402
+from mimic_bench.scoring import consistency, score, weighted_residuals  # noqa: E402
+from mimic_bench.searches import (  # noqa: E402
+    check_region_substeps,
+    polish_set_name,
+    run_searches,
+    swarm_hash,
+    swarm_set_name,
+)
 from mimic_bench.sensitivity import SensitivityError  # noqa: E402
 from mimic_bench.statistic_columns import LOG10E  # noqa: E402
 from mimic_bench.statistics import load_mimic_helpers  # noqa: E402
@@ -429,7 +433,7 @@ class TestWeightedScore(unittest.TestCase):
     :func:`benchmark._unmasked` is replaced by one returning none."""
 
     def scored(self, weight_a, weight_b):
-        with mock.patch.object(benchmark_module, "_unmasked", return_value=()):
+        with mock.patch.object(scoring_module, "_unmasked", return_value=()):
             return score(weighted_fit_of(weight_a, weight_b), weighted_run())
 
     def test_known_good_the_weighted_chi2_per_statistic(self):
@@ -719,13 +723,13 @@ class TestCheckCommand(CheckCase):
         absent) is the command's error, exit 2 with the file named, not an uncaught exception."""
         self.record_run_inputs(self.key, run_time_inputs(self.spec))
         info = self.root / "simulations" / self.spec.simulation / "simulation_info.yaml"
-        real = benchmark_module.run_time_inputs
+        real = check_module.run_time_inputs
 
         def removed_then_read(spec):
             info.unlink()
             return real(spec)
 
-        with mock.patch.object(benchmark_module, "run_time_inputs", removed_then_read):
+        with mock.patch.object(check_module, "run_time_inputs", removed_then_read):
             status, _, err = self.main("--run", self.key)
         self.assertEqual(status, 2)
         self.assertIn(str(info), err)
@@ -1281,7 +1285,7 @@ class TestRunSearches(BenchmarkCase):
         polish's evaluations are those :func:`mimic_bench.polish.run` makes from the start on the
         stored runs' weighted residuals (each point's run looked up by its coordinates), and the
         runs it counts are the runs the fake Mimic logged in the polish's rounds."""
-        real = benchmark_module.run_round
+        real = searches_module.run_round
         logged = []
 
         def counting(spec, sets, **keywords):
@@ -1291,7 +1295,7 @@ class TestRunSearches(BenchmarkCase):
             finally:
                 logged.append(([entry.name for entry in sets], self.runs_logged() - before))
 
-        with mock.patch.object(benchmark_module, "run_round", counting):
+        with mock.patch.object(searches_module, "run_round", counting):
             region, _, ran = self.searched((7,), 2, 2, starts=1, polish_max_iterations=2)
         [result] = ran.searches
         swarm = [p for p in result.history if p.phase == "swarm"]
@@ -1650,7 +1654,7 @@ class TestBenchmarkCommand(BenchmarkCase):
             '"generations":2,"size":3,"start_rule":2}}'
         )
         self.assertEqual(g, sha256_bytes(text.encode())[:12])
-        p = benchmark_module.polish_hash(g, "b" * 64, 0.8, 1.0)
+        p = searches_module.polish_hash(g, "b" * 64, 0.8, 1.0)
         text = (
             '{"polish":{"constants":{"delta_max":0.15,"delta_min":0.015,"delta_start":0.1,'
             '"fit_radius_cap":0.3,"fit_radius_factor":2.0,"ladder":[0.25,0.5,1.0,2.0],'
@@ -1661,11 +1665,11 @@ class TestBenchmarkCommand(BenchmarkCase):
             '"width_threshold":0.8}'
         )
         self.assertEqual(p, sha256_bytes(text.encode())[:12])
-        with mock.patch.object(benchmark_module, "GATE_METRIC_VERSION", 2):
-            self.assertEqual(benchmark_module.polish_hash(g, "b" * 64, 0.8, 1.0), p)
-            self.assertEqual(benchmark_module.search_settings(3, 1.0)["metric_version"], 2)
-        self.assertNotEqual(p, benchmark_module.polish_hash(g, "b" * 64, 0.8, 0.5))
-        self.assertNotEqual(p, benchmark_module.polish_hash(g, "b" * 64, 0.7, 1.0))
+        with mock.patch.object(searches_module, "GATE_METRIC_VERSION", 2):
+            self.assertEqual(searches_module.polish_hash(g, "b" * 64, 0.8, 1.0), p)
+            self.assertEqual(searches_module.search_settings(3, 1.0)["metric_version"], 2)
+        self.assertNotEqual(p, searches_module.polish_hash(g, "b" * 64, 0.8, 0.5))
+        self.assertNotEqual(p, searches_module.polish_hash(g, "b" * 64, 0.7, 1.0))
         name = polish_set_name(p, 9999999999, 4, 81)
         self.assertEqual(name, f"sw-{p}-s9999999999-k4-p81")
         self.assertEqual(len(name), 34)
@@ -1683,12 +1687,12 @@ class TestBenchmarkCommand(BenchmarkCase):
                 2,
                 {"score_margin": 2.0},
                 {"executable_sha256": "c" * 64},
-                benchmark_module.search_settings(starts, 1.0),
-                benchmark_module.polish_settings(40, runs),
+                searches_module.search_settings(starts, 1.0),
+                searches_module.polish_settings(40, runs),
             )
             for starts, runs in ((3, 240), (4, 240), (3, 239))
         }
-        with mock.patch.object(benchmark_module, "GATE_METRIC_VERSION", 2):
+        with mock.patch.object(searches_module, "GATE_METRIC_VERSION", 2):
             hashes.add(
                 benchmark_module.settings_hash(
                     "a" * 64,
@@ -1699,8 +1703,8 @@ class TestBenchmarkCommand(BenchmarkCase):
                     2,
                     {"score_margin": 2.0},
                     {"executable_sha256": "c" * 64},
-                    benchmark_module.search_settings(3, 1.0),
-                    benchmark_module.polish_settings(40, 240),
+                    searches_module.search_settings(3, 1.0),
+                    searches_module.polish_settings(40, 240),
                 )
             )
         self.assertEqual(len(hashes), 4)
@@ -1790,7 +1794,7 @@ class TestBenchmarkCommand(BenchmarkCase):
         first generation's points. With the fault cleared, a rerun runs nothing (an unverified key
         is reused as a failure, never re-run), stores no new set, rewrites the same bytes and exits
         2 again with the same failures listed, in canonical order."""
-        real = benchmark_module.run_round
+        real = searches_module.run_round
         calls = []
 
         def faulty(spec, sets, **keywords):
@@ -1804,7 +1808,7 @@ class TestBenchmarkCommand(BenchmarkCase):
                 if mode.exists():
                     mode.unlink()
 
-        with mock.patch.object(benchmark_module, "run_round", faulty):
+        with mock.patch.object(searches_module, "run_round", faulty):
             status, out, err = self.main(*self.QUICK)
         self.assertEqual(status, 2, err + out)
         [path] = self.benchmark_files()
@@ -1856,14 +1860,14 @@ class TestBenchmarkCommand(BenchmarkCase):
         (seed 1, generation 1). The same lock held before the benchmark starts is a refusal before
         any set is stored: exit 1, nothing stored."""
         lock = self.store / ".lock"
-        real = benchmark_module.run_round
+        real = searches_module.run_round
 
         def then_locked(spec, sets, **keywords):
             result = real(spec, sets, **keywords)
             lock.write_text("host: other\n")
             return result
 
-        with mock.patch.object(benchmark_module, "run_round", then_locked):
+        with mock.patch.object(searches_module, "run_round", then_locked):
             status, out, err = self.main(*self.QUICK)
         self.assertEqual(status, 2, err + out)
         self.assertIn(
@@ -1892,7 +1896,7 @@ class TestBenchmarkCommand(BenchmarkCase):
                 self.region, self.spec, self.fit, self.emulator, self.identity
             )
         g = swarm_hash(self.fit.identity, region.sha256, posterior.sha256, 2, 1, region.bounds)
-        h = benchmark_module.polish_hash(g, posterior.sha256, 0.7, 1.0)
+        h = searches_module.polish_hash(g, posterior.sha256, 0.7, 1.0)
         name = polish_set_name(h, 1, 1, 2)
         dimension = len(self.spec.parameters.searched) + 1
         write_proposed_design(self.spec, name, [[0.5] * dimension] * 3, 0)
@@ -1911,7 +1915,7 @@ class TestBenchmarkCommand(BenchmarkCase):
         polish batch 01); no benchmark.json, and the sets stored so far (g01 and -k1-p01 of every
         search) remain."""
         lock = self.store / ".lock"
-        real = benchmark_module.run_round
+        real = searches_module.run_round
 
         def then_locked(spec, sets, **keywords):
             result = real(spec, sets, **keywords)
@@ -1919,7 +1923,7 @@ class TestBenchmarkCommand(BenchmarkCase):
                 lock.write_text("host: other\n")
             return result
 
-        with mock.patch.object(benchmark_module, "run_round", then_locked):
+        with mock.patch.object(searches_module, "run_round", then_locked):
             status, out, err = self.main(*self.SMALL)
         self.assertEqual(status, 2, err + out)
         self.assertIn(
@@ -1936,7 +1940,7 @@ class TestBenchmarkCommand(BenchmarkCase):
         """The round reports a fatal error (an input changed, say) with every key verified, in
         every set's errors: the benchmark stops, exit 2, naming the round's first set, with the
         round's message."""
-        real = benchmark_module.run_round
+        real = searches_module.run_round
 
         def fatal(spec, sets, **keywords):
             result = real(spec, sets, **keywords)
@@ -1946,7 +1950,7 @@ class TestBenchmarkCommand(BenchmarkCase):
             }
             return dataclasses.replace(result, sets=changed, errors=("simulated input change",))
 
-        with mock.patch.object(benchmark_module, "run_round", fatal):
+        with mock.patch.object(searches_module, "run_round", fatal):
             status, out, err = self.main(*self.QUICK)
         self.assertEqual(status, 2, err + out)
         self.assertIn("search seed 1 stopped at generation 1: the run of set", err)
@@ -2117,7 +2121,7 @@ class TestBenchmarkCommand(BenchmarkCase):
             )
         self.assertGreater(posterior.summary.correlation[0, -1], 0.999)
         parameters = self.spec.parameters.searched
-        summary, classes = benchmark_module.posterior_classes(posterior, parameters, 0.7, 0.5)
+        summary, classes = base_module.posterior_classes(posterior, parameters, 0.7, 0.5)
         self.assertEqual(summary.names, tuple(names))
         self.assertEqual([c.name for c in classes], names)
         self.assertNotIn(self.spec.inert_control.name, classes[0].partners)
@@ -2220,7 +2224,7 @@ class TestBenchmarkCommand(BenchmarkCase):
         """./mimic rebuilt after the first round is run: the second round would plan its keys with
         another executable SHA-256, so it is refused before any of its runs and the benchmark
         stops, exit 2, naming the round and its first set and the remedy (new --seeds)."""
-        real = benchmark_module.run_round
+        real = searches_module.run_round
         executable = self.root / "mimic"
 
         def then_rebuilt(spec, sets, **keywords):
@@ -2228,7 +2232,7 @@ class TestBenchmarkCommand(BenchmarkCase):
             executable.write_text(executable.read_text() + "# rebuilt\n")
             return result
 
-        with mock.patch.object(benchmark_module, "run_round", then_rebuilt):
+        with mock.patch.object(searches_module, "run_round", then_rebuilt):
             status, out, err = self.main(*self.QUICK)
         self.assertEqual(status, 2, err + out)
         self.assertIn("search seed 1 stopped at generation 2 (round 2, its first set)", err)
@@ -2253,7 +2257,7 @@ class TestBenchmarkCommand(BenchmarkCase):
     def test_known_bad_a_run_time_input_edited_between_rounds_stops_the_second(self):
         """``simulation_info.yaml`` edited after the first round is run: the second round is
         refused before any of its runs, and the benchmark stops naming the role."""
-        real = benchmark_module.run_round
+        real = searches_module.run_round
         calls = []
 
         def then_edited(spec, sets, **keywords):
@@ -2263,7 +2267,7 @@ class TestBenchmarkCommand(BenchmarkCase):
                 self.edit_simulation_info()
             return result
 
-        with mock.patch.object(benchmark_module, "run_round", then_edited):
+        with mock.patch.object(searches_module, "run_round", then_edited):
             status, out, err = self.main(*self.QUICK)
         self.assert_stopped_on_the_file(status, out, err)
         self.assertIn("search seed 1 stopped at generation 2 (round 2, its first set)", err)
@@ -2288,7 +2292,7 @@ class TestBenchmarkCommand(BenchmarkCase):
     def test_known_bad_ctrl_c_outside_a_run_command_is_the_interruption(self):
         """Ctrl-C while a batch's design is built (outside a round's own handler): exit 2, the
         documented interruption, benchmark.json not written."""
-        with mock.patch.object(benchmark_module, "proposed_design", side_effect=KeyboardInterrupt):
+        with mock.patch.object(searches_module, "proposed_design", side_effect=KeyboardInterrupt):
             status, _, err = self.main(*self.QUICK)
         self.assertEqual(status, 2, err)
         self.assertIn("interrupted; benchmark.json is not written", err)
@@ -2433,7 +2437,7 @@ class TestBenchmarkCommand(BenchmarkCase):
         [first] = self.benchmark_files()
         first_bytes = first.read_bytes()
         with mock.patch.object(
-            benchmark_module, "code_sha256", lambda spec, statistics: {"edited": "0" * 64}
+            scoring_module, "code_sha256", lambda spec, statistics: {"edited": "0" * 64}
         ):
             status, _, err = self.main(*self.SMALL)
         self.assertEqual(status, 0, err)
@@ -2537,14 +2541,14 @@ class TestSearchControls(BenchmarkCase):
 
     def rounds_of(self, call) -> tuple[object, list[list[str]]]:
         """``call()`` with every round's set names recorded, in order."""
-        real = benchmark_module.run_round
+        real = searches_module.run_round
         rounds: list[list[str]] = []
 
         def recording(spec, sets, **keywords):
             rounds.append([entry.name for entry in sets])
             return real(spec, sets, **keywords)
 
-        with mock.patch.object(benchmark_module, "run_round", recording):
+        with mock.patch.object(searches_module, "run_round", recording):
             return call(), rounds
 
     def test_c4_the_same_inputs_give_the_same_bytes(self):
@@ -2600,7 +2604,7 @@ class TestSearchControls(BenchmarkCase):
         self.fresh_store()
         runs = self.runs_logged()
         (status, _), sequential_rounds = self.rounds_of(
-            lambda: self.command(schedule=benchmark_module.ONE_AFTER_ANOTHER)
+            lambda: self.command(schedule=base_module.ONE_AFTER_ANOTHER)
         )
         self.assertEqual(status, 0)
         self.assertEqual(path.read_bytes(), lockstep)
@@ -2634,7 +2638,7 @@ class TestSearchControls(BenchmarkCase):
         self.assertEqual(len({len(swarm["polishes"]) for swarm in swarms} - {0}), 1)
         self.fresh_store()
         (status, _), sequential = self.rounds_of(
-            lambda: self.command(schedule=benchmark_module.ONE_AFTER_ANOTHER)
+            lambda: self.command(schedule=base_module.ONE_AFTER_ANOTHER)
         )
         self.assertEqual(status, 0)
         self.assertNotEqual(sequential, expected)
@@ -2723,7 +2727,7 @@ class TestSearchControls(BenchmarkCase):
         step = 0.05 * (BOX[1] - BOX[0])
         foreign[0] += step if foreign[0] + step <= BOX[1] else -step
         self.fresh_store()
-        drawn = benchmark_module._drawn_substeps(self.spec, SUBSTEPS)
+        drawn = searches_module.drawn_substeps(self.spec, SUBSTEPS)
         write_proposed_design(self.spec, "foreign", [[*foreign, *drawn]], 0)
         ran = run_named_set(self.spec, "foreign", workers=1, report=lambda _: None)
         self.assertEqual(ran.status, 0)
@@ -2772,7 +2776,7 @@ class TestSearchControls(BenchmarkCase):
                         )
                 return super()._fit_set(base, radius)
 
-        hashes = mock.patch.object(benchmark_module, "polish_hash", lambda *arguments: "0" * 12)
+        hashes = mock.patch.object(searches_module, "polish_hash", lambda *arguments: "0" * 12)
         self.fresh_store()
         with mock.patch.object(search_module, "TrustRegionPolish", FittedOnStoredRuns), hashes:
             status, out, err = self.main(*self.CONTROL)
@@ -2937,7 +2941,7 @@ class TestCompareRuns(unittest.TestCase):
         box = run_columns_of(
             "b" * 64, {"a": (-1.9, 0.04), "b": (0.4, 0.01), "c": (1.0, 0.04), "d": (-2.0, 0.04)}
         )
-        compared = benchmark_module.compare_runs(spec_box, box)
+        compared = confirm_module.compare_runs(spec_box, box)
         self.assertEqual([c.label for c in compared], ["a", "b", "c", "d"])
         a, b, c, d = compared
         self.assertAlmostEqual(a.larger_sigma, 0.2, places=15)
@@ -2954,15 +2958,15 @@ class TestCompareRuns(unittest.TestCase):
         spec_box = run_columns_of("a" * 64, {"a": (1.0, 0.1)})
         box = run_columns_of("b" * 64, {"z": (1.0, 0.1)})
         with self.assertRaisesRegex(BenchmarkError, "other columns"):
-            benchmark_module.compare_runs(spec_box, box)
+            confirm_module.compare_runs(spec_box, box)
 
 
 def compared_of(statistic: str, differences: dict) -> list:
     """:class:`ComparedColumn` entries built by hand: per label its difference in sigma (NaN for
     a column either run has no value in, its larger sigma then NaN too)."""
-    value = benchmark_module.RunValue(0.0, 1.0, False)
+    value = scoring_module.RunValue(0.0, 1.0, False)
     return [
-        benchmark_module.ComparedColumn(
+        confirm_module.ComparedColumn(
             statistic, label, value, value, math.nan if math.isnan(d) else 1.0, d
         )
         for label, d in differences.items()
@@ -2979,10 +2983,10 @@ class TestConfirmSummary(unittest.TestCase):
         source.write_text("stand-in\n")
         box = SimpleNamespace(first_file=0, last_file=3, n_files=4, total_files=8, volume=1.0)
         spec = SimpleNamespace(parameters=SimpleNamespace(searched=()), source=source, box=box)
-        best = benchmark_module.BenchmarkBest(
+        best = confirm_module.BenchmarkBest(
             base / "benchmark.json", "0" * 64, "a" * 64, (), (), 10, base
         )
-        return benchmark_module.confirm_document(spec, spec, best, "cf-x", {}, "0" * 64, compared)
+        return confirm_module.confirm_document(spec, spec, best, "cf-x", {}, "0" * 64, compared)
 
     def test_known_good_counts_and_largest_by_hand(self):
         """p: differences (0.5, -2, NaN): 3 columns, 2 compared (the NaN has no value), the
@@ -3040,7 +3044,7 @@ class TestFailureReason(unittest.TestCase):
         link.symlink_to(base, target_is_directory=True)
         spellings = (store, link / "store", store / ".." / "store")
         key = "a" * 64
-        reason = benchmark_module._failure_reason
+        reason = searches_module._failure_reason
         self.assertEqual(reason(store, key, "the run's own"), "the run's own")
         write_store_run(store, key, [("s", "s-0000")], {}, "f" * 64, status="unverified")
         for spelled in spellings:
@@ -3077,9 +3081,7 @@ class TestFailureReason(unittest.TestCase):
         write_store_run(store, key, [("s", "s-0000")], {}, "f" * 64, status="unverified")
         path = store / "runs" / key / "record.json"
         path.write_text("{")
-        texts = {
-            benchmark_module._failure_reason(spelled, key, "fallback") for spelled in spellings
-        }
+        texts = {searches_module._failure_reason(spelled, key, "fallback") for spelled in spellings}
         self.assertEqual(len(texts), 1, texts)
         [text] = texts
         self.assertTrue(text.startswith(f"unreadable run record: runs/{key}/record.json ("), text)
@@ -3132,7 +3134,7 @@ class TestConfirm(ConfirmCase):
         digest = sha256_bytes(path.read_bytes())
         text = '{"benchmark_sha256":"' + digest + '","box":[0,7]}'
         h = sha256_bytes(text.encode())[:12]
-        self.assertEqual(benchmark_module.confirm_hash(digest, 0, 7), h)
+        self.assertEqual(confirm_module.confirm_hash(digest, 0, 7), h)
         name = f"cf-{h}"
         self.assertIn(name, self.set_names())
         self.assertIsNotNone(SET_NAME_PATTERN.fullmatch(name))
@@ -3258,7 +3260,7 @@ class TestConfirm(ConfirmCase):
         path = self.benchmark()
         runs = self.runs_logged()
         failing = mock.patch.object(
-            benchmark_module, "compare_runs", side_effect=BenchmarkError("other columns")
+            confirm_module, "compare_runs", side_effect=BenchmarkError("other columns")
         )
         with failing:
             status, _, err = self.confirm(path)
@@ -3272,7 +3274,7 @@ class TestConfirm(ConfirmCase):
         reference (exit 1, naming the role), storing no set and running nothing; the same run with
         no run-time inputs recorded (one stored before they were) is confirmed."""
         path = self.benchmark()
-        key = benchmark_module.read_benchmark_best(path, self.spec).key
+        key = confirm_module.read_benchmark_best(path, self.spec).key
         record_path = self.store / "runs" / key / "record.json"
         record = json.loads(record_path.read_text())
         self.assertIn("run_inputs", record["attempts"][-1])
@@ -3300,7 +3302,7 @@ class TestConfirm(ConfirmCase):
         confirm succeeds once it is restored; a box run recorded under other inputs anyway stops
         confirm without writing a comparison, and archiving its run directory is the remedy."""
         path = self.benchmark()
-        real_prepare = benchmark_module.prepare_inputs
+        real_prepare = confirm_module.prepare_inputs
         calls = []
 
         def second_differs(spec, *arguments, **keywords):
@@ -3312,7 +3314,7 @@ class TestConfirm(ConfirmCase):
             return inputs
 
         before = (self.runs_logged(), self.designs())
-        with mock.patch.object(benchmark_module, "prepare_inputs", second_differs):
+        with mock.patch.object(confirm_module, "prepare_inputs", second_differs):
             status, _, err = self.confirm(path)
         self.assertEqual(status, 1, err)
         self.assertIn("the run-time inputs changed while confirm prepared its run", err)
@@ -3322,14 +3324,14 @@ class TestConfirm(ConfirmCase):
         info = self.root / "simulations" / self.spec.simulation / "simulation_info.yaml"
         original = info.read_text()
         self.assertIn("omega_matter: 0.25", original)
-        real_run_round = benchmark_module.run_round
+        real_run_round = confirm_module.run_round
 
         def edit_then_run(*arguments, **keywords):
             info.write_text(original.replace("omega_matter: 0.25", "omega_matter: 0.26"))
             return real_run_round(*arguments, **keywords)
 
         runs = self.runs_logged()
-        with mock.patch.object(benchmark_module, "run_round", edit_then_run):
+        with mock.patch.object(confirm_module, "run_round", edit_then_run):
             status, _, err = self.confirm(path)
         info.write_text(original)
         # The run command's guard refuses before Mimic starts: no box run is made or stored, so
@@ -3355,7 +3357,7 @@ class TestConfirm(ConfirmCase):
             record_path.write_text(json.dumps(record, indent=2) + "\n")
             return outcome
 
-        with mock.patch.object(benchmark_module, "run_round", run_then_move_inputs):
+        with mock.patch.object(confirm_module, "run_round", run_then_move_inputs):
             status, _, err = self.confirm(path)
         self.assertEqual(status, 2, err)
         self.assertIn("was made under other run-time inputs than the best run", err)
@@ -3380,7 +3382,7 @@ class TestConfirm(ConfirmCase):
         edited = (json.dumps(document, indent=2) + "\n").encode()
         written.write_bytes(edited)
         runs = self.runs_logged()
-        with mock.patch.object(benchmark_module, "run_round") as run_round:
+        with mock.patch.object(confirm_module, "run_round") as run_round:
             status, _, err = self.confirm(path)
         self.assertEqual(status, 1, err)
         self.assertIn("planned with another inputs_sha256", err)
@@ -3444,7 +3446,7 @@ class TestConfirm(ConfirmCase):
         ):
             written.write_bytes(content)
             with self.subTest(content=content):
-                with mock.patch.object(benchmark_module, "run_round") as run_round:
+                with mock.patch.object(confirm_module, "run_round") as run_round:
                     status, _, err = self.confirm(path)
                 self.assertEqual(status, 1, err)
                 self.assertIn(f"{written}: exists and is not a confirmation file", err)
@@ -3472,6 +3474,47 @@ class TestConfirm(ConfirmCase):
         status, out, err = self.confirm(path, "0,7", "--timeout-s", "60")
         self.assertEqual(status, 0, err + out)
         self.assertEqual(len(self.confirmations()), 1)
+
+
+COMMAND_MODULES = {"benchmark", "check", "confirm", "searches"}
+
+
+def command_modules_imported(source: str) -> set[str]:
+    """The names among :data:`COMMAND_MODULES` that ``source`` imports from ``mimic_bench``."""
+    found = set()
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.ImportFrom) and node.module:
+            parts = node.module.split(".")
+            if parts[0] == "mimic_bench":
+                found.update(parts[1:2] or [alias.name for alias in node.names])
+        elif isinstance(node, ast.Import):
+            for alias in node.names:
+                parts = alias.name.split(".")
+                if parts[0] == "mimic_bench":
+                    found.update(parts[1:2])
+    return found & COMMAND_MODULES
+
+
+class TestImportBoundary(unittest.TestCase):
+    """``rescore`` and ``report`` read the score and the benchmark file without importing a
+    command module or the searches, so the commands can import them without a cycle."""
+
+    def test_known_good_rescore_and_report_import_no_command_module(self):
+        package = Path(__file__).resolve().parents[1] / "mimic_bench"
+        for name in ("rescore", "report"):
+            with self.subTest(module=name):
+                source = (package / f"{name}.py").read_text(encoding="utf-8")
+                self.assertEqual(command_modules_imported(source), set())
+
+    def test_known_bad_each_way_of_importing_a_command_module_is_flagged(self):
+        for source in (
+            "import mimic_bench.benchmark",
+            "from mimic_bench.confirm import compare_runs",
+            "from mimic_bench import check",
+            "from mimic_bench.searches import run_searches",
+        ):
+            with self.subTest(source=source):
+                self.assertEqual(len(command_modules_imported(source)), 1)
 
 
 if __name__ == "__main__":

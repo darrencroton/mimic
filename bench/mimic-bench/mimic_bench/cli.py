@@ -16,7 +16,8 @@ from pathlib import Path
 from typing import Callable, Sequence
 
 from mimic_bench import __version__
-from mimic_bench.benchmark import (
+from mimic_bench.benchmark import benchmark_command
+from mimic_bench.benchmark_base import (
     DEFAULT_GENERATIONS,
     DEFAULT_POLISH_MAX_ITERATIONS,
     DEFAULT_POLISH_MAX_RUNS,
@@ -24,20 +25,17 @@ from mimic_bench.benchmark import (
     DEFAULT_SCORE_FRACTION,
     DEFAULT_SCORE_MARGIN,
     DEFAULT_SEEDS,
-    DEFAULT_SEPARATION,
-    DEFAULT_STARTS,
     DEFAULT_WIDTH_THRESHOLD,
     MAX_GENERATIONS,
     MAX_POLISH_ITERATIONS,
     BenchmarkError,
     BenchmarkInterrupted,
     BenchmarkStopped,
-    benchmark_command,
-    check_command,
-    confirm_command,
 )
 from mimic_bench.calibration_spec import STORE_ENV, CalibrationSpecError
 from mimic_bench.capture import CaptureError, TreeLayoutError
+from mimic_bench.check import check_command
+from mimic_bench.confirm import confirm_command
 from mimic_bench.design import SobolDesignError
 from mimic_bench.extensions import ExtensionError
 from mimic_bench.fit_definition import FitDefinitionError
@@ -55,6 +53,7 @@ from mimic_bench.report import DEFAULT_WIDTH_THRESHOLD as REPORT_WIDTH_THRESHOLD
 from mimic_bench.report import ReportError, report_command
 from mimic_bench.rescore import RescoreError, RescoreStopped, rescore_command
 from mimic_bench.runfile import RunFileError
+from mimic_bench.search import DEFAULT_SEPARATION, DEFAULT_STARTS
 from mimic_bench.sensitivity import (
     SensitivityError,
     SensitivitySettings,
@@ -118,7 +117,7 @@ made as asked; a :class:`~mimic_bench.fit_definition.FitDefinitionError` or
 be made as asked; a :class:`~mimic_bench.sensitivity.SensitivityError` is a sensitivity analysis
 that cannot be made as asked; a :class:`~mimic_bench.region.RegionError` is a region or wave that
 cannot be made as asked; a :class:`~mimic_bench.posterior.PosteriorError` is a posterior that
-cannot be made as asked; a :class:`~mimic_bench.benchmark.BenchmarkError` is a benchmark, a
+cannot be made as asked; a :class:`~mimic_bench.benchmark_base.BenchmarkError` is a benchmark, a
 check or a confirmation that cannot be made as asked; a :class:`~mimic_bench.rescore.RescoreError`
 is a rescore that cannot be made as asked; a :class:`~mimic_bench.report.ReportError` is a report
 that cannot be made as asked; a :class:`~mimic_bench.capture.TreeLayoutError` is a run's

@@ -502,7 +502,13 @@ All modules are in `bench/mimic-bench/mimic_bench/`; `mimic-bench.py` is a thin 
 | `region.py` | Implausibility, the non-implausible region and waves (`region`). |
 | `posterior.py` | The likelihood, prior, ensemble sampler and summaries (`region --posterior`). |
 | `swarm.py` | The particle swarm. |
-| `benchmark.py` | The score, the consistency label, the benchmark, the held-back check and the confirmation (`benchmark`, `check`, `confirm`). |
+| `benchmark_base.py` | What the benchmark modules share: the errors, file names and format versions, defaults, and the reader of `benchmark.json`. |
+| `scoring.py` | A run's score under a fit definition and its consistency label. |
+| `searches.py` | The three searches: their records, settings, set names and hashes, and the rounds that run them. |
+| `agreement.py` | The agreement of the searches' best points on the constrained parameters. |
+| `benchmark.py` | The `benchmark` command and `benchmark.json`. |
+| `check.py` | The held-back check of a run and the `check` command. |
+| `confirm.py` | The confirmation of the best point on another box and the `confirm` command. |
 | `rescore.py` | Rescoring the stored runs under a second fit definition (`rescore`). |
 | `report.py` | The report, its figures and its sources (`report`). |
 

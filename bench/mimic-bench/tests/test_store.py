@@ -1900,7 +1900,7 @@ class TestUnreadableRecords(InProcessStoreCase):
         record; the benchmark's later reading of the record succeeds. The reason it records keeps
         the round's diagnosis, the record named relative to the store, not the record's own
         ``verified`` latest attempt."""
-        from mimic_bench.benchmark import _failure_reason
+        from mimic_bench.searches import _failure_reason
 
         self.command()
         bad = self.keys()[0]

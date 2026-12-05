@@ -77,7 +77,7 @@ reducer set; beside each statistic's columns it gives, when the column transform
 ``floored_columns`` capability (:data:`~mimic_bench.component_contracts.FLOORED_COLUMNS`), the
 columns with each empty one floored, passing the volume the reduction document records for the
 statistic under its top-level ``definition``. Scores and consistency labels read runs through it
-(:mod:`mimic_bench.benchmark`); training never uses the floored columns.
+(:mod:`mimic_bench.scoring`); training never uses the floored columns.
 
 Identity. The training identity is the SHA-256 of the canonical JSON of the reducer-set identity;
 the code mapping (:func:`code_sha256`): the frozen SHA-256 of ``statistic_columns.py``,

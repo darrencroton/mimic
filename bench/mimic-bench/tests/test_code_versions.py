@@ -55,7 +55,6 @@ from common import (  # noqa: E402
     fake_mimic_root,
     tmp_path,
 )
-from mimic_bench.benchmark import scoring_code_sha256  # noqa: E402
 from mimic_bench.calibration_spec import load_calibration_spec  # noqa: E402
 from mimic_bench.code_versions import (  # noqa: E402
     CODE_TABLE,
@@ -69,6 +68,7 @@ from mimic_bench.code_versions import (  # noqa: E402
 from mimic_bench.error_models import TableLinear  # noqa: E402
 from mimic_bench.fit_definition import load_check_definition, load_fit_definition  # noqa: E402
 from mimic_bench.reduction import read_run_info, reduce_run, reducer_set_identity  # noqa: E402
+from mimic_bench.scoring import scoring_code_sha256  # noqa: E402
 from mimic_bench.statistics import load_mimic_helpers  # noqa: E402
 from mimic_bench.training import column_id, training_identity  # noqa: E402
 from test_fit_definition import fit_spec_raw, good_fit  # noqa: E402

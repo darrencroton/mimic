@@ -72,7 +72,7 @@ are not in the key, so the stored runs keep their keys: each new attempt records
 other ones is refused when any of its attempts passed (a key none of whose attempts passed follows
 the status rules) (below; :func:`changed_run_inputs`, the one comparison, which the readers of
 a stored run, :func:`mimic_bench.training.training_data`,
-:func:`mimic_bench.rescore.incompatibility` and ``confirm`` in :mod:`mimic_bench.benchmark`, apply
+:func:`mimic_bench.rescore.incompatibility` and ``confirm`` in :mod:`mimic_bench.confirm`, apply
 too). A latest attempt that records none
 (every attempt written before they were recorded) is unrecorded: reused as before, never stamped,
 since nothing shows its inputs were the current ones. The record's layout version is unchanged: the

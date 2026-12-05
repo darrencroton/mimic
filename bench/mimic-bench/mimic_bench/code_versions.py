@@ -15,7 +15,7 @@ enter the code mapping by itself, so a stored run, emulator, region or benchmark
 an edit that changes nothing it computed. The training and fit-definition identities also hold
 what the code computes (the training data; each observed value and sigma), so an edit that moves
 those values moves them directly, bump or not. The reducer-set identity holds no reduced value, and
-the scoring code's SHA-256 (:func:`mimic_bench.benchmark.scoring_code_sha256`) hashes only the
+the scoring code's SHA-256 (:func:`mimic_bench.scoring.scoring_code_sha256`) hashes only the
 training code mapping, so for them a change to what a reduction or a column computes arrives only
 through a version bump.
 

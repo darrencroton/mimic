@@ -42,10 +42,10 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import mimic_bench.swarm as swarm_module  # noqa: E402
-from mimic_bench.benchmark import (  # noqa: E402
+from mimic_bench.agreement import agreement  # noqa: E402
+from mimic_bench.benchmark_base import (  # noqa: E402
     DEFAULT_SCORE_FRACTION,
     DEFAULT_SCORE_MARGIN,
-    agreement,
     default_size,
 )
 from mimic_bench.polish import (  # noqa: E402

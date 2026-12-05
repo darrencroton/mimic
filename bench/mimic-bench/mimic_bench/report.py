@@ -21,9 +21,9 @@ another format version than :data:`mimic_bench.posterior.FORMAT_VERSION` (checke
 other of its fields; refit the emulator and compute a new region with ``--posterior``), records
 another ``region.json`` or another inert coordinate, or whose summary's rows are not the searched
 parameters in their order then the inert coordinate; a benchmark of a layout other than
-:data:`mimic_bench.benchmark.BENCHMARK_FORMAT_VERSION` (a best made by a polish is placed by its
-start, batch and role, having no generation), or of another region, posterior or emulator than the
-region given; a sensitivity analysis that is not under the store's directory of the emulator it
+:data:`mimic_bench.benchmark_base.BENCHMARK_FORMAT_VERSION` (a best made by a polish is placed by
+its start, batch and role, having no generation), or of another region, posterior or emulator than
+the region given; a sensitivity analysis that is not under the store's directory of the emulator it
 records (``<store>/emulators/<id>/``), or is of another emulator than the region's or the
 benchmark's, or of other inputs; a check of another run than the benchmark's best; a confirmation
 without ``--benchmark`` or of another benchmark file or best run; a file that is unreadable or not
@@ -95,7 +95,7 @@ from pathlib import Path
 from typing import Any, Callable, Mapping, Sequence
 
 import numpy as np
-from mimic_bench.benchmark import read_benchmark_file
+from mimic_bench.benchmark_base import read_benchmark_file
 from mimic_bench.calibration_spec import CalibrationSpec, load_calibration_spec
 from mimic_bench.component_contracts import target_columns
 from mimic_bench.fit_definition import FitDefinition, load_fit_definition

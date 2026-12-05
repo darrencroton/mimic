@@ -5,8 +5,8 @@
 without running the model: it recomputes the non-implausible region of F2 on the emulator
 (:func:`mimic_bench.region.region`, in memory: nothing is written under ``regions/``, where a
 written region is never replaced), then scores every stored run compatible with F2 by F2's score
-(:func:`mimic_bench.benchmark.score`, under the zero-count rule), chooses the best real candidate
-and labels it by F2's consistency rule (:func:`mimic_bench.benchmark.consistency`).
+(:func:`mimic_bench.scoring.score`, under the zero-count rule), chooses the best real candidate
+and labels it by F2's consistency rule (:func:`mimic_bench.scoring.consistency`).
 
 Compatibility (:func:`incompatibility`). A stored run is a candidate when every field of its run key
 but the searched parameters' values is what the spec gives now, read from the run's record
@@ -82,13 +82,6 @@ from typing import Any, Callable, Mapping
 
 import numpy as np
 import scipy
-from mimic_bench.benchmark import (
-    Consistency,
-    Score,
-    consistency,
-    score,
-    scoring_code_sha256,
-)
 from mimic_bench.calibration_spec import CalibrationSpec, load_calibration_spec
 from mimic_bench.extensions import ExtensionError
 from mimic_bench.fit_definition import FitDefinition, load_fit_definition
@@ -105,6 +98,13 @@ from mimic_bench.region import (
     region,
 )
 from mimic_bench.runfile import PARAMETERS_PATH, RunFileError, get_path
+from mimic_bench.scoring import (
+    Consistency,
+    Score,
+    consistency,
+    score,
+    scoring_code_sha256,
+)
 from mimic_bench.sensitivity import resolve_substeps
 from mimic_bench.store import (
     INPUTS_HASH_CACHE,

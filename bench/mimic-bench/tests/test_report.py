@@ -46,7 +46,10 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import mimic_bench.benchmark as benchmark_module  # noqa: E402
+import mimic_bench.benchmark_base as base_module  # noqa: E402
+import mimic_bench.check as check_module  # noqa: E402
 import mimic_bench.cli as cli  # noqa: E402
+import mimic_bench.confirm as confirm_module  # noqa: E402
 import mimic_bench.posterior as posterior_module  # noqa: E402
 import mimic_bench.report as report_module  # noqa: E402
 from common import (  # noqa: E402
@@ -358,7 +361,7 @@ class TestKnownGood(ReportCase):
                 self.region, spec, fit, self.emulator
             )
         searched = spec.parameters.searched
-        _, bench = benchmark_module.posterior_classes(posterior, searched, 0.7, 0.5)
+        _, bench = base_module.posterior_classes(posterior, searched, 0.7, 0.5)
         inputs = report_module.load_inputs(
             self.spec_path, self.root, self.fit_path, region=self.region
         )
@@ -773,15 +776,15 @@ class TestRefusals(ReportCase):
             readers = (
                 (
                     "check",
-                    lambda path=path: benchmark_module.check_command(
+                    lambda path=path: check_module.check_command(
                         self.spec_path, self.root, check_path, benchmark_file=path
                     ),
-                    benchmark_module.BenchmarkError,
+                    base_module.BenchmarkError,
                 ),
                 (
                     "confirm",
-                    lambda path=path: benchmark_module.read_benchmark_best(path, self.spec),
-                    benchmark_module.BenchmarkError,
+                    lambda path=path: confirm_module.read_benchmark_best(path, self.spec),
+                    base_module.BenchmarkError,
                 ),
                 (
                     "report",
@@ -820,7 +823,7 @@ class TestRefusals(ReportCase):
         and ``report`` and gives the same best key in all three."""
         key = self.json_of(self.benchmark)["best"]["key"]
         self.assertEqual(self.json_of(self.check)["run"], key)
-        self.assertEqual(benchmark_module.read_benchmark_best(self.benchmark, self.spec).key, key)
+        self.assertEqual(confirm_module.read_benchmark_best(self.benchmark, self.spec).key, key)
         self.assertIn(key, self.markdown)
 
     def test_a_polish_best_is_placed_by_its_start_batch_and_role(self):
@@ -1423,7 +1426,7 @@ class TestDerivedFields(unittest.TestCase):
         rebuilt = posterior_module.summary_of(document, "posterior.json")
         report_classes = report_module.posterior_classes(rebuilt, 0.7, 0.5)
         stored = SimpleNamespace(summary=rebuilt, path="posterior.json")
-        _, bench_classes = benchmark_module.posterior_classes(stored, parameters[:3], 0.7, 0.5)
+        _, bench_classes = base_module.posterior_classes(stored, parameters[:3], 0.7, 0.5)
         self.assertEqual([c.name for c in bench_classes], ["A", "B", "C"])
         for cls in bench_classes:
             self.assertEqual(report_classes[cls.name], cls)

@@ -18,7 +18,7 @@ import numpy as np
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import mimic_bench.swarm as swarm_module  # noqa: E402
-from mimic_bench.benchmark import DEFAULT_GENERATIONS, default_size  # noqa: E402
+from mimic_bench.benchmark_base import DEFAULT_GENERATIONS, default_size  # noqa: E402
 from mimic_bench.swarm import (  # noqa: E402
     ACCELERATION,
     INERTIA,

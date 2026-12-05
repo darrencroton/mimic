@@ -1,0 +1,149 @@
+"""The agreement of the searches' best points on the constrained parameters."""
+
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass
+from typing import Any, Sequence
+
+from mimic_bench.benchmark_base import (
+    AGREEMENT_LEVEL,
+    DEFAULT_SCORE_FRACTION,
+    DEFAULT_SCORE_MARGIN,
+    BenchmarkError,
+    number,
+)
+from mimic_bench.posterior import Summary
+from mimic_bench.searches import SwarmRun
+
+
+@dataclass(frozen=True)
+class ParameterAgreement:
+    """One constrained parameter's agreement across the swarms.
+
+    Attributes:
+        name: The parameter.
+        values: Each swarm's best value in its scale coordinate.
+        spread: Their largest minus their smallest.
+        width: Its posterior's 68% interval width in the scale coordinate.
+        agree: ``spread <= width``.
+    """
+
+    name: str
+    values: tuple[float, ...]
+    spread: float
+    width: float
+    agree: bool
+
+    def as_json(self) -> dict[str, Any]:
+        return {
+            "name": self.name,
+            "best_scale_coordinates": list(self.values),
+            "spread": self.spread,
+            "interval_68_width": self.width,
+            "agree": self.agree,
+        }
+
+
+@dataclass(frozen=True)
+class Agreement:
+    """What :func:`agreement` returns (D4 item 6(e)).
+
+    Attributes:
+        scores: Each swarm's best score.
+        lowest: The lowest of them.
+        spread: The largest minus the lowest (``+inf`` when one is not finite).
+        allowed: ``score_margin + score_fraction x lowest``.
+        score_margin, score_fraction: The thresholds.
+        scores_agree: ``spread <= allowed`` (False when a score is not finite).
+        parameters: Each constrained parameter's agreement.
+    """
+
+    scores: tuple[float, ...]
+    lowest: float
+    spread: float
+    allowed: float
+    score_margin: float
+    score_fraction: float
+    scores_agree: bool
+    parameters: tuple[ParameterAgreement, ...]
+
+    @property
+    def agree(self) -> bool:
+        """The scores and every constrained parameter agree."""
+        return self.scores_agree and all(entry.agree for entry in self.parameters)
+
+    def as_json(self) -> dict[str, Any]:
+        return {
+            "best_scores": [number(value) for value in self.scores],
+            "lowest": number(self.lowest),
+            "spread": number(self.spread),
+            "allowed": number(self.allowed),
+            "score_margin": self.score_margin,
+            "score_fraction": self.score_fraction,
+            "scores_agree": self.scores_agree,
+            "parameters": [entry.as_json() for entry in self.parameters],
+            "agree": self.agree,
+        }
+
+
+def _scale_coordinate(unit: float, bounds: Sequence[float], scale: str) -> float:
+    """A unit coordinate's scale coordinate (log10 of the value for ``log``)."""
+    low, high = (float(b) for b in bounds)
+    if scale == "log":
+        return math.log10(low) + unit * (math.log10(high) - math.log10(low))
+    return low + unit * (high - low)
+
+
+def agreement(
+    swarms: Sequence[SwarmRun],
+    posterior: Summary,
+    constrained: Sequence[str],
+    *,
+    score_margin: float = DEFAULT_SCORE_MARGIN,
+    score_fraction: float = DEFAULT_SCORE_FRACTION,
+) -> Agreement:
+    """Whether the swarms' best points agree (see the module docstring).
+
+    Args:
+        swarms: The swarms (at least one).
+        posterior: The posterior's summary, with a 68% interval per parameter.
+        constrained: The parameters judged, by name.
+        score_margin, score_fraction: The score thresholds.
+
+    Raises:
+        BenchmarkError: If no swarm is given or a constrained parameter is not the posterior's.
+        PosteriorError: If the summary has no 68% interval.
+    """
+    if not swarms:
+        raise BenchmarkError("agreement needs at least one swarm")
+    scores = tuple(float(swarm.best.score) for swarm in swarms)
+    lowest = min(scores)
+    finite = all(math.isfinite(value) for value in scores)
+    spread = max(scores) - lowest if finite else math.inf
+    allowed = score_margin + score_fraction * lowest if math.isfinite(lowest) else math.inf
+    by_name = {entry.name: (index, entry) for index, entry in enumerate(posterior.parameters)}
+    parameters = []
+    for name in constrained:
+        if name not in by_name:
+            raise BenchmarkError(f"constrained parameter {name!r} is not the posterior's")
+        index, entry = by_name[name]
+        interval = entry.interval(AGREEMENT_LEVEL)
+        width = interval.scale_coordinate[1] - interval.scale_coordinate[0]
+        values = tuple(
+            _scale_coordinate(swarm.best.unit[index], entry.bounds, entry.scale) for swarm in swarms
+        )
+        value_spread = max(values) - min(values)
+        parameters.append(
+            ParameterAgreement(name, values, value_spread, width, bool(value_spread <= width))
+        )
+    return Agreement(
+        scores=scores,
+        lowest=lowest,
+        spread=spread,
+        allowed=allowed,
+        score_margin=float(score_margin),
+        score_fraction=float(score_fraction),
+        scores_agree=bool(finite and spread <= allowed),
+        parameters=tuple(parameters),
+    )

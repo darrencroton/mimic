@@ -159,7 +159,7 @@ the core never asks a transform by its kind's name):
   document records none (the transform then floors nothing that needs it). The core
   (``mimic_bench.training.run_columns``) checks the answer as it checks ``columns``, reads it only
   where ``columns`` gave NaN, and floors its variances as it floors theirs. Scores and
-  consistency tests use it (``mimic_bench.benchmark``); training never does. It must be pure.
+  consistency tests use it (``mimic_bench.scoring``); training never does. It must be pure.
 
 A statistic whose kind has no column transform cannot be emulated: training refuses it, naming the
 statistic. Transforms are not hashed into the reducer-set identity (a change to a variance formula
