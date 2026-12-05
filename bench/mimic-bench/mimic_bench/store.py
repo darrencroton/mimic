@@ -69,7 +69,8 @@ run file sets ``simulation.config``; the bench reads only the package's own, so 
 sets it is refused (:func:`~mimic_bench.runfile.check_calibration_template`). The run-time inputs
 are not in the key, so the stored runs keep their keys: each new attempt records them in
 ``record.json`` under ``run_inputs`` (:data:`RUN_INPUTS`), and a key whose latest attempt records
-other ones is refused (below; :func:`changed_run_inputs`, the one comparison, which the readers of
+other ones is refused when any of its attempts passed (a key none of whose attempts passed follows
+the status rules) (below; :func:`changed_run_inputs`, the one comparison, which the readers of
 a stored run, :func:`mimic_bench.training.training_data`,
 :func:`mimic_bench.rescore.incompatibility` and ``confirm`` in :mod:`mimic_bench.benchmark`, apply
 too). A latest attempt that records none
@@ -346,7 +347,8 @@ PATH_VALUED_INPUT_KEYS = ("simulation_dir", "snapshot_list_file")
 NOT_DATA_DIRECTORIES = frozenset({"_tests", "__pycache__"})
 """The directories below a package's ``modules/`` whose files are not run-time data."""
 RUN_INPUTS_CHANGED = "run-time inputs changed"
-"""The reason a key whose latest attempt recorded other run-time inputs is a failed key."""
+"""The reason a key whose latest attempt recorded other run-time inputs, and of which any attempt
+passed, is a failed key (a key none of whose attempts passed follows the status rules)."""
 
 SET_NAME_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 """What a design set's name must match in full (``re.fullmatch``): it names files in
