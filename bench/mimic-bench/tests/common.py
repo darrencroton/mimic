@@ -51,6 +51,10 @@ import yaml
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+from mimic_bench.calibration_spec import STORE_ENV  # noqa: E402
+
+os.environ.pop(STORE_ENV, None)  # an exported store override must not redirect the suite
+
 from mimic_bench.capture import (  # noqa: E402
     CaptureError,
     CaptureRunner,

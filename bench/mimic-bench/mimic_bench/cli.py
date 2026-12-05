@@ -8,6 +8,7 @@ Each command's usage, options and exit statuses are in the *Commands* section of
 from __future__ import annotations
 
 import argparse
+import os
 import re
 import sys
 import traceback
@@ -35,7 +36,7 @@ from mimic_bench.benchmark import (
     check_command,
     confirm_command,
 )
-from mimic_bench.calibration_spec import CalibrationSpecError
+from mimic_bench.calibration_spec import STORE_ENV, CalibrationSpecError
 from mimic_bench.capture import CaptureError, TreeLayoutError
 from mimic_bench.design import SobolDesignError
 from mimic_bench.extensions import ExtensionError
@@ -446,10 +447,24 @@ def _count(minimum: int) -> Callable[[str], int]:
     return parse
 
 
+def _store_path(text: str) -> str:
+    """The ``--store`` value: any non-empty text."""
+    if not text:
+        raise argparse.ArgumentTypeError("the store path is empty")
+    return text
+
+
 def build_parser() -> argparse.ArgumentParser:
     """Build the argument parser, with one sub-command per stage."""
     parser = argparse.ArgumentParser(prog="mimic-bench.py", description=__doc__.split("\n")[0])
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
+    parser.add_argument(
+        "--store",
+        type=_store_path,
+        metavar="PATH",
+        help=f"the run store, in place of the spec's `store:` and the {STORE_ENV} variable "
+        "(relative to the working directory); give it before the stage",
+    )
     stages = parser.add_subparsers(dest="stage", required=True, metavar="<stage>")
     run = stages.add_parser(
         "run", help="run, verify and reduce a calibration design set into the run store"
@@ -861,6 +876,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         unexpected exception included. A usage mistake exits 2 through argparse.
     """
     args = build_parser().parse_args(argv)
+    previous = os.environ.get(STORE_ENV)
+    if args.store is not None:
+        os.environ[STORE_ENV] = args.store
     try:
         return args.handler(args)
     except STAGE_ERRORS as exc:
@@ -869,6 +887,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(f"error: {exc.filename or ''}: {exc.strerror}", file=sys.stderr)
     except Exception:  # never 1, which means a refused input
         print(f"error: internal error:\n{traceback.format_exc()}", file=sys.stderr, end="")
+    finally:
+        if previous is None:
+            os.environ.pop(STORE_ENV, None)
+        else:
+            os.environ[STORE_ENV] = previous
     return EXIT_ERROR
 
 

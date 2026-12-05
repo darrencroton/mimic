@@ -923,6 +923,37 @@ class TestRefusals(ReportCase):
         finally:
             lock.unlink()
 
+    def test_known_good_and_bad_a_store_named_by_the_override(self):
+        """The store moved aside, so the spec's own ``store:`` does not exist: ``report`` with
+        ``--store`` naming the moved store succeeds under the unchanged spec file, and without it
+        refuses (``ReportError``, exit 1) naming the spec's store directory."""
+        moved = tmp_path(self) / "moved-store"
+        region = moved / self.region.relative_to(self.store)
+        self.store.rename(moved)
+        try:
+            out = tmp_path(self) / "report"
+            status, _, err = self.report_main(out, "--region", str(region))
+            self.assertEqual(status, 1, err)
+            self.assertIn(str(self.store), err)
+            self.assertFalse(out.exists())
+            status, _, err = self.main(
+                "--store",
+                str(moved),
+                "report",
+                "--spec",
+                str(self.spec_path),
+                "--fit",
+                str(self.fit_path),
+                "--out",
+                str(out),
+                "--region",
+                str(region),
+            )
+            self.assertEqual(status, 0, err)
+            self.assertTrue((out / "report.json").is_file())
+        finally:
+            moved.rename(self.store)
+
     def test_known_bad_an_out_inside_the_store(self):
         """--out inside the store (its root, a new directory under it, one under runs/) is
         refused and nothing is written there."""

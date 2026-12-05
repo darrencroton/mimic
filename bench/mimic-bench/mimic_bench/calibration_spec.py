@@ -104,6 +104,7 @@ import dataclasses
 import importlib.util
 import json
 import math
+import os
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -411,6 +412,11 @@ class _SimulationInfo:
     tree_type: Any = None
 
 
+STORE_ENV = "MIMIC_BENCH_STORE"
+"""The environment variable that names the run store in place of the spec's ``store`` (ignored
+when empty); the top-level ``--store`` flag of ``mimic-bench.py`` sets it for the command."""
+
+
 def load_calibration_spec(path: Path, repo_root: Path) -> CalibrationSpec:
     """Read and validate a calibration spec against a Mimic repository.
 
@@ -420,7 +426,9 @@ def load_calibration_spec(path: Path, repo_root: Path) -> CalibrationSpec:
             the observation tables (``<repo_root>/observations``) are read from it.
 
     Returns:
-        The validated spec.
+        The validated spec. When the environment variable :data:`STORE_ENV` is set and not empty,
+        its ``store`` is that path (relative to the working directory, not the spec file); the
+        spec file and so its bytes are untouched.
 
     Raises:
         CalibrationSpecError: On any refusal described in the module docstring; the message
@@ -445,9 +453,13 @@ def load_calibration_spec(path: Path, repo_root: Path) -> CalibrationSpec:
     from mimic_bench.builtin_components import register_builtins  # here, so no import loop
 
     try:
-        return _parse(raw, path, repo_root, register_builtins)
+        spec = _parse(raw, path, repo_root, register_builtins)
     except _Refusal as exc:
         raise CalibrationSpecError(f"{path}: {exc}") from exc
+    override = os.environ.get(STORE_ENV)
+    if override:
+        spec = dataclasses.replace(spec, store=Path(override).resolve())
+    return spec
 
 
 def with_box(spec: CalibrationSpec, first_file: Any, last_file: Any) -> CalibrationSpec:

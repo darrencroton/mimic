@@ -14,6 +14,7 @@ import os
 import sys
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import yaml
 
@@ -32,6 +33,7 @@ from mimic_bench.calibration_spec import (  # noqa: E402
     HELD_NO_SUBSTEPS,
     HELD_NOT_RANGED,
     HELD_SWITCH,
+    STORE_ENV,
     Box,
     CalibrationSpecError,
     Design,
@@ -1050,6 +1052,49 @@ class TestHeldBack(LoaderCase):
                 raw = good_spec()
                 raw["statistics"][0]["held_back"] = value
                 self.assert_refused(raw, "statistics[0].held_back", "must be true or false")
+
+
+class TestStoreOverride(LoaderCase):
+    """``MIMIC_BENCH_STORE`` replaces the spec's ``store`` and leaves its file alone."""
+
+    def loaded_store(self, value: str | None) -> Path:
+        """The fixture spec's store with the variable ``value`` (absent when None)."""
+        with mock.patch.dict(os.environ):
+            if value is None:
+                os.environ.pop(STORE_ENV, None)
+            else:
+                os.environ[STORE_ENV] = value
+            return self.load(good_spec()).store
+
+    def test_the_variable_over_the_spec_as_a_table(self):
+        own = self.root / "store"
+        elsewhere = self.root / "elsewhere"
+        for value, expected in (
+            (None, own),
+            ("", own),
+            (str(elsewhere), elsewhere),
+            ("relative-store", Path.cwd().resolve() / "relative-store"),
+        ):
+            with self.subTest(value=value):
+                self.assertEqual(self.loaded_store(value), expected)
+
+    def test_each_shipped_spec_takes_the_override_and_keeps_its_bytes(self):
+        paths = sorted((BENCH_DIR / "specs").glob("*-calibration.yaml"))
+        self.assertEqual(len(paths), 3)
+        target = tmp_path(self) / "elsewhere"
+        for path in paths:
+            with self.subTest(spec=path.name):
+                data = path.read_bytes()
+                with mock.patch.dict(os.environ, {STORE_ENV: str(target)}):
+                    overridden = load_calibration_spec(path, REPO_ROOT)
+                with mock.patch.dict(os.environ):
+                    os.environ.pop(STORE_ENV, None)
+                    own = load_calibration_spec(path, REPO_ROOT)
+                self.assertEqual(overridden.store, target)
+                self.assertNotEqual(own.store, target)
+                self.assertEqual(own.store, Path(yaml.safe_load(data)["store"]))
+                self.assertEqual(overridden.source, path)
+                self.assertEqual(path.read_bytes(), data)
 
 
 class TestSage16Spec(LoaderCase):

@@ -10,6 +10,7 @@ import contextlib
 import io
 import os
 import re
+import shutil
 import subprocess
 import sys
 import unittest
@@ -29,6 +30,7 @@ from common import (  # noqa: E402
     fake_mimic_root,
     tmp_path,
 )
+from mimic_bench.calibration_spec import STORE_ENV  # noqa: E402
 
 COMMANDS = (
     "run",
@@ -148,6 +150,90 @@ class TestStageErrors(unittest.TestCase):
         self.assertRegex(err.getvalue(), r"^error: input\.tree_name: set by neither the simulation")
         self.assertNotIn("Traceback", err.getvalue())
         self.assertFalse((root / "fake_mimic_runs.log").exists())
+
+
+class TestStoreOverride(unittest.TestCase):
+    """The top-level ``--store`` names the store, over the variable and the spec's own."""
+
+    def setUp(self):
+        self.base = tmp_path(self)
+        self.root = fake_mimic_root(self.base, fake_calibration_mimic_script())
+        self.own = self.base / "own-store"
+        self.spec = write_spec(self.base, self.own)
+
+    def run_stage(self, *arguments: str) -> tuple[int, str]:
+        err = io.StringIO()
+        with mock.patch.object(cli, "REPO_ROOT", self.root):
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err):
+                try:
+                    status = cli.main(list(arguments))
+                except SystemExit as exit:
+                    status = exit.code
+        return status, err.getvalue()
+
+    def run_arguments(self) -> list[str]:
+        return ["run", "--spec", str(self.spec), "--set", "test", "--workers", "1"]
+
+    def test_the_flag_fills_the_named_store_and_not_the_specs(self):
+        target = self.base / "flag-store"
+        status, err = self.run_stage("--store", str(target), *self.run_arguments())
+        self.assertEqual(status, 0, err)
+        self.assertTrue(any((target / "runs").iterdir()))
+        self.assertFalse(self.own.exists())
+
+    def test_precedence_flag_then_variable_then_spec_as_a_table(self):
+        flag, variable = self.base / "flag-store", self.base / "variable-store"
+        for flag_value, variable_value, expected in (
+            (flag, variable, flag),
+            (None, variable, variable),
+            (None, "", self.own),
+            (None, None, self.own),
+        ):
+            with self.subTest(flag=flag_value, variable=variable_value):
+                arguments = [] if flag_value is None else ["--store", str(flag_value)]
+                with mock.patch.dict(os.environ):
+                    os.environ.pop(STORE_ENV, None)
+                    if variable_value is not None:
+                        os.environ[STORE_ENV] = str(variable_value)
+                    status, err = self.run_stage(*arguments, *self.run_arguments())
+                self.assertEqual(status, 0, err)
+                self.assertTrue((Path(expected) / "runs").is_dir())
+                for other in {flag, variable, self.own} - {Path(expected)}:
+                    self.assertFalse(other.exists(), other)
+                shutil.rmtree(expected)
+
+    def test_a_relative_flag_is_made_absolute_against_the_working_directory(self):
+        with mock.patch.dict(os.environ):
+            cwd = os.getcwd()
+            self.addCleanup(os.chdir, cwd)
+            os.chdir(self.base)
+            status, err = self.run_stage("--store", "relative-store", *self.run_arguments())
+        self.assertEqual(status, 0, err)
+        self.assertTrue((self.base / "relative-store" / "runs").is_dir())
+
+    def test_the_environment_is_restored_on_success_and_on_error(self):
+        target = str(self.base / "flag-store")
+        for previous in (None, "previous-value"):
+            with self.subTest(previous=previous), mock.patch.dict(os.environ):
+                os.environ.pop(STORE_ENV, None)
+                if previous is not None:
+                    os.environ[STORE_ENV] = previous
+                before = dict(os.environ)
+                self.assertEqual(self.run_stage("--store", target, *self.run_arguments())[0], 0)
+                self.assertEqual(dict(os.environ), before)
+                with mock.patch.object(cli, "_run_run", side_effect=RuntimeError("boom")):
+                    status, err = self.run_stage("--store", target, *self.run_arguments())
+                self.assertEqual(status, 2, err)
+                self.assertEqual(dict(os.environ), before)
+
+    def test_an_empty_flag_and_a_flag_after_the_stage_exit_2(self):
+        for arguments in (
+            ["--store", "", *self.run_arguments()],
+            [*self.run_arguments(), "--store", str(self.base / "late")],
+        ):
+            with self.subTest(arguments=arguments):
+                self.assertEqual(self.run_stage(*arguments)[0], 2)
+        self.assertFalse((self.base / "late").exists())
 
 
 if __name__ == "__main__":

@@ -56,7 +56,7 @@ make MODEL=sham SIMULATION=micro-uchuu-horizontal       # specs/sham-calibration
 
 The template's output format must be HDF5. A run of an executable built for another model or simulation fails verification (Mimic records its `ModelName` and `SimulationName`). The executable's SHA-256 is part of every run key, so a rebuild gives new keys: runs of the old build stay in the store but are not reused for the new one, and the training data refuses rows whose runs were made by more than one executable. `emulate`, `sensitivity`, `region`, `check` and `report` start no Mimic run. `rescore` starts none either, but hashes `./mimic` and the tree files to judge which stored runs are compatible, so it needs them present.
 
-**The workspace.** A spec's `store` names the directory where everything the commands write lives (absolute, or relative to the spec file). The shipped specs name paths on the maintainer's scratch volume; copy a spec and point its `store` at a disk with room for the runs, the emulators and the analyses. The bench writes nothing in the checkout.
+**The workspace.** A spec's `store` names the directory where everything the commands write lives (absolute, or relative to the spec file). The shipped specs name stores on the maintainer's machine; name your own with the top-level `--store PATH` (before the stage word: `mimic-bench.py --store PATH run ...`) or the environment variable `MIMIC_BENCH_STORE`, on a disk with room for the runs, the emulators and the analyses. The flag wins over the variable and the variable over the spec's `store`; an empty variable is ignored, an empty `--store` exits 2, and a relative override is taken from the working directory. The spec file is not edited, so its bytes, which `report` records, stay the shipped ones. The bench writes nothing in the checkout.
 
 ## A calibration, step by step
 
@@ -128,7 +128,7 @@ The top-level keys, all required but `substeps`, `switches` and `extensions`:
 | `extensions` | Optional. Extension files, relative to the repository root, whose components the spec uses (see [Extension files](#extension-files)). |
 | `statistics` | What each run is reduced to and what each is compared with: a list of `{name, kind, target?, held_back?, <the kind's own keys>}` (see [Statistics and targets](#statistics-and-targets)). |
 | `design` | `{seed, sets: [{name, size}, ...]}`: the integer seed (>= 0) and the design sets, each a name and a size (>= 1). |
-| `store` | The run store's directory, absolute or relative to the spec file. |
+| `store` | The run store's directory, absolute or relative to the spec file; `--store PATH` or `MIMIC_BENCH_STORE` replaces it, the flag first (a relative override is taken from the working directory). |
 
 Nothing is held silently: `run` first prints every run-file key held at the template's value (`SubSteps` when it is held, then each `modules.parameters` key that is not searched, in template order) with its value and why it is held.
 

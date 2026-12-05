@@ -3,7 +3,7 @@
 # Read by bench/mimic-bench/tests/test_store.py: the tests without Mimic load it against a fake
 # Mimic root and the tests with Mimic against the repository, each with its store replaced by a
 # temporary directory. Run by hand (mimic-bench.py run --spec <this file> --set test) it fills the
-# store declared at the bottom, in the campaign workspace, never under a checkout.
+# store declared at the bottom, so give it a store with --store (a checkout must hold none).
 #
 # The statistics' snapshots, 63 and 58, 48, 41, 37, 32, 27, include 58, 48 and 41, which the
 # template's own snapshot_list does not write; the run file's snapshot list is their sorted union.
@@ -98,5 +98,5 @@ design:
   sets:
     - {name: test, size: 2}
 
-# In the campaign workspace, never under a checkout; the tests replace it with a temporary path.
-store: /Volumes/Scratch/calibration-campaign/workspace/n06-store-capture/store-mini
+# A placeholder: the tests replace it with a temporary path, and a hand run passes --store.
+store: store-mini
