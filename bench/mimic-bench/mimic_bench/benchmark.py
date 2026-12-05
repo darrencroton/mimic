@@ -44,7 +44,7 @@ D. **Its swarm phase**: ``size`` particles (default :func:`default_size`, ``ceil
 18 for D = 13) and ``generations`` batches (default :data:`DEFAULT_GENERATIONS`, the start batch
 counted as the first, so ``size x generations`` evaluations). The seed's
 :class:`numpy.random.SeedSequence` spawns four streams (:func:`mimic_bench.search.seed_streams`):
-the starts (``size`` distinct draws of the posterior's retained draws, their searched coordinates
+the starts (``size`` distinct draws of the posterior's stored draws, their searched coordinates
 only, since the chain's last column, the inert coordinate, is not a run-file parameter, clipped to
 the region's bounding box), the swarm's own draws, one inert-coordinate seed per generation (the
 generation's 32-bit state word; :func:`mimic_bench.design.proposed_design`), and a fourth stream

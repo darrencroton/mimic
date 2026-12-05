@@ -1961,10 +1961,14 @@ class PosteriorRecord:
 
 
 def _number(value: Any) -> float:
-    """A JSON number (not a bool) as a float, else a ``TypeError``."""
+    """A JSON number (not a bool) as a float, else a ``TypeError`` (an integer too large for a
+    float included)."""
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         raise TypeError(f"{value!r} is not a number")
-    return float(value)
+    try:
+        return float(value)
+    except OverflowError as exc:
+        raise TypeError(f"{value!r} is too large for a float") from exc
 
 
 def _pair(values: Any) -> tuple[float, float]:
@@ -1983,22 +1987,32 @@ def summary_of(
     ranges, the truths, the strong pairs and the histograms are not rebuilt.
 
     Raises:
-        error: Naming ``where`` and ``summary`` if a field it reads is missing or not a number, or
-            the correlation matrix is not one row and one column per summary row.
+        error: Naming ``where`` and the field (``summary.parameters[i].intervals[j]``,
+            ``summary.correlation.r`` and so on) if a field it reads is missing or not a number, an
+            interval's unit pair is not finite, ordered and inside [0, 1], or the correlation
+            matrix is not one row and one column per summary row.
     """
+    at = "summary"
     try:
         recorded = document["summary"]
         parameters = []
-        for entry in recorded["parameters"]:
-            intervals = tuple(
-                Interval(
-                    _number(interval["level"]),
-                    _pair(interval["unit"]),
-                    _pair(interval["scale_coordinate"]),
-                    _pair(interval["physical"]),
+        for p, entry in enumerate(recorded["parameters"]):
+            at = f"summary.parameters[{p}]"
+            intervals = []
+            for i, interval in enumerate(entry["intervals"]):
+                at = f"summary.parameters[{p}].intervals[{i}]"
+                unit = _pair(interval["unit"])
+                if not 0.0 <= unit[0] <= unit[1] <= 1.0:
+                    raise ValueError(f"unit {list(unit)} is not an ordered pair in [0, 1]")
+                intervals.append(
+                    Interval(
+                        _number(interval["level"]),
+                        unit,
+                        _pair(interval["scale_coordinate"]),
+                        _pair(interval["physical"]),
+                    )
                 )
-                for interval in entry["intervals"]
-            )
+            at = f"summary.parameters[{p}]"
             point = (math.nan, math.nan, math.nan)
             inert = entry["inert"]
             if not isinstance(inert, bool):
@@ -2008,19 +2022,21 @@ def summary_of(
                     str(entry["name"]),
                     str(entry["scale"]),
                     _pair(entry["searched_range"]),
-                    intervals,
+                    tuple(intervals),
                     point,
                     point,
                     None,
                     inert=inert,
                 )
             )
+        at = "summary.correlation.r"
         rows = recorded["correlation"]["r"]
         r = np.array(
             [[math.nan if v is None else _number(v) for v in row] for row in rows], dtype=float
         )
         if r.shape != (len(parameters), len(parameters)):
             raise ValueError(f"correlation.r of shape {r.shape} for {len(parameters)} rows")
+        at = "summary"
         draws = recorded["draws"]
         if isinstance(draws, bool) or not isinstance(draws, int):
             raise TypeError(f"draws {draws!r} is not an integer")
@@ -2035,7 +2051,7 @@ def summary_of(
             draws=draws,
         )
     except (KeyError, TypeError, ValueError) as exc:
-        raise error(f"{where}: summary: not the summary a posterior records ({exc!r})") from exc
+        raise error(f"{where}: {at}: not the summary a posterior records ({exc!r})") from exc
 
 
 def check_summary_rows(
@@ -2090,11 +2106,11 @@ def read_posterior(
     read once and checked: its format version first (:func:`refuse_format`), then the spec file's
     SHA-256 (the region's), the fit identity, the reducer-set identity (when given), the region
     file's SHA-256, the searched parameters (the region's), the inert coordinate's name (the
-    spec's) and column (the last), the levels (numbers), the summary's rows
-    (:func:`check_summary_rows`) and values (:func:`summary_of`), the draws file's SHA-256, and its
-    chain: one unit point per walker and step of the searched parameters and the inert coordinate,
-    every value finite. The levels a consumer needs are its own check. The caller holds the store
-    lock.
+    spec's) and column (the last), the levels (:func:`check_levels`: numbers in (0, 1), distinct),
+    the summary's rows (:func:`check_summary_rows`) and values (:func:`summary_of`), the draws
+    file's SHA-256, and its chain: at least 2 steps of one unit point per walker of the searched
+    parameters and the inert coordinate, every value finite. The levels a consumer needs are its
+    own check. The caller holds the store lock.
 
     Raises:
         error: Naming the file and the field at fault.
@@ -2122,8 +2138,9 @@ def read_posterior(
         raise error(f"{where}: not a posterior record ({exc!r})") from exc
     try:
         levels = tuple(_number(level) for level in recorded_levels)
-    except TypeError as exc:
-        raise error(f"{where}: levels {recorded_levels!r} are not numbers") from exc
+        check_levels(levels)
+    except (TypeError, PosteriorError) as exc:
+        raise error(f"{where}: levels {recorded_levels!r}: {exc}") from exc
     names = list(region.names)
     inert = spec.inert_control.name
     for key, recorded, expected, against in (
@@ -2157,13 +2174,14 @@ def read_posterior(
     if (
         chain.ndim != 3
         or chain.shape[2] != len(names) + 1
-        or chain.shape[0] * chain.shape[1] < 1
+        or chain.shape[0] < 2
+        or chain.shape[1] < 1
         or not np.all(np.isfinite(chain))
         or np.any((chain < 0.0) | (chain > 1.0))
     ):
         raise error(
-            f"{draws_path}: chain of shape {chain.shape} is not unit points of the "
-            f"{len(names)} searched parameters and the inert coordinate"
+            f"{draws_path}: chain of shape {chain.shape} is not at least 2 steps of finite unit "
+            f"points of the {len(names)} searched parameters and the inert coordinate"
         )
     return PosteriorRecord(
         path,

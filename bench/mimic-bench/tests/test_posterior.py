@@ -150,6 +150,7 @@ from test_region import (  # noqa: E402
     U_SUBSTEPS_20,
     AnalyticCase,
     FakeEmulator,
+    Refused,
     RegionCommandCase,
     column,
     disc_mean,
@@ -2192,10 +2193,6 @@ class TestSearchedSummary(unittest.TestCase):
         self.assertTrue(np.array_equal(rebuilt.correlation, summary.correlation))
 
 
-class Refused(ValueError):
-    """The error class the shared reader is given here, to show it raises the caller's."""
-
-
 class TestReadPosterior(BenchmarkCase):
     """:func:`posterior.read_posterior`, the one reader of ``posterior.json``."""
 
@@ -2264,8 +2261,27 @@ class TestReadPosterior(BenchmarkCase):
         def unmarked(document, chain):
             document["summary"]["parameters"][-1]["inert"] = False
 
+        def interval(document):
+            return document["summary"]["parameters"][0]["intervals"][1]
+
         def unit_text(document, chain):
-            document["summary"]["parameters"][0]["intervals"][1]["unit"][0] = "0.3"
+            interval(document)["unit"][0] = "0.3"
+
+        def unit_reversed(document, chain):
+            interval(document)["unit"] = [0.8, 0.2]
+
+        def no_unit(document, chain):
+            del interval(document)["unit"]
+
+        def physical_overflow(document, chain):
+            interval(document)["physical"][0] = 10**400
+
+        def not_finite(document, chain):
+            chain[0, 0, 0] = np.nan
+            return chain
+
+        def one_step(document, chain):
+            return chain[:1]
 
         def correlation_row(document, chain):
             document["summary"]["correlation"]["r"].pop()
@@ -2281,6 +2297,7 @@ class TestReadPosterior(BenchmarkCase):
             return chain
 
         json_file, draws_file = POSTERIOR_JSON, POSTERIOR_NPZ
+        at = "summary.parameters[0].intervals[1]"
         rows = (
             (json_file, "format version 1", set_field("format_version", value=1)),
             (json_file, "KeyError('npz')", no_npz),
@@ -2295,24 +2312,33 @@ class TestReadPosterior(BenchmarkCase):
             (json_file, "searched", set_field("searched", value=names[::-1])),
             (json_file, "inert.name 'NotInert'", set_field("inert", "name", value="NotInert")),
             (json_file, "inert.column 0", set_field("inert", "column", value=0)),
-            (json_file, "levels", set_field("levels", value=["0.68", "0.9"])),
+            (json_file, ("levels", "'0.68' is not a number"), set_field("levels", value=["0.68"])),
+            (json_file, ("levels", "distinct"), set_field("levels", value=[0.68, 0.9, 0.9])),
+            (json_file, ("levels", "too large"), set_field("levels", value=[0.68, 10**400])),
             (json_file, "summary.parameters rows", swapped),
             (json_file, "summary.parameters rows", missing),
             (json_file, "summary.parameters rows", extra),
             (json_file, "summary.parameters rows", unmarked),
-            (json_file, "summary: ", unit_text),
-            (json_file, "summary: ", correlation_row),
+            (json_file, (f"{at}: ", "'0.3' is not a number"), unit_text),
+            (json_file, (f"{at}: ", "unit [0.8, 0.2]"), unit_reversed),
+            (json_file, (f"{at}: ", "KeyError('unit')"), no_unit),
+            (json_file, (f"{at}: ", "too large"), physical_overflow),
+            (json_file, ("summary.correlation.r: ", "shape"), correlation_row),
             (draws_file, "SHA-256", draws_altered),
             (draws_file, "chain of shape (50, 8, 13)", narrow),
-            (draws_file, "chain of shape", outside),
+            (draws_file, "chain of shape (50, 8, 14)", outside),
+            (draws_file, "chain of shape (50, 8, 14)", not_finite),
+            (draws_file, "chain of shape (1, 8, 14)", one_step),
         )
-        for index, (file, field, change) in enumerate(rows):
-            with self.subTest(field=field, index=index):
+        for index, (file, fields, change) in enumerate(rows):
+            fields = fields if isinstance(fields, tuple) else (fields,)
+            with self.subTest(field=fields, index=index):
                 directory = self.copy(index, change)
                 with self.assertRaises(Refused) as caught:
                     self.read(directory)
                 self.assertIn(f"{directory / file}: ", str(caught.exception))
-                self.assertIn(field, str(caught.exception))
+                for field in fields:
+                    self.assertIn(field, str(caught.exception))
 
 
 if __name__ == "__main__":

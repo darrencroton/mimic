@@ -1291,7 +1291,8 @@ class TestRegionRefusals(RegionCommandCase):
 
 
 class Refused(ValueError):
-    """The error class the shared readers are given here, to show they raise the caller's."""
+    """The error class the shared readers are given in the reader tables (here and in
+    test_posterior), to show they raise the caller's."""
 
 
 class TestReadRegionDirectory(BenchmarkCase):
@@ -1331,6 +1332,7 @@ class TestReadRegionDirectory(BenchmarkCase):
             ("ranges[0] is not", lambda d: d["ranges"][0].update(name="Other")),
             ("ranges[0].unit [0.7, 0.3]", lambda d: d["ranges"][0].update(unit=[0.7, 0.3])),
             ("ranges[1].unit 1.5", lambda d: d["ranges"][1].update(unit=[0.3, 1.5])),
+            ("ranges[1].unit [0.3] is not a pair", lambda d: d["ranges"][1].update(unit=[0.3])),
         )
         for index, (field, change) in enumerate(rows):
             with self.subTest(field=field):

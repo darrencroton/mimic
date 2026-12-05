@@ -1048,6 +1048,7 @@ def read_region_directory(
     *,
     emulator: str | None = None,
     reducer_identity: str | None = None,
+    spec_sha256: str | None = None,
     error: type[ValueError] = RegionError,
 ) -> RegionRecord:
     """The ``region.json`` of a region directory, read once (:func:`read_region`) and checked
@@ -1055,7 +1056,9 @@ def read_region_directory(
     spec file's SHA-256, the fit identity, the reducer-set identity and the emulator (each of the
     last two when given), the searched parameters (the spec's, in its order) and its ``ranges``
     (each searched parameter's ordered unit range, or none for an empty region), which become
-    :attr:`RegionRecord.bounds`. The caller holds the store lock.
+    :attr:`RegionRecord.bounds`. The spec file's SHA-256 is ``spec_sha256`` when given (the
+    digest of the bytes a caller read and cites), else that of the file read here. The caller
+    holds the store lock.
 
     Raises:
         error: Naming the file and the field at fault, or the spec file when it is unreadable.
@@ -1072,10 +1075,12 @@ def read_region_directory(
         ranges = document["ranges"]
     except (KeyError, TypeError) as exc:
         raise error(f"{where}: not a region record ({exc!r})") from exc
-    try:
-        current = sha256_bytes(Path(spec.source).read_bytes())
-    except OSError as exc:
-        raise error(f"{spec.source}: the spec file is unreadable ({exc.strerror})") from exc
+    current = spec_sha256
+    if current is None:
+        try:
+            current = sha256_bytes(Path(spec.source).read_bytes())
+        except OSError as exc:
+            raise error(f"{spec.source}: the spec file is unreadable ({exc.strerror})") from exc
     searched = [parameter.name for parameter in spec.parameters.searched]
     for key, recorded, expected, against in (
         ("spec.sha256", recorded_spec, current, f"the SHA-256 of {spec.source}"),

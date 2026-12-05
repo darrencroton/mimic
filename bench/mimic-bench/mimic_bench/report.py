@@ -532,6 +532,7 @@ def _load_region(inputs: Inputs, directory: Path) -> None:
         inputs.spec,
         inputs.fit,
         reducer_identity=inputs.reducer_identity,
+        spec_sha256=inputs.spec_sha256,
         error=ReportError,
     )
     path = region.path

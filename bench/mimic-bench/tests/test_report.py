@@ -1061,6 +1061,19 @@ class TestRefusals(ReportCase):
         self.assertIn("| 0.012 [spec] to 0.05 [spec] | `linear` |", markdown)
         self.assertEqual(untraced(markdown, self.free_text()), [])
 
+    def test_known_bad_a_region_of_other_spec_bytes_than_the_report_cites(self):
+        """The region is checked against the spec bytes the report registers and cites, not the
+        file read again: with those bytes edited after the spec is loaded (the file on disk still
+        the one the region records), the region is refused, exit 1, naming its spec.sha256."""
+        read = report_module._read
+
+        def edited(path, what):
+            data = read(path, what)
+            return data + b"\n# edited\n" if what == "spec" else data
+
+        with mock.patch.object(report_module, "_read", edited):
+            self.assert_refused("--region", str(self.region), fragment="region.json: spec.sha256")
+
     def test_known_bad_a_spec_changed_since_the_outputs(self):
         original = self.spec_path.read_bytes()
         try:
