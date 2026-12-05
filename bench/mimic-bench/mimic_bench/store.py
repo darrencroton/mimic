@@ -1370,11 +1370,12 @@ class StoreManifest:
     ``shasum -a 256 -c`` reads. The file is written through a temporary file and a rename. Hidden
     names (the temporary files of atomic writes) are not listed. ``runs/`` and ``designs/`` are
     followed when they are links; no link below them is (a linked directory is neither listed nor
-    entered, a linked file is listed by its target's bytes). An entry gone while it is listed is
-    left out; one present that cannot be inspected, read or (a directory) scanned, an ``OSError``
-    such as permission denied, a link loop, a link below a regular file or a dangling link, is
-    left out and counted, and the count is reported in one line after the manifest is written;
-    neither raises. A failure writing the manifest itself raises.
+    entered, a linked file is listed by its target's bytes). An entry gone while it is listed (its
+    ``lstat`` finds nothing) is left out; one present that cannot be inspected, read or (a
+    directory) scanned, any other ``OSError`` such as permission denied, a link loop, a link below
+    a regular file or a dangling link, is left out and counted, and the count is reported in one
+    line after the manifest is written; neither raises. A failure writing the manifest itself
+    raises.
 
     Each storing step (a ``run`` command, a benchmark round, a stored proposed set, a region wave)
     updates the manifest once, when it ends (:meth:`update`): only the lines under the keys it
@@ -1427,7 +1428,7 @@ class StoreManifest:
         """The existing manifest's SHA-256 by path, or None when it is absent, unreadable or
         malformed: empty, without a final newline, a line not ``<64 hex digits>  <path>``, a path
         given twice, or a path not relative below ``runs/`` or ``designs/`` with no empty or
-        hidden component (so not absolute, and with no ``..``)."""
+        hidden component and no NUL (so not absolute, and with no ``..``)."""
         try:
             text = (self.store / MANIFEST).read_bytes().decode("utf-8")
         except (OSError, UnicodeDecodeError):
@@ -1442,7 +1443,7 @@ class StoreManifest:
             parts = match[2].split("/")
             if parts[0] not in (RUNS, DESIGNS) or len(parts) < 2:
                 return None
-            if any(not part or part.startswith(".") for part in parts):
+            if any(not part or part.startswith(".") or "\0" in part for part in parts):
                 return None
             lines[match[2]] = match[1]
         return lines
@@ -1462,14 +1463,14 @@ class StoreManifest:
                 continue
             try:
                 if path.parent == self.store:  # runs/ or designs/, followed when a link
-                    if path.is_dir():
+                    if stat.S_ISDIR(path.stat().st_mode):
                         pending.extend(path.iterdir())
                 elif stat.S_ISDIR(path.lstat().st_mode):  # a link below them is never entered
                     pending.extend(path.iterdir())
                 elif stat.S_ISREG(path.stat().st_mode):
                     lines[relative.as_posix()] = sha256_bytes(path.read_bytes())
             except OSError:
-                if os.path.lexists(path):  # present (a dangling link too) but unreadable
+                if not _gone(path):  # present (a dangling link too) but unreadable
                     unreadable += 1
         text = "".join(f"{lines[name]}  {name}\n" for name in sorted(lines))
         path = self.store / MANIFEST
@@ -1478,17 +1479,41 @@ class StoreManifest:
             report(f"manifest: {unreadable} files could not be read and are not listed")
         return path
 
+    def update_after_error(self, report: Callable[[str], None]) -> None:
+        """Update the manifest, with the designs, while another exception propagates, which the
+        caller then re-raises: nothing here replaces it. The count line goes to ``report`` and a
+        failed update is reported on stderr, each as far as it can be (a report that fails after
+        the manifest is written is not a failed update)."""
 
-def _update_manifest_raising(manifest: StoreManifest, report: Callable[[str], None]) -> None:
-    """Update the manifest (with the designs) while another exception propagates: a failure of
-    the update is printed on stderr and does not replace that exception."""
+        def count(line: str) -> None:
+            try:
+                report(line)
+            except Exception:  # best effort: the manifest is written
+                pass
+
+        try:
+            self.update(designs=True, report=count)
+        except Exception as exc:
+            try:
+                print(
+                    f"error: the store's manifest could not be updated "
+                    f"({type(exc).__name__}: {exc})",
+                    file=sys.stderr,
+                )
+            except Exception:  # best effort (a closed stderr): the caller's exception stands
+                pass
+
+
+def _gone(path: Path) -> bool:
+    """Whether ``path`` no longer exists: its ``lstat`` finds nothing. Any other error means it is
+    present."""
     try:
-        manifest.update(designs=True, report=report)
-    except Exception as exc:  # reported; the caller re-raises its own exception
-        print(
-            f"error: the store's manifest could not be updated ({type(exc).__name__}: {exc})",
-            file=sys.stderr,
-        )
+        path.lstat()
+    except FileNotFoundError:
+        return True
+    except OSError:
+        return False
+    return False
 
 
 # The design in the store.
@@ -1904,7 +1929,7 @@ def store_proposed_set(
         try:
             stored = store_proposed_design(spec, set_name, design, provenance, report)
         except BaseException:  # its files may be written: listed, as the run bodies list theirs
-            _update_manifest_raising(manifest, report)
+            manifest.update_after_error(report)
             raise
         manifest.update(designs=True, report=report)
     return stored
@@ -2786,7 +2811,7 @@ def _run_locked(
                     report(message)
                 outcomes.append(outcome)
     except BaseException:  # listed too; an update failure does not replace the exception
-        _update_manifest_raising(manifest, report)
+        manifest.update_after_error(report)
         raise
     # Before the status is decided, so a signal that arrives during the update counts.
     manifest.update(designs=True, report=report)
@@ -3166,7 +3191,7 @@ def _round_locked(
                     report(message)
                 outcomes[entry.key] = outcome
     except BaseException:  # listed too; an update failure does not replace the exception
-        _update_manifest_raising(manifest, report)
+        manifest.update_after_error(report)
         raise
     # Before the status is decided, so a signal that arrives during the update counts.
     manifest.update(designs=True, report=report)

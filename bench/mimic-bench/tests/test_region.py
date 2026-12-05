@@ -1229,9 +1229,9 @@ class TestRegionRefusals(RegionCommandCase):
         self.assertEqual(self.region_files(), [])
         self.assertEqual(sorted(path.name for path in designs.iterdir()), stored)
 
-    def test_a_refused_wave_rewrites_the_manifest_and_its_failure_does_not_mask_it(self):
+    def test_a_refused_wave_updates_the_manifest_and_its_failure_does_not_mask_it(self):
         """A wave larger than the sample is refused after the region is written: the manifest is
-        rewritten and lists exactly the files on disk. When the manifest write fails as well, the
+        updated and lists exactly the files on disk. When the manifest write fails as well, the
         failure is reported on stderr and the wave's refusal stands (exit 1); after a stored wave,
         a manifest failure is an error (exit 2)."""
         wave = ("--n", "2", "--propose-wave", "w", "--runs", "2", "--holdout", "1")
@@ -1240,13 +1240,12 @@ class TestRegionRefusals(RegionCommandCase):
         self.assertIn("fewer than the 3 requested", err)
         self.manifest_matches_disk()
 
-        broken = mock.Mock()
-        broken.return_value.update.side_effect = OSError(28, "No space left on device")
-        with mock.patch.object(region_module, "StoreManifest", broken):
+        broken = OSError(28, "No space left on device")
+        with mock.patch.object(StoreManifest, "update", side_effect=broken):
             status, _, err = self.region(*wave, "--seed", "1", fit=self.wide_path)
             self.assertEqual(status, 1, err)
             self.assertIn("fewer than the 3 requested", err)
-            self.assertIn("the store's manifest could not be rewritten after the refused wave", err)
+            self.assertIn("the store's manifest could not be updated", err)
             status, _, err = self.region(
                 "--propose-wave",
                 "w",

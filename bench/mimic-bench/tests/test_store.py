@@ -604,6 +604,11 @@ class TestStoreRules(InProcessStoreCase):
         if os.geteuid() != 0:  # root reads a mode-0 file and scans a mode-0 directory
             shapes["mode 0"] = lambda: (bad.write_text("x"), bad.chmod(0))
             shapes["a mode-0 directory"] = lambda: (bad.mkdir(), (bad / "f").touch(), bad.chmod(0))
+            shapes["a directory listed but not entered"] = lambda: (
+                bad.mkdir(),
+                (bad / "f").touch(),
+                bad.chmod(0o644),
+            )
         manifest = self.store / "manifest.sha256"
         count = "manifest: 1 files could not be read and are not listed"
         for shape, plant in shapes.items():
@@ -1313,6 +1318,7 @@ class TestManifestUpdate(unittest.TestCase):
             "an absolute path": full + b"0" * 64 + b"  /runs/k/record.json\n",
             "a parent component": full + b"0" * 64 + b"  runs/../designs/s.csv\n",
             "a hidden name": full + b"0" * 64 + b"  runs/k/.record.json.tmp\n",
+            "a NUL byte": full + b"0" * 64 + b"  runs/k/a\0b\n",
         }
         for case, text in cases.items():
             with self.subTest(case):
@@ -1344,26 +1350,28 @@ class TestManifestUpdate(unittest.TestCase):
         self.assertEqual(manifest.read_bytes(), full)
 
     def test_a_raising_report_comes_after_the_manifest_is_written(self):
-        """An unreadable file and a ``report`` that raises: the exception propagates, and the
-        manifest is already written without the file, by ``write`` and by ``update``."""
+        """An unreadable file, a record rewritten beside it and a ``report`` that raises: the
+        exception propagates, and the manifest is already written as a full rebuild writes it,
+        by an incremental ``update`` (a valid manifest before) and by ``write`` (none before)."""
         store = self.base / "store"
         keys = write_synthetic_store(store, 2)
         manifest = store / "manifest.sha256"
         store_module.StoreManifest(store).write()
-        full = manifest.read_bytes()
         loop = store / "runs" / keys[0] / "loop"
         loop.symlink_to(loop.name)
 
         def report(_):
             raise RuntimeError("report failed")
 
-        for writer in ("write", "update"):
-            manifest.unlink()
+        for writer in ("update", "write"):
+            if writer == "write":
+                manifest.unlink()
+            (store / "runs" / keys[0] / "record.json").write_text(writer)
             listing = store_module.StoreManifest(store)
             listing.touch_run(keys[0])
             with self.assertRaises(RuntimeError):
                 getattr(listing, writer)(report=report)
-            self.assertEqual(manifest.read_bytes(), full, writer)
+            self.assertEqual(manifest.read_bytes(), rebuilt_manifest(store), writer)
 
 
 class TestInputsHash(StoreCase):

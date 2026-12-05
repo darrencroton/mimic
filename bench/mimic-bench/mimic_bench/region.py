@@ -124,7 +124,6 @@ import io
 import itertools
 import json
 import math
-import sys
 import time
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -1600,15 +1599,8 @@ def region_command(
                     spec, store, result, wave, int(runs), int(holdout), seed, report
                 )
             except BaseException:
-                # The refusal stands; a failure to rewrite the manifest is only reported.
-                try:
-                    StoreManifest(store).update(designs=True, report=report)
-                except Exception as exc:  # reported; the refusal propagates
-                    print(
-                        f"error: the store's manifest could not be rewritten after the refused "
-                        f"wave ({type(exc).__name__}: {exc})",
-                        file=sys.stderr,
-                    )
+                # The refusal stands; the manifest's update is best effort and only reported.
+                StoreManifest(store).update_after_error(report)
                 raise
             StoreManifest(store).update(designs=True, report=report)
             report(
