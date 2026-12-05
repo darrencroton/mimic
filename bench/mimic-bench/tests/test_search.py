@@ -255,7 +255,7 @@ class TestStartRule(unittest.TestCase):
         )
 
     def test_the_constants(self):
-        self.assertEqual(POLISH_START_RULE_VERSION, 1)
+        self.assertEqual(POLISH_START_RULE_VERSION, 2)
         self.assertEqual(START_RULE_VERSION, 2)  # the particle start rule's, unchanged
         self.assertEqual((DEFAULT_SEPARATION, WIDTH_FLOOR, UNIT_FLOOR), (1.0, 0.05, 0.05))
 

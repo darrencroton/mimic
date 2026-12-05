@@ -185,8 +185,9 @@ region's fit-definition identity is checked against the current one, which hashe
 too). It runs three searches in lockstep rounds, chooses the best of all (the lowest score; the
 earlier search on a tie), labels it by the consistency rule, breaks its score down over the fit's
 statistics, and judges agreement over the parameters :func:`mimic_bench.posterior.classify` flags
-constrained (degenerate or not), from the posterior's draws re-summarised at the posterior's levels
-with the thresholds given, over the searched parameters only (:func:`posterior_classes`). It writes
+constrained (degenerate or not), from the summary ``posterior.json`` records over the whole retained
+chain, with the thresholds given, over the searched parameters only (:func:`posterior_classes`); the
+stored draws, which may be thinned, give the swarms' start points only. It writes
 ``<store>/benchmarks/<fit id>-<settings hash>/benchmark.json`` holding the store lock, the settings
 hash the first 12 hex digits of the SHA-256 of the canonical JSON of the region and posterior files'
 SHA-256, the emulator, the seeds, size, generations, the particle start rule's version, the search's
@@ -345,16 +346,22 @@ from mimic_bench.polish import (
 from mimic_bench.posterior import (
     POSTERIOR_JSON,
     POSTERIOR_NPZ,
-    Draws,
     ParameterClass,
+    PosteriorRecord,
     Summary,
     classify,
-    refuse_format,
-    summarise,
+    read_posterior,
+    searched_summary,
 )
 from mimic_bench.provenance import sha256_bytes
 from mimic_bench.reduction import reducer_set_identity
-from mimic_bench.region import REGION_JSON, RegionError, emulator_training, read_region
+from mimic_bench.region import (
+    REGION_JSON,
+    RegionError,
+    RegionRecord,
+    emulator_training,
+    read_region_directory,
+)
 from mimic_bench.search import (
     DEFAULT_SEPARATION,
     DEFAULT_STARTS,
@@ -1238,58 +1245,6 @@ def check(
 # The region and posterior a benchmark starts from.
 
 
-@dataclass(frozen=True)
-class RegionRecord:
-    """A written region (``region.json``) as the swarm reads it.
-
-    Attributes:
-        path, sha256: The file and its SHA-256.
-        document: Its content.
-        names: The searched parameters, in its order (the spec's).
-        substeps: The SubSteps value it was judged at.
-        bounds: Its bounding box in unit coordinates, one ``(low, high)`` per parameter (the
-            whole box when it is empty).
-        empty: Whether no sampled point is non-implausible.
-    """
-
-    path: Path
-    sha256: str
-    document: Mapping[str, Any]
-    names: tuple[str, ...]
-    substeps: int
-    bounds: tuple[tuple[float, float], ...]
-    empty: bool
-
-
-@dataclass(frozen=True)
-class PosteriorRecord:
-    """A written posterior (``posterior.json`` and ``posterior-draws.npz``).
-
-    Attributes:
-        path, sha256: ``posterior.json`` and its SHA-256.
-        document: Its content.
-        draws_path, draws_sha256: ``posterior-draws.npz`` and its SHA-256.
-        chain: The retained chain's searched columns, shape (steps, walkers, searched
-            parameters), unit coordinates: the stored chain without its last column, the inert
-            coordinate, which is not a run-file parameter (so the starts, the summary and the
-            classification the agreement rests on read the searched parameters only).
-        levels: Its interval levels.
-    """
-
-    path: Path
-    sha256: str
-    document: Mapping[str, Any]
-    draws_path: Path
-    draws_sha256: str
-    chain: np.ndarray
-    levels: tuple[float, ...]
-
-    @property
-    def samples(self) -> np.ndarray:
-        """The draws' searched coordinates, shape (steps x walkers, searched parameters)."""
-        return self.chain.reshape(-1, self.chain.shape[-1])
-
-
 def _read_bytes(path: Path) -> bytes:
     try:
         return path.read_bytes()
@@ -1368,16 +1323,16 @@ def load_region_inputs(
 
     Raises:
         BenchmarkError: If ``region.json``, ``posterior.json`` or ``posterior-draws.npz`` is
-            missing (checked first, naming them), the region is of another fit definition,
-            emulator, spec file (its SHA-256) or reducer-set identity (``reducer_identity``, the
-            spec's now) or searches other parameters, its SubSteps value is not one the spec's
-            rows carry (:func:`check_region_substeps`) or its bounding box is not usable, the
-            posterior is of another format version than
-            :data:`mimic_bench.posterior.FORMAT_VERSION` (checked before any other of its
-            fields), searches other parameters, records another inert coordinate or column,
-            another region file or another draws file than the one on disk, or its draws are not
-            unit points of the searched parameters and the inert coordinate.
-        RegionError: If ``region.json`` is not a region record.
+            missing (checked first, naming them); if the region is refused by
+            :func:`mimic_bench.region.read_region_directory` (another fit definition, emulator,
+            spec file or reducer-set identity, other searched parameters, SubSteps that is not a
+            positive integer, or a bounding box that is not usable) or its SubSteps value is not
+            one the spec's range and rows carry (:func:`check_region_substeps`); or if the
+            posterior is refused by :func:`mimic_bench.posterior.read_posterior` (another format
+            version, checked before any other of its fields, or another region, fit definition,
+            searched parameters or inert coordinate, summary rows that are not the searched
+            parameters then the inert coordinate, or draws that are not the file it records or
+            not unit points of the searched parameters and the inert coordinate).
     """
     directory = Path(directory)
     files = (REGION_JSON, POSTERIOR_JSON, POSTERIOR_NPZ)
@@ -1387,133 +1342,26 @@ def load_region_inputs(
             f"{directory}: no {', '.join(absent)}; a benchmark starts from a region directory "
             "with the posterior `region --posterior` writes beside region.json"
         )
-    region_path = directory / REGION_JSON
-    document, region_sha256 = read_region(region_path)
-    where = str(region_path)
-    try:
-        fit_identity = document["fit_definition"]["identity"]
-        emulator = document["emulator"]
-        names = tuple(document["searched"])
-        substeps = document["settings"]["substeps"]
-        ranges = document["ranges"]
-        spec_sha256 = document["spec"]["sha256"]
-        region_reducer = document["reducer_set_identity"]
-    except (KeyError, TypeError) as exc:
-        raise BenchmarkError(f"{where}: not a region record ({exc!r})") from exc
-    current = sha256_bytes(_read_bytes(Path(spec.source)))
-    if spec_sha256 != current:
-        raise BenchmarkError(
-            f"{where}: the region records spec SHA-256 {spec_sha256}, but {spec.source} has "
-            f"{current}"
-        )
-    if reducer_identity is not None:
-        _check_reducer(where, region_reducer, reducer_identity)
-    if fit_identity != fit.identity:
-        raise BenchmarkError(
-            f"{where}: the region is of fit definition {fit_identity}, not {fit.identity} "
-            f"({fit.source})"
-        )
-    if emulator != emulator_id:
-        raise BenchmarkError(f"{where}: the region is of emulator {emulator}, not {emulator_id}")
-    searched = tuple(parameter.name for parameter in spec.parameters.searched)
-    if names != searched:
-        raise BenchmarkError(
-            f"{where}: the region searches {list(names)}, the spec {list(searched)}"
-        )
-    if isinstance(substeps, bool) or not isinstance(substeps, int) or substeps < 1:
-        raise BenchmarkError(f"{where}: SubSteps {substeps!r} is not a positive integer")
+    region = read_region_directory(
+        directory,
+        spec,
+        fit,
+        emulator=emulator_id,
+        reducer_identity=reducer_identity,
+        error=BenchmarkError,
+    )
+    where = str(region.path)
     if spec.substeps is not None and spec.substeps.range is not None:
         low, high = spec.substeps.range
-        if not low <= substeps <= high:
+        if not low <= region.substeps <= high:
             raise BenchmarkError(
-                f"{where}: SubSteps {substeps} is outside the spec's range [{low}, {high}]"
+                f"{where}: SubSteps {region.substeps} is outside the spec's range [{low}, {high}]"
             )
-    check_region_substeps(spec, int(substeps), where)
-    if ranges is None:
-        bounds = tuple((0.0, 1.0) for _ in names)
-    else:
-        if not isinstance(ranges, list) or len(ranges) != len(names):
-            raise BenchmarkError(f"{where}: ranges must give each searched parameter's range")
-        bounds = []
-        for name, entry in zip(names, ranges, strict=True):
-            if not isinstance(entry, dict) or entry.get("name") != name:
-                raise BenchmarkError(f"{where}: ranges do not follow the searched parameters")
-            unit = entry.get("unit")
-            if not isinstance(unit, list) or len(unit) != 2:
-                raise BenchmarkError(f"{where}: {name}: unit range {unit!r}")
-            low, high = (_unit_bound(v, f"{where}: {name}: unit range") for v in unit)
-            if low > high:
-                raise BenchmarkError(f"{where}: {name}: unit range [{low}, {high}] is reversed")
-            bounds.append((low, high))
-        bounds = tuple(bounds)
-    region = RegionRecord(
-        region_path, region_sha256, document, names, int(substeps), bounds, ranges is None
+    check_region_substeps(spec, region.substeps, where)
+    posterior = read_posterior(
+        directory, region, spec, fit, reducer_identity=reducer_identity, error=BenchmarkError
     )
-
-    posterior_path = directory / POSTERIOR_JSON
-    data = _read_bytes(posterior_path)
-    try:
-        posterior = json.loads(data)
-    except ValueError as exc:
-        raise BenchmarkError(f"{posterior_path}: not a posterior record ({exc!r})") from exc
-    refuse_format(posterior, posterior_path, BenchmarkError)
-    try:
-        recorded = posterior["region"]["sha256"]
-        draws_sha256 = posterior["npz"]["sha256"]
-        levels = tuple(float(level) for level in posterior["levels"])
-        posterior_searched = tuple(posterior["searched"])
-        inert_name = posterior["inert"]["name"]
-        inert_column = posterior["inert"]["column"]
-    except (ValueError, KeyError, TypeError) as exc:
-        raise BenchmarkError(f"{posterior_path}: not a posterior record ({exc!r})") from exc
-    if posterior_searched != names:
-        raise BenchmarkError(
-            f"{posterior_path}: the posterior searches {list(posterior_searched)}, the region "
-            f"{list(names)}"
-        )
-    if inert_name != spec.inert_control.name or inert_column != len(names):
-        raise BenchmarkError(
-            f"{posterior_path}: records the inert coordinate {inert_name!r} in column "
-            f"{inert_column!r}, not the spec's {spec.inert_control.name!r} in column {len(names)} "
-            "(after the searched parameters)"
-        )
-    if recorded != region_sha256:
-        raise BenchmarkError(
-            f"{posterior_path}: records region SHA-256 {recorded}, but {region_path} has "
-            f"{region_sha256}"
-        )
-    draws_path = directory / POSTERIOR_NPZ
-    draws = _read_bytes(draws_path)
-    if sha256_bytes(draws) != draws_sha256:
-        raise BenchmarkError(
-            f"{draws_path}: its SHA-256 is {sha256_bytes(draws)}, not the {draws_sha256} "
-            f"{posterior_path.name} records"
-        )
-    try:
-        with np.load(draws_path) as npz:
-            chain = np.asarray(npz["chain"], dtype=np.float64)
-    except (OSError, ValueError, KeyError) as exc:
-        raise BenchmarkError(f"{draws_path}: no readable chain ({exc})") from exc
-    if (
-        chain.ndim != 3
-        or chain.shape[2] != len(names) + 1
-        or chain.shape[0] * chain.shape[1] < 1
-        or not np.all(np.isfinite(chain))
-        or np.any((chain < 0.0) | (chain > 1.0))
-    ):
-        raise BenchmarkError(
-            f"{draws_path}: the chain of shape {chain.shape} is not unit points of the "
-            f"{len(names)} searched parameters and the inert coordinate"
-        )
-    return region, PosteriorRecord(
-        posterior_path,
-        sha256_bytes(data),
-        posterior,
-        draws_path,
-        draws_sha256,
-        chain[:, :, : len(names)],
-        levels,
-    )
+    return region, posterior
 
 
 def posterior_classes(
@@ -1523,16 +1371,22 @@ def posterior_classes(
     r_threshold: float,
 ) -> tuple[Summary, tuple[ParameterClass, ...]]:
     """The searched parameters' summary and classification (:func:`mimic_bench.posterior.classify`)
-    the agreement rests on: the posterior's draws re-summarised at its levels over the searched
-    columns only (:attr:`PosteriorRecord.chain`), so the inert coordinate is neither classified
-    nor counted in a searched parameter's ``|r|``, as the report classifies them.
+    the agreement rests on: the summary ``posterior.json`` records over the whole retained chain
+    (:attr:`~mimic_bench.posterior.PosteriorRecord.summary`) without the inert coordinate's row
+    (:func:`~mimic_bench.posterior.searched_summary`), so the inert coordinate is neither
+    classified nor counted in a searched parameter's ``|r|``, as the report classifies them.
 
     Raises:
-        PosteriorError: If the levels are refused.
+        BenchmarkError: If its rows are not ``parameters``, by name and in their order.
+        PosteriorError: If the summary has no 90% interval.
     """
-    summary = summarise(
-        Draws(posterior.chain, tuple(parameters), None), posterior.levels, r_threshold=r_threshold
-    )
+    summary = searched_summary(posterior.summary)
+    names = tuple(parameter.name for parameter in parameters)
+    if summary.names != names:
+        raise BenchmarkError(
+            f"{posterior.path}: summary rows {list(summary.names)}, not the searched parameters "
+            f"{list(names)}"
+        )
     return summary, classify(summary, width_threshold, r_threshold)
 
 
@@ -2867,7 +2721,6 @@ def benchmark_command(
         BenchmarkError: If a setting, the region directory or its files are refused, or the
             region's emulator is stale under the current code (:func:`check_emulator_current`;
             all before any run).
-        RegionError: If ``region.json`` is not a region record.
         EmulatorError: If the emulator is unknown or fails verification.
         PosteriorError: If the posterior's levels lack the 68% or 90% interval.
         StoreLockedError: If the store is locked before any set is stored.

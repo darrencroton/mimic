@@ -44,6 +44,7 @@ import io
 import json
 import math
 import os
+import shutil
 import sys
 import tempfile
 import unittest
@@ -137,6 +138,7 @@ from mimic_bench.region import (  # noqa: E402
     usable_columns,
 )
 from mimic_bench.store import StoreLock  # noqa: E402
+from test_benchmark import BenchmarkCase  # noqa: E402
 from test_region import (  # noqa: E402
     C0,
     C1,
@@ -1920,7 +1922,7 @@ class TestPosteriorCommand(RegionCommandCase):
             [(r["name"], r["inert"]) for r in rows],
             [("Alpha", False), ("Gamma", False), ("Inert", True)],
         )
-        rebuilt = report_module.summary_of(report_module.Record(document, path))
+        rebuilt = posterior_module.summary_of(document, path)
         self.assertEqual(rebuilt.names, ("Alpha", "Gamma", "Inert"))
         self.assertEqual(rebuilt.inert_index, 2)
         for entry, row in zip(rebuilt.parameters, rows, strict=True):
@@ -2167,6 +2169,150 @@ class TestPosteriorCommand(RegionCommandCase):
                 with self.assertRaises(SystemExit) as caught:
                     cli.main(["region", "--spec", "s", "--fit", "f", "--emulator", "e", *arguments])
             self.assertEqual(caught.exception.code, 2)
+
+
+class TestSearchedSummary(unittest.TestCase):
+    def test_known_good_the_inert_row_and_its_correlations_dropped_exactly(self):
+        """A summary of three searched parameters and the inert one, rebuilt from its document:
+        the searched summary has the three searched rows, unchanged, and the leading 3 x 3 block
+        of the correlation matrix, equal to it exactly."""
+        rng = np.random.default_rng(5)
+        chain = rng.random((40, 8, 4))
+        chain[:, :, 3] = 0.5 * chain[:, :, 0] + 0.5 * chain[:, :, 3]
+        parameters = tuple(
+            SimpleNamespace(name=name, scale="linear", range=(0.0, 1.0)) for name in "ABCZ"
+        )
+        summary = summarise(Draws(chain, parameters, None, inert=True), (0.68, 0.9))
+        document = json.loads(json.dumps({"summary": summary.as_json()}))
+        rebuilt = posterior_module.summary_of(document, "posterior.json")
+        searched = posterior_module.searched_summary(rebuilt)
+        self.assertEqual(searched.names, ("A", "B", "C"))
+        self.assertEqual(searched.parameters, rebuilt.parameters[:3])
+        self.assertTrue(np.array_equal(searched.correlation, rebuilt.correlation[:3, :3]))
+        self.assertTrue(np.array_equal(rebuilt.correlation, summary.correlation))
+
+
+class Refused(ValueError):
+    """The error class the shared reader is given here, to show it raises the caller's."""
+
+
+class TestReadPosterior(BenchmarkCase):
+    """:func:`posterior.read_posterior`, the one reader of ``posterior.json``."""
+
+    def copy(self, index: int, change) -> Path:
+        """A copy of the fixture's region directory whose posterior is changed by ``change`` (a
+        function of the document and the stored chain that may return a new chain, whose SHA-256
+        the document then records)."""
+        directory = self.base / f"case-{index}"
+        shutil.copytree(self.region, directory)
+        document = json.loads((directory / POSTERIOR_JSON).read_text())
+        chain = change(document, np.load(directory / POSTERIOR_NPZ)["chain"])
+        if chain is not None:
+            buffer = io.BytesIO()
+            np.savez(buffer, chain=chain)
+            (directory / POSTERIOR_NPZ).write_bytes(buffer.getvalue())
+            document["npz"]["sha256"] = sha256_bytes(buffer.getvalue())
+        (directory / POSTERIOR_JSON).write_text(json.dumps(document, indent=2) + "\n")
+        return directory
+
+    def read(self, directory: Path):
+        with StoreLock(self.store):
+            region = region_module.read_region_directory(directory, self.spec, self.fit)
+            return posterior_module.read_posterior(
+                directory,
+                region,
+                self.spec,
+                self.fit,
+                reducer_identity=self.identity,
+                error=Refused,
+            )
+
+    def test_known_good_and_each_check_refused(self):
+        """The fixture posterior is read with its bytes, its draws' bytes, its searched columns
+        and its summary; each check of the union, broken alone in a copy, is refused with the
+        error class given, naming the file at fault and the field."""
+        posterior = self.read(self.region)
+        self.assertEqual(posterior.data, (self.region / POSTERIOR_JSON).read_bytes())
+        self.assertEqual(posterior.draws, (self.region / POSTERIOR_NPZ).read_bytes())
+        names = [parameter.name for parameter in self.spec.parameters.searched]
+        self.assertEqual(posterior.summary.names, (*names, self.spec.inert_control.name))
+        self.assertEqual(posterior.chain.shape, (50, 8, len(names)))
+
+        def set_field(*keys, value):
+            def change(document, chain):
+                target = document
+                for key in keys[:-1]:
+                    target = target[key]
+                target[keys[-1]] = value
+
+            return change
+
+        def no_npz(document, chain):
+            del document["npz"]
+
+        def swapped(document, chain):
+            rows = document["summary"]["parameters"]
+            rows[0], rows[1] = rows[1], rows[0]
+
+        def missing(document, chain):
+            document["summary"]["parameters"].pop()
+
+        def extra(document, chain):
+            rows = document["summary"]["parameters"]
+            rows.append(dict(rows[-1], name="Extra"))
+
+        def unmarked(document, chain):
+            document["summary"]["parameters"][-1]["inert"] = False
+
+        def unit_text(document, chain):
+            document["summary"]["parameters"][0]["intervals"][1]["unit"][0] = "0.3"
+
+        def correlation_row(document, chain):
+            document["summary"]["correlation"]["r"].pop()
+
+        def draws_altered(document, chain):
+            document["npz"]["sha256"] = "0" * 64
+
+        def narrow(document, chain):
+            return chain[:, :, :-1]
+
+        def outside(document, chain):
+            chain[0, 0, 0] = 1.5
+            return chain
+
+        json_file, draws_file = POSTERIOR_JSON, POSTERIOR_NPZ
+        rows = (
+            (json_file, "format version 1", set_field("format_version", value=1)),
+            (json_file, "KeyError('npz')", no_npz),
+            (json_file, "spec.sha256", set_field("spec", "sha256", value="0" * 64)),
+            (
+                json_file,
+                "fit_definition.identity",
+                set_field("fit_definition", "identity", value="d"),
+            ),
+            (json_file, "reducer_set_identity", set_field("reducer_set_identity", value="f")),
+            (json_file, "region.sha256", set_field("region", "sha256", value="0" * 64)),
+            (json_file, "searched", set_field("searched", value=names[::-1])),
+            (json_file, "inert.name 'NotInert'", set_field("inert", "name", value="NotInert")),
+            (json_file, "inert.column 0", set_field("inert", "column", value=0)),
+            (json_file, "levels", set_field("levels", value=["0.68", "0.9"])),
+            (json_file, "summary.parameters rows", swapped),
+            (json_file, "summary.parameters rows", missing),
+            (json_file, "summary.parameters rows", extra),
+            (json_file, "summary.parameters rows", unmarked),
+            (json_file, "summary: ", unit_text),
+            (json_file, "summary: ", correlation_row),
+            (draws_file, "SHA-256", draws_altered),
+            (draws_file, "chain of shape (50, 8, 13)", narrow),
+            (draws_file, "chain of shape", outside),
+        )
+        for index, (file, field, change) in enumerate(rows):
+            with self.subTest(field=field, index=index):
+                directory = self.copy(index, change)
+                with self.assertRaises(Refused) as caught:
+                    self.read(directory)
+                self.assertIn(f"{directory / file}: ", str(caught.exception))
+                self.assertIn(field, str(caught.exception))
 
 
 if __name__ == "__main__":

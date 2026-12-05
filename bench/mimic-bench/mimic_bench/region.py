@@ -886,15 +886,18 @@ def _fraction(value: Any, name: str) -> float:
     return float(value)
 
 
-def _region_fields(document: Any, where: str) -> tuple[str, int, float, tuple[float, float]]:
-    """A region document's fit identity, SubSteps, fraction and interval, checked: the fraction
-    and both interval ends finite and in [0, 1], the interval ordered, the non-implausible count
-    and the sample size integers at least 0, SubSteps an integer at least 1. So a ``--previous``
-    region holding NaN, a fraction outside [0, 1], a negative count or a reversed interval is
-    refused when it is read, before anything is computed or written.
+def _region_fields(
+    document: Any, where: str, error: type[ValueError] = RegionError
+) -> tuple[str, int, float, tuple[float, float]]:
+    """A region document's fit identity, SubSteps, fraction and interval, checked: its format
+    version :data:`FORMAT_VERSION`, the fraction and both interval ends finite and in [0, 1], the
+    interval ordered, the non-implausible count and the sample size integers at least 0, SubSteps
+    an integer at least 1. So a ``--previous`` region holding NaN, a fraction outside [0, 1], a
+    negative count or a reversed interval is refused when it is read, before anything is computed
+    or written.
 
     Raises:
-        RegionError: Naming ``where`` and the field.
+        error: Naming ``where`` and the field.
     """
     try:
         if document["format_version"] != FORMAT_VERSION:
@@ -918,9 +921,9 @@ def _region_fields(document: Any, where: str) -> tuple[str, int, float, tuple[fl
             raise RegionError(f"settings.substeps {substeps!r} is below 1")
         return str(document["fit_definition"]["identity"]), substeps, fraction, (low, high)
     except RegionError as exc:
-        raise RegionError(f"{where}: not a usable region record: {exc}") from exc
+        raise error(f"{where}: not a usable region record: {exc}") from exc
     except (KeyError, TypeError, ValueError) as exc:
-        raise RegionError(f"{where}: not a region record ({exc!r})") from exc
+        raise error(f"{where}: not a region record ({exc!r})") from exc
 
 
 def check_comparable(fit_a: str, substeps_a: int, fit_b: str, substeps_b: int) -> None:
@@ -967,22 +970,130 @@ def region_change(previous: Mapping[str, Any], current: Mapping[str, Any]) -> Re
     )
 
 
-def read_region(path: Path) -> tuple[dict[str, Any], str]:
-    """A ``region.json`` document and its file's SHA-256.
+def read_region(path: Path, error: type[ValueError] = RegionError) -> tuple[dict[str, Any], bytes]:
+    """A ``region.json`` document and the file's bytes, its format and fields checked
+    (:func:`_region_fields`).
 
     Raises:
-        RegionError: If the file is unreadable or not a region record.
+        error: If the file is unreadable or not a region record.
     """
     path = Path(path)
     try:
         data = path.read_bytes()
         document = json.loads(data)
     except (OSError, ValueError) as exc:
-        raise RegionError(f"{path}: not a readable region record ({exc})") from exc
+        raise error(f"{path}: not a readable region record ({exc})") from exc
     if not isinstance(document, dict):
-        raise RegionError(f"{path}: not a region record")
-    _region_fields(document, str(path))
-    return document, sha256_bytes(data)
+        raise error(f"{path}: not a region record")
+    _region_fields(document, str(path), error)
+    return document, data
+
+
+@dataclass(frozen=True)
+class RegionRecord:
+    """A written region (``region.json``) as the benchmark and the report read it
+    (:func:`read_region_directory`).
+
+    Attributes:
+        path, sha256: The file and its SHA-256.
+        document: Its content.
+        names: The searched parameters, in its order (the spec's).
+        substeps: The SubSteps value it was judged at.
+        bounds: Its bounding box in unit coordinates, one ``(low, high)`` per parameter (the
+            whole box when it is empty).
+        empty: Whether no sampled point is non-implausible.
+        data: The file's bytes, as read and checked.
+    """
+
+    path: Path
+    sha256: str
+    document: Mapping[str, Any]
+    names: tuple[str, ...]
+    substeps: int
+    bounds: tuple[tuple[float, float], ...]
+    empty: bool
+    data: bytes = field(repr=False)
+
+
+def _region_bounds(ranges: Any, names: Sequence[str]) -> tuple[tuple[float, float], ...]:
+    """The bounding box ``ranges`` gives, one unit ``(low, high)`` per searched parameter in
+    ``names``' order; the whole box when ``ranges`` is None (an empty region).
+
+    Raises:
+        RegionError: Naming the entry that is not its parameter's ordered unit range.
+    """
+    if ranges is None:
+        return tuple((0.0, 1.0) for _ in names)
+    if not isinstance(ranges, list) or len(ranges) != len(names):
+        raise RegionError(f"ranges {ranges!r} do not give each searched parameter's range")
+    bounds = []
+    for index, (name, entry) in enumerate(zip(names, ranges, strict=True)):
+        where = f"ranges[{index}]"
+        if not isinstance(entry, dict) or entry.get("name") != name:
+            raise RegionError(f"{where} is not the range of {name}, the searched parameter there")
+        unit = entry.get("unit")
+        if not isinstance(unit, list) or len(unit) != 2:
+            raise RegionError(f"{where}.unit {unit!r} is not a pair")
+        low, high = (_fraction(value, f"{where}.unit") for value in unit)
+        if low > high:
+            raise RegionError(f"{where}.unit [{low!r}, {high!r}] is reversed")
+        bounds.append((low, high))
+    return tuple(bounds)
+
+
+def read_region_directory(
+    directory: Path,
+    spec: CalibrationSpec,
+    fit: FitDefinition,
+    *,
+    emulator: str | None = None,
+    reducer_identity: str | None = None,
+    error: type[ValueError] = RegionError,
+) -> RegionRecord:
+    """The ``region.json`` of a region directory, read once (:func:`read_region`) and checked
+    against the spec and the fit definition: its format and fields (:func:`_region_fields`), the
+    spec file's SHA-256, the fit identity, the reducer-set identity and the emulator (each of the
+    last two when given), the searched parameters (the spec's, in its order) and its ``ranges``
+    (each searched parameter's ordered unit range, or none for an empty region), which become
+    :attr:`RegionRecord.bounds`. The caller holds the store lock.
+
+    Raises:
+        error: Naming the file and the field at fault, or the spec file when it is unreadable.
+    """
+    path = Path(directory) / REGION_JSON
+    where = str(path)
+    document, data = read_region(path, error)
+    try:
+        recorded_spec = document["spec"]["sha256"]
+        recorded_fit = document["fit_definition"]["identity"]
+        recorded_reducer = document["reducer_set_identity"]
+        recorded_emulator = document["emulator"]
+        names = tuple(document["searched"])
+        ranges = document["ranges"]
+    except (KeyError, TypeError) as exc:
+        raise error(f"{where}: not a region record ({exc!r})") from exc
+    try:
+        current = sha256_bytes(Path(spec.source).read_bytes())
+    except OSError as exc:
+        raise error(f"{spec.source}: the spec file is unreadable ({exc.strerror})") from exc
+    searched = [parameter.name for parameter in spec.parameters.searched]
+    for key, recorded, expected, against in (
+        ("spec.sha256", recorded_spec, current, f"the SHA-256 of {spec.source}"),
+        ("reducer_set_identity", recorded_reducer, reducer_identity, "the spec's reducer set now"),
+        ("fit_definition.identity", recorded_fit, fit.identity, f"the fit {fit.source}"),
+        ("emulator", recorded_emulator, emulator, "the emulator given"),
+        ("searched", list(names), searched, "the spec's searched parameters"),
+    ):
+        if expected is not None and recorded != expected:
+            raise error(f"{where}: {key} {recorded!r}, not {expected!r} ({against})")
+    try:
+        bounds = _region_bounds(ranges, names)
+    except RegionError as exc:
+        raise error(f"{where}: {exc}") from exc
+    substeps = document["settings"]["substeps"]
+    return RegionRecord(
+        path, sha256_bytes(data), document, names, substeps, bounds, ranges is None, data
+    )
 
 
 def region_directory(
@@ -1390,7 +1501,7 @@ def region_command(
         raise RegionError("a truth file is only read with a posterior")
     previous_document = None
     if previous is not None:
-        previous_document, previous_sha256 = read_region(previous)
+        previous_document, previous_data = read_region(previous)
     with StoreLock(store):
         if wave is not None:
             check_wave_names(spec, wave)
@@ -1425,7 +1536,7 @@ def region_command(
         document["change"] = {
             **change.as_json(),
             "previous_file": str(previous),
-            "previous_sha256": previous_sha256,
+            "previous_sha256": sha256_bytes(previous_data),
         }
     sampled = None
     if posterior is not None:

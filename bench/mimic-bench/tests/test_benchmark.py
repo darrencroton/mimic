@@ -53,6 +53,7 @@ from common import (  # noqa: E402
     FAKE_MIMIC_MODE,
     FAKE_MIMIC_RUNS,
     MALFORMED_ATTEMPTS,
+    assert_approx,
     class_tmp_path,
     fake_calibration_mimic_script,
     fake_mimic_root,
@@ -101,6 +102,7 @@ from mimic_bench.posterior import (  # noqa: E402
     ParameterSummary,
     Summary,
     classify,
+    sampled_parameters,
     summarise,
 )
 from mimic_bench.provenance import sha256_bytes  # noqa: E402
@@ -1001,17 +1003,20 @@ def write_region_directory(
     substeps: int = SUBSTEPS,
     changes: dict | None = None,
     free: int | None = None,
+    chain: np.ndarray | None = None,
+    thinning: int = 1,
 ) -> Path:
     """A region directory with the fields ``region --posterior`` writes and the benchmark reads:
     ``region.json`` (the spec file's SHA-256 and current reducer-set identity, SubSteps
     ``substeps``, each parameter's unit range :data:`BOX`, or none when ``empty``; with ``free``,
     only the first ``free`` parameters' ranges are :data:`BOX` and every other one is the single
     value [0.5, 0.5], a dimension of zero width that the swarm and the polish hold; ``changes``
-    replaces top-level fields), ``posterior-draws.npz`` (a chain of 50 steps x 8 walkers uniform
-    in the box, then the inert coordinate's column uniform on [0, 1], drawn after the searched
-    columns so those are the same as without it) and ``posterior.json`` (format 2, recording the
-    region's and the draws' SHA-256, the searched parameters and the inert coordinate's name and
-    column)."""
+    replaces top-level fields), ``posterior-draws.npz`` (``chain`` stored every ``thinning``-th
+    step; by default a chain of 50 steps x 8 walkers uniform in the box, then the inert
+    coordinate's column uniform on [0, 1], drawn after the searched columns so those are the same
+    as without it) and ``posterior.json`` (format 2, recording the region's identities and
+    SHA-256, the draws' SHA-256, the searched parameters, the inert coordinate's name and column
+    and the summary of the whole ``chain``)."""
     names = [parameter.name for parameter in spec.parameters.searched]
     identity = reducer_set_identity(spec, load_mimic_helpers(spec.repo_root))
     ranges = None
@@ -1045,21 +1050,28 @@ def write_region_directory(
     directory.mkdir(parents=True, exist_ok=True)
     region_bytes = (json.dumps(region, indent=2) + "\n").encode()
     (directory / "region.json").write_bytes(region_bytes)
-    low, high = (0.0, 1.0) if empty else BOX
-    rng = np.random.default_rng(seed)
-    searched = rng.uniform(low, high, size=(50, 8, len(names)))
-    chain = np.concatenate([searched, rng.uniform(0.0, 1.0, size=(50, 8, 1))], axis=2)
+    if chain is None:
+        low, high = (0.0, 1.0) if empty else BOX
+        rng = np.random.default_rng(seed)
+        searched = rng.uniform(low, high, size=(50, 8, len(names)))
+        chain = np.concatenate([searched, rng.uniform(0.0, 1.0, size=(50, 8, 1))], axis=2)
     buffer = io.BytesIO()
-    np.savez(buffer, chain=chain)
+    np.savez(buffer, chain=chain[::thinning])
     (directory / "posterior-draws.npz").write_bytes(buffer.getvalue())
+    levels = [0.68, 0.9, 0.9974]
+    summary = summarise(Draws(chain, sampled_parameters(spec), None, inert=True), levels)
     posterior = {
         "format_version": 2,
+        "spec": region["spec"],
+        "reducer_set_identity": region["reducer_set_identity"],
+        "fit_definition": region["fit_definition"],
         "searched": names,
         "inert": {"name": spec.inert_control.name, "column": len(names)},
         "region": {"file": str(directory / "region.json"), "sha256": sha256_bytes(region_bytes)},
         "npz": {"file": "posterior-draws.npz", "sha256": sha256_bytes(buffer.getvalue())},
-        "levels": [0.68, 0.9, 0.9974],
+        "levels": levels,
         "settings": {"walkers": 8},
+        "summary": summary.as_json(),
     }
     (directory / "posterior.json").write_text(json.dumps(posterior, indent=2) + "\n")
     return directory
@@ -1503,7 +1515,7 @@ class TestBenchmarkCommand(BenchmarkCase):
         self.assertEqual(
             settings["search"],
             {
-                "start_rule_version": 1,
+                "start_rule_version": 2,
                 "starts": 2,
                 "separation": 0.25,
                 "width_floor": 0.05,
@@ -1664,7 +1676,7 @@ class TestBenchmarkCommand(BenchmarkCase):
             '"min_fit_factor":2,"poise_threshold":0.25,"rung_floor":0.01,"small_gain":0.005,'
             '"small_gain_iterations":3},"method":"trr","version":1},'
             '"posterior_sha256":"' + "b" * 64 + '","start_rule":{"separation":1.0,'
-            '"unit_floor":0.05,"version":1,"width_floor":0.05},"swarm_sha256_12":"' + g + '",'
+            '"unit_floor":0.05,"version":2,"width_floor":0.05},"swarm_sha256_12":"' + g + '",'
             '"width_threshold":0.8}'
         )
         self.assertEqual(p, sha256_bytes(text.encode())[:12])
@@ -2025,11 +2037,11 @@ class TestBenchmarkCommand(BenchmarkCase):
             (directory / missing).unlink()
             cases.append(((), directory, missing))
         other = write_region_directory(self.base / "other", self.spec, self.fit, "e" * 64)
-        cases.append(((), other, "not " + self.emulator))
+        cases.append(((), other, f"{other / 'region.json'}: emulator"))
         altered = write_region_directory(self.base / "altered", self.spec, self.fit, self.emulator)
         with (altered / "posterior-draws.npz").open("ab") as handle:
             handle.write(b"x")
-        cases.append(((), altered, "SHA-256"))
+        cases.append(((), altered, f"{altered / 'posterior-draws.npz'}: SHA-256"))
         other_spec = write_region_directory(
             self.base / "other-spec",
             self.spec,
@@ -2037,7 +2049,7 @@ class TestBenchmarkCommand(BenchmarkCase):
             self.emulator,
             changes={"spec": {"source": "x", "sha256": "0" * 64}},
         )
-        cases.append(((), other_spec, "records spec SHA-256"))
+        cases.append(((), other_spec, f"{other_spec / 'region.json'}: spec.sha256"))
         other_reducer = write_region_directory(
             self.base / "other-reducer",
             self.spec,
@@ -2123,60 +2135,68 @@ class TestBenchmarkCommand(BenchmarkCase):
         self.assertEqual(self.designs(), {})
         self.assertEqual(self.runs_logged(), 0)
 
-    def test_known_bad_the_format_2_layout_is_checked(self):
-        """Format 2 with a chain of the searched parameters only (no inert column), with the
-        inert coordinate in another column or of another name, or of other searched parameters:
-        each refused, exit 1, before any set is stored."""
-        names = [parameter.name for parameter in self.spec.parameters.searched]
-        stored = np.load(self.region / "posterior-draws.npz")["chain"]
-
-        def column(document):
-            document["inert"]["column"] = 0
-
-        def other_name(document):
-            document["inert"]["name"] = "NotInert"
-
-        def searched(document):
-            document["searched"] = names[::-1]
-
-        cases = (
-            ("narrow", None, stored[:, :, : len(names)], "searched parameters and the inert"),
-            ("column", column, None, "records the inert coordinate"),
-            ("name", other_name, None, "records the inert coordinate 'NotInert'"),
-            ("searched", searched, None, "the posterior searches"),
-        )
-        for name, change, chain, fragment in cases:
-            with self.subTest(case=name):
-                directory = self.rewrite_posterior(name, change, chain)
-                status, _, err = self.main(*self.QUICK, region=directory)
-                self.assertEqual(status, 1, err)
-                self.assertIn(fragment, err)
-        self.assertEqual(self.designs(), {})
-
     def test_the_classification_reads_the_searched_columns_only(self):
-        """The inert column set equal to the first searched parameter's (r = 1 with it): the
-        classification the agreement rests on (:func:`posterior_classes`) is the searched
-        parameters' alone, the first parameter has no inert partner, and every class equals the
-        one the same draws without the inert column give."""
+        """The inert column set equal to the first searched parameter's (r = 1 with it) and the
+        stored summary rewritten from that chain: the classification the agreement rests on
+        (:func:`posterior_classes`) is the searched parameters' alone, the first parameter has no
+        inert partner, and every class equals the one the same draws without the inert column
+        give (``|r|`` to 1e-12, the correlation of 13 columns against that of 14)."""
         names = [parameter.name for parameter in self.spec.parameters.searched]
-        stored = np.load(self.region / "posterior-draws.npz")["chain"].copy()
-        stored[:, :, -1] = stored[:, :, 0]
-        directory = self.rewrite_posterior("correlated", None, stored)
+        chain = np.load(self.region / "posterior-draws.npz")["chain"].copy()
+        chain[:, :, -1] = chain[:, :, 0]
+        directory = write_region_directory(
+            self.base / "correlated", self.spec, self.fit, self.emulator, chain=chain
+        )
         with StoreLock(self.store):
             _, posterior = load_region_inputs(
                 directory, self.spec, self.fit, self.emulator, self.identity
             )
+        self.assertGreater(posterior.summary.correlation[0, -1], 0.999)
         parameters = self.spec.parameters.searched
         summary, classes = benchmark_module.posterior_classes(posterior, parameters, 0.7, 0.5)
         self.assertEqual(summary.names, tuple(names))
         self.assertEqual([c.name for c in classes], names)
         self.assertNotIn(self.spec.inert_control.name, classes[0].partners)
         alone = classify(
-            summarise(Draws(stored[:, :, : len(names)], parameters, None), posterior.levels),
+            summarise(Draws(chain[:, :, : len(names)], parameters, None), posterior.levels),
             0.7,
             0.5,
         )
-        self.assertEqual(classes, alone)
+        for ours, theirs in zip(classes, alone, strict=True):
+            self.assertEqual(
+                dataclasses.replace(ours, max_abs_r=0.0, abs_r=()),
+                dataclasses.replace(theirs, max_abs_r=0.0, abs_r=()),
+            )
+            assert_approx(ours.max_abs_r, theirs.max_abs_r, rel_tol=1e-12)
+
+    def test_known_good_widths_come_from_the_summary_not_the_thinned_draws(self):
+        """A posterior whose draws are stored thinned (every 10th of 100 steps) while its summary
+        is of the whole chain: the first parameter is narrow ([0.49, 0.51]) at every stored step
+        and spans the box at the others, so its 90% width is about 0.36 over the chain and 0.02
+        over the stored draws. With --width-threshold between the two, the benchmark classifies it
+        as the summary says, not constrained, its width the summary's."""
+        names = [parameter.name for parameter in self.spec.parameters.searched]
+        rng = np.random.default_rng(7)
+        chain = np.concatenate(
+            [rng.uniform(*BOX, (100, 8, len(names))), rng.uniform(0.0, 1.0, (100, 8, 1))], axis=2
+        )
+        chain[::10, :, 0] = rng.uniform(0.49, 0.51, (10, 8))
+        directory = write_region_directory(
+            self.base / "thinned", self.spec, self.fit, self.emulator, chain=chain, thinning=10
+        )
+        document = json.loads((directory / "posterior.json").read_text())
+        full = document["summary"]["parameters"][0]["intervals"][1]
+        stored = np.quantile(chain[::10, :, 0], [0.05, 0.95])
+        self.assertGreater(full["width_fraction_of_searched_range"], 0.3)
+        self.assertLess(stored[1] - stored[0], 0.03)
+        status, _, err = self.main(*self.QUICK, "--width-threshold", "0.2", region=directory)
+        self.assertEqual(status, 0, err)
+        [path] = self.benchmark_files()
+        written = json.loads(path.read_text())
+        self.assertNotIn(names[0], written["constrained"])
+        first = written["classification"][0]
+        self.assertEqual((first["name"], first["constrained"]), (names[0], False))
+        self.assertEqual(first["width_90_fraction"], full["width_fraction_of_searched_range"])
 
     def test_known_bad_a_region_substeps_the_rows_cannot_carry_is_refused(self):
         """A spec holding SubSteps fixed at 12 cannot run a region judged at 14: refused, exit 1,

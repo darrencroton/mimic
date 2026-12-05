@@ -112,7 +112,10 @@ in their order, then the inert coordinate) and its log posterior, thinned to eve
 step when the retained chain is longer than :data:`MAX_STORED_STEPS` (``k`` recorded as
 ``convergence.stored_thinning``), and the pair histograms, and its SHA-256 is in
 ``posterior.json``. Every reader refuses another format version
-(:func:`refuse_format`).
+(:func:`refuse_format`). :func:`read_posterior` is the one reader of a written posterior: it checks
+it against its region, the spec and the fit definition and rebuilds the summary it records
+(:func:`summary_of`), which the benchmark and the report classify; the stored draws, which may be
+thinned, give the benchmark's starts and the report's CDF at the shipped value.
 
 Usage:
     prior = prior_region(emulator, training, fit, result)
@@ -145,6 +148,7 @@ from mimic_bench.region import (
     NoiseLookup,
     ParameterRange,
     Region,
+    RegionRecord,
     UsableColumns,
     _ranked,
     _unit_of,
@@ -1913,6 +1917,266 @@ def write_posterior(directory: Path, document: Mapping[str, Any], npz: bytes) ->
     data = (json.dumps(document, indent=2, allow_nan=False) + "\n").encode("utf-8")
     _write_atomic(path, data)
     return path
+
+
+# Reading a written posterior.
+
+
+@dataclass(frozen=True)
+class PosteriorRecord:
+    """A written posterior (``posterior.json`` and ``posterior-draws.npz``), read and checked by
+    :func:`read_posterior`.
+
+    Attributes:
+        path, sha256: ``posterior.json`` and its SHA-256.
+        document: Its content.
+        draws_path, draws_sha256: ``posterior-draws.npz`` and its SHA-256.
+        chain: The stored chain's searched columns, shape (steps, walkers, searched parameters),
+            unit coordinates: the stored chain without its last column, the inert coordinate,
+            which is not a run-file parameter. The stored chain is the retained chain thinned to
+            every k-th step when it is longer than :data:`MAX_STORED_STEPS`
+            (``convergence.stored_thinning``), so it gives start points, never widths.
+        levels: Its interval levels.
+        summary: The summary the document records, over the whole retained chain
+            (:func:`summary_of`): its rows are the searched parameters then the inert coordinate.
+        data, draws: The bytes of ``posterior.json`` and ``posterior-draws.npz``, as read and
+            checked.
+    """
+
+    path: Path
+    sha256: str
+    document: Mapping[str, Any]
+    draws_path: Path
+    draws_sha256: str
+    chain: np.ndarray = field(repr=False)
+    levels: tuple[float, ...]
+    summary: Summary
+    data: bytes = field(repr=False)
+    draws: bytes = field(repr=False)
+
+    @property
+    def samples(self) -> np.ndarray:
+        """The stored draws' searched coordinates, shape (steps x walkers, searched parameters)."""
+        return self.chain.reshape(-1, self.chain.shape[-1])
+
+
+def _number(value: Any) -> float:
+    """A JSON number (not a bool) as a float, else a ``TypeError``."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise TypeError(f"{value!r} is not a number")
+    return float(value)
+
+
+def _pair(values: Any) -> tuple[float, float]:
+    """A JSON list of two numbers as a pair of floats, else a ``TypeError``."""
+    if not isinstance(values, list) or len(values) != 2:
+        raise TypeError(f"{values!r} is not a pair of numbers")
+    return _number(values[0]), _number(values[1])
+
+
+def summary_of(
+    document: Mapping[str, Any], where: Any, error: type[ValueError] = PosteriorError
+) -> Summary:
+    """The :class:`Summary` a ``posterior.json`` document records, for :func:`classify`: its
+    levels, rows (name, scale, searched range, intervals, the inert flag), correlation matrix (a
+    null entry, a non-finite ``r``, as NaN), ``r_threshold`` and draws. The points, the region's
+    ranges, the truths, the strong pairs and the histograms are not rebuilt.
+
+    Raises:
+        error: Naming ``where`` and ``summary`` if a field it reads is missing or not a number, or
+            the correlation matrix is not one row and one column per summary row.
+    """
+    try:
+        recorded = document["summary"]
+        parameters = []
+        for entry in recorded["parameters"]:
+            intervals = tuple(
+                Interval(
+                    _number(interval["level"]),
+                    _pair(interval["unit"]),
+                    _pair(interval["scale_coordinate"]),
+                    _pair(interval["physical"]),
+                )
+                for interval in entry["intervals"]
+            )
+            point = (math.nan, math.nan, math.nan)
+            inert = entry["inert"]
+            if not isinstance(inert, bool):
+                raise TypeError(f"inert {inert!r} is not true or false")
+            parameters.append(
+                ParameterSummary(
+                    str(entry["name"]),
+                    str(entry["scale"]),
+                    _pair(entry["searched_range"]),
+                    intervals,
+                    point,
+                    point,
+                    None,
+                    inert=inert,
+                )
+            )
+        rows = recorded["correlation"]["r"]
+        r = np.array(
+            [[math.nan if v is None else _number(v) for v in row] for row in rows], dtype=float
+        )
+        if r.shape != (len(parameters), len(parameters)):
+            raise ValueError(f"correlation.r of shape {r.shape} for {len(parameters)} rows")
+        draws = recorded["draws"]
+        if isinstance(draws, bool) or not isinstance(draws, int):
+            raise TypeError(f"draws {draws!r} is not an integer")
+        return Summary(
+            levels=tuple(_number(level) for level in recorded["levels"]),
+            parameters=tuple(parameters),
+            correlation=r,
+            r_threshold=_number(recorded["r_threshold"]),
+            strong_pairs=(),
+            pairs=(),
+            histograms=np.zeros((0, 0, 0)),
+            draws=draws,
+        )
+    except (KeyError, TypeError, ValueError) as exc:
+        raise error(f"{where}: summary: not the summary a posterior records ({exc!r})") from exc
+
+
+def check_summary_rows(
+    document: Mapping[str, Any],
+    where: Any,
+    searched: Sequence[str],
+    inert: str,
+    error: type[ValueError] = PosteriorError,
+) -> None:
+    """Refuse a ``posterior.json`` document whose summary rows are not exactly the searched
+    parameters in their order, then the inert coordinate, last and marked as such (and no other
+    row marked).
+
+    Raises:
+        error: Naming ``where``, ``summary.parameters``, the rows found and the rows expected.
+    """
+    try:
+        found = [(entry["name"], entry["inert"]) for entry in document["summary"]["parameters"]]
+    except (KeyError, TypeError) as exc:
+        raise error(f"{where}: summary.parameters: not summary rows ({exc!r})") from exc
+    expected = [*((name, False) for name in searched), (inert, True)]
+    if found != expected or not all(isinstance(flag, bool) for _, flag in found):
+        raise error(
+            f"{where}: summary.parameters rows {found} (name, inert), not the searched "
+            f"parameters {list(searched)} in their order then the inert coordinate {inert!r}, "
+            "marked inert"
+        )
+
+
+def searched_summary(summary: Summary) -> Summary:
+    """A summary :func:`summary_of` rebuilt (it holds no pairs or histograms) without its inert
+    row: the searched parameters' rows and the correlation matrix without the inert row and
+    column."""
+    keep = [d for d, entry in enumerate(summary.parameters) if not entry.inert]
+    return replace(
+        summary,
+        parameters=tuple(summary.parameters[d] for d in keep),
+        correlation=summary.correlation[np.ix_(keep, keep)],
+    )
+
+
+def read_posterior(
+    directory: Path,
+    region: RegionRecord,
+    spec: Any,
+    fit: FitDefinition,
+    *,
+    reducer_identity: str | None = None,
+    error: type[ValueError] = PosteriorError,
+) -> PosteriorRecord:
+    """The posterior written beside ``region`` (:func:`mimic_bench.region.read_region_directory`),
+    read once and checked: its format version first (:func:`refuse_format`), then the spec file's
+    SHA-256 (the region's), the fit identity, the reducer-set identity (when given), the region
+    file's SHA-256, the searched parameters (the region's), the inert coordinate's name (the
+    spec's) and column (the last), the levels (numbers), the summary's rows
+    (:func:`check_summary_rows`) and values (:func:`summary_of`), the draws file's SHA-256, and its
+    chain: one unit point per walker and step of the searched parameters and the inert coordinate,
+    every value finite. The levels a consumer needs are its own check. The caller holds the store
+    lock.
+
+    Raises:
+        error: Naming the file and the field at fault.
+    """
+    directory = Path(directory)
+    path = directory / POSTERIOR_JSON
+    where = str(path)
+    try:
+        data = path.read_bytes()
+        document = json.loads(data)
+    except (OSError, ValueError) as exc:
+        raise error(f"{where}: not a readable posterior record ({exc})") from exc
+    refuse_format(document, path, error)
+    try:
+        recorded_spec = document["spec"]["sha256"]
+        recorded_fit = document["fit_definition"]["identity"]
+        recorded_reducer = document["reducer_set_identity"]
+        recorded_region = document["region"]["sha256"]
+        draws_sha256 = document["npz"]["sha256"]
+        searched = document["searched"]
+        inert_name = document["inert"]["name"]
+        inert_column = document["inert"]["column"]
+        recorded_levels = document["levels"]
+    except (KeyError, TypeError) as exc:
+        raise error(f"{where}: not a posterior record ({exc!r})") from exc
+    try:
+        levels = tuple(_number(level) for level in recorded_levels)
+    except TypeError as exc:
+        raise error(f"{where}: levels {recorded_levels!r} are not numbers") from exc
+    names = list(region.names)
+    inert = spec.inert_control.name
+    for key, recorded, expected, against in (
+        ("spec.sha256", recorded_spec, region.document["spec"]["sha256"], f"{spec.source}'s"),
+        ("fit_definition.identity", recorded_fit, fit.identity, f"the fit {fit.source}"),
+        ("reducer_set_identity", recorded_reducer, reducer_identity, "the spec's reducer set now"),
+        ("region.sha256", recorded_region, region.sha256, f"the SHA-256 of {region.path}"),
+        ("searched", searched, names, "the region's searched parameters"),
+        ("inert.name", inert_name, inert, "the spec's inert control"),
+        ("inert.column", inert_column, len(names), "the chain's last, after the searched"),
+    ):
+        if expected is not None and recorded != expected:
+            raise error(f"{where}: {key} {recorded!r}, not {expected!r} ({against})")
+    check_summary_rows(document, where, names, inert, error)
+    summary = summary_of(document, where, error)
+    draws_path = directory / POSTERIOR_NPZ
+    try:
+        draws = draws_path.read_bytes()
+    except OSError as exc:
+        raise error(f"{draws_path}: unreadable ({exc.strerror})") from exc
+    if sha256_bytes(draws) != draws_sha256:
+        raise error(
+            f"{draws_path}: SHA-256 {sha256_bytes(draws)}, not {draws_sha256} ({path.name}'s "
+            "npz.sha256)"
+        )
+    try:
+        with np.load(io.BytesIO(draws)) as npz:
+            chain = np.asarray(npz["chain"], dtype=np.float64)
+    except (OSError, ValueError, KeyError) as exc:
+        raise error(f"{draws_path}: no readable chain ({exc})") from exc
+    if (
+        chain.ndim != 3
+        or chain.shape[2] != len(names) + 1
+        or chain.shape[0] * chain.shape[1] < 1
+        or not np.all(np.isfinite(chain))
+        or np.any((chain < 0.0) | (chain > 1.0))
+    ):
+        raise error(
+            f"{draws_path}: chain of shape {chain.shape} is not unit points of the "
+            f"{len(names)} searched parameters and the inert coordinate"
+        )
+    return PosteriorRecord(
+        path,
+        sha256_bytes(data),
+        document,
+        draws_path,
+        draws_sha256,
+        chain[:, :, : len(names)],
+        levels,
+        summary,
+        data,
+        draws,
+    )
 
 
 def report_posterior(

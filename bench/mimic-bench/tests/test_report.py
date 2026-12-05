@@ -59,6 +59,7 @@ from common import (  # noqa: E402
     write_proposed_design,
 )
 from mimic_bench.calibration_spec import load_calibration_spec  # noqa: E402
+from mimic_bench.fit_definition import load_fit_definition  # noqa: E402
 from mimic_bench.multi_emulator import emulate_command  # noqa: E402
 from mimic_bench.report import (  # noqa: E402
     NOT_FINITE,
@@ -67,7 +68,7 @@ from mimic_bench.report import (  # noqa: E402
     heldback_figure,
     shipped_cdf,
 )
-from mimic_bench.store import LOCK_NAME, run_set  # noqa: E402
+from mimic_bench.store import LOCK_NAME, StoreLock, run_set  # noqa: E402
 from test_store import raw_mini_spec  # noqa: E402
 
 FIXTURE_DESCRIPTION = "fixture description of {name}"
@@ -343,6 +344,27 @@ class TestKnownGood(ReportCase):
         self.assertEqual(self.store_digest(), self.store_before)
         self.assertIn("wrote", self.stdout)
         self.assertTrue((self.out / "report.json").is_file())
+
+    def test_the_benchmark_and_the_report_classify_the_stored_posterior_alike(self):
+        """For the stored posterior, the benchmark's classes (:func:`benchmark.posterior_classes`)
+        and the report's (:func:`report.posterior_classes` on the summary its loader keeps, as the
+        parameter table reads them) are equal on every field for every searched parameter: both
+        classify the one summary :func:`posterior.read_posterior` returns."""
+        spec = load_calibration_spec(self.spec_path, self.root)
+        fit = load_fit_definition(self.fit_path, spec)
+        with StoreLock(self.store):
+            _, posterior = benchmark_module.load_region_inputs(
+                self.region, spec, fit, self.emulator
+            )
+        searched = spec.parameters.searched
+        _, bench = benchmark_module.posterior_classes(posterior, searched, 0.7, 0.5)
+        inputs = report_module.load_inputs(
+            self.spec_path, self.root, self.fit_path, region=self.region
+        )
+        report = report_module.posterior_classes(inputs.summary, 0.7, 0.5)
+        self.assertEqual([c.name for c in bench], [parameter.name for parameter in searched])
+        for cls in bench:
+            self.assertEqual(report[cls.name], cls)
 
     def test_the_parameter_table_holds_the_fixture_values(self):
         """Each searched parameter's row: its description and reason from the fixture ranges
@@ -668,10 +690,12 @@ class TestRefusals(ReportCase):
     def test_known_bad_an_output_of_another_fit_definition_is_refused(self):
         """The region and the benchmark were written under the fit definition with sigma_disc
         100; a report under the one with 50 (another identity) refuses each, naming the file."""
-        err = self.assert_refused(
-            "--region", str(self.region), fit=self.other_fit_path, fragment="records fit definition"
+        self.assert_refused(
+            "--region",
+            str(self.region),
+            fit=self.other_fit_path,
+            fragment=f"{self.region / 'region.json'}: fit_definition.identity",
         )
-        self.assertIn("region.json", err)
         err = self.assert_refused(
             "--benchmark",
             str(self.benchmark),
@@ -803,52 +827,6 @@ class TestRefusals(ReportCase):
                     "load)",
                     err,
                 )
-
-    def test_known_bad_the_format_2_layout_is_checked(self):
-        """Format 2 with a chain of the searched parameters only, another inert coordinate or
-        column, and summary rows that are not the searched parameters in their order then the
-        inert one (its row missing, an extra row, two rows swapped, or the last not marked
-        inert): each refused, exit 1, nothing written."""
-        names = [parameter.name for parameter in self.spec.parameters.searched]
-        stored = np.load(self.region / "posterior-draws.npz")["chain"]
-
-        def rows(change):
-            def apply(document):
-                change(document["summary"]["parameters"])
-
-            return apply
-
-        def missing(entries):
-            entries.pop()
-
-        def extra(entries):
-            entries.append(dict(entries[-1], name="Extra"))
-
-        def swapped(entries):
-            entries[0], entries[1] = entries[1], entries[0]
-
-        def unmarked(entries):
-            entries[-1]["inert"] = False
-
-        def other_inert(document):
-            document["inert"]["name"] = "NotInert"
-
-        def other_column(document):
-            document["inert"]["column"] = 0
-
-        cases = (
-            ("narrow", None, stored[:, :, : len(names)], "and the inert coordinate"),
-            ("other-inert", other_inert, None, "records inert coordinate 'NotInert'"),
-            ("other-column", other_column, None, "records inert coordinate's column 0"),
-            ("missing", rows(missing), None, "summary.parameters rows"),
-            ("extra", rows(extra), None, "summary.parameters rows"),
-            ("swapped", rows(swapped), None, "summary.parameters rows"),
-            ("unmarked", rows(unmarked), None, "summary.parameters rows"),
-        )
-        for name, change, chain, fragment in cases:
-            with self.subTest(case=name):
-                copy = self.region_copy(name, change, chain)
-                self.assert_refused("--region", str(copy), fragment=fragment)
 
     def test_the_posterior_line_names_each_shortfall_by_its_reason(self):
         """The posterior's shortfalls rewritten to name every kind a shortfall can: the report's
@@ -1087,7 +1065,7 @@ class TestRefusals(ReportCase):
         original = self.spec_path.read_bytes()
         try:
             self.spec_path.write_bytes(original + b"\n# edited\n")
-            self.assert_refused("--region", str(self.region), fragment="records spec SHA-256")
+            self.assert_refused("--region", str(self.region), fragment="region.json: spec.sha256")
         finally:
             self.spec_path.write_bytes(original)
 
@@ -1261,8 +1239,8 @@ def sensitivity_record(entries) -> report_module.Record:
 class TestDerivedFields(unittest.TestCase):
     """The fields the report derives rather than copies, each through the report's own code. Read
     from report.py: the parameter table's *degenerate* cell (``_parameters_section``: the summary
-    rebuilt from ``posterior.json`` by ``summary_of``, then ``posterior.classify`` at the report's
-    thresholds, then the flag, ``max abs r`` and partners written into one cell) and the
+    rebuilt from ``posterior.json`` by ``posterior.summary_of``, then ``posterior.classify`` at the
+    report's thresholds, then the flag, ``max abs r`` and partners written into one cell) and the
     sensitivity table's *role* (``_sensitivity_section``: "acts only together" when the entry's
     ``acts_only_together`` flag is set, else "moves it" when ``moves`` is, else empty). Every
     other field of those tables is a value copied from its file."""
@@ -1284,9 +1262,11 @@ class TestDerivedFields(unittest.TestCase):
             held_fixed=(),
             inert_control=SimpleNamespace(name="Z", range=(0.0, 1.0), scale="linear"),
         )
+        record = posterior_record(r_ab)
         inputs = SimpleNamespace(
             spec=spec,
-            posterior=posterior_record(r_ab),
+            posterior=record,
+            summary=posterior_module.summary_of(record, record.path),
             region=report_module.Record(
                 {"ranges": [], "settings": {"inert": 0.5}}, Path("region.json")
             ),
@@ -1335,10 +1315,10 @@ class TestDerivedFields(unittest.TestCase):
 
     def test_known_good_the_report_and_the_benchmark_classify_alike(self):
         """One posterior with a strong inert correlation planted (Z = A + small noise, r about
-        0.99): the report's classes (:func:`report.posterior_classes`, on the summary the
-        posterior records, inert row included) and the benchmark's
-        (:func:`benchmark.posterior_classes`, on the draws' searched columns) are the same for A,
-        B and C, flags, partners and values, and neither pairs a searched parameter with Z."""
+        0.99), its summary rebuilt from its document: the report's classes
+        (:func:`report.posterior_classes`, inert row included) and the benchmark's
+        (:func:`benchmark.posterior_classes`, the searched rows only) are equal for A, B and C on
+        every field, and neither pairs a searched parameter with Z."""
         rng = np.random.default_rng(31)
         a, b = rng.random((400, 8)), rng.random((400, 8))
         c = np.clip(0.5 * a + 0.5 * rng.random((400, 8)), 0, 1)
@@ -1349,41 +1329,24 @@ class TestDerivedFields(unittest.TestCase):
         ) + (
             SimpleNamespace(name="Z", scale="log", range=(0.1, 10.0)),
         )
-        levels = (0.68, 0.9, 0.9974)
         summary = posterior_module.summarise(
-            posterior_module.Draws(chain, parameters, None, inert=True), levels
+            posterior_module.Draws(chain, parameters, None, inert=True), (0.68, 0.9, 0.9974)
         )
         self.assertGreater(summary.correlation[0, 3], 0.95)
         document = json.loads(json.dumps({"summary": summary.as_json()}))
-        record = report_module.Record(document, Path("posterior.json"))
-        report_classes = report_module.posterior_classes(record, 0.7, 0.5)
-        stored = SimpleNamespace(chain=chain[:, :, :3], levels=levels)
+        rebuilt = posterior_module.summary_of(document, "posterior.json")
+        report_classes = report_module.posterior_classes(rebuilt, 0.7, 0.5)
+        stored = SimpleNamespace(summary=rebuilt, path="posterior.json")
         _, bench_classes = benchmark_module.posterior_classes(stored, parameters[:3], 0.7, 0.5)
         self.assertEqual([c.name for c in bench_classes], ["A", "B", "C"])
         for cls in bench_classes:
-            other = report_classes[cls.name]
-            self.assertEqual(
-                (other.constrained, other.degenerate, other.partners, other.inert),
-                (cls.constrained, cls.degenerate, cls.partners, False),
-            )
-            assert_close = math.isclose(other.max_abs_r, cls.max_abs_r, rel_tol=1e-12)
-            self.assertTrue(assert_close, (other.max_abs_r, cls.max_abs_r))
-            self.assertEqual(other.width, cls.width)
-            self.assertNotIn("Z", other.partners)
+            self.assertEqual(report_classes[cls.name], cls)
+            self.assertNotIn("Z", cls.partners)
         self.assertTrue(report_classes["A"].degenerate)  # with C, r about 0.7
         self.assertEqual(report_classes["A"].partners, ("C",))
         z_class = report_classes["Z"]
         self.assertEqual((z_class.inert, z_class.degenerate), (True, True))
         self.assertIn("A", z_class.partners)
-
-    def test_known_bad_a_summary_whose_rows_break_the_layout(self):
-        """:func:`report.check_summary_rows` accepts exactly the searched names then the inert
-        one, marked; the inert row missing, an extra row or a swapped order is refused."""
-        record = posterior_record(0.4)
-        report_module.check_summary_rows(record, ["A", "B", "C"], "Z")
-        for searched, inert in ((["A", "B", "C", "Z"], "Y"), (["B", "A", "C"], "Z"), (["A"], "Z")):
-            with self.assertRaisesRegex(report_module.ReportError, "summary.parameters rows"):
-                report_module.check_summary_rows(record, searched, inert)
 
     def test_known_good_an_input_acting_only_together_shows_that_role(self):
         """An input acting only together also moves the column (its total is at least its total

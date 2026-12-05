@@ -94,10 +94,12 @@ from mimic_bench.polish import (
 )
 from mimic_bench.swarm import Swarm, SwarmError, SwarmResult, check_bounds
 
-POLISH_START_RULE_VERSION = 1
+POLISH_START_RULE_VERSION = 2
 """The version of the polish start rule (:func:`choose_polish_starts`): its candidates, order,
-distances and floors. A change to any of them changes which points a search polishes, so it takes
-a new version."""
+distances and floors, and the widths it reads. A change to any of them changes which points a
+search polishes, so it takes a new version. Version 2 reads the widths from the summary the
+posterior records over its whole retained chain, where version 1 read them from the stored draws,
+which are thinned when the retained chain is long."""
 
 GATE_METRIC_VERSION = 1
 """The version of the distances the polish start rule judges candidates by (:func:`gate_distance`

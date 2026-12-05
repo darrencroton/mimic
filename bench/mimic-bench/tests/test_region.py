@@ -70,6 +70,7 @@ from mimic_bench.region import (  # noqa: E402
     implausibility,
     propose_wave,
     read_region,
+    read_region_directory,
     region,
     region_change,
     region_document,
@@ -87,6 +88,7 @@ from mimic_bench.store import (  # noqa: E402
 )
 from mimic_bench.training import TrainingData, Unsupported, input_names  # noqa: E402
 from mimic_bench.validation import NOT_EMULATED, NOT_SUPPORTED  # noqa: E402
+from test_benchmark import BOX, BenchmarkCase  # noqa: E402
 from test_store import InProcessStoreCase as FakeMimicCase  # noqa: E402
 from test_target_kinds import (  # noqa: E402
     ASSUMED,
@@ -428,8 +430,8 @@ class TestDiscRegion(DiscCase):
 
     def test_the_written_files_record_their_identities(self):
         result = self.written(self.result, self.emulator_)
-        document, digest = read_region(result.path)
-        self.assertEqual(digest, result.sha256)
+        document, data = read_region(result.path)
+        self.assertEqual(region_module.sha256_bytes(data), result.sha256)
         self.assertEqual(document["volume"]["non_implausible"], result.count)
         self.assertEqual(document["masked_columns"]["usable"], 2)
         self.assertEqual(
@@ -1104,6 +1106,34 @@ class TestRegionRefusals(RegionCommandCase):
             bad.unlink()
             self.assertEqual(listing(), before)
 
+    def test_previous_is_held_to_the_shared_format_and_fields_check_only(self):
+        """``--previous`` takes a file and refuses (exit 1), through the shared format and fields
+        check, a region of another format version or without its volume; a region of another spec
+        file and other searched parameters, which it does not check, is read (exit 0)."""
+        status, _, err = self.region()
+        self.assertEqual(status, 0, err)
+        [first] = self.region_files()
+        previous = first.parent.parent / "previous.json"
+        for fragment, change in (
+            ("format version 2", lambda d: d.update(format_version=2)),
+            ("KeyError('volume')", lambda d: d.pop("volume")),
+        ):
+            document = json.loads(first.read_text())
+            change(document)
+            previous.write_text(json.dumps(document))
+            with self.subTest(fragment=fragment):
+                status, _, err = self.region("--seed", "1", "--previous", str(previous))
+                self.assertEqual(status, 1, err)
+                self.assertIn(f"{previous}: not a", err)
+                self.assertIn(fragment, err)
+        document = json.loads(first.read_text())
+        document["spec"]["sha256"] = "0" * 64
+        document["searched"] = document["searched"][::-1]
+        previous.write_text(json.dumps(document))
+        status, out, err = self.region("--seed", "1", "--previous", str(previous))
+        self.assertEqual(status, 0, err)
+        self.assertEqual(len(self.region_files()), 2)
+
     def test_known_bad_a_check_definition_as_the_fit_definition(self):
         """R12 through the command line: a check definition's file given as --fit exits 1 (the
         fit-definition loader refuses it: no weight, no implausibility cut) and writes nothing.
@@ -1258,6 +1288,61 @@ class TestRegionRefusals(RegionCommandCase):
             self.assertEqual(caught.exception.code, 2)
         text = cli.build_parser().format_help()
         self.assertIn("region", text)
+
+
+class Refused(ValueError):
+    """The error class the shared readers are given here, to show they raise the caller's."""
+
+
+class TestReadRegionDirectory(BenchmarkCase):
+    """:func:`read_region_directory`, the one reader of a region directory's ``region.json``."""
+
+    def read(self, directory: Path):
+        return read_region_directory(
+            directory,
+            self.spec,
+            self.fit,
+            emulator=self.emulator,
+            reducer_identity=self.identity,
+            error=Refused,
+        )
+
+    def test_known_good_and_each_check_refused(self):
+        """The fixture region is read with its bytes and bounding box; each check of the union,
+        broken alone in a copy, is refused with the error class given, naming the file and the
+        field (a format or field the shared fields check refuses, another spec file, reducer set,
+        fit identity, emulator or searched parameters, and a malformed ``ranges``)."""
+        path = self.region / REGION_JSON
+        region = self.read(self.region)
+        self.assertEqual(region.data, path.read_bytes())
+        self.assertEqual(region.sha256, region_module.sha256_bytes(region.data))
+        self.assertEqual(region.bounds[: self.FREE], (BOX,) * self.FREE)
+        names = list(region.names)
+        rows = (
+            ("format version 2", lambda d: d.update(format_version=2)),
+            ("KeyError('volume')", lambda d: d.pop("volume")),
+            ("settings.substeps 0", lambda d: d["settings"].update(substeps=0)),
+            ("spec.sha256", lambda d: d["spec"].update(sha256="0" * 64)),
+            ("reducer_set_identity", lambda d: d.update(reducer_set_identity="f" * 64)),
+            ("fit_definition.identity", lambda d: d["fit_definition"].update(identity="d" * 64)),
+            ("emulator", lambda d: d.update(emulator="e" * 64)),
+            ("searched", lambda d: d.update(searched=names[::-1])),
+            ("ranges [", lambda d: d.update(ranges=d["ranges"][:-1])),
+            ("ranges[0] is not", lambda d: d["ranges"][0].update(name="Other")),
+            ("ranges[0].unit [0.7, 0.3]", lambda d: d["ranges"][0].update(unit=[0.7, 0.3])),
+            ("ranges[1].unit 1.5", lambda d: d["ranges"][1].update(unit=[0.3, 1.5])),
+        )
+        for index, (field, change) in enumerate(rows):
+            with self.subTest(field=field):
+                directory = self.base / f"case-{index}"
+                directory.mkdir()
+                document = json.loads(path.read_text())
+                change(document)
+                (directory / REGION_JSON).write_text(json.dumps(document))
+                with self.assertRaises(Refused) as caught:
+                    self.read(directory)
+                self.assertIn(f"{directory / REGION_JSON}: ", str(caught.exception))
+                self.assertIn(field, str(caught.exception))
 
 
 if __name__ == "__main__":

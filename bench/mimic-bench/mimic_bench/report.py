@@ -8,7 +8,9 @@ any of the stored outputs the earlier commands wrote: n07's sensitivity analysis
 emulator, runs no Mimic and recomputes no region, posterior, score or check: every number it
 writes is a value one of those files holds, or one computed from a stored file by a stated rule
 (each parameter's two flags by :func:`mimic_bench.posterior.classify` on the summary
-``posterior.json`` records, and the posterior CDF at the shipped value from the stored draws).
+``posterior.json`` records, and the posterior CDF at the shipped value from the stored draws,
+which may be thinned). The region and posterior files are read and checked by
+:func:`mimic_bench.region.read_region_directory` and :func:`mimic_bench.posterior.read_posterior`.
 
 What it refuses (:class:`ReportError`, exit 1), before writing anything: an input whose
 identities do not match the spec and the fit definition (the spec file's SHA-256, the fit
@@ -106,16 +108,14 @@ from mimic_bench.posterior import (
     RHAT_SHORT,
     RHAT_UNAVAILABLE,
     WINDOW_SHORT,
-    Interval,
     ParameterClass,
-    ParameterSummary,
     Summary,
     classify,
-    refuse_format,
+    read_posterior,
 )
 from mimic_bench.provenance import sha256_bytes
 from mimic_bench.reduction import reducer_set_identity
-from mimic_bench.region import REGION_JSON, REGION_NPZ
+from mimic_bench.region import REGION_JSON, REGION_NPZ, read_region_directory
 from mimic_bench.statistics import StatisticError, load_mimic_helpers
 from mimic_bench.store import StoreLock
 from mimic_bench.training import input_names
@@ -442,6 +442,7 @@ class Inputs:
     region: dict[str, Any] | None = None
     region_npz: dict[str, np.ndarray] | None = None
     posterior: dict[str, Any] | None = None
+    summary: Summary | None = None
     draws: np.ndarray | None = field(default=None, repr=False)
     sensitivity: dict[str, Any] | None = None
     benchmark: dict[str, Any] | None = None
@@ -526,26 +527,29 @@ def _load_region(inputs: Inputs, directory: Path) -> None:
             f"{directory}: no {', '.join(absent)}; the report reads a region directory with the "
             "posterior `region --posterior` writes beside region.json"
         )
-    names = [parameter.name for parameter in inputs.spec.parameters.searched]
-    path = directory / REGION_JSON
-    region, data = _read_json(path, "region record")
-    _check_common(inputs, path, region, fit=True)
-    _expect(path, "searched parameters", _get(region, path, "searched"), names, "the spec's")
-    inputs.register("region", path, data, "region.json: the region (region)")
+    region = read_region_directory(
+        directory,
+        inputs.spec,
+        inputs.fit,
+        reducer_identity=inputs.reducer_identity,
+        error=ReportError,
+    )
+    path = region.path
+    inputs.register("region", path, region.data, "region.json: the region (region)")
+    inputs.region = Record(region.document, path)
     npz_path = directory / REGION_NPZ
     npz = _read(npz_path, "region archive")
     _expect(
         npz_path,
         "SHA-256",
         sha256_bytes(npz),
-        _get(region, path, "npz", "sha256"),
+        _get(region.document, path, "npz", "sha256"),
         f"the one {path.name} records",
     )
     inputs.register("region.npz", npz_path, npz, "region.npz: the pair grids (region)")
-    inputs.region = region
     inputs.region_npz = _load_npz(npz_path, npz, ("pairs", "grid_fraction"))
     pairs, grids = inputs.region_npz["pairs"], inputs.region_npz["grid_fraction"]
-    count = len(names)
+    count = len(region.names)
     if (
         pairs.ndim != 2
         or pairs.shape[1:] != (2,)
@@ -558,70 +562,32 @@ def _load_region(inputs: Inputs, directory: Path) -> None:
             f"the pair grids of {count} parameters"
         )
 
-    posterior_path = directory / POSTERIOR_JSON
-    posterior, posterior_data = _read_json(posterior_path, "posterior record")
-    refuse_format(posterior, posterior_path, ReportError)
-    _check_common(inputs, posterior_path, posterior, fit=True)
-    _expect(
-        posterior_path,
-        "region SHA-256",
-        _get(posterior, posterior_path, "region", "sha256"),
-        sha256_bytes(data),
-        f"the SHA-256 of {path}",
+    posterior = read_posterior(
+        directory,
+        region,
+        inputs.spec,
+        inputs.fit,
+        reducer_identity=inputs.reducer_identity,
+        error=ReportError,
     )
-    _expect(
-        posterior_path,
-        "searched parameters",
-        _get(posterior, posterior_path, "searched"),
-        names,
-        "the spec's",
-    )
-    inert = inputs.spec.inert_control.name
-    _expect(
-        posterior_path,
-        "inert coordinate",
-        _get(posterior, posterior_path, "inert", "name"),
-        inert,
-        "the spec's inert control",
-    )
-    _expect(
-        posterior_path,
-        "inert coordinate's column",
-        _get(posterior, posterior_path, "inert", "column"),
-        len(names),
-        "the chain's last, after the searched parameters",
-    )
-    levels = _get(posterior, posterior_path, "levels")
     for level in LEVELS:
-        if not isinstance(levels, list) or not any(
-            _is_number(v) and math.isclose(v, level, abs_tol=1e-12) for v in levels
-        ):
-            raise ReportError(f"{posterior_path}: levels {levels!r} lack {level:g}")
+        if not any(math.isclose(v, level, abs_tol=1e-12) for v in posterior.levels):
+            raise ReportError(f"{posterior.path}: levels {list(posterior.levels)} lack {level:g}")
     inputs.register(
         "posterior",
-        posterior_path,
-        posterior_data,
+        posterior.path,
+        posterior.data,
         "posterior.json: the posterior's summary (region --posterior)",
     )
-    draws_path = directory / POSTERIOR_NPZ
-    draws = _read(draws_path, "posterior draws")
-    _expect(
-        draws_path,
-        "SHA-256",
-        sha256_bytes(draws),
-        _get(posterior, posterior_path, "npz", "sha256"),
-        f"the one {posterior_path.name} records",
+    inputs.register(
+        "draws",
+        posterior.draws_path,
+        posterior.draws,
+        "posterior-draws.npz: the stored draws (the retained chain, thinned when it is long)",
     )
-    chain = _load_npz(draws_path, draws, ("chain",))["chain"].astype(np.float64)
-    if chain.ndim != 3 or chain.shape[2] != len(names) + 1 or chain.shape[0] * chain.shape[1] < 1:
-        raise ReportError(
-            f"{draws_path}: a chain of shape {chain.shape} is not draws of the "
-            f"{len(names)} searched parameters and the inert coordinate"
-        )
-    inputs.register("draws", draws_path, draws, "posterior-draws.npz: the retained draws")
-    inputs.posterior = posterior
-    # The searched columns only: the last, the inert coordinate, has no shipped value.
-    inputs.draws = chain[:, :, : len(names)].reshape(-1, len(names))
+    inputs.posterior = Record(posterior.document, posterior.path)
+    inputs.summary = posterior.summary
+    inputs.draws = posterior.samples
 
 
 def _load_sensitivity(inputs: Inputs, path: Path) -> None:
@@ -819,94 +785,14 @@ def load_inputs(
 # Values computed from stored files.
 
 
-def summary_of(posterior: Mapping[str, Any]) -> Summary:
-    """The :class:`~mimic_bench.posterior.Summary` ``posterior.json`` records (its intervals and
-    correlation matrix; the histograms are not needed), for :func:`classify`.
-
-    Raises:
-        ReportError: If a value the summary needs is not a number (a missing field is refused by
-            the :class:`Record` it is read from).
-    """
-    try:
-        return _summary_of(posterior)
-    except (TypeError, ValueError) as exc:
-        if isinstance(exc, ReportError):
-            raise
-        where = getattr(posterior, "path", "posterior.json")
-        raise ReportError(
-            f"{where}: summary: not numbers where the report reads them ({exc})"
-        ) from exc
-
-
-def _summary_of(posterior: Mapping[str, Any]) -> Summary:
-    summary = posterior["summary"]
-    parameters = []
-    for entry in summary["parameters"]:
-        intervals = tuple(
-            Interval(
-                float(i["level"]),
-                tuple(float(v) for v in i["unit"]),
-                tuple(float(v) for v in i["scale_coordinate"]),
-                tuple(float(v) for v in i["physical"]),
-            )
-            for i in entry["intervals"]
-        )
-        point = (math.nan, math.nan, math.nan)
-        parameters.append(
-            ParameterSummary(
-                entry["name"],
-                entry["scale"],
-                tuple(entry["searched_range"]),
-                intervals,
-                point,
-                point,
-                None,
-                inert=entry.flag("inert"),
-            )
-        )
-    r = np.array(
-        [[math.nan if v is None else float(v) for v in row] for row in summary["correlation"]["r"]]
-    )
-    return Summary(
-        levels=tuple(float(v) for v in summary["levels"]),
-        parameters=tuple(parameters),
-        correlation=r,
-        r_threshold=float(summary["r_threshold"]),
-        strong_pairs=(),
-        pairs=(),
-        histograms=np.zeros((0, 0, 0)),
-        draws=int(summary["draws"]),
-    )
-
-
-def check_summary_rows(posterior: Record, searched: Sequence[str], inert: str) -> None:
-    """Refuse a summary whose parameter rows are not exactly the searched parameters in their
-    order, then the inert coordinate, last and marked as such (and no other row marked).
-
-    Raises:
-        ReportError: Naming the rows found and the rows expected.
-    """
-    rows = posterior["summary"]["parameters"]
-    found = [(entry["name"], entry.flag("inert")) for entry in rows]
-    expected = [*((name, False) for name in searched), (inert, True)]
-    if found != expected:
-        raise ReportError(
-            f"{posterior.path}: summary.parameters rows {found} (name, inert), not the searched "
-            f"parameters {list(searched)} in their order then the inert coordinate {inert!r}, "
-            "marked inert"
-        )
-
-
 def posterior_classes(
-    posterior: Record, width_threshold: float, r_threshold: float
+    summary: Summary, width_threshold: float, r_threshold: float
 ) -> dict[str, ParameterClass]:
     """Each summary row's classification by name (:func:`mimic_bench.posterior.classify` on the
-    summary ``posterior.json`` records): a searched parameter judged against the other searched
-    parameters only, as the benchmark judges it, and the inert coordinate against the searched
-    parameters."""
-    return {
-        entry.name: entry for entry in classify(summary_of(posterior), width_threshold, r_threshold)
-    }
+    summary ``posterior.json`` records, as :func:`mimic_bench.posterior.read_posterior` returns
+    it): a searched parameter judged against the other searched parameters only, as the benchmark
+    judges it, and the inert coordinate against the searched parameters."""
+    return {entry.name: entry for entry in classify(summary, width_threshold, r_threshold)}
 
 
 def shipped_cdf(draws: np.ndarray, shipped_unit: Sequence[float]) -> list[float]:
@@ -961,9 +847,7 @@ def _parameters_section(w: Writer, inputs: Inputs) -> None:
     header = ["parameter", "description", "reason", "searched range", "scale"]
     inert = spec.inert_control
     if posterior is not None:
-        names = [parameter.name for parameter in spec.parameters.searched]
-        check_summary_rows(posterior, names, inert.name)
-        classes = posterior_classes(posterior, inputs.width_threshold, inputs.r_threshold)
+        classes = posterior_classes(inputs.summary, inputs.width_threshold, inputs.r_threshold)
         entries = {e["name"]: e for e in posterior["summary"]["parameters"]}
         for entry in inputs.region["ranges"] or ():
             nonimp[entry["name"]] = entry
