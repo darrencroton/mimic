@@ -136,12 +136,12 @@ Rules, for each key a command needs:
   current SHA-256 (shortened), saying the stored run was made under other run-time inputs, so the
   file must be restored or a new store used (its reductions were made under the superseded
   inputs, and a reduction is not bound to the attempt that made it); the reason is also a command
-  error (``error: ...``, naming the key, in :attr:`SetRun.errors`). The command looks for such
-  keys among all it needs before any run starts, so when there is one it runs nothing: no key is
-  run or reduced (each needing it is reported ``not run``, naming the refused key), while stored
-  keys are still judged and reported (a design, its keep marks and a key's rows may still be
-  written). The
-  command exits 2, and nothing is re-run, reduced or rewritten for the key, with or without
+  error (one ``error: ...`` for the command, naming the first refused key and how many others
+  were refused, in :attr:`SetRun.errors`). The command looks for such keys among all it needs
+  before any run starts, so when there is one it runs nothing: no key is run or reduced (each
+  needing it is reported ``not run``, naming the first refused key), while stored keys are
+  still judged and reported (a design, its keep marks and a key's rows may still be written).
+  The command exits 2, and nothing is re-run, reduced or rewritten for the key, with or without
   ``--retry-failed``. A key whose attempts all failed, were ``unverified`` or were ``interrupted``
   holds no reduction, so changed inputs refuse it nothing: it follows the rules below (the
   retry it needs after the broken input is fixed), and each re-run records the current inputs.
@@ -187,8 +187,8 @@ Rules, for each key a command needs:
   key's directory is deleted or rewritten: records are written by temporary file and rename, so
   a present record that cannot be read is corruption or a transient read error;
 * a key with no record is run; a leftover ``output/<key>/`` or a ``runs/<key>/`` without a
-  ``record.json`` (confirmed absent), from an interrupted run, is removed before the key runs,
-  never trusted.
+  ``record.json`` (found absent by the command's one lookup of the key), from an interrupted run,
+  is removed before the key runs, never trusted.
 
 Each key is run at most once per command, by one worker, so two workers never write the same
 ``output/<key>/``. A finished run is verified by :func:`verify_stored_run` (every check
@@ -2104,10 +2104,11 @@ class StoreCommand:
         A readable record whose latest attempt records other run-time inputs than the command's
         and of which any attempt passed (:meth:`_refused_run_inputs`) refuses its key and halts
         the runner (:meth:`_halt`), so that no key is run or reduced when the command will exit 2
-        on such a key, whatever order the keys are processed in. Its reason, naming the key, is a
-        command error; the keys are then processed as usual: each refused key is reported with
-        its changed roles, each key that needs a run or a reduction is reported ``not run``, and
-        stored keys are judged and reported.
+        on such a key, whatever order the keys are processed in. The refusal is one command error:
+        the first refused key's reason, naming that key and how many others were refused. The
+        keys are then processed as usual: each refused key is reported with its own changed roles,
+        each key that needs a run or a reduction is reported ``not run``, and stored keys are
+        judged and reported.
         """
         for key in dict.fromkeys(entry.key for entry in planned):
             record, problem = load_record(self.store, key)
@@ -2117,7 +2118,10 @@ class StoreCommand:
             changes = self._refused_run_inputs(record)
             if changes:
                 self._refused[key] = _run_inputs_refusal(changes)
-                self._halt(f"{self._refused[key]} (run key {key})")
+        if self._refused:
+            first, *others = self._refused
+            more = f" and {len(others)} other run keys" if others else ""
+            self._halt(f"{self._refused[first]}; refused: run key {first}{more}")
 
     def failed_here(self, record: Mapping[str, Any]) -> bool:
         """Whether a key failed for this command, judged from its latest attempt only: that
@@ -2337,13 +2341,10 @@ class StoreCommand:
 
         ``record`` None is a key whose ``record.json`` the command's one lookup
         (:meth:`classify`, under the store lock) found absent: a leftover run directory is cleared
-        first. A record whose attempts cannot be read (:func:`malformed_record`) is never run here
-        (:meth:`process` reports it failed); this refuses it again, writing nothing."""
+        first. A record given here has readable attempts: :meth:`process` has already reported a
+        record whose attempts cannot be read (:func:`malformed_record`) failed, and every record
+        that reaches this function comes through it."""
         key = planned.key
-        if record is not None:
-            malformed = malformed_record(self.store, key, record)
-            if malformed is not None:
-                return Outcome(key, "failed", [f"{key}: {malformed}"])
         messages = [f"{key}: {reason}"] if reason else []
         if self.runner.reason is not None:
             return Outcome(key, "failed", [*messages, f"{key}: not run: {self.runner.reason}"])
@@ -2825,10 +2826,10 @@ def run_round(
         StoreError, TreeLayoutError, RunFileError, CaptureError, StatisticError: If a check
             before the first run fails or an argument is unusable.
     """
-    check_run_arguments(workers, timeout_s, None)
     sets = tuple(sets)
+    keeps = [entry.keep for entry in sets if entry.keep is not None]
+    check_run_arguments(workers, timeout_s, min(keeps, default=None))
     for entry in sets:
-        check_run_arguments(workers, timeout_s, entry.keep)
         if entry.design is None:
             if len(sets) > 1:
                 raise RoundSetError(

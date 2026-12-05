@@ -11,8 +11,8 @@ touched tree file, a sleep), for every run or for one run key only, so each rule
 
 :class:`TestGoldenRunKeys` and :class:`TestRunSetUnchanged` compare run keys, and the files and
 results a set run alone writes, with literals recorded before ``run_round`` was added;
-:class:`TestRunRound` shows a multi-set round running each key once, crediting a shared key to its
-first set, and its refusals, failures and interruption.
+:class:`TestRunRound` shows a multi-set round equal to the same sets run one after another, each
+key run once, and its refusals, failures and interruption.
 
 With Mimic, :class:`TestStoreWithMimic` fills a two-run store on mini-Millennium with this
 repository's ``./mimic`` and runs the command again to show both runs reused. It skips, with the
@@ -1892,10 +1892,29 @@ class TestUnreadableRecords(InProcessStoreCase):
         status, out, err = self.command()
         self.assertEqual(status, 2, out + err)
         self.assertIn(f"{bad}: {store_module.RUN_INPUTS_CHANGED}: ", out)
-        errors = [line for line in out.splitlines() if line.startswith("error: ")]
-        self.assertTrue(any(bad in line for line in errors), errors)  # names the refused key
         self.assertEqual(self.snapshot(directory), before)
         self.assertEqual(self.runs_logged(), runs)
+
+    def test_a_rounds_unreadable_diagnosis_survives_into_the_failure_reason(self):
+        """The dispatch lookup of a key fails once (EMFILE) and the key fails as an unreadable
+        record; the benchmark's later reading of the record succeeds. The reason it records keeps
+        the round's diagnosis, the record named relative to the store, not the record's own
+        ``verified`` latest attempt."""
+        from mimic_bench.benchmark import _failure_reason
+
+        self.command()
+        bad = self.keys()[0]
+        with self.failed_read(bad, 2) as raised:
+            ran = run_named_set(self.spec(), "test", workers=1, report=lambda _: None)
+        self.assertEqual(raised, [self.store / "runs" / bad / "record.json"])
+        self.assertEqual(ran.keys[bad].outcome, store_module.KEY_FAILED)
+        self.assertEqual(self.record(bad)["status"], "verified")  # the later reading succeeds
+        reason = _failure_reason(self.store, bad, ran.keys[bad].reason)
+        self.assertTrue(
+            reason.startswith(f"{UNREADABLE_RECORD}: runs/{bad}/record.json (it cannot be read: "),
+            reason,
+        )
+        self.assertNotIn(str(self.store), reason)
 
     def test_an_operating_system_refusal_to_read_the_record_is_a_failed_key(self):
         """A ``record.json`` the operating system refuses to read (permission denied, a link
@@ -2646,6 +2665,22 @@ class TestRunTimeInputs(InProcessStoreCase):
         self.assertIn(store_module.RUN_INPUTS_CHANGED, result.keys[key].reason)
         self.assertEqual(result.sets["r-a"].errors, result.errors)
         self.assertEqual(self.runs_logged(), runs)
+
+    def test_two_refused_keys_give_one_command_error(self):
+        """Both stored keys refused for the same edit: each is reported with its reason, and the
+        command has one error, naming the first refused key and the one other."""
+        self.assertEqual(self.command()[0], 0)
+        first, second = (entry.key for entry in self.planned())
+        self.edit_info("omega_matter: 0.25", "omega_matter: 0.26")
+        status, out, err = self.command()
+        self.assertEqual(status, 2, out + err)
+        for key in (first, second):
+            self.assertIn(f"{key}: {store_module.RUN_INPUTS_CHANGED}: ", out)
+        [error] = [line for line in out.splitlines() if line.startswith("error: ")]
+        self.assertTrue(error.startswith(f"error: {store_module.RUN_INPUTS_CHANGED}: "), error)
+        self.assertIn(first, error)
+        self.assertNotIn(second, error)
+        self.assertIn(" 1 other", error)
 
     def test_a_refused_key_starts_no_further_run_in_a_partly_run_set(self):
         """With one key's run directory gone and the file edited, the refused key halts the
@@ -4053,14 +4088,32 @@ class TestRunRound(InProcessStoreCase):
         lines = path.read_text().splitlines() if path.exists() else []
         return [Path(line).parent.name for line in lines]
 
-    def test_known_good_each_key_runs_once_with_the_rounds_rows(self):
-        """A round of the three sets on a fresh store runs each of the four keys once, records
-        every ``(set, row)`` of the round mapping to each key, and credits a shared key to the
-        first set that maps to it (reused in a later one)."""
+    def test_known_good_each_key_runs_once_and_the_store_equals_set_by_set_runs(self):
+        """Set by set (``store_proposed_set`` then a one-set ``run_round``, in canonical order,
+        on a fresh store) and as one round (on another fresh store at the same path), under a
+        fixed clock: both run each of the four keys once, every file of the two stores (records
+        with their rows, reductions, run files, logs, designs, the manifest and the hash cache) is
+        equal byte for byte, and each set's result equals its one-set round's."""
         spec = self.spec()
         keys = self.point_keys(spec)
-        result = self.run_round(spec, self.round_sets(spec), reuse_failures=True)
+        quiet = lambda _: None  # noqa: E731
+        with fixed_clock():
+            by_set = {}
+            for entry in self.round_sets(spec):
+                store_module.store_proposed_set(
+                    spec, entry.name, entry.design, entry.provenance, quiet
+                )
+                by_set[entry.name] = run_named_set(
+                    spec, entry.name, reuse_failures=True, report=quiet, **ROUND_ARGUMENTS
+                )
+            self.assertEqual(sorted(self.logged_keys()), sorted(keys.values()))
+            set_by_set = tree_bytes(self.store)
+            self.store.rename(self.base / "store-by-set")
+            (self.root / FAKE_MIMIC_RUNS).unlink()
+            result = self.run_round(spec, self.round_sets(spec), reuse_failures=True)
         self.assertEqual(sorted(self.logged_keys()), sorted(keys.values()))
+        self.assertEqual(tree_bytes(self.store), set_by_set)
+        self.assertEqual(dict(result.sets), by_set)
         self.assertEqual(list(result.sets), ["r-a", "r-b", "r-c"])
         # Worked out by hand from the layout: each key's rows over the round, sorted.
         rows = {
@@ -4079,7 +4132,7 @@ class TestRunRound(InProcessStoreCase):
         self.assertTrue(all(o.outcome == "verified" for o in result.keys.values()))
         self.assertEqual(result.status, 0)
         outcome = {
-            name: {k: o.outcome for k, o in run.keys.items()} for name, run in result.sets.items()
+            name: {k: o.outcome for k, o in run.keys.items()} for name, run in by_set.items()
         }
         self.assertEqual(
             outcome,
@@ -4245,27 +4298,52 @@ class TestRunRound(InProcessStoreCase):
         self.assertEqual(result.keys[keys["F3"]].outcome, "failed")
         self.assertEqual(result.status, 2)
 
-    def test_known_bad_a_shared_key_that_fails_runs_once(self):
+    def test_known_bad_a_shared_key_that_fails_runs_once_unlike_set_by_set_runs(self):
         """F1 (in ``r-a`` and ``r-b``) fails, in two ways: its run exits 1 (``exit1``, recorded
         ``unverified``), or its reduction fails (``bad_unit``, recorded ``failed`` with
         ``failed_reduction``). Each way, the round processes it once, reports it failed in both
         sets with ``r-a``'s reason (``r-c`` stays OK) and records the round's rows of F1 (worked by
-        hand: ``r-a-0001`` and ``r-b-0000``)."""
+        hand: ``r-a-0001`` and ``r-b-0000``). Set by set, the stated differences, worked by hand
+        from the store's rules:
+
+        * ``exit1`` without ``reuse_failures``: ``r-b`` re-runs it (two runs, two attempts) and
+          adds its row; with ``reuse_failures``: one run, ``r-b`` adds no row (``r-a-0001`` only)
+          and its reason ends ``reused as a failure, not re-run``;
+        * ``bad_unit`` under either ``reuse_failures``: one run, ``r-b`` skips it as failed, adds
+          no row, and its reason ends ``skipped, --retry-failed re-runs it``.
+        """
         spec = self.spec()
         keys = self.point_keys(spec)
         both = [["r-a", "r-a-0001"], ["r-b", "r-b-0000"]]
-        # Per fault: the round's recorded status and reason text.
+        first = [["r-a", "r-a-0001"]]
+        reused = "reused as a failure, not re-run"
+        skipped = "skipped, --retry-failed re-runs it"
+        # Per fault: the round's recorded status and reason text, then per reuse_failures the
+        # set-by-set runs (and attempts), record rows and the end of r-b's reason (None: neither).
         faults = {
-            "exit1": ("unverified", "exit status 1"),
-            "bad_unit": ("failed", "reduction failed"),
+            "exit1": (
+                "unverified",
+                "exit status 1",
+                {False: (2, both, None), True: (1, first, reused)},
+            ),
+            "bad_unit": (
+                "failed",
+                "reduction failed",
+                {False: (1, first, skipped), True: (1, first, skipped)},
+            ),
         }
-        for fault, (status, text) in faults.items():
+        quiet = lambda _: None  # noqa: E731
+
+        def fresh_store(label: str) -> None:
+            if self.store.exists():
+                self.store.rename(self.base / f"store-{label}")
+            log = self.root / FAKE_MIMIC_RUNS
+            if log.exists():
+                log.unlink()
+
+        for fault, (status, text, by_reuse) in faults.items():
             with self.subTest(fault=fault):
-                if self.store.exists():
-                    self.store.rename(self.base / f"store-before-{fault}")
-                log = self.root / FAKE_MIMIC_RUNS
-                if log.exists():
-                    log.unlink()
+                fresh_store(f"before-{fault}")
                 self.mode(f"{fault}@{keys['F1']}")
                 result = self.run_round(spec, self.round_sets(spec))
                 self.assertEqual(self.logged_keys().count(keys["F1"]), 1)
@@ -4281,6 +4359,31 @@ class TestRunRound(InProcessStoreCase):
                     {name: run.status for name, run in result.sets.items()},
                     {"r-a": 2, "r-b": 2, "r-c": 0},
                 )
+            for reuse_failures, (runs, rows, ending) in by_reuse.items():
+                with self.subTest(fault=fault, reuse_failures=reuse_failures):
+                    fresh_store(f"{fault}-{reuse_failures}")
+                    by_set = {}
+                    for entry in self.round_sets(spec)[:2]:
+                        store_module.store_proposed_set(
+                            spec, entry.name, entry.design, entry.provenance, quiet
+                        )
+                        by_set[entry.name] = run_named_set(
+                            spec,
+                            entry.name,
+                            reuse_failures=reuse_failures,
+                            report=quiet,
+                            **ROUND_ARGUMENTS,
+                        )
+                    self.assertEqual(self.logged_keys().count(keys["F1"]), runs)
+                    self.assertEqual(len(self.record(keys["F1"])["attempts"]), runs)
+                    self.assertEqual(self.record(keys["F1"])["rows"], rows)
+                    later = by_set["r-b"].keys[keys["F1"]]
+                    self.assertEqual(later.outcome, "failed")
+                    if ending is None:
+                        self.assertNotIn(reused, later.reason)
+                        self.assertNotIn(skipped, later.reason)
+                    else:
+                        self.assertTrue(later.reason.endswith(ending), later.reason)
 
     def test_known_bad_an_exception_processing_a_key_is_that_keys_failure(self):
         """A Python exception raised while F2 is processed fails F2 only (``r-b``), the round

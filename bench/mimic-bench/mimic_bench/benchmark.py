@@ -384,8 +384,10 @@ from mimic_bench.store import (
     KEY_FAILED,
     KEY_REUSED,
     KEY_VERIFIED,
+    RECORD,
     RUN_TIMEOUT_S,
     RUNS,
+    UNREADABLE_RECORD,
     PlannedKeysChanged,
     RoundSet,
     RoundSetError,
@@ -1824,7 +1826,13 @@ def _failure_reason(store: Path, key: str, fallback: str | None) -> str:
     runs/<key>/record.json`` or ``malformed run record: runs/<key>/record.json`` reason
     (:func:`mimic_bench.store.unreadable_record`, :func:`mimic_bench.store.malformed_record`),
     the record named relative to the store, so the reason ``benchmark.json`` records is the same
-    however the store's path is spelled."""
+    however the store's path is spelled. A key the round itself failed as an unreadable record
+    (``fallback`` is the store's reason for it, the store spelled as here) keeps that diagnosis,
+    whatever this later reading of the record finds."""
+    diagnosed = f"{key}: {UNREADABLE_RECORD}: {Path(store) / RUNS / key / RECORD} ("
+    if fallback is not None and fallback.startswith(diagnosed):
+        problem = fallback[len(diagnosed) :].split("); ", 1)[0]
+        return unreadable_record(store, key, problem, relative=True)
     record, problem = load_record(store, key)
     if problem is not None:
         return unreadable_record(store, key, problem, relative=True)
