@@ -31,9 +31,10 @@ The bump rule. Bump a version when an edit to a listed file would give a differe
 reduction, column or score, or a different identity document, for the same inputs; a docstring,
 comment, formatting or behaviour-neutral refactor edit bumps nothing. A file listed under two
 identities bumps each identity whose output the edit moves. A reducer-set bump also re-records the
-literals of ``tests/test_store.py``'s ``TestRunSetUnchanged`` (``RUN_SET_FILES``, and
-``RUN_SET_RESULTS_SHA256`` if a summary moves), since the stored reduction file names carry the
-reducer-set identity.
+literals of ``tests/test_store.py``'s ``TestRunSetUnchanged``: the reduction file names and the
+``record.json`` digests in ``RUN_SET_FILES``, and ``RUN_SET_RESULTS_SHA256``, since the stored
+reduction file names carry the reducer-set identity and each result summary's ``planned_with``
+holds it.
 
 The guard. Each row also records the file's source fingerprint: the SHA-256 of ``ast.unparse`` of
 the file's parsed source with every bare string-expression statement removed (docstrings and

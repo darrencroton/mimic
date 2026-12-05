@@ -53,6 +53,7 @@ from common import (  # noqa: E402
     FAKE_MIMIC_RUNS,
     fake_calibration_mimic_script,
     fake_mimic_root,
+    in_process_mimic,
     module_tmp_path,
     tmp_path,
     write_proposed_design,
@@ -152,7 +153,8 @@ class ReportCase(unittest.TestCase):
     def setUpClass(cls):
         if not _BUILT:
             before = set(vars(cls))
-            cls.build()
+            with in_process_mimic():
+                cls.build()
             _BUILT.update({k: v for k, v in vars(cls).items() if k not in before})
         for name, value in _BUILT.items():
             setattr(cls, name, value)

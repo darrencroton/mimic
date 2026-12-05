@@ -54,6 +54,7 @@ from common import (  # noqa: E402
     class_tmp_path,
     fake_calibration_mimic_script,
     fake_mimic_root,
+    in_process_mimic,
     malform_record,
     write_proposed_design,
 )
@@ -130,6 +131,7 @@ class RescoreCase(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
+        cls.enterClassContext(in_process_mimic())
         cls.base = class_tmp_path(cls)
         raw = raw_mini_spec()
         raw["store"] = str(cls.base / "store")

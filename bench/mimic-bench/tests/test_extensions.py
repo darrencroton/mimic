@@ -37,6 +37,7 @@ from common import (  # noqa: E402
     assert_approx,
     fake_calibration_mimic_script,
     fake_mimic_root,
+    in_process_mimic,
     tmp_path,
     write_synthetic_output,
 )
@@ -1325,6 +1326,7 @@ class TestRunCommand(unittest.TestCase):
     """The run command carries the outside kind through the store, and refuses a bad file."""
 
     def setUp(self):
+        self.enterContext(in_process_mimic())
         self.base = tmp_path(self)
 
     def command(self, raw: dict, root: Path | None = None):

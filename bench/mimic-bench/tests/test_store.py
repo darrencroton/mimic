@@ -28,6 +28,7 @@ import io
 import json
 import math
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -42,11 +43,13 @@ from unittest import mock
 
 import h5py
 import numpy as np
+import scipy
 import yaml
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
+import common  # noqa: E402
 import mimic_bench.cli as cli  # noqa: E402
 import mimic_bench.design as design_module  # noqa: E402
 import mimic_bench.environment as environment_module  # noqa: E402
@@ -61,13 +64,16 @@ from common import (  # noqa: E402
     design_units,
     fake_calibration_mimic_script,
     fake_mimic_root,
+    in_process_mimic,
     malform_record,
+    real_mimic,
     require_mimic_executable,
     tmp_path,
     use_horizontal_fixture,
     write_proposed_design,
 )
 from mimic_bench.calibration_spec import load_calibration_spec  # noqa: E402
+from mimic_bench.capture import CaptureRunner  # noqa: E402
 from mimic_bench.design import (  # noqa: E402
     SobolDesignError,
     parse_sobol_design,
@@ -220,6 +226,16 @@ class StoreCase(unittest.TestCase):
         return plan_runs(spec, template, sobol_design(spec, "test"), executable, inputs)
 
 
+class InProcessStoreCase(StoreCase):
+    """A :class:`StoreCase` whose fake ``./mimic`` runs in-process
+    (:func:`common.in_process_mimic`), for the classes whose time is process starts; a test that
+    sleeps or signals restores the real runner (:func:`common.real_mimic`)."""
+
+    def setUp(self):
+        super().setUp()
+        self.enterContext(in_process_mimic())
+
+
 class TestRunKey(StoreCase):
     """The run key's fields, its stability, and what changes it."""
 
@@ -370,7 +386,7 @@ class TestRunFiles(StoreCase):
         self.check_stored_run_files(store)
 
 
-class TestStoreRules(StoreCase):
+class TestStoreRules(InProcessStoreCase):
     """Layout, reuse, re-runs, deletion and keep."""
 
     def test_every_record_carries_every_field_the_plan_gives(self):
@@ -605,6 +621,7 @@ class TestStoreRules(StoreCase):
         self.assertIn("exit status 1", out)
 
     def test_a_run_past_its_timeout_is_killed_and_failed(self):
+        self.enterContext(real_mimic())
         self.mode("sleep")
         started = time.monotonic()
         status, out, _ = self.command("--timeout-s", "1")
@@ -1395,7 +1412,7 @@ class TestMalformedRecords(StoreCase):
         self.assertEqual(store_module.latest_status(good), "verified")
 
 
-class TestUnreadableRecords(StoreCase):
+class TestUnreadableRecords(InProcessStoreCase):
     """A ``record.json`` that exists but cannot be read is a failed key, named, never re-run (with
     or without --retry-failed), the key's directory unchanged, the command exiting 2: only a
     confirmed-absent record is a partial run, cleared and run."""
@@ -1587,7 +1604,7 @@ class TestUnreadableRecords(StoreCase):
         self.assertIsNotNone(store_module.read_record(self.store, bad))
 
 
-class TestFailedKeys(StoreCase):
+class TestFailedKeys(InProcessStoreCase):
     """A key that failed for the command is skipped (exit 2) unless --retry-failed re-runs it;
     kept output is verified again before it is reduced."""
 
@@ -1940,7 +1957,7 @@ NOT_DATA_FILES = (
 metadata, test files and hidden files."""
 
 
-class TestRunTimeInputs(StoreCase):
+class TestRunTimeInputs(InProcessStoreCase):
     """The files a run reads that its key does not hash: ``simulation_info.yaml`` (by its parsed
     content) and the model package's data files (by their bytes). Each new attempt records them
     under ``run_inputs``; a key whose latest attempt records other ones is a failed key, named,
@@ -3275,9 +3292,9 @@ FIXED_UTC = "2026-01-01T00:00:00+00:00"
 
 RUN_SET_FILES = {
     "designs/prop-a.csv": "aed026fc30a88309370285f6ee864911fb6b5a3b32ba2ad2f902299d6c308c41",
-    "designs/prop-a.json": "8fe9890eb6bbf8f3ccf795ee1c88bb3d620b89b24acafb28fc748441a062827b",
+    "designs/prop-a.json": "55071df7582bd55637c52264f46e928cf8c9b7ffc2252cc91d8f76b48f786736",
     "designs/test.csv": "3d67ce220781c06f549f0a67e39c2bc1e3e790d9591b347d960c33f0745d3194",
-    "designs/test.json": "6f23f973d21faadfe80f610a6ce5ee82d3ab95159cf8ad07209c87d7b8d898e5",
+    "designs/test.json": "6639e2e6974b6ca4f0b3832734a97bcb6e375633516d9180c06edf0d2022721a",
     "runs/127f8eb7ceb89288ad238bd6b69f464511c8d7f4eef39f52824920fae5bfd422/mimic.log": (
         "d916e18c140ccee6b44236fb00d55c8b3d92c5a3313cca35c02452b7ea179add"
     ),
@@ -3319,7 +3336,8 @@ RUN_SET_FILES = {
     ),
 }
 """Per file :func:`run_set_fingerprint`'s store holds, the SHA-256 of its bytes with the test
-directory's path replaced by ``<DIR>``, recorded once under :func:`portable_from_unit`."""
+directory's path replaced by ``<DIR>`` and the numpy and scipy versions by ``<version>``, recorded
+once under :func:`portable_from_unit`."""
 
 RUN_SET_RESULTS_SHA256 = "cc7943dd05968de93c1fcd7e23825ae31c4cf4b58998558e4f967360cf423586"
 """The SHA-256 of the canonical JSON (sorted keys, no spaces) of :func:`run_set_fingerprint`'s
@@ -3414,9 +3432,10 @@ class TestRunSetUnchanged(StoreCase):
     reduction fails (``reuse_failures``), then ``prop-a`` again with ``retry_failed`` (the fresh key
     re-run and verified). The comparison, stated here: each file under ``runs/`` and ``designs/``,
     with the test directory's path replaced by ``<DIR>`` (it is in the run files, logs and
-    messages), hashes to the recorded SHA-256; the manifest lists exactly those paths, sorted,
-    each with the SHA-256 of the file's actual bytes (so its bytes are the ones the recorded
-    store's manifest had at this path); and the three results' summaries hash as recorded.
+    messages) and the numpy and scipy versions (the designs' provenance) by ``<version>``, hashes
+    to the recorded SHA-256; the manifest lists exactly those paths, sorted, each with the SHA-256
+    of the file's actual bytes (so its bytes are the ones the recorded store's manifest had at this
+    path); and the three results' summaries hash as recorded.
     """
 
     def setUp(self):
@@ -3438,8 +3457,12 @@ class TestRunSetUnchanged(StoreCase):
         }
         marker = str(directory).encode()
 
+        libraries = re.compile(rb'("(?:numpy|scipy)": )"[^"]*"')
+
         def normalise(data: bytes) -> bytes:
-            return data.replace(marker, b"<DIR>")
+            """``data`` with the test directory and the numpy and scipy versions (in the designs'
+            provenance) replaced, so the digests hold on every platform and library version."""
+            return libraries.sub(rb'\1"<version>"', data.replace(marker, b"<DIR>"))
 
         def summary(result) -> dict:
             return {
@@ -3497,6 +3520,25 @@ class TestRunSetUnchanged(StoreCase):
         self.assertEqual(listed, sorted(RUN_SET_FILES))
         self.assertEqual(results, RUN_SET_RESULTS_SHA256)
 
+    def test_known_good_in_process_runs_write_what_subprocess_runs_wrote(self):
+        """The equivalence control: the same sequence under the in-process runner writes the
+        recorded files, manifest and results (logs and records included)."""
+        self.enterContext(in_process_mimic())
+        files, listed, results = self.run_set_fingerprint(self.base / "fixed")
+        self.assertEqual(files, RUN_SET_FILES)
+        self.assertEqual(listed, sorted(RUN_SET_FILES))
+        self.assertEqual(results, RUN_SET_RESULTS_SHA256)
+
+    def test_known_good_the_goldens_hold_on_other_library_versions(self):
+        with (
+            mock.patch.object(np, "__version__", "9.9.9"),
+            mock.patch.object(scipy, "__version__", "9.9.9"),
+        ):
+            files, listed, results = self.run_set_fingerprint(self.base / "fixed")
+        self.assertEqual(files, RUN_SET_FILES)
+        self.assertEqual(listed, sorted(RUN_SET_FILES))
+        self.assertEqual(results, RUN_SET_RESULTS_SHA256)
+
     def test_known_bad_a_changed_record_is_seen(self):
         """The comparison can fail: a record written with one extra field changes the digests of
         the three records and nothing else."""
@@ -3513,7 +3555,7 @@ class TestRunSetUnchanged(StoreCase):
         self.assertEqual(results, RUN_SET_RESULTS_SHA256)
 
 
-class TestRunRound(StoreCase):
+class TestRunRound(InProcessStoreCase):
     """``run_round``: several proposed sets checked, stored and run as one round under one lock.
 
     The round's three sets, in this canonical order: ``r-a`` at (u0, F1), ``r-b`` at (F1, F2, F2)
@@ -3946,6 +3988,7 @@ class TestRunRound(StoreCase):
         """F2 sleeps; once all four runs have started, SIGINT arrives. The round is interrupted:
         every set's status is 2 and ``interrupted`` set (none reported complete), F2's record
         says interrupted, the lock is gone and the SIGINT handler is restored."""
+        self.enterContext(real_mimic())
         spec = self.spec()
         keys = self.point_keys(spec)
         self.mode(f"sleep@{keys['F2']}")
@@ -3991,6 +4034,66 @@ class TestRunRound(StoreCase):
             self.assertIsNot(handler, before)
             self.assertTrue(callable(handler))
         self.assertIs(signal.getsignal(signal.SIGINT), before)
+
+
+class TestInProcessMimic(StoreCase):
+    """The in-process runner (:func:`common.in_process_mimic`) on a fake root: a halted runner
+    starts no run, an exception is a non-zero return code, a sleeping root is refused, and an
+    executable that is not a fake is launched for real."""
+
+    def start(self, runner, executable: str = "./mimic"):
+        """``runner.start`` of the fake root's run file, its log in the root's ``start.log``."""
+        run_file = self.base / "run.yaml"
+        with (self.root / "start.log").open("wb") as log:
+            return runner.start(
+                [executable, "-q", str(run_file)],
+                cwd=self.root,
+                stdout=log,
+                stderr=subprocess.STDOUT,
+            )
+
+    def test_a_halted_runner_starts_no_fake_run(self):
+        runner = CaptureRunner()
+        runner.halt("stopped", kill=False)
+        with (
+            in_process_mimic(),
+            mock.patch.object(common, "run_fake_mimic") as fake,
+            mock.patch.object(subprocess, "Popen") as popen,
+        ):
+            self.assertIsNone(self.start(runner))
+        fake.assert_not_called()
+        popen.assert_not_called()
+        self.assertEqual(self.runs_logged(), 0)
+
+    def test_an_exception_in_the_fake_is_a_non_zero_return_code(self):
+        runner = CaptureRunner()
+        with (
+            in_process_mimic(),
+            mock.patch.object(common, "run_fake_mimic", side_effect=KeyError("run")),
+        ):
+            process = self.start(runner)
+        self.assertNotEqual(process.returncode, 0)
+        self.assertEqual(process.wait(timeout=1), process.returncode)
+        self.assertIn("KeyError", (self.root / "start.log").read_text())
+        self.assertEqual(runner._running, set())
+
+    def test_a_root_that_sleeps_is_refused(self):
+        for mode in ("sleep", "sleep@abc"):
+            with self.subTest(mode=mode):
+                self.mode(mode)
+                with in_process_mimic(), self.assertRaises(RuntimeError):
+                    self.start(CaptureRunner())
+                self.assertEqual(self.runs_logged(), 0)
+
+    def test_an_executable_that_is_not_a_fake_is_launched_for_real(self):
+        script = self.root / "other"
+        script.write_text("#!/bin/sh\nexit 7\n")
+        script.chmod(0o755)
+        runner = CaptureRunner()
+        with in_process_mimic():
+            process = self.start(runner, "./other")
+        self.assertEqual(process.wait(timeout=30), 7)
+        self.assertIsInstance(process, subprocess.Popen)
 
 
 class TestStoreWithMimic(unittest.TestCase):

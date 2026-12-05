@@ -47,7 +47,7 @@ make clean                    # Remove build artifacts
 make tests                    # Core suite: check-docs, validate-modules, then unit/integration/scientific
 make tests summary            # Same, showing only warnings/failures/skips/outcomes
 make tests-converter          # Converter self-tests (~6 min); manual, not part of make tests
-make tests-bench              # Bench self-tests (about 9 min); manual, not part of make tests
+make tests-bench              # Bench self-tests (about 5 min); manual, not part of make tests
 ```
 
 **MODEL/SIMULATION invariant (footgun):** Mimic builds one model set and one simulation package at a time. Use the **same** `MODEL=` and `SIMULATION=` for `generate`, `validate-modules`, tests, and `make` — mixing selectors produces silently inconsistent output. Missing packages fail loudly (`Unknown MODEL` / `Unknown SIMULATION`). Defaults are `sage16` / `mini-millennium`.

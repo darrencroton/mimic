@@ -56,6 +56,7 @@ from common import (  # noqa: E402
     class_tmp_path,
     fake_calibration_mimic_script,
     fake_mimic_root,
+    in_process_mimic,
     malform_record,
     require_mimic_executable,
     save_fixture_emulator,
@@ -1067,6 +1068,9 @@ def write_region_directory(
 class BenchmarkCase(unittest.TestCase):
     """A fake Mimic root with the test spec, a fixture emulator, a fit and a region directory.
 
+    The fake ``./mimic`` runs in-process (:func:`common.in_process_mimic`): these classes launch it
+    hundreds of times.
+
     The fixture emulator records training set ``fixture`` with training identity
     :data:`FIXTURE_TRAINING` and is fitted to analytic functions, so no stored run gives it
     training data: the training identity its sets give now under the current code (what
@@ -1131,6 +1135,7 @@ class BenchmarkCase(unittest.TestCase):
     """The spec's box ``(first, last)``, or None for the test spec's own (files 0-7)."""
 
     def setUp(self):
+        self.enterContext(in_process_mimic())
         self.base = tmp_path(self)
         raw = raw_mini_spec()
         raw["store"] = str(self.base / "store")

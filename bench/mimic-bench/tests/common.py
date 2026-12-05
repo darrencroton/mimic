@@ -11,6 +11,10 @@ import what they need from here. It holds what a shared fixture module would:
   stand-in Mimic root carrying a calibration spec's files (:func:`add_calibration_files`) for the
   tests that must run without them; :func:`fake_calibration_mimic_script` is a ``./mimic`` for it
   that writes a synthetic verified output (:func:`run_fake_mimic`).
+* :func:`in_process_mimic` runs such a fake in the calling thread instead of as a subprocess (a
+  process start costs more than the run), for the classes that launch it hundreds of times;
+  :func:`real_mimic` restores the real runner for a test that sleeps, signals or checks process
+  groups.
 * :func:`use_horizontal_fixture` points a fake root's simulation at a copy of the committed
   ``horizontal_hdf5`` fixture (:data:`HORIZONTAL_FIXTURE`), for the tree-file and input-hash tests.
 * :func:`assert_approx` compares numbers to a relative and an absolute tolerance, whichever is
@@ -29,13 +33,17 @@ import what they need from here. It holds what a shared fixture module would:
 """
 
 import hashlib
+import io
 import json
 import os
 import shutil
 import sys
 import tempfile
+import traceback
 import unittest
 from pathlib import Path
+from typing import TextIO
+from unittest import mock
 
 import h5py
 import numpy as np
@@ -43,7 +51,12 @@ import yaml
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from mimic_bench.capture import CaptureError, TreeLayoutError, tree_files  # noqa: E402
+from mimic_bench.capture import (  # noqa: E402
+    CaptureError,
+    CaptureRunner,
+    TreeLayoutError,
+    tree_files,
+)
 from mimic_bench.statistics import HELPER_DIRECTORY, HELPER_MODULES  # noqa: E402
 
 BENCH_DIR = Path(__file__).resolve().parents[1]
@@ -243,8 +256,14 @@ def _fake_galaxies(seed: int, scale: float, count: int = 400) -> np.ndarray:
     return galaxies
 
 
-def run_fake_mimic(arguments: list[str]) -> int:
-    """Act as ``./mimic -q <run file>`` in a fake root (the working directory): write an output.
+def run_fake_mimic(
+    arguments: list[str], root: Path | None = None, out: TextIO | None = None
+) -> int:
+    """Act as ``./mimic -q <run file>`` in a fake ``root``: write an output.
+
+    ``root`` defaults to the working directory and ``out`` (where the log line goes) to standard
+    output, as the subprocess entry uses them; the in-process runner (:func:`in_process_mimic`)
+    passes both, so a run changes no process-global state and runs in a thread pool.
 
     The output is what a verified Mimic run writes, in Mimic's layout
     (:func:`write_synthetic_output`): a master file with ``RunProperties`` (``ModelName``,
@@ -268,7 +287,7 @@ def run_fake_mimic(arguments: list[str]) -> int:
     run_file = Path(arguments[-1])
     data = run_file.read_bytes()
     document = yaml.load(data.decode("utf-8"), Loader=yaml.BaseLoader)
-    root = Path.cwd()
+    root = Path.cwd() if root is None else Path(root)
     mode_path = root / FAKE_MIMIC_MODE
     mode = mode_path.read_text().strip() if mode_path.exists() else ""
     fault, _, target = mode.partition("@")
@@ -276,7 +295,9 @@ def run_fake_mimic(arguments: list[str]) -> int:
         mode = fault if target in str(run_file) else ""
     with (root / FAKE_MIMIC_RUNS).open("a") as log:
         log.write(f"{run_file}\n")
-    print(f"fake mimic: {run_file} (mode {mode or 'none'})")
+    print(
+        f"fake mimic: {run_file} (mode {mode or 'none'})", file=sys.stdout if out is None else out
+    )
     if mode == "sleep":
         import time
 
@@ -332,6 +353,68 @@ def run_fake_mimic(arguments: list[str]) -> int:
     }
     (output / "metadata" / "version_info.json").write_text(json.dumps(version_info, indent=2))
     return 0
+
+
+FAKE_MARKER = b"from common import run_fake_mimic"
+"""The text every fake ``./mimic`` script holds (:func:`fake_calibration_mimic_script` and the
+fixed script of the golden tests); any other executable is launched for real."""
+
+_REAL_START = CaptureRunner.start
+
+
+class _FinishedRun:
+    """A stand-in for a finished ``Popen``: ``returncode`` and a ``wait`` that returns it."""
+
+    def __init__(self, returncode: int) -> None:
+        self.returncode = returncode
+
+    def wait(self, timeout: float | None = None) -> int:
+        return self.returncode
+
+
+def _start_in_process(runner: CaptureRunner, arguments, **options):
+    """:meth:`CaptureRunner.start` that runs a fake ``./mimic`` in the calling thread.
+
+    A halted runner returns ``None`` first, under its lock, as the real one does. A root whose
+    ``./mimic`` is not a fake (its first 4 KiB lack :data:`FAKE_MARKER`) goes to the real start.
+    The run is never registered in the runner's running set, so ``halt`` cannot signal it; its log
+    line and an exception's traceback go to the ``stdout`` option, and an exception gives return
+    code 1, as a subprocess's traceback does.
+
+    Raises:
+        RuntimeError: If the root's mode file names ``sleep`` (a run that sleeps needs a real
+            process: use :func:`real_mimic`).
+    """
+    with runner._lock:
+        if runner.reason is not None:
+            return None
+    root = Path(options["cwd"])
+    with (root / arguments[0]).open("rb") as handle:
+        if FAKE_MARKER not in handle.read(4096):
+            return _REAL_START(runner, arguments, **options)
+    mode_path = root / FAKE_MIMIC_MODE
+    if mode_path.exists() and mode_path.read_text().strip().partition("@")[0] == "sleep":
+        raise RuntimeError(f"{mode_path}: a sleeping fake run needs the real runner (real_mimic)")
+    log = io.StringIO()
+    try:
+        returncode = run_fake_mimic(list(arguments[1:]), root, log)
+    except Exception:
+        log.write(traceback.format_exc())
+        returncode = 1
+    options["stdout"].write(log.getvalue().encode())
+    return _FinishedRun(returncode)
+
+
+def in_process_mimic():
+    """A context manager (``self.enterContext``, ``cls.enterClassContext``) under which a fake
+    ``./mimic`` runs in-process (:func:`_start_in_process`), saving the subprocess start."""
+    return mock.patch.object(CaptureRunner, "start", _start_in_process)
+
+
+def real_mimic():
+    """A context manager that restores the real runner inside :func:`in_process_mimic`, for a test
+    that sleeps, signals or checks process groups."""
+    return mock.patch.object(CaptureRunner, "start", _REAL_START)
 
 
 def _new_directory() -> tuple[tempfile.TemporaryDirectory, Path]:

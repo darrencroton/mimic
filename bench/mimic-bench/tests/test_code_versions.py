@@ -154,9 +154,10 @@ against the new fixtures or library: if its output moves the same way, the move 
 current version's entry is re-recorded without a bump."""
 
 REDUCER_SET_BUMP_NOTE = (
-    "A reducer_set bump also re-records test_store.py's TestRunSetUnchanged literals "
-    "(RUN_SET_FILES, and RUN_SET_RESULTS_SHA256 if a summary moves), since the stored reduction "
-    "file names carry the reducer-set identity."
+    "A reducer_set bump also re-records test_store.py's TestRunSetUnchanged literals: the "
+    "reduction file names and the record.json digests in RUN_SET_FILES, and "
+    "RUN_SET_RESULTS_SHA256, since the stored reduction file names carry the reducer-set identity "
+    "and each result summary's planned_with holds it."
 )
 """Part of the remedy of a reducer-set bump that lies outside this file."""
 
@@ -215,10 +216,11 @@ def golden_failure(identity: str, digest: str, golden=GOLDEN_OUTPUTS) -> str | N
     recorded = golden[identity].get(version)
     if recorded == digest:
         return None
+    note = f" {REDUCER_SET_BUMP_NOTE}" if identity == REDUCER_SET else ""
     if recorded is None:
         return (
             f"{identity}: GOLDEN_OUTPUTS has no entry for code version {version}; add "
-            f"{version}: {digest!r}"
+            f"{version}: {digest!r}" + note
         )
     return (
         f"{identity}: at code version {version} the golden output is {digest}, but GOLDEN_OUTPUTS "
@@ -228,8 +230,7 @@ def golden_failure(identity: str, digest: str, golden=GOLDEN_OUTPUTS) -> str | N
         "the output rests on (tests/common.py, test_training.py, test_fit_definition.py and the "
         "fixtures they build on, the Sobol design) or a pinned library (numpy, scipy) changed, run "
         "the previous commit's identity code against the new fixtures or library: if its output "
-        f"moves the same way, it is drift, so re-record entry {version} without a bump."
-        + (f" {REDUCER_SET_BUMP_NOTE}" if identity == REDUCER_SET else "")
+        f"moves the same way, it is drift, so re-record entry {version} without a bump." + note
     )
 
 
@@ -394,6 +395,7 @@ class TestTable(unittest.TestCase):
                     self.assertIn(f"CODE_VERSIONS[{identity!r}]", failure)
                 self.assertIn("bump", failure)
                 self.assertIn("record the new fingerprint only", failure)
+                self.assertEqual(REDUCER_SET_BUMP_NOTE in failure, REDUCER_SET in identities)
 
     def test_known_good_a_docstring_comment_and_layout_edit_passes_the_guard(self):
         """The module docstring reworded, a comment added and a constant laid out over three
@@ -526,6 +528,9 @@ class TestGoldenOutputs(StoreCase):
                     after = self.outputs()
                 self.assertNotEqual(after[identity], before[identity])
                 self.assertIsNotNone(golden_failure(identity, after[identity]))
+                for golden in (GOLDEN_OUTPUTS, {identity: {}}):
+                    failure = golden_failure(identity, after[identity], golden)
+                    self.assertEqual(REDUCER_SET_BUMP_NOTE in failure, identity == REDUCER_SET)
                 version = CODE_VERSIONS[identity] + 1
                 bumped = {
                     **GOLDEN_OUTPUTS,

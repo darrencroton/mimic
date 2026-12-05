@@ -87,7 +87,7 @@ from mimic_bench.store import (  # noqa: E402
 )
 from mimic_bench.training import TrainingData, Unsupported, input_names  # noqa: E402
 from mimic_bench.validation import NOT_EMULATED, NOT_SUPPORTED  # noqa: E402
-from test_store import StoreCase as FakeMimicCase  # noqa: E402
+from test_store import InProcessStoreCase as FakeMimicCase  # noqa: E402
 from test_target_kinds import (  # noqa: E402
     ASSUMED,
     TargetCase,
