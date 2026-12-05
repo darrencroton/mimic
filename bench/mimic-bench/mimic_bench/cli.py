@@ -350,7 +350,8 @@ STAGE_ERRORS = (
 run-file template that cannot carry the spec's runs, Mimic's helpers or a run's output schema that
 cannot be read, or a run's tree files that cannot be named from its inputs
 (:class:`~mimic_bench.capture.CaptureError`: an ``input`` key missing, a file range that is not two
-integers, a scale-factor list that cannot be read or lists none). A ``tree_type`` whose tree files the bench cannot name at all is a refused input instead
+integers, a scale-factor list that cannot be read or lists none). A ``tree_type`` whose tree files
+the bench cannot name at all is a refused input instead
 (:class:`~mimic_bench.capture.TreeLayoutError`, in :data:`REFUSED_INPUT_ERRORS`, exit 1)."""
 
 

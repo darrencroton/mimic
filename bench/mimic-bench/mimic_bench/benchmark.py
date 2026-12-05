@@ -215,8 +215,9 @@ at the top rung, the last three realised decreases, the poised flag, the valued 
 parameters and the projected gradient), its best and where it came from, its failures and its
 history, in canonical order (the swarm by generation and row, then each start by batch and row;
 ``failed_runs`` in the same order, search by search). Its readers (``check``, ``confirm`` and
-``report``) accept exactly layout :data:`BENCHMARK_FORMAT_VERSION`. It exits 0 when every run succeeded and 2, its output still written, when any run
-failed; 2, ``benchmark.json`` not written, when a round stops or is interrupted.
+``report``) accept exactly layout :data:`BENCHMARK_FORMAT_VERSION`. It exits 0 when every run
+succeeded and 2, its output still written, when any run failed; 2, ``benchmark.json`` not written,
+when a round stops or is interrupted.
 
 The held-back check (:func:`check`, D4 item 7). A check definition
 (:func:`mimic_bench.fit_definition.load_check_definition`) holds held-back statistics only and is

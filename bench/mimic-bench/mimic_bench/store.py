@@ -82,7 +82,7 @@ Layout::
 
     <store>/.lock                        held by one command at a time (host, PID, start time)
     <store>/inputs-hash-cache.json       the tree files' SHA-256 by path, size and mtime (above)
-    <store>/manifest.sha256              every file under runs/ and designs/ (``shasum -a 256 -c`` format)
+    <store>/manifest.sha256              every file under runs/ and designs/ (``shasum`` format)
     <store>/designs/<set>.csv            the design rows (mimic_bench.design's columns)
     <store>/designs/<set>.json           its provenance: seed, set index, size, scipy and numpy
                                          (a proposed set's: kind, CSV SHA-256, the caller's

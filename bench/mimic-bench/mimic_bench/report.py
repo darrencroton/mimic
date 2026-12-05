@@ -21,12 +21,12 @@ another ``region.json`` or another inert coordinate, or whose summary's rows are
 parameters in their order then the inert coordinate; a benchmark of a layout other than
 :data:`mimic_bench.benchmark.BENCHMARK_FORMAT_VERSION` (a best made by a polish is placed by its
 start, batch and role, having no generation), or of another region, posterior or emulator than the
-region given; a sensitivity analysis that is not under the store's directory of the emulator it records
-(``<store>/emulators/<id>/``), or is of another emulator than the region's or the benchmark's, or
-of other inputs; a check of another run than the benchmark's best; a confirmation without
-``--benchmark`` or of another benchmark file or best run; a file that is unreadable or not of the
-layout its command writes (a missing field, or a value that is not a number or a flag where the
-report reads one: every field of an input is read through :class:`Record`, so only those are
+region given; a sensitivity analysis that is not under the store's directory of the emulator it
+records (``<store>/emulators/<id>/``), or is of another emulator than the region's or the
+benchmark's, or of other inputs; a check of another run than the benchmark's best; a confirmation
+without ``--benchmark`` or of another benchmark file or best run; a file that is unreadable or not
+of the layout its command writes (a missing field, or a value that is not a number or a flag where
+the report reads one: every field of an input is read through :class:`Record`, so only those are
 refused, and a fault in the report's own code or in rendering is an error, exit 2); an ``--out``
 that exists or lies inside the store (the store's files are written holding its lock, the report
 without it); a width threshold outside (0, 1]; a store that does not exist or is locked.

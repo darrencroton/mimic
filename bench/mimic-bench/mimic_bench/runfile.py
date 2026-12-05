@@ -222,14 +222,14 @@ def build_calibration_run_file(
 
     The template is copied and only the run-file keys the module docstring lists as owned and the
     searched parameters change: ``output.output_directory`` is ``output_directory`` as given (the
-    caller passes an absolute path, or the store's fixed placeholder when hashing); ``input.first_file`` and
-    ``input.last_file`` are the spec's box (the ``input`` mapping and its keys are created when
-    the template lacks them, after ``simulation``); ``SubSteps`` is ``substeps``, or the
-    template's own value when ``substeps`` is None (a spec without ``substeps``);
-    ``output.snapshot_list`` is :func:`calibration_snapshots`; each searched parameter is written
-    with ``repr``. The output file name and format are kept as the template has them (checked by
-    :func:`check_calibration_template`). The inert control is never written: it is not a
-    parameter, and ``parameter_values`` must hold exactly the searched parameters.
+    caller passes an absolute path, or the store's fixed placeholder when hashing);
+    ``input.first_file`` and ``input.last_file`` are the spec's box (the ``input`` mapping and its
+    keys are created when the template lacks them, after ``simulation``); ``SubSteps`` is
+    ``substeps``, or the template's own value when ``substeps`` is None (a spec without
+    ``substeps``); ``output.snapshot_list`` is :func:`calibration_snapshots`; each searched
+    parameter is written with ``repr``. The output file name and format are kept as the template has
+    them (checked by :func:`check_calibration_template`). The inert control is never written: it is
+    not a parameter, and ``parameter_values`` must hold exactly the searched parameters.
 
     Args:
         template: The template as read by :func:`parse_template`; it is not modified.

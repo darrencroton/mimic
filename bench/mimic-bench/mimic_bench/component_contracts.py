@@ -20,9 +20,9 @@ but cannot be compared with anything. A target kind (:class:`TargetKind`) has th
 
 * ``name``: the kind's name, the value of a target's ``kind`` key;
 * ``default``: a boolean; True for at most one registered target kind;
-* ``provides(target) -> frozenset[str]``: the capabilities (:data:`TABLE_ROWS`, :data:`TABLE_OBJECTS`) this parsed
-  target can hand an error model; an error model whose ``requires`` it does not hold is refused
-  for it;
+* ``provides(target) -> frozenset[str]``: the capabilities (:data:`TABLE_ROWS`,
+  :data:`TABLE_OBJECTS`) this parsed target can hand an error model; an error model whose
+  ``requires`` it does not hold is refused for it;
 * ``parse(entry, needs, definition, ctx) -> target``: validate the target block (every key but
   ``kind``) and return the parsed target, a frozen value. ``needs`` is the statistic kind's
   :class:`~mimic_bench.extensions.TargetNeeds`, which a target reads instead of the statistic
@@ -67,8 +67,8 @@ hands it. It is registered under a unique name (a fit definition's ``error_model
 these attributes (:data:`mimic_bench.extensions.ERROR_MODEL_ATTRIBUTES`):
 
 * ``name``: its name;
-* ``requires``: the capabilities (a frozenset of :data:`TABLE_ROWS` and :data:`TABLE_OBJECTS`) it needs a target to
-  provide; empty for one that reads no table;
+* ``requires``: the capabilities (a frozenset of :data:`TABLE_ROWS` and
+  :data:`TABLE_OBJECTS`) it needs a target to provide; empty for one that reads no table;
 * ``scales``: the ``(table scale, output scale)`` pairs it supports, a frozenset. The table scale
   is the scale of the table cells it reads (``linear`` or ``log10``, the scale of their declared
   conversion), or None for a model that reads none; the output scale is the statistic's

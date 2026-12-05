@@ -19,8 +19,8 @@ from any draw, and every parameter is judged (each 90% width is under 12% of its
 
 The trust-region regression polish (:class:`mimic_bench.polish.TrustRegionPolish`) has controls,
 each with its synthetic problem stated in full in its class: the curved valleys, the full run
-against one capped at three iterations (:class:`TestTrrValleys`); the model, its step, faces, poise and
-points without a value (:class:`TestTrrModel`, :class:`TestTrrStep`, :class:`TestTrrFaces`,
+against one capped at three iterations (:class:`TestTrrValleys`); the model, its step, faces, poise
+and points without a value (:class:`TestTrrModel`, :class:`TestTrrStep`, :class:`TestTrrFaces`,
 :class:`TestTrrValues`); an empty fit set, a repair emptied by de-duplication and the last
 placement fallback (:class:`TestTrrRepairRules`); the radius and stop rules
 (:class:`TestTrrRadiusAndStops`, :class:`TestTrrShoulder`, :class:`TestTrrStopReasons`); and the
