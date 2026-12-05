@@ -35,7 +35,14 @@ from mimic_bench.benchmark_base import (
 )
 from mimic_bench.calibration_spec import SUBSTEPS_KEY, CalibrationSpec
 from mimic_bench.component_contracts import canonical_json
-from mimic_bench.design import SUBSTEPS_COLUMN, SobolDesign, proposed_cells, proposed_design
+from mimic_bench.design import (
+    SUBSTEPS_COLUMN,
+    SobolDesign,
+    proposed_cells,
+    proposed_design,
+    resolve_mapping,
+    substeps_drawn_unit,
+)
 from mimic_bench.fit_definition import FitDefinition
 from mimic_bench.polish import TRR_CONSTANTS, TRR_METHOD, TRR_VERSION, TrrResult
 from mimic_bench.posterior import PosteriorRecord
@@ -67,6 +74,7 @@ from mimic_bench.store import (
     run_round,
     unreadable_record,
 )
+from mimic_bench.store_designs import recorded_mapping
 from mimic_bench.store_files import DESIGNS, RUNS, PlannedKeysChanged, StoreError, StoreLock
 from mimic_bench.store_inputs import INPUTS_HASH_CACHE, prepare_inputs
 from mimic_bench.swarm import START_RULE_VERSION
@@ -477,13 +485,13 @@ def check_swarm_settings(seed: Any, size: Any, generations: Any) -> None:
             raise BenchmarkError(f"swarm {name} must be an integer {span}, found {value!r}")
 
 
-def drawn_substeps(spec: CalibrationSpec, substeps: int) -> list[float]:
-    """The drawn SubSteps coordinate that maps back to ``substeps`` exactly (none when the spec
-    does not vary SubSteps)."""
+def drawn_substeps(spec: CalibrationSpec, substeps: int, mapping: int) -> list[float]:
+    """The drawn SubSteps coordinate that maps back to ``substeps`` exactly under a design mapping
+    (:func:`~mimic_bench.design.substeps_drawn_unit`; none when the spec does not vary SubSteps)."""
     if spec.substeps is None or spec.substeps.range is None:
         return []
     low, high = spec.substeps.range
-    return [(math.log10(substeps) - math.log10(low)) / (math.log10(high) - math.log10(low))]
+    return [substeps_drawn_unit(low, high, substeps, mapping)]
 
 
 def _failure_reason(store: Path, key: str, fallback: str | None) -> str:
@@ -716,7 +724,6 @@ def run_searches(
         )
         for seed in seeds
     ]
-    drawn = drawn_substeps(spec, region.substeps)
     settings = {"size": size, "generations": generations, "bounds": [list(b) for b in bounds]}
     names = tuple(f"u_{name}" for name in region.names)
     statistics = [statistic.name for statistic in fit.statistics]
@@ -750,8 +757,11 @@ def run_searches(
             )
         provenance["inert_seed"] = batch.inert_seed
         provenance["settings"] = {**settings, "substeps": region.substeps}
+        # A set already stored is rebuilt under its own mapping, a new one under the current.
+        mapping = resolve_mapping(recorded_mapping(spec.store, name))
+        drawn = drawn_substeps(spec, region.substeps, mapping)
         rows = [[*point, *drawn] for point in batch.points.tolist()]
-        design = proposed_design(spec, name, rows, batch.inert_seed)
+        design = proposed_design(spec, name, rows, batch.inert_seed, mapping)
         _check_substeps(spec, design, region.substeps)
         return _Entry(state, batch, name, design, provenance)
 
@@ -992,16 +1002,17 @@ def row_substeps(spec: CalibrationSpec, row: Any) -> int | None:
 
 def check_region_substeps(spec: CalibrationSpec, substeps: int, where: str) -> None:
     """Refuse a region SubSteps value the spec's design rows cannot carry: with a range, the value
-    a row's drawn coordinate for it maps back to (:func:`mimic_bench.design.proposed_cells`); with
-    a fixed value, that value; without ``substeps``, the template's held value when the spec
-    records one.
+    a row's drawn coordinate for it maps back to (:func:`mimic_bench.design.proposed_cells`, both
+    under the current design mapping); with a fixed value, that value; without ``substeps``, the
+    template's held value when the spec records one.
 
     Raises:
         BenchmarkError: Naming the region, its value and the rows' value.
     """
     if spec.substeps is not None and spec.substeps.range is not None:
-        units = [0.5] * len(spec.parameters.searched) + drawn_substeps(spec, substeps)
-        carried = int(dict(proposed_cells(spec, units, 0.5))[SUBSTEPS_COLUMN])
+        mapping = resolve_mapping(None)
+        units = [0.5] * len(spec.parameters.searched) + drawn_substeps(spec, substeps, mapping)
+        carried = int(dict(proposed_cells(spec, units, 0.5, mapping))[SUBSTEPS_COLUMN])
     elif spec.substeps is not None:
         carried = int(spec.substeps.fixed)
     else:

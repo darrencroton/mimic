@@ -48,6 +48,7 @@ import mimic_bench.benchmark_base as base_module  # noqa: E402
 import mimic_bench.check as check_module  # noqa: E402
 import mimic_bench.cli as cli  # noqa: E402
 import mimic_bench.confirm as confirm_module  # noqa: E402
+import mimic_bench.design as design_module  # noqa: E402
 import mimic_bench.polish as polish_module  # noqa: E402
 import mimic_bench.region as region_module  # noqa: E402
 import mimic_bench.scoring as scoring_module  # noqa: E402
@@ -120,7 +121,7 @@ from mimic_bench.store import (
     read_record,
     unreadable_record,
 )
-from mimic_bench.store_designs import SET_NAME_PATTERN, stored_design
+from mimic_bench.store_designs import SET_NAME_PATTERN, recorded_mapping, stored_design
 from mimic_bench.store_files import LOCK_NAME, StoreLock
 from mimic_bench.store_inputs import INPUTS_HASH_CACHE, prepare_inputs, run_time_inputs
 from mimic_bench.swarm import minimise  # noqa: E402
@@ -2723,7 +2724,7 @@ class TestSearchControls(BenchmarkCase):
         step = 0.05 * (BOX[1] - BOX[0])
         foreign[0] += step if foreign[0] + step <= BOX[1] else -step
         self.fresh_store()
-        drawn = searches_module.drawn_substeps(self.spec, SUBSTEPS)
+        drawn = searches_module.drawn_substeps(self.spec, SUBSTEPS, design_module.MAPPING_VERSION)
         write_proposed_design(self.spec, "foreign", [[*foreign, *drawn]], 0)
         ran = run_named_set(self.spec, "foreign", workers=1, report=lambda _: None)
         self.assertEqual(ran.status, 0)
@@ -2980,7 +2981,7 @@ class TestConfirmSummary(unittest.TestCase):
         box = SimpleNamespace(first_file=0, last_file=3, n_files=4, total_files=8, volume=1.0)
         spec = SimpleNamespace(parameters=SimpleNamespace(searched=()), source=source, box=box)
         best = confirm_module.BenchmarkBest(
-            base / "benchmark.json", "0" * 64, "a" * 64, (), (), 10, base
+            base / "benchmark.json", "0" * 64, "a" * 64, (), (), 10, base, "set"
         )
         return confirm_module.confirm_document(spec, spec, best, "cf-x", {}, "0" * 64, compared)
 
@@ -3489,6 +3490,76 @@ def command_modules_imported(source: str) -> set[str]:
                 if parts[0] == "mimic_bench":
                     found.update(parts[1:2])
     return found & COMMAND_MODULES
+
+
+class TestDesignMappingsOfBenchmarks(ConfirmCase):
+    """A benchmark written under design mapping 1 reruns and confirms under mapping 2: its sets
+    are rebuilt under the mapping each records, and its best point under its own set's."""
+
+    def legacy_benchmark(self) -> Path:
+        """A benchmark written under mapping 1 (every set it stored records mapping 1)."""
+        with mock.patch.object(design_module, "MAPPING_VERSION", 1):
+            return self.benchmark()
+
+    def planned_key(self, design) -> str:
+        with StoreLock(self.store):
+            inputs = prepare_inputs(self.spec, self.store / INPUTS_HASH_CACHE)
+            [planned] = plan_runs(
+                self.spec, inputs.template, design, inputs.executable_sha256, inputs.inputs_sha256
+            )
+        return planned.key
+
+    def test_known_good_a_rerun_against_mapping_1_sets_runs_nothing(self):
+        """The rerun rebuilds each stored set under mapping 1: no set is refused, nothing runs and
+        benchmark.json is unchanged. Known-bad control: the sets rebuilt under mapping 2 instead
+        are refused as different sets already stored, naming both mappings."""
+        path = self.legacy_benchmark()
+        before = (path.read_bytes(), self.runs_logged(), self.designs())
+        status, out, err = self.main(*self.SMALL)
+        self.assertEqual(status, 0, err + out)
+        self.assertEqual((path.read_bytes(), self.runs_logged(), self.designs()), before)
+        with mock.patch.object(searches_module, "recorded_mapping", return_value=None):
+            status, out, err = self.main(*self.SMALL)
+        self.assertNotEqual(status, 0)
+        self.assertIn("design mapping 1, the new one under 2", err + out)
+        self.assertEqual((self.runs_logged(), self.designs()), before[1:])
+
+    def test_known_good_confirm_of_a_mapping_1_best_plans_its_key(self):
+        """The best point of a mapping-1 benchmark, rebuilt by ``confirm_design`` under its set's
+        recorded mapping 1, plans the best run's key, and ``confirm`` runs it on the declared box.
+        Known-bad control: the same point built under mapping 2 plans another key."""
+        path = self.legacy_benchmark()
+        best = confirm_module.read_benchmark_best(path, self.spec)
+        self.assertEqual(recorded_mapping(self.store, best.set_name), 1)
+        design = confirm_module.confirm_design(self.spec, best, "cf-x")
+        self.assertEqual(design.mapping, 1)
+        self.assertEqual(self.planned_key(design), best.key)
+        point = [*best.unit, *searches_module.drawn_substeps(self.spec, best.substeps, 2)]
+        other = design_module.proposed_design(self.spec, "cf-x", [point], 0, 2)
+        self.assertNotEqual(self.planned_key(other), best.key)
+        status, out, err = self.confirm(path)
+        self.assertEqual(status, 0, err + out)
+        [written] = self.confirmations()
+        self.assertEqual(json.loads(written.read_text())["runs"]["spec_box"]["key"], best.key)
+
+    def test_confirm_without_the_best_sets_design_files_resolves_its_mapping(self):
+        """With the best set's design files removed, ``confirm_design`` takes the mapping whose
+        row reproduces the recorded physical values: a mapping-1 benchmark's best plans its key.
+        Known-bad control: a recorded value neither mapping reproduces is refused, naming it."""
+        path = self.legacy_benchmark()
+        best = confirm_module.read_benchmark_best(path, self.spec)
+        for suffix in (".csv", ".json"):
+            (self.store / "designs" / f"{best.set_name}{suffix}").unlink()
+        self.assertIsNone(recorded_mapping(self.store, best.set_name))
+        design = confirm_module.confirm_design(self.spec, best, "cf-x")
+        self.assertEqual(design.mapping, 1)
+        self.assertEqual(self.planned_key(design), best.key)
+        name = self.spec.parameters.searched[0].name
+        moved = dataclasses.replace(
+            best, physical=(math.nextafter(best.physical[0], math.inf), *best.physical[1:])
+        )
+        with self.assertRaisesRegex(BenchmarkError, f"{name}'s unit coordinate maps to"):
+            confirm_module.confirm_design(self.spec, moved, "cf-x")
 
 
 class TestImportBoundary(unittest.TestCase):

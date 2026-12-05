@@ -517,7 +517,9 @@ class TestProposeWave(DiscCase):
             self.assertEqual(provenance["source"], str(self.result.path))
             self.assertEqual(provenance["sha256"], self.result.sha256)
             self.assertEqual(provenance["settings"]["judged_at_substeps"], 20)
-            self.assertEqual(stored_design(self.spec, self.spec.store, name).set_name, name)
+            self.assertEqual(record["mapping"], 2)  # a wave's sets take the current mapping
+            stored = stored_design(self.spec, self.spec.store, name)
+            self.assertEqual((stored.set_name, stored.mapping), (name, 2))
 
     def test_the_same_seed_gives_the_same_wave_another_seed_another(self):
         first = self.propose(self.result)

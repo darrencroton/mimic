@@ -561,11 +561,12 @@ def write_synthetic_output(
 
 
 def write_store_design(store: Path, spec, set_name: str) -> list:
-    """Write ``<store>/designs/<set>.csv``, the design the spec builds for ``set_name``, as the
-    ``run`` command stores it; return its rows."""
+    """Write ``<store>/designs/<set>.csv`` alone, the design the spec builds for ``set_name``
+    under design mapping 1 (the mapping a CSV without its JSON is read as), as the ``run`` command
+    stored it before mappings were versioned; return its rows."""
     from mimic_bench.design import sobol_design, sobol_design_text
 
-    design = sobol_design(spec, set_name)
+    design = sobol_design(spec, set_name, mapping=1)
     path = Path(store) / "designs" / f"{set_name}.csv"
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(sobol_design_text(design))

@@ -110,7 +110,13 @@ from mimic_bench.store import (
     run_key,
     verify_stored_run,
 )
-from mimic_bench.store_designs import SET_NAME_PATTERN, store_proposed_design, stored_design
+from mimic_bench.store_designs import (
+    SET_NAME_PATTERN,
+    recorded_mapping,
+    store_design,
+    store_proposed_design,
+    stored_design,
+)
 from mimic_bench.store_files import StoreLock, StoreLockedError
 from mimic_bench.store_inputs import INPUTS_HASH_CACHE
 from mimic_bench.training import training_data  # noqa: E402
@@ -3384,30 +3390,71 @@ class TestProposedSets(StoreCase):
         )
 
     def test_a_csv_left_without_its_json_is_completed_only_in_the_stores_form(self):
-        """An interrupted store leaves ``<set>.csv`` without ``<set>.json``. Storing the same set
+        """Under mapping 1 (the store before mappings were versioned wrote the CSV first), an
+        interrupted store leaves ``<set>.csv`` without ``<set>.json``. Storing the same set
         again writes the JSON (byte for byte the one a full store writes) and the resolver accepts
         the set; a CSV left equal in value but not in the store's form (one value rewritten in
-        another notation) is refused, and nothing is written."""
-        self.store_set()
-        csv_path, json_path = self.paths()
-        stored_csv, stored_json = csv_path.read_bytes(), json_path.read_bytes()
-        json_path.unlink()
-        self.store_set()
-        self.assertEqual((csv_path.read_bytes(), json_path.read_bytes()), (stored_csv, stored_json))
-        self.assertEqual(
-            stored_design(self.spec(), self.store, "prop"), parse_sobol_design(csv_path)
-        )
-        json_path.unlink()
-        lines = stored_csv.decode().splitlines(keepends=True)
-        cells = lines[1].split(",")
-        cells[1] = f"{float(cells[1]):.17e}"  # the same float, written another way
-        self.assertEqual(float(cells[1]), float(lines[1].split(",")[1]))
-        other_form = "".join([lines[0], ",".join(cells), *lines[2:]]).encode()
-        csv_path.write_bytes(other_form)
-        with self.assertRaisesRegex(SobolDesignError, "not in the form the store writes"):
+        another notation) is refused, and nothing is written. Under mapping 2 the JSON is written
+        first: a store interrupted at the CSV leaves the JSON alone and no CSV, and storing the
+        same set again writes the CSV a full store writes, for a proposed and a spec set; a JSON
+        left alone is not completed with another set."""
+        with mock.patch.object(design_module, "MAPPING_VERSION", 1):
             self.store_set()
-        self.assertEqual(csv_path.read_bytes(), other_form)
-        self.assertFalse(json_path.exists())
+            csv_path, json_path = self.paths()
+            stored_csv, stored_json = csv_path.read_bytes(), json_path.read_bytes()
+            json_path.unlink()
+            self.store_set()
+            self.assertEqual(
+                (csv_path.read_bytes(), json_path.read_bytes()), (stored_csv, stored_json)
+            )
+            self.assertEqual(
+                stored_design(self.spec(), self.store, "prop"), parse_sobol_design(csv_path)
+            )
+            json_path.unlink()
+            lines = stored_csv.decode().splitlines(keepends=True)
+            cells = lines[1].split(",")
+            cells[1] = f"{float(cells[1]):.17e}"  # the same float, written another way
+            self.assertEqual(float(cells[1]), float(lines[1].split(",")[1]))
+            other_form = "".join([lines[0], ",".join(cells), *lines[2:]]).encode()
+            csv_path.write_bytes(other_form)
+            with self.assertRaisesRegex(SobolDesignError, "not in the form the store writes"):
+                self.store_set()
+            self.assertEqual(csv_path.read_bytes(), other_form)
+            self.assertFalse(json_path.exists())
+
+        spec = self.spec()
+        quiet = lambda _: None  # noqa: E731
+        interrupted = OSError("interrupted")
+        stores = {
+            "wave": (
+                lambda: self.store_set(name="wave"),
+                mock.patch.object(store_designs_module, "write_atomic", side_effect=interrupted),
+            ),
+            "test": (
+                lambda: store_design(spec, "test", None, quiet),
+                mock.patch.object(store_designs_module, "_write_atomic", side_effect=interrupted),
+            ),
+        }
+        for name, (store, cut) in stores.items():
+            with self.subTest(set=name):
+                csv_path, json_path = self.paths(name)
+                store()
+                full = csv_path.read_bytes(), json_path.read_bytes()
+                self.assertEqual(json.loads(full[1])["mapping"], 2)
+                csv_path.unlink()
+                json_path.unlink()
+                with cut, self.assertRaises(OSError):
+                    store()
+                self.assertEqual((csv_path.exists(), json_path.read_bytes()), (False, full[1]))
+                self.assertEqual(recorded_mapping(self.store, name), 2)
+                store()
+                self.assertEqual((csv_path.read_bytes(), json_path.read_bytes()), full)
+        csv_path, json_path = self.paths("wave")
+        csv_path.unlink()
+        moved = [[1.0 - unit for unit in point] for point in self.units()]
+        with self.assertRaisesRegex(SobolDesignError, "left without its CSV"):
+            self.store_set(name="wave", points=moved)
+        self.assertFalse(csv_path.exists())
 
     def test_the_resolver_on_a_spec_with_a_fixed_substeps(self):
         """Under a spec whose SubSteps is fixed (no drawn column), a stored proposed set resolves
@@ -3625,7 +3672,7 @@ class TestSobolDesign(unittest.TestCase):
         design = sobol_design(spec, "test")
         path = tmp_path(self) / "test.csv"
         path.write_text(sobol_design_text(design))
-        parsed = parse_sobol_design(path)
+        parsed = parse_sobol_design(path, mapping=design.mapping)
         self.assertEqual(parsed, design)
         self.assertTrue(same_design(parsed, design))
         text = path.read_text()
@@ -3910,6 +3957,7 @@ class TestGoldenRunKeys(StoreCase):
     def setUp(self):
         super().setUp()
         self.enterContext(mock.patch.object(design_module, "_from_unit", portable_from_unit))
+        self.enterContext(mock.patch.object(design_module, "MAPPING_VERSION", 1))
 
     def test_known_good_the_fixture_keys_equal_the_recorded_literals(self):
         self.assertEqual(golden_keys(self.spec()), GOLDEN_KEYS)
@@ -3926,6 +3974,145 @@ class TestGoldenRunKeys(StoreCase):
         self.assertEqual(keys[0], GOLDEN_KEYS["golden"][0])
         self.assertNotEqual(keys[1], GOLDEN_KEYS["golden"][1])
         self.assertEqual(keys[2], GOLDEN_KEYS["golden"][2])
+
+
+GOLDEN_KEY_0_MAPPING_2 = "41f7095a942cb9a19e827ed872cfb21a497e80c60fc2d2b128bad6b58814ae2d"
+"""The run key of the proposed set ``golden``'s first row under design mapping 2, recorded once:
+its drawn SubSteps coordinate 0.875 runs SubSteps 19 under mapping 2, 18 under mapping 1."""
+
+
+class TestGoldenRunKeysMapping2(StoreCase):
+    """Under design mapping 2, with no patch, the fixture's run keys equal the recorded literals
+    on every platform: the spec set's and two golden rows' are mapping 1's, and the first golden
+    row's differs, its SubSteps one higher."""
+
+    def test_known_good_the_fixture_keys_equal_the_recorded_literals(self):
+        self.assertEqual(design_module.MAPPING_VERSION, 2)
+        spec = self.spec()
+        keys = golden_keys(spec)
+        self.assertEqual(keys["test"], GOLDEN_KEYS["test"])
+        self.assertEqual(keys["golden"][1:], GOLDEN_KEYS["golden"][1:])
+        self.assertEqual(keys["golden"][0], GOLDEN_KEY_0_MAPPING_2)
+        self.assertNotEqual(keys["golden"][0], GOLDEN_KEYS["golden"][0])
+        self.assertEqual(GOLDEN_POINTS[0][13], 0.875)
+        substeps = [
+            proposed_design(spec, "golden", GOLDEN_POINTS, 3, mapping).rows[0].value("SubSteps")
+            for mapping in (1, 2)
+        ]
+        self.assertEqual(substeps, [18, 19])
+
+
+class TestDesignMappings(InProcessStoreCase):
+    """Each design records its mapping, and a stored set is read and rebuilt under its own: a
+    store written under mapping 1 keeps its designs and keys under mapping 2."""
+
+    quiet = staticmethod(lambda _: None)
+
+    def legacy_store(self) -> dict[str, tuple[bytes, bytes, list]]:
+        """The spec set ``test`` and a proposed set ``prop`` at :data:`GOLDEN_POINTS`, stored and
+        run under mapping 1; per set its CSV and JSON bytes and its rows' run keys."""
+        spec = self.spec()
+        stored = {}
+        with mock.patch.object(design_module, "MAPPING_VERSION", 1):
+            write_proposed_design(spec, "prop", GOLDEN_POINTS, 3)
+            for name in ("test", "prop"):
+                result = run_named_set(spec, name, report=self.quiet, **ROUND_ARGUMENTS)
+                self.assertEqual(result.status, 0)
+                designs = self.store / "designs"
+                stored[name] = (
+                    (designs / f"{name}.csv").read_bytes(),
+                    (designs / f"{name}.json").read_bytes(),
+                    list(result.rows),
+                )
+        return stored
+
+    def test_known_good_stored_mapping_1_sets_keep_their_designs_and_keys(self):
+        """Under the default mapping 2, a mapping-1 spec set and proposed set (whose JSON records
+        no mapping) are read and rebuilt under mapping 1, their files untouched, and a second run
+        reuses every key. Known-bad control: mapping 2 builds another proposed set at the same
+        points."""
+        stored = self.legacy_store()
+        spec = self.spec()
+        for name, (csv_bytes, json_bytes, rows) in stored.items():
+            with self.subTest(set=name):
+                self.assertNotIn("mapping", json.loads(json_bytes))
+                self.assertEqual(recorded_mapping(self.store, name), 1)
+                self.assertEqual(stored_design(spec, self.store, name).mapping, 1)
+                self.assertEqual(store_design(spec, name, None, self.quiet).mapping, 1)
+                again = run_named_set(spec, name, report=self.quiet, **ROUND_ARGUMENTS)
+                self.assertEqual(list(again.rows), rows)
+                self.assertEqual({entry.outcome for entry in again.keys.values()}, {"reused"})
+                designs = self.store / "designs"
+                files = (designs / f"{name}.csv").read_bytes(), (
+                    designs / f"{name}.json"
+                ).read_bytes()
+                self.assertEqual(files, (csv_bytes, json_bytes))
+        mapped = proposed_design(spec, "prop", GOLDEN_POINTS, 3)
+        self.assertNotEqual(sobol_design_text(mapped).encode(), stored["prop"][0])
+
+    def test_new_sets_record_mapping_2_their_json_written_first(self):
+        """A new spec set and a new proposed set record ``mapping: 2`` in their JSON, written
+        before their CSV, and read back under it."""
+        spec = self.spec()
+        written = []
+
+        def recording(real):
+            def write(path, *arguments):
+                written.append(Path(path).name)
+                return real(path, *arguments)
+
+            return write
+
+        with (
+            mock.patch.object(
+                store_designs_module, "_write_json", recording(store_designs_module._write_json)
+            ),
+            mock.patch.object(
+                store_designs_module, "_write_atomic", recording(store_designs_module._write_atomic)
+            ),
+            mock.patch.object(
+                store_designs_module, "write_atomic", recording(store_designs_module.write_atomic)
+            ),
+        ):
+            store_design(spec, "test", None, self.quiet)
+            write_proposed_design(spec, "prop", GOLDEN_POINTS, 3)
+        self.assertEqual(written, ["test.json", "test.csv", "prop.json", "prop.csv"])
+        for name in ("test", "prop"):
+            record = json.loads((self.store / "designs" / f"{name}.json").read_text())
+            self.assertEqual(record["mapping"], 2)
+            self.assertEqual(stored_design(spec, self.store, name).mapping, 2)
+
+    def test_known_bad_an_unknown_mapping_is_refused(self):
+        """A JSON recording a mapping that is not 1 or 2 (3, "2", true) is refused by every reader
+        and by the store, naming ``mapping``."""
+        spec = self.spec()
+        store_design(spec, "test", None, self.quiet)
+        write_proposed_design(spec, "prop", GOLDEN_POINTS, 3)
+        for name in ("test", "prop"):
+            json_path = self.store / "designs" / f"{name}.json"
+            record = json.loads(json_path.read_text())
+            for value in (3, "2", True):
+                json_path.write_text(json.dumps({**record, "mapping": value}))
+                with self.subTest(set=name, mapping=value):
+                    for read, arguments in (
+                        (recorded_mapping, (self.store, name)),
+                        (stored_design, (spec, self.store, name)),
+                        (store_design, (spec, name, None, self.quiet)),
+                    ):
+                        with self.assertRaisesRegex(SobolDesignError, "mapping"):
+                            read(*arguments)
+
+    def test_known_bad_a_set_stored_under_another_mapping_is_refused_naming_both(self):
+        """A proposed set stored under mapping 1 is not overwritten by the same points under
+        mapping 2, which build another set: the refusal names both mappings."""
+        spec = self.spec()
+        with mock.patch.object(design_module, "MAPPING_VERSION", 1):
+            write_proposed_design(spec, "prop", GOLDEN_POINTS, 3)
+        csv_path = self.store / "designs" / "prop.csv"
+        before = csv_path.read_bytes()
+        with self.assertRaisesRegex(SobolDesignError, r"mapping 1, the new one under 2"):
+            write_proposed_design(spec, "prop", GOLDEN_POINTS, 3)
+        self.assertEqual(csv_path.read_bytes(), before)
 
 
 class TestRunSetUnchanged(StoreCase):
@@ -3947,6 +4134,7 @@ class TestRunSetUnchanged(StoreCase):
     def setUp(self):
         super().setUp()
         self.enterContext(mock.patch.object(design_module, "_from_unit", portable_from_unit))
+        self.enterContext(mock.patch.object(design_module, "MAPPING_VERSION", 1))
 
     def run_set_fingerprint(self, directory: Path) -> tuple[dict[str, str], list[str], str]:
         """The store's normalised file digests, the manifest's paths and the results' digest."""

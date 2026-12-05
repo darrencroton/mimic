@@ -9,6 +9,16 @@ holds it at the template's value); :func:`sobol_design_text` writes its CSV and
 given unit points (new runs placed by an analysis rather than a Sobol draw), mapped exactly as a
 Sobol point is (:func:`proposed_cells`); :mod:`mimic_bench.store` stores and verifies it.
 
+Design mappings. How a unit coordinate becomes a value is versioned, and each design records its
+mapping (:attr:`SobolDesign.mapping`); a stored design is rebuilt under its own, so its run keys
+never move. Mapping 1 maps a log-scale coordinate with the C library's ``log10`` and ``**``, whose
+last bit can differ between platforms, and rounds a drawn SubSteps coordinate mapped over
+``[low, high]``, so the two end integers own half a cell. Mapping 2 (:data:`MAPPING_VERSION`, the
+one new designs take) maps a log-scale coordinate in ``decimal`` arithmetic at 40 digits, the same
+float on every platform, and maps a drawn SubSteps coordinate over ``[low - 0.5, high + 0.5]``, so
+every integer owns a full cell. A linear coordinate maps the same under both, and ``u_SubSteps``
+is the unit coordinate of the integer run over ``[low, high]`` under both.
+
 Usage:
     design = sobol_design(spec, "design")
     text = sobol_design_text(design)
@@ -17,6 +27,7 @@ Usage:
 from __future__ import annotations
 
 import csv
+import decimal
 import io
 import math
 from dataclasses import dataclass
@@ -31,6 +42,15 @@ KEEP_COLUMN = "keep"
 SUBSTEPS_COLUMN = "SubSteps"
 SUBSTEPS_DRAWN_COLUMN = "u_SubSteps_drawn"
 SUBSTEPS_UNIT_COLUMN = "u_SubSteps"
+
+MAPPINGS = (1, 2)
+"""The design mapping versions (see the module docstring)."""
+
+MAPPING_VERSION = 2
+"""The mapping a new design takes; read at call time, so a test can pin another."""
+
+DECIMAL_PRECISION = 40
+"""The ``decimal`` digits mapping 2 computes a log-scale value in."""
 
 
 class SobolDesignError(ValueError):
@@ -73,11 +93,14 @@ class SobolDesign:
         set_name: The design set's name (the spec's; a stored file's stem).
         columns: The CSV header, ``row_id`` first and ``keep`` last.
         rows: The rows in order.
+        mapping: The design mapping its values were computed under, one of :data:`MAPPINGS`
+            (1 when absent).
     """
 
     set_name: str
     columns: tuple[str, ...]
     rows: tuple[SobolRow, ...]
+    mapping: int = 1
 
 
 RESERVED_COLUMNS = (
@@ -140,6 +163,81 @@ def _from_unit(unit: float, bounds: tuple[float, float], scale: str) -> float:
     return float(low + unit * (high - low))
 
 
+def resolve_mapping(mapping: int | None) -> int:
+    """``mapping``, or :data:`MAPPING_VERSION` when None.
+
+    Raises:
+        SobolDesignError: If the mapping is not one of :data:`MAPPINGS`, naming ``mapping``.
+    """
+    mapping = MAPPING_VERSION if mapping is None else mapping
+    if isinstance(mapping, bool) or mapping not in MAPPINGS:
+        raise SobolDesignError(f"design mapping {mapping!r} is not one of {list(MAPPINGS)}")
+    return mapping
+
+
+def _log10(value: float | decimal.Decimal) -> decimal.Decimal:
+    """``log10`` of a value in ``decimal`` arithmetic (the caller sets the precision)."""
+    return decimal.Decimal(value).log10()
+
+
+def _value_of(unit: float, bounds: tuple[float, float], scale: str, mapping: int) -> float:
+    """Map a unit coordinate to ``bounds`` under a design mapping: :func:`_from_unit` under
+    mapping 1 and for a linear scale; under mapping 2 a log-scale value is
+    ``10 ** (log10 low + u (log10 high - log10 low))`` in ``decimal`` arithmetic."""
+    if mapping == 1 or scale != "log":
+        return _from_unit(unit, bounds, scale)
+    with decimal.localcontext(prec=DECIMAL_PRECISION):
+        low, high = (_log10(bound) for bound in bounds)
+        return float(decimal.Decimal(10) ** (low + decimal.Decimal(unit) * (high - low)))
+
+
+def _substeps_cells(
+    drawn: float, low: int, high: int, mapping: int
+) -> list[tuple[str, float | int]]:
+    """The three SubSteps cells of a drawn coordinate: the drawn point, ``u_SubSteps`` (the unit
+    coordinate of the integer run over ``[low, high]``) and the integer SubSteps.
+
+    Mapping 1 rounds ``10 ** (log10 low + u (log10 high - log10 low))`` half up and clips it to
+    ``[low, high]``, in float arithmetic. Mapping 2 maps ``u`` over ``[low - 0.5, high + 0.5]`` the
+    same way in ``decimal`` arithmetic, takes ``floor(v + 0.5)`` there and clips it to
+    ``[low, high]``, so ``u = 0`` gives ``low``, ``u = 1`` gives ``high`` and each integer owns a
+    full cell; its ``u_SubSteps`` is computed in ``decimal`` too.
+    """
+    if mapping == 1:
+        value = math.floor(_from_unit(drawn, (float(low), float(high)), "log") + 0.5)
+        value = min(max(value, low), high)
+        run_unit = (math.log10(value) - math.log10(low)) / (math.log10(high) - math.log10(low))
+    else:
+        half = decimal.Decimal("0.5")
+        with decimal.localcontext(prec=DECIMAL_PRECISION):
+            start, end = _log10(low - half), _log10(high + half)
+            mapped = decimal.Decimal(10) ** (start + decimal.Decimal(drawn) * (end - start))
+            value = int((mapped + half).to_integral_value(rounding=decimal.ROUND_FLOOR))
+            value = min(max(value, low), high)
+            run_unit = (_log10(value) - _log10(low)) / (_log10(high) - _log10(low))
+    return [
+        (SUBSTEPS_DRAWN_COLUMN, drawn),
+        (SUBSTEPS_UNIT_COLUMN, float(run_unit)),
+        (SUBSTEPS_COLUMN, int(value)),
+    ]
+
+
+def substeps_drawn_unit(low: int, high: int, value: int, mapping: int) -> float:
+    """The drawn SubSteps coordinate that maps back to ``value`` under a design mapping: under
+    mapping 1 the unit coordinate of ``value`` over ``[low, high]`` (``u_SubSteps``'s formula),
+    under mapping 2 its position over ``[low - 0.5, high + 0.5]``, both log10.
+
+    Raises:
+        SobolDesignError: If ``mapping`` is not one of :data:`MAPPINGS`.
+    """
+    if resolve_mapping(mapping) == 1:
+        return (math.log10(value) - math.log10(low)) / (math.log10(high) - math.log10(low))
+    half = decimal.Decimal("0.5")
+    with decimal.localcontext(prec=DECIMAL_PRECISION):
+        start, end = _log10(low - half), _log10(high + half)
+        return float((_log10(value) - start) / (end - start))
+
+
 def _set_index(spec: CalibrationSpec, set_name: str) -> int:
     """The position of a design set in the spec, refusing an unknown name."""
     names = [entry.name for entry in spec.design.sets]
@@ -155,7 +253,7 @@ def sobol_seed(spec: CalibrationSpec, set_name: str) -> int:
     return spec.design.seed + _set_index(spec, set_name)
 
 
-def sobol_design(spec: CalibrationSpec, set_name: str) -> SobolDesign:
+def sobol_design(spec: CalibrationSpec, set_name: str, mapping: int | None = None) -> SobolDesign:
     """Build one design set of a calibration spec: a scrambled Sobol sequence.
 
     The dimensions are the searched parameters in metadata order, then ``log10 SubSteps`` when
@@ -164,24 +262,26 @@ def sobol_design(spec: CalibrationSpec, set_name: str) -> SobolDesign:
     ``scipy.stats.qmc.Sobol(d, scramble=True, rng=seed)``, with seed :func:`sobol_seed`, draws
     ``random_base2(m)`` for the smallest ``m`` with ``2**m >= size``, and the first ``size``
     points are kept, so no balance warning is raised.
-    A unit coordinate is mapped to its range linearly in the parameter's scale. A drawn SubSteps
-    coordinate maps to ``10**(log10 low + u (log10 high - log10 low))``, rounded to the nearest
-    integer (half up); ``u_SubSteps`` is the unit coordinate of that integer, the value actually
-    run, and ``u_SubSteps_drawn`` the drawn point. Every ``keep`` is 0.
+    A unit coordinate is mapped to its range linearly in the parameter's scale, under the design
+    mapping (see the module docstring). A drawn SubSteps coordinate is rounded to an integer in
+    the range as the mapping says; ``u_SubSteps`` is the unit coordinate of that integer, the
+    value actually run, and ``u_SubSteps_drawn`` the drawn point. Every ``keep`` is 0.
 
     Args:
         spec: The loaded calibration spec.
         set_name: One of the spec's design sets.
+        mapping: The design mapping, one of :data:`MAPPINGS`; :data:`MAPPING_VERSION` when None.
 
     Returns:
-        The design set, deterministic in the spec and the set's name.
+        The design set, deterministic in the spec, the set's name and the mapping.
 
     Raises:
-        SobolDesignError: If the set is not one of the spec's, or a column name collides
-            (:func:`sobol_columns`).
+        SobolDesignError: If the set is not one of the spec's, a column name collides
+            (:func:`sobol_columns`), or the mapping is not one of :data:`MAPPINGS`.
     """
     from scipy.stats import qmc
 
+    mapping = resolve_mapping(mapping)
     index = _set_index(spec, set_name)
     columns = tuple(sobol_columns(spec))
     size = spec.design.sets[index].size
@@ -202,28 +302,19 @@ def sobol_design(spec: CalibrationSpec, set_name: str) -> SobolDesign:
         for parameter, unit in zip(searched, units, strict=False):
             cells += [
                 (f"u_{parameter.name}", unit),
-                (parameter.name, _from_unit(unit, parameter.range, parameter.scale)),
+                (parameter.name, _value_of(unit, parameter.range, parameter.scale, mapping)),
             ]
         if drawn_substeps:
-            drawn = units[len(searched)]
-            low, high = substeps.range
-            value = math.floor(_from_unit(drawn, (float(low), float(high)), "log") + 0.5)
-            value = min(max(value, low), high)
-            run_unit = (math.log10(value) - math.log10(low)) / (math.log10(high) - math.log10(low))
-            cells += [
-                (SUBSTEPS_DRAWN_COLUMN, drawn),
-                (SUBSTEPS_UNIT_COLUMN, float(run_unit)),
-                (SUBSTEPS_COLUMN, int(value)),
-            ]
+            cells += _substeps_cells(units[len(searched)], *substeps.range, mapping)
         elif substeps is not None:
             cells.append((SUBSTEPS_COLUMN, int(substeps.fixed)))
         unit = units[-1]
         cells += [
             (f"u_{inert.name}", unit),
-            (inert.name, _from_unit(unit, inert.range, inert.scale)),
+            (inert.name, _value_of(unit, inert.range, inert.scale, mapping)),
         ]
         rows.append(SobolRow(f"{set_name}-{number:04d}", tuple(cells), 0))
-    return SobolDesign(set_name, columns, tuple(rows))
+    return SobolDesign(set_name, columns, tuple(rows), mapping)
 
 
 def spec_set_names(spec: CalibrationSpec) -> tuple[str, ...]:
@@ -264,27 +355,29 @@ def proposed_dimension(spec: CalibrationSpec) -> int:
 
 
 def proposed_cells(
-    spec: CalibrationSpec, units: Sequence[float], inert_unit: float
+    spec: CalibrationSpec, units: Sequence[float], inert_unit: float, mapping: int | None = None
 ) -> tuple[tuple[str, float | int], ...]:
     """One proposed row's cells (every column between ``row_id`` and ``keep``) from its unit point.
 
-    The mapping is :func:`sobol_design`'s, coordinate for coordinate: a searched parameter's unit
-    value maps to its range linearly in its scale; a drawn SubSteps coordinate maps to
-    ``10**(log10 low + u (log10 high - log10 low))``, rounded to the nearest integer (half up) and
-    clipped to the range, with ``u_SubSteps`` the unit coordinate of that integer; a fixed SubSteps
-    is its constant; the inert control's unit value maps to its range in its scale.
-    :func:`mimic_bench.store_designs.stored_design` recomputes a stored proposed row through this
-    function.
+    The mapping is :func:`sobol_design`'s under the same design mapping, coordinate for
+    coordinate: a searched parameter's unit value maps to its range linearly in its scale; a drawn
+    SubSteps coordinate is rounded to an integer in the range, with ``u_SubSteps`` the unit
+    coordinate of that integer; a fixed SubSteps is its constant; the inert control's unit value
+    maps to its range in its scale. :func:`mimic_bench.store_designs.stored_design` recomputes a
+    stored proposed row through this function, under the set's recorded mapping.
 
     Args:
         spec: The loaded calibration spec.
         units: The searched parameters' unit coordinates in metadata order, then the drawn
             SubSteps coordinate when SubSteps is a range (:func:`proposed_dimension` values).
         inert_unit: The inert control's unit coordinate.
+        mapping: The design mapping, one of :data:`MAPPINGS`; :data:`MAPPING_VERSION` when None.
 
     Raises:
-        SobolDesignError: If ``units`` does not hold :func:`proposed_dimension` coordinates.
+        SobolDesignError: If ``units`` does not hold :func:`proposed_dimension` coordinates, or the
+            mapping is not one of :data:`MAPPINGS`.
     """
+    mapping = resolve_mapping(mapping)
     dimension = proposed_dimension(spec)
     if len(units) != dimension:
         raise SobolDesignError(
@@ -297,31 +390,26 @@ def proposed_cells(
     for parameter, unit in zip(searched, units[: len(searched)], strict=True):
         cells += [
             (f"u_{parameter.name}", float(unit)),
-            (parameter.name, _from_unit(float(unit), parameter.range, parameter.scale)),
+            (parameter.name, _value_of(float(unit), parameter.range, parameter.scale, mapping)),
         ]
     if substeps is not None and substeps.range is not None:
-        drawn = float(units[len(searched)])
-        low, high = substeps.range
-        value = math.floor(_from_unit(drawn, (float(low), float(high)), "log") + 0.5)
-        value = min(max(value, low), high)
-        run_unit = (math.log10(value) - math.log10(low)) / (math.log10(high) - math.log10(low))
-        cells += [
-            (SUBSTEPS_DRAWN_COLUMN, drawn),
-            (SUBSTEPS_UNIT_COLUMN, float(run_unit)),
-            (SUBSTEPS_COLUMN, int(value)),
-        ]
+        cells += _substeps_cells(float(units[len(searched)]), *substeps.range, mapping)
     elif substeps is not None:
         cells.append((SUBSTEPS_COLUMN, int(substeps.fixed)))
     inert = spec.inert_control
     cells += [
         (f"u_{inert.name}", float(inert_unit)),
-        (inert.name, _from_unit(float(inert_unit), inert.range, inert.scale)),
+        (inert.name, _value_of(float(inert_unit), inert.range, inert.scale, mapping)),
     ]
     return tuple(cells)
 
 
 def proposed_design(
-    spec: CalibrationSpec, set_name: str, unit_points: Sequence[Sequence[float]], seed: int
+    spec: CalibrationSpec,
+    set_name: str,
+    unit_points: Sequence[Sequence[float]],
+    seed: int,
+    mapping: int | None = None,
 ) -> SobolDesign:
     """Build a proposed design set: rows at given points rather than a Sobol draw.
 
@@ -331,11 +419,11 @@ def proposed_design(
     the inert control, in :func:`mimic_bench.training.input_names` order: the searched parameters,
     then, when SubSteps is a range, the *drawn* SubSteps coordinate (``u_SubSteps_drawn``), which
     is rounded to an integer SubSteps as there. A caller that must run one integer SubSteps
-    exactly passes that integer's ``u_SubSteps`` as the drawn coordinate, which maps back to the
-    same integer. The inert control's unit coordinate of row i is the i-th value of
-    ``numpy.random.Generator(numpy.random.PCG64(seed)).random(n)``, uniform on [0, 1); the caller
-    records ``seed`` (in the provenance :func:`mimic_bench.store_designs.store_proposed_design`
-    stores). Every ``keep`` is 0.
+    exactly passes :func:`substeps_drawn_unit` of that integer under the design's mapping as the
+    drawn coordinate, which maps back to the same integer. The inert control's unit coordinate of
+    row i is the i-th value of ``numpy.random.Generator(numpy.random.PCG64(seed)).random(n)``,
+    uniform on [0, 1); the caller records ``seed`` (in the provenance
+    :func:`mimic_bench.store_designs.store_proposed_design` stores). Every ``keep`` is 0.
 
     Args:
         spec: The loaded calibration spec.
@@ -344,6 +432,7 @@ def proposed_design(
         unit_points: One point per row, each of :func:`proposed_dimension` finite coordinates in
             [0, 1].
         seed: A non-negative integer seeding the inert control's draw.
+        mapping: The design mapping, one of :data:`MAPPINGS`; :data:`MAPPING_VERSION` when None.
 
     Returns:
         The design set, deterministic in its arguments and the spec.
@@ -352,8 +441,10 @@ def proposed_design(
         SobolDesignError: If ``set_name`` is one of the spec's sets or differs from one only in
             case (:func:`refuse_spec_set_name`), there are no points, a point has the wrong
             dimension or a coordinate outside the unit cube (or not finite), the seed is not a
-            non-negative integer, or a column name collides (:func:`sobol_columns`).
+            non-negative integer, a column name collides (:func:`sobol_columns`), or the mapping
+            is not one of :data:`MAPPINGS`.
     """
+    mapping = resolve_mapping(mapping)
     refuse_spec_set_name(spec, set_name)
     if isinstance(seed, bool) or not isinstance(seed, (int, np.integer)) or seed < 0:
         raise SobolDesignError(
@@ -381,12 +472,12 @@ def proposed_design(
     rows = tuple(
         SobolRow(
             f"{set_name}-{number:04d}",
-            proposed_cells(spec, [float(c) for c in point], float(inert_units[number])),
+            proposed_cells(spec, [float(c) for c in point], float(inert_units[number]), mapping),
             0,
         )
         for number, point in enumerate(points)
     )
-    return SobolDesign(set_name, columns, rows)
+    return SobolDesign(set_name, columns, rows, mapping)
 
 
 def with_keep(design: SobolDesign, keep: int) -> SobolDesign:
@@ -395,7 +486,7 @@ def with_keep(design: SobolDesign, keep: int) -> SobolDesign:
         SobolRow(row.row_id, row.cells, 1 if number < keep else 0)
         for number, row in enumerate(design.rows)
     )
-    return SobolDesign(design.set_name, design.columns, rows)
+    return SobolDesign(design.set_name, design.columns, rows, design.mapping)
 
 
 def same_design(left: SobolDesign, right: SobolDesign) -> bool:
@@ -428,14 +519,16 @@ def cell_text(value: float | int) -> str:
     return str(value) if isinstance(value, int) else repr(float(value))
 
 
-def parse_sobol_design(path: Path) -> SobolDesign:
+def parse_sobol_design(path: Path, mapping: int = 1) -> SobolDesign:
     """Read a calibration design CSV written by :func:`sobol_design_text`.
 
     The set name is the file's stem. Structure is checked here; whether it is the design the spec
-    builds is the caller's comparison (:func:`same_design`).
+    builds is the caller's comparison (:func:`same_design`). The CSV does not record its mapping:
+    the caller passes the one its set records.
 
     Args:
         path: The CSV file.
+        mapping: The design mapping the set records, one of :data:`MAPPINGS`.
 
     Returns:
         The design.
@@ -445,8 +538,9 @@ def parse_sobol_design(path: Path) -> SobolDesign:
             not start with ``row_id`` and end with ``keep`` or repeats a column, a row's width
             differs from the header's, a row id is empty or repeated, ``SubSteps`` is not an
             integer written in ASCII digits, another value is not a finite number, or ``keep`` is
-            not 0 or 1.
+            not 0 or 1, or the mapping is not one of :data:`MAPPINGS`.
     """
+    mapping = resolve_mapping(mapping)
     path = Path(path)
     try:
         text = path.read_bytes().decode("utf-8")
@@ -485,7 +579,7 @@ def parse_sobol_design(path: Path) -> SobolDesign:
         if keep not in ("0", "1"):
             raise SobolDesignError(f"{where}: {KEEP_COLUMN} {keep!r} is not 0 or 1")
         rows.append(SobolRow(row_id, tuple(values), int(keep)))
-    return SobolDesign(path.stem, tuple(header), tuple(rows))
+    return SobolDesign(path.stem, tuple(header), tuple(rows), mapping)
 
 
 def _parse_cell(column: str, cell: str, where: str) -> float | int:

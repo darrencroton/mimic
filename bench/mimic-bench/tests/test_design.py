@@ -1,5 +1,6 @@
 """The proposed design set: given unit points mapped exactly as a scrambled Sobol point is."""
 
+import decimal
 import math
 import os
 import sys
@@ -19,15 +20,20 @@ from common import (  # noqa: E402
     fake_mimic_root,
     tmp_path,
 )
+from mimic_bench import design as design_module  # noqa: E402
 from mimic_bench.calibration_spec import load_calibration_spec  # noqa: E402
 from mimic_bench.cli import REFUSED_INPUT_ERRORS  # noqa: E402
 from mimic_bench.design import (  # noqa: E402
     SobolDesignError,
+    parse_sobol_design,
     proposed_cells,
     proposed_design,
+    same_design,
     sobol_columns,
     sobol_design,
     sobol_design_text,
+    substeps_drawn_unit,
+    with_keep,
 )
 
 MINI_SPEC = Path(__file__).resolve().parent / "specs" / "mini-store-test.yaml"
@@ -113,18 +119,104 @@ class TestProposedDesign(unittest.TestCase):
             self.assertEqual(left.cells[:-2], right.cells[:-2])
 
     def test_every_integer_substeps_maps_back_to_itself(self):
-        """A caller that needs SubSteps v passes v's u_SubSteps as the drawn coordinate: for every
-        integer in [10, 20] the row runs v, with u_SubSteps that same coordinate, bit for bit."""
+        """A caller that needs SubSteps v passes :func:`substeps_drawn_unit` of v as the drawn
+        coordinate: for every integer of [10, 20] (the spec's range) and of [10, 1000], under each
+        mapping, the row runs v. ``u_SubSteps`` is v's unit coordinate over [low, high] under both
+        (under mapping 1 it is also the drawn coordinate, bit for bit). Known-bad control: mapping
+        1's coordinates mapped under mapping 2 miss for at least 800 integers of [10, 1000]."""
+        wide = self.load(substeps={"range": [10, 1000], "scale": "log"})
+        for spec, (low, high) in ((self.load(), (10, 20)), (wide, (10, 1000))):
+            searched = [0.25] * len(spec.parameters.searched)
+            for mapping in (1, 2):
+                for value in range(low, high + 1):
+                    unit = substeps_drawn_unit(low, high, value, mapping)
+                    cells = dict(proposed_cells(spec, [*searched, unit], 0.5, mapping))
+                    self.assertEqual(cells["SubSteps"], value, (high, mapping))
+                    expected = math.log10(value / low) / math.log10(high / low)
+                    self.assertAlmostEqual(cells["u_SubSteps"], expected, delta=1e-15)
+                    if mapping == 1:
+                        self.assertEqual(cells["u_SubSteps"], unit)
+        searched = [0.25] * len(wide.parameters.searched)
+        missed = 0
+        for value in range(10, 1001):
+            point = [*searched, substeps_drawn_unit(10, 1000, value, 1)]
+            missed += dict(proposed_cells(wide, point, 0.5, 2))["SubSteps"] != value
+        self.assertGreaterEqual(missed, 800)
+
+    def test_known_good_mapping_2_log_values_are_the_decimal_ones(self):
+        """Mapping 2's log scale is decimal arithmetic: unit 0.5 on [0.001, 1] gives 10**-1.5, and
+        0.25 and 0.75 on [0.1, 10] give 10**-0.5 and 10**0.5, each the float nearest the decimal
+        value, as recorded. Mapping 1 and the linear scale are :func:`_from_unit`'s."""
+        value = design_module._value_of
+        self.assertEqual(repr(value(0.5, (0.001, 1.0), "log", 2)), "0.03162277660168379")
+        self.assertEqual(repr(value(0.25, (0.1, 10.0), "log", 2)), "0.31622776601683794")
+        self.assertEqual(repr(value(0.75, (0.1, 10.0), "log", 2)), "3.1622776601683795")
+        for unit in (0.0, 0.3, 0.875, 1.0):
+            for bounds, scale in (((0.2, 0.6), "linear"), ((0.001, 1.0), "log")):
+                self.assertEqual(
+                    value(unit, bounds, scale, 1), design_module._from_unit(unit, bounds, scale)
+                )
+            self.assertEqual(
+                value(unit, (0.2, 0.6), "linear", 2),
+                design_module._from_unit(unit, (0.2, 0.6), "linear"),
+            )
+
+    def test_substeps_cells_under_mapping_2_are_full_at_the_ends(self):
+        """On [10, 20] mapping 2 moves from n - 1 to n at u = log10((n - 0.5) / 9.5) /
+        log10(20.5 / 9.5), computed here in decimal: just below each of the 10|11 (0.130), 14|15
+        and 19|20 (0.935) boundaries the row runs n - 1, just above it n; u = 0 runs 10 and u = 1
+        runs 20. Known-bad control: mapping 1's 10|11 boundary is at 0.070, half a cell, where
+        mapping 2 still runs 10."""
         spec = self.load()
         searched = [0.25] * len(spec.parameters.searched)
-        for value in range(10, 21):
-            unit = (math.log10(value) - math.log10(10)) / (math.log10(20) - math.log10(10))
-            with self.subTest(substeps=value):
-                row = proposed_design(spec, "prop", [[*searched, unit]], 0).rows[0]
-                self.assertEqual(row.value("SubSteps"), value)
-                self.assertEqual(row.value("u_SubSteps"), unit)
-                again = proposed_design(spec, "prop", [[*searched, row.value("u_SubSteps")]], 0)
-                self.assertEqual(again.rows[0].value("SubSteps"), value)
+
+        def substeps(unit, mapping=2):
+            return dict(proposed_cells(spec, [*searched, unit], 0.5, mapping))["SubSteps"]
+
+        low, half = decimal.Decimal("9.5"), decimal.Decimal("0.5")
+        with decimal.localcontext(prec=40):
+            span = (decimal.Decimal("20.5") / low).log10()
+            boundary = {n: float(((n - half) / low).log10() / span) for n in (11, 15, 20)}
+        self.assertAlmostEqual(boundary[11], 0.130, delta=5e-4)
+        self.assertAlmostEqual(boundary[20], 0.935, delta=5e-4)
+        for n, unit in boundary.items():
+            with self.subTest(boundary=n):
+                self.assertEqual(substeps(unit - 1e-9), n - 1)
+                self.assertEqual(substeps(unit + 1e-9), n)
+        self.assertEqual((substeps(0.0), substeps(1.0)), (10, 20))
+        half = math.log10(10.5 / 10) / math.log10(2)
+        self.assertAlmostEqual(half, 0.070, delta=5e-4)
+        self.assertEqual((substeps(half - 1e-9, 1), substeps(half + 1e-9, 1)), (10, 11))
+        self.assertEqual(substeps(half + 1e-9), 10)
+
+    def test_a_design_records_its_mapping(self):
+        """The spec set built under mapping 1 and under mapping 2 differ in at least one cell, and
+        each equals its own rebuild; the mapping survives :func:`with_keep` and is the one
+        :func:`parse_sobol_design` is given (1 by default); mapping 3 is refused, naming
+        ``mapping``, by every builder and the reader."""
+        spec = self.load(design={"seed": 3, "sets": [{"name": "test", "size": 8}]})
+        one, two = sobol_design(spec, "test", 1), sobol_design(spec, "test", 2)
+        self.assertEqual((one.mapping, two.mapping), (1, 2))
+        self.assertFalse(same_design(one, two))
+        self.assertTrue(same_design(one, sobol_design(spec, "test", 1)))
+        self.assertTrue(same_design(two, sobol_design(spec, "test")))
+        self.assertEqual(with_keep(two, 3).mapping, 2)
+        path = tmp_path(self) / "test.csv"
+        path.write_text(sobol_design_text(two))
+        self.assertEqual(parse_sobol_design(path).mapping, 1)
+        self.assertEqual(parse_sobol_design(path, mapping=2), two)
+        self.assertEqual(proposed_design(spec, "prop", design_units(spec, one), 0, 1).mapping, 1)
+        units = design_units(spec, one)
+        refusals = [
+            lambda: sobol_design(spec, "test", 3),
+            lambda: proposed_design(spec, "prop", units, 0, 3),
+            lambda: proposed_cells(spec, units[0], 0.5, 3),
+            lambda: parse_sobol_design(path, mapping=3),
+            lambda: substeps_drawn_unit(10, 20, 12, 3),
+        ]
+        for refusal in refusals:
+            with self.assertRaisesRegex(SobolDesignError, "mapping 3"):
+                refusal()
 
     def test_a_fixed_substeps_is_a_constant_column_and_takes_no_coordinate(self):
         spec = self.load(substeps={"fixed": 12})

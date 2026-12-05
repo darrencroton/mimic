@@ -26,7 +26,7 @@ from mimic_bench.benchmark_base import (
 )
 from mimic_bench.calibration_spec import CalibrationSpec, load_calibration_spec, with_box
 from mimic_bench.component_contracts import canonical_json
-from mimic_bench.design import SobolDesign, proposed_design
+from mimic_bench.design import MAPPINGS, SobolDesign, proposed_design, resolve_mapping
 from mimic_bench.extensions import ExtensionError
 from mimic_bench.provenance import sha256_bytes
 from mimic_bench.reduction import reducer_set_identity
@@ -41,7 +41,7 @@ from mimic_bench.store import (
     read_record,
     run_round,
 )
-from mimic_bench.store_designs import store_proposed_set
+from mimic_bench.store_designs import SET_NAME_PATTERN, recorded_mapping, store_proposed_set
 from mimic_bench.store_files import RUNS, StoreLock, StoreLockedError, _write_atomic
 from mimic_bench.store_inputs import (
     INPUTS_HASH_CACHE,
@@ -93,6 +93,8 @@ class BenchmarkBest:
         physical: Their physical values, as recorded.
         substeps: The SubSteps value the benchmark ran at (its region's).
         directory: ``<store>/benchmarks/<fit id>-<settings hash>``, the benchmark's directory.
+        set_name: The design set the best run is a row of (``best.set``), whose recorded design
+            mapping gave ``physical`` and ``key``.
     """
 
     path: Path
@@ -102,6 +104,7 @@ class BenchmarkBest:
     physical: tuple[float, ...]
     substeps: int
     directory: Path
+    set_name: str
 
 
 def _physical_value(value: Any, where: str) -> float:
@@ -115,11 +118,12 @@ def read_benchmark_best(path: Path, spec: CalibrationSpec) -> BenchmarkBest:
 
     Raises:
         BenchmarkError: If the file is refused by :func:`read_benchmark_file`, records no unit
-            coordinate in [0, 1], finite physical value or positive SubSteps for each, names no
-            benchmark directory (its fit identity and settings hash), or is not the
-            ``benchmark.json`` the spec's store holds in that directory (the same file, whatever its
-            spelling: :meth:`pathlib.Path.samefile`, so a relative, symlinked or case-variant path
-            to it is accepted; and its bytes compared: a copy elsewhere is refused).
+            coordinate in [0, 1], finite physical value or positive SubSteps for each, no best
+            set name (``best.set``) a design set may have, names no benchmark directory (its fit
+            identity and settings hash), or is not the ``benchmark.json`` the spec's store holds
+            in that directory (the same file, whatever its spelling: :meth:`pathlib.Path.samefile`,
+            so a relative, symlinked or case-variant path to it is accepted; and its bytes
+            compared: a copy elsewhere is refused).
     """
     path = Path(path)
     document, data = read_benchmark_file(path, spec)
@@ -136,6 +140,9 @@ def read_benchmark_best(path: Path, spec: CalibrationSpec) -> BenchmarkBest:
     substeps = document.get("substeps")
     if isinstance(substeps, bool) or not isinstance(substeps, int) or substeps < 1:
         raise BenchmarkError(f"{path}: SubSteps {substeps!r} is not a positive integer")
+    set_name = best.get("set")
+    if not isinstance(set_name, str) or SET_NAME_PATTERN.fullmatch(set_name) is None:
+        raise BenchmarkError(f"{path}: best.set {set_name!r} is not a design set's name")
     fit = document.get("fit_definition")
     settings = document.get("settings")
     fit_identity = fit.get("identity") if isinstance(fit, dict) else None
@@ -158,7 +165,7 @@ def read_benchmark_best(path: Path, spec: CalibrationSpec) -> BenchmarkBest:
             f"{path}: not the benchmark.json the spec's store holds at {held} (a confirmation "
             "is written beside the store's own benchmark)"
         )
-    return BenchmarkBest(path, digest, key, units, values, int(substeps), directory)
+    return BenchmarkBest(path, digest, key, units, values, int(substeps), directory, set_name)
 
 
 def confirm_hash(benchmark_sha256: str, first_file: int, last_file: int) -> str:
@@ -175,19 +182,39 @@ def confirm_set_name(hash12: str) -> str:
 
 def confirm_design(spec: CalibrationSpec, best: BenchmarkBest, set_name: str) -> SobolDesign:
     """The one-row proposed set of the benchmark's best point: its recorded unit coordinates,
-    the drawn SubSteps coordinate that maps back to the benchmark's SubSteps, the inert
-    coordinate drawn by :data:`CONFIRM_INERT_SEED`. The design mapping depends on the spec's
-    parameters, not its box, so the row's physical values are the benchmark run's.
+    the drawn SubSteps coordinate that maps back to the benchmark's SubSteps under the best set's
+    design mapping, the inert coordinate drawn by :data:`CONFIRM_INERT_SEED`. The design mapping
+    depends on the spec's parameters, not its box, so the row's physical values are the benchmark
+    run's.
+
+    The mapping is the one the best set records
+    (:func:`~mimic_bench.store_designs.recorded_mapping`), which gave the benchmark's physical
+    values and key. When the store holds none of the best set's design files, it is the mapping
+    whose row reproduces the recorded physical values exactly, or
+    :data:`~mimic_bench.design.MAPPING_VERSION` when neither does (then refused below).
 
     Raises:
         BenchmarkError: If a physical value or the SubSteps value is not the one the benchmark
             records, bit for bit (the spec's ranges or scales changed since the benchmark).
-        SobolDesignError: As :func:`mimic_bench.design.proposed_design`.
+        SobolDesignError: As :func:`mimic_bench.design.proposed_design`, or if the best set records
+            an unknown mapping.
     """
-    point = [*best.unit, *drawn_substeps(spec, best.substeps)]
-    design = proposed_design(spec, set_name, [point], CONFIRM_INERT_SEED)
-    [row] = design.rows
     names = [parameter.name for parameter in spec.parameters.searched]
+
+    def design_under(mapping: int) -> SobolDesign:
+        point = [*best.unit, *drawn_substeps(spec, best.substeps, mapping)]
+        return proposed_design(spec, set_name, [point], CONFIRM_INERT_SEED, mapping)
+
+    def reproduces(design: SobolDesign) -> bool:
+        [row] = design.rows
+        return tuple(float(row.value(name)) for name in names) == best.physical
+
+    mapping = recorded_mapping(spec.store, best.set_name)
+    if mapping is None:  # the best set's design files are absent
+        found = [m for m in MAPPINGS if reproduces(design_under(m))]
+        mapping = found[0] if found else resolve_mapping(None)
+    design = design_under(mapping)
+    [row] = design.rows
     for name, recorded in zip(names, best.physical, strict=True):
         mapped = float(row.value(name))
         if mapped != recorded:
