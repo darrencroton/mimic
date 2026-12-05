@@ -55,6 +55,7 @@ from common import (  # noqa: E402
     fake_mimic_root,
     in_process_mimic,
     module_tmp_path,
+    run_named_set,
     tmp_path,
     write_proposed_design,
 )
@@ -68,7 +69,7 @@ from mimic_bench.report import (  # noqa: E402
     heldback_figure,
     shipped_cdf,
 )
-from mimic_bench.store import LOCK_NAME, StoreLock, run_set  # noqa: E402
+from mimic_bench.store import LOCK_NAME, StoreLock  # noqa: E402
 from test_store import raw_mini_spec  # noqa: E402
 
 FIXTURE_DESCRIPTION = "fixture description of {name}"
@@ -186,7 +187,7 @@ class ReportCase(unittest.TestCase):
         write_proposed_design(
             spec, "train", [[*rng.random(13).tolist(), u] for u in rng.random(16)]
         )
-        assert run_set(spec, "train", workers=4, report=lambda _: None).status == 0
+        assert run_named_set(spec, "train", workers=4, report=lambda _: None).status == 0
         lines = []
         assert (
             emulate_command(cls.spec_path, cls.root, ["train"], restarts=0, report=lines.append)

@@ -59,6 +59,7 @@ from common import (  # noqa: E402
     in_process_mimic,
     malform_record,
     require_mimic_executable,
+    run_named_set,
     save_fixture_emulator,
     tmp_path,
     write_proposed_design,
@@ -113,13 +114,14 @@ from mimic_bench.store import (  # noqa: E402
     LOCK_NAME,
     SET_NAME_PATTERN,
     StoreLock,
+    load_record,
     malformed_record,
     plan_runs,
     prepare_inputs,
     read_record,
-    run_set,
     run_time_inputs,
     stored_design,
+    unreadable_record,
 )
 from mimic_bench.swarm import minimise  # noqa: E402
 from mimic_bench.training import (  # noqa: E402
@@ -1468,7 +1470,7 @@ class TestBenchmarkCommand(BenchmarkCase):
         status, out, err = self.main(*self.QUICK)
         self.assertEqual(status, 0, err + out)
         self.assertEqual((self.runs_logged(), self.designs(), path.read_bytes()), before)
-        self.assertIn("round: reused 9, reduced from kept output 0, run 0", out)
+        self.assertIn("reused 9, reduced from kept output 0, run 0", out)
 
     def test_known_good_format_3_end_to_end_then_every_run_reused(self):
         """Three searches of 5 particles and 1 batch, each polishing two starts for at most two
@@ -2723,7 +2725,7 @@ class TestSearchControls(BenchmarkCase):
         self.fresh_store()
         drawn = benchmark_module._drawn_substeps(self.spec, SUBSTEPS)
         write_proposed_design(self.spec, "foreign", [[*foreign, *drawn]], 0)
-        ran = run_set(self.spec, "foreign", workers=1, report=lambda _: None)
+        ran = run_named_set(self.spec, "foreign", workers=1, report=lambda _: None)
         self.assertEqual(ran.status, 0)
         [(_, foreign_key)] = ran.rows
         [row] = stored_design(self.spec, self.store, "foreign").rows
@@ -3061,6 +3063,33 @@ class TestFailureReason(unittest.TestCase):
                 self.assertEqual(path.read_bytes(), written)
                 path.write_bytes(original)
 
+    def test_an_unreadable_record_is_named_relative_to_the_store(self):
+        """A record that cannot be read gives the store's ``unreadable run record`` reason with
+        the record relative to the store, the same for every spelling of the store's path (known
+        bad: the absolute path, which differs between spellings); the store's own message keeps
+        the full path."""
+        base = tmp_path(self)
+        store = base / "store"
+        link = base / "link"
+        link.symlink_to(base, target_is_directory=True)
+        spellings = (store, link / "store", store / ".." / "store")
+        key = "a" * 64
+        write_store_run(store, key, [("s", "s-0000")], {}, "f" * 64, status="unverified")
+        path = store / "runs" / key / "record.json"
+        path.write_text("{")
+        texts = {
+            benchmark_module._failure_reason(spelled, key, "fallback") for spelled in spellings
+        }
+        self.assertEqual(len(texts), 1, texts)
+        [text] = texts
+        self.assertTrue(text.startswith(f"unreadable run record: runs/{key}/record.json ("), text)
+        self.assertIn(f"archive runs/{key} by hand", text)
+        self.assertNotIn(str(base), text)
+        record, problem = load_record(store, key)
+        self.assertIsNone(record)
+        full = unreadable_record(store, key, problem)
+        self.assertTrue(full.startswith(f"unreadable run record: {path} ("), full)
+
 
 class ConfirmCase(BenchmarkCase):
     """BenchmarkCase on tree files 0-3, so a confirmation can run on the whole box, 0-7."""
@@ -3293,14 +3322,14 @@ class TestConfirm(ConfirmCase):
         info = self.root / "simulations" / self.spec.simulation / "simulation_info.yaml"
         original = info.read_text()
         self.assertIn("omega_matter: 0.25", original)
-        real_run_set = benchmark_module.run_set
+        real_run_round = benchmark_module.run_round
 
         def edit_then_run(*arguments, **keywords):
             info.write_text(original.replace("omega_matter: 0.25", "omega_matter: 0.26"))
-            return real_run_set(*arguments, **keywords)
+            return real_run_round(*arguments, **keywords)
 
         runs = self.runs_logged()
-        with mock.patch.object(benchmark_module, "run_set", edit_then_run):
+        with mock.patch.object(benchmark_module, "run_round", edit_then_run):
             status, _, err = self.confirm(path)
         info.write_text(original)
         # The run command's guard refuses before Mimic starts: no box run is made or stored, so
@@ -3319,14 +3348,14 @@ class TestConfirm(ConfirmCase):
         # The backstop: a box run recorded under other run-time inputs (written here by hand)
         # stops confirm, and its remedy holds: archive the key's run directory, run again.
         def run_then_move_inputs(*arguments, **keywords):
-            outcome = real_run_set(*arguments, **keywords)
+            outcome = real_run_round(*arguments, **keywords)
             record_path = self.store / "runs" / key / "record.json"
             record = json.loads(record_path.read_text())
             record["attempts"][-1]["run_inputs"]["simulation_info"] = "0" * 64
             record_path.write_text(json.dumps(record, indent=2) + "\n")
             return outcome
 
-        with mock.patch.object(benchmark_module, "run_set", run_then_move_inputs):
+        with mock.patch.object(benchmark_module, "run_round", run_then_move_inputs):
             status, _, err = self.confirm(path)
         self.assertEqual(status, 2, err)
         self.assertIn("was made under other run-time inputs than the best run", err)
@@ -3351,11 +3380,11 @@ class TestConfirm(ConfirmCase):
         edited = (json.dumps(document, indent=2) + "\n").encode()
         written.write_bytes(edited)
         runs = self.runs_logged()
-        with mock.patch.object(benchmark_module, "run_set") as run_set:
+        with mock.patch.object(benchmark_module, "run_round") as run_round:
             status, _, err = self.confirm(path)
         self.assertEqual(status, 1, err)
         self.assertIn("planned with another inputs_sha256", err)
-        run_set.assert_not_called()
+        run_round.assert_not_called()
         self.assertEqual(self.runs_logged(), runs)
         self.assertEqual(written.read_bytes(), edited)
 
@@ -3415,12 +3444,12 @@ class TestConfirm(ConfirmCase):
         ):
             written.write_bytes(content)
             with self.subTest(content=content):
-                with mock.patch.object(benchmark_module, "run_set") as run_set:
+                with mock.patch.object(benchmark_module, "run_round") as run_round:
                     status, _, err = self.confirm(path)
                 self.assertEqual(status, 1, err)
                 self.assertIn(f"{written}: exists and is not a confirmation file", err)
                 self.assertIn(fragment, err)
-                run_set.assert_not_called()
+                run_round.assert_not_called()
                 self.assertEqual(written.read_bytes(), content)
         self.assertEqual(self.runs_logged(), runs)
         written.write_bytes(good)

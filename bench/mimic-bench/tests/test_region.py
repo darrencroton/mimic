@@ -746,7 +746,7 @@ class TestWaveRuns(FakeMimicCase):
         for name, rows in (("test", 2), ("w", 3), ("w-holdout", 2)):
             status, out, err = self.command(set_name=name)
             self.assertEqual(status, 0, err)
-            self.assertIn(f"set {name}, {rows} rows", out)
+            self.assertIn(f"sets {name}: {rows} rows", out)
         self.assertEqual(self.runs_logged(), 7)
         validation_fit = self.base / "smf-fit.yaml"
         validation_fit.write_text(

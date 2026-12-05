@@ -28,6 +28,8 @@ import what they need from here. It holds what a shared fixture module would:
   the tests that read a store without running anything; :func:`malform_record` rewrites a
   stored record's ``attempts`` into one of the shapes no reader can read
   (:data:`MALFORMED_ATTEMPTS`).
+* :func:`run_named_set` runs one stored or spec set through the run store, as the ``run`` command
+  does, and returns what it did with the set.
 * :func:`save_fixture_emulator` fits an emulator of a spec's inputs to analytic functions of them
   and saves it in the spec's store, for the tests that need a stored emulator with known inputs.
 """
@@ -725,3 +727,12 @@ def save_fixture_emulator(
     )
     Path(spec.store).mkdir(parents=True, exist_ok=True)
     return save_emulator(fit_emulator(data, FitSettings(restarts=1, seed=seed)), spec.store)
+
+
+def run_named_set(spec, set_name: str, *, keep: int | None = None, **options):
+    """Run the set ``set_name`` (a spec set or a stored proposed set) alone through
+    :func:`mimic_bench.store.run_round`, as the ``run`` command does, with ``keep`` as its
+    ``--keep`` and ``options`` passed on; return the set's :class:`~mimic_bench.store.SetRun`."""
+    from mimic_bench.store import RoundSet, run_round
+
+    return run_round(spec, [RoundSet(set_name, keep=keep)], **options).sets[set_name]

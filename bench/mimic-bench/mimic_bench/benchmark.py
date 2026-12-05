@@ -277,7 +277,7 @@ set, or one that is not a confirmation file (not JSON, not a JSON object, or wit
 mapping), is refused then (exit 1, nothing run), not after the run. ``--timeout-s`` is checked as
 the run command checks it (positive; exit 2, a usage mistake) before anything else. The set is
 stored (:func:`~mimic_bench.store.store_proposed_set`) and run through the store
-(:func:`~mimic_bench.store.run_set` on the box-overridden spec, checked to plan its key with the
+(:func:`~mimic_bench.store.run_round` on the box-overridden spec, checked to plan its key with the
 executable, inputs and reducer set hashed before), the store lock taken to store it, released, and
 taken again to run it (safe, since a stored proposed set is immutable and the run re-resolves it
 through the digest-checking resolver); a stored run is reused, and a key whose latest attempt failed
@@ -399,14 +399,15 @@ from mimic_bench.store import (
     check_run_arguments,
     compare_run_inputs,
     describe_run_inputs,
+    load_record,
     malformed_record,
     plan_runs,
     prepare_inputs,
     read_record,
     run_round,
-    run_set,
     run_time_inputs,
     store_proposed_set,
+    unreadable_record,
 )
 from mimic_bench.swarm import START_RULE_VERSION
 from mimic_bench.training import (
@@ -1818,11 +1819,15 @@ def _drawn_substeps(spec: CalibrationSpec, substeps: int) -> list[float]:
 
 def _failure_reason(store: Path, key: str, fallback: str | None) -> str:
     """A failed key's reason from the store's record of its latest attempt (the same text on a
-    rerun, where the key is skipped), else the run command's own. A record whose attempts cannot
-    be read gives the store's ``malformed run record: runs/<key>/record.json`` reason
-    (:func:`mimic_bench.store.malformed_record`), the record named relative to the store, so the
-    reason ``benchmark.json`` records is the same however the store's path is spelled."""
-    record = read_record(store, key)
+    rerun, where the key is skipped), else the run command's own. A record that cannot be read,
+    or whose attempts cannot be, gives the store's ``unreadable run record:
+    runs/<key>/record.json`` or ``malformed run record: runs/<key>/record.json`` reason
+    (:func:`mimic_bench.store.unreadable_record`, :func:`mimic_bench.store.malformed_record`),
+    the record named relative to the store, so the reason ``benchmark.json`` records is the same
+    however the store's path is spelled."""
+    record, problem = load_record(store, key)
+    if problem is not None:
+        return unreadable_record(store, key, problem, relative=True)
     if record is None:
         return fallback or "failed"
     malformed = malformed_record(store, key, record, relative=True)
@@ -3700,9 +3705,9 @@ def confirm_command(
     }
     store_proposed_set(box_spec, set_name, design, provenance, report)
     try:
-        outcome = run_set(
+        result = run_round(
             box_spec,
-            set_name,
+            [RoundSet(set_name)],
             workers=1,
             timeout_s=timeout_s,
             retry_failed=True,
@@ -3715,6 +3720,7 @@ def confirm_command(
             f"confirm: set {set_name} is stored but its run was refused: {type(exc).__name__}: "
             f"{exc}"
         ) from exc
+    outcome = result.sets[set_name]
     if outcome.interrupted:
         raise BenchmarkInterrupted(f"confirm: interrupted at set {set_name}")
     [(_, key)] = outcome.rows
@@ -3723,7 +3729,7 @@ def confirm_command(
         raise BenchmarkStopped(f"confirm: the run {key} of set {set_name} failed: {why}")
     try:
         with StoreLock(store):
-            # A backstop: run_set already refuses before any run when the run-time inputs moved.
+            # A backstop: run_round already refuses before any run when the run-time inputs moved.
             moved = changed_run_inputs(read_record(store, key), inputs.run_inputs)
             if moved:
                 raise BenchmarkStopped(

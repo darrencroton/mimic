@@ -56,6 +56,7 @@ from common import (  # noqa: E402
     fake_mimic_root,
     in_process_mimic,
     malform_record,
+    run_named_set,
     write_proposed_design,
 )
 from mimic_bench.calibration_spec import load_calibration_spec, with_box  # noqa: E402
@@ -84,7 +85,6 @@ from mimic_bench.store import (  # noqa: E402
     prepare_inputs,
     read_record,
     row_parameters,
-    run_set,
     run_time_inputs,
     stored_design,
 )
@@ -148,7 +148,7 @@ class RescoreCase(unittest.TestCase):
 
         def run(spec_used, name, points):
             write_proposed_design(spec_used, name, points)
-            outcome = run_set(spec_used, name, workers=4, report=lambda _: None)
+            outcome = run_named_set(spec_used, name, workers=4, report=lambda _: None)
             cls.sets[name] = [key for _, key in outcome.rows]
             return outcome
 
