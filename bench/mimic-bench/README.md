@@ -269,7 +269,7 @@ cd <store> && shasum -a 256 -c manifest.sha256
 
 ## Commands
 
-Every command takes `--spec <calibration spec>` and reports a refusal as `error: <message>` on stderr. **Exit status: 0 on success, 1 for a refused input (an input you can fix: an invalid spec, metadata, fit or check definition, a refused extension file, a locked store, and the refusals listed per command), 2 for any other error** (a usage mistake, which argparse reports; a failure the command reports; an unexpected exception, printed as `error: internal error:` with the traceback). The full exit-status lists are in the module docstrings of `bench/mimic-bench/mimic-bench.py` and `mimic_bench/cli.py`; the main cases follow.
+Every command takes `--spec <calibration spec>` and reports a refusal as `error: <message>` on stderr. **Exit status: 0 on success, 1 for a refused input (an input you can fix: an invalid spec, metadata, fit or check definition, a refused extension file, a locked store, and the refusals listed per command), 2 for any other error** (a usage mistake, which argparse reports; a failure the command reports; an unexpected exception, printed as `error: internal error:` with the traceback). `--help` lists the commands and `<command> --help` the options of one; the main exit cases of each command follow, and the code is the authority.
 
 ### run
 

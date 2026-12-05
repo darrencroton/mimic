@@ -2167,9 +2167,6 @@ class TestPosteriorCommand(RegionCommandCase):
                 with self.assertRaises(SystemExit) as caught:
                     cli.main(["region", "--spec", "s", "--fit", "f", "--emulator", "e", *arguments])
             self.assertEqual(caught.exception.code, 2)
-        launcher = (Path(cli.__file__).resolve().parents[1] / "mimic-bench.py").read_text()
-        for fragment in ("--posterior", "--posterior-seed=<n>", "--truth=<file>", "--min-draws"):
-            self.assertIn(fragment, launcher)
 
 
 if __name__ == "__main__":

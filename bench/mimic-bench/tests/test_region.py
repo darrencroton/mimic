@@ -1258,9 +1258,6 @@ class TestRegionRefusals(RegionCommandCase):
             self.assertEqual(caught.exception.code, 2)
         text = cli.build_parser().format_help()
         self.assertIn("region", text)
-        launcher = (Path(cli.__file__).resolve().parents[1] / "mimic-bench.py").read_text()
-        for fragment in ("--propose-wave NAME --runs N --holdout N", "For region:", "--inert=<u>"):
-            self.assertIn(fragment, launcher)
 
 
 if __name__ == "__main__":

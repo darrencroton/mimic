@@ -72,6 +72,50 @@ class TestCommands(unittest.TestCase):
         self.assertIn("invalid choice: 'no-such-command'", stderr.getvalue())
 
 
+def readme_options(text: str) -> dict[str, set[str]]:
+    """The ``--option`` names in the first usage block under each ``### <command>`` heading."""
+    found = {}
+    for command in COMMANDS:
+        section = re.search(rf"^### {command}\n(.*?)(?=^#{{2,3}} |\Z)", text, re.M | re.S)
+        block = re.search(r"```[^\n]*\n(.*?)```", section.group(1), re.S) if section else None
+        found[command] = set(re.findall(r"--[a-z][a-z0-9-]*", block.group(1))) if block else set()
+    return found
+
+
+def parser_options(command: str) -> set[str]:
+    """The option strings of ``command``'s sub-parser, ``--help`` excluded."""
+    (stages,) = [
+        action
+        for action in cli.build_parser()._actions
+        if isinstance(action, argparse._SubParsersAction)
+    ]
+    options = {s for action in stages.choices[command]._actions for s in action.option_strings}
+    return options - {"--help", "-h"}
+
+
+class TestReadmeUsage(unittest.TestCase):
+    """The README's usage block of each command names the options the parser has."""
+
+    README = (BENCH_DIR / "README.md").read_text()
+
+    def disagreements(self, text: str) -> list[str]:
+        return [
+            f"{command}: {option}"
+            for command, options in readme_options(text).items()
+            for option in sorted(options ^ parser_options(command))
+        ]
+
+    def test_each_usage_block_names_the_parsers_options(self):
+        self.assertEqual(self.disagreements(self.README), [])
+
+    def test_control_an_option_removed_from_a_usage_block_is_reported(self):
+        option = "--workers"
+        start = self.README.index("### run\n")
+        end = self.README.index(option, start)
+        text = self.README[:end] + self.README[end + len(option) :]
+        self.assertEqual(self.disagreements(text), [f"run: {option}"])
+
+
 def write_spec(directory: Path, store: Path) -> Path:
     """The test calibration spec with its store at ``store``."""
     raw = yaml.safe_load(MINI_STORE_SPEC.read_text())

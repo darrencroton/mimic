@@ -62,7 +62,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import mimic_bench.cli as cli  # noqa: E402
 import mimic_bench.sensitivity as sensitivity  # noqa: E402
-from common import BENCH_DIR, assert_approx, save_fixture_emulator  # noqa: E402
+from common import assert_approx, save_fixture_emulator  # noqa: E402
 from mimic_bench.calibration_spec import load_calibration_spec  # noqa: E402
 from mimic_bench.component_contracts import TargetColumn  # noqa: E402
 from mimic_bench.multi_emulator import (  # noqa: E402
@@ -776,19 +776,6 @@ class TestSensitivityRefusals(CommandCase):
                     with self.assertRaises(SystemExit) as caught:
                         self.main("--emulator", self.emulator, *arguments)
                 self.assertEqual(caught.exception.code, 2)
-
-    def test_the_usage_text_documents_sensitivity(self):
-        text = (BENCH_DIR / "mimic-bench.py").read_text()
-        for fragment in (
-            "sensitivity --spec <calibration spec> --emulator <id> [--substeps N] [--n 4096]",
-            "sensitivity-ss<SubSteps>-<settings hash>.json",
-            "--substeps=<n>",
-            "--draws=<n>",
-            "For sensitivity:",
-        ):
-            with self.subTest(fragment=fragment):
-                self.assertIn(fragment, text)
-        self.assertIn("sensitivity --spec <calibration spec> --emulator <id>", cli.__doc__)
 
 
 if __name__ == "__main__":

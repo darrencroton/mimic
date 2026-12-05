@@ -43,7 +43,6 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import mimic_bench.cli as cli  # noqa: E402
 import mimic_bench.validation as validation  # noqa: E402
 from common import (  # noqa: E402
-    BENCH_DIR,
     assert_approx,
     write_proposed_design,
     write_store_run,
@@ -1068,26 +1067,6 @@ class TestUsage(CommandCase):
         self.assertEqual(caught.exception.code, 2)
         status, _, err = self.main("--train", "a", "--seed", str(2**32))
         self.assertEqual(status, 1, err)
-
-    def test_the_usage_text_documents_both_forms(self):
-        text = (BENCH_DIR / "mimic-bench.py").read_text()
-        for fragment in (
-            "[--workers 1] [--validate <set> --fit <fit definition>]",
-            "emulate --spec <calibration spec> --emulator <id> --validate <set>",
-            "--emulator=<id>",
-            "--validate=<set>",
-            "--fit=<file>",
-            "validation-<set>.json",
-            "an interruption during the save (the save finishes: the\n     emulator is saved)",
-            "a negative seed\n                    is a usage mistake (exit 2), one above 2**32 - 1 "
-            "a refused input (exit 1)",
-            "Exactly one of --train and --emulator; --emulator needs --validate; --validate\n"
-            "                  and --fit go together; --restarts, --seed and --workers only with "
-            "--train",
-        ):
-            with self.subTest(fragment=fragment):
-                self.assertIn(fragment, text)
-        self.assertIn("--emulator <id> --validate <set> --fit <fit definition>", cli.__doc__)
 
 
 if __name__ == "__main__":
