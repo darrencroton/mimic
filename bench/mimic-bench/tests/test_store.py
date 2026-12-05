@@ -2278,8 +2278,9 @@ class TestRunTimeInputs(StoreCase):
         self.assertEqual(self.runs_logged(), runs + 1)
 
     def test_the_refusal_comes_before_a_kept_output_reduction_and_a_failed_attempt(self):
-        """A kept output under a new reducer set is not reduced, and an unverified latest attempt
-        is not re-run, when the latest attempt records other run-time inputs."""
+        """A kept output under a new reducer set is not reduced, and a key with an earlier passed
+        attempt is not re-run although its latest attempt failed, when the latest attempt records
+        other run-time inputs."""
         status, out, _ = self.command("--keep", "2")
         self.assertEqual(status, 0, out)
         raw = yaml.safe_load(self.spec_path.read_text())
@@ -2294,24 +2295,210 @@ class TestRunTimeInputs(StoreCase):
         for key in self.keys():
             self.assertEqual(len(list((self.store / "runs" / key / "reductions").iterdir())), 1)
             self.assertTrue((self.store / "output" / key / "model.hdf5").is_file())
-        # A fresh store whose latest attempts are unverified, recorded under the original file;
-        # then the same edit.
+        # Control, in a fresh store with no kept output: a verified attempt under the original
+        # file, then a failed one (a failing re-run is unverified, then failed), then the edit.
         self.edit_info("omega_matter: 0.26", "omega_matter: 0.25")
         shutil.rmtree(self.store)
+        self.assertEqual(self.command()[0], 0)
         self.mode("unverified")
-        status, out, _ = self.command()
+        for _ in range(2):
+            self.assertEqual(self.command(spec=renamed)[0], 2)
         self.mode("")
-        statuses = {self.record(key)["attempts"][-1]["status"] for key in self.keys()}
-        self.assertEqual(statuses, {"unverified"}, out)
+        for key in self.keys():
+            attempts = self.record(key)["attempts"]
+            self.assertEqual([a["status"] for a in attempts], ["verified", "unverified", "failed"])
+        recorded = store_module.run_time_inputs(self.spec())
         self.edit_info("omega_matter: 0.25", "omega_matter: 0.26")
+        self.assert_refused(
+            ["simulation_info"], recorded, store_module.run_time_inputs(self.spec())
+        )
+
+    def test_a_key_that_passed_nothing_is_rerun_under_changed_inputs(self):
+        """A key whose attempts all failed, were unverified or were interrupted holds no
+        reduction: after the edit, a failed latest attempt is skipped without --retry-failed and
+        re-run with it, an unverified or interrupted one is re-run, and the new attempt records
+        the new ``simulation_info`` hash; nothing reports changed run-time inputs."""
+        self.mode("unverified")
+        self.assertEqual(self.command()[0], 2)
+        self.assertEqual(self.command()[0], 2)  # the re-run fails again: failed
+        self.mode("")
+        recorded = store_module.run_time_inputs(self.spec())
+        self.edit_info("omega_matter: 0.25", "omega_matter: 0.26")
+        current = store_module.run_time_inputs(self.spec())
+        before, runs = self.record_bytes(), self.runs_logged()
+        status, out, err = self.command()
+        self.assertEqual(status, 2, out + err)
+        self.assertIn("run 0, failed 0, skipped failed 2", out)
+        self.assertNotIn(store_module.RUN_INPUTS_CHANGED, out + err)
+        self.assertEqual((self.runs_logged(), self.record_bytes()), (runs, before))
+        status, out, err = self.command("--retry-failed")
+        self.assertEqual(status, 0, out + err)
+        self.assertNotIn(store_module.RUN_INPUTS_CHANGED, out + err)
+        for key in self.keys():
+            attempts = self.record(key)["attempts"]
+            self.assertEqual([a["status"] for a in attempts], ["unverified", "failed", "verified"])
+            self.assertEqual(attempts[0][store_module.RUN_INPUTS], recorded)
+            self.assertEqual(attempts[-1][store_module.RUN_INPUTS], current)
+        # An unverified latest attempt is re-run by a plain command.
+        shutil.rmtree(self.store)
+        self.edit_info("omega_matter: 0.26", "omega_matter: 0.25")
+        self.mode("unverified")
+        self.assertEqual(self.command()[0], 2)
+        self.mode("")
+        self.edit_info("omega_matter: 0.25", "omega_matter: 0.26")
+        status, out, err = self.command()
+        self.assertEqual(status, 0, out + err)
+        self.assertNotIn(store_module.RUN_INPUTS_CHANGED, out + err)
+        for key in self.keys():
+            attempts = self.record(key)["attempts"]
+            self.assertEqual([a["status"] for a in attempts], ["unverified", "verified"])
+            self.assertEqual(attempts[-1][store_module.RUN_INPUTS], current)
+        # An interrupted latest attempt is re-run too (written by hand: nothing here interrupts).
+        shutil.rmtree(self.store)
+        self.edit_info("omega_matter: 0.26", "omega_matter: 0.25")
+        self.assertEqual(self.command()[0], 0)
+        for key in self.keys():
+            path = self.store / "runs" / key / "record.json"
+            record = json.loads(path.read_text())
+            record["attempts"][-1].update(status="interrupted", verified=False, failures=[])
+            record["reductions"] = {}
+            path.write_text(json.dumps(record, indent=2) + "\n")
+        self.edit_info("omega_matter: 0.25", "omega_matter: 0.26")
+        status, out, err = self.command()
+        self.assertEqual(status, 0, out + err)
+        for key in self.keys():
+            attempts = self.record(key)["attempts"]
+            self.assertEqual([a["status"] for a in attempts], ["interrupted", "verified"])
+            self.assertEqual(attempts[-1][store_module.RUN_INPUTS], current)
+
+    def test_a_key_that_failed_only_by_its_reduction_is_refused_under_changed_inputs(self):
+        self.mode("bad_unit")
+        self.assertEqual(self.command()[0], 2)
+        for key in self.keys():
+            self.assertIsNotNone(self.record(key)["attempts"][-1]["failed_reduction"])
+        self.mode("")
+        recorded = store_module.run_time_inputs(self.spec())
+        self.edit_info("omega_matter: 0.25", "omega_matter: 0.26")
+        self.assert_refused(
+            ["simulation_info"], recorded, store_module.run_time_inputs(self.spec())
+        )
+
+    def test_a_round_applies_the_same_gate_as_a_run(self):
+        """In a round (``retry_failed`` off, ``reuse_failures`` on) a key that passed nothing is
+        not refused: an unverified one is reused as a failure and a failed one skipped, neither
+        re-run; a key with a passed attempt is refused, naming the role."""
+        spec = self.spec()
+        design = proposed_design(
+            spec, "r-c", [design_units(spec, sobol_design(spec, "test"))[0]], 3
+        )
+
+        def round_run():
+            return store_module.run_round(
+                spec,
+                [store_module.RoundSet("r-c", design, PROVENANCE)],
+                reuse_failures=True,
+                report=lambda _: None,
+                **ROUND_ARGUMENTS,
+            )
+
+        self.mode("unverified")
+        self.assertEqual(round_run().status, store_module.EXIT_ERROR)  # unverified
+        [(_, key)] = round_run().sets["r-c"].rows
+        self.mode("")
+        self.edit_info("omega_matter: 0.25", "omega_matter: 0.26")
+        before, runs = self.record_bytes(), self.runs_logged()
+        for latest in ("unverified", "failed"):
+            with self.subTest(latest=latest):
+                result = round_run()
+                self.assertEqual(result.status, store_module.EXIT_ERROR)
+                self.assertEqual(result.errors, ())
+                self.assertEqual(result.keys[key].outcome, store_module.KEY_FAILED)
+                self.assertNotIn(store_module.RUN_INPUTS_CHANGED, result.keys[key].reason)
+                self.assertEqual((self.runs_logged(), self.record_bytes()), (runs, before))
+                path = self.store / "runs" / key / "record.json"
+                record = json.loads(path.read_text())
+                record["attempts"][-1]["status"] = "failed"
+                path.write_text(json.dumps(record, indent=2) + "\n")
+                before = self.record_bytes()
+        record["attempts"][-1].update(status="verified", failures=[])
+        path.write_text(json.dumps(record, indent=2) + "\n")
         before = self.record_bytes()
-        runs = self.runs_logged()
+        result = round_run()
+        self.assertEqual(result.status, store_module.EXIT_ERROR)
+        [error] = result.errors
+        self.assertTrue(error.startswith(f"{store_module.RUN_INPUTS_CHANGED}: simulation_info"))
+        self.assertEqual((self.runs_logged(), self.record_bytes()), (runs, before))
+
+    def test_an_editor_backup_is_no_data_file_and_a_table_still_is(self):
+        self.write_package_files()
+        spec = self.spec()
+        role = f"data:{DATA_FILE}"
+        self.assertEqual(self.command()[0], 0)
+        recorded = store_module.run_time_inputs(spec)
+        before = self.record_bytes()
+        for suffix in ("~", ".orig", ".bak", ".rej", ".swp", ".tmp"):
+            (self.root / f"{DATA_FILE}{suffix}").write_text("a backup\n")
+        self.assertEqual(list(store_module.run_time_inputs(spec)), [role, "simulation_info"])
         status, out, _ = self.command()
-        self.assertEqual(status, 2, out)
-        self.assertIn("reused 0, reduced from kept output 0, run 0, failed 2", out)
-        self.assertNotIn("previous attempt unverified", out)
-        self.assertEqual(self.runs_logged(), runs)
+        self.assertEqual(status, 0, out)
+        self.assertIn("reused 2", out)
         self.assertEqual(self.record_bytes(), before)
+        (self.root / DATA_FILE).write_text("edited\n")
+        self.assert_refused([role], recorded, store_module.run_time_inputs(spec))
+
+    def test_a_path_valued_key_is_not_hashed_and_a_value_is(self):
+        """Relocating the data (``input.simulation_dir``, ``input.snapshot_list_file``) changes no
+        run-time input and refuses nothing; the file's bytes still count for the mid-command
+        check; a cosmology value changes ``simulation_info``."""
+        self.assertEqual(self.command()[0], 0)
+        spec = self.spec()
+        recorded = store_module.run_time_inputs(spec)
+        before = self.record_bytes()
+        self.edit_info("simulation_dir: simulations/", "simulation_dir: ./simulations/")
+        self.edit_info("snapshot_list_file: simulations/", "snapshot_list_file: ./simulations/")
+        self.assertEqual(store_module.run_time_inputs(spec), recorded)
+        status, out, _ = self.command()
+        self.assertEqual(status, 0, out)
+        self.assertIn("reused 2", out)
+        self.assertEqual(self.record_bytes(), before)
+        self.edit_info("omega_matter: 0.25", "omega_matter: 0.26")
+        self.assertNotEqual(
+            store_module.run_time_inputs(spec)["simulation_info"], recorded["simulation_info"]
+        )
+        self.edit_info("omega_matter: 0.26", "omega_matter: 0.25")
+        shutil.rmtree(self.store)
+        real = store_module.verify_stored_run
+
+        def relocate_then_verify(*arguments, **keywords):
+            self.edit_info("simulation_dir: ./simulations/", "simulation_dir: simulations/")
+            return real(*arguments, **keywords)
+
+        with mock.patch.object(store_module, "verify_stored_run", relocate_then_verify):
+            status, out, _ = self.command("--workers", "1")
+        self.assertEqual(status, 2)
+        self.assertIn(f"{self.info_path()} changed during the command", out)
+
+    def test_a_round_given_other_run_inputs_stores_and_runs_nothing(self):
+        self.assertEqual(self.command()[0], 0)
+        spec = self.spec()
+        expected = store_module.run_time_inputs(spec)
+        self.edit_info("omega_matter: 0.25", "omega_matter: 0.26")
+        design = proposed_design(
+            spec, "r-d", [design_units(spec, sobol_design(spec, "test"))[0]], 3
+        )
+        before, runs = self.record_bytes(), self.runs_logged()
+        with self.assertRaises(store_module.PlannedKeysChanged) as caught:
+            store_module.run_round(
+                spec,
+                [store_module.RoundSet("r-d", design, PROVENANCE)],
+                expected_run_inputs=expected,
+                report=lambda _: None,
+                **ROUND_ARGUMENTS,
+            )
+        self.assertIsInstance(caught.exception, store_module.RunInputsChanged)
+        self.assertIn("simulation_info recorded ", str(caught.exception))
+        self.assertFalse((self.store / "designs" / "r-d.csv").exists())
+        self.assertEqual((self.runs_logged(), self.record_bytes()), (runs, before))
 
     def test_a_linked_data_directory_is_followed_and_a_loop_is_not(self):
         """A data directory reached through a link below ``modules/`` is followed (its files
@@ -3092,7 +3279,7 @@ RUN_SET_FILES = {
         "d916e18c140ccee6b44236fb00d55c8b3d92c5a3313cca35c02452b7ea179add"
     ),
     "runs/127f8eb7ceb89288ad238bd6b69f464511c8d7f4eef39f52824920fae5bfd422/record.json": (
-        "8380ab1bb7aee0b8bae7a6e299e0699ea90e24e13aa708438ac170132a8352ac"
+        "14f6d662887e651b61b6c2954795f25bd622fe63ffc3a7a4f663966c761f24db"
     ),
     "runs/127f8eb7ceb89288ad238bd6b69f464511c8d7f4eef39f52824920fae5bfd422/reductions/"
     "65d72204d344aefb2a3a748439b32e9e1d1b78479bdf7b590cb21d009ee35e79.json": (
@@ -3105,7 +3292,7 @@ RUN_SET_FILES = {
         "ab9ef376ff03f6eb5f3228689d90d2fe66402121c52c0fc5bea8e8b4828ea7fc"
     ),
     "runs/4c0c8e1beabea3828083875897848ad70739fa93fce099dedaf1da21ff45bce2/record.json": (
-        "28044aab396e33810905246959ac9c54a518565c79365aec656df4349f961efd"
+        "f84a4fd70eba2b39ba3d2f08ca85851752507365b979acfdc6c20ae748cb97c4"
     ),
     "runs/4c0c8e1beabea3828083875897848ad70739fa93fce099dedaf1da21ff45bce2/reductions/"
     "65d72204d344aefb2a3a748439b32e9e1d1b78479bdf7b590cb21d009ee35e79.json": (
@@ -3118,7 +3305,7 @@ RUN_SET_FILES = {
         "de099cf6edc2b632a78d2ab771b9f33ca2a05216aa0fda50cfc543eb25e50a5c"
     ),
     "runs/b2614be990e4f22f9faa1073a95a3ee66ebb05cd3a57aee3dea08095e7afe602/record.json": (
-        "7689616d22ef45d125cd83aadbd095368595a413c7abe0f066e030d4f9cf45d6"
+        "c8c755fd98ba10a41953b49c22a057a8e61da4c33a6dbebba4f54fea78f0e686"
     ),
     "runs/b2614be990e4f22f9faa1073a95a3ee66ebb05cd3a57aee3dea08095e7afe602/reductions/"
     "65d72204d344aefb2a3a748439b32e9e1d1b78479bdf7b590cb21d009ee35e79.json": (

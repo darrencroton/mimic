@@ -120,6 +120,7 @@ from mimic_bench.store import (  # noqa: E402
     prepare_inputs,
     read_record,
     run_set,
+    run_time_inputs,
     stored_design,
 )
 from mimic_bench.swarm import minimise  # noqa: E402
@@ -705,6 +706,28 @@ class TestCheckCommand(CheckCase):
         self.assertEqual([p["rows"] for p in statistic["points"]], [[0], [1], [2], [3], [4]])
         self.assertIn("wrote", out)
         self.assertIn("dens: 5 points", out)
+
+    def record_run_inputs(self, key: str, run_inputs: dict) -> None:
+        path = self.store / "runs" / key / "record.json"
+        record = json.loads(path.read_text())
+        record["attempts"][-1]["run_inputs"] = run_inputs
+        path.write_text(json.dumps(record, indent=2))
+
+    def test_a_run_made_under_other_run_time_inputs_is_refused_and_writes_nothing(self):
+        """A run whose latest attempt records the current run-time inputs is checked; one that
+        records other ones exits 1 naming the role, before anything is written; one that records
+        none is checked as before."""
+        current = run_time_inputs(self.spec)
+        self.record_run_inputs(self.key, current)
+        self.assertEqual(self.main("--run", self.key)[0], 0)
+        other = f"{2:064x}"
+        self.run_of(2, dens_stored())
+        self.record_run_inputs(other, {**current, "simulation_info": "0" * 64})
+        status, _, err = self.main("--run", other)
+        self.assertEqual(status, 1)
+        self.assertIn("simulation_info recorded " + "0" * 12, err)
+        [written] = (self.store / "checks").iterdir()  # only the first run's check
+        self.assertTrue(written.name.endswith(self.key))
 
     def test_a_rerun_writes_nothing_and_other_content_is_refused(self):
         """The same check again: the same bytes, nothing rewritten (exit 0). A check.json of other
@@ -2184,6 +2207,53 @@ class TestBenchmarkCommand(BenchmarkCase):
         self.assertIn("needs new --seeds", err)
         self.assertEqual(self.runs_logged(), 9)  # the first round's runs only
         self.assertEqual(self.benchmark_files(), [])
+
+    def edit_simulation_info(self) -> None:
+        info = self.root / "simulations" / self.spec.simulation / "simulation_info.yaml"
+        info.write_text(info.read_text().replace("omega_matter: 0.25", "omega_matter: 0.26", 1))
+
+    def assert_stopped_on_the_file(self, status: int, out: str, err: str) -> None:
+        """Exit 2, the changed role named, the remedy the file or a new store, not new seeds."""
+        self.assertEqual(status, 2, err + out)
+        self.assertIn("simulation_info recorded ", err)
+        self.assertIn("restore the file, or use a new store", err)
+        self.assertNotIn("--seeds", err)
+        self.assertEqual(self.benchmark_files(), [])
+
+    def test_known_bad_a_run_time_input_edited_between_rounds_stops_the_second(self):
+        """``simulation_info.yaml`` edited after the first round is run: the second round is
+        refused before any of its runs, and the benchmark stops naming the role."""
+        real = benchmark_module.run_round
+        calls = []
+
+        def then_edited(spec, sets, **keywords):
+            calls.append(keywords.get("expected_run_inputs"))
+            result = real(spec, sets, **keywords)
+            if len(calls) == 1:
+                self.edit_simulation_info()
+            return result
+
+        with mock.patch.object(benchmark_module, "run_round", then_edited):
+            status, out, err = self.main(*self.QUICK)
+        self.assert_stopped_on_the_file(status, out, err)
+        self.assertIn("search seed 1 stopped at generation 2 (round 2, its first set)", err)
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(calls[0], calls[1])
+        self.assertEqual(self.runs_logged(), 9)  # the first round's runs only
+
+    def test_known_bad_a_run_time_input_edited_after_the_emulator_check_runs_nothing(self):
+        """The snapshot of the run-time inputs is taken before the emulator is accepted, so a file
+        edited after that check and before the first round stops the benchmark with no run."""
+        real = benchmark_module.check_emulator_current
+
+        def then_edited(*arguments, **keywords):
+            real(*arguments, **keywords)
+            self.edit_simulation_info()
+
+        with mock.patch.object(benchmark_module, "check_emulator_current", then_edited):
+            status, out, err = self.main(*self.QUICK)
+        self.assert_stopped_on_the_file(status, out, err)
+        self.assertEqual(self.runs_logged(), 0)
 
     def test_known_bad_ctrl_c_outside_a_run_command_is_the_interruption(self):
         """Ctrl-C while a batch's design is built (outside a round's own handler): exit 2, the

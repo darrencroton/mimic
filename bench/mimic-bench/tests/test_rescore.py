@@ -84,6 +84,7 @@ from mimic_bench.store import (  # noqa: E402
     read_record,
     row_parameters,
     run_set,
+    run_time_inputs,
     stored_design,
 )
 from mimic_bench.training import run_columns  # noqa: E402
@@ -414,6 +415,7 @@ class TestRescore(RescoreCase):
         self.assertEqual((compatible["box"], compatible["substeps"]), ([0, 7], SUBSTEPS))
         self.assertEqual(compatible["reducer_set_identity"], self.identity)
         self.assertEqual(compatible["held_fixed"]["GlobalBaryonFraction"], "0.17")
+        self.assertEqual(compatible["run_inputs"], run_time_inputs(self.spec))
         masked = document["region"]["masked_columns"]
         self.assertEqual(masked["declared"], 1)
 

@@ -7,8 +7,9 @@ emulator directory's ``environment.json``. Its keys:
 
 * ``bench``: ``name`` and ``version`` (:data:`mimic_bench.__version__`), ``commit`` (the HEAD of
   the git repository the package lives in) and ``local_changes`` (whether ``git status
-  --porcelain --untracked-files=all`` reports anything under ``bench/mimic-bench/``, an untracked
-  file included). Git runs against the package's own directory (``git -C``
+  --porcelain --untracked-files=all`` reports anything under ``bench/mimic-bench/``, or in one of
+  the three hashed helpers outside the package (:data:`OUTSIDE_HELPERS`), an untracked file
+  included). Git runs against the package's own directory (``git -C``
   :data:`PACKAGE_DIRECTORY`), never the working directory. Both are ``None`` when git is
   unavailable or fails, or the package's files are not tracked (no commit then describes them).
 * ``libraries``: the installed version of each distribution of :data:`LIBRARIES`, read with
@@ -56,6 +57,14 @@ PACKAGE_NAME = "mimic_bench"
 
 PACKAGE_DIRECTORY = Path(__file__).resolve().parents[1]
 """``bench/mimic-bench``: the directory git runs in, and whose changes ``local_changes`` reports."""
+
+OUTSIDE_HELPERS = (
+    "plot/mimic-plot/hdf5_reader.py",
+    "plot/mimic-plot/output_schema.py",
+    "observations/mimic_observations.py",
+)
+"""The helpers outside the package that the run keys and the reducer set hash, by path from the
+repository's top: an edit to one is a local change too."""
 
 LIBRARIES = (
     "numpy",
@@ -143,7 +152,13 @@ def _bench() -> dict[str, Any]:
         commit = _git("rev-parse", "HEAD").strip()
         # A global option, before the subcommand: recording provenance never rewrites the index.
         status = _git(
-            "--no-optional-locks", "status", "--porcelain", "--untracked-files=all", "--", "."
+            "--no-optional-locks",
+            "status",
+            "--porcelain",
+            "--untracked-files=all",
+            "--",
+            ".",
+            *(f":(top){path}" for path in OUTSIDE_HELPERS),
         )
     except Exception:  # provenance only: git missing or failing records None
         return {**identity, "commit": None, "local_changes": None}

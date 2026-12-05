@@ -376,6 +376,7 @@ from mimic_bench.store import (
     PlannedKeysChanged,
     RoundSet,
     RoundSetError,
+    RunInputsChanged,
     StoreError,
     StoreInputs,
     StoreLock,
@@ -391,6 +392,7 @@ from mimic_bench.store import (
     read_record,
     run_round,
     run_set,
+    run_time_inputs,
     store_proposed_set,
 )
 from mimic_bench.swarm import START_RULE_VERSION
@@ -2079,6 +2081,7 @@ def run_searches(
     workers: int = 8,
     timeout_s: float = RUN_TIMEOUT_S,
     run_keys: Mapping[str, str] | None = None,
+    run_inputs: Mapping[str, str] | None = None,
     schedule: str = LOCKSTEP,
     report: Callable[[str], None] = print,
 ) -> SearchRuns:
@@ -2111,6 +2114,9 @@ def run_searches(
         timeout_s: Seconds one run may take.
         run_keys: What the run keys must be planned with (:func:`planned_keys`; computed here,
             holding the lock, when None); every round is checked against it.
+        run_inputs: The run-time inputs the caller read (:func:`~mimic_bench.store.run_time_inputs`),
+            or None; every round is checked against them, so a file edited since stops the
+            searches before it runs anything under it.
         schedule: :data:`LOCKSTEP` (every unstopped search's next batches in one round) or
             :data:`ONE_AFTER_ANOTHER` (each search's rounds alone, one search after another). The
             searches' batches, sets, runs and records are the same either way; only the rounds
@@ -2241,12 +2247,15 @@ def run_searches(
                 workers=workers,
                 timeout_s=timeout_s,
                 expected_planned_with=expected,
+                expected_run_inputs=run_inputs,
                 reuse_failures=True,
                 report=report,
             )
         except RoundSetError as exc:
             entry = next((e for e in entries if e.name == exc.set_name), first)
             raise _stopped(entry, _refused_set_why(store, entry, exc), stored) from exc
+        except RunInputsChanged as exc:
+            raise _stopped(first, str(exc), stored, rounds) from exc
         except PlannedKeysChanged as exc:
             why = f"{exc}; a benchmark whose run keys change needs new --seeds"
             raise _stopped(first, why, stored, rounds) from exc
@@ -2886,6 +2895,8 @@ def benchmark_command(
         keys = planned_keys(spec)
         identity = keys["reducer_set_identity"]
         check_region_reducer(region, identity)
+        # Read before the emulator is accepted, so an edit after that stops the rounds.
+        run_inputs = run_time_inputs(spec)
         check_emulator_current(spec, region, load_emulator(store, emulator_id))
     keys["scoring_code_sha256"] = scoring_code_sha256(spec, fit)
     parameters = spec.parameters.searched
@@ -2945,6 +2956,7 @@ def benchmark_command(
             workers=workers,
             timeout_s=timeout_s,
             run_keys=keys,
+            run_inputs=run_inputs,
             schedule=schedule,
             report=report,
         )
@@ -3230,7 +3242,9 @@ def check_command(
         FitDefinitionError: If the check definition is refused.
         BenchmarkError: If not exactly one of ``run_key`` and ``benchmark_file`` is given, the key
             is not a run key, the benchmark file is refused, the store does not exist, the check
-            has no point, or ``check.json`` already holds other content.
+            has no point, the run records run-time inputs other than the current ones
+            (:func:`~mimic_bench.store.changed_run_inputs`; a run that records none is checked as
+            before), or ``check.json`` already holds other content.
         TrainingError: If the run is not stored, not verified or has no reduction under the
             spec's reducer set.
         StoreLockedError: If the store is locked.
@@ -3257,6 +3271,12 @@ def check_command(
         key = str(run_key)
     names = [statistic.name for statistic in check_definition.statistics]
     with StoreLock(store):
+        changes = changed_run_inputs(read_record(store, key), lambda: run_time_inputs(spec))
+        if changes:
+            raise BenchmarkError(
+                f"run {key} was made under other run-time inputs ({describe_run_inputs(changes)}), "
+                "so it cannot be checked: restore the file, or run again in a new store"
+            )
         columns = run_columns(spec, store, key, names)
     statistics = [statistic for statistic in spec.statistics if statistic.name in names]
     scoring_code = sha256_bytes(canonical_json(code_sha256(spec, statistics)).encode("utf-8"))

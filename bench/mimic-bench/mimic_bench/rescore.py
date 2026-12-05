@@ -492,6 +492,7 @@ def rescore_document(
             "substeps": expected.substeps,
             "executable_sha256": expected.executable_sha256,
             "inputs_sha256": expected.inputs_sha256,
+            "run_inputs": dict(expected.run_inputs),
             "held_fixed": dict(expected.held),
             "reducer_set_identity": reducer_identity,
         },

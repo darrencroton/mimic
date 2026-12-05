@@ -28,6 +28,7 @@ from common import tmp_path  # noqa: E402
 from mimic_bench import __version__  # noqa: E402
 from mimic_bench.environment import (  # noqa: E402
     LIBRARIES,
+    OUTSIDE_HELPERS,
     PACKAGE_DIRECTORY,
     _compute_environment,
     _reset_cache,
@@ -164,7 +165,15 @@ class TestGitState(CacheIsolated):
         # never takes the index lock or rewrites the index.
         self.assertEqual(
             status[3:],
-            ["--no-optional-locks", "status", "--porcelain", "--untracked-files=all", "--", "."],
+            [
+                "--no-optional-locks",
+                "status",
+                "--porcelain",
+                "--untracked-files=all",
+                "--",
+                ".",
+                *(f":(top){path}" for path in OUTSIDE_HELPERS),
+            ],
         )
 
     def test_an_untracked_or_modified_file_is_a_local_change(self):
@@ -177,6 +186,51 @@ class TestGitState(CacheIsolated):
         bench, calls = self.bench({"ls-files": ""})
         self.assertEqual((bench["commit"], bench["local_changes"]), (None, None))
         self.assertEqual(len(calls), 1)
+
+
+class TestHelperChanges(CacheIsolated):
+    """In a temporary git repository laid out as the checkout is, an edit of any of the three
+    hashed helpers outside the package is a local change, and a clean tree is not."""
+
+    def git(self, root, *arguments):
+        subprocess.run(
+            [
+                "git",
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@example.org",
+                "-c",
+                "commit.gpgsign=false",
+                *arguments,
+            ],
+            cwd=root,
+            check=True,
+            capture_output=True,
+        )
+
+    def test_an_edit_of_each_helper_outside_the_package_is_a_local_change(self):
+        root = tmp_path(self)
+        package = root / "bench" / "mimic-bench"
+        (package / "mimic_bench").mkdir(parents=True)
+        (package / "mimic_bench" / "__init__.py").write_text("")
+        for relative in OUTSIDE_HELPERS:
+            (root / relative).parent.mkdir(parents=True, exist_ok=True)
+            (root / relative).write_text("original\n")
+        try:
+            self.git(root, "init", "-q")
+            self.git(root, "add", ".")
+            self.git(root, "commit", "-q", "-m", "start")
+        except (OSError, subprocess.CalledProcessError):
+            self.skipTest("git is unavailable or cannot commit here")
+        with mock.patch.object(environment_module, "PACKAGE_DIRECTORY", package):
+            self.assertIs(_compute_environment()["bench"]["local_changes"], False)
+            for relative in OUTSIDE_HELPERS:
+                with self.subTest(helper=relative):
+                    (root / relative).write_text("edited\n")
+                    self.assertIs(_compute_environment()["bench"]["local_changes"], True)
+                    self.git(root, "checkout", "--", relative)
+            self.assertIs(_compute_environment()["bench"]["local_changes"], False)
 
 
 class TestFailingSources(CacheIsolated):
