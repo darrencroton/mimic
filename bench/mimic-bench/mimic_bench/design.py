@@ -49,8 +49,18 @@ MAPPINGS = (1, 2)
 MAPPING_VERSION = 2
 """The mapping a new design takes; read at call time, so a test can pin another."""
 
-DECIMAL_PRECISION = 40
-"""The ``decimal`` digits mapping 2 computes a log-scale value in."""
+DECIMAL_CONTEXT = decimal.Context(
+    prec=40,
+    rounding=decimal.ROUND_HALF_EVEN,
+    Emin=decimal.MIN_EMIN,
+    Emax=decimal.MAX_EMAX,
+    capitals=1,
+    clamp=0,
+    flags=[],
+    traps=[decimal.InvalidOperation, decimal.DivisionByZero, decimal.Overflow],
+)
+"""The one ``decimal`` context mapping 2 computes in (40 digits, half-even rounding, the widest
+exponents, the default traps), so a caller's own context never changes a value."""
 
 
 class SobolDesignError(ValueError):
@@ -167,16 +177,17 @@ def resolve_mapping(mapping: int | None) -> int:
     """``mapping``, or :data:`MAPPING_VERSION` when None.
 
     Raises:
-        SobolDesignError: If the mapping is not one of :data:`MAPPINGS`, naming ``mapping``.
+        SobolDesignError: If the mapping is not one of :data:`MAPPINGS` as an ``int`` (a
+            ``bool`` or ``2.0`` is refused), naming ``mapping``.
     """
     mapping = MAPPING_VERSION if mapping is None else mapping
-    if isinstance(mapping, bool) or mapping not in MAPPINGS:
+    if isinstance(mapping, bool) or not isinstance(mapping, int) or mapping not in MAPPINGS:
         raise SobolDesignError(f"design mapping {mapping!r} is not one of {list(MAPPINGS)}")
     return mapping
 
 
 def _log10(value: float | decimal.Decimal) -> decimal.Decimal:
-    """``log10`` of a value in ``decimal`` arithmetic (the caller sets the precision)."""
+    """``log10`` of a value in ``decimal`` arithmetic (the caller sets :data:`DECIMAL_CONTEXT`)."""
     return decimal.Decimal(value).log10()
 
 
@@ -186,7 +197,7 @@ def _value_of(unit: float, bounds: tuple[float, float], scale: str, mapping: int
     ``10 ** (log10 low + u (log10 high - log10 low))`` in ``decimal`` arithmetic."""
     if mapping == 1 or scale != "log":
         return _from_unit(unit, bounds, scale)
-    with decimal.localcontext(prec=DECIMAL_PRECISION):
+    with decimal.localcontext(DECIMAL_CONTEXT):
         low, high = (_log10(bound) for bound in bounds)
         return float(decimal.Decimal(10) ** (low + decimal.Decimal(unit) * (high - low)))
 
@@ -209,7 +220,7 @@ def _substeps_cells(
         run_unit = (math.log10(value) - math.log10(low)) / (math.log10(high) - math.log10(low))
     else:
         half = decimal.Decimal("0.5")
-        with decimal.localcontext(prec=DECIMAL_PRECISION):
+        with decimal.localcontext(DECIMAL_CONTEXT):
             start, end = _log10(low - half), _log10(high + half)
             mapped = decimal.Decimal(10) ** (start + decimal.Decimal(drawn) * (end - start))
             value = int((mapped + half).to_integral_value(rounding=decimal.ROUND_FLOOR))
@@ -233,7 +244,7 @@ def substeps_drawn_unit(low: int, high: int, value: int, mapping: int) -> float:
     if resolve_mapping(mapping) == 1:
         return (math.log10(value) - math.log10(low)) / (math.log10(high) - math.log10(low))
     half = decimal.Decimal("0.5")
-    with decimal.localcontext(prec=DECIMAL_PRECISION):
+    with decimal.localcontext(DECIMAL_CONTEXT):
         start, end = _log10(low - half), _log10(high + half)
         return float((_log10(value) - start) / (end - start))
 

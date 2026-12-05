@@ -95,7 +95,7 @@ def recorded_mapping(store: Path, set_name: str) -> int | None:
 
     Raises:
         SobolDesignError: If the JSON records a mapping that is not one of
-            :data:`~mimic_bench.design.MAPPINGS`, naming ``mapping``.
+            :data:`~mimic_bench.design.MAPPINGS` as an ``int``, naming ``mapping``.
     """
     directory = Path(store) / DESIGNS
     json_path = directory / f"{set_name}.json"
@@ -108,11 +108,37 @@ def recorded_mapping(store: Path, set_name: str) -> int | None:
     if not isinstance(record, dict) or "mapping" not in record:
         return 1
     mapping = record["mapping"]
-    if isinstance(mapping, bool) or mapping not in MAPPINGS:
+    if isinstance(mapping, bool) or not isinstance(mapping, int) or mapping not in MAPPINGS:
         raise SobolDesignError(
             f"{json_path}: mapping {mapping!r} is not one of the design mappings {list(MAPPINGS)}"
         )
     return mapping
+
+
+def _provenance_problem(json_path: Path) -> str:
+    """For a refusal of a stored spec set: when its ``<set>.json`` is absent or unreadable, the
+    clause saying so (the set was then read as design mapping 1), else ``""``."""
+    try:
+        record = json.loads(json_path.read_text())
+    except FileNotFoundError:
+        state = "absent"
+    except (OSError, UnicodeDecodeError, ValueError):
+        state = "unreadable"
+    else:
+        if isinstance(record, dict):
+            return ""
+        state = "unreadable"
+    return (
+        f"; its provenance {json_path.name} is {state}, so the set was read as design mapping 1, "
+        "and a set stored under another mapping differs"
+    )
+
+
+def _mappings(stored: int, new: int) -> str:
+    """The clause naming two designs' mappings when they differ, else ``""``."""
+    if stored == new:
+        return ""
+    return f" (stored set: design mapping {stored}; new set: design mapping {new})"
 
 
 def check_set_name(spec: CalibrationSpec, set_name: str) -> None:
@@ -314,7 +340,7 @@ def stored_design(spec: CalibrationSpec, store: Path, set_name: str) -> SobolDes
         if not same_design(stored, rebuilt):
             raise SpecSetNotStoredError(
                 f"{csv_path}: the stored design differs from the one the spec builds for set "
-                f"{set_name!r}; its runs are not this spec's"
+                f"{set_name!r}; its runs are not this spec's{_provenance_problem(json_path)}"
             )
         return stored
     if not json_path.is_file():
@@ -396,9 +422,10 @@ def check_proposed_set(
     name), the rows (:func:`_check_proposed_rows`: the ones the spec maps their unit coordinates
     to, bit for bit), the provenance (:func:`_proposed_record`: a mapping canonical JSON can
     write), and a set already stored under the name: accepted only when its CSV equals the new
-    one but for ``keep``; a CSV left without its JSON only when it is also in the form the store
-    writes; a JSON left without its CSV only when it records the new set's mapping and keep-0
-    SHA-256 (the CSV is then to be written). The one home of these rules: the store and a wave's
+    one but for ``keep``; a CSV left without its JSON (read as mapping 1) only when it is also in
+    the form the store writes and the new set is mapping 1 too; a JSON left without its CSV only
+    when it records the new set's kind, mapping and keep-0 SHA-256 (the CSV is then to be
+    written). The one home of these rules: the store and a wave's
     check before either of its sets is stored (:func:`mimic_bench.region.check_storable`) both call
     it.
 
@@ -425,34 +452,36 @@ def check_proposed_set(
             left_record = json.loads(json_path.read_text())
         except (OSError, UnicodeDecodeError, ValueError) as exc:
             raise SobolDesignError(f"{json_path}: unreadable design provenance ({exc})") from exc
-        if (
-            not isinstance(left_record, dict)
-            or left_record.get("kind") != PROPOSED
-            or left_record.get("csv_sha256") != record["csv_sha256"]
-            or mapping != design.mapping
-        ):
+        found = left_record if isinstance(left_record, dict) else {}
+        differing = [
+            field
+            for field, wanted in (("kind", PROPOSED), ("csv_sha256", record["csv_sha256"]))
+            if found.get(field) != wanted
+        ] + (["mapping"] if mapping != design.mapping else [])
+        if differing:
             raise SobolDesignError(
-                f"{json_path}: is left without its CSV and records another proposed set (design "
-                f"mapping {mapping}, the new one's {design.mapping}); a proposed set is never "
-                "overwritten, so it is refused"
+                f"{json_path}: is left without its CSV and records another proposed set "
+                f"({', '.join(differing)} differ{_mappings(mapping, design.mapping)}); a "
+                "proposed set is never overwritten, so it is refused"
             )
         return ProposedSetCheck(left_record, None, None)
     if json_path.exists():
         existing = stored_design(spec, spec.store, set_name)
         if _keep_zero_bytes(existing) != new:
-            mappings = (
-                f" (stored under design mapping {existing.mapping}, the new one under "
-                f"{design.mapping})"
-                if existing.mapping != design.mapping
-                else ""
-            )
             raise SobolDesignError(
                 f"{csv_path}: a different proposed set is already stored as {set_name!r}"
-                f"{mappings}; a proposed set is never overwritten, so give the new one another name"
+                f"{_mappings(existing.mapping, design.mapping)}; a proposed set is never "
+                "overwritten, so give the new one another name"
             )
         return ProposedSetCheck(record, existing, None)
     if csv_path.exists():
-        left = parse_sobol_design(csv_path, design.mapping)
+        left = parse_sobol_design(csv_path)  # a CSV without its JSON is mapping 1
+        if design.mapping != left.mapping:
+            raise SobolDesignError(
+                f"{csv_path}: is left without its provenance {json_path.name}, so it is a design "
+                f"mapping 1 set{_mappings(left.mapping, design.mapping)}; it is not relabelled, "
+                "so it is refused"
+            )
         if csv_path.read_bytes() != sobol_design_text(left).encode("utf-8"):
             raise SobolDesignError(
                 f"{csv_path}: is left without its provenance {json_path.name} and is not in the "
@@ -486,10 +515,11 @@ def store_proposed_design(
     spec maps its unit coordinates to (:func:`_check_proposed_rows`); a set already stored under
     the name is accepted only when its CSV bytes equal the new ones but for ``keep``, and nothing
     is written; otherwise it is refused: a proposed set is never overwritten.
-    A CSV left without its JSON (an interrupted store before mappings were versioned) is completed
-    only when it is in the form the store writes and equals the new set but for ``keep``; a JSON
-    left without its CSV only when it records the new set's mapping and keep-0 SHA-256; otherwise
-    it is refused and nothing is written. The store's manifest is the caller's to write.
+    A CSV left without its JSON (an interrupted store before mappings were versioned, read as
+    mapping 1) is completed only when it is in the form the store writes, the new set is mapping 1
+    and equals it but for ``keep``; a JSON left without its CSV only when it records the new set's
+    kind, mapping and keep-0 SHA-256; otherwise it is refused and nothing is written. The store's
+    manifest is the caller's to write.
 
     Args:
         spec: The loaded calibration spec, whose ``store`` receives the set.
@@ -553,6 +583,33 @@ def store_proposed_set(
     return stored
 
 
+DESIGN_IDENTITY_SKIPS = ("scipy", "numpy", "rebuilt_with")
+"""The fields of a spec set's ``<set>.json`` that do not identify its design (the libraries that
+built and rebuilt it)."""
+
+
+def _refuse_other_pending_provenance(json_path: Path, provenance: Mapping[str, Any]) -> None:
+    """Refuse a spec set's ``<set>.json`` left without its CSV (an interrupted store) that does not
+    describe the design being stored: every field but :data:`DESIGN_IDENTITY_SKIPS` (set, seed,
+    design seed, set index, size and mapping) must be the new provenance's.
+
+    Raises:
+        SobolDesignError: Naming the file and the fields that differ, or an unreadable file.
+    """
+    try:
+        recorded = json.loads(json_path.read_text())
+    except (OSError, UnicodeDecodeError, ValueError) as exc:
+        raise SobolDesignError(f"{json_path}: unreadable design provenance ({exc})") from exc
+    found = recorded if isinstance(recorded, dict) else {}
+    fields = (set(found) | set(provenance)) - set(DESIGN_IDENTITY_SKIPS)
+    differing = sorted(field for field in fields if found.get(field) != provenance.get(field))
+    if differing:
+        raise SobolDesignError(
+            f"{json_path}: is left without its CSV and describes another design ({differing} "
+            "differ from the one the spec builds now), so it is refused and nothing is written"
+        )
+
+
 def store_design(
     spec: CalibrationSpec, set_name: str, keep: int | None, report: Callable[[str], None]
 ) -> SobolDesign:
@@ -564,8 +621,9 @@ def store_design(
     ``keep`` given, 1 on the first ``keep`` rows only, and the CSV is rewritten when that changes
     it. The provenance file records the seed, set index, size, the scipy and numpy versions that
     built the stored design and its mapping when it is not 1, and is written before a new CSV; a
-    later command run with other versions, whose rebuilt design is still equal, is recorded in it
-    and not refused.
+    JSON left without its CSV is completed only when it describes the design being stored
+    (:func:`_refuse_other_pending_provenance`). A later command run with other versions, whose
+    rebuilt design is still equal, is recorded in it and not refused.
 
     A name that is not one of the spec's sets must be a stored proposed set, which is resolved
     (:func:`stored_design`) rather than rebuilt; with ``keep`` given only its ``keep`` column is
@@ -600,13 +658,15 @@ def store_design(
             raise SobolDesignError(
                 f"{csv_path}: the stored design differs from the one the spec builds for set "
                 f"{set_name!r}; the store holds runs of another design (a changed spec, seed or "
-                "library), so it is refused"
+                f"library), so it is refused{_provenance_problem(json_path)}"
             )
         design = stored
     if keep is not None:
         design = with_keep(design, keep)
     provenance = design_provenance(spec, set_name, rebuilt.mapping)
     existed = json_path.exists()
+    if existed and not csv_path.exists():  # a JSON left alone: only for the design it describes
+        _refuse_other_pending_provenance(json_path, provenance)
     if not existed:  # the JSON first: a CSV alone would read as mapping 1
         _write_json(json_path, provenance)
     text = sobol_design_text(design).encode("utf-8")

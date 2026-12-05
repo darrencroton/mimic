@@ -207,16 +207,42 @@ class TestProposedDesign(unittest.TestCase):
         self.assertEqual(parse_sobol_design(path, mapping=2), two)
         self.assertEqual(proposed_design(spec, "prop", design_units(spec, one), 0, 1).mapping, 1)
         units = design_units(spec, one)
-        refusals = [
-            lambda: sobol_design(spec, "test", 3),
-            lambda: proposed_design(spec, "prop", units, 0, 3),
-            lambda: proposed_cells(spec, units[0], 0.5, 3),
-            lambda: parse_sobol_design(path, mapping=3),
-            lambda: substeps_drawn_unit(10, 20, 12, 3),
-        ]
-        for refusal in refusals:
-            with self.assertRaisesRegex(SobolDesignError, "mapping 3"):
-                refusal()
+        for value in (3, 2.0, True):
+            refusals = [
+                (sobol_design, (spec, "test", value)),
+                (proposed_design, (spec, "prop", units, 0, value)),
+                (proposed_cells, (spec, units[0], 0.5, value)),
+                (parse_sobol_design, (path, value)),
+                (substeps_drawn_unit, (10, 20, 12, value)),
+            ]
+            for refusal, arguments in refusals:
+                with self.subTest(refusal=refusal.__name__, mapping=value):
+                    with self.assertRaisesRegex(SobolDesignError, f"mapping {value!r} "):
+                        refusal(*arguments)
+
+    def test_mapping_2_ignores_the_callers_decimal_context(self):
+        """Under a caller's context of 5 digits, rounding down, ``Emax`` 0 and ``Inexact`` trapped
+        (which raises on, or overflows, the bare decimal arithmetic), mapping 2 gives the same log
+        values, SubSteps cells and drawn coordinates as under the default context."""
+        spec = self.load()
+        searched = [0.25] * len(spec.parameters.searched)
+
+        def values():
+            return (
+                design_module._value_of(0.5, (0.001, 1.0), "log", 2),
+                proposed_cells(spec, [*searched, 0.875], 0.5, 2),
+                [substeps_drawn_unit(10, 1000, n, 2) for n in (10, 11, 500, 1000)],
+            )
+
+        expected = values()
+        hostile = decimal.Context(
+            prec=5, rounding=decimal.ROUND_DOWN, Emax=0, traps=[decimal.Inexact]
+        )
+        with decimal.localcontext(hostile):
+            with self.assertRaises(decimal.Inexact):  # the bare arithmetic is not safe here
+                decimal.Decimal(10) ** decimal.Decimal("0.5")
+            self.assertEqual(values(), expected)
+        self.assertEqual(repr(expected[0]), "0.03162277660168379")
 
     def test_a_fixed_substeps_is_a_constant_column_and_takes_no_coordinate(self):
         spec = self.load(substeps={"fixed": 12})

@@ -112,6 +112,7 @@ from mimic_bench.store import (
 )
 from mimic_bench.store_designs import (
     SET_NAME_PATTERN,
+    SpecSetNotStoredError,
     recorded_mapping,
     store_design,
     store_proposed_design,
@@ -3449,12 +3450,36 @@ class TestProposedSets(StoreCase):
                 self.assertEqual(recorded_mapping(self.store, name), 2)
                 store()
                 self.assertEqual((csv_path.read_bytes(), json_path.read_bytes()), full)
+        # A JSON left alone is completed only for the design it describes: a proposed set of
+        # other points, or the spec set after its design seed changed, is refused, writing nothing.
         csv_path, json_path = self.paths("wave")
         csv_path.unlink()
         moved = [[1.0 - unit for unit in point] for point in self.units()]
-        with self.assertRaisesRegex(SobolDesignError, "left without its CSV"):
+        with self.assertRaises(SobolDesignError) as caught:
             self.store_set(name="wave", points=moved)
+        self.assertIn("csv_sha256", str(caught.exception))
         self.assertFalse(csv_path.exists())
+        csv_path, json_path = self.paths("test")
+        csv_path.unlink()
+        pending = json_path.read_bytes()
+        raw = yaml.safe_load(self.spec_path.read_text())
+        raw["design"]["seed"] += 1
+        reseeded = self.spec(self.write_spec(raw, "reseeded.yaml"))
+        with self.assertRaises(SobolDesignError) as caught:
+            store_design(reseeded, "test", None, quiet)
+        self.assertIn("['design_seed', 'seed']", str(caught.exception))
+        self.assertEqual((csv_path.exists(), json_path.read_bytes()), (False, pending))
+        # A CSV left without its JSON is mapping 1: a mapping-2 set of its name does not relabel it.
+        with mock.patch.object(design_module, "MAPPING_VERSION", 1):
+            self.store_set(name="old")
+        csv_path, json_path = self.paths("old")
+        json_path.unlink()
+        left = csv_path.read_bytes()
+        with self.assertRaises(SobolDesignError) as caught:
+            self.store_set(name="old")
+        self.assertIn("design mapping 1", str(caught.exception))
+        self.assertIn("design mapping 2", str(caught.exception))
+        self.assertEqual((csv_path.read_bytes(), json_path.exists()), (left, False))
 
     def test_the_resolver_on_a_spec_with_a_fixed_substeps(self):
         """Under a spec whose SubSteps is fixed (no drawn column), a stored proposed set resolves
@@ -4083,15 +4108,15 @@ class TestDesignMappings(InProcessStoreCase):
             self.assertEqual(stored_design(spec, self.store, name).mapping, 2)
 
     def test_known_bad_an_unknown_mapping_is_refused(self):
-        """A JSON recording a mapping that is not 1 or 2 (3, "2", true) is refused by every reader
-        and by the store, naming ``mapping``."""
+        """A JSON recording a mapping that is not the int 1 or 2 (3, "2", true, 2.0) is refused by
+        every reader and by the store, naming ``mapping``."""
         spec = self.spec()
         store_design(spec, "test", None, self.quiet)
         write_proposed_design(spec, "prop", GOLDEN_POINTS, 3)
         for name in ("test", "prop"):
             json_path = self.store / "designs" / f"{name}.json"
             record = json.loads(json_path.read_text())
-            for value in (3, "2", True):
+            for value in (3, "2", True, 2.0):
                 json_path.write_text(json.dumps({**record, "mapping": value}))
                 with self.subTest(set=name, mapping=value):
                     for read, arguments in (
@@ -4110,9 +4135,36 @@ class TestDesignMappings(InProcessStoreCase):
             write_proposed_design(spec, "prop", GOLDEN_POINTS, 3)
         csv_path = self.store / "designs" / "prop.csv"
         before = csv_path.read_bytes()
-        with self.assertRaisesRegex(SobolDesignError, r"mapping 1, the new one under 2"):
+        with self.assertRaises(SobolDesignError) as caught:
             write_proposed_design(spec, "prop", GOLDEN_POINTS, 3)
+        self.assertIn("design mapping 1", str(caught.exception))
+        self.assertIn("design mapping 2", str(caught.exception))
         self.assertEqual(csv_path.read_bytes(), before)
+
+    def test_known_bad_a_mapping_2_spec_set_without_readable_provenance_names_it(self):
+        """A mapping-2 spec set whose JSON is lost or unreadable is read as mapping 1
+        (:func:`recorded_mapping` gives 1 for both) and refused by the reader and the store as a
+        different design, naming the provenance file; the CSV is left as stored."""
+        spec = self.spec()
+        store_design(spec, "test", None, self.quiet)
+        csv_path = self.store / "designs" / "test.csv"
+        json_path = self.store / "designs" / "test.json"
+        stored = csv_path.read_bytes()
+        for state, damage in (("absent", json_path.unlink), ("unreadable", None)):
+            with self.subTest(provenance=state):
+                if damage is None:
+                    json_path.write_text("{not json")
+                else:
+                    damage()
+                self.assertEqual(recorded_mapping(self.store, "test"), 1)
+                for read, error in (
+                    (lambda: stored_design(spec, self.store, "test"), SpecSetNotStoredError),
+                    (lambda: store_design(spec, "test", None, self.quiet), SobolDesignError),
+                ):
+                    with self.assertRaises(error) as caught:
+                        read()
+                    self.assertIn(f"test.json is {state}", str(caught.exception))
+                self.assertEqual(csv_path.read_bytes(), stored)
 
 
 class TestRunSetUnchanged(StoreCase):

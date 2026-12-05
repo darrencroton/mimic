@@ -190,8 +190,10 @@ def confirm_design(spec: CalibrationSpec, best: BenchmarkBest, set_name: str) ->
     The mapping is the one the best set records
     (:func:`~mimic_bench.store_designs.recorded_mapping`), which gave the benchmark's physical
     values and key. When the store holds none of the best set's design files, it is the mapping
-    whose row reproduces the recorded physical values exactly, or
-    :data:`~mimic_bench.design.MAPPING_VERSION` when neither does (then refused below).
+    whose row reproduces the recorded physical values exactly; when both do (a point whose values
+    no mapping moves), the mapping of the confirmation set already stored as ``set_name``, if any,
+    else mapping 1; when neither does, :data:`~mimic_bench.design.MAPPING_VERSION` (then refused
+    below).
 
     Raises:
         BenchmarkError: If a physical value or the SubSteps value is not the one the benchmark
@@ -212,7 +214,8 @@ def confirm_design(spec: CalibrationSpec, best: BenchmarkBest, set_name: str) ->
     mapping = recorded_mapping(spec.store, best.set_name)
     if mapping is None:  # the best set's design files are absent
         found = [m for m in MAPPINGS if reproduces(design_under(m))]
-        mapping = found[0] if found else resolve_mapping(None)
+        stored = recorded_mapping(spec.store, set_name)  # an earlier confirmation's own set
+        mapping = stored if stored in found else found[0] if found else resolve_mapping(None)
     design = design_under(mapping)
     [row] = design.rows
     for name, recorded in zip(names, best.physical, strict=True):

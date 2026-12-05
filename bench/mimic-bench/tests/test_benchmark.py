@@ -3521,7 +3521,8 @@ class TestDesignMappingsOfBenchmarks(ConfirmCase):
         with mock.patch.object(searches_module, "recorded_mapping", return_value=None):
             status, out, err = self.main(*self.SMALL)
         self.assertNotEqual(status, 0)
-        self.assertIn("design mapping 1, the new one under 2", err + out)
+        self.assertIn("design mapping 1", err + out)
+        self.assertIn("design mapping 2", err + out)
         self.assertEqual((self.runs_logged(), self.designs()), before[1:])
 
     def test_known_good_confirm_of_a_mapping_1_best_plans_its_key(self):
@@ -3555,11 +3556,59 @@ class TestDesignMappingsOfBenchmarks(ConfirmCase):
         self.assertEqual(design.mapping, 1)
         self.assertEqual(self.planned_key(design), best.key)
         name = self.spec.parameters.searched[0].name
-        moved = dataclasses.replace(
-            best, physical=(math.nextafter(best.physical[0], math.inf), *best.physical[1:])
-        )
-        with self.assertRaisesRegex(BenchmarkError, f"{name}'s unit coordinate maps to"):
+        value = math.nextafter(best.physical[0], math.inf)
+        moved = dataclasses.replace(best, physical=(value, *best.physical[1:]))
+        with self.assertRaises(BenchmarkError) as caught:
             confirm_module.confirm_design(self.spec, moved, "cf-x")
+        self.assertIn(name, str(caught.exception))
+        self.assertIn(repr(value), str(caught.exception))
+
+    def test_a_tie_between_mappings_takes_the_stored_confirmation_sets(self):
+        """When both mappings reproduce the best point (here every value maps the same under both,
+        as a spec of linear parameters would) and the best set's design files are gone, a rerun of
+        ``confirm`` takes the mapping of the confirmation set it stored before (2), so it runs and
+        writes nothing. Known-bad control: preferring mapping 1 builds another set under that
+        name, which the store refuses, naming both mappings."""
+        same = design_module._from_unit
+        self.enterContext(
+            mock.patch.object(
+                design_module, "_value_of", lambda unit, bounds, scale, _: same(unit, bounds, scale)
+            )
+        )
+        path = self.benchmark()
+        status, out, err = self.confirm(path)
+        self.assertEqual(status, 0, err + out)
+        best = confirm_module.read_benchmark_best(path, self.spec)
+        [written] = self.confirmations()
+        set_name = json.loads(written.read_text())["set"]
+        self.assertEqual(recorded_mapping(self.store, set_name), 2)
+        for suffix in (".csv", ".json"):
+            (self.store / "designs" / f"{best.set_name}{suffix}").unlink()
+        box_spec = with_box(self.spec, 0, 7)
+        self.assertEqual(confirm_module.confirm_design(box_spec, best, set_name).mapping, 2)
+        before = (self.runs_logged(), self.designs(), written.read_bytes())
+        status, out, err = self.confirm(path)
+        self.assertEqual(status, 0, err + out)
+        self.assertEqual((self.runs_logged(), self.designs(), written.read_bytes()), before)
+        with mock.patch.object(confirm_module, "recorded_mapping", return_value=None):
+            status, out, err = self.confirm(path)
+        self.assertEqual(status, 1, err + out)
+        self.assertIn("design mapping 1", err)
+        self.assertIn("design mapping 2", err)
+
+    def test_known_bad_a_best_set_that_is_no_set_name_is_refused(self):
+        """``best.set`` must be a design set's name: a number, a path and null are each refused,
+        naming ``best.set``."""
+        path = self.benchmark()
+        document = json.loads(path.read_text())
+        for value in (5, "../designs/x", None):
+            with self.subTest(value=value):
+                path.write_text(
+                    json.dumps({**document, "best": {**document["best"], "set": value}})
+                )
+                with self.assertRaises(BenchmarkError) as caught:
+                    confirm_module.read_benchmark_best(path, self.spec)
+                self.assertIn("best.set", str(caught.exception))
 
 
 class TestImportBoundary(unittest.TestCase):
