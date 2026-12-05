@@ -200,9 +200,15 @@ and :func:`~mimic_bench.capture.tree_state` do) and hashed, and the executable, 
 Mimic's two helpers are hashed; after each run and after the command they are checked again, and any
 change stops the command (exit 2), so an executable swapped mid-command cannot mislabel runs.
 
-The manifest is written (temp file and rename) after each run and at the end of each command (and
-once after a round's sets are stored, :func:`run_round`). It is not verified when a command
-starts: a crash can leave it one run behind.
+The manifest (:class:`StoreManifest`) is updated once per command, when the command ends, however
+it ends (temp file and rename): the lines under each key the command wrote, and under
+``designs/``, are recomputed, and every other line is kept as it was. A file present that cannot
+be read is left out, counted and reported in one line, and never fails the command. When
+``manifest.sha256`` is absent, unreadable or malformed, the command rebuilds it from every file
+under ``runs/`` and ``designs/``. It is not verified when a command starts: a key's directory
+edited or archived by hand keeps its old lines until a command writes under that key, and a
+command killed, or whose manifest write failed, leaves it behind; removing ``manifest.sha256``
+makes the next command rebuild it in full.
 
 A command holds ``<store>/.lock``, created with ``O_EXCL``, and removes it when it ends, interrupted
 or not. An existing lock refuses the command (:class:`StoreLockedError`); a stale lock, left only
@@ -220,13 +226,13 @@ resolver, :func:`stored_design`: a spec set is rebuilt and compared with its sto
 name must be a stored proposed set whose CSV still hashes as recorded and whose every row the
 current spec maps from its unit coordinates to the stored values, bit for bit.
 
-In-process entries. :func:`store_proposed_set` takes the lock, stores a proposed set, rewrites
+In-process entries. :func:`store_proposed_set` takes the lock, stores a proposed set, updates
 the manifest and releases the lock, for a caller that does not hold it. :func:`run_set` is the
 ``run`` command on an already loaded spec (one built in memory with another box, say), returning
 beside the exit status each design row's run key and each key's outcome (verified, reused, or
 failed with its reason); :func:`run_command` loads the spec and calls it. :func:`run_round` stores
 and runs several proposed sets as one round under one lock: it checks every set before writing
-any, stores them with one manifest write, then runs each distinct key of the round once, with
+any, stores them, then runs each distinct key of the round once, with
 :func:`run_set`'s per-key rules, returning one :class:`SetRun` per set (:class:`RoundRun`).
 
 Usage:
@@ -1350,56 +1356,109 @@ def write_record(store: Path, record: dict[str, Any]) -> None:
 # The manifest.
 
 
+MANIFEST_LINE = re.compile(r"([0-9a-f]{64})  (.+)")
+"""One line of ``manifest.sha256`` (without its newline): the SHA-256, two spaces, the path."""
+
+
 class StoreManifest:
     """The store's one flat manifest of every file under ``runs/`` and ``designs/``.
 
-    Lines are ``<sha256>  <path relative to the store>``, sorted by path, as
-    the format ``shasum -a 256 -c`` reads. The file is written through a temporary file and a
-    rename. A file whose size and modification time are unchanged since this writer last hashed
-    it keeps its previous line. Hidden files (the temporary files of atomic writes) are not
-    listed.
+    Lines are ``<sha256>  <path relative to the store>``, sorted by path, as the format
+    ``shasum -a 256 -c`` reads. The file is written through a temporary file and a rename. Hidden
+    files (the temporary files of atomic writes) are not listed. A file removed while it is listed
+    is left out; a file present that cannot be inspected or read (an ``OSError``: permission
+    denied, a link loop, a link below a regular file) is left out and counted, and the count is
+    reported in one line; neither raises. A failure writing the manifest itself raises.
+
+    A command updates the manifest once, when it ends (:meth:`update`): only the lines under the
+    keys it wrote (:meth:`touch_run`) and, when asked, under ``designs/`` are recomputed; every
+    other line is kept as the existing manifest has it.
     """
 
     def __init__(self, store: Path) -> None:
-        """A writer for ``store``'s manifest, with nothing hashed yet."""
+        """A writer for ``store``'s manifest, with no key touched yet."""
         self.store = Path(store)
         self._lock = threading.Lock()
-        self._seen: dict[str, tuple[int, int, str]] = {}
+        self._touched: set[str] = set()
 
-    def write(self) -> Path:
-        """Write ``<store>/manifest.sha256`` now; return its path."""
+    def touch_run(self, key: str) -> None:
+        """Record that this command writes, or may have written, under ``runs/<key>/``; safe to
+        call from any thread."""
         with self._lock:
-            lines = []
-            for top in (RUNS, DESIGNS):
-                directory = self.store / top
-                if not directory.is_dir():
+            self._touched.add(key)
+
+    def write(self, report: Callable[[str], None] = print) -> Path:
+        """Write ``<store>/manifest.sha256`` from every file under ``runs/`` and ``designs/``;
+        return its path. The count of files that could not be read goes to ``report``."""
+        with self._lock:
+            return self._list({}, [self.store / RUNS, self.store / DESIGNS], report)
+
+    def update(self, *, designs: bool = False, report: Callable[[str], None] = print) -> Path:
+        """Rewrite ``<store>/manifest.sha256`` with the lines under each touched key, and with
+        ``designs`` under ``designs/``, recomputed (the lines of files gone are dropped) and every
+        other existing line kept; return its path. An absent, unreadable or malformed manifest (a
+        line not ``<64 hex digits>  <path>``, or a path given twice) is rebuilt in full, as
+        :meth:`write` does. The count of files that could not be read goes to ``report``."""
+        with self._lock:
+            lines = self._read()
+            if lines is None:
+                return self._list({}, [self.store / RUNS, self.store / DESIGNS], report)
+            kept = {}
+            for name, digest in lines.items():
+                top, _, rest = name.partition("/")
+                if top == DESIGNS and designs:
                     continue
-                for path in sorted(directory.rglob("*")):
-                    relative = path.relative_to(self.store)
-                    if any(part.startswith(".") for part in relative.parts):
+                if top == RUNS and rest.partition("/")[0] in self._touched:
+                    continue
+                kept[name] = digest
+            directories = [self.store / RUNS / key for key in sorted(self._touched)]
+            if designs:
+                directories.append(self.store / DESIGNS)
+            return self._list(kept, directories, report)
+
+    def _read(self) -> dict[str, str] | None:
+        """The existing manifest's SHA-256 by path, or None when it is absent, unreadable or
+        malformed."""
+        try:
+            text = (self.store / MANIFEST).read_bytes().decode("utf-8")
+        except (OSError, UnicodeDecodeError):
+            return None
+        if text and not text.endswith("\n"):
+            return None
+        lines: dict[str, str] = {}
+        for line in text.split("\n")[:-1]:
+            match = MANIFEST_LINE.fullmatch(line)
+            if match is None or match[2] in lines:
+                return None
+            lines[match[2]] = match[1]
+        return lines
+
+    def _list(
+        self, lines: dict[str, str], directories: list[Path], report: Callable[[str], None]
+    ) -> Path:
+        """Add to ``lines`` every listed file below ``directories`` and write the manifest."""
+        unreadable = 0
+        for directory in directories:
+            if not directory.is_dir():
+                continue
+            for path in directory.rglob("*"):
+                relative = path.relative_to(self.store)
+                if any(part.startswith(".") for part in relative.parts):
+                    continue
+                try:
+                    if not stat.S_ISREG(path.stat().st_mode):
                         continue
-                    try:
-                        status = path.stat()
-                    except FileNotFoundError:
-                        continue
-                    if not path.is_file():
-                        continue
-                    name = relative.as_posix()
-                    known = self._seen.get(name)
-                    if known and known[:2] == (status.st_size, status.st_mtime_ns):
-                        digest = known[2]
-                    else:
-                        try:
-                            data = path.read_bytes()
-                        except FileNotFoundError:  # removed since the walk (a partial run)
-                            continue
-                        digest = sha256_bytes(data)
-                        self._seen[name] = (status.st_size, status.st_mtime_ns, digest)
-                    lines.append((name, digest))
-            text = "".join(f"{digest}  {name}\n" for name, digest in sorted(lines))
-            path = self.store / MANIFEST
-            _write_atomic(path, text.encode("utf-8"))
-            return path
+                    lines[relative.as_posix()] = sha256_bytes(path.read_bytes())
+                except FileNotFoundError:  # removed since the walk (a partial run)
+                    continue
+                except OSError:  # present but unreadable: left out and counted
+                    unreadable += 1
+        if unreadable:
+            report(f"manifest: {unreadable} files could not be read and are not listed")
+        text = "".join(f"{lines[name]}  {name}\n" for name in sorted(lines))
+        path = self.store / MANIFEST
+        _write_atomic(path, text.encode("utf-8"))
+        return path
 
 
 # The design in the store.
@@ -1800,7 +1859,7 @@ def store_proposed_set(
     report: Callable[[str], None],
 ) -> SobolDesign:
     """Take the store lock, store a proposed set (:func:`store_proposed_design`, every rule and
-    refusal its own), rewrite the store's manifest, and release the lock.
+    refusal its own), update the store's manifest, and release the lock.
 
     For a caller that does not hold the lock (the benchmark's swarm, which then runs the set
     through :func:`run_set`, taking the lock again). The store directory is created when absent.
@@ -1812,7 +1871,7 @@ def store_proposed_set(
     spec.store.mkdir(parents=True, exist_ok=True)
     with StoreLock(spec.store):
         stored = store_proposed_design(spec, set_name, design, provenance, report)
-        StoreManifest(spec.store).write()
+        StoreManifest(spec.store).update(designs=True, report=report)
     return stored
 
 
@@ -2056,6 +2115,7 @@ class StoreCommand:
         the rules that follow, as before."""
         record, problem = _load_record(self.store, planned.key)
         if problem is not None:
+            self.manifest.touch_run(planned.key)  # its listed files are inspected again
             return Outcome(
                 planned.key,
                 "failed",
@@ -2095,6 +2155,7 @@ class StoreCommand:
                     "its raw output deleted"
                 )
             if changed:
+                self.manifest.touch_run(planned.key)
                 write_record(self.store, record)
             return outcome
         if self.reuse_failures and status == UNVERIFIED:
@@ -2185,6 +2246,7 @@ class StoreCommand:
         if not verification.verified:
             reason = "; ".join(verification.failures)
             return self._run(planned, record, f"kept output failed verification ({reason}), re-run")
+        self.manifest.touch_run(planned.key)
         _add_rows(record, planned.rows)
         error = self._reduce(planned, output, record)
         if error is not None:
@@ -2210,7 +2272,6 @@ class StoreCommand:
         if not planned.keep:
             shutil.rmtree(output)
         write_record(self.store, record)
-        self.manifest.write()
         if error:
             return Outcome(planned.key, "failed", [f"{planned.key}: reduction failed: {error}"])
         return Outcome(planned.key, "reduced")
@@ -2245,6 +2306,7 @@ class StoreCommand:
         messages = [f"{key}: {reason}"] if reason else []
         if self.runner.reason is not None:
             return Outcome(key, "failed", [*messages, f"{key}: not run: {self.runner.reason}"])
+        self.manifest.touch_run(key)  # before anything under it is cleared or written
         run_directory = self.store / RUNS / key
         output = self.store / OUTPUT / key
         if record is None:
@@ -2370,7 +2432,7 @@ class StoreCommand:
         keep_output: bool,
         messages: list[str],
     ) -> Outcome:
-        """Record an attempt, delete or keep the raw output, and write the manifest. A record
+        """Record an attempt and delete or keep the raw output. A record
         whose attempts cannot be read (:func:`malformed_record`) is left unchanged, the key
         failed."""
         if record.get("attempts") != [] and attempts_problem(record) is not None:
@@ -2383,7 +2445,6 @@ class StoreCommand:
         if not keep_output and output.exists():
             shutil.rmtree(output)
         write_record(self.store, record)
-        self.manifest.write()
         if attempt["status"] == VERIFIED:
             return Outcome(planned.key, "run", messages)
         failures = "; ".join(attempt.get("failures") or [])
@@ -2658,55 +2719,60 @@ def _run_locked(
                 "nothing was run: restore the file, or run again"
             )
     manifest = StoreManifest(spec.store)
-    design = store_design(spec, set_name, keep, report)
-    planned = plan_runs(
-        spec, inputs.template, design, inputs.executable_sha256, inputs.inputs_sha256
-    )
-    command = StoreCommand(
-        spec, inputs, identity, timeout_s, runner, manifest, retry_failed, reuse_failures
-    )
-    # Decided before the pool starts, so no key is run in an order that reaches a refused key late.
-    command.refuse_changed_run_inputs(planned)
-    report(
-        f"store {spec.store}: set {set_name}, {len(design.rows)} rows, {len(planned)} runs, "
-        f"reducer set {identity[:12]}, inputs {inputs.inputs_sha256[:12]}, "
-        f"snapshots {calibration_snapshots(spec)}"
-    )
-    outcomes: list[Outcome] = []
-    with ThreadPoolExecutor(max_workers=workers) as pool:
-        futures = {pool.submit(command.process, entry): entry for entry in planned}
-        for future in as_completed(futures):
-            entry = futures[future]
-            try:
-                outcome = future.result()
-            except Exception as exc:  # recorded as that key's failure; the command goes on
-                outcome = Outcome(entry.key, "failed", [f"{entry.key}: error: {exc!r}"])
-            for message in outcome.messages:
-                report(message)
-            outcomes.append(outcome)
-    changed = changed_store_inputs(inputs)
-    if changed:
-        command.fatal.append(f"{', '.join(changed)} changed during the command")
-    manifest.write()
-    counts = {
-        action: sum(1 for outcome in outcomes if outcome.action == action) for action in ACTIONS
-    }
-    for message in dict.fromkeys(command.fatal):
-        report(f"error: {message}")
-    if runner.interrupted:
-        report("error: interrupted")
-    report(
-        f"reused {counts['reused']}, reduced from kept output {counts['reduced']}, "
-        f"run {counts['run']}, failed {counts['failed']}, skipped failed {counts['skipped']}"
-    )
-    ok = (
-        counts["failed"] == 0
-        and counts["skipped"] == 0
-        and not command.fatal
-        and not runner.interrupted
-    )
-    errors = tuple(dict.fromkeys(command.fatal))
-    return EXIT_OK if ok else EXIT_ERROR, design, planned, outcomes, errors, planned_with
+    # Updated once, however the body ends, so every key it wrote is listed.
+    try:
+        design = store_design(spec, set_name, keep, report)
+        planned = plan_runs(
+            spec, inputs.template, design, inputs.executable_sha256, inputs.inputs_sha256
+        )
+        command = StoreCommand(
+            spec, inputs, identity, timeout_s, runner, manifest, retry_failed, reuse_failures
+        )
+        # Decided before the pool starts, so no key is run in an order that reaches a refused
+        # key late.
+        command.refuse_changed_run_inputs(planned)
+        report(
+            f"store {spec.store}: set {set_name}, {len(design.rows)} rows, {len(planned)} runs, "
+            f"reducer set {identity[:12]}, inputs {inputs.inputs_sha256[:12]}, "
+            f"snapshots {calibration_snapshots(spec)}"
+        )
+        outcomes: list[Outcome] = []
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            futures = {pool.submit(command.process, entry): entry for entry in planned}
+            for future in as_completed(futures):
+                entry = futures[future]
+                try:
+                    outcome = future.result()
+                except Exception as exc:  # recorded as that key's failure; the command goes on
+                    manifest.touch_run(entry.key)  # whatever it wrote is listed
+                    outcome = Outcome(entry.key, "failed", [f"{entry.key}: error: {exc!r}"])
+                for message in outcome.messages:
+                    report(message)
+                outcomes.append(outcome)
+        changed = changed_store_inputs(inputs)
+        if changed:
+            command.fatal.append(f"{', '.join(changed)} changed during the command")
+        counts = {
+            action: sum(1 for outcome in outcomes if outcome.action == action) for action in ACTIONS
+        }
+        for message in dict.fromkeys(command.fatal):
+            report(f"error: {message}")
+        if runner.interrupted:
+            report("error: interrupted")
+        report(
+            f"reused {counts['reused']}, reduced from kept output {counts['reduced']}, "
+            f"run {counts['run']}, failed {counts['failed']}, skipped failed {counts['skipped']}"
+        )
+        ok = (
+            counts["failed"] == 0
+            and counts["skipped"] == 0
+            and not command.fatal
+            and not runner.interrupted
+        )
+        errors = tuple(dict.fromkeys(command.fatal))
+        return EXIT_OK if ok else EXIT_ERROR, design, planned, outcomes, errors, planned_with
+    finally:
+        manifest.update(designs=True, report=report)
 
 
 # A round of several proposed sets.
@@ -2798,15 +2864,17 @@ def run_round(
        name given twice in the round, or twice but for case (one file on a case-insensitive
        filesystem).
     2. **Store.** Each set is stored by :func:`store_proposed_design` (every rule its own; a set
-       already stored identically writes nothing), then the manifest is written once.
+       already stored identically writes nothing).
     3. **Run.** Each set is resolved as :func:`run_set` resolves it (:func:`store_design`) and
        its rows planned (:func:`plan_runs`). Each distinct key of the round is processed once, by
        :func:`run_set`'s per-key rules (:class:`StoreCommand`), in one pool of ``workers``
        threads, submitted in canonical order (the order of first appearance over the sets, then
        the rows). A key's record gets every ``(set, row)`` of the round that maps to it; its
        raw output is kept when a row of the first set mapping to it says keep, as a run of the
-       sets one after another keeps it. The manifest is written after each run, as
-       :func:`run_set` writes it, and once at the end.
+       sets one after another keeps it.
+    4. **Manifest.** Once the sets are checked, the manifest is updated once
+       (:meth:`StoreManifest.update`), when the round ends, however it ends: every key the round
+       wrote is listed, with the design files.
 
     So, for every key that does not fail, the records written and each set's :class:`SetRun`
     equal those of :func:`store_proposed_set` and :func:`run_set` called set by set in the same
@@ -3027,50 +3095,53 @@ def _round_locked(
             )
     _check_round(spec, sets)
     manifest = StoreManifest(spec.store)
-    for entry in sets:
-        store_proposed_design(spec, entry.name, entry.design, entry.provenance, report)
-    manifest.write()
-    designs = [store_design(spec, entry.name, None, report) for entry in sets]
-    per_set, planned, first_set = _plan_round(spec, inputs, designs)
-    command = StoreCommand(
-        spec, inputs, identity, timeout_s, runner, manifest, False, reuse_failures
-    )
-    # As in run_set: decided before the pool starts.
-    command.refuse_changed_run_inputs(planned)
-    report(
-        f"store {spec.store}: round of {len(sets)} sets ({names}), "
-        f"{sum(len(design.rows) for design in designs)} rows, {len(planned)} runs, "
-        f"reducer set {identity[:12]}, inputs {inputs.inputs_sha256[:12]}, "
-        f"snapshots {calibration_snapshots(spec)}"
-    )
-    outcomes: dict[str, Outcome] = {}
-    with ThreadPoolExecutor(max_workers=workers) as pool:
-        # Submitted in canonical order: the pool starts them in that order.
-        futures = {pool.submit(command.process, entry): entry for entry in planned}
-        for future in as_completed(futures):
-            entry = futures[future]
-            try:
-                outcome = future.result()
-            except Exception as exc:  # recorded as that key's failure; the round goes on
-                outcome = Outcome(entry.key, "failed", [f"{entry.key}: error: {exc!r}"])
-            for message in outcome.messages:
-                report(message)
-            outcomes[entry.key] = outcome
-    changed = changed_store_inputs(inputs)
-    if changed:
-        command.fatal.append(f"{', '.join(changed)} changed during the command")
-    manifest.write()
-    counts = {
-        action: sum(1 for outcome in outcomes.values() if outcome.action == action)
-        for action in ACTIONS
-    }
-    for message in dict.fromkeys(command.fatal):
-        report(f"error: {message}")
-    if runner.interrupted:
-        report("error: interrupted")
-    report(
-        f"round: reused {counts['reused']}, reduced from kept output {counts['reduced']}, "
-        f"run {counts['run']}, failed {counts['failed']}, skipped failed {counts['skipped']}"
-    )
-    errors = tuple(dict.fromkeys(command.fatal))
-    return per_set, planned, first_set, outcomes, errors, planned_with
+    # As in run_set: updated once, however the body ends.
+    try:
+        for entry in sets:
+            store_proposed_design(spec, entry.name, entry.design, entry.provenance, report)
+        designs = [store_design(spec, entry.name, None, report) for entry in sets]
+        per_set, planned, first_set = _plan_round(spec, inputs, designs)
+        command = StoreCommand(
+            spec, inputs, identity, timeout_s, runner, manifest, False, reuse_failures
+        )
+        # As in run_set: decided before the pool starts.
+        command.refuse_changed_run_inputs(planned)
+        report(
+            f"store {spec.store}: round of {len(sets)} sets ({names}), "
+            f"{sum(len(design.rows) for design in designs)} rows, {len(planned)} runs, "
+            f"reducer set {identity[:12]}, inputs {inputs.inputs_sha256[:12]}, "
+            f"snapshots {calibration_snapshots(spec)}"
+        )
+        outcomes: dict[str, Outcome] = {}
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            # Submitted in canonical order: the pool starts them in that order.
+            futures = {pool.submit(command.process, entry): entry for entry in planned}
+            for future in as_completed(futures):
+                entry = futures[future]
+                try:
+                    outcome = future.result()
+                except Exception as exc:  # recorded as that key's failure; the round goes on
+                    manifest.touch_run(entry.key)  # whatever it wrote is listed
+                    outcome = Outcome(entry.key, "failed", [f"{entry.key}: error: {exc!r}"])
+                for message in outcome.messages:
+                    report(message)
+                outcomes[entry.key] = outcome
+        changed = changed_store_inputs(inputs)
+        if changed:
+            command.fatal.append(f"{', '.join(changed)} changed during the command")
+        counts = {
+            action: sum(1 for outcome in outcomes.values() if outcome.action == action)
+            for action in ACTIONS
+        }
+        for message in dict.fromkeys(command.fatal):
+            report(f"error: {message}")
+        if runner.interrupted:
+            report("error: interrupted")
+        report(
+            f"round: reused {counts['reused']}, reduced from kept output {counts['reduced']}, "
+            f"run {counts['run']}, failed {counts['failed']}, skipped failed {counts['skipped']}"
+        )
+        errors = tuple(dict.fromkeys(command.fatal))
+        return per_set, planned, first_set, outcomes, errors, planned_with
+    finally:
+        manifest.update(designs=True, report=report)

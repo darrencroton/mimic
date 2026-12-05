@@ -1241,7 +1241,7 @@ class TestRegionRefusals(RegionCommandCase):
         self.manifest_matches_disk()
 
         broken = mock.Mock()
-        broken.return_value.write.side_effect = OSError(28, "No space left on device")
+        broken.return_value.update.side_effect = OSError(28, "No space left on device")
         with mock.patch.object(region_module, "StoreManifest", broken):
             status, _, err = self.region(*wave, "--seed", "1", fit=self.wide_path)
             self.assertEqual(status, 1, err)
@@ -1261,6 +1261,16 @@ class TestRegionRefusals(RegionCommandCase):
             self.assertEqual(status, 2, err)
             self.assertIn("No space left on device", err)
         self.assertTrue((self.store / "designs" / "w.csv").exists())
+
+    def test_a_stored_wave_leaves_the_manifest_a_full_rebuild_writes(self):
+        wave = ("--propose-wave", "w", "--runs", "2", "--holdout", "1")
+        status, _, err = self.region(*wave, fit=self.wide_path)
+        self.assertEqual(status, 0, err)
+        manifest = self.store / "manifest.sha256"
+        listed = manifest.read_bytes()
+        StoreManifest(self.store).write()
+        self.assertEqual(manifest.read_bytes(), listed)
+        self.manifest_matches_disk()
 
     def test_known_bad_settings_and_forms(self):
         for arguments, fragment in (

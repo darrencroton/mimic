@@ -106,8 +106,8 @@ refusals that do not depend on the region are made before the sample is computed
 spec set's name or one differing from a spec set's or a stored set's only in case, or a set
 already stored under either name (under D1 one can only come from another region). The refusals
 that need the region (empty, too few points) come after it is written. Whether or not the wave is
-stored, the store's manifest is rewritten after the attempt; when the wave was refused, a failure
-to rewrite it is reported on stderr and the refusal stands.
+stored, the store's manifest is updated after the attempt; when the wave was refused, a failure
+to update it is reported on stderr and the refusal stands.
 
 Usage:
     with StoreLock(spec.store):
@@ -1271,7 +1271,7 @@ def propose_wave(
 ) -> tuple[SobolDesign, SobolDesign]:
     """Draw and store the next wave's training set ``name`` and hold-out set ``name-holdout`` from
     a written region's non-implausible sample (see the module docstring; the caller holds the
-    store lock and writes the manifest afterwards). Both sets are built and checked against every
+    store lock and updates the manifest afterwards). Both sets are built and checked against every
     refusal of :func:`~mimic_bench.store.store_proposed_design` (:func:`check_storable`) before
     either is stored, so a refusal stores neither.
 
@@ -1602,7 +1602,7 @@ def region_command(
             except BaseException:
                 # The refusal stands; a failure to rewrite the manifest is only reported.
                 try:
-                    StoreManifest(store).write()
+                    StoreManifest(store).update(designs=True, report=report)
                 except Exception as exc:  # reported; the refusal propagates
                     print(
                         f"error: the store's manifest could not be rewritten after the refused "
@@ -1610,7 +1610,7 @@ def region_command(
                         file=sys.stderr,
                     )
                 raise
-            StoreManifest(store).write()
+            StoreManifest(store).update(designs=True, report=report)
             report(
                 f"wave {training_set.set_name}: {len(training_set.rows)} training rows and "
                 f"{holdout_set.set_name} {len(holdout_set.rows)} hold-out rows, drawn from the "

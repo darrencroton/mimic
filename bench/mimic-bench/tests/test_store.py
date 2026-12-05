@@ -71,6 +71,7 @@ from common import (  # noqa: E402
     tmp_path,
     use_horizontal_fixture,
     write_proposed_design,
+    write_synthetic_store,
 )
 from mimic_bench.calibration_spec import load_calibration_spec  # noqa: E402
 from mimic_bench.capture import CaptureRunner  # noqa: E402
@@ -162,6 +163,17 @@ def raw_mini_spec() -> dict:
 
 def sha256(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
+
+
+def rebuilt_manifest(store: Path) -> bytes:
+    """The bytes a full rebuild (``StoreManifest(store).write()``) writes; the store's manifest is
+    left as it was."""
+    path = store / "manifest.sha256"
+    listed = path.read_bytes()
+    store_module.StoreManifest(store).write(report=lambda _: None)
+    rebuilt = path.read_bytes()
+    path.write_bytes(listed)
+    return rebuilt
 
 
 class StoreCase(unittest.TestCase):
@@ -482,6 +494,103 @@ class TestStoreRules(InProcessStoreCase):
         for relative, digest in listed.items():
             self.assertEqual(digest, sha256((self.store / relative).read_bytes()))
 
+    def test_each_command_leaves_the_manifest_a_full_rebuild_writes(self):
+        """After a normal run, a cleared partial run, a stored proposed set and a re-run key the
+        manifest's bytes equal a full rebuild's. Known-bad: a record edited by hand after it was
+        listed keeps its old line through a command that does not touch its key, and is corrected
+        by the next that does; a key's directory archived by hand keeps its lines until
+        ``manifest.sha256`` is removed, and the next command then rebuilds it in full."""
+        manifest = self.store / "manifest.sha256"
+        spec = self.spec()
+        self.assertEqual(self.command()[0], 0)
+        self.assertEqual(manifest.read_bytes(), rebuilt_manifest(self.store))
+        first, second = self.keys()
+        (self.store / "runs" / first / "record.json").unlink()  # a partial run, cleared and run
+        (self.store / "runs" / first / "junk").write_text("left by an interrupted run")
+        self.assertEqual(self.command()[0], 0)
+        self.assertEqual(manifest.read_bytes(), rebuilt_manifest(self.store))
+        design = proposed_design(spec, "p", [FRESH_POINT], 1)
+        store_module.store_proposed_set(spec, "p", design, PROVENANCE, lambda _: None)
+        self.assertEqual(manifest.read_bytes(), rebuilt_manifest(self.store))
+        record = self.record(second)
+        record["reductions"] = {}
+        (self.store / "runs" / second / "record.json").write_text(json.dumps(record))
+        shutil.rmtree(self.store / "runs" / second / "reductions")
+        self.assertEqual(self.command(set_name="p")[0], 0)  # runs FRESH_POINT's key only
+        self.assertNotEqual(manifest.read_bytes(), rebuilt_manifest(self.store))
+        self.assertEqual(self.command()[0], 0)  # re-runs the second key
+        self.assertEqual(len(self.record(second)["attempts"]), 2)
+        self.assertEqual(manifest.read_bytes(), rebuilt_manifest(self.store))
+        (self.store / "runs" / first).rename(self.base / "archived")
+        self.assertEqual(self.command(set_name="p")[0], 0)  # reused: no key touched
+        self.assertIn(f"runs/{first}/record.json", manifest.read_text())
+        manifest.unlink()
+        self.assertEqual(self.command(set_name="p")[0], 0)
+        self.assertNotIn(f"runs/{first}/", manifest.read_text())
+        self.assertEqual(manifest.read_bytes(), rebuilt_manifest(self.store))
+
+    def test_a_command_that_raises_after_its_runs_lists_them(self):
+        """A ``report`` that raises on the final counts line: the command raises, and its
+        manifest lists every key it ran, equal to a full rebuild."""
+
+        def report(line):
+            if line.startswith("reused "):
+                raise RuntimeError("report failed")
+
+        with self.assertRaises(RuntimeError):
+            store_module.run_set(self.spec(), "test", workers=1, timeout_s=60.0, report=report)
+        listed = (self.store / "manifest.sha256").read_text()
+        self.assertEqual(len(self.keys()), 2)
+        for key in self.keys():
+            self.assertIn(f"runs/{key}/record.json", listed)
+        self.assertEqual(listed.encode(), rebuilt_manifest(self.store))
+
+    def test_a_file_that_cannot_be_read_is_left_out_counted_and_raises_nothing(self):
+        """One file under a run key that cannot be read, in each shape: a command rebuilding the
+        manifest in full (it was removed) while it runs the other key, an update touching the
+        file's key, and a full rebuild each list every other file and report one count line; no
+        key fails and nothing raises."""
+        self.assertEqual(self.command()[0], 0)
+        first, second = self.keys()
+        bad = self.store / "runs" / first / "unreadable"
+        shapes = {
+            "a link loop": lambda: bad.symlink_to(bad.name),
+            "a link below a regular file": lambda: bad.symlink_to("record.json/x"),
+        }
+        if os.geteuid() != 0:  # root reads a mode-0 file
+            shapes["mode 0"] = lambda: (bad.write_text("x"), bad.chmod(0))
+        manifest = self.store / "manifest.sha256"
+        count = "manifest: 1 files could not be read and are not listed"
+        for shape, plant in shapes.items():
+            with self.subTest(shape):
+                plant()
+                try:
+                    (self.store / "runs" / second / "record.json").unlink(missing_ok=True)
+                    manifest.unlink(missing_ok=True)
+                    status, out, err = self.command()
+                    self.assertEqual((status, out.count(count)), (0, 1), out + err)
+                    self.assertNotIn("error:", out + err)
+                    paths = sorted(
+                        path.relative_to(self.store).as_posix()
+                        for top in ("runs", "designs")
+                        for path in (self.store / top).rglob("*")
+                        if path != bad and path.is_file()
+                    )
+                    expected = "".join(
+                        f"{sha256((self.store / p).read_bytes())}  {p}\n" for p in paths
+                    )
+                    self.assertEqual(manifest.read_text(), expected)
+                    for writer in ("update", "write"):
+                        reported = []
+                        listing = store_module.StoreManifest(self.store)
+                        listing.touch_run(first)
+                        getattr(listing, writer)(report=reported.append)
+                        self.assertEqual(
+                            (reported, manifest.read_text()), ([count], expected), writer
+                        )
+                finally:  # the next shape starts clean, whatever this one did
+                    bad.unlink(missing_ok=True)
+
     def test_a_second_command_reuses_every_run(self):
         self.assertEqual(self.command()[0], 0)
         records = {key: self.record(key) for key in self.keys()}
@@ -753,6 +862,27 @@ class TestStoreChecks(StoreCase):
         for key in self.keys():
             self.assertEqual(self.record(key)["status"], "interrupted")
         self.assertIs(signal.getsignal(signal.SIGINT), signal.default_int_handler)
+
+    def test_an_interrupted_command_lists_the_runs_it_recorded(self):
+        """SIGINT while both runs sleep: the command exits 2, each key is recorded interrupted and
+        listed, and the manifest equals a full rebuild."""
+        self.mode("sleep")
+
+        def interrupt():
+            deadline = time.monotonic() + 30
+            while self.runs_logged() < 2 and time.monotonic() < deadline:
+                time.sleep(0.05)
+            time.sleep(0.2)
+            os.kill(os.getpid(), signal.SIGINT)
+
+        threading.Thread(target=interrupt, daemon=True).start()
+        self.assertEqual(self.command()[0], 2)
+        listed = (self.store / "manifest.sha256").read_text()
+        self.assertEqual(len(self.keys()), 2)
+        for key in self.keys():
+            self.assertEqual(self.record(key)["status"], "interrupted")
+            self.assertIn(f"runs/{key}/record.json", listed)
+        self.assertEqual(listed.encode(), rebuilt_manifest(self.store))
 
     def test_sigterm_stops_the_command_and_leaves_no_child_process(self):
         """Each ``./mimic`` (a shell that starts a background ``sleep``, then becomes ``sleep``)
@@ -1083,6 +1213,79 @@ class TestStoreRobustness(StoreCase):
             self.assertIsNot(handler, before)
             self.assertTrue(callable(handler))
         self.assertIs(signal.getsignal(signal.SIGINT), before)
+
+
+class TestManifestUpdate(unittest.TestCase):
+    """What :meth:`StoreManifest.update` inspects, on synthetic stores, and when it rebuilds."""
+
+    def setUp(self):
+        self.base = tmp_path(self)
+
+    @staticmethod
+    def inspections(call, **options) -> int:
+        """The ``Path.stat`` and ``Path.read_bytes`` calls ``call(**options)`` makes."""
+        count = 0
+
+        def counting(real):
+            def wrapper(path, *args, **kwargs):
+                nonlocal count
+                count += 1
+                return real(path, *args, **kwargs)
+
+            return wrapper
+
+        with mock.patch.object(Path, "stat", counting(Path.stat)):
+            with mock.patch.object(Path, "read_bytes", counting(Path.read_bytes)):
+                call(**options)
+        return count
+
+    def test_a_one_key_update_inspects_as_much_on_twice_the_keys(self):
+        """An update touching one key (its record rewritten) makes as many inspections on a store
+        of 40 keys as on one of 20, and writes what a full rebuild does. Known-bad: a full
+        rebuild makes more on the larger store."""
+        updates, writes = [], []
+        for count in (20, 40):
+            store = self.base / str(count)
+            keys = write_synthetic_store(store, count)
+            store_module.StoreManifest(store).write()
+            (store / "runs" / keys[0] / "record.json").write_text("rewritten\n")
+            manifest = store_module.StoreManifest(store)
+            manifest.touch_run(keys[0])
+            updates.append(self.inspections(manifest.update, designs=True))
+            self.assertEqual((store / "manifest.sha256").read_bytes(), rebuilt_manifest(store))
+            writes.append(self.inspections(store_module.StoreManifest(store).write))
+        self.assertEqual(updates[0], updates[1])
+        self.assertGreater(writes[1], writes[0])
+
+    def test_an_absent_or_malformed_manifest_is_rebuilt_in_full(self):
+        """An absent manifest, a digest that is not 64 hex digits, a line without its two spaces,
+        a path given twice, no final newline, or bytes that are not UTF-8: an update touching no
+        key makes a full rebuild's inspections (and its one read of the manifest) and writes its
+        bytes. A well-formed manifest is not rebuilt."""
+        store = self.base / "store"
+        write_synthetic_store(store, 3)
+        manifest = store / "manifest.sha256"
+        store_module.StoreManifest(store).write()
+        full = manifest.read_bytes()
+        rebuild = self.inspections(store_module.StoreManifest(store).write)
+        cases = {
+            "absent": None,
+            "a bad digest": b"g" * 64 + full[64:],
+            "no two spaces": full.replace(b"  ", b" ", 1),
+            "a path given twice": full + full.split(b"\n")[0] + b"\n",
+            "no final newline": full[:-1],
+            "not UTF-8": b"\xff" + full,
+        }
+        for case, text in cases.items():
+            with self.subTest(case):
+                if text is None:
+                    manifest.unlink()
+                else:
+                    manifest.write_bytes(text)
+                calls = self.inspections(store_module.StoreManifest(store).update)
+                self.assertEqual((calls, manifest.read_bytes()), (rebuild + 1, full))
+        calls = self.inspections(store_module.StoreManifest(store).update)
+        self.assertLess(calls, rebuild)
 
 
 class TestInputsHash(StoreCase):
@@ -3687,35 +3890,54 @@ class TestRunRound(InProcessStoreCase):
         self.assertEqual(result.sets["r-a"].keys[keys["F1"]].outcome, "reused")
 
     def test_known_good_the_manifest_is_written_once_while_storing(self):
-        """Every manifest write is logged with the runs started so far: one write precedes the
-        first run, with all six design files present (the storing phase), then one per run (four)
-        and one closing write. Set-by-set storing would write it once per set (known-bad: three
-        writes before the first run)."""
+        """A round of three sets and four runs updates the manifest once, after its runs, and
+        writes it no other way (the per-run writes made 1 + 4 + 1: known-bad); a ``run`` command
+        and each ``store_proposed_set`` update it once."""
         spec = self.spec()
-        writes = []
+        calls = []
         real = store_module.StoreManifest
 
         class CountingManifest(real):
-            def write(inner):
-                designs = sorted(p.name for p in (self.store / "designs").glob("*"))
-                writes.append((len(self.logged_keys()), designs))
-                return super().write()
+            def write(inner, *args, **kwargs):
+                calls.append(("write", len(self.logged_keys())))
+                return super().write(*args, **kwargs)
+
+            def update(inner, *args, **kwargs):
+                calls.append(("update", len(self.logged_keys())))
+                return super().update(*args, **kwargs)
 
         with mock.patch.object(store_module, "StoreManifest", CountingManifest):
             self.run_round(spec, self.round_sets(spec))
-            before_runs = [designs for runs, designs in writes if runs == 0]
-            self.assertEqual(len(before_runs), 1)
-            names = sorted(f"{n}.{x}" for n in ("r-a", "r-b", "r-c") for x in ("csv", "json"))
-            self.assertEqual(before_runs[0], names)
-            self.assertEqual(len(writes), 1 + 4 + 1)
+            self.assertEqual(calls, [("update", 4)])
             self.store.rename(self.base / "store-round")
-            writes.clear()
-            quiet = lambda _: None  # noqa: E731
+            calls.clear()
+            store_module.run_set(spec, "test", **ROUND_ARGUMENTS, report=lambda _: None)
+            self.assertEqual([name for name, _ in calls], ["update"])
+            calls.clear()
             for entry in self.round_sets(spec):
                 store_module.store_proposed_set(
-                    spec, entry.name, entry.design, entry.provenance, quiet
+                    spec, entry.name, entry.design, entry.provenance, lambda _: None
                 )
-            self.assertEqual(len(writes), 3)
+            self.assertEqual([name for name, _ in calls], ["update"] * 3)
+
+    def test_a_round_that_raises_after_its_runs_lists_them(self):
+        """A round's manifest equals a full rebuild, and so it does when ``report`` raises on the
+        round's final counts line: every key the round ran is listed."""
+        spec = self.spec()
+        self.run_round(spec, self.round_sets(spec)[:1])
+        manifest = self.store / "manifest.sha256"
+        self.assertEqual(manifest.read_bytes(), rebuilt_manifest(self.store))
+
+        def report(line):
+            if line.startswith("round: reused"):
+                raise RuntimeError("report failed")
+
+        with self.assertRaises(RuntimeError):
+            self.run_round(spec, self.round_sets(spec), report=report)
+        listed = manifest.read_text()
+        for key in self.point_keys(spec).values():
+            self.assertIn(f"runs/{key}/record.json", listed)
+        self.assertEqual(listed.encode(), rebuilt_manifest(self.store))
 
     def test_known_good_a_rerun_runs_nothing_and_reports_every_key_reused(self):
         spec = self.spec()

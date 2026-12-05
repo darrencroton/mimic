@@ -257,7 +257,7 @@ The run store (`mimic_bench.store`) holds one verified, reduced Mimic run per ph
 <store>/rescores/<fit id>/       rescore
 ```
 
-**The manifest** (`manifest.sha256`) lists every file under `runs/` and `designs/` in the format `shasum -a 256 -c` reads from inside the store (`<sha256>  <relative path>` per line, sorted by path). It is rewritten after each run and at the end of each command, and is not verified when a command starts (a crash can leave it one run behind). The analyses' directories are outside it; each of their files records the SHA-256 of the files it rests on. Verify the runs and designs by hand with:
+**The manifest** (`manifest.sha256`) lists every file under `runs/` and `designs/` in the format `shasum -a 256 -c` reads from inside the store (`<sha256>  <relative path>` per line, sorted by path). It is updated once per command, when the command ends, however it ends: the lines under each run key the command wrote and under `designs/` are recomputed, and every other line is kept as it was. A file present that cannot be read (permission denied, a link loop, a link below a regular file) is left out of it, and the command prints `manifest: N files could not be read and are not listed`. It is not verified when a command starts: a key's directory edited or archived by hand keeps its old lines until a command writes under that key, and after a command that was killed or whose manifest write failed it lags the files. In either case remove `manifest.sha256` and any command rebuilds it in full from every file under `runs/` and `designs/`, as it does for a manifest that is missing or malformed. The analyses' directories are outside it; each of their files records the SHA-256 of the files it rests on. Verify the runs and designs by hand with:
 
 ```bash
 cd <store> && shasum -a 256 -c manifest.sha256
@@ -465,7 +465,7 @@ The tests pair known-good with known-bad controls: for example, a refused input 
 - **Loading an emulator unpickles code.** The bench checks the scikit-learn and joblib versions and every model file's SHA-256 first, but load only emulators the bench wrote into a store you trust.
 - **The hash cache trusts size and modification time.** A tree file replaced by one of the same size and modification time keeps its cached SHA-256.
 - **A stale lock stays.** A lock left by a crash or SIGKILL is never removed by the bench.
-- **The manifest covers runs and designs only**, and is not verified when a command starts; the analyses' files record the SHA-256 of what they rest on instead.
+- **The manifest covers runs and designs only**, and is not verified when a command starts: a command recomputes only the lines of the keys it wrote and of the designs, so a directory edited or archived by hand keeps its old lines until a command writes under that key (remove `manifest.sha256` and the next command rebuilds it in full). The analyses' files record the SHA-256 of what they rest on instead.
 - **The shipped fit and check definitions are provisional**, and the `sage26` and `sham` specs are checks of the bench, not calibrations; their headers say so.
 
 ## Module map

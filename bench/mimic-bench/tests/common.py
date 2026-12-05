@@ -482,6 +482,23 @@ def assert_approx(actual, expected, *, rel_tol=None, abs_tol=None) -> None:
         )
 
 
+def write_synthetic_store(store: Path, count: int) -> list[str]:
+    """Write ``count`` synthetic run keys under ``<store>/runs/`` (each a record, a run file, a log
+    and a reduction, holding only their own path) and two design files, for tests that need a
+    store's layout and not its content; return the keys, sorted."""
+    keys = sorted(hashlib.sha256(str(index).encode()).hexdigest() for index in range(count))
+    for key in keys:
+        directory = Path(store) / "runs" / key
+        (directory / "reductions").mkdir(parents=True)
+        for name in ("record.json", "run.yaml", "mimic.log", "reductions/r.json"):
+            (directory / name).write_text(f"{key}/{name}\n")
+    designs = Path(store) / "designs"
+    designs.mkdir(parents=True, exist_ok=True)
+    for name in ("s.csv", "s.json"):
+        (designs / name).write_text(f"{name}\n")
+    return keys
+
+
 def write_synthetic_output(
     directory: Path,
     snapshots: dict[int, np.ndarray],
