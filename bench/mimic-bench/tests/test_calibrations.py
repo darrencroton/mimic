@@ -1,0 +1,122 @@
+"""The calibrations files (``bench/calibrations/*.yaml``): each agrees with the repository files it
+records. The test reads repository files only, never the run store."""
+
+import copy
+import hashlib
+import os
+import sys
+import unittest
+
+import yaml
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+from common import REPO_ROOT  # noqa: E402
+from mimic_bench.calibration_spec import load_calibration_spec  # noqa: E402
+from mimic_bench.fit_definition import load_fit_definition  # noqa: E402
+from mimic_bench.metadata import RANGES_FILENAME  # noqa: E402
+
+CALIBRATIONS = sorted((REPO_ROOT / "bench" / "calibrations").glob("*.yaml"))
+FILE_SECTIONS = ("fit_definition", "spec", "template", "parameter_ranges")
+
+
+def calibration_failures(document, repo_root):
+    """What is wrong with a calibrations document (as the YAML loader returns it) against the files
+    under ``repo_root``: each entry starts with the section or key at fault."""
+    failures = []
+    for section in FILE_SECTIONS:
+        path = repo_root / document[section]["path"]
+        if not path.is_file():
+            failures.append(f"{section}.path: {path} does not exist")
+        elif hashlib.sha256(path.read_bytes()).hexdigest() != document[section]["sha256"]:
+            failures.append(f"{section}.sha256: differs from {path}")
+    if failures:
+        return failures
+    spec = load_calibration_spec(repo_root / document["spec"]["path"], repo_root)
+    expected = {
+        "template": str(spec.template.relative_to(repo_root)),
+        "parameter_ranges": f"models/{spec.model}/{RANGES_FILENAME}",
+    }
+    for section, path in expected.items():
+        if document[section]["path"] != path:
+            failures.append(f"{section}.path: is {document[section]['path']}, the spec's is {path}")
+    box = {"first": spec.box.first_file, "last": spec.box.last_file}
+    for key, found, wanted in (
+        ("model", document["model"], spec.model),
+        ("simulation", document["simulation"], spec.simulation),
+        ("tree_files", document["tree_files"], box),
+    ):
+        if found != wanted:
+            failures.append(f"{key}: is {found}, the spec's is {wanted}")
+    substeps = spec.substeps
+    low, high = substeps.range or (substeps.fixed, substeps.fixed)
+    if not low <= document["substeps"] <= high:
+        failures.append(f"substeps: {document['substeps']} is outside the spec's ({low}, {high})")
+    fit = load_fit_definition(repo_root / document["fit_definition"]["path"], spec)
+    if fit.identity != document["fit_definition"]["identity"]:
+        failures.append(f"fit_definition.identity: is {document['fit_definition']['identity']}")
+    searched = spec.parameters.searched
+    if list(document["parameters"]) != [p.name for p in searched]:
+        failures.append("parameters: names differ from the spec's searched parameters")
+    else:
+        for p in searched:
+            value = document["parameters"][p.name]
+            if not p.range[0] <= value <= p.range[1]:
+                failures.append(f"parameters.{p.name}: {value} is outside {p.range}")
+    return failures
+
+
+def load(path):
+    return yaml.safe_load(path.read_text())
+
+
+class TestCalibrations(unittest.TestCase):
+    def test_every_calibrations_file_agrees_with_the_repository(self):
+        self.assertTrue(CALIBRATIONS)
+        for path in CALIBRATIONS:
+            with self.subTest(file=path.name):
+                self.assertEqual(calibration_failures(load(path), REPO_ROOT), [])
+
+
+class TestKnownBad(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.good = load(REPO_ROOT / "bench" / "calibrations" / "sage16-fit-core-ss10.yaml")
+
+    def failures(self, *keys, value):
+        document = copy.deepcopy(self.good)
+        node = document
+        for key in keys[:-1]:
+            node = node[key]
+        node[keys[-1]] = value
+        return calibration_failures(document, REPO_ROOT)
+
+    def test_an_altered_sha256_in_each_file_section_is_named(self):
+        for section in FILE_SECTIONS:
+            with self.subTest(section=section):
+                [failure] = self.failures(section, "sha256", value="0" * 64)
+                self.assertTrue(failure.startswith(f"{section}.sha256"), failure)
+
+    def test_a_path_that_is_not_the_specs_is_named(self):
+        for section, other in (
+            ("template", "models/sage16/input/sage16_mini-millennium.yaml"),
+            ("parameter_ranges", "models/sage26/parameter_ranges.yaml"),
+        ):
+            with self.subTest(section=section):
+                failures = self.failures(section, "path", value=other)
+                self.assertTrue(any(f.startswith(f"{section}.") for f in failures), failures)
+
+    def test_a_changed_identity_is_named(self):
+        [failure] = self.failures("fit_definition", "identity", value="0" * 64)
+        self.assertTrue(failure.startswith("fit_definition.identity"), failure)
+
+    def test_a_value_outside_its_range_and_a_substeps_outside_the_spec_are_named(self):
+        [failure] = self.failures("parameters", "Yield", value=10.0)
+        self.assertTrue(failure.startswith("parameters.Yield"), failure)
+        [failure] = self.failures("substeps", value=60)
+        self.assertTrue(failure.startswith("substeps"), failure)
+
+
+if __name__ == "__main__":
+    unittest.main()

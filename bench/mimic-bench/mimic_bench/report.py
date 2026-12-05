@@ -1626,12 +1626,16 @@ def render(figure: Any) -> bytes:
 
 def corner_figure(inputs: Inputs):
     """The 2-D non-implausible fraction of every parameter pair (``region.npz``'s grids), the
-    lower triangle of a corner plot, the first parameter of a pair on the x axis."""
+    lower triangle of a corner plot, the first parameter of a pair on the x axis. The colour scale
+    runs from 0 to the largest finite fraction of any grid, shared by every panel (to 1 when none
+    is positive)."""
     names = [parameter.name for parameter in inputs.spec.parameters.searched]
     pairs = [tuple(int(v) for v in pair) for pair in inputs.region_npz["pairs"]]
     grids = np.asarray(inputs.region_npz["grid_fraction"], dtype=np.float64)
     if grids.shape[0] != len(pairs):
         raise ValueError(f"{len(pairs)} pairs but {grids.shape[0]} grids")
+    finite = grids[np.isfinite(grids)]
+    top = float(finite.max()) if finite.size and finite.max() > 0 else 1.0
     size = max(len(names) - 1, 1)
     figure = _new_figure(2.0 * size + 1.5, 2.0 * size + 1.0)
     axes = figure.subplots(size, size, squeeze=False)
@@ -1646,7 +1650,7 @@ def corner_figure(inputs: Inputs):
             origin="lower",
             extent=(0, 1, 0, 1),
             vmin=0.0,
-            vmax=1.0,
+            vmax=top,
             cmap="viridis",
             aspect="auto",
         )
@@ -1775,7 +1779,7 @@ def benchmark_figure(inputs: Inputs, statistic: str):
 def heldback_figure(spec: CalibrationSpec, statistic: Mapping[str, Any]):
     """One held-back statistic of a check: the run's value (with its noise sigma) at each column
     and every observed point, each matched table row its own point (offset slightly along x so
-    rows of one column stay apart), each labelled as a held-back row."""
+    rows of one column stay apart), the points sharing one legend entry."""
     name = statistic["statistic"]
     where = str(getattr(statistic, "path", "the check"))
     positions, axis = _positions(spec, name, where)
@@ -1786,19 +1790,19 @@ def heldback_figure(spec: CalibrationSpec, statistic: Mapping[str, Any]):
     by_label: dict[str, list[Mapping[str, Any]]] = {}
     for point in points:
         by_label.setdefault(point["label"], []).append(point)
+    first = True
     for label, group in by_label.items():
         for k, point in enumerate(group):
             offset = 0.01 * span * (k - (len(group) - 1) / 2.0)
-            rows = point["rows"]
-            row_text = ",".join(str(r) for r in rows) if isinstance(rows, list) else "?"
             ax.errorbar(
                 [_at(positions, label, where) + offset],
                 [_y(point["target"])],
                 yerr=[_error(point["sigma_obs"])],
                 fmt="D",
                 color="C3",
-                label=f"held back: {label} row {row_text}",
+                label="held back: every matched row" if first else "_held back",
             )
+            first = False
     model = [(_at(positions, label, where), group[0]) for label, group in by_label.items()]
     ax.errorbar(
         [x for x, _ in model],

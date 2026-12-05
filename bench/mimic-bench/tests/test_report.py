@@ -65,6 +65,7 @@ from mimic_bench.multi_emulator import emulate_command  # noqa: E402
 from mimic_bench.report import (  # noqa: E402
     NOT_FINITE,
     _format,
+    corner_figure,
     heldback_figure,
     shipped_cdf,
 )
@@ -1130,21 +1131,47 @@ class TestRefusals(ReportCase):
 class TestFigures(ReportCase):
     def test_a_multi_row_column_plots_each_row_as_a_held_back_point(self):
         """The held-back figure of sfrd: one target point per matched row (snapshot 63's rows 0
-        and 1 apart, snapshot 58's row 1), each labelled held back, and one model point per
-        column."""
+        and 1 apart, snapshot 58's row 1) and one model point per column; the legend holds one
+        entry for the held-back points and one for the run."""
         statistic = self.json_of(self.check)["check"]["statistics"][0]
         figure = heldback_figure(self.spec, statistic)
         [ax] = figure.axes
-        labels = [container.get_label() for container in ax.containers]
-        held = [label for label in labels if label.startswith("held back:")]
+        held = [c for c in ax.containers if "held back" in c.get_label()]
+        self.assertEqual(len(held), 3)
+        xs = [c.lines[0].get_xdata()[0] for c in held]
+        self.assertEqual(len(set(xs)), 3, "every row is drawn at its own x")
         self.assertEqual(
-            held,
-            ["held back: snap063 row 0", "held back: snap063 row 1", "held back: snap058 row 1"],
+            [t.get_text() for t in ax.get_legend().get_texts()],
+            ["held back: every matched row", "run (noise sigma)"],
         )
-        xs = [ax.containers[labels.index(label)].lines[0].get_xdata()[0] for label in held]
-        self.assertNotEqual(xs[0], xs[1], "two rows of one column are drawn apart")
         [model] = [c for c in ax.containers if c.get_label().startswith("run")]
         self.assertEqual(len(model.lines[0].get_xdata()), 2)
+
+
+def corner_inputs(*grids):
+    """Three parameters (pairs 0-1, 0-2, 1-2) and one 2 x 2 grid of fractions per pair."""
+    names = [SimpleNamespace(name=name) for name in "ABC"]
+    return SimpleNamespace(
+        spec=SimpleNamespace(parameters=SimpleNamespace(searched=names)),
+        region_npz={"pairs": np.array([[0, 1], [0, 2], [1, 2]]), "grid_fraction": np.array(grids)},
+    )
+
+
+class TestCornerScale(unittest.TestCase):
+    def limits(self, *grids):
+        figure = corner_figure(corner_inputs(*grids))
+        return {ax.images[0].get_clim() for ax in figure.axes if ax.get_visible() and ax.images}
+
+    def test_the_scale_runs_to_the_largest_finite_fraction_of_every_grid(self):
+        nan = float("nan")
+        grids = ([[0.0, 0.1], [0.05, nan]], [[0.25, 0.0], [0.0, 0.0]], [[nan, 0.2], [0.0, 0.0]])
+        self.assertEqual(self.limits(*grids), {(0.0, 0.25)})
+
+    def test_the_scale_is_unit_when_no_finite_fraction_is_positive_or_all_are_one(self):
+        zeros, nans = [[0.0, 0.0], [0.0, 0.0]], [[math.nan] * 2] * 2
+        ones = [[1.0, 1.0], [1.0, 1.0]]
+        for grid in (zeros, nans, ones):
+            self.assertEqual(self.limits(grid, grid, grid), {(0.0, 1.0)})
 
 
 class TestHelpers(unittest.TestCase):
