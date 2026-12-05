@@ -2650,9 +2650,9 @@ Confirm before starting: plan file read, scope, supervision, branch, and the fir
 Plan file: /Users/dcroton/Local/git-repos/mimic/docs/dev/BENCH-PROGRAMME-PLAN-2.md
 Repo: /Users/dcroton/Local/git-repos/mimic
 Developer: per plan (each slice's Recommended Developer line: claude claude-opus-5-5, claude-sonnet-5-5 or claude-haiku-5-5, with the stated effort)
-Drift auditor: claude claude-sonnet-5-5 high
-Code reviewers: codex gpt-6.2-sol high; claude claude-fable-5-2 high
-Fallback reviewer (optional): claude claude-sonnet-5-5 high
+Drift auditor: opencode opencode-go/deepseek-v4.1-flash max
+Code reviewers: codex gpt-6.2-sol high; claude claude-opus-5-5 high (claude claude-fable-5-2 high in place of Opus for difficult or critical work: every slice rated `Difficulty: hard` or marked `Independent audit required: yes`, which is Slices 9, 12, 15, 16, 17, 25, 27 and 33)
+Fallback reviewer (optional): opencode opencode-go/deepseek-v4.1-flash max
 Run tag (optional): bench-programme-2
 Use the project-manager skill. You are the PM: the accountable supervisor of this run. You never write slice code.
 
