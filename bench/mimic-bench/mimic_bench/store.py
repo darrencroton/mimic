@@ -273,6 +273,13 @@ class RunInputsChanged(PlannedKeysChanged):
     changed key by the class. Nothing was stored or run. Exit status 2."""
 
 
+class BinaryChanged(PlannedKeysChanged):
+    """:func:`run_round` would run another binary than its caller requires (its
+    ``expected_planned_with`` names ``binary_sha256``) while the run keys are unchanged: another
+    member of the store's lineage replaced the binary the caller started with. Nothing was stored
+    or run. Exit status 2."""
+
+
 # Keys and run files.
 
 
@@ -632,20 +639,33 @@ def write_record(store: Path, record: dict[str, Any]) -> None:
 
 def recorded_executables(store: Path) -> dict[str, int]:
     """Each executable SHA-256 the store's readable records carry
-    (``key_fields.executable_sha256``), with its count of runs. A run directory without
-    ``record.json`` (:func:`load_record` finds it absent), or a record that gives no executable,
-    counts for nothing.
+    (``key_fields.executable_sha256``), with its count of runs. A store with no ``runs/`` has
+    none. An entry of ``runs/`` that is hidden or not a directory (``.DS_Store``, say) is no run,
+    as every other scan of the store skips it; a run directory without ``record.json``
+    (:func:`load_record` finds it absent), or a record that gives no executable, counts for
+    nothing.
 
     Raises:
-        StoreError: Naming the record, if one exists but cannot be read
+        StoreError: Naming ``runs/``, if it exists but cannot be listed (a dangling link, a file,
+            a refused read), or naming the record, if one exists but cannot be read
             (:func:`unreadable_record`): what the store's runs were made by cannot then be
             established.
     """
     counts: dict[str, int] = {}
     runs = Path(store) / RUNS
-    if not runs.is_dir():
-        return counts
-    for path in sorted(runs.iterdir()):
+    try:
+        entries = sorted(runs.iterdir())
+    except FileNotFoundError:
+        if not runs.is_symlink():  # no runs/: no run
+            return counts
+        raise StoreError(
+            f"{runs}: a link whose target is missing, so the store's runs cannot be read"
+        ) from None
+    except OSError as exc:
+        raise StoreError(f"{runs}: cannot list the store's runs ({exc.strerror or exc})") from exc
+    for path in entries:
+        if path.name.startswith(".") or not path.is_dir():
+            continue
         record, problem = load_record(store, path.name)
         if problem is not None:
             raise StoreError(unreadable_record(store, path.name, problem))
@@ -658,8 +678,15 @@ def recorded_executables(store: Path) -> dict[str, int]:
     return counts
 
 
-def inferred_origin(store: Path, binary_sha256: str, *, adopting: bool = False) -> str:
-    """The origin a store without a lineage takes (:func:`recorded_executables`); writes nothing.
+def inferred_origin(
+    store: Path,
+    binary_sha256: str,
+    *,
+    adopting: bool = False,
+    counts: Mapping[str, int] | None = None,
+) -> str:
+    """The origin a store without a lineage takes (:func:`recorded_executables`, or ``counts``
+    when the caller has already read them); writes nothing.
 
     No recorded executable (no record) gives the binary. Exactly one gives that executable when it
     is the binary, or with ``adopting`` (``adopt`` admitting the binary to its runs) whatever the
@@ -670,7 +697,7 @@ def inferred_origin(store: Path, binary_sha256: str, *, adopting: bool = False) 
             executable (naming each with its count of runs), or if the one they carry is not the
             binary and ``adopting`` is False (naming both and ``adopt``).
     """
-    counts = recorded_executables(store)
+    counts = recorded_executables(store) if counts is None else counts
     if not counts:
         return binary_sha256
     if len(counts) > 1:
@@ -1424,11 +1451,11 @@ def run_round(
        ``inputs_sha256`` and ``reducer_set_identity`` a caller requires, as
        :attr:`SetRun.planned_with` reports them, and optionally ``binary_sha256``, the binary's
        own SHA-256, which :attr:`SetRun.planned_with` does not hold), any that differs raises
-       :class:`PlannedKeysChanged`; with ``expected_run_inputs`` (the run-time inputs a caller
-       read, :attr:`StoreInputs.run_inputs`), run-time inputs that differ
-       (:func:`compare_run_inputs`) raise :class:`RunInputsChanged`, naming each changed role, so
-       no run is made under inputs the caller did not read. Either is raised before any set is
-       stored or any key run; None checks nothing.
+       :class:`PlannedKeysChanged` (:class:`BinaryChanged` when only the binary differs); with
+       ``expected_run_inputs`` (the run-time inputs a caller read, :attr:`StoreInputs.run_inputs`),
+       run-time inputs that differ (:func:`compare_run_inputs`) raise :class:`RunInputsChanged`,
+       naming each changed role, so no run is made under inputs the caller did not read. Either
+       is raised before any set is stored or any key run; None checks nothing.
     1. **Check.** Every set given with a design is checked by :func:`check_proposed_set`, writing
        nothing. A refusal of any set (a different set already stored under its name, say)
        refuses the whole round before anything is written, as :class:`RoundSetError` (a
@@ -1516,7 +1543,8 @@ def run_round(
             :data:`SET_NAME_PATTERN` (nothing is written), is neither the spec's nor a stored
             proposed set, or its stored design differs from the rebuilt one or is refused by
             :func:`stored_design`.
-        PlannedKeysChanged: If ``expected_planned_with`` differs; nothing is stored or run.
+        PlannedKeysChanged: If ``expected_planned_with`` differs (:class:`BinaryChanged` when
+            only ``binary_sha256`` does); nothing is stored or run.
         RunInputsChanged: If ``expected_run_inputs`` differs; nothing is stored or run.
         StoreLockedError: If the store is locked.
         StoreError, TreeLayoutError, RunFileError, CaptureError, StatisticError: If a check
@@ -1682,11 +1710,14 @@ def _round_locked(
         guarded = dict(planned_with)
         if "binary_sha256" in expected:
             guarded["binary_sha256"] = inputs.binary_sha256
-        changed = [
-            f"{name} {expected.get(name)} -> {value}"
-            for name, value in guarded.items()
-            if expected.get(name) != value
-        ]
+        differing = [name for name, value in guarded.items() if expected.get(name) != value]
+        changed = [f"{name} {expected.get(name)} -> {guarded[name]}" for name in differing]
+        if differing == ["binary_sha256"]:
+            raise BinaryChanged(
+                f"round of sets {names}: {changed[0]}: the binary the command started with was "
+                "replaced by another member of the store's lineage (the run keys are unchanged); "
+                "nothing was stored or run: run the command again with one binary in place"
+            )
         if changed:
             raise PlannedKeysChanged(
                 f"round of sets {names}: its run keys would be planned with another "

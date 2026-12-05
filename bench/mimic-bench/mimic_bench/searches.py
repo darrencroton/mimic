@@ -68,6 +68,7 @@ from mimic_bench.store import (
     RECORD,
     RUN_TIMEOUT_S,
     UNREADABLE_RECORD,
+    BinaryChanged,
     RoundSet,
     RoundSetError,
     RunInputsChanged,
@@ -803,7 +804,7 @@ def run_searches(
         except RoundSetError as exc:
             entry = next((e for e in entries if e.name == exc.set_name), first)
             raise _stopped(entry, _refused_set_why(store, entry, exc), stored) from exc
-        except RunInputsChanged as exc:
+        except (RunInputsChanged, BinaryChanged) as exc:  # the run keys are unchanged
             raise _stopped(first, str(exc), stored, rounds) from exc
         except PlannedKeysChanged as exc:
             why = f"{exc}; a benchmark whose run keys change needs new --seeds"

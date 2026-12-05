@@ -2283,6 +2283,9 @@ class TestBenchmarkCommand(BenchmarkCase):
         self.assertEqual(status, 2, err + out)
         self.assertIn("search seed 1 stopped at generation 2 (round 2, its first set)", err)
         self.assertIn(f"binary_sha256 {origin} -> {member}", err)
+        self.assertIn("the run keys are unchanged", err)
+        self.assertNotIn("would be planned with another", err)
+        self.assertNotIn("new --seeds", err)
         self.assertEqual(self.runs_logged(), 9)  # the first round's runs only
         self.assertEqual(self.benchmark_files(), [])
 

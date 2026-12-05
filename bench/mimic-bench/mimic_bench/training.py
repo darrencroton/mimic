@@ -355,12 +355,10 @@ def _usability(store: Path, key: str, identity: str) -> tuple[str | None, dict |
     return None, _reduction(store, key, identity)
 
 
-def _key_field_of(store: Path, key: str, name: str) -> str | None:
-    """A key field a stored run's record gives (``key_fields.<name>``), or None when it gives
-    none."""
+def _key_fields_of(store: Path, key: str) -> dict:
+    """A stored run's record's ``key_fields`` (empty when it gives none)."""
     fields = (read_record(store, key) or {}).get("key_fields")
-    value = fields.get(name) if isinstance(fields, dict) else None
-    return value if isinstance(value, str) else None
+    return fields if isinstance(fields, dict) else {}
 
 
 def _one_executable(store: Path, keys: Sequence[str], sets: Sequence[str]) -> str | None:
@@ -372,6 +370,7 @@ def _one_executable(store: Path, keys: Sequence[str], sets: Sequence[str]) -> st
             field and each value with its count of runs (a run whose record gives none counted
             as ``unrecorded``).
     """
+    fields = {key: _key_fields_of(store, key) for key in keys}
     found = {}
     for name, made in (
         ("executable_sha256", "by {} executables"),
@@ -379,7 +378,8 @@ def _one_executable(store: Path, keys: Sequence[str], sets: Sequence[str]) -> st
     ):
         counts: dict[str | None, int] = {}
         for key in keys:
-            value = _key_field_of(store, key, name)
+            value = fields[key].get(name)
+            value = value if isinstance(value, str) else None
             counts[value] = counts.get(value, 0) + 1
         found[name] = next(iter(counts), None)
         if len(counts) <= 1:

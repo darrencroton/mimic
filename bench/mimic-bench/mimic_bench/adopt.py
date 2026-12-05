@@ -5,9 +5,11 @@ A run key carries the store's canonical executable SHA-256 (its lineage's origin
 region, benchmark and rescore. ``adopt`` lists a new binary (the candidate, the ``./mimic`` on
 disk) only after it reproduces stored runs exactly:
 
-1. **Inputs.** The inputs are prepared and hashed, holding the store lock for the whole command
-   (SIGINT and SIGTERM release it and write nothing to ``lineage.json``). A store with no
-   ``lineage.json`` takes, in memory only, the origin its records carry
+1. **Inputs.** The inputs are prepared and hashed, holding the store lock for the whole command.
+   SIGINT and SIGTERM are deferred, never raised inside the lock's acquisition: the command
+   stops at its next checkpoint, releasing the lock, and writes nothing to ``lineage.json``; once
+   the lineage is written the adoption is committed, and only that state decides the outcome. A
+   store with no ``lineage.json`` takes, in memory only, the origin its records carry
    (:func:`~mimic_bench.store.inferred_origin`); a store with no recorded run is refused.
 2. **Evidence.** From the spec's first design set
    (:func:`~mimic_bench.store_designs.stored_design`), the rows whose run (planned with the
@@ -26,11 +28,15 @@ disk) only after it reproduces stored runs exactly:
    stops it (:class:`~mimic_bench.store_files.PlannedKeysChanged`), and each scratch attempt must
    record that hash.
 4. **Comparison.** Each row's stored reduction and its scratch reduction must hold the same
-   ``run`` and ``statistics``, value for value as JSON text (bit for bit, NaN as null). Per
-   statistic the number of values compared and the largest absolute difference are printed,
-   whatever the outcome. A difference is refused, naming the statistic, the field and the index,
-   both values and the largest absolute and relative differences of that statistic; a statistic
-   with no finite value compared is refused as showing nothing.
+   ``run`` block and ``statistics``, value for value as JSON text (bit for bit, NaN as null); the
+   ``run`` block is compared apart from the statistics, whatever they are named. Per statistic
+   the number of values compared (every number of its document, the spec's constants such as
+   bin edges included), the number of finite column values the runs produced (its column
+   transform's values, which the emulator trains on) and the largest absolute difference are
+   printed, whatever the outcome. A difference is refused, naming the statistic (or the run
+   block), the field and the index, both values and the largest absolute and relative
+   differences; a statistic whose runs produced no finite column value is refused as showing
+   nothing.
 5. **Lineage.** Only then is ``lineage.json`` written: the candidate appended as an ``adopted``
    member with its evidence (on a store with no lineage, the inferred origin and the member in one
    write). A candidate already a member is re-verified and nothing is recorded.
@@ -48,6 +54,7 @@ Usage:
 
 from __future__ import annotations
 
+import contextlib
 import datetime
 import json
 import math
@@ -91,6 +98,7 @@ from mimic_bench.store_inputs import (
     prepare_inputs,
     write_lineage,
 )
+from mimic_bench.training import statistic_columns_of
 
 ADOPTIONS = "adoptions"
 """The directory under the store holding one trial store per ``adopt`` invocation."""
@@ -122,8 +130,10 @@ class _Compared:
     """One statistic's comparison over the evidence.
 
     Attributes:
-        count: Values compared (numbers and nulls).
+        count: Values compared: every number and null of the document, constants included.
         finite: Of those, values finite on both sides.
+        produced: Finite column values of the stored runs (the statistic's column transform's
+            values): what the runs produced, not what the spec fixes.
         max_abs, max_rel: The largest absolute and relative differences of the finite values.
         first: The first difference found, described, or None.
         first_key: The stored run key of the first difference, or None.
@@ -131,6 +141,7 @@ class _Compared:
 
     count: int = 0
     finite: int = 0
+    produced: int = 0
     max_abs: float = 0.0
     max_rel: float = 0.0
     first: str | None = None
@@ -192,11 +203,6 @@ def _read_reduction(path: Path) -> dict:
     return document
 
 
-def _raise_interrupt(signum: int, frame: Any) -> None:
-    """A SIGINT or SIGTERM outside the evidence round: unwind, releasing the store lock."""
-    raise KeyboardInterrupt
-
-
 def adopt_command(
     spec_path: Path,
     repo_root: Path,
@@ -227,39 +233,57 @@ def adopt_command(
         StoreError: If a check before the evidence fails, an evidence run fails or is
             interrupted, the binary changes during the command (:class:`PlannedKeysChanged` among
             them), or a scratch record does not carry the candidate's hash (exit 2).
-        KeyboardInterrupt: If SIGINT or SIGTERM arrives outside the evidence round.
+        KeyboardInterrupt: If SIGINT or SIGTERM arrived before the lineage was written (raised at
+            the next checkpoint, with the store lock released; nothing was published).
     """
     check_run_arguments(workers, timeout_s, None)
     spec = load_calibration_spec(Path(spec_path), Path(repo_root))
     if not spec.store.is_dir():
         raise AdoptError(f"{spec.store}: the spec's run store does not exist, so it holds no run")
+    signals: list[int] = []
+
+    def checkpoint() -> None:
+        """Stop here if a signal arrived: the handler only records it, so no signal unwinds
+        the lock's acquisition or the lineage's write."""
+        if signals:
+            raise KeyboardInterrupt
+
     previous: dict[int, Any] = {}
     if threading.current_thread() is threading.main_thread():
         for signum in (signal.SIGINT, signal.SIGTERM):
-            previous[signum] = signal.signal(signum, _raise_interrupt)
+            previous[signum] = signal.signal(signum, lambda number, _: signals.append(number))
     try:
         with StoreLock(spec.store):
-            return _adopt_locked(spec, workers, timeout_s, report)
+            return _adopt_locked(spec, workers, timeout_s, report, checkpoint)
     finally:
         for signum, handler in previous.items():
             signal.signal(signum, handler)
 
 
 def _adopt_locked(
-    spec: CalibrationSpec, workers: int, timeout_s: float, report: Callable[[str], None]
+    spec: CalibrationSpec,
+    workers: int,
+    timeout_s: float,
+    report: Callable[[str], None],
+    checkpoint: Callable[[], None],
 ) -> int:
-    """The body of :func:`adopt_command`, with the store locked."""
+    """The body of :func:`adopt_command`, with the store locked; ``checkpoint`` raises
+    ``KeyboardInterrupt`` once a signal has arrived, and is called before the lineage is written,
+    never after."""
+    checkpoint()
     store = spec.store
     inputs = prepare_inputs(spec, store / INPUTS_HASH_CACHE)
     candidate = inputs.binary_sha256
     lineage = inputs.lineage
     if lineage is None:
-        if not recorded_executables(store):
+        counts = recorded_executables(store)
+        if not counts:
             raise AdoptError(f"{store}: the store holds no recorded run to adopt the binary to")
-        origin = inferred_origin(store, candidate, adopting=True)
+        origin = inferred_origin(store, candidate, adopting=True, counts=counts)
         lineage = Lineage(({"sha256": origin, "role": ORIGIN, "utc": store_files._utc_now()},))
         inputs = replace(inputs, lineage=lineage)
     identity = reducer_set_identity(spec, inputs.helpers)
+    checkpoint()
 
     # The evidence: eligible rows of the first design set, planned with the canonical hash.
     set_name = spec.design.sets[0].name
@@ -291,7 +315,8 @@ def _adopt_locked(
     if not eligible:
         raise AdoptError(
             f"{store}: no row of the first design set {set_name!r} has a verified run reduced "
-            f"under reducer set {identity[:12]}, so there is no evidence: run the set first"
+            f"under reducer set {identity[:12]}, so there is no evidence: run the set under this "
+            "reducer set with a binary of the store's lineage first (`run` refuses any other)"
         )
     axes = [f"u_{parameter.name}" for parameter in spec.parameters.searched]
     drawn = []
@@ -318,6 +343,7 @@ def _adopt_locked(
                 f"rebuilt run file differs from the stored row's, so the evidence cannot be run"
             )
 
+    checkpoint()
     trial = _trial_directory(store, candidate)
     report(
         f"adopt {candidate[:12]} into store {store} (origin {lineage.origin[:12]}): {len(rows)} "
@@ -354,8 +380,10 @@ def _adopt_locked(
                 f"{candidate[:12]}; nothing recorded"
             )
 
-    compared = _compare_evidence(store, trial, identity, rows, keys, scratch_keys, report)
-    _refuse_differences(store, trial, candidate, identity, compared)
+    run_block, compared = _compare_evidence(
+        spec, store, trial, identity, rows, keys, scratch_keys, report
+    )
+    _refuse_differences(store, trial, candidate, identity, run_block, compared)
     if candidate in lineage:
         report(f"adopt: {candidate[:12]} is a member of the lineage and reproduces its runs")
         return EXIT_OK
@@ -370,9 +398,12 @@ def _adopt_locked(
         "adoption": {
             "evidence": {**provenance, "keys": keys},
             "statistics": {
-                label: {"compared": entry.count, "max_abs_difference": entry.max_abs}
+                label: {
+                    "compared": entry.count,
+                    "finite_column_values": entry.produced,
+                    "max_abs_difference": entry.max_abs,
+                }
                 for label, entry in compared.items()
-                if label != "run"
             },
             "reducer_set_identity": identity,
             "run_inputs": dict(inputs.run_inputs),
@@ -383,10 +414,14 @@ def _adopt_locked(
             },
         },
     }
+    checkpoint()
     write_lineage(store, Lineage((*lineage.members, member)))
-    report(
-        f"adopt: {candidate[:12]} adopted into the store's lineage (origin {lineage.origin[:12]})"
-    )
+    # Committed: a failure to report it, or a signal now, does not undo the adoption.
+    with contextlib.suppress(Exception):
+        report(
+            f"adopt: {candidate[:12]} adopted into the store's lineage "
+            f"(origin {lineage.origin[:12]})"
+        )
     return EXIT_OK
 
 
@@ -408,6 +443,7 @@ def _trial_directory(store: Path, candidate: str) -> Path:
 
 
 def _compare_evidence(
+    spec: CalibrationSpec,
     store: Path,
     trial: Path,
     identity: str,
@@ -415,28 +451,40 @@ def _compare_evidence(
     keys: Sequence[str],
     scratch_keys: Sequence[str],
     report: Callable[[str], None],
-) -> dict[str, _Compared]:
-    """Compare each evidence row's stored and scratch reductions (``run`` under the label
-    ``run``, then each statistic), print each statistic's count and largest absolute difference,
-    and return the comparisons by label."""
+) -> tuple[_Compared, dict[str, _Compared]]:
+    """Compare each evidence row's stored and scratch reductions: the ``run`` block apart, then
+    each statistic, counting the finite column values each stored statistic gives through its
+    column transform; print each statistic's counts and largest absolute difference, and return
+    the run block's comparison and the statistics' by name.
+
+    Raises:
+        TrainingError, ExtensionError: If a statistic's column transform cannot read its stored
+            reduction.
+    """
+    run_block = _Compared()
     compared: dict[str, _Compared] = {}
     for row, key, scratch_key in zip(rows, keys, scratch_keys, strict=True):
         stored = _read_reduction(store / RUNS / key / REDUCTIONS / f"{identity}.json")
         scratch = _read_reduction(trial / RUNS / scratch_key / REDUCTIONS / f"{identity}.json")
-        pairs = {"run": (stored.get("run"), scratch.get("run"))}
+        _compare(run_block, stored.get("run"), scratch.get("run"), row.row_id, key)
         statistics = stored.get("statistics") or {}
         scratch_statistics = scratch.get("statistics") or {}
         for label in dict.fromkeys([*statistics, *scratch_statistics]):
-            pairs[label] = (statistics.get(label), scratch_statistics.get(label))
-        for label, (old, new) in pairs.items():
-            _compare(compared.setdefault(label, _Compared()), old, new, row.row_id, key)
+            entry = compared.setdefault(label, _Compared())
+            _compare(entry, statistics.get(label), scratch_statistics.get(label), row.row_id, key)
+        for statistic in spec.statistics:
+            if isinstance(statistics.get(statistic.name), dict):
+                columns = statistic_columns_of(spec, statistic, statistics[statistic.name])
+                compared.setdefault(statistic.name, _Compared()).produced += sum(
+                    1 for column in columns if math.isfinite(column.y)
+                )
     for label, entry in compared.items():
-        if label != "run":
-            report(
-                f"adopt: statistic {label}: {entry.count} values compared, largest absolute "
-                f"difference {entry.max_abs!r}"
-            )
-    return compared
+        report(
+            f"adopt: statistic {label}: {entry.count} values compared (every number of its "
+            f"document, constants included), {entry.produced} finite column values produced, "
+            f"largest absolute difference {entry.max_abs!r}"
+        )
+    return run_block, compared
 
 
 def _refuse_differences(
@@ -444,20 +492,22 @@ def _refuse_differences(
     trial: Path,
     candidate: str,
     identity: str,
+    run_block: _Compared,
     compared: Mapping[str, _Compared],
 ) -> None:
-    """Refuse a difference in any statistic (or the ``run`` block), then a statistic that
-    compared no finite value.
+    """Refuse a difference in the ``run`` block or any statistic, then a statistic whose runs
+    produced no finite column value.
 
     Raises:
         AdoptError: Naming the statistic, the field and the index, both values and the largest
             differences, and the libraries when the stored reduction's differ from this
             process's; or naming the vacuous statistic.
     """
-    for label, entry in compared.items():
+    for what, entry in [("the run block", run_block)] + [
+        (f"statistic {label}", entry) for label, entry in compared.items()
+    ]:
         if entry.first is None:
             continue
-        what = "the run block" if label == "run" else f"statistic {label}"
         stored = _read_reduction(store / RUNS / entry.first_key / REDUCTIONS / f"{identity}.json")
         recorded = (stored.get("environment") or {}).get("libraries")
         libraries = (
@@ -473,8 +523,9 @@ def _refuse_differences(
             f"{libraries}"
         )
     for label, entry in compared.items():
-        if label != "run" and entry.finite == 0:
+        if entry.produced == 0:
             raise AdoptError(
-                f"{store}: statistic {label} compared no finite value over the evidence, so its "
-                f"equality shows nothing: the store cannot adopt the binary {candidate[:12]}"
+                f"{store}: statistic {label}: its evidence runs produced no finite column value, "
+                f"so its equality shows nothing: the store cannot adopt the binary "
+                f"{candidate[:12]}"
             )

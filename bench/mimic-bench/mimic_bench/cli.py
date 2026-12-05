@@ -168,7 +168,10 @@ def _run_adopt(args: argparse.Namespace) -> int:
         print(f"error: {exc}", file=sys.stderr)
         return EXIT_ERROR
     except KeyboardInterrupt:
-        print("error: interrupted; the store's lineage is unchanged", file=sys.stderr)
+        print(
+            "error: interrupted before the adoption was recorded; the store's lineage is unchanged",
+            file=sys.stderr,
+        )
         return EXIT_ERROR
 
 

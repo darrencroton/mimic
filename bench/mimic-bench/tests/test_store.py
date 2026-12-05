@@ -4935,6 +4935,29 @@ class TestLineage(InProcessStoreCase):
         self.assertFalse((self.store / "lineage.json").exists())
         self.assertEqual(self.runs_logged(), runs)
 
+    def test_known_bad_a_runs_directory_that_cannot_be_listed_is_no_empty_store(self):
+        """Without a lineage, ``runs/`` a link whose target is missing is refused naming it; no
+        lineage is written, so a rebuilt binary is never published as origin."""
+        self.store.mkdir(parents=True)
+        (self.store / "runs").symlink_to(self.base / "gone")
+        status, out, err = self.command()
+        self.assertEqual(status, 2, out + err)
+        self.assertIn(f"{self.store / 'runs'}: a link whose target is missing", err)
+        self.assertFalse((self.store / "lineage.json").exists())
+        self.assertEqual(self.runs_logged(), 0)
+
+    def test_a_hidden_or_non_directory_entry_under_runs_is_no_run(self):
+        """``runs/.DS_Store`` and a stray file are skipped, as every other scan skips them: the
+        store's one recorded executable is still the origin."""
+        self.assertEqual(self.command()[0], 0)
+        (self.store / "lineage.json").unlink()
+        (self.store / "runs" / ".DS_Store").write_bytes(b"\0")
+        (self.store / "runs" / "notes.txt").write_text("not a run")
+        status, out, err = self.command()
+        self.assertEqual(status, 0, out + err)
+        self.assertIn("reused 2", out)
+        self.assertEqual([m["sha256"] for m in self.lineage()["members"]], [self.binary()])
+
     def test_known_bad_a_binary_outside_the_lineage_writes_nothing(self):
         """A binary that is not a member is refused naming both hashes' 12 digits and ``adopt``,
         before any design or run is written."""

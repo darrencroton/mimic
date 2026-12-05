@@ -9,11 +9,14 @@ table.
 """
 
 import contextlib
+import copy
 import dataclasses
 import io
 import json
 import os
 import re
+import shutil
+import signal
 import sys
 import unittest
 from unittest import mock
@@ -43,7 +46,7 @@ from mimic_bench.provenance import sha256_bytes  # noqa: E402
 from mimic_bench.reduction import reducer_set_identity  # noqa: E402
 from mimic_bench.statistics import load_mimic_helpers  # noqa: E402
 from mimic_bench.store_files import PlannedKeysChanged, StoreError  # noqa: E402
-from test_store import raw_mini_spec  # noqa: E402
+from test_store import BHBM, raw_mini_spec  # noqa: E402
 
 TABLE = (
     ("s-0000", (0.125, 0.875)),
@@ -71,11 +74,14 @@ class AdoptCase(unittest.TestCase):
     """A fake root whose store holds set ``test``, run by the origin binary."""
 
     QUIET = staticmethod(lambda _: None)
+    EXTRA_STATISTICS: list = []
+    """Statistics added to the test spec's two."""
 
     def setUp(self):
         self.enterContext(in_process_mimic())
         self.base = tmp_path(self)
         raw = raw_mini_spec()
+        raw["statistics"] += copy.deepcopy(self.EXTRA_STATISTICS)
         raw["store"] = str(self.base / "store")
         self.spec_path = self.base / "spec.yaml"
         self.spec_path.write_text(yaml.safe_dump(raw, sort_keys=False))
@@ -123,8 +129,11 @@ class TestAdopt(AdoptCase):
         self.assertEqual(member["adoption"]["evidence"]["keys"], self.keys)
         self.assertEqual(member["adoption"]["statistics"]["smf_z0"]["max_abs_difference"], 0.0)
         self.assertRegex(
-            out, r"statistic sfrd: \d+ values compared, largest absolute difference 0.0"
+            out,
+            r"statistic sfrd: 70 values compared .*, 14 finite column values produced, "
+            r"largest absolute difference 0.0",
         )
+        self.assertEqual(member["adoption"]["statistics"]["sfrd"]["finite_column_values"], 14)
         self.assertNotIn("adoptions", (self.store / "manifest.sha256").read_text())
         lines = []
         again = run_named_set(self.spec, "test", report=lines.append, workers=2, timeout_s=60)
@@ -183,6 +192,7 @@ class TestAdopt(AdoptCase):
         with self.assertRaises(AdoptError) as caught:
             self.adopt_directly()
         self.assertIn("'test'", str(caught.exception))
+        self.assertIn("a binary of the store's lineage", str(caught.exception))
         self.assertEqual(self.lineage_state(), before)
         self.assertEqual(self.trials(), [])
 
@@ -200,28 +210,26 @@ class TestAdopt(AdoptCase):
         self.assertIn(self.keys[0], str(caught.exception))
         self.assertEqual(self.trials(), [])
 
-    def test_known_bad_a_statistic_with_no_finite_value_is_refused_as_vacuous(self):
-        real = adopt_module._read_reduction
-
-        def nulls(value):
-            if isinstance(value, dict):
-                return {key: nulls(item) for key, item in value.items()}
-            if isinstance(value, list):
-                return [nulls(item) for item in value]
-            return None if isinstance(value, (int, float)) else value
-
-        def read(path):
-            document = real(path)
-            document["statistics"]["smf_z0"] = nulls(document["statistics"]["smf_z0"])
-            return document
-
+    def test_known_bad_a_stored_run_under_other_run_time_inputs_is_refused_naming_the_role(self):
+        info = self.root / "simulations" / self.spec.simulation / "simulation_info.yaml"
+        info.write_text(info.read_text().replace("omega_matter: 0.25", "omega_matter: 0.26", 1))
         before = self.lineage_state()
         rebuild_fake_mimic(self.root)
-        with mock.patch.object(adopt_module, "_read_reduction", read):
-            with self.assertRaises(AdoptError) as caught:
-                self.adopt_directly()
-        self.assertIn("statistic smf_z0", str(caught.exception))
+        with self.assertRaises(AdoptError) as caught:
+            self.adopt_directly()
+        self.assertIn("simulation_info recorded ", str(caught.exception))
         self.assertEqual(self.lineage_state(), before)
+        self.assertEqual(self.trials(), [])
+
+    def test_known_bad_a_store_holding_no_recorded_run_is_refused(self):
+        self.lineage.unlink()
+        shutil.move(self.store / "runs", self.base / "runs-elsewhere")
+        rebuild_fake_mimic(self.root)
+        with self.assertRaises(AdoptError) as caught:
+            self.adopt_directly()
+        self.assertIn(f"{self.store}: the store holds no recorded run", str(caught.exception))
+        self.assertFalse(self.lineage.exists())
+        self.assertEqual(self.trials(), [])
 
     def test_the_origin_reverifies_records_nothing_and_each_invocation_is_a_new_trial(self):
         """The origin's adopt exits 0 with every maximum 0.0 and the lineage byte-identical; a
@@ -320,4 +328,92 @@ class TestAdopt(AdoptCase):
                 self.adopt_directly()
         self.assertNotIsInstance(caught.exception, PlannedKeysChanged)
         self.assertIn("record.json", str(caught.exception))
+        self.assertEqual(self.lineage_state(), before)
+
+    def test_known_bad_a_signal_as_the_lock_is_taken_leaves_no_lock(self):
+        """SIGINT delivered just after the lock file is created exclusively: it is deferred to the
+        next checkpoint, so the lock is released and the lineage unchanged (exit 2)."""
+        before = self.lineage_state()
+        rebuild_fake_mimic(self.root)
+        real = os.open
+        sent = []
+
+        def open_then_signal(path, *arguments, **keywords):
+            descriptor = real(path, *arguments, **keywords)
+            if str(path).endswith(".lock") and not sent:
+                sent.append(path)
+                os.kill(os.getpid(), signal.SIGINT)
+            return descriptor
+
+        with mock.patch.object(store_files_module.os, "open", open_then_signal):
+            status, out, err = self.adopt()
+        self.assertEqual(sent, [self.store / ".lock"])
+        self.assertEqual(status, 2, out + err)
+        self.assertFalse((self.store / ".lock").exists())
+        self.assertEqual(self.lineage_state(), before)
+
+    def test_once_published_a_signal_or_a_failed_report_keeps_the_adoption(self):
+        """After lineage.json is written, a signal (exit 0, never 'unchanged') or a report that
+        raises (return 0) leaves the adoption committed."""
+        rebuilt = rebuild_fake_mimic(self.root)
+        real = adopt_module.write_lineage
+
+        def write_then_signal(store, lineage):
+            real(store, lineage)
+            os.kill(os.getpid(), signal.SIGINT)
+
+        with mock.patch.object(adopt_module, "write_lineage", write_then_signal):
+            status, out, err = self.adopt()
+        self.assertEqual(status, 0, out + err)
+        self.assertNotIn("unchanged", err)
+        self.assertEqual(json.loads(self.lineage.read_text())["members"][-1]["sha256"], rebuilt)
+        again = rebuild_fake_mimic(self.root, "again")
+
+        def report(line):
+            if "adopted into" in line:
+                raise OSError("stdout closed")
+
+        status = adopt_command(self.spec_path, self.root, workers=2, timeout_s=60, report=report)
+        self.assertEqual(status, 0)
+        self.assertEqual(json.loads(self.lineage.read_text())["members"][-1]["sha256"], again)
+
+
+class TestRunNamedStatistic(AdoptCase):
+    """A statistic named ``run`` (legal in a spec) is compared apart from the run block."""
+
+    EXTRA_STATISTICS = [{**raw_mini_spec()["statistics"][1], "name": "run"}]
+
+    def test_known_bad_a_changed_run_block_is_refused_beside_a_statistic_named_run(self):
+        real = adopt_module._read_reduction
+
+        def read(path):
+            document = real(path)
+            if "adoptions" in path.parts:
+                document["run"]["box_size"] += 1.0
+            return document
+
+        before = self.lineage_state()
+        rebuild_fake_mimic(self.root)
+        with mock.patch.object(adopt_module, "_read_reduction", read):
+            status, out, err = self.adopt()
+        self.assertEqual(status, 1, out + err)
+        self.assertIn("the run block, field box_size", err)
+        self.assertRegex(out, r"statistic run: 70 values compared .*, 14 finite column values")
+        self.assertEqual(self.lineage_state(), before)
+
+
+class TestSparseStatistic(AdoptCase):
+    """A binned median whose every bin falls below its minimum count: the built-in reducer writes
+    counts and edges but no median, so its runs produce no finite column value."""
+
+    EXTRA_STATISTICS = [{**BHBM, "min_count": 1000000}]
+
+    def test_known_bad_a_statistic_whose_runs_produce_no_value_is_refused_as_vacuous(self):
+        before = self.lineage_state()
+        rebuild_fake_mimic(self.root)
+        status, out, err = self.adopt()
+        self.assertEqual(status, 1, out + err)
+        self.assertIn("statistic bhbm_z0: its evidence runs produced no finite column value", err)
+        self.assertRegex(out, r"statistic bhbm_z0: [1-9]\d* values compared .*, 0 finite column")
+        self.assertRegex(out, r"statistic smf_z0: \d+ values compared .*, [1-9]\d* finite column")
         self.assertEqual(self.lineage_state(), before)
