@@ -26,6 +26,7 @@ change, a wave stored and validated on, and every refusal exiting 1.
 """
 
 import ast
+import codecs
 import contextlib
 import io
 import json
@@ -1295,6 +1296,21 @@ class Refused(ValueError):
     test_posterior), to show they raise the caller's."""
 
 
+UNREADABLE = object()
+"""A reader-table row's result: a directory where its file should be, so reading it fails."""
+
+
+def write_row(path: Path, document: dict, result) -> None:
+    """Write a reader-table row's file: the bytes the row returned, a directory (``UNREADABLE``),
+    or else the document as JSON."""
+    if result is UNREADABLE:
+        path.mkdir()
+    elif isinstance(result, bytes):
+        path.write_bytes(result)
+    else:
+        path.write_text(json.dumps(document, indent=2) + "\n")
+
+
 class TestReadRegionDirectory(BenchmarkCase):
     """:func:`read_region_directory`, the one reader of a region directory's ``region.json``."""
 
@@ -1311,8 +1327,10 @@ class TestReadRegionDirectory(BenchmarkCase):
     def test_known_good_and_each_check_refused(self):
         """The fixture region is read with its bytes and bounding box; each check of the union,
         broken alone in a copy, is refused with the error class given, naming the file and the
-        field (a format or field the shared fields check refuses, another spec file, reducer set,
-        fit identity, emulator or searched parameters, and a malformed ``ranges``)."""
+        field (a file that is unreadable, not JSON or not UTF-8, a format or field the shared fields
+        check refuses, a field whose parent is not an object, another spec file, reducer set, fit
+        identity, emulator or searched parameters, ``searched`` not a list, and a malformed
+        ``ranges``)."""
         path = self.region / REGION_JSON
         region = self.read(self.region)
         self.assertEqual(region.data, path.read_bytes())
@@ -1333,14 +1351,19 @@ class TestReadRegionDirectory(BenchmarkCase):
             ("ranges[0].unit [0.7, 0.3]", lambda d: d["ranges"][0].update(unit=[0.7, 0.3])),
             ("ranges[1].unit 1.5", lambda d: d["ranges"][1].update(unit=[0.3, 1.5])),
             ("ranges[1].unit [0.3] is not a pair", lambda d: d["ranges"][1].update(unit=[0.3])),
+            ("spec.sha256: no such field", lambda d: d.update(spec=[])),
+            ("is not a list", lambda d: d.update(searched={name: name for name in names})),
+            ("not UTF-8 JSON", lambda d: json.dumps(d).encode("utf-16")),
+            ("byte-order mark", lambda d: codecs.BOM_UTF8 + json.dumps(d).encode()),
+            ("not a readable region record", lambda d: UNREADABLE),
+            ("not a readable region record", lambda d: b"{"),
         )
         for index, (field, change) in enumerate(rows):
             with self.subTest(field=field):
                 directory = self.base / f"case-{index}"
                 directory.mkdir()
                 document = json.loads(path.read_text())
-                change(document)
-                (directory / REGION_JSON).write_text(json.dumps(document))
+                write_row(directory / REGION_JSON, document, change(document))
                 with self.assertRaises(Refused) as caught:
                     self.read(directory)
                 self.assertIn(f"{directory / REGION_JSON}: ", str(caught.exception))

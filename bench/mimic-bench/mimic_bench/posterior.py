@@ -150,6 +150,7 @@ from mimic_bench.region import (
     Region,
     RegionRecord,
     UsableColumns,
+    _field_at,
     _ranked,
     _unit_of,
     refuse_check_definition,
@@ -1978,6 +1979,17 @@ def _pair(values: Any) -> tuple[float, float]:
     return _number(values[0]), _number(values[1])
 
 
+def _correlation(value: Any) -> float:
+    """A recorded Pearson ``r``: null (a non-finite ``r``) as NaN, else a number in [-1, 1], else
+    a ``TypeError`` or ``ValueError``."""
+    if value is None:
+        return math.nan
+    r = _number(value)
+    if not -1.0 <= r <= 1.0:
+        raise ValueError(f"r {value!r} is not in [-1, 1]")
+    return r
+
+
 def summary_of(
     document: Mapping[str, Any], where: Any, error: type[ValueError] = PosteriorError
 ) -> Summary:
@@ -1989,7 +2001,8 @@ def summary_of(
     Raises:
         error: Naming ``where`` and the field (``summary.parameters[i].intervals[j]``,
             ``summary.correlation.r`` and so on) if a field it reads is missing or not a number, an
-            interval's unit pair is not finite, ordered and inside [0, 1], or the correlation
+            interval's unit pair is not finite, ordered and inside [0, 1] or its scale-coordinate
+            pair not finite and ordered, a non-null ``r`` is not in [-1, 1], or the correlation
             matrix is not one row and one column per summary row.
     """
     at = "summary"
@@ -2004,13 +2017,16 @@ def summary_of(
                 unit = _pair(interval["unit"])
                 if not 0.0 <= unit[0] <= unit[1] <= 1.0:
                     raise ValueError(f"unit {list(unit)} is not an ordered pair in [0, 1]")
-                intervals.append(
-                    Interval(
-                        _number(interval["level"]),
-                        unit,
-                        _pair(interval["scale_coordinate"]),
-                        _pair(interval["physical"]),
+                scaled = _pair(interval["scale_coordinate"])
+                if (
+                    not (math.isfinite(scaled[0]) and math.isfinite(scaled[1]))
+                    or scaled[0] > scaled[1]
+                ):
+                    raise ValueError(
+                        f"scale_coordinate {list(scaled)} is not a finite ordered pair"
                     )
+                intervals.append(
+                    Interval(_number(interval["level"]), unit, scaled, _pair(interval["physical"]))
                 )
             at = f"summary.parameters[{p}]"
             point = (math.nan, math.nan, math.nan)
@@ -2031,9 +2047,7 @@ def summary_of(
             )
         at = "summary.correlation.r"
         rows = recorded["correlation"]["r"]
-        r = np.array(
-            [[math.nan if v is None else _number(v) for v in row] for row in rows], dtype=float
-        )
+        r = np.array([[_correlation(v) for v in row] for row in rows], dtype=float)
         if r.shape != (len(parameters), len(parameters)):
             raise ValueError(f"correlation.r of shape {r.shape} for {len(parameters)} rows")
         at = "summary"
@@ -2103,14 +2117,16 @@ def read_posterior(
     error: type[ValueError] = PosteriorError,
 ) -> PosteriorRecord:
     """The posterior written beside ``region`` (:func:`mimic_bench.region.read_region_directory`),
-    read once and checked: its format version first (:func:`refuse_format`), then the spec file's
-    SHA-256 (the region's), the fit identity, the reducer-set identity (when given), the region
-    file's SHA-256, the searched parameters (the region's), the inert coordinate's name (the
+    read once (UTF-8) and checked: its format version first (:func:`refuse_format`), then the spec
+    file's SHA-256 (the region's), the fit identity, the reducer-set identity (when given), the
+    region file's SHA-256, the searched parameters (the region's), the inert coordinate's name (the
     spec's) and column (the last), the levels (:func:`check_levels`: numbers in (0, 1), distinct),
-    the summary's rows (:func:`check_summary_rows`) and values (:func:`summary_of`), the draws
-    file's SHA-256, and its chain: at least 2 steps of one unit point per walker of the searched
-    parameters and the inert coordinate, every value finite. The levels a consumer needs are its
-    own check. The caller holds the store lock.
+    the summary's rows (:func:`check_summary_rows`) and values (:func:`summary_of`), each row's
+    scale and searched range (its sampled coordinate's in the spec, :func:`sampled_parameters`) and
+    interval levels (the levels, in order, as are ``summary.levels``), the draws file's SHA-256,
+    and its chain: at least 2 steps of one unit point per walker of the searched parameters and
+    the inert coordinate, every value finite. The levels a consumer needs are its own check. The
+    caller holds the store lock.
 
     Raises:
         error: Naming the file and the field at fault.
@@ -2120,22 +2136,32 @@ def read_posterior(
     where = str(path)
     try:
         data = path.read_bytes()
-        document = json.loads(data)
+        document = json.loads(data.decode("utf-8"))
     except (OSError, ValueError) as exc:
         raise error(f"{where}: not a readable posterior record ({exc})") from exc
     refuse_format(document, path, error)
-    try:
-        recorded_spec = document["spec"]["sha256"]
-        recorded_fit = document["fit_definition"]["identity"]
-        recorded_reducer = document["reducer_set_identity"]
-        recorded_region = document["region"]["sha256"]
-        draws_sha256 = document["npz"]["sha256"]
-        searched = document["searched"]
-        inert_name = document["inert"]["name"]
-        inert_column = document["inert"]["column"]
-        recorded_levels = document["levels"]
-    except (KeyError, TypeError) as exc:
-        raise error(f"{where}: not a posterior record ({exc!r})") from exc
+    keys = (
+        "spec.sha256",
+        "fit_definition.identity",
+        "reducer_set_identity",
+        "region.sha256",
+        "npz.sha256",
+        "searched",
+        "inert.name",
+        "inert.column",
+        "levels",
+    )
+    (
+        recorded_spec,
+        recorded_fit,
+        recorded_reducer,
+        recorded_region,
+        draws_sha256,
+        searched,
+        inert_name,
+        inert_column,
+        recorded_levels,
+    ) = (_field_at(document, key, where, error) for key in keys)
     try:
         levels = tuple(_number(level) for level in recorded_levels)
         check_levels(levels)
@@ -2156,6 +2182,19 @@ def read_posterior(
             raise error(f"{where}: {key} {recorded!r}, not {expected!r} ({against})")
     check_summary_rows(document, where, names, inert, error)
     summary = summary_of(document, where, error)
+    checks = [("summary.levels", summary.levels, levels, "the levels")]
+    for p, (row, parameter) in enumerate(
+        zip(summary.parameters, sampled_parameters(spec), strict=True)
+    ):
+        at = f"summary.parameters[{p}]"
+        checks += [
+            (f"{at}.scale", row.scale, parameter.scale, f"the spec's {parameter.name}"),
+            (f"{at}.searched_range", row.bounds, tuple(map(float, parameter.range)), "the spec's"),
+            (f"{at}.intervals levels", tuple(i.level for i in row.intervals), levels, "the levels"),
+        ]
+    for key, recorded, expected, against in checks:
+        if recorded != expected:
+            raise error(f"{where}: {key} {recorded!r}, not {expected!r} ({against})")
     draws_path = directory / POSTERIOR_NPZ
     try:
         draws = draws_path.read_bytes()

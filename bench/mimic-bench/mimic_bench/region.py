@@ -1015,6 +1015,20 @@ class RegionRecord:
     data: bytes = field(repr=False)
 
 
+def _field_at(document: Any, key: str, where: str, error: type[ValueError]) -> Any:
+    """The field at the dotted ``key`` of a JSON document.
+
+    Raises:
+        error: Naming ``where`` and ``key`` when the field, or an object on its path, is missing.
+    """
+    value = document
+    for part in key.split("."):
+        if not isinstance(value, Mapping) or part not in value:
+            raise error(f"{where}: {key}: no such field")
+        value = value[part]
+    return value
+
+
 def _region_bounds(ranges: Any, names: Sequence[str]) -> tuple[tuple[float, float], ...]:
     """The bounding box ``ranges`` gives, one unit ``(low, high)`` per searched parameter in
     ``names``' order; the whole box when ``ranges`` is None (an empty region).
@@ -1052,13 +1066,13 @@ def read_region_directory(
     error: type[ValueError] = RegionError,
 ) -> RegionRecord:
     """The ``region.json`` of a region directory, read once (:func:`read_region`) and checked
-    against the spec and the fit definition: its format and fields (:func:`_region_fields`), the
-    spec file's SHA-256, the fit identity, the reducer-set identity and the emulator (each of the
-    last two when given), the searched parameters (the spec's, in its order) and its ``ranges``
-    (each searched parameter's ordered unit range, or none for an empty region), which become
-    :attr:`RegionRecord.bounds`. The spec file's SHA-256 is ``spec_sha256`` when given (the
-    digest of the bytes a caller read and cites), else that of the file read here. The caller
-    holds the store lock.
+    against the spec and the fit definition: its encoding (UTF-8, no byte-order mark), its format
+    and fields (:func:`_region_fields`), the spec file's SHA-256, the fit identity, the
+    reducer-set identity and the emulator (each of the last two when given), the searched
+    parameters (a list, the spec's, in its order) and its ``ranges`` (each searched parameter's
+    ordered unit range, or none for an empty region), which become :attr:`RegionRecord.bounds`.
+    The spec file's SHA-256 is ``spec_sha256`` when given (the digest of the bytes a caller read
+    and cites), else that of the file read here. The caller holds the store lock.
 
     Raises:
         error: Naming the file and the field at fault, or the spec file when it is unreadable.
@@ -1067,14 +1081,19 @@ def read_region_directory(
     where = str(path)
     document, data = read_region(path, error)
     try:
-        recorded_spec = document["spec"]["sha256"]
-        recorded_fit = document["fit_definition"]["identity"]
-        recorded_reducer = document["reducer_set_identity"]
-        recorded_emulator = document["emulator"]
-        names = tuple(document["searched"])
-        ranges = document["ranges"]
-    except (KeyError, TypeError) as exc:
-        raise error(f"{where}: not a region record ({exc!r})") from exc
+        if data.decode("utf-8").startswith("\ufeff"):
+            raise UnicodeError("it begins with a byte-order mark")
+    except UnicodeError as exc:
+        raise error(f"{where}: not UTF-8 JSON ({exc})") from exc
+    keys = ("spec.sha256", "fit_definition.identity", "reducer_set_identity", "emulator")
+    recorded_spec, recorded_fit, recorded_reducer, recorded_emulator = (
+        _field_at(document, key, where, error) for key in keys
+    )
+    names = _field_at(document, "searched", where, error)
+    if not isinstance(names, list):
+        raise error(f"{where}: searched {names!r} is not a list")
+    names = tuple(names)
+    ranges = _field_at(document, "ranges", where, error)
     current = spec_sha256
     if current is None:
         try:

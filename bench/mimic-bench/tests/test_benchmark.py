@@ -1005,6 +1005,7 @@ def write_region_directory(
     free: int | None = None,
     chain: np.ndarray | None = None,
     thinning: int = 1,
+    levels: tuple[float, ...] = (0.68, 0.9, 0.9974),
 ) -> Path:
     """A region directory with the fields ``region --posterior`` writes and the benchmark reads:
     ``region.json`` (the spec file's SHA-256 and current reducer-set identity, SubSteps
@@ -1016,7 +1017,7 @@ def write_region_directory(
     coordinate's column uniform on [0, 1], drawn after the searched columns so those are the same
     as without it) and ``posterior.json`` (format 2, recording the region's identities and
     SHA-256, the draws' SHA-256, the searched parameters, the inert coordinate's name and column
-    and the summary of the whole ``chain``)."""
+    and the summary of the whole ``chain`` at ``levels``)."""
     names = [parameter.name for parameter in spec.parameters.searched]
     identity = reducer_set_identity(spec, load_mimic_helpers(spec.repo_root))
     ranges = None
@@ -1058,7 +1059,7 @@ def write_region_directory(
     buffer = io.BytesIO()
     np.savez(buffer, chain=chain[::thinning])
     (directory / "posterior-draws.npz").write_bytes(buffer.getvalue())
-    levels = [0.68, 0.9, 0.9974]
+    levels = list(levels)
     summary = summarise(Draws(chain, sampled_parameters(spec), None, inert=True), levels)
     posterior = {
         "format_version": 2,
@@ -2168,6 +2169,21 @@ class TestBenchmarkCommand(BenchmarkCase):
                 dataclasses.replace(theirs, max_abs_r=0.0, abs_r=()),
             )
             assert_approx(ours.max_abs_r, theirs.max_abs_r, rel_tol=1e-12)
+            self.assertEqual([n for n, _ in ours.abs_r], [n for n, _ in theirs.abs_r])
+            for (_, value), (_, other) in zip(ours.abs_r, theirs.abs_r, strict=True):
+                assert_approx(value, other, rel_tol=1e-12)
+
+    def test_known_bad_a_posterior_without_the_levels_the_benchmark_reads(self):
+        """A posterior whose levels (and so its summary's intervals) lack 0.68 is refused, exit 1,
+        naming its levels, before any set is stored or run."""
+        directory = write_region_directory(
+            self.base / "levels", self.spec, self.fit, self.emulator, levels=(0.5, 0.9)
+        )
+        status, _, err = self.main(*self.QUICK, region=directory)
+        self.assertEqual(status, 1, err)
+        self.assertIn(f"{directory / 'posterior.json'}: levels [0.5, 0.9] lack 0.68", err)
+        self.assertEqual(self.designs(), {})
+        self.assertEqual(self.runs_logged(), 0)
 
     def test_known_good_widths_come_from_the_summary_not_the_thinned_draws(self):
         """A posterior whose draws are stored thinned (every 10th of 100 steps) while its summary

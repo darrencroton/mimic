@@ -39,6 +39,7 @@ exact means and variances) over test_target_kinds' analytic fixture spec (search
   and its refusals.
 """
 
+import codecs
 import contextlib
 import io
 import json
@@ -148,6 +149,7 @@ from test_region import (  # noqa: E402
     POINT,
     RADIUS,
     U_SUBSTEPS_20,
+    UNREADABLE,
     AnalyticCase,
     FakeEmulator,
     Refused,
@@ -155,6 +157,7 @@ from test_region import (  # noqa: E402
     column,
     disc_mean,
     training,
+    write_row,
 )
 
 FLOOR = 1e-10
@@ -2199,17 +2202,19 @@ class TestReadPosterior(BenchmarkCase):
     def copy(self, index: int, change) -> Path:
         """A copy of the fixture's region directory whose posterior is changed by ``change`` (a
         function of the document and the stored chain that may return a new chain, whose SHA-256
-        the document then records)."""
+        the document then records, or what :func:`test_region.write_row` writes instead)."""
         directory = self.base / f"case-{index}"
         shutil.copytree(self.region, directory)
-        document = json.loads((directory / POSTERIOR_JSON).read_text())
-        chain = change(document, np.load(directory / POSTERIOR_NPZ)["chain"])
-        if chain is not None:
+        path = directory / POSTERIOR_JSON
+        document = json.loads(path.read_text())
+        result = change(document, np.load(directory / POSTERIOR_NPZ)["chain"])
+        if isinstance(result, np.ndarray):
             buffer = io.BytesIO()
-            np.savez(buffer, chain=chain)
+            np.savez(buffer, chain=result)
             (directory / POSTERIOR_NPZ).write_bytes(buffer.getvalue())
             document["npz"]["sha256"] = sha256_bytes(buffer.getvalue())
-        (directory / POSTERIOR_JSON).write_text(json.dumps(document, indent=2) + "\n")
+        path.unlink()
+        write_row(path, document, result)
         return directory
 
     def read(self, directory: Path):
@@ -2283,6 +2288,39 @@ class TestReadPosterior(BenchmarkCase):
         def one_step(document, chain):
             return chain[:1]
 
+        def rows_of(document):
+            return document["summary"]["parameters"]
+
+        def relabelled(document, chain):
+            interval(document)["level"] = 0.5
+
+        def interval_missing(document, chain):
+            rows_of(document)[0]["intervals"].pop(0)
+
+        def summary_levels(document, chain):
+            document["summary"]["levels"] = [0.68, 0.9]
+
+        def other_scale(document, chain):
+            rows_of(document)[0]["scale"] = "linear"
+
+        def other_range(document, chain):
+            rows_of(document)[0]["searched_range"] = [0.0, 1.0]
+
+        def inert_range(document, chain):
+            rows_of(document)[-1]["searched_range"] = [0.0, 1.0]
+
+        def scale_reversed(document, chain):
+            interval(document)["scale_coordinate"].reverse()
+
+        def r_outside(document, chain):
+            document["summary"]["correlation"]["r"][0][1] = 1.5
+
+        def r_nan(document, chain):
+            document["summary"]["correlation"]["r"][0][1] = math.nan
+
+        def inert_flag(document, chain):
+            rows_of(document)[-1]["inert"] = 1
+
         def correlation_row(document, chain):
             document["summary"]["correlation"]["r"].pop()
 
@@ -2300,7 +2338,7 @@ class TestReadPosterior(BenchmarkCase):
         at = "summary.parameters[0].intervals[1]"
         rows = (
             (json_file, "format version 1", set_field("format_version", value=1)),
-            (json_file, "KeyError('npz')", no_npz),
+            (json_file, "npz.sha256: no such field", no_npz),
             (json_file, "spec.sha256", set_field("spec", "sha256", value="0" * 64)),
             (
                 json_file,
@@ -2329,6 +2367,29 @@ class TestReadPosterior(BenchmarkCase):
             (draws_file, "chain of shape (50, 8, 14)", outside),
             (draws_file, "chain of shape (50, 8, 14)", not_finite),
             (draws_file, "chain of shape (1, 8, 14)", one_step),
+            (json_file, "spec.sha256: no such field", set_field("spec", value=[])),
+            (json_file, "summary.parameters[0].intervals levels", relabelled),
+            (json_file, "summary.parameters[0].intervals levels", interval_missing),
+            (json_file, "summary.levels", summary_levels),
+            (json_file, "summary.parameters[0].scale 'linear'", other_scale),
+            (json_file, "summary.parameters[0].searched_range (0.0, 1.0)", other_range),
+            (json_file, f"summary.parameters[{len(names)}].searched_range", inert_range),
+            (json_file, (f"{at}: ", "scale_coordinate"), scale_reversed),
+            (json_file, ("summary.correlation.r: ", "[-1, 1]"), r_outside),
+            (json_file, ("summary.correlation.r: ", "[-1, 1]"), r_nan),
+            (json_file, "summary.parameters rows", inert_flag),
+            (
+                json_file,
+                ("not a readable", "'utf-8' codec"),
+                lambda d, c: json.dumps(d).encode("utf-16"),
+            ),
+            (
+                json_file,
+                ("not a readable", "BOM"),
+                lambda d, c: codecs.BOM_UTF8 + json.dumps(d).encode(),
+            ),
+            (json_file, "not a readable posterior record", lambda d, c: UNREADABLE),
+            (json_file, "not a readable posterior record", lambda d, c: b"{"),
         )
         for index, (file, fields, change) in enumerate(rows):
             fields = fields if isinstance(fields, tuple) else (fields,)

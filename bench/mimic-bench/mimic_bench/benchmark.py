@@ -344,6 +344,7 @@ from mimic_bench.polish import (
     TrrResult,
 )
 from mimic_bench.posterior import (
+    CONSTRAINED_LEVEL,
     POSTERIOR_JSON,
     POSTERIOR_NPZ,
     ParameterClass,
@@ -1332,7 +1333,8 @@ def load_region_inputs(
             version, checked before any other of its fields, or another region, fit definition,
             searched parameters or inert coordinate, summary rows that are not the searched
             parameters then the inert coordinate, or draws that are not the file it records or
-            not unit points of the searched parameters and the inert coordinate).
+            not unit points of the searched parameters and the inert coordinate), or its levels
+            lack 0.68 or 0.90, the intervals the benchmark reads.
     """
     directory = Path(directory)
     files = (REGION_JSON, POSTERIOR_JSON, POSTERIOR_NPZ)
@@ -1361,6 +1363,12 @@ def load_region_inputs(
     posterior = read_posterior(
         directory, region, spec, fit, reducer_identity=reducer_identity, error=BenchmarkError
     )
+    for level in (AGREEMENT_LEVEL, CONSTRAINED_LEVEL):
+        if not any(math.isclose(v, level, abs_tol=1e-12) for v in posterior.levels):
+            raise BenchmarkError(
+                f"{posterior.path}: levels {list(posterior.levels)} lack {level:g} (the benchmark "
+                "reads the 68% and 90% intervals)"
+            )
     return region, posterior
 
 
