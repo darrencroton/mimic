@@ -1,0 +1,480 @@
+"""The ``adopt`` command: admit a rebuilt ``./mimic`` to a store by re-running a few stored runs.
+
+A run key carries the store's canonical executable SHA-256 (its lineage's origin, see
+:mod:`mimic_bench.store_inputs`), so a binary the lineage lists reuses every stored run, record,
+region, benchmark and rescore. ``adopt`` lists a new binary (the candidate, the ``./mimic`` on
+disk) only after it reproduces stored runs exactly:
+
+1. **Inputs.** The inputs are prepared and hashed, holding the store lock for the whole command
+   (SIGINT and SIGTERM release it and write nothing to ``lineage.json``). A store with no
+   ``lineage.json`` takes, in memory only, the origin its records carry
+   (:func:`~mimic_bench.store.inferred_origin`); a store with no recorded run is refused.
+2. **Evidence.** From the spec's first design set
+   (:func:`~mimic_bench.store_designs.stored_design`), the rows whose run (planned with the
+   canonical hash) the ``run`` command would reuse under the current reducer set: a passed latest
+   attempt and the reduction with its file. A row whose record holds other run-time inputs is
+   refused, naming the role. Of those rows,
+   :func:`evidence_rows` takes the lowest and highest on each axis (each searched parameter's
+   ``u_<name>`` and, when SubSteps is a range, ``u_SubSteps``) and the row nearest the centre:
+   at most ``2 d + 1`` rows.
+3. **Runs.** The rows are rebuilt as the proposed set ``adopt-<12 digits>`` under the stored
+   design's mapping, and each rebuilt run file must equal the stored row's. They run in a fresh
+   trial store, ``<store>/adoptions/<12 digits>-<UTC time>/`` (a numeric suffix when that exists),
+   with its own lineage (the candidate its origin), manifest and a copy of the store's tree-file
+   hash cache. Every invocation makes a new one and runs its evidence afresh; none is reused or
+   deleted. The round requires the candidate hash captured in step 1, so a binary replaced since
+   stops it (:class:`~mimic_bench.store_files.PlannedKeysChanged`), and each scratch attempt must
+   record that hash.
+4. **Comparison.** Each row's stored reduction and its scratch reduction must hold the same
+   ``run`` and ``statistics``, value for value as JSON text (bit for bit, NaN as null). Per
+   statistic the number of values compared and the largest absolute difference are printed,
+   whatever the outcome. A difference is refused, naming the statistic, the field and the index,
+   both values and the largest absolute and relative differences of that statistic; a statistic
+   with no finite value compared is refused as showing nothing.
+5. **Lineage.** Only then is ``lineage.json`` written: the candidate appended as an ``adopted``
+   member with its evidence (on a store with no lineage, the inferred origin and the member in one
+   write). A candidate already a member is re-verified and nothing is recorded.
+
+The evidence shows that the candidate reproduces what the spec's statistics retain at the rows
+re-run, not that its whole output is the same.
+
+Exit status: 0 adopted, or already a member and verified; 1 refused (:class:`AdoptError`, or
+another refused input); 2 a failed or interrupted evidence run, or a binary replaced during the
+command (:class:`~mimic_bench.store_files.StoreError`).
+
+Usage:
+    status = adopt_command(spec_path, repo_root, workers=8)
+"""
+
+from __future__ import annotations
+
+import datetime
+import json
+import math
+import shutil
+import signal
+import threading
+from dataclasses import dataclass, replace
+from pathlib import Path
+from typing import Any, Callable, Mapping, Sequence
+
+from mimic_bench import store_files
+from mimic_bench.calibration_spec import CalibrationSpec, load_calibration_spec
+from mimic_bench.design import SUBSTEPS_DRAWN_COLUMN, SUBSTEPS_UNIT_COLUMN, proposed_design
+from mimic_bench.environment import environment
+from mimic_bench.reduction import reducer_set_identity
+from mimic_bench.store import (
+    EXIT_OK,
+    KEY_FAILED,
+    RECORD,
+    REDUCTIONS,
+    RUN_TIMEOUT_S,
+    RoundSet,
+    StoreCommand,
+    check_run_arguments,
+    inferred_origin,
+    load_record,
+    malformed_record,
+    plan_runs,
+    recorded_executables,
+    run_round,
+)
+from mimic_bench.store_designs import stored_design
+from mimic_bench.store_files import RUNS, StoreError, StoreLock
+from mimic_bench.store_inputs import (
+    ADOPTED,
+    INPUTS_HASH_CACHE,
+    ORIGIN,
+    Lineage,
+    changed_run_inputs,
+    describe_run_inputs,
+    prepare_inputs,
+    write_lineage,
+)
+
+ADOPTIONS = "adoptions"
+"""The directory under the store holding one trial store per ``adopt`` invocation."""
+
+
+class AdoptError(ValueError):
+    """An adoption refused: the candidate's output differs, the evidence cannot be chosen or
+    rebuilt, or a statistic compares no finite value. Nothing is written to ``lineage.json``.
+    Exit status 1."""
+
+
+def evidence_rows(table: Sequence[tuple[str, Sequence[float]]]) -> list[str]:
+    """The evidence rows of a table of ``(row id, coordinates)``: on each axis the row with the
+    lowest and the row with the highest value, and the row nearest ``0.5`` on every axis
+    (Euclidean distance), each tie going to the lowest row id; without repeats, in table order."""
+    if not table:
+        return []
+    chosen = set()
+    for axis in range(len(table[0][1])):
+        chosen.add(min(table, key=lambda row: (row[1][axis], row[0]))[0])
+        chosen.add(min(table, key=lambda row: (-row[1][axis], row[0]))[0])
+    centre = [0.5] * len(table[0][1])
+    chosen.add(min(table, key=lambda row: (math.dist(row[1], centre), row[0]))[0])
+    return [row_id for row_id, _ in table if row_id in chosen]
+
+
+@dataclass
+class _Compared:
+    """One statistic's comparison over the evidence.
+
+    Attributes:
+        count: Values compared (numbers and nulls).
+        finite: Of those, values finite on both sides.
+        max_abs, max_rel: The largest absolute and relative differences of the finite values.
+        first: The first difference found, described, or None.
+        first_key: The stored run key of the first difference, or None.
+    """
+
+    count: int = 0
+    finite: int = 0
+    max_abs: float = 0.0
+    max_rel: float = 0.0
+    first: str | None = None
+    first_key: str | None = None
+
+
+def _leaves(stored: Any, scratch: Any, path: tuple = ()) -> Any:
+    """Each pair of values at the same path of two JSON documents; where their shapes differ (other
+    keys, lengths or types), the two values there."""
+    if isinstance(stored, dict) and isinstance(scratch, dict) and set(stored) == set(scratch):
+        for key in stored:
+            yield from _leaves(stored[key], scratch[key], (*path, key))
+    elif isinstance(stored, list) and isinstance(scratch, list) and len(stored) == len(scratch):
+        for index, pair in enumerate(zip(stored, scratch, strict=True)):
+            yield from _leaves(*pair, (*path, index))
+    else:
+        yield path, stored, scratch
+
+
+def _is_number(value: Any) -> bool:
+    """Whether a JSON value is a number or null (a NaN as stored)."""
+    return value is None or (isinstance(value, (int, float)) and not isinstance(value, bool))
+
+
+def _compare(compared: _Compared, stored: Any, scratch: Any, row_id: str, key: str) -> None:
+    """Compare one evidence row's stored and scratch values of one statistic, as JSON text,
+    value by value, into ``compared``."""
+    for path, old, new in _leaves(stored, scratch):
+        if _is_number(old) and _is_number(new):
+            compared.count += 1
+            if old is not None and new is not None:
+                compared.finite += 1
+                difference = abs(new - old)
+                compared.max_abs = max(compared.max_abs, float(difference))
+                if difference:
+                    compared.max_rel = max(compared.max_rel, difference / max(abs(old), abs(new)))
+        if compared.first is None and json.dumps(old) != json.dumps(new):
+            field = path[0] if path else None
+            index = ", ".join(str(part) for part in path[1:]) or None
+            compared.first = (
+                f"field {field}, index {index} (row {row_id}, run key {key}): stored "
+                f"{json.dumps(old)}, the candidate gives {json.dumps(new)}"
+            )
+            compared.first_key = key
+
+
+def _read_reduction(path: Path) -> dict:
+    """A stored reduction's document.
+
+    Raises:
+        StoreError: If it cannot be read or is not a JSON object.
+    """
+    try:
+        document = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise StoreError(f"{path}: cannot read the reduction ({exc})") from exc
+    if not isinstance(document, dict):
+        raise StoreError(f"{path}: the reduction is not a JSON object")
+    return document
+
+
+def _raise_interrupt(signum: int, frame: Any) -> None:
+    """A SIGINT or SIGTERM outside the evidence round: unwind, releasing the store lock."""
+    raise KeyboardInterrupt
+
+
+def adopt_command(
+    spec_path: Path,
+    repo_root: Path,
+    *,
+    workers: int = 8,
+    timeout_s: float = RUN_TIMEOUT_S,
+    report: Callable[[str], None] = print,
+) -> int:
+    """Run the ``adopt`` command (see the module docstring) for the ``./mimic`` of ``repo_root``.
+
+    Args:
+        spec_path: The calibration spec.
+        repo_root: The Mimic checkout the spec is loaded against and whose ``./mimic`` is the
+            candidate.
+        workers: Evidence runs at once.
+        timeout_s: Seconds one evidence run may take.
+        report: Where progress lines and the per-statistic comparison go.
+
+    Returns:
+        0 when the candidate is adopted, or is already a member and reproduces the stored runs.
+
+    Raises:
+        AdoptError: If the store holds no run, no row of the first design set is eligible, a
+            row's record holds other run-time inputs, a rebuilt run file differs from the stored
+            row's, the output differs, or a statistic compares no finite value.
+        CalibrationSpecError, MetadataError, ExtensionError, SobolDesignError, StoreLockedError,
+            TreeLayoutError: As the ``run`` command refuses them (exit 1).
+        StoreError: If a check before the evidence fails, an evidence run fails or is
+            interrupted, the binary changes during the command (:class:`PlannedKeysChanged` among
+            them), or a scratch record does not carry the candidate's hash (exit 2).
+        KeyboardInterrupt: If SIGINT or SIGTERM arrives outside the evidence round.
+    """
+    check_run_arguments(workers, timeout_s, None)
+    spec = load_calibration_spec(Path(spec_path), Path(repo_root))
+    if not spec.store.is_dir():
+        raise AdoptError(f"{spec.store}: the spec's run store does not exist, so it holds no run")
+    previous: dict[int, Any] = {}
+    if threading.current_thread() is threading.main_thread():
+        for signum in (signal.SIGINT, signal.SIGTERM):
+            previous[signum] = signal.signal(signum, _raise_interrupt)
+    try:
+        with StoreLock(spec.store):
+            return _adopt_locked(spec, workers, timeout_s, report)
+    finally:
+        for signum, handler in previous.items():
+            signal.signal(signum, handler)
+
+
+def _adopt_locked(
+    spec: CalibrationSpec, workers: int, timeout_s: float, report: Callable[[str], None]
+) -> int:
+    """The body of :func:`adopt_command`, with the store locked."""
+    store = spec.store
+    inputs = prepare_inputs(spec, store / INPUTS_HASH_CACHE)
+    candidate = inputs.binary_sha256
+    lineage = inputs.lineage
+    if lineage is None:
+        if not recorded_executables(store):
+            raise AdoptError(f"{store}: the store holds no recorded run to adopt the binary to")
+        origin = inferred_origin(store, candidate, adopting=True)
+        lineage = Lineage(({"sha256": origin, "role": ORIGIN, "utc": store_files._utc_now()},))
+        inputs = replace(inputs, lineage=lineage)
+    identity = reducer_set_identity(spec, inputs.helpers)
+
+    # The evidence: eligible rows of the first design set, planned with the canonical hash.
+    set_name = spec.design.sets[0].name
+    design = stored_design(spec, store, set_name)
+    planned = plan_runs(spec, inputs.template, design, lineage.origin, inputs.inputs_sha256)
+    run_of = {row_id: entry for entry in planned for _, row_id in entry.rows}
+    eligible = []
+    for row in design.rows:
+        key = run_of[row.row_id].key
+        record, _ = load_record(store, key)
+        if record is None or malformed_record(store, key, record) is not None:
+            continue
+        reduction = store / RUNS / key / REDUCTIONS / f"{identity}.json"
+        # The run command's reuse rule (StoreCommand.process).
+        if not (
+            StoreCommand._run_passed(record)
+            and identity in record.get("reductions", {})
+            and reduction.is_file()
+        ):
+            continue
+        changes = changed_run_inputs(record, inputs.run_inputs)
+        if changes:
+            raise AdoptError(
+                f"{store / RUNS / key / RECORD}: row {row.row_id}'s run was made under other "
+                f"run-time inputs ({describe_run_inputs(changes)}), so it cannot be evidence: "
+                "restore the file"
+            )
+        eligible.append(row)
+    if not eligible:
+        raise AdoptError(
+            f"{store}: no row of the first design set {set_name!r} has a verified run reduced "
+            f"under reducer set {identity[:12]}, so there is no evidence: run the set first"
+        )
+    axes = [f"u_{parameter.name}" for parameter in spec.parameters.searched]
+    drawn = []
+    if spec.substeps is not None and spec.substeps.range is not None:
+        axes.append(SUBSTEPS_UNIT_COLUMN)
+        drawn.append(SUBSTEPS_DRAWN_COLUMN)
+    chosen = set(evidence_rows([(r.row_id, [float(r.value(a)) for a in axes]) for r in eligible]))
+    rows = [row for row in eligible if row.row_id in chosen]
+
+    # The rows rebuilt as a proposed set, each run file the stored row's.
+    name = f"adopt-{candidate[:12]}"
+    units = [
+        [float(row.value(f"u_{p.name}")) for p in spec.parameters.searched]
+        + [float(row.value(column)) for column in drawn]
+        for row in rows
+    ]
+    proposed = proposed_design(spec, name, units, 0, design.mapping)
+    rebuilt = plan_runs(spec, inputs.template, proposed, candidate, inputs.inputs_sha256)
+    document_of = {row_id: entry.document for entry in rebuilt for _, row_id in entry.rows}
+    for row, new in zip(rows, proposed.rows, strict=True):
+        if document_of[new.row_id] != run_of[row.row_id].document:
+            raise AdoptError(
+                f"set {set_name!r} row {row.row_id} (run key {run_of[row.row_id].key}): its "
+                f"rebuilt run file differs from the stored row's, so the evidence cannot be run"
+            )
+
+    trial = _trial_directory(store, candidate)
+    report(
+        f"adopt {candidate[:12]} into store {store} (origin {lineage.origin[:12]}): {len(rows)} "
+        f"evidence rows of {len(eligible)} eligible in set {set_name!r}, trial {trial}"
+    )
+    if (store / INPUTS_HASH_CACHE).is_file():
+        shutil.copyfile(store / INPUTS_HASH_CACHE, trial / INPUTS_HASH_CACHE)
+    keys = [run_of[row.row_id].key for row in rows]
+    provenance = {"source": str(store), "set": set_name, "rows": [r.row_id for r in rows]}
+    result = run_round(
+        replace(spec, store=trial),
+        [RoundSet(name, proposed, {**provenance, "keys": keys, "candidate": candidate})],
+        workers=workers,
+        timeout_s=timeout_s,
+        expected_planned_with={
+            "executable_sha256": candidate,
+            "inputs_sha256": inputs.inputs_sha256,
+            "reducer_set_identity": identity,
+        },
+        expected_run_inputs=inputs.run_inputs,
+        report=report,
+    )
+    ran = result.sets[name]
+    if result.interrupted or result.status != EXIT_OK:
+        failed = [o.reason or o.outcome for o in result.keys.values() if o.outcome == KEY_FAILED]
+        why = "interrupted" if result.interrupted else "; ".join([*result.errors, *failed])
+        raise StoreError(f"{trial}: the evidence runs did not all pass ({why}); nothing recorded")
+    scratch_keys = [key for _, key in ran.rows]
+    for key in scratch_keys:
+        attempts = (load_record(trial, key)[0] or {}).get("attempts") or [{}]
+        if any(attempt.get("executable_sha256") != candidate for attempt in attempts):
+            raise StoreError(
+                f"{trial / RUNS / key / RECORD}: the evidence run was not made by the candidate "
+                f"{candidate[:12]}; nothing recorded"
+            )
+
+    compared = _compare_evidence(store, trial, identity, rows, keys, scratch_keys, report)
+    _refuse_differences(store, trial, candidate, identity, compared)
+    if candidate in lineage:
+        report(f"adopt: {candidate[:12]} is a member of the lineage and reproduces its runs")
+        return EXIT_OK
+    first = load_record(trial, scratch_keys[0])[0] or {}
+    bench = environment()
+    member = {
+        "sha256": candidate,
+        "role": ADOPTED,
+        "utc": store_files._utc_now(),
+        "git_commit": first.get("git_commit"),
+        "version": first.get("version"),
+        "adoption": {
+            "evidence": {**provenance, "keys": keys},
+            "statistics": {
+                label: {"compared": entry.count, "max_abs_difference": entry.max_abs}
+                for label, entry in compared.items()
+                if label != "run"
+            },
+            "reducer_set_identity": identity,
+            "run_inputs": dict(inputs.run_inputs),
+            "bench": {
+                "commit": (bench.get("bench") or {}).get("commit"),
+                "libraries": bench.get("libraries"),
+                "platform": (bench.get("python") or {}).get("platform"),
+            },
+        },
+    }
+    write_lineage(store, Lineage((*lineage.members, member)))
+    report(
+        f"adopt: {candidate[:12]} adopted into the store's lineage (origin {lineage.origin[:12]})"
+    )
+    return EXIT_OK
+
+
+def _trial_directory(store: Path, candidate: str) -> Path:
+    """A new trial store ``<store>/adoptions/<candidate 12 digits>-<UTC time>``, created
+    exclusively; a numeric suffix is added when that exists (the time has second precision)."""
+    adoptions = store / ADOPTIONS
+    adoptions.mkdir(exist_ok=True)
+    utc = datetime.datetime.fromisoformat(store_files._utc_now())
+    base = f"{candidate[:12]}-{utc.strftime('%Y%m%dT%H%M%SZ')}"
+    path, suffix = adoptions / base, 0
+    while True:
+        try:
+            path.mkdir()
+            return path
+        except FileExistsError:
+            suffix += 1
+            path = adoptions / f"{base}-{suffix}"
+
+
+def _compare_evidence(
+    store: Path,
+    trial: Path,
+    identity: str,
+    rows: Sequence[Any],
+    keys: Sequence[str],
+    scratch_keys: Sequence[str],
+    report: Callable[[str], None],
+) -> dict[str, _Compared]:
+    """Compare each evidence row's stored and scratch reductions (``run`` under the label
+    ``run``, then each statistic), print each statistic's count and largest absolute difference,
+    and return the comparisons by label."""
+    compared: dict[str, _Compared] = {}
+    for row, key, scratch_key in zip(rows, keys, scratch_keys, strict=True):
+        stored = _read_reduction(store / RUNS / key / REDUCTIONS / f"{identity}.json")
+        scratch = _read_reduction(trial / RUNS / scratch_key / REDUCTIONS / f"{identity}.json")
+        pairs = {"run": (stored.get("run"), scratch.get("run"))}
+        statistics = stored.get("statistics") or {}
+        scratch_statistics = scratch.get("statistics") or {}
+        for label in dict.fromkeys([*statistics, *scratch_statistics]):
+            pairs[label] = (statistics.get(label), scratch_statistics.get(label))
+        for label, (old, new) in pairs.items():
+            _compare(compared.setdefault(label, _Compared()), old, new, row.row_id, key)
+    for label, entry in compared.items():
+        if label != "run":
+            report(
+                f"adopt: statistic {label}: {entry.count} values compared, largest absolute "
+                f"difference {entry.max_abs!r}"
+            )
+    return compared
+
+
+def _refuse_differences(
+    store: Path,
+    trial: Path,
+    candidate: str,
+    identity: str,
+    compared: Mapping[str, _Compared],
+) -> None:
+    """Refuse a difference in any statistic (or the ``run`` block), then a statistic that
+    compared no finite value.
+
+    Raises:
+        AdoptError: Naming the statistic, the field and the index, both values and the largest
+            differences, and the libraries when the stored reduction's differ from this
+            process's; or naming the vacuous statistic.
+    """
+    for label, entry in compared.items():
+        if entry.first is None:
+            continue
+        what = "the run block" if label == "run" else f"statistic {label}"
+        stored = _read_reduction(store / RUNS / entry.first_key / REDUCTIONS / f"{identity}.json")
+        recorded = (stored.get("environment") or {}).get("libraries")
+        libraries = (
+            f"; the stored reduction was made with libraries {recorded}, this process has "
+            f"{environment().get('libraries')}"
+            if recorded is not None and recorded != environment().get("libraries")
+            else ""
+        )
+        raise AdoptError(
+            f"{store}: the model's output changed: {what}, {entry.first}; largest absolute "
+            f"difference {entry.max_abs!r}, largest relative difference {entry.max_rel!r}, so "
+            f"the store cannot adopt the binary {candidate[:12]} (its evidence is in {trial})"
+            f"{libraries}"
+        )
+    for label, entry in compared.items():
+        if label != "run" and entry.finite == 0:
+            raise AdoptError(
+                f"{store}: statistic {label} compared no finite value over the evidence, so its "
+                f"equality shows nothing: the store cannot adopt the binary {candidate[:12]}"
+            )

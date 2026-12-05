@@ -552,7 +552,8 @@ def confirm_command(
             workers=1,
             timeout_s=timeout_s,
             retry_failed=True,
-            expected_planned_with=expected,
+            # The binary itself too, so a switch between two members of the lineage stops it.
+            expected_planned_with={**expected, "binary_sha256": box_inputs.binary_sha256},
             expected_run_inputs=inputs.run_inputs,
             report=report,
         )

@@ -14,12 +14,20 @@ file's bytes with ``output.output_directory`` set to :data:`OUTPUT_PLACEHOLDER` 
 pipeline, the snapshot list and every other key are covered), the executable's SHA-256 and
 ``inputs_sha256``. The inert control is not in it (it reaches no run file). Adding a snapshot to
 any statistic changes ``output.snapshot_list`` and so re-keys every run: new output is needed for
-it.
+it. The executable's SHA-256 is the store's canonical one
+(:attr:`~mimic_bench.store_inputs.StoreInputs.executable_sha256`): the lineage's origin, whichever
+member binary runs (see :mod:`mimic_bench.store_inputs`). The first writing command of a store with
+no ``lineage.json`` writes it (:func:`ensure_lineage`); each new attempt records the binary that
+made it under ``executable_sha256``.
 
 Layout::
 
     <store>/.lock                        held by one command at a time (host, PID, start time)
     <store>/inputs-hash-cache.json       the tree files' SHA-256 by path, size and mtime (above)
+    <store>/lineage.json                 the binaries whose runs are one executable's
+                                         (mimic_bench.store_inputs); not in the manifest
+    <store>/adoptions/<trial>/           adopt's evidence runs, one trial store each
+                                         (mimic_bench.adopt); not in the manifest
     <store>/manifest.sha256              every file under runs/ and designs/ (``shasum`` format)
     <store>/designs/<set>.csv            the design rows (mimic_bench.design's columns)
     <store>/designs/<set>.json           its provenance: seed, set index, size, scipy and numpy
@@ -28,8 +36,8 @@ Layout::
     <store>/runs/<key>/run.yaml          the run file of the latest attempt
     <store>/runs/<key>/mimic.log         its stdout and stderr
     <store>/runs/<key>/record.json       the key's fields, every attempt (a new one with its
-                                         run_inputs), the rows mapped to it, the reductions
-                                         present (see RECORD_VERSION)
+                                         run_inputs and its binary's executable_sha256), the rows
+                                         mapped to it, the reductions present (see RECORD_VERSION)
     <store>/runs/<key>/reductions/<reducer-set id>.json   NaN written as null; ``environment``
                                          last (below)
     <store>/output/<key>/                raw output while it is reduced; deleted after each run
@@ -133,8 +141,8 @@ Each key is run at most once per command, by one worker, so two workers never wr
 :func:`mimic_bench.capture.verify_run` makes, plus every declared snapshot's group), then reduced
 (:func:`mimic_bench.reduction.reduce_run`); a :class:`~mimic_bench.reducers.ReductionError` makes
 it a failed run. The git commit and version a run records in ``metadata/version_info.json`` must
-equal those of every other run of the same executable SHA-256 in the store; a difference stops the
-command (exit 2).
+equal those of every other run of the same binary in the store (an attempt's ``executable_sha256``,
+or for an attempt without one, its key's, the origin's); a difference stops the command (exit 2).
 
 In-process entries. :func:`store_proposed_set` takes the lock, stores a proposed set, updates
 the manifest and releases the lock, for a caller that does not hold it. :func:`run_round` is the
@@ -214,7 +222,9 @@ from mimic_bench.store_files import (
 )
 from mimic_bench.store_inputs import (
     INPUTS_HASH_CACHE,
+    ORIGIN,
     RUN_INPUTS,
+    Lineage,
     StoreInputs,
     _run_inputs_refusal,
     attempts_problem,
@@ -223,6 +233,8 @@ from mimic_bench.store_inputs import (
     compare_run_inputs,
     describe_run_inputs,
     prepare_inputs,
+    read_lineage,
+    write_lineage,
 )
 
 RUN_TIMEOUT_S = 900.0
@@ -237,7 +249,8 @@ REDUCTIONS = "reductions"
 RECORD_VERSION = 2
 """The ``record.json`` layout version: 2 adds ``inputs_sha256`` to the key fields, and
 ``failed_reduction`` and the ``recovered`` list to an attempt. An attempt's ``run_inputs``
-(:data:`RUN_INPUTS`) is additive and leaves the version unchanged."""
+(:data:`RUN_INPUTS`) and ``executable_sha256`` (the binary that made it) are additive and leave the
+version unchanged."""
 
 VERIFIED = "verified"
 UNVERIFIED = "unverified"
@@ -614,6 +627,86 @@ def write_record(store: Path, record: dict[str, Any]) -> None:
     _write_json(Path(store) / RUNS / record["key"] / RECORD, record)
 
 
+# The lineage.
+
+
+def recorded_executables(store: Path) -> dict[str, int]:
+    """Each executable SHA-256 the store's readable records carry
+    (``key_fields.executable_sha256``), with its count of runs. A run directory without
+    ``record.json`` (:func:`load_record` finds it absent), or a record that gives no executable,
+    counts for nothing.
+
+    Raises:
+        StoreError: Naming the record, if one exists but cannot be read
+            (:func:`unreadable_record`): what the store's runs were made by cannot then be
+            established.
+    """
+    counts: dict[str, int] = {}
+    runs = Path(store) / RUNS
+    if not runs.is_dir():
+        return counts
+    for path in sorted(runs.iterdir()):
+        record, problem = load_record(store, path.name)
+        if problem is not None:
+            raise StoreError(unreadable_record(store, path.name, problem))
+        if record is None:
+            continue
+        fields = record.get("key_fields")
+        executable = fields.get("executable_sha256") if isinstance(fields, Mapping) else None
+        if isinstance(executable, str):
+            counts[executable] = counts.get(executable, 0) + 1
+    return counts
+
+
+def inferred_origin(store: Path, binary_sha256: str, *, adopting: bool = False) -> str:
+    """The origin a store without a lineage takes (:func:`recorded_executables`); writes nothing.
+
+    No recorded executable (no record) gives the binary. Exactly one gives that executable when it
+    is the binary, or with ``adopting`` (``adopt`` admitting the binary to its runs) whatever the
+    binary is.
+
+    Raises:
+        StoreError: If a record cannot be read (naming it), if the records carry more than one
+            executable (naming each with its count of runs), or if the one they carry is not the
+            binary and ``adopting`` is False (naming both and ``adopt``).
+    """
+    counts = recorded_executables(store)
+    if not counts:
+        return binary_sha256
+    if len(counts) > 1:
+        listed = ", ".join(f"{executable}: {count} run(s)" for executable, count in counts.items())
+        raise StoreError(
+            f"{store}: the store's runs were made by {len(counts)} executables ({listed}), so no "
+            "origin can be chosen for its lineage: use a new store"
+        )
+    [recorded] = counts
+    if recorded != binary_sha256 and not adopting:
+        raise StoreError(
+            f"{store}: the executable {binary_sha256[:12]} did not make the store's runs (they "
+            f"are {recorded[:12]}'s): run `adopt` to admit it to them, or use a new store"
+        )
+    return recorded
+
+
+def ensure_lineage(store: Path, binary_sha256: str, *, report: Callable[[str], None]) -> Lineage:
+    """The store's lineage, written first when it has none: its one member the origin
+    :func:`inferred_origin` gives (reported as ``store lineage: origin <12 digits>``). The caller
+    holds the store lock and has written no design or run.
+
+    Raises:
+        StoreError: If the lineage is refused (:func:`~mimic_bench.store_inputs.read_lineage`)
+            or no origin can be inferred; nothing is written.
+    """
+    lineage = read_lineage(store)
+    if lineage is not None:
+        return lineage
+    origin = inferred_origin(store, binary_sha256)
+    lineage = Lineage(({"sha256": origin, "role": ORIGIN, "utc": store_files._utc_now()},))
+    write_lineage(store, lineage)
+    report(f"store lineage: origin {origin[:12]}")
+    return lineage
+
+
 # One command.
 
 
@@ -672,9 +765,10 @@ class StoreCommand:
             fields = fields if isinstance(fields, Mapping) else {}
             for attempt in record["attempts"]:
                 if attempt.get("status") == VERIFIED:
+                    # The binary that made it; an attempt without the field, the origin.
+                    binary = attempt.get("executable_sha256", fields.get("executable_sha256"))
                     self._builds.setdefault(
-                        fields.get("executable_sha256"),
-                        (attempt.get("git_commit"), attempt.get("version"), record["key"]),
+                        binary, (attempt.get("git_commit"), attempt.get("version"), record["key"])
                     )
 
     def _records(self) -> list[dict]:
@@ -934,7 +1028,8 @@ class StoreCommand:
 
     def _run(self, planned: PlannedRun, record: dict | None, reason: str | None) -> Outcome:
         """Run Mimic for a key as a new attempt, then verify, check, reduce and record it. The
-        attempt records the command's run-time inputs under ``run_inputs``.
+        attempt records the binary's SHA-256 under ``executable_sha256`` and the command's run-time
+        inputs under ``run_inputs``.
 
         ``record`` None is a key whose ``record.json`` the command's one lookup
         (:meth:`classify`, under the store lock) found absent: a leftover run directory is cleared
@@ -968,6 +1063,7 @@ class StoreCommand:
         _write_atomic(run_file, run_bytes)
         attempt: dict[str, Any] = {
             "started_utc": store_files._utc_now(),
+            "executable_sha256": self.inputs.binary_sha256,
             RUN_INPUTS: dict(self.inputs.run_inputs),
         }
         started = time.monotonic()
@@ -1044,8 +1140,9 @@ class StoreCommand:
         return self._finish(record, planned, attempt, output, keep_output, messages)
 
     def _check_build(self, planned: PlannedRun, verification: Verification) -> str | None:
-        """Compare a run's commit and version with the store's other runs of its executable."""
-        executable = planned.fields["executable_sha256"]
+        """Compare a run's commit and version with the store's other runs of its binary (two
+        member binaries of the lineage may report different commits)."""
+        executable = self.inputs.binary_sha256
         reported = (verification.commit, verification.version)
         with self._lock:
             known = self._builds.get(executable)
@@ -1322,9 +1419,11 @@ def run_round(
     handled as :func:`run_command` describes, the handlers installed before the lock is taken and
     restored after it is released):
 
-    0. **Guard.** The inputs are prepared and hashed. With ``expected_planned_with`` (the
-       ``executable_sha256``, ``inputs_sha256`` and ``reducer_set_identity`` a caller requires,
-       as :attr:`SetRun.planned_with` reports them), any that differs raises
+    0. **Guard.** The inputs are prepared and hashed, and a store without a lineage gets one
+       (:func:`ensure_lineage`). With ``expected_planned_with`` (the ``executable_sha256``,
+       ``inputs_sha256`` and ``reducer_set_identity`` a caller requires, as
+       :attr:`SetRun.planned_with` reports them, and optionally ``binary_sha256``, the binary's
+       own SHA-256, which :attr:`SetRun.planned_with` does not hold), any that differs raises
        :class:`PlannedKeysChanged`; with ``expected_run_inputs`` (the run-time inputs a caller
        read, :attr:`StoreInputs.run_inputs`), run-time inputs that differ
        (:func:`compare_run_inputs`) raise :class:`RunInputsChanged`, naming each changed role, so
@@ -1421,7 +1520,9 @@ def run_round(
         RunInputsChanged: If ``expected_run_inputs`` differs; nothing is stored or run.
         StoreLockedError: If the store is locked.
         StoreError, TreeLayoutError, RunFileError, CaptureError, StatisticError: If a check
-            before the first run fails or an argument is unusable.
+            before the first run fails or an argument is unusable, no lineage origin can be
+            inferred, or the binary is not a member of the store's lineage; nothing is stored or
+            run.
     """
     sets = tuple(sets)
     keeps = [entry.keep for entry in sets if entry.keep is not None]
@@ -1565,6 +1666,9 @@ def _round_locked(
     the keys were planned with."""
     report_held_fixed(spec, report)
     inputs = prepare_inputs(spec, spec.store / INPUTS_HASH_CACHE)
+    inputs = replace(
+        inputs, lineage=ensure_lineage(spec.store, inputs.binary_sha256, report=report)
+    )
     identity = reducer_set_identity(spec, inputs.helpers)
     planned_with = {
         "executable_sha256": inputs.executable_sha256,
@@ -1573,9 +1677,14 @@ def _round_locked(
     }
     names = ", ".join(str(entry.name) for entry in sets) or "none"
     if expected is not None:
+        # The binary itself too when the caller names it, so a switch between two members of
+        # the lineage stops it; it is not one of what the keys were planned with.
+        guarded = dict(planned_with)
+        if "binary_sha256" in expected:
+            guarded["binary_sha256"] = inputs.binary_sha256
         changed = [
             f"{name} {expected.get(name)} -> {value}"
-            for name, value in planned_with.items()
+            for name, value in guarded.items()
             if expected.get(name) != value
         ]
         if changed:

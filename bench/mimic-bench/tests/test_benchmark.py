@@ -65,6 +65,7 @@ from common import (  # noqa: E402
     fake_mimic_root,
     in_process_mimic,
     malform_record,
+    rebuild_fake_mimic,
     require_mimic_executable,
     run_named_set,
     save_fixture_emulator,
@@ -73,6 +74,7 @@ from common import (  # noqa: E402
     write_store_design,
     write_store_run,
 )
+from mimic_bench.adopt import adopt_command  # noqa: E402
 from mimic_bench.agreement import agreement  # noqa: E402
 from mimic_bench.benchmark import load_region_inputs  # noqa: E402
 from mimic_bench.benchmark_base import (  # noqa: E402
@@ -106,6 +108,7 @@ from mimic_bench.reduction import reducer_set_identity  # noqa: E402
 from mimic_bench.scoring import consistency, score, weighted_residuals  # noqa: E402
 from mimic_bench.searches import (  # noqa: E402
     check_region_substeps,
+    planned_keys,
     polish_set_name,
     run_searches,
     swarm_hash,
@@ -122,8 +125,15 @@ from mimic_bench.store import (
     unreadable_record,
 )
 from mimic_bench.store_designs import SET_NAME_PATTERN, recorded_mapping, stored_design
-from mimic_bench.store_files import LOCK_NAME, StoreLock
-from mimic_bench.store_inputs import INPUTS_HASH_CACHE, prepare_inputs, run_time_inputs
+from mimic_bench.store_files import LOCK_NAME, PlannedKeysChanged, StoreLock
+from mimic_bench.store_inputs import (
+    INPUTS_HASH_CACHE,
+    Lineage,
+    prepare_inputs,
+    read_lineage,
+    run_time_inputs,
+    write_lineage,
+)
 from mimic_bench.swarm import minimise  # noqa: E402
 from mimic_bench.training import (  # noqa: E402
     VARIANCE_FLOOR,
@@ -1954,27 +1964,35 @@ class TestBenchmarkCommand(BenchmarkCase):
         self.assertIn("simulated input change", err)
         self.assertEqual(self.benchmark_files(), [])
 
-    def test_a_rebuilt_executable_writes_a_new_benchmark_directory(self):
-        """The settings hash covers the executable's SHA-256 (and the trees and reducer set): a
-        changed ./mimic gives other run keys and a new directory, the first benchmark.json left
-        as it was."""
+    def test_an_adopted_rebuild_keeps_the_keys_and_another_is_refused(self):
+        """The settings hash covers the store's canonical executable: a rebuilt ./mimic outside
+        the store's lineage is refused (exit 2, naming ``adopt``) before any run; once adopted,
+        ``planned_keys`` equal their values before, the benchmark reruns nothing and its
+        benchmark.json is unchanged."""
         status, _, err = self.main(*self.SMALL)
         self.assertEqual(status, 0, err)
         [first] = self.benchmark_files()
         first_bytes = first.read_bytes()
-        executable = self.root / "mimic"
-        executable.write_text(executable.read_text() + "# rebuilt\n")
+        with StoreLock(self.store):
+            before = planned_keys(self.spec)
+        quiet = lambda _: None  # noqa: E731
+        run_named_set(self.spec, "test", report=quiet, workers=2, timeout_s=60)  # the evidence
+        runs = self.runs_logged()
+        rebuilt = rebuild_fake_mimic(self.root)
         status, _, err = self.main(*self.SMALL)
+        self.assertEqual(status, 2, err)
+        self.assertIn(rebuilt[:12], err)
+        self.assertIn("`adopt`", err)
+        self.assertEqual(self.runs_logged(), runs)
+        self.assertEqual(adopt_command(self.spec_path, self.root, workers=2, report=quiet), 0)
+        with StoreLock(self.store):
+            self.assertEqual(planned_keys(self.spec), before)
+        runs = self.runs_logged()
+        status, out, err = self.main(*self.SMALL)
         self.assertEqual(status, 0, err)
-        files = self.benchmark_files()
-        self.assertEqual(len(files), 2)
+        self.assertEqual(self.benchmark_files(), [first])
         self.assertEqual(first.read_bytes(), first_bytes)
-        [second] = [path for path in files if path != first]
-        keys = json.loads(second.read_text())["settings"]["run_keys_from"]
-        self.assertEqual(keys["executable_sha256"], sha256_bytes(executable.read_bytes()))
-        old = json.loads(first_bytes)["settings"]["run_keys_from"]
-        self.assertNotEqual(keys["executable_sha256"], old["executable_sha256"])
-        self.assertEqual(keys["inputs_sha256"], old["inputs_sha256"])
+        self.assertEqual(self.runs_logged(), runs)
 
     def test_an_empty_region_searches_the_whole_box(self):
         region = write_region_directory(
@@ -2218,9 +2236,9 @@ class TestBenchmarkCommand(BenchmarkCase):
         self.assertEqual(self.runs_logged(), 0)
 
     def test_known_bad_a_rebuild_between_generations_stops_with_exit_2(self):
-        """./mimic rebuilt after the first round is run: the second round would plan its keys with
-        another executable SHA-256, so it is refused before any of its runs and the benchmark
-        stops, exit 2, naming the round and its first set and the remedy (new --seeds)."""
+        """./mimic rebuilt after the first round is run: the second round's binary is not in the
+        store's lineage, so it is refused before any of its runs and the benchmark stops, exit 2,
+        naming the round and its first set and ``adopt``."""
         real = searches_module.run_round
         executable = self.root / "mimic"
 
@@ -2233,9 +2251,38 @@ class TestBenchmarkCommand(BenchmarkCase):
             status, out, err = self.main(*self.QUICK)
         self.assertEqual(status, 2, err + out)
         self.assertIn("search seed 1 stopped at generation 2 (round 2, its first set)", err)
-        self.assertIn("would be planned with another executable_sha256", err)
-        self.assertIn("nothing was stored or run", err)
-        self.assertIn("needs new --seeds", err)
+        self.assertIn("`adopt`", err)
+        self.assertEqual(self.runs_logged(), 9)  # the first round's runs only
+        self.assertEqual(self.benchmark_files(), [])
+
+    def test_known_bad_a_switch_between_member_binaries_between_generations_stops_it(self):
+        """The binary replaced after the first round by another member of the store's lineage:
+        the keys are the same, but the rounds are held to the binary they started with, so the
+        second round stops before any of its runs (exit 2, naming ``binary_sha256``)."""
+        executable = self.root / "mimic"
+        origin = sha256_bytes(executable.read_bytes())
+        member = sha256_bytes((executable.read_text() + "# rebuilt\n").encode())
+        write_lineage(
+            self.store,
+            Lineage(
+                (
+                    {"sha256": origin, "role": "origin", "utc": "t"},
+                    {"sha256": member, "role": "adopted", "utc": "t"},
+                )
+            ),
+        )
+        real = searches_module.run_round
+
+        def then_switched(spec, sets, **keywords):
+            result = real(spec, sets, **keywords)
+            rebuild_fake_mimic(self.root)
+            return result
+
+        with mock.patch.object(searches_module, "run_round", then_switched):
+            status, out, err = self.main(*self.QUICK)
+        self.assertEqual(status, 2, err + out)
+        self.assertIn("search seed 1 stopped at generation 2 (round 2, its first set)", err)
+        self.assertIn(f"binary_sha256 {origin} -> {member}", err)
         self.assertEqual(self.runs_logged(), 9)  # the first round's runs only
         self.assertEqual(self.benchmark_files(), [])
 
@@ -3205,9 +3252,8 @@ class TestConfirm(ConfirmCase):
 
     def test_known_bad_refused_before_any_set_is_stored(self):
         """A box outside the simulation's files (0-7), the spec's own box, a benchmark file the
-        store does not hold, and a rebuilt Mimic (the point's key on the spec's box is no longer
-        the benchmark's) exit 1, storing no set and running nothing; a malformed --box is a
-        usage mistake (2)."""
+        store does not hold exit 1, and a rebuilt Mimic outside the store's lineage exits 2 naming
+        ``adopt``, storing no set and running nothing; a malformed --box is a usage mistake (2)."""
         path = self.benchmark()
         before = (self.runs_logged(), self.designs())
         copy = self.base / "elsewhere.json"
@@ -3229,13 +3275,43 @@ class TestConfirm(ConfirmCase):
                 with self.assertRaises(SystemExit) as caught:
                     self.confirm(path, box)
                 self.assertEqual(caught.exception.code, 2)
-        executable = self.root / "mimic"
-        executable.write_text(executable.read_text() + "# rebuilt\n")
+        rebuild_fake_mimic(self.root)
         status, _, err = self.confirm(path)
-        self.assertEqual(status, 1, err)
-        self.assertIn("is not the run the spec plans for its point", err)
+        self.assertEqual(status, 2, err)
+        self.assertIn("`adopt`", err)
         self.assertEqual((self.runs_logged(), self.designs()), before)
         self.assertEqual(self.confirmations(), [])
+
+    def test_known_bad_a_member_binary_switched_before_the_run_stops_it(self):
+        """The binary replaced by another member of the lineage after confirm prepared its run
+        stops it (PlannedKeysChanged, exit 2) before the run; the member binary then confirms, and
+        the confirmation records the canonical executable."""
+        path = self.benchmark()
+        origin = sha256_bytes((self.root / "mimic").read_bytes())
+        member = sha256_bytes(((self.root / "mimic").read_text() + "# rebuilt\n").encode())
+        members = read_lineage(self.store).members
+        adopted = {"sha256": member, "role": "adopted", "utc": "t"}
+        write_lineage(self.store, Lineage((*members, adopted)))
+        real = confirm_module.run_round
+
+        def switched(spec, sets, **keywords):
+            rebuild_fake_mimic(self.root)
+            return real(spec, sets, **keywords)
+
+        runs = self.runs_logged()
+        with mock.patch.object(confirm_module, "run_round", switched):
+            with self.assertRaises(PlannedKeysChanged) as caught:
+                confirm_module.confirm_command(
+                    self.spec_path, self.root, path, 0, 7, report=lambda _: None
+                )
+        self.assertIn("binary_sha256", str(caught.exception))
+        self.assertEqual(self.runs_logged(), runs)
+        self.assertEqual(self.confirmations(), [])
+        status, out, err = self.confirm(path)
+        self.assertEqual(status, 0, err + out)
+        [written] = self.confirmations()
+        box = json.loads(written.read_text())["runs"]["box"]
+        self.assertEqual(box["executable_sha256"], origin)
 
     def test_known_bad_a_failed_run_exits_2_and_a_rerun_retries_it(self):
         path = self.benchmark()

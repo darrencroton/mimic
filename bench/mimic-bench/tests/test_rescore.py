@@ -10,11 +10,13 @@ spec ``tests/specs/mini-store-test.yaml`` (files 0-7, SubSteps in [10, 20], the 
   centred on 9.55 and 10.05 are rewritten to ``z_k + a_k sqrt(D_k)``, ``D_k = sigma_obs_k^2 +
   sigma_disc^2 + V_k`` (``V_k = LOG10E^2 / count``, count 10^6), so each column's chi^2 is
   ``a_k^2`` (:data:`CANDIDATES`);
-* one run each with another executable, other tree-file bytes, another held-fixed template value
-  (``GlobalBaryonFraction``), another box (files 0-3), a reduction only under another reducer set
-  (the spec's smf_z0 of ``BulgeMass``), a failed run, and a compatible run whose stored smf_z0
-  reduction its column transform cannot read (one count for 50 columns: an ``ExtensionError``,
-  caught and counted, the scan going on); and a run directory whose record is not JSON.
+* one run each with another executable (the store's lineage then rewritten to name the test's own
+  binary as its origin, as a store that holds a stranger's run), other tree-file bytes, another
+  held-fixed template value (``GlobalBaryonFraction``), another box (files 0-3), a reduction only
+  under another reducer set (the spec's smf_z0 of ``BulgeMass``), a failed run, and a compatible
+  run whose stored smf_z0 reduction its column transform cannot read (one count for 50 columns: an
+  ``ExtensionError``, caught and counted, the scan going on); and a run directory whose record is
+  not JSON.
 
 Worked by hand, with A = (1, 1), B = (0.5, 2) and C = (1.5, 0.5):
 
@@ -56,12 +58,14 @@ from common import (  # noqa: E402
     fake_mimic_root,
     in_process_mimic,
     malform_record,
+    rebuild_fake_mimic,
     run_named_set,
     write_proposed_design,
 )
 from mimic_bench.calibration_spec import load_calibration_spec, with_box  # noqa: E402
 from mimic_bench.fit_definition import load_fit_definition  # noqa: E402
 from mimic_bench.multi_emulator import emulate_command  # noqa: E402
+from mimic_bench.provenance import sha256_bytes  # noqa: E402
 from mimic_bench.reduction import reducer_set_identity  # noqa: E402
 from mimic_bench.rescore import (  # noqa: E402
     NO_RECORD,
@@ -81,7 +85,13 @@ from mimic_bench.store import MALFORMED_RECORD  # noqa: E402
 from mimic_bench.store import KEY_DIFFERS, differing_key_fields, read_record, row_parameters
 from mimic_bench.store_designs import stored_design
 from mimic_bench.store_files import StoreLock
-from mimic_bench.store_inputs import prepare_inputs, run_time_inputs
+from mimic_bench.store_inputs import (
+    Lineage,
+    prepare_inputs,
+    read_lineage,
+    run_time_inputs,
+    write_lineage,
+)
 from mimic_bench.training import run_columns  # noqa: E402
 from test_store import raw_mini_spec  # noqa: E402
 
@@ -152,6 +162,8 @@ class RescoreCase(unittest.TestCase):
         executable.write_text(script + "# another build\n")
         run(spec, "v-exe", at_substeps_10(rng, 1))
         executable.write_text(script)
+        origin = {"sha256": sha256_bytes(script.encode()), "role": "origin", "utc": "t"}
+        write_lineage(cls.store, Lineage((origin,)))
         # Other tree-file bytes (restored after the run).
         inputs = prepare_inputs(spec)
         tree = inputs.tree_directory / sorted(inputs.trees["files"])[0]
@@ -386,6 +398,34 @@ class TestRescore(RescoreCase):
             document["candidates"]["count"] + document["incompatible"]["count"],
             document["store_runs"]["scanned"],
         )
+
+    def test_known_good_runs_stay_compatible_across_an_adoption(self):
+        """A rebuilt binary outside the store's lineage exits 2, naming both hashes' 12 digits and
+        ``adopt``, and writes nothing; once a member, the rescore counts the same runs compatible
+        and incompatible as the origin's did."""
+        executable = self.root / "mimic"
+        script = executable.read_bytes()
+        lineage = self.store / "lineage.json"
+        recorded = lineage.read_bytes()
+        self.addCleanup(lineage.write_bytes, recorded)
+        self.addCleanup(executable.write_bytes, script)
+        written = self.f2["path"].read_bytes()
+        rebuilt = rebuild_fake_mimic(self.root)
+        argv = ["rescore", "--spec", str(self.spec_path), "--fit", str(self.f2_path)]
+        status, out, err = self.main(*argv, "--emulator", self.emulator, "--n", "256")
+        self.assertEqual(status, 2, err + out)
+        for fragment in (rebuilt[:12], read_lineage(self.store).origin[:12], "`adopt`"):
+            self.assertIn(fragment, err)
+        self.assertEqual(self.f2["path"].read_bytes(), written)
+        members = read_lineage(self.store).members
+        write_lineage(
+            self.store, Lineage((*members, {**members[0], "sha256": rebuilt, "role": "adopted"}))
+        )
+        document = self.rescore(self.f2_path)["document"]
+        before = self.f2["document"]
+        for part in ("candidates", "incompatible"):
+            self.assertEqual(document[part], before[part])
+        self.assertEqual(document["best"]["key"], self.candidates["C"])
 
     def test_starts_no_run_and_writes_no_region(self):
         document = self.f2["document"]

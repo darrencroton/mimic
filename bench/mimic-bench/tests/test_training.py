@@ -401,6 +401,39 @@ class TestOneExecutable(StoreCase):
         with self.assertRaisesRegex(TrainingError, "unrecorded: 1 run"):
             self.data(sets=("a",))
 
+    def write_fields(self, inputs: tuple[str, str], binaries: tuple[str, str]) -> None:
+        """K0 and K1 keyed by EXE_A with ``inputs`` as their inputs hashes, their attempts made by
+        ``binaries`` (the binary each attempt records)."""
+        for key, rows, values, digest, binary in (
+            (K0, [("a", "a-0000"), ("a", "a-0001")], stored_k0(), inputs[0], binaries[0]),
+            (K1, [("a", "a-0002")], stored_k1(), inputs[1], binaries[1]),
+        ):
+            fields = {"executable_sha256": self.EXE_A, "inputs_sha256": digest}
+            write_store_run(self.store, key, rows, values, self.identity, key_fields=fields)
+            path = self.store / "runs" / key / "record.json"
+            record = json.loads(path.read_text())
+            record["attempts"][-1]["executable_sha256"] = binary
+            path.write_text(json.dumps(record))
+
+    def test_known_bad_runs_of_two_inputs_hashes_across_rows_are_refused(self):
+        """K0 and K1 of one executable but two inputs hashes: refused, naming inputs_sha256 and
+        each hash with one run."""
+        self.write_fields(("1" * 64, "2" * 64), (self.EXE_A, self.EXE_A))
+        with self.assertRaises(TrainingError) as caught:
+            self.data(sets=("a",))
+        message = str(caught.exception)
+        self.assertIn("inputs_sha256", message)
+        self.assertIn(f"{'1' * 64}: 1 run(s)", message)
+        self.assertIn(f"{'2' * 64}: 1 run(s)", message)
+
+    def test_known_good_two_member_binaries_of_one_executable_train(self):
+        """K0 and K1 of one executable and one inputs hash, their attempts made by two binaries of
+        the store's lineage (the canonical hash one): the rows train."""
+        self.write_fields(("1" * 64, "1" * 64), (self.EXE_A, self.EXE_B))
+        data = self.data(sets=("a",))
+        self.assertEqual(data.executable_sha256, self.EXE_A)
+        self.assertEqual(len(data.runs), 3)
+
     def test_the_refusal_exits_1_through_emulate(self):
         """``emulate --train a`` on the mixed store prints the refusal and exits 1."""
         import contextlib

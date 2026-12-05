@@ -81,8 +81,8 @@ build/generated/     Build-time generated files (git_version.h, test lists, modu
 tests/               Unit, integration, scientific tests
 plot/mimic-plot/     Plotting system (registry is model-local)
 convert/mimic-convert/  Merger-tree converters and the horizontal HDF5 format specification
-bench/mimic-bench/   Offline calibration bench: run, emulate, sensitivity, region, benchmark,
-                     check, confirm, rescore, report (run store, emulator, specs)
+bench/mimic-bench/   Offline calibration bench: run, adopt, emulate, sensitivity, region,
+                     benchmark, check, confirm, rescore, report (run store, emulator, specs)
 bench/calibrations/  Benchmark parameter sets: the values a calibration found, with their receipts
 ```
 

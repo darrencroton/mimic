@@ -69,6 +69,17 @@ and :func:`~mimic_bench.capture.tree_state` do) and hashed, and the executable, 
 ``simulation_info.yaml`` (its bytes), the model package's data files, the scale-factor list and
 Mimic's two helpers are hashed; after each run and after the command they are checked again, and any
 change stops the command (exit 2), so an executable swapped mid-command cannot mislabel runs.
+
+The lineage. ``<store>/lineage.json`` (:data:`LINEAGE`) lists the binaries whose runs the store
+treats as one executable: ``{"format_version": 1, "members": [...]}``, the first member the origin
+(``sha256``, ``role: origin``, ``utc``), each later one a binary admitted by ``adopt`` (``sha256``,
+``role: adopted``, ``utc``, ``git_commit``, ``version`` and the ``adoption`` evidence). The origin's
+SHA-256 is the store's canonical executable: every run key and record carries it, whichever member
+made the run, so a rebuilt binary that ``adopt`` admitted reuses every stored run.
+:attr:`StoreInputs.executable_sha256` gives the canonical hash and refuses a binary that is not a
+member; :attr:`StoreInputs.binary_sha256` is the binary's own. The file is written only under the
+store lock, atomically, by the first writing command of a store without one
+(:func:`mimic_bench.store.ensure_lineage`) and by ``adopt``; it is in no manifest and no hash.
 """
 
 from __future__ import annotations
@@ -97,7 +108,7 @@ from mimic_bench.runfile import (
     parse_template,
 )
 from mimic_bench.statistics import MimicHelpers, load_mimic_helpers
-from mimic_bench.store_files import StoreError, _canonical
+from mimic_bench.store_files import StoreError, _canonical, _write_json
 
 INPUTS_HASH_CACHE = "inputs-hash-cache.json"
 """The tree files' hash cache, in the store's top directory (see the module docstring)."""
@@ -123,9 +134,93 @@ PATH_VALUED_INPUT_KEYS = ("simulation_dir", "snapshot_list_file")
 ``simulation_info`` hash (see the module docstring)."""
 NOT_DATA_DIRECTORIES = frozenset({"_tests", "__pycache__"})
 """The directories below a package's ``modules/`` whose files are not run-time data."""
+LINEAGE = "lineage.json"
+"""The store's lineage of binaries, in its top directory (see the module docstring)."""
+LINEAGE_FORMAT_VERSION = 1
+"""The lineage file's layout version; any other is refused."""
+ORIGIN = "origin"
+ADOPTED = "adopted"
+"""A lineage member's ``role``: the first member is the ``origin``, every later one ``adopted``."""
 RUN_INPUTS_CHANGED = "run-time inputs changed"
 """The reason a key whose latest attempt recorded other run-time inputs, and of which any attempt
 passed, is a failed key (a key none of whose attempts passed follows the status rules)."""
+
+
+# The lineage of binaries.
+
+
+@dataclass(frozen=True)
+class Lineage:
+    """A store's lineage (:func:`read_lineage`).
+
+    Attributes:
+        members: Each member as the file holds it, the origin first.
+    """
+
+    members: tuple[Mapping[str, Any], ...]
+
+    @property
+    def origin(self) -> str:
+        """The origin's SHA-256: the store's canonical executable."""
+        return self.members[0]["sha256"]
+
+    def __contains__(self, sha256: object) -> bool:
+        """Whether a binary's SHA-256 is a member's."""
+        return any(member["sha256"] == sha256 for member in self.members)
+
+
+def read_lineage(store: Path) -> Lineage | None:
+    """The store's lineage, or None when ``lineage.json`` is absent. Reads only.
+
+    Raises:
+        StoreError: Naming the file and the field, if it cannot be read or is not a JSON object,
+            its ``format_version`` is not 1, ``members`` is not a non-empty list of objects, the
+            first member's ``role`` is not ``origin`` or a later one's not ``adopted``, or a
+            ``sha256`` is not 64 lowercase hexadecimal digits or repeats an earlier member's.
+    """
+    path = Path(store) / LINEAGE
+    try:
+        document = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError) as exc:
+        raise StoreError(f"{path}: cannot read the store's lineage ({exc})") from exc
+
+    def refuse(field: str, why: str) -> StoreError:
+        return StoreError(f"{path}: the store's lineage is refused: {field} {why}")
+
+    if not isinstance(document, dict):
+        raise refuse("the document", "is not a JSON object")
+    version = document.get("format_version")
+    if type(version) is not int or version != LINEAGE_FORMAT_VERSION:
+        raise refuse("format_version", f"is {version!r}, not {LINEAGE_FORMAT_VERSION}")
+    members = document.get("members")
+    if not isinstance(members, list) or not members:
+        raise refuse("members", "is not a non-empty list")
+    seen: set[str] = set()
+    for number, member in enumerate(members):
+        where = f"members[{number}]"
+        if not isinstance(member, dict):
+            raise refuse(where, "is not a JSON object")
+        role = ORIGIN if number == 0 else ADOPTED
+        if member.get("role") != role:
+            raise refuse(f"{where}.role", f"is {member.get('role')!r}, not {role!r}")
+        sha256 = member.get("sha256")
+        if not isinstance(sha256, str) or re.fullmatch(r"[0-9a-f]{64}", sha256) is None:
+            raise refuse(f"{where}.sha256", "is not 64 lowercase hexadecimal digits")
+        if sha256 in seen:
+            raise refuse(f"{where}.sha256", "repeats an earlier member's")
+        seen.add(sha256)
+    return Lineage(tuple(members))
+
+
+def write_lineage(store: Path, lineage: Lineage) -> None:
+    """Write ``<store>/lineage.json`` atomically; the caller holds the store lock."""
+    document = {
+        "format_version": LINEAGE_FORMAT_VERSION,
+        "members": [dict(member) for member in lineage.members],
+    }
+    _write_json(Path(store) / LINEAGE, document)
 
 
 # Inputs checked before and after a command.
@@ -147,6 +242,7 @@ class StoreInputs:
         inputs_sha256: :func:`inputs_digest` of the tree files and the scale-factor list.
         run_inputs: The run-time inputs (:func:`run_time_inputs`), as each new attempt records
             them; each data file is also in ``files``, as ``data:<path>``.
+        lineage: The store's lineage (:func:`read_lineage`), or None when it has none.
     """
 
     mimic_root: Path
@@ -158,11 +254,33 @@ class StoreInputs:
     tree_sha256: Mapping[str, str]
     inputs_sha256: str
     run_inputs: Mapping[str, str]
+    lineage: Lineage | None = None
+
+    @property
+    def binary_sha256(self) -> str:
+        """The binary's own SHA-256, as hashed before the first run (and re-hashed by
+        :func:`changed_store_inputs`)."""
+        return self.files["executable"]["sha256"]
 
     @property
     def executable_sha256(self) -> str:
-        """The executable's SHA-256, as hashed before the first run."""
-        return self.files["executable"]["sha256"]
+        """The store's canonical executable SHA-256, which run keys and records carry: the
+        binary's own when the store has no lineage, the origin's when the binary is a member.
+
+        Raises:
+            StoreError: If the store has a lineage and the binary is not a member, naming the
+                binary's and the origin's first 12 digits and ``adopt``.
+        """
+        binary = self.binary_sha256
+        if self.lineage is None:
+            return binary
+        if binary in self.lineage:
+            return self.lineage.origin
+        raise StoreError(
+            f"{self.files['executable']['path']}: the executable {binary[:12]} is not in the "
+            f"store's lineage (origin {self.lineage.origin[:12]}), so its runs would not be the "
+            "stored runs' executable: run `adopt`, or use a new store"
+        )
 
 
 def _read(path: Path, what: str) -> bytes:
@@ -507,17 +625,18 @@ def prepare_inputs(spec: CalibrationSpec, hash_cache: Path | None = None) -> Sto
     holds the store lock), a tree file whose resolved path, size and modification time the cache
     holds is not read again, and the cache is rewritten atomically when a file had to be hashed; it
     is the only file this writes, and a failure to write it is not fatal (the computed hashes are
-    used). Without it, nothing is written and every tree file is read.
+    used). Without it, nothing is written and every tree file is read. The store's lineage is read
+    (:func:`read_lineage`), never written.
 
     Args:
         spec: The loaded calibration spec.
         hash_cache: The hash cache's path, or None to hash every tree file and write nothing.
 
     Raises:
-        StoreError: If the executable is missing, a file cannot be read, ``simulation_info.yaml``
-            cannot be parsed or repeats a key, the simulation's ``input`` block is unreadable or
-            names no scale-factor list, a tree file the runs read is absent, or a tree file
-            changed while it was hashed.
+        StoreError: If the executable is missing, a file cannot be read, the store's lineage is
+            refused, ``simulation_info.yaml`` cannot be parsed or repeats a key, the simulation's
+            ``input`` block is unreadable or names no scale-factor list, a tree file the runs read
+            is absent, or a tree file changed while it was hashed.
         RunFileError: If the template cannot carry the spec's runs.
         TreeLayoutError: If the run's ``tree_type`` is one whose tree files the bench cannot name
             (:func:`mimic_bench.capture.tree_files`).
@@ -586,6 +705,7 @@ def prepare_inputs(spec: CalibrationSpec, hash_cache: Path | None = None) -> Sto
         tree_sha256,
         inputs_sha256,
         run_inputs,
+        read_lineage(spec.store),
     )
 
 

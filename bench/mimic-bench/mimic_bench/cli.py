@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Callable, Sequence
 
 from mimic_bench import __version__
+from mimic_bench.adopt import AdoptError, adopt_command
 from mimic_bench.benchmark import benchmark_command
 from mimic_bench.benchmark_base import (
     DEFAULT_GENERATIONS,
@@ -89,6 +90,7 @@ the bench cannot name at all is a refused input instead
 
 
 REFUSED_INPUT_ERRORS = (
+    AdoptError,
     CalibrationSpecError,
     ExtensionError,
     MetadataError,
@@ -106,12 +108,13 @@ REFUSED_INPUT_ERRORS = (
     ReportError,
     TreeLayoutError,
 )
-"""Errors the ``run``, ``emulate``, ``sensitivity``, ``region``, ``benchmark``, ``check``,
-``confirm``, ``rescore`` and ``report`` stages
+"""Errors the ``run``, ``adopt``, ``emulate``, ``sensitivity``, ``region``, ``benchmark``,
+``check``, ``confirm``, ``rescore`` and ``report`` stages
 report as ``error: <message>`` and exit status 1: an input the user can fix (only those stages
-raise them; an :class:`~mimic_bench.extensions.ExtensionError` is a refused extension file or a
-component breaking its contract, raised as a spec is loaded or a column transform is called; a
-:class:`~mimic_bench.training.TrainingError` or
+raise them; an :class:`~mimic_bench.adopt.AdoptError` is a binary the store cannot adopt or an
+adoption that cannot be made as asked; an :class:`~mimic_bench.extensions.ExtensionError` is a
+refused extension file or a component breaking its contract, raised as a spec is loaded or a
+column transform is called; a :class:`~mimic_bench.training.TrainingError` or
 :class:`~mimic_bench.multi_emulator.EmulatorError` is training data or an emulator that cannot be
 made as asked; a :class:`~mimic_bench.fit_definition.FitDefinitionError` or
 :class:`~mimic_bench.validation.ValidationError` is a fit definition or a validation that cannot
@@ -151,6 +154,22 @@ training set)."""
 
 SAVED_EMULATOR = re.compile(r"emulator ([0-9a-f]{64}) \(")
 """The line ``emulate_command`` reports once an emulator is saved, holding its id."""
+
+
+def _run_adopt(args: argparse.Namespace) -> int:
+    """Run the ``adopt`` stage: admit the rebuilt ``./mimic`` to the store's lineage once it
+    reproduces stored runs exactly."""
+    try:
+        return adopt_command(args.spec, REPO_ROOT, workers=args.workers, timeout_s=args.timeout_s)
+    except REFUSED_INPUT_ERRORS as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return EXIT_FAIL
+    except StoreError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return EXIT_ERROR
+    except KeyboardInterrupt:
+        print("error: interrupted; the store's lineage is unchanged", file=sys.stderr)
+        return EXIT_ERROR
 
 
 def emulate_form_error(args: argparse.Namespace) -> str | None:
@@ -495,6 +514,19 @@ def build_parser() -> argparse.ArgumentParser:
         "read is never re-run (archive the record by hand)",
     )
     run.set_defaults(handler=_run_run)
+    adopt = stages.add_parser(
+        "adopt",
+        help="admit a rebuilt ./mimic to the run store once it reproduces stored runs exactly",
+    )
+    adopt.add_argument("--spec", type=Path, required=True, help="calibration spec (YAML)")
+    adopt.add_argument("--workers", type=int, default=8, help="runs at once (default 8)")
+    adopt.add_argument(
+        "--timeout-s",
+        type=float,
+        default=RUN_TIMEOUT_S,
+        help=f"seconds one run may take (default {RUN_TIMEOUT_S:g})",
+    )
+    adopt.set_defaults(handler=_run_adopt)
     emulate = stages.add_parser(
         "emulate",
         help="fit and save the multi-output emulator of a store's design sets, and validate it on "

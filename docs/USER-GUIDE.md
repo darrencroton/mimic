@@ -847,14 +847,15 @@ One run answers one question: what does this model produce at these parameter va
 The calibration runs in command order, each command taking `--spec <calibration spec>`. The bench manual's section for each command, under [Commands](../bench/mimic-bench/README.md#commands), gives its options, what it refuses and its exit statuses. Run every command from the repository root as `mimic_venv/bin/python bench/mimic-bench/mimic-bench.py <command> ...`.
 
 1. [`run`](../bench/mimic-bench/README.md#run) reads a design set of the spec and writes a verified, reduced run in the store for every row the store lacks, running your built `./mimic` for each.
-2. [`emulate`](../bench/mimic-bench/README.md#emulate) reads the store's runs of the named sets and writes a fitted multi-output emulator to `<store>/emulators/<id>/`; with `--validate` it also writes its validation on a held-out set.
-3. [`sensitivity`](../bench/mimic-bench/README.md#sensitivity) reads a stored emulator and writes each parameter's sensitivity to `<store>/emulators/<id>/sensitivity-ss<N>-<hash>.json`.
-4. [`region`](../bench/mimic-bench/README.md#region) reads a stored emulator and a fit definition and writes the region of parameter space consistent with the observations, and with `--posterior` its posterior, to `<store>/regions/<dir>/`.
-5. [`benchmark`](../bench/mimic-bench/README.md#benchmark) reads the region and its posterior, runs searches on the real model inside the region and writes the best run found to `<store>/benchmarks/<dir>/benchmark.json`.
-6. [`check`](../bench/mimic-bench/README.md#check) reads one stored run (the benchmark's best run, say) and a check definition of held-back statistics, and writes `<store>/checks/<dir>/check.json`.
-7. [`confirm`](../bench/mimic-bench/README.md#confirm) reads a benchmark's best point, re-runs it on another box of tree files and writes the comparison to `confirm-<h>.json` beside the benchmark.
-8. [`rescore`](../bench/mimic-bench/README.md#rescore) reads a stored emulator and a second fit definition and writes the second fit's answer, from the runs already stored and with no new Mimic run, to `<store>/rescores/<fit id>/rescore.json`.
-9. [`report`](../bench/mimic-bench/README.md#report) reads the files the earlier commands wrote and writes `report.md`, `report.json` and figures to a new directory, with no emulator fit and no Mimic run.
+2. [`adopt`](../bench/mimic-bench/README.md#adopt), after you rebuild `./mimic`, re-runs a few of the store's runs in a trial store under `<store>/adoptions/` and, when the rebuilt binary reproduces their stored statistics exactly, adds it to the store's `lineage.json`, so the store's runs stay reused; without it, a store refuses a rebuilt binary.
+3. [`emulate`](../bench/mimic-bench/README.md#emulate) reads the store's runs of the named sets and writes a fitted multi-output emulator to `<store>/emulators/<id>/`; with `--validate` it also writes its validation on a held-out set.
+4. [`sensitivity`](../bench/mimic-bench/README.md#sensitivity) reads a stored emulator and writes each parameter's sensitivity to `<store>/emulators/<id>/sensitivity-ss<N>-<hash>.json`.
+5. [`region`](../bench/mimic-bench/README.md#region) reads a stored emulator and a fit definition and writes the region of parameter space consistent with the observations, and with `--posterior` its posterior, to `<store>/regions/<dir>/`.
+6. [`benchmark`](../bench/mimic-bench/README.md#benchmark) reads the region and its posterior, runs searches on the real model inside the region and writes the best run found to `<store>/benchmarks/<dir>/benchmark.json`.
+7. [`check`](../bench/mimic-bench/README.md#check) reads one stored run (the benchmark's best run, say) and a check definition of held-back statistics, and writes `<store>/checks/<dir>/check.json`.
+8. [`confirm`](../bench/mimic-bench/README.md#confirm) reads a benchmark's best point, re-runs it on another box of tree files and writes the comparison to `confirm-<h>.json` beside the benchmark.
+9. [`rescore`](../bench/mimic-bench/README.md#rescore) reads a stored emulator and a second fit definition and writes the second fit's answer, from the runs already stored and with no new Mimic run, to `<store>/rescores/<fit id>/rescore.json`.
+10. [`report`](../bench/mimic-bench/README.md#report) reads the files the earlier commands wrote and writes `report.md`, `report.json` and figures to a new directory, with no emulator fit and no Mimic run.
 
 ### Where results are kept
 

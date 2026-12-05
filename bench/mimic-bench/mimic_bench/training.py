@@ -34,7 +34,9 @@ the reason naming each changed role as ``run-time input <role>``; a run that rec
 checked. When several usable runs still list a row, it is excluded, the reason naming the key fields
 in which they differ; when they differ in ``executable_sha256`` or ``inputs_sha256`` (the two hashes
 training does not bind) the refusal says runs of two executables or inputs are not combined and the
-remedy is a new store, not new runs, since a re-run in the same store reuses the existing key. A
+remedy is a new store, not new runs, since a re-run in the same store reuses the existing key
+(``adopt`` joins a rebuilt binary to a store, but not runs already keyed under another
+executable). A
 template that cannot be read or cannot carry the spec's runs, when a record is checked, is a
 :class:`TrainingError`. A run is usable for training when its latest attempt passed Mimic's checks
 (the store's reuse rule: ``verified``, or ``failed`` only by a reduction) and it holds a reduction
@@ -48,9 +50,11 @@ listing it holds attempts that cannot be read (:func:`mimic_bench.store.malforme
 run is a failed run, named, never a crash), else ``unverified`` when none passed Mimic's checks,
 otherwise no reduction under the reducer-set identity. When no row is usable, the refusal counts the
 exclusions by reason and says what the operator can do. The rows trained on must all be the runs of
-one executable: when their runs' records (``key_fields.executable_sha256``) name more than one, the
-request is refused (:class:`TrainingError`), naming each executable SHA-256 and its count of runs,
-since an emulator fitted across executables would mix two models; the one executable is
+one executable and one set of tree files: when their runs' records (``key_fields.executable_sha256``
+or ``key_fields.inputs_sha256``) name more than one, the request is refused
+(:class:`TrainingError`), naming the field and each value with its count of runs, since an emulator
+fitted across executables or inputs would mix two models. The executable is the store's canonical
+one (its lineage's origin), whichever member binary made a run; the one executable is
 :attr:`TrainingData.executable_sha256`. This module reads the store and changes nothing in it; the
 caller holds the store lock (:mod:`mimic_bench.multi_emulator`).
 
@@ -351,38 +355,48 @@ def _usability(store: Path, key: str, identity: str) -> tuple[str | None, dict |
     return None, _reduction(store, key, identity)
 
 
-def _executable_of(store: Path, key: str) -> str | None:
-    """The executable SHA-256 a stored run's record gives (``key_fields.executable_sha256``), or
-    None when it gives none."""
+def _key_field_of(store: Path, key: str, name: str) -> str | None:
+    """A key field a stored run's record gives (``key_fields.<name>``), or None when it gives
+    none."""
     fields = (read_record(store, key) or {}).get("key_fields")
-    executable = fields.get("executable_sha256") if isinstance(fields, dict) else None
-    return executable if isinstance(executable, str) else None
+    value = fields.get(name) if isinstance(fields, dict) else None
+    return value if isinstance(value, str) else None
 
 
 def _one_executable(store: Path, keys: Sequence[str], sets: Sequence[str]) -> str | None:
-    """The one executable SHA-256 of the runs ``keys`` (None when their records give none).
+    """The one executable SHA-256 of the runs ``keys`` (None when their records give none), once
+    their records are checked to give one ``executable_sha256`` and one ``inputs_sha256``.
 
     Raises:
-        TrainingError: If the runs' records give more than one, naming each with its count of
-            runs (a run whose record gives none counted as ``unrecorded``).
+        TrainingError: If the runs' records give more than one value of either field, naming the
+            field and each value with its count of runs (a run whose record gives none counted
+            as ``unrecorded``).
     """
-    counts: dict[str | None, int] = {}
-    for key in keys:
-        executable = _executable_of(store, key)
-        counts[executable] = counts.get(executable, 0) + 1
-    if len(counts) <= 1:
-        return next(iter(counts), None)
-    listed = ", ".join(
-        f"{executable or 'unrecorded'}: {count} run(s)"
-        for executable, count in sorted(counts.items(), key=lambda item: (-item[1], item[0] or ""))
-    )
-    raise TrainingError(
-        f"{store}: the usable runs of set(s) {list(sets)} were made by {len(counts)} executables "
-        f"(executable SHA-256 {listed}); an emulator is trained on one executable's runs, so the "
-        "request is refused: train on sets run by one executable. Runs of two executables are "
-        "not combined, and the remedy is a new store (a different `store` in the spec) run with "
-        "one executable, not new runs in this one"
-    )
+    found = {}
+    for name, made in (
+        ("executable_sha256", "by {} executables"),
+        ("inputs_sha256", "from {} inputs hashes"),
+    ):
+        counts: dict[str | None, int] = {}
+        for key in keys:
+            value = _key_field_of(store, key, name)
+            counts[value] = counts.get(value, 0) + 1
+        found[name] = next(iter(counts), None)
+        if len(counts) <= 1:
+            continue
+        listed = ", ".join(
+            f"{value or 'unrecorded'}: {count} run(s)"
+            for value, count in sorted(counts.items(), key=lambda item: (-item[1], item[0] or ""))
+        )
+        raise TrainingError(
+            f"{store}: the usable runs of set(s) {list(sets)} were made "
+            f"{made.format(len(counts))} ({name} {listed}); an emulator is trained on runs of one "
+            "executable and one set of tree files, so the request is refused. Such runs are not "
+            "combined, and the remedy is a new store (a different `store` in the spec), not new "
+            "runs in this one: `adopt` joins a rebuilt binary to a store, but not runs already "
+            "keyed under another executable"
+        )
+    return found["executable_sha256"]
 
 
 def _unusable_reason(statuses: Sequence[str | None]) -> str:
@@ -522,7 +536,9 @@ def _no_usable_row(
         remedy = (
             "Runs of two executables or two inputs hashes are not combined, and a re-run in this "
             "store leaves the older run listing the row: the remedy is to run the requested sets "
-            "in a new store (a different `store` in the spec), not new runs in this one"
+            "in a new store (a different `store` in the spec), not new runs in this one (`adopt` "
+            "joins a rebuilt binary to a store, but not runs already keyed under another "
+            "executable)"
         )
     else:
         remedy = (

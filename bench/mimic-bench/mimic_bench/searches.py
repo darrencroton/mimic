@@ -30,10 +30,12 @@ from mimic_bench.benchmark_base import (
     BenchmarkInterrupted,
     BenchmarkStopped,
     default_size,
+    file_sha256,
     number,
     posterior_classes,
 )
 from mimic_bench.calibration_spec import SUBSTEPS_KEY, CalibrationSpec
+from mimic_bench.capture import EXECUTABLE
 from mimic_bench.component_contracts import canonical_json
 from mimic_bench.design import (
     SUBSTEPS_COLUMN,
@@ -652,7 +654,9 @@ def run_searches(
         workers: Runs at once.
         timeout_s: Seconds one run may take.
         run_keys: What the run keys must be planned with (:func:`planned_keys`; computed here,
-            holding the lock, when None); every round is checked against it.
+            holding the lock, when None); every round is checked against it, and against the
+            binary's own SHA-256 as hashed when the searches start, so a binary switched between
+            rounds stops them even when both binaries are members of the store's lineage.
         run_inputs: The run-time inputs the caller read
             (:func:`~mimic_bench.store_inputs.run_time_inputs`), or None; every round is checked
             against them, so a file edited since stops the searches before it runs anything under
@@ -696,6 +700,9 @@ def run_searches(
             run_keys = planned_keys(spec)
     run_keys = dict(run_keys)
     expected = {field_name: run_keys[field_name] for field_name in KEY_FIELDS}
+    # The binary itself too, so a switch between two members of the store's lineage stops the
+    # rounds; the keys keep the canonical executable.
+    expected["binary_sha256"] = file_sha256(Path(spec.repo_root).resolve() / EXECUTABLE)
     identity = run_keys["reducer_set_identity"]
     bounds = region.bounds
     summary, classes = posterior_classes(

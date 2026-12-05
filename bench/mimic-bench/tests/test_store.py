@@ -72,6 +72,7 @@ from common import (  # noqa: E402
     in_process_mimic,
     malform_record,
     real_mimic,
+    rebuild_fake_mimic,
     require_mimic_executable,
     run_named_set,
     tmp_path,
@@ -118,8 +119,8 @@ from mimic_bench.store_designs import (
     store_proposed_design,
     stored_design,
 )
-from mimic_bench.store_files import StoreLock, StoreLockedError
-from mimic_bench.store_inputs import INPUTS_HASH_CACHE
+from mimic_bench.store_files import StoreError, StoreLock, StoreLockedError
+from mimic_bench.store_inputs import INPUTS_HASH_CACHE, Lineage, read_lineage, write_lineage
 from mimic_bench.training import training_data  # noqa: E402
 
 MINI_SPEC = Path(__file__).resolve().parent / "specs" / "mini-store-test.yaml"
@@ -3876,7 +3877,7 @@ RUN_SET_FILES = {
         "d916e18c140ccee6b44236fb00d55c8b3d92c5a3313cca35c02452b7ea179add"
     ),
     "runs/127f8eb7ceb89288ad238bd6b69f464511c8d7f4eef39f52824920fae5bfd422/record.json": (
-        "14f6d662887e651b61b6c2954795f25bd622fe63ffc3a7a4f663966c761f24db"
+        "36047b4fd8f389695f543860ffdf453164c6d58d92ec7de1a3b5ef73ebb4657f"
     ),
     "runs/127f8eb7ceb89288ad238bd6b69f464511c8d7f4eef39f52824920fae5bfd422/reductions/"
     "65d72204d344aefb2a3a748439b32e9e1d1b78479bdf7b590cb21d009ee35e79.json": (
@@ -3889,7 +3890,7 @@ RUN_SET_FILES = {
         "ab9ef376ff03f6eb5f3228689d90d2fe66402121c52c0fc5bea8e8b4828ea7fc"
     ),
     "runs/4c0c8e1beabea3828083875897848ad70739fa93fce099dedaf1da21ff45bce2/record.json": (
-        "f84a4fd70eba2b39ba3d2f08ca85851752507365b979acfdc6c20ae748cb97c4"
+        "5df22d15395bbbc5d00e337772bf554ee68b1f65b1540a27f7709f489522437a"
     ),
     "runs/4c0c8e1beabea3828083875897848ad70739fa93fce099dedaf1da21ff45bce2/reductions/"
     "65d72204d344aefb2a3a748439b32e9e1d1b78479bdf7b590cb21d009ee35e79.json": (
@@ -3902,7 +3903,7 @@ RUN_SET_FILES = {
         "de099cf6edc2b632a78d2ab771b9f33ca2a05216aa0fda50cfc543eb25e50a5c"
     ),
     "runs/b2614be990e4f22f9faa1073a95a3ee66ebb05cd3a57aee3dea08095e7afe602/record.json": (
-        "c8c755fd98ba10a41953b49c22a057a8e61da4c33a6dbebba4f54fea78f0e686"
+        "79d50a26534821f660071cf8398cfb69db67370722a6d824c2480ac4dcaedd8a"
     ),
     "runs/b2614be990e4f22f9faa1073a95a3ee66ebb05cd3a57aee3dea08095e7afe602/reductions/"
     "65d72204d344aefb2a3a748439b32e9e1d1b78479bdf7b590cb21d009ee35e79.json": (
@@ -4858,6 +4859,162 @@ def store_import_violations(sources: dict[str, str]) -> list[tuple[str, str]]:
         for name, source in sources.items()
         for other in sorted(store_modules_imported(source) - STORE_MAY_IMPORT[name])
     ]
+
+
+class TestLineage(InProcessStoreCase):
+    """The store's lineage of binaries: the first writing command writes it, a binary outside it
+    is refused before anything is written, its file is read strictly, and the runs of a member
+    binary keep the origin's key while each attempt records its own binary."""
+
+    def lineage(self) -> dict:
+        return json.loads((self.store / "lineage.json").read_text())
+
+    def binary(self) -> str:
+        return sha256((self.root / "mimic").read_bytes())
+
+    def add_member(self, sha256_hex: str) -> None:
+        members = read_lineage(self.store).members
+        member = {"sha256": sha256_hex, "role": "adopted", "utc": FIXED_UTC}
+        write_lineage(self.store, Lineage((*members, member)))
+
+    def test_known_good_the_first_run_writes_the_binary_as_origin(self):
+        """An empty store gets the binary as origin, outside the manifest; each attempt records
+        the binary. Without its lineage, a store of one executable's runs takes that one."""
+        status, out, err = self.command()
+        self.assertEqual(status, 0, out + err)
+        [member] = self.lineage()["members"]
+        self.assertEqual((member["role"], member["sha256"]), ("origin", self.binary()))
+        self.assertIn(f"store lineage: origin {self.binary()[:12]}", out)
+        self.assertNotIn("lineage.json", (self.store / "manifest.sha256").read_text())
+        for key in self.keys():
+            [attempt] = self.record(key)["attempts"]
+            self.assertEqual(attempt["executable_sha256"], self.binary())
+        (self.store / "lineage.json").unlink()
+        status, out, err = self.command()
+        self.assertEqual(status, 0, out + err)
+        self.assertIn("reused 2", out)
+        self.assertEqual([m["sha256"] for m in self.lineage()["members"]], [self.binary()])
+
+    def test_known_bad_no_origin_is_inferred_from_another_or_two_executables(self):
+        """Without a lineage, one recorded executable that is not the binary names both and
+        ``adopt``; two name each with its count of runs. Each exits 2 before any run and writes
+        no lineage."""
+        self.assertEqual(self.command()[0], 0)
+        (self.store / "lineage.json").unlink()
+        origin, runs = self.binary(), self.runs_logged()
+        rebuilt = rebuild_fake_mimic(self.root)
+        status, out, err = self.command()
+        self.assertEqual(status, 2, out + err)
+        for fragment in (origin[:12], rebuilt[:12], "`adopt`"):
+            self.assertIn(fragment, err)
+        path = self.store / "runs" / self.keys()[0] / "record.json"
+        record = json.loads(path.read_text())
+        record["key_fields"]["executable_sha256"] = rebuilt
+        path.write_text(json.dumps(record))
+        status, out, err = self.command()
+        self.assertEqual(status, 2, out + err)
+        self.assertIn(f"{origin}: 1 run(s)", err)
+        self.assertIn(f"{rebuilt}: 1 run(s)", err)
+        self.assertFalse((self.store / "lineage.json").exists())
+        self.assertEqual(self.runs_logged(), runs)
+
+    def test_known_bad_an_unreadable_record_leaves_the_origin_unknown(self):
+        """Without a lineage, a record that cannot be read (mode 0) is named and nothing is
+        written or run."""
+        if os.geteuid() == 0:
+            self.skipTest("root reads a mode-0 file")
+        self.assertEqual(self.command()[0], 0)
+        (self.store / "lineage.json").unlink()
+        path = self.store / "runs" / self.keys()[0] / "record.json"
+        path.chmod(0)
+        self.addCleanup(path.chmod, 0o644)
+        runs = self.runs_logged()
+        status, out, err = self.command()
+        self.assertEqual(status, 2, out + err)
+        self.assertIn(f"{UNREADABLE_RECORD}: {path}", err)
+        self.assertFalse((self.store / "lineage.json").exists())
+        self.assertEqual(self.runs_logged(), runs)
+
+    def test_known_bad_a_binary_outside_the_lineage_writes_nothing(self):
+        """A binary that is not a member is refused naming both hashes' 12 digits and ``adopt``,
+        before any design or run is written."""
+        self.store.mkdir(parents=True)
+        origin = "a" * 64
+        write_lineage(self.store, Lineage(({"sha256": origin, "role": "origin", "utc": "t"},)))
+        status, out, err = self.command()
+        self.assertEqual(status, 2, out + err)
+        for fragment in (self.binary()[:12], origin[:12], "`adopt`"):
+            self.assertIn(fragment, err)
+        self.assertFalse((self.store / "designs").exists())
+        self.assertFalse((self.store / "runs").exists())
+        self.assertEqual(self.runs_logged(), 0)
+
+    def test_known_bad_a_malformed_lineage_is_refused_naming_the_field(self):
+        """Each malformed form is a StoreError naming the file and the field."""
+        a, b = "a" * 64, "b" * 64
+        origin = {"sha256": a, "role": "origin", "utc": "t"}
+        adopted = {"sha256": b, "role": "adopted", "utc": "t"}
+        cases = (
+            ("{", "cannot read"),
+            ([origin], "the document"),
+            ({"format_version": 2, "members": [origin]}, "format_version"),
+            ({"format_version": True, "members": [origin]}, "format_version"),
+            ({"format_version": 1, "members": []}, "members"),
+            ({"format_version": 1, "members": [adopted]}, "members[0].role"),
+            ({"format_version": 1, "members": [origin, {**adopted, "role": "origin"}]}, "[1].role"),
+            ({"format_version": 1, "members": [{**origin, "sha256": a.upper()}]}, "[0].sha256"),
+            ({"format_version": 1, "members": [origin, {**adopted, "sha256": a}]}, "[1].sha256"),
+        )
+        self.store.mkdir(parents=True)
+        path = self.store / "lineage.json"
+        for document, field in cases:
+            with self.subTest(field=field):
+                path.write_text(document if isinstance(document, str) else json.dumps(document))
+                with self.assertRaises(StoreError) as caught:
+                    read_lineage(self.store)
+                self.assertIn(str(path), str(caught.exception))
+                self.assertIn(field, str(caught.exception))
+        path.write_text(json.dumps({"format_version": 1, "members": [origin, adopted]}))
+        self.assertEqual(read_lineage(self.store).origin, a)
+
+    def test_known_good_two_member_binaries_of_different_commits_do_not_halt(self):
+        """A member binary reporting another commit runs a new key: its attempt records its own
+        binary, its key the origin's, and the stored keys are reused."""
+        self.assertEqual(self.command()[0], 0)
+        origin = self.binary()
+        rebuilt = rebuild_fake_mimic(self.root)
+        self.add_member(rebuilt)
+        self.mode(f"commit={'1' * 40}")
+        write_proposed_design(self.spec(), "fresh", [FRESH_POINT])
+        stored = set(self.keys())
+        status, out, err = self.command(set_name="fresh")
+        self.assertEqual(status, 0, out + err)
+        [key] = set(self.keys()) - stored
+        record = self.record(key)
+        self.assertEqual(record["attempts"][-1]["executable_sha256"], rebuilt)
+        self.assertEqual(record["key_fields"]["executable_sha256"], origin)
+        self.assertEqual(record["git_commit"], "1" * 40)
+        status, out, err = self.command()
+        self.assertEqual(status, 0, out + err)
+        self.assertIn("reused 2", out)
+
+    def test_known_bad_a_legacy_attempt_is_the_origins_build(self):
+        """An attempt recorded without the field is attributed to the origin: the origin binary
+        reporting another commit halts the command."""
+        self.assertEqual(self.command()[0], 0)
+        for key in self.keys():
+            path = self.store / "runs" / key / "record.json"
+            record = json.loads(path.read_text())
+            for attempt in record["attempts"]:
+                attempt.pop("executable_sha256")
+            path.write_text(json.dumps(record))
+        self.mode(f"commit={'1' * 40}")
+        write_proposed_design(self.spec(), "fresh", [FRESH_POINT])
+        stored = set(self.keys())
+        status, out, err = self.command(set_name="fresh")
+        self.assertEqual(status, 2, out + err)
+        [key] = set(self.keys()) - stored
+        self.assertIn(f"error: run {key} recorded git commit '{'1' * 40}'", out)
 
 
 class TestStoreImportGraph(unittest.TestCase):
