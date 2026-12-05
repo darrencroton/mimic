@@ -99,13 +99,18 @@ class TestKnownBad(unittest.TestCase):
                 self.assertTrue(failure.startswith(f"{section}.sha256"), failure)
 
     def test_a_path_that_is_not_the_specs_is_named(self):
+        """The other file's real SHA-256 goes with its path, so the file check passes and the
+        failure comes from the comparison with the spec's path."""
         for section, other in (
             ("template", "models/sage16/input/sage16_mini-millennium.yaml"),
             ("parameter_ranges", "models/sage26/parameter_ranges.yaml"),
         ):
             with self.subTest(section=section):
-                failures = self.failures(section, "path", value=other)
-                self.assertTrue(any(f.startswith(f"{section}.") for f in failures), failures)
+                document = copy.deepcopy(self.good)
+                digest = hashlib.sha256((REPO_ROOT / other).read_bytes()).hexdigest()
+                document[section] = {"path": other, "sha256": digest}
+                [failure] = calibration_failures(document, REPO_ROOT)
+                self.assertTrue(failure.startswith(f"{section}.path"), failure)
 
     def test_a_changed_identity_is_named(self):
         [failure] = self.failures("fit_definition", "identity", value="0" * 64)
