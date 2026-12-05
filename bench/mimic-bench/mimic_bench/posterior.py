@@ -572,7 +572,7 @@ class Autocorrelation:
         tau: The integrated autocorrelation time (NaN for a chain of fewer than 2 steps).
         window: Sokal's window ``M``.
         window_found: Whether some lag satisfied ``M >= c tau(M)`` (else ``tau`` is a lower
-            bound).
+            bound); also False where a walker never moves.
         draws: The draws (steps times walkers).
         c: The window constant.
     """
@@ -584,10 +584,20 @@ class Autocorrelation:
     c: float
 
     @property
+    def _usable(self) -> np.ndarray:
+        """Where ``tau`` is finite and positive (an anti-correlated chain can estimate zero or
+        less, which is no autocorrelation time to divide by)."""
+        return np.isfinite(self.tau) & (self.tau > 0)
+
+    @property
     def ess(self) -> np.ndarray:
-        """Draws / ``tau`` per parameter (0 where ``tau`` is not finite)."""
-        with np.errstate(invalid="ignore", divide="ignore"):
-            return np.where(np.isfinite(self.tau), self.draws / self.tau, 0.0)
+        """Draws / ``tau`` per parameter (0 where ``tau`` is not finite and positive)."""
+        return np.where(self._usable, self.draws / np.where(self._usable, self.tau, 1.0), 0.0)
+
+    def chain_taus(self, steps: int) -> np.ndarray:
+        """``steps`` / ``tau`` per parameter (NaN, not judged, where ``tau`` is not finite and
+        positive)."""
+        return np.where(self._usable, steps / np.where(self._usable, self.tau, 1.0), np.nan)
 
 
 def _walker_acf(x: np.ndarray) -> np.ndarray:
@@ -642,7 +652,7 @@ def autocorrelation(chain: Any, c: float = WINDOW_C) -> Autocorrelation:
 
 def split_rhat(chain: Any) -> np.ndarray:
     """Each parameter's split potential scale reduction factor (Gelman et al. 2013, sec. 11.4)
-    over the two halves of every walker's chain, a diagnostic.
+    over the two halves of every walker's chain (the sampler's stop rule gates on it).
 
     Each walker's ``n = steps // 2`` first and ``n`` last steps are two sequences (the middle step
     of an odd chain in neither), so ``m = 2 x walkers`` sequences of ``n``: with ``W`` the mean of
@@ -705,7 +715,7 @@ class Shortfall:
             (never with the window's: an unsettled ``tau`` gives no ESS to judge),
             :data:`LENGTH_SHORT`, and :data:`RHAT_SHORT` or :data:`RHAT_UNAVAILABLE`.
         chain_taus: The retained steps over ``tau`` (NaN when not judged or ``tau`` is not
-            finite).
+            finite and positive).
         rhat: The split R-hat (NaN when not judged or unavailable).
     """
 
@@ -759,8 +769,7 @@ def shortfalls(
     first two conditions are judged."""
     ess = correlation.ess
     dimension = ess.size
-    with np.errstate(invalid="ignore", divide="ignore"):
-        chain_taus = np.full(dimension, np.nan) if steps is None else steps / correlation.tau
+    chain_taus = np.full(dimension, np.nan) if steps is None else correlation.chain_taus(steps)
     rhats = np.full(dimension, np.nan) if rhat is None else np.asarray(rhat, dtype=np.float64)
     entries = []
     for d in range(dimension):
@@ -964,7 +973,10 @@ def stretch_sampler(
         start: The walkers' starts, shape (walkers, D).
         n_walkers: The walkers (``len(start)`` when None; it must equal it).
         seed: The seed (overrides ``settings.seed``).
-        settings: The ESS target, minimum draws, step limit, burn-in fraction and chunk.
+        settings: The ESS target, minimum draws, step limit, burn-in fraction and chunk. A check
+            passes when every coordinate has its window found, its ESS at the target, the retained
+            chain at least :data:`MIN_CHAIN_TAUS` tau and its split R-hat at most :data:`RHAT_MAX`,
+            and the retained draws are at the minimum.
 
     Raises:
         PosteriorError: If the settings are refused, the starts are not ``n_walkers`` distinct
@@ -1764,8 +1776,7 @@ def convergence_json(
     target = chain.settings.ess
     retained = int(chain.chain.shape[0])
     rhat = split_rhat(chain.chain) if chain.rhat is None else chain.rhat
-    with np.errstate(invalid="ignore", divide="ignore"):
-        chain_taus = retained / correlation.tau
+    chain_taus = correlation.chain_taus(retained)
     return {
         "estimator": (
             "tau: the integrated autocorrelation time of the walker-averaged autocorrelation "
@@ -1946,7 +1957,10 @@ def report_posterior(
             f"{rhat_text}; mean {entry.mean[2]:.6g}, mode {entry.mode[2]:.6g}; {intervals}"
         )
     if chain.converged:
-        report("ESS target and minimum draws reached for every sampled coordinate")
+        report(
+            "window found, ESS target, chain length, split R-hat and minimum draws reached for "
+            "every sampled coordinate"
+        )
     else:
         if chain.draws_short:
             report(

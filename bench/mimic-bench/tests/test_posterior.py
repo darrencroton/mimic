@@ -45,7 +45,9 @@ import json
 import math
 import os
 import sys
+import tempfile
 import unittest
+import warnings
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -81,6 +83,7 @@ from mimic_bench.posterior import (  # noqa: E402
     DEFAULT_BURN,
     DEFAULT_MAX_STEPS,
     EMPTY_PRIOR,
+    ESS_SHORT,
     FORMAT_VERSION,
     INSIDE,
     LENGTH_SHORT,
@@ -122,6 +125,7 @@ from mimic_bench.posterior import (  # noqa: E402
     split_rhat,
     stretch_sampler,
     summarise,
+    write_posterior,
 )
 from mimic_bench.provenance import sha256_bytes  # noqa: E402
 from mimic_bench.region import (  # noqa: E402
@@ -1418,13 +1422,13 @@ class TestPosteriorDocumentInvariant(unittest.TestCase):
 # The stop rule, the step limit and the stored draws.
 
 
-def gate(rhat, steps=1000, walkers=56) -> tuple[tuple, Chain]:
-    """Two coordinates whose window is found with tau 10: at ``steps`` retained steps of
+def gate(rhat, steps=1000, walkers=56, tau=10.0) -> tuple[tuple, Chain]:
+    """Two coordinates whose window is found with tau ``tau`` (10): at ``steps`` retained steps of
     ``walkers`` walkers the ESS is ``steps x walkers / 10`` (5,600 at the defaults, above the
     target 1,000) and the chain ``steps / 10`` tau long (100, above 50). Returns the shortfalls
     with the split R-hat ``rhat`` and a chain of those steps that records them."""
     correlation = Autocorrelation(
-        tau=np.array([10.0, 10.0]),
+        tau=np.array([tau, 10.0]),
         window=np.array([50, 50]),
         window_found=np.array([True, True]),
         draws=steps * walkers,
@@ -1444,6 +1448,55 @@ def gate(rhat, steps=1000, walkers=56) -> tuple[tuple, Chain]:
         rhat=np.asarray(rhat, dtype=np.float64),
     )
     return short, chain
+
+
+class TestUnusableTau(unittest.TestCase):
+    """A ``tau`` that is zero, negative (an anti-correlated chain estimates one) or not finite has
+    no ESS or chain length to give: the ESS is 0 and the chain length not judged, and the
+    coordinate is a shortfall that writes a document ``json`` accepts."""
+
+    def test_known_bad_ess_is_zero_where_tau_is_not_finite_and_positive(self):
+        correlation = Autocorrelation(
+            tau=np.array([0.0, -0.2, math.nan, math.inf, 2.0]),
+            window=np.zeros(5, dtype=int),
+            window_found=np.ones(5, dtype=bool),
+            draws=1000,
+            c=WINDOW_C,
+        )
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            ess = correlation.ess
+            chain_taus = correlation.chain_taus(100)
+        self.assertEqual(ess.tolist(), [0, 0, 0, 0, 500])
+        self.assertTrue(np.isnan(chain_taus[:4]).all())
+        self.assertEqual(chain_taus[4], 50)
+
+    def check_shortfall(self, entry, tau):
+        self.assertIn(ESS_SHORT, entry.kinds)
+        self.assertEqual(entry.ess, 0.0)
+        self.assertTrue(math.isnan(entry.chain_taus))
+        self.assertIn(f"{tau:.4g}", entry.reason(1000))
+
+    def test_known_bad_an_anticorrelated_chain_is_a_shortfall_with_no_negative_figure(self):
+        chain = ar1(-0.6, 2000, 8, 5)
+        correlation = autocorrelation(chain)
+        self.assertLess(correlation.tau[0], 0)
+        entry = shortfalls(correlation, 1000, None, 2000)[0]
+        self.assertEqual(entry.index, 0)
+        self.check_shortfall(entry, correlation.tau[0])
+
+    def test_known_bad_a_zero_tau_is_a_shortfall_and_the_document_is_writable(self):
+        short, chain = gate([1.0, 1.0], tau=0.0)
+        self.assertEqual(short[0].index, 0)
+        self.check_shortfall(short[0], 0.0)
+        self.assertEqual([entry.index for entry in short], [0])
+        convergence = convergence_json(chain, ("Alpha", "Inert"), 1)
+        self.assertEqual(convergence["parameters"][0]["ess"], 0.0)
+        self.assertIsNone(convergence["parameters"][0]["chain_taus"])
+        with tempfile.TemporaryDirectory() as directory:
+            write_posterior(Path(directory), {"convergence": convergence}, b"")
+            self.assertTrue((Path(directory) / POSTERIOR_JSON).is_file())
+            self.assertTrue((Path(directory) / POSTERIOR_NPZ).is_file())
 
 
 class TestConvergenceGate(unittest.TestCase):
