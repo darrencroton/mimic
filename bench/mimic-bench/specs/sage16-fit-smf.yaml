@@ -1,7 +1,6 @@
-# Fit definition: the second definition of a fit for T5's re-scoring (D29). The z = 0 stellar mass
-# function alone, with the same bins, error model, weight, sigma_disc and implausibility cut as
-# its entry in specs/sage16-fit-core.yaml at e88a55e1 (the T5 fit, D29). Used only by
-# `mimic-bench.py rescore`, which runs no Mimic.
+# Fit definition: the second definition of a fit, for re-scoring. The z = 0 stellar mass function
+# alone, with the same bins, error model, weight, sigma_disc and implausibility cut as its entry in
+# specs/sage16-fit-core.yaml. Used only by `mimic-bench.py rescore`, which runs no Mimic.
 name: sage16-fit-smf
 
 statistics:

@@ -51,7 +51,7 @@ In: running and storing, emulation and its validation, sensitivity, the consiste
 
 *This section is temporary: it records which principles the bench is still being brought to, and is removed as each is met.*
 
-- **Principle 3.** The observation tables' sidecars do not all yet state their conventions (units, the power of h, the IMF, what the errors mean): several record these as "not stated" and none has yet been checked against its paper. The `sage16` ranges file gives one placeholder reason for most parameters.
+- **Principle 3.** The observation tables' sidecars do not all yet state their conventions (units, the power of h, the IMF, what the errors mean): several record these as "not stated" and none has yet been checked against its paper. In the `sage16` ranges file, `RecycleFraction` and `Yield` still carry a placeholder reason, their ranges not being settled.
 - **Principle 5.** The cost of a question is not yet known before it is paid. The store rewrites its manifest after every finished run, and the tool still carries code and formats that nothing uses.
 - **Principle 6.** A store is shared between machines only where the output is shown to be the same, and that is not yet shown across platforms. The executable is still identified by a hash of one binary, so a rebuilt `./mimic` does not reuse a store, and the shipped specs name one machine's store by absolute path.
 - **Principle 7.** The criterion an emulator must pass is declared outside the product, and the planted-truth control, prediction over a region and comparison of calibrations are not yet commands.

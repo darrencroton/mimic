@@ -138,6 +138,8 @@ Poor comment subjects:
 - Public helpers should have concise docstrings when their behavior, return value, or error contract is not obvious.
 - Tests should document the behavior being validated when the setup is non-trivial.
 - Prefer plain docstrings over heavy framework-specific markup. Include `Args:` and `Returns:` when they clarify the contract.
+- An `Attributes:` block states a unit, formula or invariant that the field's name does not.
+- A docstring, comment, message or document never carries a campaign label (a decision, work-item or finding number) or cites a development plan.
 
 ---
 

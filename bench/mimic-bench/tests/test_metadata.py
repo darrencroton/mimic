@@ -114,9 +114,21 @@ EXPECTED_RECORDS = [
 ]
 """The records :data:`GOOD_ENTRIES` must give, written out by hand in file order."""
 
-REASON_SEARCHED = (
-    "design choice exercised by the n02 and n03 probes (campaign calibration, D4 item 4)"
-)
+SAGE16_RULES = {
+    "SfrEfficiency": ["factor 5 either side", "0.05"],
+    "StarFormingDiskFactor": ["factor 5 below", "3.33 above", "3.0"],
+    "FeedbackReheatingEpsilon": ["factor 5 below", "3.33 above", "3.0"],
+    "FeedbackEjectionEfficiency": ["factor 5 either side", "0.3"],
+    "ReIncorporationFactor": ["factor 5 either side", "0.15"],
+    "RadioModeEfficiency": ["factor 5 either side", "0.08"],
+    "BlackHoleGrowthRate": ["factor 5 either side", "0.015"],
+    "QuasarModeEfficiency": ["factor 5 either side", "0.005"],
+    "FracZleaveDisk": ["from 0 to 0.6", "lower bound"],
+    "ThresholdMajorMerger": ["from 0.1 to 0.5", "factor 3 below", "1.67 above", "0.3"],
+    "ThresholdSatDisruption": ["factor 4 either side", "1.0"],
+}
+"""The words of the range rule each rewritten sage16 reason must state (the other two searched
+parameters, ``RecycleFraction`` and ``Yield``, keep a placeholder until their ranges are settled)."""
 
 SAGE16_EXPECTED = [
     ("GlobalBaryonFraction", (0.10, 0.20), "linear", False),
@@ -343,9 +355,15 @@ class TestSage16ParameterRanges(unittest.TestCase):
         held = [record.name for record in records if not record.searched]
         self.assertEqual(held, ["GlobalBaryonFraction"])
         self.assertEqual([(r.name, r.range, r.scale, r.searched) for r in records], SAGE16_EXPECTED)
-        for record in records:
-            if record.searched:
-                self.assertEqual(record.reason, REASON_SEARCHED)
+        reasons = {record.name: record.reason for record in records}
+        for name, words in SAGE16_RULES.items():
+            with self.subTest(name=name):
+                self.assertTrue(reasons[name])
+                for word in words:
+                    self.assertIn(word, reasons[name])
+                self.assertIn("not a literature bound", reasons[name])
+        for name in ("RecycleFraction", "Yield"):
+            self.assertTrue(reasons[name])
         self.assertEqual(
             records[0].reason,
             "a property of the cosmology, not of the galaxy physics; "

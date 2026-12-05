@@ -22,56 +22,72 @@ parameters:
     range: [0.01, 0.25]
     scale: log
     searched: true
-    reason: design choice exercised by the n02 and n03 probes (campaign calibration, D4 item 4)
+    reason: >-
+      the range is a factor 5 either side of the template's shipped 0.05.
+      This is a design choice about the shipped value, not a literature bound.
 
   - name: StarFormingDiskFactor
     description: Number of disc scale radii to form stars over
     range: [0.6, 10.0]
     scale: log
     searched: true
-    reason: design choice exercised by the n02 and n03 probes (campaign calibration, D4 item 4)
+    reason: >-
+      the range is a factor 5 below and 3.33 above the template's shipped 3.0.
+      This is a design choice about the shipped value, not a literature bound.
 
   - name: FeedbackReheatingEpsilon
     description: Reheating efficiency
     range: [0.6, 10.0]
     scale: log
     searched: true
-    reason: design choice exercised by the n02 and n03 probes (campaign calibration, D4 item 4)
+    reason: >-
+      the range is a factor 5 below and 3.33 above the template's shipped 3.0.
+      This is a design choice about the shipped value, not a literature bound.
 
   - name: FeedbackEjectionEfficiency
     description: Ejection efficiency
     range: [0.06, 1.5]
     scale: log
     searched: true
-    reason: design choice exercised by the n02 and n03 probes (campaign calibration, D4 item 4)
+    reason: >-
+      the range is a factor 5 either side of the template's shipped 0.3.
+      This is a design choice about the shipped value, not a literature bound.
 
   - name: ReIncorporationFactor
     description: Reincorporation timescale factor
     range: [0.03, 0.75]
     scale: log
     searched: true
-    reason: design choice exercised by the n02 and n03 probes (campaign calibration, D4 item 4)
+    reason: >-
+      the range is a factor 5 either side of the template's shipped 0.15.
+      This is a design choice about the shipped value, not a literature bound.
 
   - name: RadioModeEfficiency
     description: Radio-mode AGN feedback efficiency
     range: [0.016, 0.4]
     scale: log
     searched: true
-    reason: design choice exercised by the n02 and n03 probes (campaign calibration, D4 item 4)
+    reason: >-
+      the range is a factor 5 either side of the template's shipped 0.08.
+      This is a design choice about the shipped value, not a literature bound.
 
   - name: BlackHoleGrowthRate
     description: BH growth efficiency during mergers
     range: [0.003, 0.075]
     scale: log
     searched: true
-    reason: design choice exercised by the n02 and n03 probes (campaign calibration, D4 item 4)
+    reason: >-
+      the range is a factor 5 either side of the template's shipped 0.015.
+      This is a design choice about the shipped value, not a literature bound.
 
   - name: QuasarModeEfficiency
     description: Quasar-mode AGN feedback efficiency
     range: [0.001, 0.025]
     scale: log
     searched: true
-    reason: design choice exercised by the n02 and n03 probes (campaign calibration, D4 item 4)
+    reason: >-
+      the range is a factor 5 either side of the template's shipped 0.005.
+      This is a design choice about the shipped value, not a literature bound.
 
   - name: RecycleFraction
     description: Instantaneous recycling fraction
@@ -92,18 +108,24 @@ parameters:
     range: [0.0, 0.6]
     scale: linear
     searched: true
-    reason: design choice exercised by the n02 and n03 probes (campaign calibration, D4 item 4)
+    reason: >-
+      the range is from 0 to 0.6, the template's shipped 0 being the physical lower bound.
+      This is a design choice about the shipped value, not a literature bound.
 
   - name: ThresholdMajorMerger
     description: Mass ratio threshold for major mergers
     range: [0.1, 0.5]
     scale: linear
     searched: true
-    reason: design choice exercised by the n02 and n03 probes (campaign calibration, D4 item 4)
+    reason: >-
+      the range is from 0.1 to 0.5, a factor 3 below and 1.67 above the template's shipped 0.3.
+      This is a design choice about the shipped value, not a literature bound.
 
   - name: ThresholdSatDisruption
     description: Mvir-to-baryonic mass ratio threshold for sat merger/disruption
     range: [0.25, 4.0]
     scale: log
     searched: true
-    reason: design choice exercised by the n02 and n03 probes (campaign calibration, D4 item 4)
+    reason: >-
+      the range is a factor 4 either side of the template's shipped 1.0.
+      This is a design choice about the shipped value, not a literature bound.

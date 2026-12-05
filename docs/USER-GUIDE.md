@@ -864,7 +864,7 @@ The store is the directory the spec's `store:` entry names; every command above 
 
 ### Remaking the `sage16` calibration's report from the run store
 
-The `sage16` calibration's benchmark parameter set is in [bench/calibrations/sage16-fit-core-ss10.yaml](../bench/calibrations/sage16-fit-core-ss10.yaml): the parameters' values, the best run's key, the fit definition and spec they were found under, and the store-relative path and SHA-256 of each file the report reads. It was made at ten substeps on Millennium tree files 0-7 (campaign `calibration`, `validation/n14-demo-ss10/receipt.md`, which is in the campaign's dossier, not in the repository). With the store in place, the report is remade with the command below. `STORE` is the shipped spec's `store:`, and `--out` is a directory that does not exist yet:
+The `sage16` calibration's benchmark parameter set is in [bench/calibrations/sage16-fit-core-ss10.yaml](../bench/calibrations/sage16-fit-core-ss10.yaml): the parameters' values, the best run's key, the fit definition and spec they were found under, and the store-relative path and SHA-256 of each file the report reads. It was made at ten substeps on Millennium tree files 0-7 (the receipts are in the campaign's dossier, not in the repository). With the store in place, the report is remade with the command below. `STORE` is the shipped spec's `store:`, and `--out` is a directory that does not exist yet:
 
 ```bash
 STORE=/Volumes/Scratch/calibration-campaign/workspace/store/sage16-millennium-0-7

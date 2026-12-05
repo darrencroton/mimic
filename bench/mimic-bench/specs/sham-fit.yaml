@@ -1,6 +1,6 @@
 # Fit definition: the fit of specs/sham-calibration.yaml.
 #
-# SECOND-PACKAGE AND MODULARITY CHECK (D9): NO RESULT IS QUOTED. This definition exists to run
+# SECOND-PACKAGE AND MODULARITY CHECK: NO RESULT IS QUOTED. This definition exists to run
 # the bench's fit, region and benchmark steps on a second package against an analytic target;
 # its error model is an assumed one, declared as such, and nothing it produces is a calibration.
 #
