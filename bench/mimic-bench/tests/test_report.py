@@ -729,26 +729,98 @@ class TestRefusals(ReportCase):
         self.assertEqual(status, 1)
         self.assertIn("exists", err)
 
-    def test_known_bad_a_benchmark_of_another_format_version_is_refused(self):
-        """The fixture's ``benchmark.json`` is format 3 (each search's polish starts and polishes)
-        and is read (the report above); the same file stamped 1 (the layout before the polish) or
-        4 is refused, exit 1, naming the version and the one the report reads. ``check.json``
-        and the confirmation still carry format 1: their layouts did not change."""
+    def test_known_bad_a_refused_benchmark_file_is_refused_by_every_reader(self):
+        """One table of faults in a ``benchmark.json`` (unreadable, not JSON, not an object, a
+        format version other than the int 3, another spec file, other searched parameters, no
+        best key). Each row is refused naming the field at fault by ``check`` and ``confirm``
+        (``BenchmarkError``) and ``report`` (``ReportError``), and exits 1 through ``cli.main``
+        for the three commands."""
+
+        def edited(change):
+            def make(document):
+                change(document)
+                return json.dumps(document).encode()
+
+            return make
+
+        def stamp(version):
+            return edited(lambda d: d.update(format_version=version))
+
+        def bad_key(key):
+            return edited(lambda d: d["best"].update(key=key))
+
+        rows = (
+            ("unreadable", None, "unreadable"),
+            ("not JSON", lambda document: b"{", "not a benchmark.json"),
+            ("not an object", lambda document: b"[1]", "not a JSON object"),
+            *[(f"format {v!r}", stamp(v), "format_version") for v in (2, 4, "3", True)],
+            ("no format", edited(lambda d: d.pop("format_version")), "format_version"),
+            ("other spec", edited(lambda d: d["spec"].update(sha256="0" * 64)), "spec.sha256"),
+            ("other searched", edited(lambda d: d.update(searched=["other"])), "searched"),
+            ("no key", edited(lambda d: d["best"].pop("key")), "best.key"),
+            ("short key", bad_key("a" * 63), "best.key"),
+            ("upper-case key", bad_key("A" * 64), "best.key"),
+        )
+        check_path = tmp_path(self) / "check.yaml"
+        check_path.write_text(yaml.safe_dump(CHECK, sort_keys=False))
         document = self.json_of(self.benchmark)
-        self.assertEqual(document["format_version"], 3)
-        self.assertEqual([len(swarm["polishes"]) for swarm in document["swarms"]], [1, 1, 1])
-        self.assertEqual(self.json_of(self.check)["format_version"], 1)
-        self.assertEqual(self.json_of(self.confirm)["format_version"], 1)
-        for version in (1, 4):
-            with self.subTest(version=version):
-                document["format_version"] = version
-                old = tmp_path(self) / "benchmark.json"
-                old.write_text(json.dumps(document, indent=2) + "\n")
-                self.assert_refused(
+        inputs = SimpleNamespace(spec=self.spec)
+        for name, make, fragment in rows:
+            path = tmp_path(self) / f"{name}.json"
+            if make is not None:
+                path.write_bytes(make(json.loads(json.dumps(document))))
+            readers = (
+                (
+                    "check",
+                    lambda path=path: benchmark_module.check_command(
+                        self.spec_path, self.root, check_path, benchmark_file=path
+                    ),
+                    benchmark_module.BenchmarkError,
+                ),
+                (
+                    "confirm",
+                    lambda path=path: benchmark_module.read_benchmark_best(path, self.spec),
+                    benchmark_module.BenchmarkError,
+                ),
+                (
+                    "report",
+                    lambda path=path: report_module._load_benchmark(inputs, path),
+                    report_module.ReportError,
+                ),
+            )
+            for command, read, error in readers:
+                with self.subTest(row=name, reader=command):
+                    with self.assertRaises(error) as raised:
+                        read()
+                    self.assertIs(type(raised.exception), error)
+                    self.assertIn(fragment, str(raised.exception))
+            out = tmp_path(self) / f"out-{name}"
+            commands = (
+                ("check", "--check", str(check_path), "--benchmark", str(path)),
+                ("confirm", "--benchmark", str(path), "--box", "0,7"),
+                (
+                    "report",
+                    "--fit",
+                    str(self.fit_path),
+                    "--out",
+                    str(out),
                     "--benchmark",
-                    str(old),
-                    fragment=f"records format version {version}, not 3 (the benchmark.json",
-                )
+                    str(path),
+                ),
+            )
+            for argv in commands:
+                with self.subTest(row=name, exit=argv[0]):
+                    status, _, err = self.main(argv[0], "--spec", str(self.spec_path), *argv[1:])
+                    self.assertEqual(status, 1, err)
+                    self.assertIn(fragment, err)
+
+    def test_known_good_one_best_key_for_check_confirm_and_report(self):
+        """The format-3 file the suite's own benchmark run wrote is read by ``check``, ``confirm``
+        and ``report`` and gives the same best key in all three."""
+        key = self.json_of(self.benchmark)["best"]["key"]
+        self.assertEqual(self.json_of(self.check)["run"], key)
+        self.assertEqual(benchmark_module.read_benchmark_best(self.benchmark, self.spec).key, key)
+        self.assertIn(key, self.markdown)
 
     def test_a_polish_best_is_placed_by_its_start_batch_and_role(self):
         """A format-3 file whose best is a polish point (the fixture's, its best replaced by its

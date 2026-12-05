@@ -46,7 +46,6 @@ import mimic_bench.benchmark as benchmark_module  # noqa: E402
 import mimic_bench.cli as cli  # noqa: E402
 import mimic_bench.polish as polish_module  # noqa: E402
 import mimic_bench.region as region_module  # noqa: E402
-import mimic_bench.report as report_module  # noqa: E402
 import mimic_bench.search as search_module  # noqa: E402
 import test_store  # noqa: E402
 from common import (  # noqa: E402
@@ -69,7 +68,6 @@ from common import (  # noqa: E402
 from mimic_bench.benchmark import (  # noqa: E402
     BENCHMARK_FORMAT_VERSION,
     CONSISTENT,
-    FORMAT_VERSION,
     OUTSIDE,
     BenchmarkError,
     agreement,
@@ -107,7 +105,6 @@ from mimic_bench.posterior import (  # noqa: E402
 )
 from mimic_bench.provenance import sha256_bytes  # noqa: E402
 from mimic_bench.reduction import reducer_set_identity  # noqa: E402
-from mimic_bench.report import ReportError  # noqa: E402
 from mimic_bench.sensitivity import SensitivityError  # noqa: E402
 from mimic_bench.statistic_columns import LOG10E  # noqa: E402
 from mimic_bench.statistics import load_mimic_helpers  # noqa: E402
@@ -817,6 +814,7 @@ class TestCheckCommand(CheckCase):
                 {
                     "format_version": BENCHMARK_FORMAT_VERSION,
                     "spec": {"sha256": spec_sha},
+                    "searched": [p.name for p in self.spec.parameters.searched],
                     "best": {"key": self.key},
                 }
             )
@@ -827,29 +825,9 @@ class TestCheckCommand(CheckCase):
         self.assertEqual(self.path().read_bytes(), written)
 
     def test_known_bad_refused_inputs_exit_1(self):
-        other_spec = tmp_path(self) / "other.json"
-        other_spec.write_text(
-            json.dumps(
-                {"format_version": 3, "spec": {"sha256": "0" * 64}, "best": {"key": self.key}}
-            )
-        )
-        no_key = tmp_path(self) / "nokey.json"
-        no_key.write_text(
-            json.dumps(
-                {
-                    "format_version": 3,
-                    "spec": {"sha256": sha256_bytes(self.spec_path.read_bytes())},
-                    "best": {"key": None},
-                }
-            )
-        )
-        cases = (
-            (("--run", "ABC"), "is not a run key"),
-            (("--run", "2" * 64), "no stored run"),
-            (("--benchmark", str(other_spec)), "another spec file"),
-            (("--benchmark", str(no_key)), "records no best run key"),
-            (("--benchmark", str(tmp_path(self) / "absent.json")), "unreadable"),
-        )
+        """A run key that is not one, and one that is not stored (a refused benchmark file is
+        tested with the readers, in test_report)."""
+        cases = ((("--run", "ABC"), "is not a run key"), (("--run", "2" * 64), "no stored run"))
         for arguments, fragment in cases:
             with self.subTest(fragment=fragment):
                 status, _, err = self.main(*arguments)
@@ -1725,46 +1703,29 @@ class TestBenchmarkCommand(BenchmarkCase):
             )
         self.assertEqual(len(hashes), 4)
 
-    def test_readers_accept_format_3_only(self):
-        """The readers of ``check --benchmark``, ``confirm --benchmark`` and ``report
-        --benchmark`` take the written format-3 file and refuse it stamped 1, 2, 4, "3", true or
-        without a version: ``BenchmarkError`` from the first two, ``ReportError`` from the
-        third, whose message holds the accepted version 3 and the found value's ``repr``. The
-        report's reader checks the version before it reads any input, so it is called without
-        them; the report's acceptance of the written file is tested with the report. The constant
-        that stamps check.json and the confirmation stays 1."""
+    def test_a_rerun_on_a_full_store_leaves_benchmark_json_unchanged(self):
+        """The same benchmark again: the bytes and modification time are as they were and the last
+        line is ``unchanged (already written)`` and the path."""
+        self.assertEqual(self.main(*self.SMALL)[0], 0)
+        [path] = self.benchmark_files()
+        before = (path.read_bytes(), path.stat().st_mtime_ns)
         status, out, err = self.main(*self.SMALL)
         self.assertEqual(status, 0, err + out)
+        self.assertEqual((path.read_bytes(), path.stat().st_mtime_ns), before)
+        self.assertEqual(out.splitlines()[-1], f"unchanged (already written) {path}")
+
+    def test_known_bad_a_rerun_never_replaces_a_benchmark_of_other_content(self):
+        """The stored file changed by one byte: the rerun raises ``BenchmarkStopped`` (exit 2
+        through ``cli.main``) naming the file, and the file is as the test left it."""
+        self.assertEqual(self.main(*self.SMALL)[0], 0)
         [path] = self.benchmark_files()
-        document = json.loads(path.read_text())
-        self.assertEqual((BENCHMARK_FORMAT_VERSION, FORMAT_VERSION), (3, 1))
-        key, _ = benchmark_module._benchmark_best_key(path, self.spec)
-        self.assertEqual(key, document["best"]["key"])
-        self.assertEqual(benchmark_module.read_benchmark_best(path, self.spec).key, key)
-        readers = (
-            ("check", lambda p: benchmark_module._benchmark_best_key(p, self.spec), BenchmarkError),
-            (
-                "confirm",
-                lambda p: benchmark_module.read_benchmark_best(p, self.spec),
-                BenchmarkError,
-            ),
-            ("report", lambda p: report_module._load_benchmark(None, p), ReportError),
-        )
-        for version in (1, 2, 4, "3", True, None):
-            stamped = dict(document)
-            if version is None:
-                del stamped["format_version"]
-            else:
-                stamped["format_version"] = version
-            other = self.base / "stamped-benchmark.json"
-            other.write_text(json.dumps(stamped))
-            for name, read, error in readers:
-                with self.subTest(reader=name, version=version):
-                    with self.assertRaises(error) as raised:
-                        read(other)
-                    self.assertIs(type(raised.exception), error)
-                    self.assertIn("3", str(raised.exception))
-                    self.assertIn(repr(version), str(raised.exception))
+        altered = path.read_bytes().replace(b'"format_version": 3', b'"format_version": 4', 1)
+        path.write_bytes(altered)
+        status, out, err = self.main(*self.SMALL)
+        self.assertEqual(status, 2, out)
+        self.assertIn(str(path), err)
+        self.assertIn("format_version", err)
+        self.assertEqual(path.read_bytes(), altered)
 
     def test_two_benchmarks_with_other_settings_store_disjoint_sets(self):
         """The same seeds with another size store other sets (the swarm hash covers the
@@ -2590,9 +2551,9 @@ class TestSearchControls(BenchmarkCase):
         makes the same number of runs.
 
         Known-bad: an implementation whose output varies between runs of identical inputs (here a
-        writer that also records when it wrote, as a wall-clock time would): run twice on the same
-        store with the same arguments, its two files fail the same byte comparison. A sensitivity
-        check besides: other seeds write other bytes."""
+        writer that also records when it wrote, as a wall-clock time would): run twice, each in a
+        fresh store, with the same arguments, its two files fail the same byte comparison. A
+        sensitivity check besides: other seeds write other bytes."""
         runs = self.runs_logged()
         first, _ = self.written()
         made = self.runs_logged() - runs
@@ -2613,6 +2574,7 @@ class TestSearchControls(BenchmarkCase):
         varying = []
         with mock.patch.object(benchmark_module, "benchmark_document", stamped):
             for _ in range(2):
+                self.fresh_store()
                 status, out, err = self.main(*self.CONTROL, "--workers", "1")
                 self.assertEqual(status, 0, err + out)
                 varying.append(path.read_bytes())
@@ -2809,6 +2771,7 @@ class TestSearchControls(BenchmarkCase):
                 return super()._fit_set(base, radius)
 
         hashes = mock.patch.object(benchmark_module, "polish_hash", lambda *arguments: "0" * 12)
+        self.fresh_store()
         with mock.patch.object(search_module, "TrustRegionPolish", FittedOnStoredRuns), hashes:
             status, out, err = self.main(*self.CONTROL)
         self.assertEqual(status, 0, err + out)

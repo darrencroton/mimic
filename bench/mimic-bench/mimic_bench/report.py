@@ -95,7 +95,7 @@ from pathlib import Path
 from typing import Any, Callable, Mapping, Sequence
 
 import numpy as np
-from mimic_bench.benchmark import BENCHMARK_FORMAT_VERSION
+from mimic_bench.benchmark import read_benchmark_file
 from mimic_bench.calibration_spec import CalibrationSpec, load_calibration_spec
 from mimic_bench.component_contracts import target_columns
 from mimic_bench.fit_definition import FitDefinition, load_fit_definition
@@ -622,16 +622,9 @@ def _load_sensitivity(inputs: Inputs, path: Path) -> None:
 
 
 def _load_benchmark(inputs: Inputs, path: Path) -> None:
-    document, data = _read_json(path, "benchmark record")
-    version = document.get("format_version")
-    if type(version) is not int or version != BENCHMARK_FORMAT_VERSION:
-        raise ReportError(
-            f"{path}: records format version {version!r}, not {BENCHMARK_FORMAT_VERSION} "
-            "(the benchmark.json layout the report reads)"
-        )
+    document, data = read_benchmark_file(path, inputs.spec, error=ReportError)
+    document = Record(document, Path(path))
     _check_common(inputs, path, document, fit=True)
-    names = [parameter.name for parameter in inputs.spec.parameters.searched]
-    _expect(path, "searched parameters", _get(document, path, "searched"), names, "the spec's")
     if inputs.region is not None:
         region_tag, posterior_tag = inputs.files["region"], inputs.files["posterior"]
         _expect(
@@ -655,9 +648,6 @@ def _load_benchmark(inputs: Inputs, path: Path) -> None:
             inputs.region["emulator"],
             "the region's emulator",
         )
-    key = _get(document, path, "best", "key")
-    if not isinstance(key, str):
-        raise ReportError(f"{path}: records no best run key")
     inputs.register("benchmark", path, data, "benchmark.json: the swarms' best run (benchmark)")
     inputs.benchmark = document
 

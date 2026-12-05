@@ -205,20 +205,22 @@ the store when inside it), so a rerun naming the same files through other spelli
 bytes. ``benchmarks/`` is outside the store's manifest (which covers ``runs/`` and ``designs/``):
 the file records the SHA-256 of the spec, fit-definition, region, posterior and draws files. Its
 content is deterministic in its inputs (no wall time, no worker count, no round count, no
-per-invocation outcome), so a rerun replaces it with the same bytes and a SHA-256 citing it stays
-valid. It holds, in layout :data:`BENCHMARK_FORMAT_VERSION`, the best run's key, unit coordinates
-and parameter values (the held-back comparison is the ``check`` command's) with its seed, phase,
-generation (null for a polish point), start, batch and role; every identity, setting and seed; and
-per search its swarm's sets and inert seeds, its polish starts (with any shortfall), each polish's
-record (its sets, inert seeds, batches, evaluations, runs counted toward the cap, final radius,
-best, every iteration's record and the stop record: the reason, the radius, the predicted decrease
-at the top rung, the last three realised decreases, the poised flag, the valued fit size, the held
-parameters and the projected gradient), its best and where it came from, its failures and its
-history, in canonical order (the swarm by generation and row, then each start by batch and row;
-``failed_runs`` in the same order, search by search). Its readers (``check``, ``confirm`` and
-``report``) accept exactly layout :data:`BENCHMARK_FORMAT_VERSION`. It exits 0 when every run
-succeeded and 2, its output still written, when any run failed; 2, ``benchmark.json`` not written,
-when a round stops or is interrupted.
+per-invocation outcome), so a rerun leaves it as it is (unchanged) and a SHA-256 citing it stays
+valid; a rerun whose content differs stops after its searches (:class:`BenchmarkStopped`, exit 2)
+and a written file is never replaced. It holds, in layout :data:`BENCHMARK_FORMAT_VERSION`, the
+best run's key, unit coordinates and parameter values (the held-back comparison is the ``check``
+command's) with its seed, phase, generation (null for a polish point), start, batch and role;
+every identity, setting and seed; and per search its swarm's sets and inert seeds, its polish starts
+(with any shortfall), each polish's record (its sets, inert seeds, batches, evaluations, runs
+counted toward the cap, final radius, best, every iteration's record and the stop record: the
+reason, the radius, the predicted decrease at the top rung, the last three realised decreases, the
+poised flag, the valued fit size, the held parameters and the projected gradient), its best and
+where it came from, its failures and its history, in canonical order (the swarm by generation and
+row, then each start by batch and row; ``failed_runs`` in the same order, search by search). Its
+readers (``check``, ``confirm`` and ``report``) accept exactly layout
+:data:`BENCHMARK_FORMAT_VERSION`. It exits 0 when every run succeeded and 2, its output still
+written, when any run failed; 2, ``benchmark.json`` not written, when a round stops or is
+interrupted or a ``benchmark.json`` of other content is already there.
 
 The held-back check (:func:`check`, D4 item 7). A check definition
 (:func:`mimic_bench.fit_definition.load_check_definition`) holds held-back statistics only and is
@@ -2902,11 +2904,21 @@ def _finish(
     written = False
     try:
         with StoreLock(store):
-            directory.mkdir(parents=True, exist_ok=True)
-            _write_atomic(path, data)
-            written = True
+            if path.exists():
+                existing = _read_bytes(path)
+                if existing != data:
+                    differing = _differences(existing, document, ()) or ["its layout only"]
+                    raise BenchmarkStopped(
+                        f"{path} already holds a benchmark of other content (it differs in "
+                        f"{', '.join(differing)}); a written benchmark.json is never replaced, "
+                        "so move the old benchmark directory aside to rerun"
+                    )
+            else:
+                directory.mkdir(parents=True, exist_ok=True)
+                _write_atomic(path, data)
+                written = True
         failed = [point for swarm in swarms for point in swarm.failed]
-        _report(report, ran, best, best_score, best_consistency, agreed, failed, path)
+        _report(report, ran, best, best_score, best_consistency, agreed, failed, path, written)
     except KeyboardInterrupt:
         if not written:
             raise
@@ -2924,7 +2936,7 @@ def _where(point: SwarmPoint) -> str:
     return f"swarm generation {point.generation}"
 
 
-def _report(report, ran, best, best_score, best_consistency, agreed, failed, path) -> None:
+def _report(report, ran, best, best_score, best_consistency, agreed, failed, path, written) -> None:
     """Print the benchmark's outcome."""
     for swarm in ran.searches:
         counts: dict[str, int] = {}
@@ -2972,7 +2984,7 @@ def _report(report, ran, best, best_score, best_consistency, agreed, failed, pat
         )
     for point in failed:
         report(f"failed: run {point.key} ({point.set_name} {point.row_id}): {point.reason}")
-    report(f"wrote {path}")
+    report(f"{'wrote' if written else 'unchanged (already written)'} {path}")
 
 
 # The check command.
@@ -2983,37 +2995,50 @@ def checks_directory(store: Path, check_identity: str, key: str) -> Path:
     return Path(store) / CHECKS / f"{check_identity}-{key}"
 
 
-def _benchmark_best_key(path: Path, spec: CalibrationSpec) -> tuple[str, str]:
-    """The best run's key a ``benchmark.json`` records, and the file's SHA-256.
+def read_benchmark_file(
+    path: Path, spec: CalibrationSpec, *, error: type[Exception] = BenchmarkError
+) -> tuple[dict[str, Any], bytes]:
+    """The one reader of a ``benchmark.json``: its document and the bytes it was read from.
 
     Raises:
-        BenchmarkError: If the file is unreadable, not a benchmark of a layout its readers accept
-            (:data:`BENCHMARK_FORMAT_VERSION`), written for another spec file (its SHA-256), or
-            records no best run key.
+        error: If the file is unreadable, not a JSON object, not of layout
+            :data:`BENCHMARK_FORMAT_VERSION` (an int, not a bool or a string), written for another
+            spec file (``spec.sha256``) or another set of searched parameters (``searched``), or
+            records no best run key (``best.key``, 64 lowercase hex digits). The message names the
+            field at fault.
     """
-    data = _read_bytes(path)
+    path = Path(path)
+    try:
+        data = path.read_bytes()
+    except OSError as exc:
+        raise error(f"{path}: unreadable ({exc.strerror})") from exc
     try:
         document = json.loads(data.decode("utf-8"))
     except (UnicodeDecodeError, ValueError) as exc:
-        raise BenchmarkError(f"{path}: not a benchmark.json ({exc})") from exc
-    version = document.get("format_version") if isinstance(document, dict) else None
+        raise error(f"{path}: not a benchmark.json ({exc})") from exc
+    if not isinstance(document, dict):
+        raise error(f"{path}: not a benchmark.json (not a JSON object)")
+    version = document.get("format_version")
     if type(version) is not int or version != BENCHMARK_FORMAT_VERSION:
-        raise BenchmarkError(
-            f"{path}: not a benchmark.json of format version {BENCHMARK_FORMAT_VERSION} "
-            f"(found {version!r})"
+        raise error(
+            f"{path}: format_version {version!r}, not {BENCHMARK_FORMAT_VERSION} (the "
+            "benchmark.json layout its readers accept)"
         )
     recorded = document.get("spec")
     spec_sha256 = _file_sha256(spec.source)
     if not isinstance(recorded, dict) or recorded.get("sha256") != spec_sha256:
-        raise BenchmarkError(
-            f"{path}: the benchmark was written for another spec file than {spec.source} "
-            f"(SHA-256 {spec_sha256})"
+        raise error(
+            f"{path}: spec.sha256 is not that of {spec.source} ({spec_sha256}): the benchmark was "
+            "written for another spec file"
         )
+    names = [parameter.name for parameter in spec.parameters.searched]
+    if document.get("searched") != names:
+        raise error(f"{path}: searched {document.get('searched')!r}, the spec's {names}")
     best = document.get("best")
     key = best.get("key") if isinstance(best, dict) else None
     if not isinstance(key, str) or not RUN_KEY_PATTERN.fullmatch(key):
-        raise BenchmarkError(f"{path}: records no best run key")
-    return key, sha256_bytes(data)
+        raise error(f"{path}: best.key records no run key")
+    return document, data
 
 
 def check_document(
@@ -3118,7 +3143,8 @@ def check_command(
     if not store.is_dir():
         raise BenchmarkError(f"{store}: the spec's run store does not exist")
     if benchmark_file is not None:
-        key, digest = _benchmark_best_key(Path(benchmark_file), spec)
+        document, data = read_benchmark_file(Path(benchmark_file), spec)
+        key, digest = document["best"]["key"], sha256_bytes(data)
         report(f"run {key}: the best run of {benchmark_file} (SHA-256 {digest})")
     else:
         key = str(run_key)
@@ -3249,24 +3275,17 @@ def read_benchmark_best(path: Path, spec: CalibrationSpec) -> BenchmarkBest:
     """The best point of a ``benchmark.json`` of ``spec``'s file, held in the spec's store.
 
     Raises:
-        BenchmarkError: If the file is refused as :func:`check_command` refuses it (unreadable,
-            another layout or spec file, no best run key), changed while it was read, does not
-            search the spec's parameters, records no unit coordinate in [0, 1], finite physical
-            value or positive SubSteps for each, names no benchmark directory (its fit identity
-            and settings hash), or is not the ``benchmark.json`` the spec's store holds in that
-            directory (the same file, whatever its spelling: :meth:`pathlib.Path.samefile`, so a
-            relative, symlinked or case-variant path to it is accepted; and its bytes compared:
-            a copy elsewhere is refused).
+        BenchmarkError: If the file is refused by :func:`read_benchmark_file`, records no unit
+            coordinate in [0, 1], finite physical value or positive SubSteps for each, names no
+            benchmark directory (its fit identity and settings hash), or is not the
+            ``benchmark.json`` the spec's store holds in that directory (the same file, whatever its
+            spelling: :meth:`pathlib.Path.samefile`, so a relative, symlinked or case-variant path
+            to it is accepted; and its bytes compared: a copy elsewhere is refused).
     """
     path = Path(path)
-    key, digest = _benchmark_best_key(path, spec)
-    data = _read_bytes(path)
-    if sha256_bytes(data) != digest:
-        raise BenchmarkError(f"{path}: changed while it was read")
-    document = json.loads(data.decode("utf-8"))
+    document, data = read_benchmark_file(path, spec)
+    key, digest = document["best"]["key"], sha256_bytes(data)
     names = [parameter.name for parameter in spec.parameters.searched]
-    if document.get("searched") != names:
-        raise BenchmarkError(f"{path}: searches {document.get('searched')!r}, the spec {names}")
     best = document["best"]
     unit, physical = best.get("unit"), best.get("physical")
     if not isinstance(unit, dict) or not isinstance(physical, dict):
