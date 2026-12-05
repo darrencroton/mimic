@@ -1,4 +1,5 @@
-"""What the benchmark modules share: the errors, the file names and format versions, the defaults and the helpers more than one of them uses."""
+"""What the benchmark modules share: the errors, the file names and format versions, the defaults
+and the helpers more than one of them uses."""
 
 from __future__ import annotations
 

@@ -1,4 +1,5 @@
-"""The three searches: their records, settings, set names and hashes, and the rounds that run them."""
+"""The three searches: their records, settings, set names and hashes, and the rounds that run
+them."""
 
 from __future__ import annotations
 
