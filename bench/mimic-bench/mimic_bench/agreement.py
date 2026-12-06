@@ -3,18 +3,19 @@
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, Sequence
 
 from mimic_bench.benchmark_base import (
     AGREEMENT_LEVEL,
     DEFAULT_SCORE_FRACTION,
     DEFAULT_SCORE_MARGIN,
+    SWARM,
     BenchmarkError,
     number,
 )
 from mimic_bench.posterior import Summary
-from mimic_bench.searches import SwarmRun
+from mimic_bench.searches import SwarmPoint, SwarmRun
 
 
 @dataclass(frozen=True)
@@ -146,4 +147,33 @@ def agreement(
         score_fraction=float(score_fraction),
         scores_agree=bool(finite and spread <= allowed),
         parameters=tuple(parameters),
+    )
+
+
+def start_batch_best(swarm: SwarmRun) -> SwarmPoint:
+    """The lowest-score point of the swarm's start batch (generation 1), the earliest on a tie."""
+    return min(
+        (p for p in swarm.history if p.phase == SWARM and p.generation == 1),
+        key=lambda point: point.score,
+    )
+
+
+def null_agreement(
+    swarms: Sequence[SwarmRun],
+    posterior: Summary,
+    constrained: Sequence[str],
+    *,
+    score_margin: float = DEFAULT_SCORE_MARGIN,
+    score_fraction: float = DEFAULT_SCORE_FRACTION,
+) -> Agreement:
+    """The null control: :func:`agreement`, unchanged and with the same thresholds, applied to each
+    swarm's start-batch best in place of its best. When the start batches already agree, the
+    searches' agreement shows nothing about the search; the allowance is the null's own
+    (``score_margin + score_fraction x`` its lowest score)."""
+    return agreement(
+        [replace(swarm, best=start_batch_best(swarm)) for swarm in swarms],
+        posterior,
+        constrained,
+        score_margin=score_margin,
+        score_fraction=score_fraction,
     )

@@ -165,6 +165,11 @@ values, in its scale coordinate (log10 of the value for a ``log`` parameter), is
 of its posterior's 68% central interval in the same coordinate. Every value is reported beside its
 comparison, and the thresholds are passed in.
 
+Null control (:func:`mimic_bench.agreement.null_agreement`): the same rule applied to each search's
+start-batch best. An agreeing gate is vacuous when the null also agrees or no parameter is
+constrained. ``benchmark.json`` records the null, the vacuous flag, a ``verdict`` and the
+posterior's convergence (recorded, never enforced); the exit status is 0 for every verdict.
+
 The command (:func:`benchmark_command`, ``mimic-bench.py benchmark --spec S --fit F --emulator ID
 --region DIR [--seeds A,B,C] [--size N] [--generations N] [--starts 3] [--start-separation 1]
 [--polish-max-iterations 40] [--polish-max-runs 240] [--workers N] [--score-margin 2]
@@ -317,7 +322,7 @@ from typing import Any, Callable, Mapping, Sequence
 
 import numpy as np
 import scipy
-from mimic_bench.agreement import Agreement, agreement
+from mimic_bench.agreement import Agreement, agreement, null_agreement
 from mimic_bench.benchmark_base import (
     AGREEMENT_LEVEL,
     BENCHMARK_FORMAT_VERSION,
@@ -607,6 +612,36 @@ def canonical_spelling(path: Path, store: Path) -> str:
     return spelled.as_posix()
 
 
+def benchmark_verdict(
+    agreed: Agreement, null: Agreement, constrained: Sequence[str], label: str | None
+) -> dict[str, Any]:
+    """The ``verdict`` of ``benchmark.json``: whether the searches agree and what differs, and
+    whether an agreeing gate is vacuous because no parameter is constrained (only the scores are
+    judged) or the null control agrees (the start batches already agree); ``label`` is the best
+    run's, or None when no run has a score. A gate that does not agree is never vacuous."""
+    reason = None
+    if agreed.agree and not constrained:
+        reason = "no parameter constrained"
+    elif agreed.agree and null.agree:
+        reason = "null control agrees"
+    return {
+        "searches": "agree" if agreed.agree else "disagree",
+        "differ": ([] if agreed.scores_agree else ["scores"])
+        + [entry.name for entry in agreed.parameters if not entry.agree],
+        "vacuous": reason is not None,
+        "vacuous_reason": reason,
+        "best": label,
+    }
+
+
+def verdict_line(verdict: Mapping[str, Any]) -> str:
+    """The printed ``benchmark verdict:`` line for a ``verdict``."""
+    differing = f" in {', '.join(verdict['differ'])}" if verdict["differ"] else ""
+    vacuous = f"; vacuous: {verdict['vacuous_reason']}" if verdict["vacuous"] else ""
+    label = f"best {verdict['best']}" if verdict["best"] else "no run has a score"
+    return f"benchmark verdict: searches {verdict['searches']}{differing}{vacuous}; {label}"
+
+
 def benchmark_document(
     spec: CalibrationSpec,
     fit: FitDefinition,
@@ -622,12 +657,19 @@ def benchmark_document(
     best_consistency: Consistency | None,
     classes: Sequence[ParameterClass],
     agreed: Agreement,
+    null: Agreement,
 ) -> dict[str, Any]:
     """``benchmark.json``'s content (deterministic in its inputs; see the module docstring): each
     input file by its :func:`canonical_spelling` beside its SHA-256; ``validation`` is the emulator
-    gate's result (:func:`mimic_bench.validation.emulator_gate`)."""
+    gate's result (:func:`mimic_bench.validation.emulator_gate`); ``null`` the agreement of the
+    searches' start-batch bests (:func:`mimic_bench.agreement.null_agreement`)."""
     names = region.names
+    convergence = posterior.document["convergence"]
     failed = [point for swarm in swarms for point in swarm.failed]
+    constrained = [entry.name for entry in classes if entry.constrained]
+    verdict = benchmark_verdict(
+        agreed, null, constrained, None if best_consistency is None else best_consistency.label
+    )
 
     def spelled(path: Path) -> str:
         return canonical_spelling(path, spec.store)
@@ -661,6 +703,14 @@ def benchmark_document(
             "draws": {"file": spelled(posterior.draws_path), "sha256": posterior.draws_sha256},
             "levels": list(posterior.levels),
             "settings": posterior.document.get("settings"),
+            "convergence": {
+                "converged": convergence["converged"],
+                "draws_short": convergence["draws_short"],
+                "shortfall": [
+                    {"name": entry["name"], "kinds": entry["kinds"]}
+                    for entry in convergence["shortfall"]
+                ],
+            },
         },
         "settings": dict(settings),
         "substeps": region.substeps,
@@ -676,8 +726,9 @@ def benchmark_document(
             "on_face": faces_of(best.unit, names),
         },
         "classification": [entry.as_json() for entry in classes],
-        "constrained": [entry.name for entry in classes if entry.constrained],
-        "agreement": agreed.as_json(),
+        "constrained": constrained,
+        "agreement": {**agreed.as_json(), "null": null.as_json(), "vacuous": verdict["vacuous"]},
+        "verdict": verdict,
         "failed_runs": {
             "count": len(failed),
             "runs": [
@@ -886,13 +937,10 @@ def _finish(
     if columns is not None:
         best_score = score(fit, columns)
         best_consistency = consistency(fit, columns)
-    agreed = agreement(
-        swarms,
-        summary,
-        [entry.name for entry in classes if entry.constrained],
-        score_margin=thresholds["score_margin"],
-        score_fraction=thresholds["score_fraction"],
-    )
+    constrained = [entry.name for entry in classes if entry.constrained]
+    margins = {key: thresholds[key] for key in ("score_margin", "score_fraction")}
+    agreed = agreement(swarms, summary, constrained, **margins)
+    null = null_agreement(swarms, summary, constrained, **margins)
     document = benchmark_document(
         spec,
         fit,
@@ -908,6 +956,7 @@ def _finish(
         best_consistency,
         classes,
         agreed,
+        null,
     )
     data = (json.dumps(document, indent=2, allow_nan=False) + "\n").encode("utf-8")
     path = directory / BENCHMARK_JSON
@@ -935,6 +984,7 @@ def _finish(
             best_score,
             best_consistency,
             agreed,
+            document,
             failed,
             path,
             written,
@@ -958,9 +1008,10 @@ def _where(point: SwarmPoint) -> str:
 
 
 def _report(
-    report, ran, best, best_score, best_consistency, agreed, failed, path, written, names
+    report, ran, best, best_score, best_consistency, agreed, document, failed, path, written, names
 ) -> None:
-    """Print the benchmark's outcome."""
+    """Print the benchmark's outcome; the verdict and the posterior's convergence are read from
+    ``document``."""
     faces = faces_of(best.unit, names)
     for swarm in ran.searches:
         counts: dict[str, int] = {}
@@ -1012,6 +1063,15 @@ def _report(
             f"  {entry.name}: best values spread {entry.spread:.4g} against the 68% width "
             f"{entry.width:.4g}: {'agree' if entry.agree else 'differ'}"
         )
+    report(verdict_line(document["verdict"]))
+    convergence = document["posterior"]["convergence"]
+    short = [entry["name"] for entry in convergence["shortfall"]]
+    short += ["too few draws"] if convergence["draws_short"] else []
+    report(
+        "posterior: converged"
+        if convergence["converged"]
+        else f"posterior: not converged ({', '.join(short)})"
+    )
     for point in failed:
         report(f"failed: run {point.key} ({point.set_name} {point.row_id}): {point.reason}")
     report(f"{'wrote' if written else 'unchanged (already written)'} {path}")

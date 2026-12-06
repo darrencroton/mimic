@@ -75,12 +75,22 @@ from common import (  # noqa: E402
     write_store_run,
 )
 from mimic_bench.adopt import adopt_command  # noqa: E402
-from mimic_bench.agreement import agreement  # noqa: E402
-from mimic_bench.benchmark import load_region_inputs  # noqa: E402
+from mimic_bench.agreement import (  # noqa: E402
+    agreement,
+    null_agreement,
+    start_batch_best,
+)
+from mimic_bench.benchmark import (  # noqa: E402
+    benchmark_verdict,
+    load_region_inputs,
+    verdict_line,
+)
 from mimic_bench.benchmark_base import (  # noqa: E402
     BENCHMARK_FORMAT_VERSION,
     CONSISTENT,
     OUTSIDE,
+    POLISH,
+    SWARM,
     BenchmarkError,
     default_size,
 )
@@ -107,6 +117,8 @@ from mimic_bench.provenance import sha256_bytes  # noqa: E402
 from mimic_bench.reduction import reducer_set_identity  # noqa: E402
 from mimic_bench.scoring import consistency, score, weighted_residuals  # noqa: E402
 from mimic_bench.searches import (  # noqa: E402
+    SwarmPoint,
+    SwarmRun,
     check_region_substeps,
     faces_of,
     planned_keys,
@@ -971,6 +983,139 @@ class TestAgreement(unittest.TestCase):
         self.assertEqual(infinite.spread, math.inf)
 
 
+def swarm_run(start_scores, best_score, unit=(0.5,)):
+    """A real :class:`SwarmRun` of a start batch scoring ``start_scores`` (generation 1), a second
+    generation point scoring ``best_score`` (its best) and a polish point scoring far lower, which
+    is no part of the start batch."""
+
+    def point(generation, score, key, phase=SWARM):
+        return SwarmPoint(
+            generation, "set", key, unit, unit, SUBSTEPS, key, score, None, "verified", phase=phase
+        )
+
+    start = tuple(point(1, score, f"k{i}") for i, score in enumerate(start_scores))
+    history = (*start, point(2, best_score, "best"), point(None, 0.5, "polish", phase=POLISH))
+    return SwarmRun(
+        1,
+        len(start),
+        2,
+        ((0.0, 1.0),) * len(unit),
+        SUBSTEPS,
+        "h",
+        "p",
+        (),
+        (),
+        (),
+        ("A",),
+        history,
+        history[-2],
+        (),
+        0,
+        (),
+        "swarm",
+    )
+
+
+class TestNullAgreement(unittest.TestCase):
+    def test_the_start_batch_best_is_the_lowest_generation_one_point_the_earliest_on_a_tie(self):
+        """Scores 3, 2, 2 at generation 1, 1 at generation 2 and 0.5 in a polish: the second
+        point, not the later tie, the later generation or the polish. With every generation-1 point
+        at +inf, the null best is +inf."""
+        self.assertEqual(start_batch_best(swarm_run([3.0, 2.0, 2.0], 1.0)).key, "k1")
+        self.assertEqual(start_batch_best(swarm_run([math.inf] * 2, 1.0)).score, math.inf)
+
+    def test_known_good_the_null_is_the_agreement_of_the_start_batch_bests(self):
+        """Start-batch bests 6.84, 5.55 and 6.05 spread 1.29 against 2 + 0.05 x 5.55 = 2.2775: the
+        null's scores agree. It is :func:`agreement` of those bests, not of the searches' (5.0,
+        5.1, 5.2, which spread 0.2 against 2.25)."""
+        swarms = [
+            swarm_run([7.5, 6.84, 9.0], 5.0),
+            swarm_run([5.55, 8.0], 5.1),
+            swarm_run([6.05, 6.5], 5.2),
+        ]
+        summary = summary_of({"A": 0.5})
+        thresholds = {"score_margin": 2.0, "score_fraction": 0.05}
+        null = null_agreement(swarms, summary, ["A"], **thresholds)
+        self.assertEqual(null.scores, (6.84, 5.55, 6.05))
+        self.assertAlmostEqual(null.spread, 1.29, places=12)
+        self.assertAlmostEqual(null.allowed, 2.2775, places=12)
+        self.assertTrue(null.scores_agree)
+        self.assertEqual(
+            null.as_json(),
+            agreement(
+                swarms_of([6.84, 5.55, 6.05], [(0.5,)] * 3), summary, ["A"], **thresholds
+            ).as_json(),
+        )
+        self.assertEqual(agreement(swarms, summary, ["A"], **thresholds).scores, (5.0, 5.1, 5.2))
+
+    def test_known_bad_a_start_batch_of_infinite_scores_never_agrees(self):
+        null = null_agreement(
+            [swarm_run([math.inf, math.inf], 1.0)] * 2, summary_of({"A": 0.5}), ["A"]
+        )
+        self.assertEqual(null.scores, (math.inf, math.inf))
+        self.assertFalse(null.scores_agree)
+
+
+class TestVerdict(unittest.TestCase):
+    SUMMARY = summary_of({"A": 0.5})
+
+    def verdict(
+        self, scores, null_scores, constrained=("A",), units=((0.3,), (0.4,)), label=CONSISTENT
+    ):
+        """The verdict of searches scoring ``scores`` at ``units`` whose start batches scored
+        ``null_scores`` (the null's parameter values are the searches')."""
+        agreed = agreement(swarms_of(scores, units), self.SUMMARY, constrained)
+        null = agreement(swarms_of(null_scores, units), self.SUMMARY, constrained)
+        return benchmark_verdict(agreed, null, list(constrained), label)
+
+    def test_known_good_an_agreement_the_null_does_not_share_is_not_vacuous(self):
+        verdict = self.verdict([10.0, 11.0], [10.0, 20.0])
+        self.assertEqual(verdict["searches"], "agree")
+        self.assertEqual(verdict["differ"], [])
+        self.assertFalse(verdict["vacuous"])
+        self.assertIsNone(verdict["vacuous_reason"])
+
+    def test_known_bad_a_vacuous_pass_is_flagged_with_its_reason(self):
+        """Start batches that already agree; no constrained parameter (also when the null agrees,
+        and then that reason wins); a gate that does not agree is never vacuous."""
+        cases = {
+            "null control agrees": self.verdict([10.0, 11.0], [10.0, 11.5]),
+            "no parameter constrained": self.verdict([10.0, 11.0], [10.0, 11.5], constrained=()),
+        }
+        for reason, verdict in cases.items():
+            with self.subTest(reason):
+                self.assertEqual(verdict["searches"], "agree")
+                self.assertTrue(verdict["vacuous"])
+                self.assertEqual(verdict["vacuous_reason"], reason)
+        self.assertEqual(
+            self.verdict([10.0, 11.0], [10.0, 20.0], constrained=())["vacuous_reason"],
+            "no parameter constrained",
+        )
+        for null_scores in ([10.0, 11.0], [10.0, 20.0]):
+            verdict = self.verdict([10.0, 20.0], null_scores)
+            self.assertEqual(verdict["searches"], "disagree")
+            self.assertFalse(verdict["vacuous"])
+            self.assertIsNone(verdict["vacuous_reason"])
+
+    def test_the_verdict_names_what_differs_and_the_line_states_it(self):
+        """Scores differ; parameter A differs (units 0.1 and 0.45 spread 0.7 > 0.5); a best
+        outside the region keeps its label; no run with a score has no label."""
+        both = self.verdict([10.0, 20.0], [10.0, 20.0], units=((0.1,), (0.45,)), label=OUTSIDE)
+        self.assertEqual((both["searches"], both["differ"]), ("disagree", ["scores", "A"]))
+        self.assertEqual(both["best"], OUTSIDE)
+        only_parameter = self.verdict([10.0, 11.0], [10.0, 20.0], units=((0.1,), (0.45,)))
+        self.assertEqual(only_parameter["differ"], ["A"])
+        for verdict in (both, self.verdict([10.0, 11.0], [10.0, 20.0], label=None)):
+            line = verdict_line(verdict)
+            self.assertTrue(line.startswith("benchmark verdict:"), line)
+            self.assertIn(verdict["searches"], line)
+            for name in verdict["differ"]:
+                self.assertIn(name, line)
+            self.assertIn(verdict["best"] or "no run has a score", line)
+        vacuous = verdict_line(self.verdict([10.0, 11.0], [10.0, 11.5]))
+        self.assertIn("null control agrees", vacuous)
+
+
 # The command, end to end.
 
 SUBSTEPS = 14
@@ -1077,6 +1222,7 @@ def write_region_directory(
         "npz": {"file": "posterior-draws.npz", "sha256": sha256_bytes(buffer.getvalue())},
         "levels": levels,
         "settings": {"walkers": 8},
+        "convergence": {"converged": True, "draws_short": False, "shortfall": []},
         "summary": summary.as_json(),
     }
     (directory / "posterior.json").write_text(json.dumps(posterior, indent=2) + "\n")
@@ -1551,7 +1697,24 @@ class TestBenchmarkCommand(BenchmarkCase):
         self.assertEqual(path.parent.name, f"{self.fit.identity}-{settings['settings_sha256_12']}")
         self.assertEqual([s["seed"] for s in document["swarms"]], [1, 2, 3])
         self.assertEqual(document["failed_runs"]["count"], 0)
-        self.assertIn("agreement", document)
+        agreed, verdict = document["agreement"], document["verdict"]
+        self.assertEqual(
+            agreed["null"]["best_scores"],
+            [
+                min(p["score"] for p in swarm["history"] if p["generation"] == 1)
+                for swarm in document["swarms"]
+            ],
+        )
+        self.assertEqual(verdict["searches"], "agree" if agreed["agree"] else "disagree")
+        self.assertEqual((verdict["vacuous"], verdict["best"]), (agreed["vacuous"], best["label"]))
+        self.assertEqual(
+            document["posterior"]["convergence"],
+            {"converged": True, "draws_short": False, "shortfall": []},
+        )
+        self.assertEqual(
+            len([line for line in out.splitlines() if "benchmark verdict:" in line]), 1
+        )
+        self.assertIn("posterior: converged", out)
         self.assertIn(f"wrote {path}", out)
         self.assertFalse((self.store / ".lock").exists())
 
@@ -1873,6 +2036,48 @@ class TestBenchmarkCommand(BenchmarkCase):
             self.assertEqual(swarm["best_from"], "swarm")
         self.assertIsNone(document["best"]["score_breakdown"])
         self.assertFalse(document["agreement"]["scores_agree"])
+        verdict = document["verdict"]
+        self.assertEqual(verdict["searches"], "disagree")
+        self.assertIn("scores", verdict["differ"])
+        self.assertIsNone(verdict["best"])
+        self.assertFalse(verdict["vacuous"])
+        self.assertIn(
+            "no run has a score", [l for l in out.splitlines() if "benchmark verdict:" in l][0]
+        )
+
+    def test_an_unconverged_posterior_is_recorded_not_refused_and_a_disagreement_exits_0(self):
+        """A posterior short of its draws and of Alpha's convergence: the benchmark runs, records
+        both and prints the not-converged line. With both thresholds zero the searches' scores
+        differ, a verdict of disagreement, and the exit status is still 0."""
+
+        def unconverged(document):
+            document["convergence"] = {
+                "converged": False,
+                "draws_short": True,
+                "shortfall": [{"name": "Alpha", "reason": "ess", "kinds": ["ess"]}],
+            }
+
+        directory = self.rewrite_posterior("unconverged", unconverged)
+        status, out, err = self.main(
+            *self.SMALL, "--score-margin", "0", "--score-fraction", "0", region=directory
+        )
+        self.assertEqual(status, 0, err + out)
+        [path] = self.benchmark_files()
+        document = json.loads(path.read_text())
+        self.assertEqual(
+            document["posterior"]["convergence"],
+            {
+                "converged": False,
+                "draws_short": True,
+                "shortfall": [{"name": "Alpha", "kinds": ["ess"]}],
+            },
+        )
+        line = [line for line in out.splitlines() if line.startswith("posterior:")]
+        self.assertEqual(len(line), 1)
+        self.assertIn("not converged", line[0])
+        self.assertTrue("Alpha" in line[0] and "too few draws" in line[0], line[0])
+        self.assertEqual(document["verdict"]["searches"], "disagree")
+        self.assertEqual(document["agreement"]["agree"], False)
 
     def test_known_bad_a_rerun_after_failures_reuses_them_and_reproduces_the_benchmark(self):
         """PM decision D2: the fake Mimic fails only the second round's runs (the three searches'

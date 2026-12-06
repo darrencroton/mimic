@@ -1259,6 +1259,21 @@ def _benchmark_section(w: Writer, inputs: Inputs, figures: list[str]) -> None:
         f"{w.flag(agreement, 'scores_agree')}.",
         "",
     )
+    verdict, null = document.get("verdict"), agreement.get("null")
+    if verdict is not None and null is not None:
+        differ = _records(verdict["differ"], verdict.where("differ"))
+        reason = verdict["vacuous_reason"]
+        w.add(
+            "Null control (the same rule on each search's start-batch best): best scores "
+            + ", ".join(w.n(v, "benchmark") for v in null["best_scores"])
+            + f"; spread {w.n(null['spread'], 'benchmark')} against "
+            f"{w.n(null['allowed'], 'benchmark')}: the null's scores agree "
+            f"{w.flag(null, 'scores_agree')}. Verdict: the searches {_code(verdict['searches'])}"
+            + (f" in {', '.join(_code(name) for name in differ)}" if differ else "")
+            + f"; vacuous {w.flag(verdict, 'vacuous')}"
+            + (f" ({reason})." if reason else "."),
+            "",
+        )
     settings = document["settings"]
     width, r = settings.number("width_threshold"), settings.number("r_threshold")
     constrained = _records(document["constrained"], document.where("constrained"))

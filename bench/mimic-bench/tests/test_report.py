@@ -965,6 +965,34 @@ class TestRefusals(ReportCase):
                 if label == "both faces":
                     self.assertIn(f"`{names[0]}` (lower), `{names[1]}` (upper)", lines[0])
 
+    def test_the_null_control_and_verdict_are_printed_only_when_the_benchmark_records_them(self):
+        """A benchmark of the previous layout (no ``verdict``, ``agreement.null`` or
+        ``posterior.convergence``) prints no null-control paragraph; a current one prints the
+        null's best scores, whether its scores agree, the verdict and the vacuous flag."""
+        document = self.json_of(self.benchmark)
+        null, verdict = document["agreement"]["null"], document["verdict"]
+        scores = ", ".join(cell(score, "benchmark") for score in null["best_scores"])
+        paragraphs = {}
+        for label in ("current", "previous"):
+            if label == "previous":
+                del document["verdict"], document["agreement"]["null"]
+                del document["agreement"]["vacuous"], document["posterior"]["convergence"]
+            path = tmp_path(self) / f"{label}.json"
+            path.write_text(json.dumps(document, indent=2) + "\n")
+            out = tmp_path(self) / f"report-{label}"
+            status, _, err = self.report_main(
+                out, "--region", str(self.region), "--benchmark", str(path)
+            )
+            self.assertEqual(status, 0, err)
+            lines = (out / "report.md").read_text().splitlines()
+            paragraphs[label] = [line for line in lines if line.startswith("Null control")]
+        self.assertEqual(paragraphs["previous"], [])
+        [line] = paragraphs["current"]
+        self.assertIn(f"best scores {scores}; spread", line)
+        self.assertIn(f"the null's scores agree {'yes' if null['scores_agree'] else 'no'}", line)
+        self.assertIn(f"the searches `{verdict['searches']}`", line)
+        self.assertIn(f"vacuous {'yes' if verdict['vacuous'] else 'no'}", line)
+
     def test_known_bad_a_null_on_face_is_refused(self):
         """A stored ``best.on_face`` that is not an object of lower, upper or null is refused,
         exit 1, naming the field; nothing is written."""
