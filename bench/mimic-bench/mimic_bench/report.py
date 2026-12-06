@@ -1232,7 +1232,14 @@ def _benchmark_section(w: Writer, inputs: Inputs, figures: list[str]) -> None:
             "",
         )
     if "on_face" in best:
-        on_faces = [f"{_code(name)} ({face})" for name, face in best["on_face"].items() if face]
+        on_face = best.get("on_face")
+        if not isinstance(on_face, dict) or any(
+            face not in ("lower", "upper", None) for face in on_face.values()
+        ):
+            raise ReportError(
+                f"{best.where('on_face')}: {on_face!r} is not an object of lower, upper or null"
+            )
+        on_faces = [f"{_code(name)} ({face})" for name, face in on_face.items() if face]
         w.add(
             (
                 f"On a face of the search box: {', '.join(on_faces)}."

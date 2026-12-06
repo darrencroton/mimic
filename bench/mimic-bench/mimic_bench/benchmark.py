@@ -191,33 +191,33 @@ stored draws, which may be thinned, give the swarms' start points only. It write
 ``<store>/benchmarks/<fit id>-<settings hash>/benchmark.json`` holding the store lock, the settings
 hash the first 12 hex digits of the SHA-256 of the canonical JSON of the region and posterior files'
 SHA-256, the emulator, the seeds, size, generations, the particle start rule's version, the search's
-settings (the polish start rule's version, ``k``, separation, floors and metric version), the
-polish's (method, version, constants and caps) and the thresholds, and what fixes its runs and
-scores (``run_keys_from``): the executable's SHA-256, ``inputs_sha256`` (the tree files and scale
-factors), the reducer-set identity and the scoring code's SHA-256 (:func:`settings_hash`), so
-another ``k``, a rebuilt Mimic, changed trees, a reducer edit or an edited column transform write a
-new directory rather than replacing a ``benchmark.json`` of other searches, runs or scores; a
-rebuild or changed trees then need new ``--seeds``, and a reducer edit or an edited column transform
-a refitted emulator and a recomputed region (see above). Each input file (the spec, fit-definition,
-region, posterior and draws files) is recorded beside its SHA-256 by one canonical spelling
-(:func:`canonical_spelling`: resolved, each component as its parent directory lists it, relative to
-the store when inside it), so a rerun naming the same files through other spellings writes the same
-bytes. ``benchmarks/`` is outside the store's manifest (which covers ``runs/`` and ``designs/``):
-the file records the SHA-256 of the spec, fit-definition, region, posterior and draws files. Its
-content is deterministic in its inputs (no wall time, no worker count, no round count, no
-per-invocation outcome), so a rerun leaves it as it is (unchanged) and a SHA-256 citing it stays
-valid; a rerun whose content differs stops after its searches (:class:`BenchmarkStopped`, exit 2)
-and a written file is never replaced. It holds, in layout :data:`BENCHMARK_FORMAT_VERSION`, the
-best run's key, unit coordinates and parameter values (the held-back comparison is the ``check``
-command's) with its seed, phase, generation (null for a polish point), start, batch and role;
-every identity, setting and seed; and per search its swarm's sets and inert seeds, its polish starts
-(with any shortfall), each polish's record (its sets, inert seeds, batches, evaluations, runs
-counted toward the cap, final radius, best, every iteration's record and the stop record: the
-reason, the radius, the predicted decrease at the top rung, the last three realised decreases, the
-poised flag, the valued fit size, the held parameters and the projected gradient), its best and
-where it came from, its failures and its history, in canonical order (the swarm by generation and
-row, then each start by batch and row; ``failed_runs`` in the same order, search by search). Its
-readers (``check``, ``confirm`` and ``report``) accept exactly layout
+settings (the domain, ``unit_cube``, the polish start rule's version, ``k``, separation, floors
+and metric version), the polish's (method, version, constants and caps) and the thresholds, and
+what fixes its runs and scores (``run_keys_from``): the executable's SHA-256, ``inputs_sha256`` (the
+tree files and scale factors), the reducer-set identity and the scoring code's SHA-256
+(:func:`settings_hash`), so another ``k``, a rebuilt Mimic, changed trees, a reducer edit or an
+edited column transform write a new directory rather than replacing a ``benchmark.json`` of other
+searches, runs or scores; a rebuild or changed trees then need new ``--seeds``, and a reducer edit
+or an edited column transform a refitted emulator and a recomputed region (see above). Each input
+file (the spec, fit-definition, region, posterior and draws files) is recorded beside its SHA-256 by
+one canonical spelling (:func:`canonical_spelling`: resolved, each component as its parent directory
+lists it, relative to the store when inside it), so a rerun naming the same files through other
+spellings writes the same bytes. ``benchmarks/`` is outside the store's manifest (which covers
+``runs/`` and ``designs/``): the file records the SHA-256 of the spec, fit-definition, region,
+posterior and draws files. Its content is deterministic in its inputs (no wall time, no worker
+count, no round count, no per-invocation outcome), so a rerun leaves it as it is (unchanged) and a
+SHA-256 citing it stays valid; a rerun whose content differs stops after its searches
+(:class:`BenchmarkStopped`, exit 2) and a written file is never replaced. It holds, in layout
+:data:`BENCHMARK_FORMAT_VERSION`, the best run's key, unit coordinates and parameter values (the
+held-back comparison is the ``check`` command's) with its seed, phase, generation (null for a polish
+point), start, batch and role; every identity, setting and seed; and per search its swarm's sets and
+inert seeds, its polish starts (with any shortfall), each polish's record (its sets, inert seeds,
+batches, evaluations, runs counted toward the cap, final radius, best, every iteration's record and
+the stop record: the reason, the radius, the predicted decrease at the top rung, the last three
+realised decreases, the poised flag, the valued fit size, the held parameters and the projected
+gradient), its best and where it came from, its failures and its history, in canonical order (the
+swarm by generation and row, then each start by batch and row; ``failed_runs`` in the same order,
+search by search). Its readers (``check``, ``confirm`` and ``report``) accept exactly layout
 :data:`BENCHMARK_FORMAT_VERSION`. It exits 0 when every run succeeded and 2, its output still
 written, when any run failed; 2, ``benchmark.json`` not written, when a round stops or is
 interrupted or a ``benchmark.json`` of other content is already there.

@@ -28,7 +28,7 @@ The bench gives three answers about one model package, one simulation box and a 
 
 1. **Which parameters move which statistics.** `sensitivity` gives, for every statistic column the emulator supports, the first-order and total Sobol indices of each searched parameter, its main-effect curve and its direction, and names the inputs that move nothing.
 2. **Which parameter values are consistent with the observations, and how tightly.** `region` gives the non-implausible region of a fit definition (its volume fraction, each parameter's range within it, where the shipped values sit), and with `--posterior` the posterior inside it: each parameter's intervals, whether it is constrained and whether it is degenerate with another.
-3. **The best point on the real model, and whether it holds up.** `benchmark` searches the region with particle swarms whose every evaluation is a real, stored Mimic run, and labels the best run consistent or outside; `check` compares a run with held-back statistics no fit used; `confirm` re-runs the best point on another box of tree files.
+3. **The best point on the real model, and whether it holds up.** `benchmark` searches the whole unit cube of the searched parameters with particle swarms started from the posterior's draws, whose every evaluation is a real, stored Mimic run, and labels the best run consistent or outside; `check` compares a run with held-back statistics no fit used; `confirm` re-runs the best point on another box of tree files.
 
 `emulate` and its validation stand between the runs and the first two answers, `rescore` asks the third answer again under a second fit definition with no new run, and `report` writes the answers up, every number traced to the file it came from.
 

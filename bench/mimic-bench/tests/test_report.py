@@ -946,6 +946,7 @@ class TestRefusals(ReportCase):
                 document = self.json_of(self.benchmark)
                 if on_face is None:
                     del document["best"]["on_face"]
+                    del document["settings"]["search"]["domain"]
                 else:
                     document["best"]["on_face"] = on_face
                 path = tmp_path(self) / "benchmark.json"
@@ -963,6 +964,21 @@ class TestRefusals(ReportCase):
                 self.assertEqual(len(lines), 1 if recorded else 0)
                 if label == "both faces":
                     self.assertIn(f"`{names[0]}` (lower), `{names[1]}` (upper)", lines[0])
+
+    def test_known_bad_a_null_on_face_is_refused(self):
+        """A stored ``best.on_face`` that is not an object of lower, upper or null is refused,
+        exit 1, naming the field; nothing is written."""
+        document = self.json_of(self.benchmark)
+        document["best"]["on_face"] = None
+        path = tmp_path(self) / "benchmark.json"
+        path.write_text(json.dumps(document, indent=2) + "\n")
+        out = tmp_path(self) / "report"
+        status, _, err = self.report_main(
+            out, "--region", str(self.region), "--benchmark", str(path)
+        )
+        self.assertEqual(status, 1, err)
+        self.assertIn("best.on_face", err)
+        self.assertFalse(out.exists())
 
     def region_copy(self, name: str, change=None, chain=None) -> Path:
         """A copy of the region directory whose ``posterior.json`` is changed by ``change`` (a

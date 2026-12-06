@@ -1101,8 +1101,8 @@ class BenchmarkCase(unittest.TestCase):
 
     FREE = 2
     """The fixture region's free parameters (:func:`write_region_directory`'s ``free``): the
-    other eleven are held at 0.5, so a polish iteration's repair batch holds at most four points
-    and its ladder four, and the tests' benchmarks stay quick."""
+    other eleven are held at 0.5 in the region's ranges. A search covers the whole unit cube, so
+    they do not limit it: every polish is over all thirteen parameters."""
 
     @staticmethod
     def cube(region):
@@ -1465,7 +1465,7 @@ class TestBenchmarkCommand(BenchmarkCase):
         """Three searches of 3 particles and 2 batches, each polishing one start for one
         iteration: 18 swarm evaluations in six proposed sets named sw-<g>-s<seed>-gNN and the
         polishes' in sets sw-<p>-s<seed>-k1-pNN, every evaluation a stored, verified run reduced
-        under the spec's reducer set, every row inside the region's box at its SubSteps;
+        under the spec's reducer set, every row inside the unit cube at its SubSteps;
         benchmark.json holds every identity, setting and seed and the best run. A second
         invocation runs nothing, stores no new set and rewrites the same bytes."""
         status, out, err = self.main(*self.QUICK)
@@ -2082,7 +2082,7 @@ class TestBenchmarkCommand(BenchmarkCase):
                 benchmark_module, "faces_of", lambda unit, names: real([0.0, 1.0, *unit[2:]], names)
             )
         )
-        status, out, err = self.main(*self.QUICK)
+        status, out, err = self.main(*self.SMALL)
         self.assertEqual(status, 0, err + out)
         [path] = self.benchmark_files()
         on_face = json.loads(path.read_text())["best"]["on_face"]
@@ -2100,12 +2100,12 @@ class TestBenchmarkCommand(BenchmarkCase):
             "search_settings",
             lambda *args: {k: v for k, v in real(*args).items() if k != "domain"},
         ):
-            status, out, err = self.main(*self.QUICK)
+            status, out, err = self.main(*self.SMALL)
         self.assertEqual(status, 0, err + out)
         [old] = self.benchmark_files()
         old_bytes = old.read_bytes()
         self.assertNotIn("domain", json.loads(old_bytes)["settings"]["search"])
-        status, out, err = self.main(*self.QUICK)
+        status, out, err = self.main(*self.SMALL)
         self.assertEqual(status, 0, err + out)
         [new] = [path for path in self.benchmark_files() if path != old]
         self.assertNotEqual(new.parent.name, old.parent.name)
@@ -2966,8 +2966,9 @@ class TestSearchControls(BenchmarkCase):
 
     def test_c7_a_foreign_stored_run_near_a_start_changes_nothing(self):
         """C7. The benchmark from nothing (bytes A); then, in a fresh store, a foreign run stored
-        first (a one-row proposed set at seed 1's first polish start moved by 0.05 of the box in
-        the first free parameter: within the polish's first fit radius, 2 x 0.10 of the box) and
+        first (a one-row proposed set at seed 1's first polish start moved by 0.02 of the unit
+        range, 0.05 of BOX, in the first parameter: within the polish's first fit radius, 2 x 0.10
+        of the unit-cube box) and
         the benchmark run again: the same bytes A, and the foreign run is in no record. Known-bad:
         a polish whose model is fitted on every stored run (its own evaluations, the foreign run
         and every other search's runs within its fit radius) changes seed 1's start 1 polish."""
@@ -3766,6 +3767,19 @@ class TestConfirm(ConfirmCase):
         self.assertEqual(status, 0, err + out)
         self.assertEqual(len(self.confirmations()), 1)
 
+    def test_a_benchmark_without_on_face_and_domain_gives_the_same_best(self):
+        """``confirm`` reads the best point of a file that lacks ``best.on_face`` and
+        ``settings.search.domain`` as it does of one that has them."""
+        path = self.benchmark()
+        document = json.loads(path.read_text())
+        self.assertIn("on_face", document["best"])
+        del document["best"]["on_face"]
+        del document["settings"]["search"]["domain"]
+        best = confirm_module.read_benchmark_best(path, self.spec)
+        path.write_text(json.dumps(document, indent=2) + "\n")
+        same = confirm_module.read_benchmark_best(path, self.spec)
+        self.assertEqual((same.key, same.unit, same.physical), (best.key, best.unit, best.physical))
+
 
 COMMAND_MODULES = {"benchmark", "check", "confirm", "searches"}
 
@@ -3784,19 +3798,6 @@ def command_modules_imported(source: str) -> set[str]:
                 if parts[0] == "mimic_bench":
                     found.update(parts[1:2])
     return found & COMMAND_MODULES
-
-    def test_a_benchmark_without_on_face_and_domain_gives_the_same_best(self):
-        """``confirm`` reads the best point of a file that lacks ``best.on_face`` and
-        ``settings.search.domain`` as it does of one that has them."""
-        path = self.benchmark()
-        document = json.loads(path.read_text())
-        self.assertIn("on_face", document["best"])
-        del document["best"]["on_face"]
-        del document["settings"]["search"]["domain"]
-        best = confirm_module.read_benchmark_best(path, self.spec)
-        path.write_text(json.dumps(document, indent=2) + "\n")
-        same = confirm_module.read_benchmark_best(path, self.spec)
-        self.assertEqual((same.key, same.unit, same.physical), (best.key, best.unit, best.physical))
 
 
 class TestDesignMappingsOfBenchmarks(ConfirmCase):
@@ -3863,7 +3864,9 @@ class TestDesignMappingsOfBenchmarks(ConfirmCase):
         self.assertEqual(design.mapping, 1)
         self.assertEqual(self.planned_key(design), best.key)
         name = self.spec.parameters.searched[0].name
-        value = best.physical[0] + 1.0  # one ulp could be the other mapping's value
+        # One ulp down: one ulp up is the value mapping 2 gives the first parameter, which
+        # would then be reproduced.
+        value = math.nextafter(best.physical[0], -math.inf)
         moved = dataclasses.replace(best, physical=(value, *best.physical[1:]))
         with self.assertRaises(BenchmarkError) as caught:
             confirm_module.confirm_design(self.spec, moved, "cf-x")
