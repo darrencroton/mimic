@@ -788,8 +788,8 @@ def _identity_document(
     statistics: tuple[FitStatistic, ...],
     cut: float,
     spec: CalibrationSpec,
-    validation: ValidationBlock | None = None,
-    wave_stop_change: float | None = None,
+    validation: ValidationBlock | None,
+    wave_stop_change: float | None,
 ) -> dict[str, Any]:
     """The document the fit-definition identity hashes (see the module docstring)."""
     files, code = _files_and_code(statistics, spec)
@@ -834,26 +834,35 @@ def _parse(raw: Any, source: Path, spec: CalibrationSpec) -> FitDefinition:
     cut = _number(raw["implausibility_cut"], "implausibility_cut")
     if cut <= 0:
         raise _Refusal(f"implausibility_cut: must be positive, found {cut!r}")
+
+    def number(value: Any, path: str) -> float:
+        """A finite number; an integer too large for a float is refused, not an OverflowError."""
+        try:
+            return _number(value, path)
+        except OverflowError:
+            raise _Refusal(
+                f"{path}: expected a finite number, found an integer too large"
+            ) from None
+
     validation = None
     if "validation" in raw:  # every refusal names validation.<key>
         block = _mapping(raw["validation"], "validation")
         _check_keys(block, "validation", VALIDATION_KEYS)
         values = {}
-        for key, low, low_open, high in (
-            ("coverage_min", 0.0, True, 1.0),
-            ("false_exclusion_max", 0.0, False, 1.0),
-            ("sharpness_max", 0.0, True, math.inf),
+        for key, inside, wording in (
+            ("coverage_min", lambda v: 0 < v <= 1, "in (0, 1]"),
+            ("false_exclusion_max", lambda v: 0 <= v <= 1, "in [0, 1]"),
+            ("sharpness_max", lambda v: v > 0, "above 0"),
         ):
-            value = _number(block[key], f"validation.{key}")
-            if not ((value > low if low_open else value >= low) and value <= high):
-                interval = f"{'(' if low_open else '['}{low:g}, {high:g}]"
-                raise _Refusal(f"validation.{key}: must be in {interval}, found {value!r}")
+            value = number(block[key], f"validation.{key}")
+            if not inside(value):
+                raise _Refusal(f"validation.{key}: must be {wording}, found {value!r}")
             values[key] = value
         min_runs = _integer(block["min_runs"], "validation.min_runs", minimum=1)
         validation = ValidationBlock(**values, min_runs=min_runs)
     wave_stop_change = None
     if "wave_stop_change" in raw:
-        wave_stop_change = _number(raw["wave_stop_change"], "wave_stop_change")
+        wave_stop_change = number(raw["wave_stop_change"], "wave_stop_change")
         if wave_stop_change <= 0:
             raise _Refusal(f"wave_stop_change: must be positive, found {wave_stop_change!r}")
     document = _identity_document(name, statistics, cut, spec, validation, wave_stop_change)

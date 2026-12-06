@@ -400,6 +400,24 @@ class TestValidationBlock(FitCase):
             with self.subTest(value=value):
                 self.refused({**good_fit(), "wave_stop_change": value}, "wave_stop_change")
 
+    def test_known_bad_an_integer_too_large_for_a_float(self):
+        """A YAML integer of 1 followed by 309 zeros under ``validation.coverage_min``, and its
+        negative under ``wave_stop_change``, are refused naming the key, not raised as an
+        OverflowError."""
+        huge = "1" + "0" * 309
+        criterion = "".join(f"\n  {key}: {value}" for key, value in CRITERION.items())
+        criterion = criterion.replace("coverage_min: 0.9", f"coverage_min: {huge}")
+        for key, extra in (
+            ("validation.coverage_min", f"validation:{criterion}\n"),
+            ("wave_stop_change", f"wave_stop_change: -{huge}\n"),
+        ):
+            with self.subTest(key=key):
+                path = self.write(good_fit(), "fit.yaml")
+                path.write_text(path.read_text() + extra)
+                with self.assertRaises(FitDefinitionError) as caught:
+                    load_fit_definition(path, self.load(fit_spec_raw()))
+                self.assertIn(f"{key}: ", str(caught.exception))
+
     def test_known_bad_a_malformed_block(self):
         """A missing or unknown key, a value out of its range, a boolean and a block that is not a
         mapping each name ``validation.<key>`` (or ``validation``)."""

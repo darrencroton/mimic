@@ -354,6 +354,41 @@ class TestSharpnessAndIntervals(unittest.TestCase):
         marginal = [c["clause"] for c in verdict.clauses if c["marginal"]]
         self.assertEqual(marginal, ["false_exclusion"])
 
+    def test_a_coverage_interval_crossing_its_threshold(self):
+        """Two one-column groups of 256 runs, each run its own cluster, failures |z| = 3 in
+        disjoint runs (so no run is implausible: false exclusion 0 of 256, exact upper end 0.0143).
+        ga covers 236 of 256 = 0.921875: sd sqrt(256 / 255 x (236 x 0.078125^2 + 20 x
+        0.921875^2)) / 256 = 0.016806, so [0.888935, 0.954815]; it passes 0.9 and its lower end is
+        below it: marginal. gb covers 228 of 256 = 0.890625, [0.852317, 0.928933]: it fails 0.9
+        though its interval crosses it, and a failed clause is never marginal. Sharpness
+        sqrt(256 / 180) = 1.193 and sqrt(256 / 252) = 1.008 pass 1.3. The verdict fails, so it is
+        not marginal, and its text names the failed and the marginal clause."""
+        residual = np.zeros((256, 2))
+        residual[:20, 0] = 3.0
+        residual[20:48, 1] = 3.0
+        zeros = np.zeros(2)
+        result = compute_measures(
+            [TargetColumn("a", "ga", "ga", None, 0), TargetColumn("b", "gb", "gb", None, 1)],
+            residual,
+            np.zeros((256, 2)),
+            np.zeros((256, 2)),
+            np.ones((256, 2)),
+            zeros,
+            zeros,
+            zeros,
+            3.0,
+        )
+        ga, gb = result.groups
+        assert_approx(ga.coverage.interval, (0.888935, 0.954815), rel_tol=1e-5)
+        assert_approx(gb.coverage.interval, (0.852317, 0.928933), rel_tol=1e-5)
+        self.assertEqual(result.false_exclusion.count, 0)
+        verdict = judge(result, dataclasses.replace(BLOCK, coverage_min=0.9), ["ga", "gb"], 256)
+        coverage = {c["group"]: c for c in verdict.clauses if c["clause"] == "coverage"}
+        self.assertEqual((coverage["ga"]["passed"], coverage["ga"]["marginal"]), (True, True))
+        self.assertEqual((coverage["gb"]["passed"], coverage["gb"]["marginal"]), (False, False))
+        self.assertEqual((verdict.status, verdict.marginal), ("fail", False))
+        self.assertEqual(verdict.text(), "fail (failed: coverage gb; marginal: coverage ga)")
+
     def test_repeated_run_keys_give_no_interval_and_no_marginal(self):
         """Rows in pairs of one run key are not independent draws: no interval, so the clause is
         never marginal, whether the count passes (7, 12) or fails (20)."""
@@ -892,8 +927,11 @@ class TestValidateCommand(CommandCase):
         )
         measures = document["measures"]
         self.assertEqual([g["group"] for g in measures["groups"]], ["mf", "frac"])
-        for group in measures["groups"]:
-            self.assertEqual((group["pairs"], group["missing"], group["usable"]), (1, 0, False))
+        # frac's snap003 has no held-out value: measured with no pair, so it is missing in frac.
+        for group, missing in zip(measures["groups"], (0, 1), strict=True):
+            self.assertEqual(
+                (group["pairs"], group["missing"], group["usable"]), (1, missing, False)
+            )
             self.assertEqual(group["coverage"]["denominator"], 1)
             self.assertEqual(group["sharpness"]["denominator"], 1)
             self.assertIsNone(group["coverage"]["passed"])
@@ -901,10 +939,16 @@ class TestValidateCommand(CommandCase):
         joint = measures["false_exclusion"]
         self.assertEqual((joint["denominator"], joint["runs_without_value"]), (1, 0))
         self.assertIsNone(joint["passed"])
-        self.assertEqual([c["label"] for c in measures["columns"]], ["[9, 9.1)", "snap004"])
-        self.assertEqual(measures["columns"][1]["sigma_obs"], 0.05)
+        labels = [c["label"] for c in measures["columns"]]
+        self.assertEqual(sorted(labels), sorted(["[9, 9.1)", "snap004", "snap003"]))
+        self.assertEqual(labels[0], "[9, 9.1)")
+        snap004 = measures["columns"][labels.index("snap004")]
+        self.assertEqual(snap004["sigma_obs"], 0.05)
         self.assertEqual(measures["columns"][0]["sigma_disc"], 0.05)
         self.assertIsInstance(measures["columns"][0]["sharpness"], float)
+        # The zero-pair boundary: a dropped column is still reported, with 0 pairs and no sharpness.
+        snap003 = measures["columns"][labels.index("snap003")]
+        self.assertEqual((snap003["pairs"], snap003["missing"], snap003["sharpness"]), (0, 1, None))
         self.assertIsNone(document["thresholds"])
         self.assertIsNone(document["verdict"])
         self.assertIn(
@@ -912,7 +956,7 @@ class TestValidateCommand(CommandCase):
         )
         self.assertIn("masked columns: declared 5, emulated 3, with real data 2", out)
         self.assertIn("group mf: 1 pairs, 0 missing, not usable (fewer than 200 pairs)", out)
-        self.assertIn("group frac: 1 pairs, 0 missing", out)
+        self.assertIn("group frac: 1 pairs, 1 missing", out)
         self.assertIn("false exclusion (joint over 2 columns, cut 3):", out)
         self.assertIn("dropped frac snap003: no held-out run has a value", out)
         self.assertIn(str(self.record_path(identity)), out)
@@ -1005,11 +1049,35 @@ class TestValidateCommand(CommandCase):
             [(c["value"], c["threshold"], c["passed"]) for c in groups], [(1, 200, False)] * 2
         )
         self.assertEqual((runs["value"], runs["threshold"], runs["passed"]), (1, 2, False))
-        self.assertTrue(
-            all(isinstance(c["sharpness"], float) for c in document["measures"]["columns"])
-        )
+        sharpness = {c["label"]: c["sharpness"] for c in document["measures"]["columns"]}
+        self.assertIsInstance(sharpness["[9, 9.1)"], float)
+        self.assertIsInstance(sharpness["snap004"], float)
+        self.assertIsNone(sharpness["snap003"])  # no held-out value: 0 pairs, no clause
         self.assertIn("validation verdict: fail (failed: group mf, group frac", out)
         self.assertIn("runs)", out)
+
+    def test_two_held_out_rows_of_one_run(self):
+        """K5 lists b-0000 and b-0001: two held-out rows, one run key. The runs clause counts 1
+        distinct run, and the joint false exclusion, over rows that are not independent draws,
+        has no interval."""
+        write_store_run(
+            self.store, K5, [("b", "b-0000"), ("b", "b-0001")], stored_k5(), self.identity
+        )
+        identity = self.fitted()
+        fit_path = self.write({**cli_fit(), "validation": CRITERION}, "judged.yaml")
+        status, _, err = self.main(
+            "--emulator", identity, "--validate", "b", "--fit", str(fit_path)
+        )
+        self.assertEqual(status, 0, err)
+        document = strict_json(self.record_path(identity, fit_path=fit_path))
+        self.assertEqual([r["key"] for r in document["held_out"]["runs"]], [K5, K5])
+        joint = document["measures"]["false_exclusion"]
+        self.assertEqual(joint["denominator"], 2)
+        self.assertIsNone(joint["interval"])
+        (runs,) = [c for c in document["verdict"]["clauses"] if c["clause"] == "runs"]
+        self.assertEqual(runs["value"], 1)
+        (clause,) = [c for c in document["verdict"]["clauses"] if c["clause"] == "false_exclusion"]
+        self.assertFalse(clause["marginal"])
 
     def test_records_are_kept_per_fit_and_apart_from_a_legacy_file(self):
         """A legacy ``validation-b.json`` is neither read nor overwritten (bytes and modification
@@ -1080,7 +1148,9 @@ class TestValidateCommand(CommandCase):
             [(c["clause"], c["group"], c["passed"]) for c in document["verdict"]["clauses"]],
             [("group", "mf", False), ("group", "frac", False)],
         )
-        self.assertEqual(document["measures"]["groups"], [])
+        groups = document["measures"]["groups"]
+        self.assertEqual([(g["group"], g["pairs"]) for g in groups], [("mf", 0), ("frac", 0)])
+        self.assertTrue(all(c["sharpness"] is None for c in document["measures"]["columns"]))
 
 
 class TestValidateRefusals(CommandCase):

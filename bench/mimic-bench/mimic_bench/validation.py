@@ -17,7 +17,8 @@ group with fewer is reported, never judged against a threshold.
 Columns. The fit definition's masked columns that validation cannot use are listed with the reason
 (:class:`DroppedColumn`): :data:`NOT_EMULATED` (the emulator has no such column),
 :data:`NOT_SUPPORTED` (the emulator lists it as unsupported, with its reason) or
-:data:`NO_HELD_OUT_VALUE` (no held-out run has a value there). Beside them stand the denominators
+:data:`NO_HELD_OUT_VALUE` (no held-out run has a value there; it is still reported per column,
+with no pair). Beside them stand the denominators
 of the masked columns: *declared* (every masked column), *emulated* (supported by the emulator) and
 *with real data* (emulated, with at least one held-out value). When none is emulated, or none has
 real data, validation is a refused input (:class:`ValidationError`), unless the fit declares a
@@ -120,7 +121,8 @@ FORMAT_VERSION = 2
 """The version of the layout of a validation record, ``validation/<fit identity>/<SET>.json``."""
 
 MIN_GROUP_PAIRS = 200
-"""The pairs a group needs to be usable (judged against a threshold)."""
+"""The pairs a group needs to be usable (judged against a threshold), and a masked column to have
+its sharpness judged."""
 
 COVERAGE_Z = 2.0
 """A pair is covered when ``|z|`` is below this."""
@@ -137,10 +139,10 @@ NO_HELD_OUT_VALUE = "no held-out run has a value"
 class ValidationError(ValueError):
     """A validation that cannot be made as asked: an emulator of another reducer set, a held-out
     run that is a training run, held-out inputs that are not the emulator's, no usable masked
-    column, a held-out set among the training sets, thresholds out of range, a held-out set run by
-    another executable than the emulator's training runs, or a store that no longer shows the
-    emulator's training runs (its training sets read again give other runs, or cannot be read). A
-    refused input (exit 1)."""
+    column when the fit declares no criterion, a held-out set among the training sets, thresholds
+    out of range, a held-out set run by another executable than the emulator's training runs, or a
+    store that no longer shows the emulator's training runs (its training sets read again give
+    other runs, or cannot be read). A refused input (exit 1)."""
 
 
 @dataclass(frozen=True)
@@ -618,7 +620,7 @@ def judge(measures: Measures, block: ValidationBlock, groups: Sequence[str], run
         runs: The distinct held-out run keys.
 
     Returns:
-        The verdict; with no column in ``measures``, only the ``group`` clauses.
+        The verdict; with no pair in ``measures``, only the ``group`` clauses.
     """
     clauses: list[dict[str, Any]] = []
 
@@ -657,7 +659,7 @@ def judge(measures: Measures, block: ValidationBlock, groups: Sequence[str], run
                     group=group,
                     column=column.column.label,
                 )
-    if measures.columns:
+    if any(column.pairs for column in measures.columns):
         joint = measures.false_exclusion
         limit = block.false_exclusion_max
         crosses = joint.interval is not None and joint.interval[1] > limit
@@ -933,10 +935,12 @@ def validate_emulator(
             f"{emulated} emulated masked column(s) of {fit.source}, so there is nothing to "
             "validate"
         )
-    names = [name for name, _, _ in usable]
+    # Every emulated masked column is measured: one without a held-out value has no pair (and its
+    # sharpness is NaN) but is reported beside its drop reason.
+    names = [name for name, _, _ in masked]
     picks = [index[name] for name in names]
     keys = [run.key for run in data.runs]
-    if usable:
+    if masked:
         prediction = emulator.predict(data.X, columns=names)
         measures = compute_measures(
             [data.columns[k] for k in picks],
@@ -945,8 +949,8 @@ def validate_emulator(
             prediction.mean,
             prediction.var_emu,
             prediction.nugget,
-            [sigma for _, sigma, _ in usable],
-            [disc for _, _, disc in usable],
+            [sigma for _, sigma, _ in masked],
+            [disc for _, _, disc in masked],
             fit.implausibility_cut,
             runs=keys,
         )
@@ -1024,7 +1028,18 @@ def report_validation(result: Validation, path: Path, replaced: bool, report: Ca
         state = "usable" if group.usable else f"not usable (fewer than {MIN_GROUP_PAIRS} pairs)"
         report(f"group {group.group}: {group.pairs} pairs, {group.missing} missing, {state}")
         report(f"  coverage |z| < {COVERAGE_Z:g}: {_measure_text(group.coverage, 'pairs')}")
-        report(f"  sharpness (largest column): {_measure_text(group.sharpness, 'pairs')}")
+        widest = max(
+            (c for c in measures.columns if c.column.group == group.group and c.pairs),
+            key=lambda c: c.sharpness,
+            default=None,
+        )
+        if widest is None:
+            report("  sharpness: n/a (no column with a pair)")
+        else:
+            report(
+                f"  sharpness: {widest.sharpness:.3f} (largest column, {widest.column.label}, "
+                f"over its {widest.pairs} pairs)"
+            )
         report(
             "  false exclusion (information): "
             f"{_measure_text(group.false_exclusion, 'runs')}, {group.runs_without_value} runs "
