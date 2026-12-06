@@ -1016,13 +1016,13 @@ def write_region_directory(
     ``region.json`` (the spec file's SHA-256 and current reducer-set identity, SubSteps
     ``substeps``, each parameter's unit range :data:`BOX`, or none when ``empty``; with ``free``,
     only the first ``free`` parameters' ranges are :data:`BOX` and every other one is the single
-    value [0.5, 0.5], a dimension of zero width that the swarm and the polish hold; ``changes``
-    replaces top-level fields), ``posterior-draws.npz`` (``chain`` stored every ``thinning``-th
-    step; by default a chain of 50 steps x 8 walkers uniform in the box, then the inert
-    coordinate's column uniform on [0, 1], drawn after the searched columns so those are the same
-    as without it) and ``posterior.json`` (format 2, recording the region's identities and
-    SHA-256, the draws' SHA-256, the searched parameters, the inert coordinate's name and column
-    and the summary of the whole ``chain`` at ``levels``)."""
+    value [0.5, 0.5], a width that only shapes this record, since a search covers the whole unit
+    cube; ``changes`` replaces top-level fields), ``posterior-draws.npz`` (``chain`` stored every
+    ``thinning``-th step; by default a chain of 50 steps x 8 walkers uniform in the box, then the
+    inert coordinate's column uniform on [0, 1], drawn after the searched columns so those are the
+    same as without it) and ``posterior.json`` (format 2, recording the region's identities and
+    SHA-256, the draws' SHA-256, the searched parameters, the inert coordinate's name and column and
+    the summary of the whole ``chain`` at ``levels``)."""
     names = [parameter.name for parameter in spec.parameters.searched]
     identity = reducer_set_identity(spec, load_mimic_helpers(spec.repo_root))
     ranges = None
@@ -2968,10 +2968,10 @@ class TestSearchControls(BenchmarkCase):
         """C7. The benchmark from nothing (bytes A); then, in a fresh store, a foreign run stored
         first (a one-row proposed set at seed 1's first polish start moved by 0.02 of the unit
         range, 0.05 of BOX, in the first parameter: within the polish's first fit radius, 2 x 0.10
-        of the unit-cube box) and
-        the benchmark run again: the same bytes A, and the foreign run is in no record. Known-bad:
-        a polish whose model is fitted on every stored run (its own evaluations, the foreign run
-        and every other search's runs within its fit radius) changes seed 1's start 1 polish."""
+        of the unit-cube box) and the benchmark run again: the same bytes A, and the foreign run is
+        in no record. Known-bad: a polish whose model is fitted on every stored run (its own
+        evaluations, the foreign run and every other search's runs within its fit radius) changes
+        seed 1's start 1 polish."""
         first, document = self.written()
         start = document["swarms"][0]["polish_starts"][0]
         foreign = [start["unit"][name] for name in document["searched"]]
@@ -3093,7 +3093,7 @@ class TestBenchmarkWithMimic(unittest.TestCase):
     """A real ``benchmark`` with this repository's ``./mimic`` on the test spec's mini-Millennium
     box (skipped, with the reason, where ``./mimic`` is not built for sage16 on mini-Millennium or
     its tree files are absent: the store test's probe): the fixture emulator and region directory
-    of :class:`BenchmarkCase` (two free parameters), three searches of 2 particles and 1 batch,
+    of :class:`BenchmarkCase`, three searches of 2 particles and 1 batch,
     each polishing one start for one iteration. Every polish evaluation is a verified, reduced
     run; each polish's start re-reads its search's best swarm run (the same key, so no new run);
     and the best run's weighted residuals' sum of squares is its recorded score to a relative
@@ -3864,9 +3864,20 @@ class TestDesignMappingsOfBenchmarks(ConfirmCase):
         self.assertEqual(design.mapping, 1)
         self.assertEqual(self.planned_key(design), best.key)
         name = self.spec.parameters.searched[0].name
-        # One ulp down: one ulp up is the value mapping 2 gives the first parameter, which
-        # would then be reproduced.
-        value = math.nextafter(best.physical[0], -math.inf)
+        # A one-ulp neighbour of the recorded value that is also not mapping 2's value for the
+        # point (one ulp from the recorded one here, but which side depends on the platform's
+        # libm), so that neither mapping reproduces it.
+        point = [*best.unit, *searches_module.drawn_substeps(self.spec, best.substeps, 2)]
+        [row] = design_module.proposed_design(
+            self.spec, "cf-x", [point], confirm_module.CONFIRM_INERT_SEED, 2
+        ).rows
+        both = {best.physical[0], float(row.value(name))}
+        [value, *_] = [
+            v
+            for v in (math.nextafter(best.physical[0], d) for d in (math.inf, -math.inf))
+            if v not in both
+        ]
+        self.assertNotIn(value, both)
         moved = dataclasses.replace(best, physical=(value, *best.physical[1:]))
         with self.assertRaises(BenchmarkError) as caught:
             confirm_module.confirm_design(self.spec, moved, "cf-x")
