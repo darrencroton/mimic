@@ -82,6 +82,11 @@ the measures and the verdict, writes them to ``<store>/emulators/<id>/validation
 under the same fit, atomically) and prints them per group with their denominators and the verdict.
 A legacy ``validation-<SET>.json`` beside that directory is never read or written.
 
+Commands that use an emulator state its validation through :func:`emulator_gate`: ``region``,
+``benchmark`` and ``rescore`` refuse (unless ``--allow-unvalidated``) an emulator whose fit declares
+a criterion and which has no passing record under that fit, or any failed one; ``sensitivity``
+lists the records (:func:`recorded_verdicts`) and never refuses.
+
 Usage:
     with StoreLock(spec.store):
         emulator = load_emulator(spec.store, identity)
@@ -92,6 +97,8 @@ Usage:
 
 from __future__ import annotations
 
+import hashlib
+import json
 import math
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -979,10 +986,15 @@ def validate_emulator(
     )
 
 
+def validation_directory(store: Path, emulator: str, fit_identity: str) -> Path:
+    """``<store>/emulators/<id>/validation/<full fit identity>``: the records of one fit."""
+    return Path(store) / EMULATORS / emulator / "validation" / fit_identity
+
+
 def validation_path(store: Path, emulator: str, held_out_set: str, fit_identity: str) -> Path:
     """``<store>/emulators/<id>/validation/<full fit identity>/<SET>.json``: one record per
     held-out set and fit definition, apart from the legacy ``validation-<SET>.json`` files."""
-    return Path(store) / EMULATORS / emulator / "validation" / fit_identity / f"{held_out_set}.json"
+    return validation_directory(store, emulator, fit_identity) / f"{held_out_set}.json"
 
 
 def write_validation(result: Validation, store: Path) -> tuple[Path, bool]:
@@ -992,6 +1004,107 @@ def write_validation(result: Validation, store: Path) -> tuple[Path, bool]:
     replaced = path.exists()
     _write_json(path, result.as_json())
     return path, replaced
+
+
+def _gate_record(path: Path, emulator: str, fit_identity: str) -> dict[str, Any]:
+    """One record under a fit's directory as the gate reads it.
+
+    Raises:
+        ValidationError: If the file is unreadable, not JSON, not a format-2 record of this
+            emulator and fit identity, or its verdict's status is neither ``pass`` nor ``fail``.
+    """
+    try:
+        data = path.read_bytes()
+        document = json.loads(data)
+    except (OSError, ValueError) as exc:
+        raise ValidationError(f"{path}: cannot be read as a validation record ({exc})") from exc
+    fit = document.get("fit_definition") if isinstance(document, dict) else None
+    verdict = document.get("verdict") if isinstance(document, dict) else None
+    if not isinstance(document, dict) or document.get("format_version") != FORMAT_VERSION:
+        raise ValidationError(f"{path}: not a format {FORMAT_VERSION} validation record")
+    if document.get("emulator") != emulator:
+        raise ValidationError(f"{path}: a record of emulator {document.get('emulator')!r}")
+    if not isinstance(fit, dict) or fit.get("identity") != fit_identity:
+        raise ValidationError(f"{path}: a record of another fit definition identity")
+    status = verdict.get("status") if isinstance(verdict, dict) else None
+    if status not in ("pass", "fail"):
+        raise ValidationError(f"{path}: the verdict's status is {status!r}, not pass or fail")
+    return {
+        "set": path.stem,
+        "file": path.name,
+        "sha256": hashlib.sha256(data).hexdigest(),
+        "verdict": status,
+        "marginal": bool(verdict.get("marginal")),
+    }
+
+
+def emulator_gate(
+    store: Path,
+    emulator_id: str,
+    fit: FitDefinition,
+    *,
+    allow_unvalidated: bool = False,
+    report: Callable[[str], None] = print,
+) -> dict[str, Any]:
+    """The validation a command that uses an emulator under ``fit`` states, and refuses without.
+
+    A fit with no ``validation`` block is ``not judged`` and no file is read. Otherwise the
+    records under ``validation/<full fit identity>/`` are read (a legacy ``validation-<SET>.json``
+    never is); the status is ``passed`` when one passes and none fails, so validating on further
+    sets does not admit an emulator that failed one. Any other state is refused, unless
+    ``allow_unvalidated``, which records ``overridden`` and why. The caller holds the store lock.
+
+    Returns:
+        ``{"status", "records": [{"set", "file", "sha256", "verdict", "marginal"}], "reason"}``,
+        ``reason`` ("no record" or "a failed record") only when overridden. One line is reported.
+
+    Raises:
+        ValidationError: If a record is refused, or the emulator has no passing record or a
+            failed one and ``allow_unvalidated`` is not given.
+    """
+    if fit.validation is None:
+        report("emulator validation: not judged (the fit declares no validation criterion)")
+        return {"status": "not judged", "records": []}
+    directory = validation_directory(store, emulator_id, fit.identity)
+    paths = sorted(directory.glob("*.json")) if directory.is_dir() else []
+    records = [_gate_record(path, emulator_id, fit.identity) for path in paths]
+    failed = any(record["verdict"] == "fail" for record in records)
+    if records and not failed:
+        passing = ", ".join(f"{r['file']} (sha256 {r['sha256'][:12]})" for r in records)
+        report(f"emulator validation: passed by {passing}")
+        return {"status": "passed", "records": records}
+    reason = "a failed record" if failed else "no record"
+    if allow_unvalidated:
+        report(f"emulator validation: OVERRIDDEN (--allow-unvalidated): {reason}")
+        return {"status": "overridden", "records": records, "reason": reason}
+    found = ", ".join(f"{r['file']} {r['verdict']}" for r in records) or "none"
+    if failed:
+        remedy = "validating on further sets does not admit it; only --allow-unvalidated runs it"
+    else:
+        remedy = f"run `emulate --emulator {emulator_id} --validate <set> --fit {fit.source}`"
+    raise ValidationError(
+        f"emulator {emulator_id}: fit definition {fit.name!r} ({fit.identity}) declares a "
+        f"validation criterion and the emulator has {reason} under it (records: {found}); {remedy}"
+    )
+
+
+def recorded_verdicts(store: Path, emulator_id: str) -> list[str]:
+    """One line per validation record of an emulator, never refusing: the held-out set, the first
+    12 hex digits of the fit identity (a fit-keyed record) and ``pass``, ``fail`` or ``not
+    judged``. A legacy ``validation-<SET>.json`` has no verdict and is not read."""
+    root = Path(store) / EMULATORS / emulator_id
+    lines = []
+    for path in sorted(root.glob("validation/*/*.json")):
+        try:
+            verdict = json.loads(path.read_bytes()).get("verdict")
+            status = verdict.get("status")
+        except (OSError, ValueError, AttributeError):
+            status = None
+        judged = status if status in ("pass", "fail") else "not judged"
+        lines.append(f"held-out set {path.stem}, fit {path.parent.name[:12]}: {judged}")
+    for path in sorted(root.glob("validation-*.json")):
+        lines.append(f"held-out set {path.stem.removeprefix('validation-')}: not judged")
+    return lines
 
 
 def _measure_text(measure: Measure, what: str) -> str:

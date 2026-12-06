@@ -89,6 +89,7 @@ from mimic_bench.reduction import reducer_set_identity
 from mimic_bench.statistics import StatisticError, load_mimic_helpers
 from mimic_bench.store_files import StoreLock, _write_atomic, _write_json
 from mimic_bench.training import TrainingError, column_id, input_names
+from mimic_bench.validation import recorded_verdicts
 from scipy.linalg import LinAlgError, cholesky
 from scipy.stats import qmc, sobol_indices
 
@@ -844,6 +845,8 @@ def sensitivity_command(
     with StoreLock(store):
         emulator = load_emulator(store, emulator_id)
         check_emulator(spec, emulator)
+        for line in recorded_verdicts(store, emulator_id):
+            report(f"validation: {line}")
         value, conditioned = resolve_substeps(spec, emulator, substeps)
         settings = SensitivitySettings(n=n, draws=draws, seed=seed, substeps=value)
         report(

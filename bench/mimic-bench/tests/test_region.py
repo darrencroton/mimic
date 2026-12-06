@@ -52,7 +52,12 @@ from common import assert_approx, write_proposed_design, write_store_run  # noqa
 from mimic_bench.calibration_spec import load_calibration_spec  # noqa: E402
 from mimic_bench.component_contracts import ObservedColumn, TargetColumn  # noqa: E402
 from mimic_bench.design import SobolDesignError, _from_unit, proposed_design  # noqa: E402
-from mimic_bench.fit_definition import CheckDefinition, FitDefinition, FitStatistic  # noqa: E402
+from mimic_bench.fit_definition import (  # noqa: E402
+    CheckDefinition,
+    FitDefinition,
+    FitStatistic,
+    load_fit_definition,
+)
 from mimic_bench.multi_emulator import (  # noqa: E402
     EMULATOR_JSON,
     EMULATORS,
@@ -94,7 +99,14 @@ from test_target_kinds import (  # noqa: E402
     fit_statistic,
 )
 from test_training import K0, stored_k0  # noqa: E402
-from test_validation import K5, CommandCase, stored_k5  # noqa: E402
+from test_validation import (  # noqa: E402
+    CRITERION,
+    K5,
+    CommandCase,
+    cli_fit,
+    stored_k5,
+    write_gate_record,
+)
 
 U_SUBSTEPS_20 = (math.log10(20) - math.log10(10)) / (math.log10(50) - math.log10(10))
 """SubSteps 20's unit coordinate in [10, 50], as the design maps a run's SubSteps: log10(2) /
@@ -312,7 +324,9 @@ def write_result(spec, fit_, emulator, data, result, name):
     """Write ``result`` to ``<store>/regions/<name>/`` (holding the store lock); return the region
     carrying its file and SHA-256."""
     npz = region_npz_bytes(result)
-    document = region_document(result, spec, fit_, emulator, data, "0" * 64, 0.0)
+    document = region_document(
+        result, spec, fit_, emulator, data, {"status": "not judged", "records": []}, "0" * 64, 0.0
+    )
     Path(spec.store).mkdir(parents=True, exist_ok=True)
     with StoreLock(spec.store):
         path, digest = write_region(Path(spec.store) / REGIONS / name, document, npz)
@@ -724,7 +738,16 @@ class TestWaveRuns(FakeMimicCase):
         self.assertEqual(result.substeps, 10)  # the template's SubSteps
         self.assertGreater(result.count, 5)
         self.store.mkdir(parents=True, exist_ok=True)
-        document = region_document(result, spec, fit_, emulator, data, "0" * 64, 0.0)
+        document = region_document(
+            result,
+            spec,
+            fit_,
+            emulator,
+            data,
+            {"status": "not judged", "records": []},
+            "0" * 64,
+            0.0,
+        )
         with StoreLock(self.store):
             path, digest = write_region(
                 self.store / REGIONS / "disc", document, region_npz_bytes(result)
@@ -998,6 +1021,62 @@ class TestRegionCommand(RegionCommandCase):
         status, _, err = self.region("--seed", "2", "--previous", str(path))
         self.assertEqual(status, 0, err)
         self.assertEqual(len(self.region_files()), 2)
+
+    def test_a_fit_without_a_block_proceeds_and_records_not_judged(self):
+        status, out, err = self.region()
+        self.assertEqual(status, 0, err)
+        self.assertIn("not judged", out)
+        [path] = self.region_files()
+        self.assertEqual(
+            json.loads(path.read_text())["validation"], {"status": "not judged", "records": []}
+        )
+
+
+class TestRegionGate(RegionCommandCase):
+    """A fit that declares a validation criterion: ``region`` needs a passing record under it."""
+
+    def setUp(self):
+        super().setUp()
+        judged = self.write({**cli_fit(), "validation": CRITERION}, "judged.yaml")
+        self.judged = load_fit_definition(judged, self.spec)
+        self.judged_path = judged
+
+    def test_known_bad_no_record_refuses_and_writes_nothing(self):
+        with mock.patch.object(region_module, "region", side_effect=AssertionError("computed")):
+            status, out, err = self.region("--posterior", fit=self.judged_path)
+        self.assertEqual(status, 1, err)
+        self.assertIn(self.emulator_id, err)
+        self.assertIn(self.judged.identity, err)
+        self.assertEqual(self.region_files(), [])
+        self.assertFalse((self.store / LOCK_NAME).exists())
+
+    def test_known_good_a_passing_record_runs_and_is_recorded(self):
+        path = write_gate_record(self.store, self.emulator_id, self.judged, "pass")
+        status, out, err = self.region(fit=self.judged_path)
+        self.assertEqual(status, 0, err)
+        [written] = self.region_files()
+        recorded = json.loads(written.read_text())["validation"]
+        self.assertEqual(recorded["status"], "passed")
+        [entry] = recorded["records"]
+        self.assertEqual(
+            (entry["file"], entry["sha256"], entry["verdict"]),
+            ("b.json", region_module.sha256_bytes(path.read_bytes()), "pass"),
+        )
+        self.assertIn(entry["sha256"][:12], out)
+
+    def test_known_bad_a_failed_record_refuses_unless_allowed(self):
+        write_gate_record(self.store, self.emulator_id, self.judged, "fail")
+        status, _, err = self.region(fit=self.judged_path)
+        self.assertEqual(status, 1, err)
+        self.assertEqual(self.region_files(), [])
+        status, out, err = self.region("--allow-unvalidated", fit=self.judged_path)
+        self.assertEqual(status, 0, err)
+        self.assertIn("OVERRIDDEN", out)
+        [written] = self.region_files()
+        recorded = json.loads(written.read_text())["validation"]
+        self.assertEqual(
+            (recorded["status"], recorded["reason"]), ("overridden", "a failed record")
+        )
 
 
 class TestRegionRefusals(RegionCommandCase):

@@ -319,6 +319,7 @@ def _run_region(args: argparse.Namespace) -> int:
             holdout=args.holdout,
             posterior=posterior_settings(args),
             truth=args.truth,
+            allow_unvalidated=args.allow_unvalidated,
         )
     except REFUSED_INPUT_ERRORS as exc:
         print(f"error: {exc}", file=sys.stderr)
@@ -347,6 +348,7 @@ def _run_benchmark(args: argparse.Namespace) -> int:
             score_fraction=args.score_fraction,
             width_threshold=args.width_threshold,
             r_threshold=args.r_threshold,
+            allow_unvalidated=args.allow_unvalidated,
         )
     except REFUSED_INPUT_ERRORS as exc:
         print(f"error: {exc}", file=sys.stderr)
@@ -410,6 +412,7 @@ def _run_rescore(args: argparse.Namespace) -> int:
             n=args.n,
             seed=args.seed,
             substeps=args.substeps,
+            allow_unvalidated=args.allow_unvalidated,
         )
     except REFUSED_INPUT_ERRORS as exc:
         print(f"error: {exc}", file=sys.stderr)
@@ -474,6 +477,17 @@ def _store_path(text: str) -> str:
     if not text:
         raise argparse.ArgumentTypeError("the store path is empty")
     return text
+
+
+def _add_allow_unvalidated(parser: argparse.ArgumentParser) -> None:
+    """Add ``--allow-unvalidated`` to a stage that refuses an emulator without a passing
+    validation under its fit definition."""
+    parser.add_argument(
+        "--allow-unvalidated",
+        action="store_true",
+        help="run although the fit definition declares a validation criterion and the emulator has "
+        "no passing record under it, or a failed one; the override is recorded in the output",
+    )
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -697,6 +711,7 @@ def build_parser() -> argparse.ArgumentParser:
         "coordinate, to its value in physical units), whose CDF value q is reported on the whole "
         "chain and each half (--posterior only)",
     )
+    _add_allow_unvalidated(region)
     region.set_defaults(handler=_run_region)
 
     bench = stages.add_parser(
@@ -792,6 +807,7 @@ def build_parser() -> argparse.ArgumentParser:
         default=DEFAULT_R_THRESHOLD,
         help=f"a parameter is degenerate above this |r| (default {DEFAULT_R_THRESHOLD:g})",
     )
+    _add_allow_unvalidated(bench)
     bench.set_defaults(handler=_run_benchmark)
 
     check = stages.add_parser(
@@ -863,6 +879,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="the SubSteps value of the region and of the compatible runs (default the "
         "template's)",
     )
+    _add_allow_unvalidated(rescore)
     rescore.set_defaults(handler=_run_rescore)
 
     written = stages.add_parser(

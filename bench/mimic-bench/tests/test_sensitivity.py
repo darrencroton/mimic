@@ -731,6 +731,37 @@ class TestSensitivityCommand(CommandCase):
         self.assertEqual(status, 1, err)
         self.assertIn("are not the spec's", err)
 
+    def test_it_states_each_validation_record_and_never_refuses(self):
+        """A failing record, a passing one under another fit and a legacy file are each one line,
+        the exit status is 0 and the records are as they were."""
+        root = self.store / EMULATORS / self.emulator
+        failing, passing = "a" * 64, "b" * 64
+        for identity, status in ((failing, "fail"), (passing, "pass")):
+            (root / "validation" / identity).mkdir(parents=True)
+            (root / "validation" / identity / "h.json").write_text(
+                json.dumps({"verdict": {"status": status}})
+            )
+        (root / "validation-old.json").write_text('{"format_version": 1}')
+        before = {path: path.read_bytes() for path in sorted(root.rglob("*.json"))}
+        out, _, _ = self.run_ok()
+        lines = [line for line in out.splitlines() if line.startswith("validation: ")]
+        self.assertEqual(
+            sorted(lines),
+            sorted(
+                [
+                    f"validation: held-out set h, fit {failing[:12]}: fail",
+                    f"validation: held-out set h, fit {passing[:12]}: pass",
+                    "validation: held-out set old: not judged",
+                ]
+            ),
+        )
+        for path, data in before.items():
+            self.assertEqual(path.read_bytes(), data)
+
+    def test_an_emulator_without_records_prints_no_validation_line(self):
+        out, _, _ = self.run_ok()
+        self.assertNotIn("validation: ", out)
+
 
 class TestSensitivityRefusals(CommandCase):
     """Each refused input exits 1 with its reason; usage mistakes exit 2."""

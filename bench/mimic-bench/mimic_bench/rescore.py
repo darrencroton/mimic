@@ -62,6 +62,11 @@ is fixed by F2's identity and its content legitimately changes as the store gain
 rerun replaces it. ``rescores/`` is outside the store's manifest (which covers ``runs/`` and
 ``designs/``); the file records the SHA-256 of the spec and fit-definition files.
 
+The emulator's validation is stated and gated, holding the store lock, before any region is
+computed or run scanned (:func:`mimic_bench.validation.emulator_gate`): a fit that declares a
+validation criterion refuses an emulator with no passing record under it or any failed one unless
+``--allow-unvalidated``, and ``rescore.json`` records the result under ``validation``.
+
 Exit status: 0 when ``rescore.json`` is written (no candidate and an empty region included); 1 for
 a refused input (an invalid spec or fit definition, a store that does not exist, an unknown or
 altered emulator, training data whose identity is not the emulator's, ``--substeps`` refused, the
@@ -116,6 +121,7 @@ from mimic_bench.store_inputs import (
     prepare_inputs,
 )
 from mimic_bench.training import RunColumns, TrainingError, run_columns
+from mimic_bench.validation import emulator_gate
 
 FORMAT_VERSION = 1
 """The version of ``rescore.json``'s layout."""
@@ -452,6 +458,7 @@ def rescore_document(
     fit: FitDefinition,
     emulator: Any,
     training_identity: str,
+    validation: Mapping[str, Any],
     result: Region,
     expected: Expected,
     reducer_identity: str,
@@ -460,7 +467,8 @@ def rescore_document(
     runs_after: int,
     best_consistency: Consistency | None,
 ) -> dict[str, Any]:
-    """``rescore.json``'s content (see the module docstring)."""
+    """``rescore.json``'s content (see the module docstring); ``validation`` is the emulator
+    gate's result (:func:`mimic_bench.validation.emulator_gate`)."""
     best = scan.best
     return {
         "format_version": FORMAT_VERSION,
@@ -476,6 +484,7 @@ def rescore_document(
             "implausibility_cut": float(fit.implausibility_cut),
         },
         "emulator": str(emulator.identity),
+        "validation": dict(validation),
         "training": {"identity": training_identity},
         "libraries": {"numpy": np.__version__, "scipy": scipy.__version__},
         "region": _region_json(result),
@@ -527,6 +536,7 @@ def rescore_command(
     seed: int = 0,
     substeps: int | None = None,
     inert: float = DEFAULT_INERT,
+    allow_unvalidated: bool = False,
     report: Callable[[str], None] = print,
 ) -> int:
     """Run ``rescore`` (see the module docstring) and write ``rescore.json``, replacing an earlier
@@ -542,6 +552,9 @@ def rescore_command(
         RegionError: If the region's settings are out of range, the emulator records no training,
             or its training data's identity is not the recorded one.
         EmulatorError: If the emulator is unknown or fails verification.
+        ValidationError: If the fit declares a validation criterion and the emulator has no
+            passing record or a failed one under it, and ``allow_unvalidated`` is not given, or a
+            record is refused (before any region is computed).
         SensitivityError: If the emulator is of another reducer set or inputs, or SubSteps is
             refused.
         TrainingError: If the fit definition has no masked column, or the training sets cannot be
@@ -558,6 +571,9 @@ def rescore_command(
         raise RescoreError(f"{store}: the spec's run store does not exist")
     with StoreLock(store):
         emulator = load_emulator(store, emulator_id)
+        gate = emulator_gate(
+            store, emulator_id, fit, allow_unvalidated=allow_unvalidated, report=report
+        )
         training = emulator_training(spec, store, emulator)
         inputs = prepare_inputs(spec, store / INPUTS_HASH_CACHE)
         identity = reducer_set_identity(spec, inputs.helpers)
@@ -591,6 +607,7 @@ def rescore_command(
             fit,
             emulator,
             training.identity,
+            gate,
             result,
             expected,
             identity,

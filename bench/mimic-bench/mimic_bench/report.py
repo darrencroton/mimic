@@ -1005,6 +1005,15 @@ def _sensitivity_section(w: Writer, inputs: Inputs) -> None:
         )
 
 
+def _validation_line(record: Record | None) -> list[str]:
+    """The emulator validation a document records, as one line (empty for a document without it)."""
+    if record is None:
+        return []
+    found = ", ".join(f"{_code(entry['file'])} {entry['verdict']}" for entry in record["records"])
+    reason = f" ({record['reason']})" if "reason" in record else ""
+    return [f"Emulator validation: {record['status']}{reason}; records: {found or 'none'}.", ""]
+
+
 def _region_section(w: Writer, inputs: Inputs) -> None:
     region = inputs.region
     volume, columns, settings = region["volume"], region["masked_columns"], region["settings"]
@@ -1020,6 +1029,7 @@ def _region_section(w: Writer, inputs: Inputs) -> None:
         f"points), interval {w.pair(volume['interval'], 'region')} "
         f"({_code(volume['interval_method'])}).",
         "",
+        *_validation_line(region.get("validation")),
         f"Denominators: declared columns {w.n(columns['declared'], 'region')}, emulated "
         f"{w.n(columns['emulated'], 'region')}, usable {w.n(columns['usable'], 'region')}.",
         "",
@@ -1123,6 +1133,7 @@ def _benchmark_section(w: Writer, inputs: Inputs, figures: list[str]) -> None:
         f"**{best['label']}**, score {w.n(best['score'], 'benchmark')}; failed runs "
         f"{w.n(document['failed_runs']['count'], 'benchmark')}.",
         "",
+        *_validation_line(document.get("validation")),
     )
     w.table(
         ["parameter", "best value"],

@@ -156,6 +156,7 @@ from test_target_kinds import (  # noqa: E402
     fit_statistic,
     rows_spec_raw,
 )
+from test_validation import CRITERION, write_gate_record  # noqa: E402
 
 VOLUME = 1.0e6
 """The mass function's volume the fixture reductions record (Mpc^3)."""
@@ -2505,6 +2506,79 @@ class TestBenchmarkCommand(BenchmarkCase):
         self.assertEqual(default_size(len(self.spec.parameters.searched)), 18)
         self.assertEqual(len(self.spec.parameters.searched), 13)
         self.assertTrue(re.fullmatch(r"[0-9a-f]{64}", self.emulator))
+
+
+class TestBenchmarkGate(BenchmarkCase):
+    """A fit that declares a validation criterion: ``benchmark`` needs a passing record under it,
+    read when the benchmark starts."""
+
+    def gate_fit(self):
+        """Switch to the fit with a criterion and a region written for it."""
+        self.fit_path.write_text(
+            yaml.safe_dump({**mini_fit(), "validation": CRITERION}, sort_keys=False)
+        )
+        self.fit = load_fit_definition(self.fit_path, self.spec)
+        self.region = write_region_directory(
+            self.store / "regions" / "gated", self.spec, self.fit, self.emulator, free=self.FREE
+        )
+
+    def record(self, status):
+        return write_gate_record(self.store, self.emulator, self.fit, status)
+
+    def assert_nothing_written(self):
+        self.assertEqual(self.benchmark_files(), [])
+        self.assertEqual(self.designs(), {})
+        self.assertEqual(self.runs_logged(), 0)
+
+    def test_a_fit_without_a_block_records_not_judged(self):
+        status, out, err = self.main(*self.SMALL)
+        self.assertEqual(status, 0, err + out)
+        [path] = self.benchmark_files()
+        self.assertEqual(
+            json.loads(path.read_text())["validation"], {"status": "not judged", "records": []}
+        )
+        self.assertIn("not judged", out)
+
+    def test_known_bad_no_record_refuses_before_any_set_or_run(self):
+        self.gate_fit()
+        status, _, err = self.main(*self.SMALL)
+        self.assertEqual(status, 1, err)
+        self.assertIn(self.emulator, err)
+        self.assertIn(self.fit.identity, err)
+        self.assert_nothing_written()
+
+    def test_known_good_a_passing_record_runs_and_is_recorded(self):
+        self.gate_fit()
+        record = self.record("pass")
+        status, out, err = self.main(*self.SMALL)
+        self.assertEqual(status, 0, err + out)
+        [path] = self.benchmark_files()
+        recorded = json.loads(path.read_text())["validation"]
+        self.assertEqual(recorded["status"], "passed")
+        [entry] = recorded["records"]
+        self.assertEqual(
+            (entry["file"], entry["sha256"]), ("b.json", sha256_bytes(record.read_bytes()))
+        )
+
+    def test_known_bad_a_record_replaced_by_a_failing_one_after_the_region_refuses(self):
+        self.gate_fit()
+        self.record("pass")
+        self.record("fail")  # the same set's record, replaced after the region was written
+        status, _, err = self.main(*self.SMALL)
+        self.assertEqual(status, 1, err)
+        self.assert_nothing_written()
+
+    def test_allowing_unvalidated_runs_a_refusal_and_records_the_override(self):
+        self.gate_fit()
+        self.record("fail")
+        status, out, err = self.main(*self.SMALL, "--allow-unvalidated")
+        self.assertEqual(status, 0, err + out)
+        self.assertIn("OVERRIDDEN", out)
+        [path] = self.benchmark_files()
+        recorded = json.loads(path.read_text())["validation"]
+        self.assertEqual(
+            (recorded["status"], recorded["reason"]), ("overridden", "a failed record")
+        )
 
 
 class TestSearchControls(BenchmarkCase):

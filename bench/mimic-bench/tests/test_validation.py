@@ -34,6 +34,7 @@ criterion, the refusals and the usage text are tested.
 
 import contextlib
 import dataclasses
+import hashlib
 import io
 import json
 import math
@@ -75,7 +76,9 @@ from mimic_bench.validation import (  # noqa: E402
     ValidationError,
     clustered_ratio_interval,
     compute_measures,
+    emulator_gate,
     judge,
+    recorded_verdicts,
 )
 from scipy.stats import qmc  # noqa: E402
 from test_extensions import FRACTION_FILE  # noqa: E402
@@ -859,6 +862,23 @@ def cli_fit() -> dict:
     )
 
 
+def write_gate_record(store, emulator_id, fit, status, held_out_set="b", **changes):
+    """A format-2 validation record with the fields the gate reads, for ``fit``, written under the
+    fit's directory; ``changes`` replace top-level fields. Returns its path."""
+    document = {
+        "format_version": 2,
+        "emulator": emulator_id,
+        "held_out_set": held_out_set,
+        "fit_definition": {"identity": fit.identity},
+        "verdict": {"status": status, "marginal": False, "clauses": []},
+        **changes,
+    }
+    path = validation.validation_path(store, emulator_id, held_out_set, fit.identity)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(document))
+    return path
+
+
 class CommandCase(StoreCase):
     """test_training's store with K5 listing b-0001, and a fit definition."""
 
@@ -1454,6 +1474,169 @@ class TestProposedHeldOut(CommandCase):
         status, _, err = self.main("--train", "a", "--validate", "p", "--fit", fit)
         self.assertEqual(status, 1)
         self.assertIn("the store is locked", err)
+
+
+class TestEmulatorGate(CommandCase):
+    """The gate's states under a fit with and without a criterion, and the records it refuses."""
+
+    EMULATOR = "e" * 64
+
+    def setUp(self):
+        super().setUp()
+        self.judged = load_fit_definition(
+            self.write({**cli_fit(), "validation": CRITERION}, "judged.yaml"), self.spec
+        )
+        self.second = load_fit_definition(
+            self.write({**cli_fit(), "validation": {**CRITERION, "min_runs": 3}}, "second.yaml"),
+            self.spec,
+        )
+        self.lines = []
+
+    def gate(self, fit=None, **options):
+        return emulator_gate(
+            self.store, self.EMULATOR, fit or self.judged, report=self.lines.append, **options
+        )
+
+    def record(self, status, fit=None, held_out_set="b", **changes):
+        return write_gate_record(
+            self.store, self.EMULATOR, fit or self.judged, status, held_out_set, **changes
+        )
+
+    def test_a_fit_without_a_block_is_not_judged_and_reads_no_file(self):
+        plain = load_fit_definition(self.fit_path, self.spec)
+        directory = validation.validation_directory(self.store, self.EMULATOR, plain.identity)
+        directory.mkdir(parents=True)
+        (directory / "b.json").write_text("not json")
+        self.assertEqual(self.gate(plain), {"status": "not judged", "records": []})
+        self.assertIn("not judged", self.lines[0])
+
+    def test_a_block_with_no_record_is_refused_naming_the_emulator_and_fit(self):
+        with self.assertRaises(ValidationError) as caught:
+            self.gate()
+        self.assertIn(self.EMULATOR, str(caught.exception))
+        self.assertIn(self.judged.identity, str(caught.exception))
+        self.assertIn("--validate", str(caught.exception))
+        self.assertEqual(self.lines, [])
+
+    def test_a_passing_record_passes_with_its_file_and_sha256(self):
+        path = self.record("pass")
+        result = self.gate()
+        self.assertEqual(result["status"], "passed")
+        self.assertNotIn("reason", result)
+        [entry] = result["records"]
+        self.assertEqual(
+            entry,
+            {
+                "set": "b",
+                "file": "b.json",
+                "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
+                "verdict": "pass",
+                "marginal": False,
+            },
+        )
+        self.assertIn(entry["sha256"][:12], self.lines[0])
+
+    def test_the_same_record_with_a_failed_verdict_is_refused(self):
+        self.record("fail")
+        with self.assertRaises(ValidationError) as caught:
+            self.gate()
+        self.assertIn("b.json fail", str(caught.exception))
+        self.assertIn("--allow-unvalidated", str(caught.exception))
+
+    def test_a_failed_record_beside_a_passing_one_is_refused(self):
+        self.record("pass", held_out_set="b")
+        self.record("fail", held_out_set="c")
+        with self.assertRaises(ValidationError) as caught:
+            self.gate()
+        self.assertIn("c.json fail", str(caught.exception))
+        self.assertIn("b.json pass", str(caught.exception))
+
+    def test_a_passing_record_under_another_fit_does_not_count(self):
+        self.record("pass", fit=self.second)
+        self.assertEqual(self.gate(self.second)["status"], "passed")
+        with self.assertRaises(ValidationError) as caught:
+            self.gate()
+        self.assertIn(self.judged.identity, str(caught.exception))
+
+    def test_allowing_unvalidated_runs_a_refusal_and_records_why(self):
+        none = self.gate(allow_unvalidated=True)
+        self.assertEqual(
+            (none["status"], none["reason"], none["records"]), ("overridden", "no record", [])
+        )
+        self.assertIn("OVERRIDDEN", self.lines[0])
+        self.record("fail")
+        failed = self.gate(allow_unvalidated=True)
+        self.assertEqual((failed["status"], failed["reason"]), ("overridden", "a failed record"))
+        self.assertEqual([r["verdict"] for r in failed["records"]], ["fail"])
+
+    def test_allowing_unvalidated_beside_a_passing_record_is_passed(self):
+        self.record("pass")
+        result = self.gate(allow_unvalidated=True)
+        self.assertEqual(result["status"], "passed")
+        self.assertNotIn("reason", result)
+
+    def test_a_legacy_record_is_not_read_and_not_counted(self):
+        legacy = self.store / EMULATORS / self.EMULATOR / "validation-b.json"
+        legacy.parent.mkdir(parents=True)
+        legacy.write_text('{"format_version": 1, "verdict": {"status": "pass"}}\n')
+        before = legacy.read_bytes()
+        with self.assertRaises(ValidationError) as caught:
+            self.gate()
+        self.assertIn("no record", str(caught.exception))
+        self.assertEqual(legacy.read_bytes(), before)
+
+    def test_a_record_the_gate_cannot_trust_is_refused_naming_the_file(self):
+        other_fit = {"identity": "0" * 64}
+        for label, changes in (
+            ("format_version", {"format_version": 1}),
+            ("emulator", {"emulator": "f" * 64}),
+            ("fit identity", {"fit_definition": other_fit}),
+            ("status", {"verdict": {"status": "indeterminate"}}),
+            ("no verdict", {"verdict": None}),
+        ):
+            with self.subTest(label), self.assertRaises(ValidationError) as caught:
+                path = self.record("pass", **changes)
+                self.gate()
+            self.assertIn(str(path), str(caught.exception))
+        path = self.record("pass")
+        path.write_text("not json")
+        with self.assertRaises(ValidationError) as caught:
+            self.gate()
+        self.assertIn(str(path), str(caught.exception))
+
+    def test_a_record_written_by_validate_is_read_by_the_gate(self):
+        """The real writer's record under a criterion the tiny held-out set cannot meet is a
+        failed verdict, refused; with its status edited to pass it is admitted."""
+        identity = self.fitted()
+        status, _, err = self.main(
+            "--emulator", identity, "--validate", "b", "--fit", str(self.judged.source)
+        )
+        self.assertEqual(status, 0, err)
+        with self.assertRaises(ValidationError):
+            emulator_gate(self.store, identity, self.judged, report=self.lines.append)
+        path = self.record_path(identity, fit_path=self.judged.source)
+        document = json.loads(path.read_text())
+        document["verdict"]["status"] = "pass"
+        path.write_text(json.dumps(document))
+        result = emulator_gate(self.store, identity, self.judged, report=self.lines.append)
+        self.assertEqual(result["status"], "passed")
+
+    def test_recorded_verdicts_lists_every_record_and_never_refuses(self):
+        self.record("fail")
+        self.record("pass", fit=self.second, held_out_set="c")
+        malformed = self.record("pass", fit=self.second, held_out_set="d")
+        malformed.write_text("not json")
+        legacy = self.store / EMULATORS / self.EMULATOR / "validation-z.json"
+        legacy.write_text("{}")
+        lines = recorded_verdicts(self.store, self.EMULATOR)
+        self.assertEqual(len(lines), 4)
+        by_set = {line.split(",")[0]: line for line in lines}
+        self.assertTrue(by_set["held-out set b"].endswith("fail"))
+        self.assertIn(self.judged.identity[:12], by_set["held-out set b"])
+        self.assertTrue(by_set["held-out set c"].endswith("pass"))
+        self.assertTrue(by_set["held-out set d"].endswith("not judged"))
+        self.assertTrue(by_set["held-out set z: not judged"].endswith("not judged"))
+        self.assertEqual(recorded_verdicts(self.store, "0" * 64), [])
 
 
 class TestUsage(CommandCase):

@@ -349,6 +349,15 @@ class TestKnownGood(ReportCase):
         self.assertIn("wrote", self.stdout)
         self.assertTrue((self.out / "report.json").is_file())
 
+    def test_the_recorded_validation_block_is_stated_in_the_region_and_benchmark_sections(self):
+        """The fixture's region and benchmark were made under a fit with no criterion: each
+        records ``not judged`` and the report states it once per section."""
+        for path in (self.region / "region.json", self.benchmark):
+            self.assertEqual(
+                self.json_of(path)["validation"], {"status": "not judged", "records": []}
+            )
+        self.assertEqual(self.markdown.count("Emulator validation: not judged; records: none."), 2)
+
     def test_the_benchmark_and_the_report_classify_the_stored_posterior_alike(self):
         """For the stored posterior, the benchmark's classes (:func:`benchmark.posterior_classes`)
         and the report's (:func:`report.posterior_classes` on the summary its loader keeps, as the
@@ -1246,6 +1255,23 @@ class TestHelpers(unittest.TestCase):
         draws = np.array([[0.2], [0.4]])
         self.assertEqual(shipped_cdf(draws, [0.0]), [0.0])
         self.assertEqual(shipped_cdf(draws, [1.0]), [1.0])
+
+    def test_the_validation_line_states_a_recorded_block_and_is_absent_without_one(self):
+        path = Path("document.json")
+        block = report_module.Record(
+            {
+                "status": "overridden",
+                "reason": "a failed record",
+                "records": [{"file": "b.json", "verdict": "fail"}],
+            },
+            path,
+        )
+        [line, blank] = report_module._validation_line(block)
+        for text in ("overridden", "a failed record", "b.json", "fail"):
+            self.assertIn(text, line)
+        self.assertEqual(blank, "")
+        campaign = report_module.Record({"volume": {}}, path)
+        self.assertEqual(report_module._validation_line(campaign.get("validation")), [])
 
     def test_number_format(self):
         self.assertEqual(_format(3), "3")

@@ -54,4 +54,4 @@ In: running and storing, emulation and its validation, sensitivity, the consiste
 - **Principle 3.** The observation tables' sidecars do not all yet state their conventions (units, the power of h, the IMF, what the errors mean): several record these as "not stated" and none has yet been checked against its paper. In the `sage16` ranges file, `RecycleFraction` and `Yield` still carry a placeholder reason, their ranges not being settled.
 - **Principle 5.** The cost of a question is not yet known before it is paid.
 - **Principle 6.** A store is shared between machines only where the output is shown to be the same, and that is not yet shown across platforms.
-- **Principle 7.** The criterion an emulator must pass is declared in a fit definition and judged by `emulate --validate`, but no later command yet checks it, and the planted-truth control, prediction over a region and comparison of calibrations are not yet commands.
+- **Principle 7.** The planted-truth control, prediction over a region and comparison of calibrations are not yet commands.

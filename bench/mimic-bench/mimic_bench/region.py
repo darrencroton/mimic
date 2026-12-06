@@ -109,6 +109,12 @@ that need the region (empty, too few points) come after it is written. Whether o
 stored, the store's manifest is updated after the attempt; when the wave was refused, a failure
 to update it is reported on stderr and the refusal stands.
 
+The emulator's validation is stated and gated before the sample is computed
+(:func:`mimic_bench.validation.emulator_gate`, holding the store lock, once for ``--posterior``
+too): a fit that declares a validation criterion refuses an emulator with no passing record under
+it or any failed one unless ``--allow-unvalidated``, and ``region.json`` records the result under
+``validation``.
+
 Usage:
     with StoreLock(spec.store):
         emulator = load_emulator(spec.store, identity)
@@ -151,7 +157,7 @@ from mimic_bench.store_designs import (
 )
 from mimic_bench.store_files import DESIGNS, StoreLock, StoreManifest, write_atomic
 from mimic_bench.training import TrainingData, column_id, training_data
-from mimic_bench.validation import NOT_EMULATED, NOT_SUPPORTED, DroppedColumn
+from mimic_bench.validation import NOT_EMULATED, NOT_SUPPORTED, DroppedColumn, emulator_gate
 from scipy.spatial import cKDTree
 from scipy.stats import binomtest, qmc
 
@@ -1171,10 +1177,12 @@ def region_document(
     fit: FitDefinition,
     emulator: Any,
     training: TrainingData,
+    validation: Mapping[str, Any],
     npz_sha256: str,
     wall_seconds: float,
 ) -> dict[str, Any]:
-    """``region.json``'s content (without a change, which the caller adds)."""
+    """``region.json``'s content (without a change, which the caller adds); ``validation`` is the
+    emulator gate's result (:func:`mimic_bench.validation.emulator_gate`)."""
     names = result.names
     columns = result.columns
     labels = [list(column.name) for column in columns.columns]
@@ -1190,6 +1198,7 @@ def region_document(
             "implausibility_cut": result.cut,
         },
         "emulator": emulator.identity,
+        "validation": dict(validation),
         "training": {"identity": training.identity, "sets": list(training.sets)},
         "settings": result.settings(),
         "settings_sha256_12": result.settings_hash(),
@@ -1473,6 +1482,7 @@ def region_command(
     holdout: int | None = None,
     posterior: Any = None,
     truth: Path | None = None,
+    allow_unvalidated: bool = False,
     report: Callable[[str], None] = print,
 ) -> int:
     """Run ``region``: compute, write and print the region; with ``posterior`` (a
@@ -1495,6 +1505,9 @@ def region_command(
             computed).
         TrainingError, SobolDesignError: If the training sets or a wave's set are refused.
         StoreLockedError: If the store is locked.
+        ValidationError: If the fit declares a validation criterion and the emulator has no
+            passing record or a failed one under it, and ``allow_unvalidated`` is not given
+            (before the sample is computed), or a record is refused.
         PosteriorError: If the posterior's settings or truth file are refused (before the sample
             is computed), or the region has too few distinct starts for the walkers, or fewer than
             half keep a drawn inert coordinate (after the sample is computed, before anything is
@@ -1526,6 +1539,9 @@ def region_command(
         if wave is not None:
             check_wave_names(spec, wave)
         emulator = load_emulator(store, emulator_id)
+        gate = emulator_gate(
+            store, emulator_id, fit, allow_unvalidated=allow_unvalidated, report=report
+        )
         training = emulator_training(spec, store, emulator)
     value, _ = resolve_substeps(spec, emulator, substeps)
     if previous_document is not None:
@@ -1548,7 +1564,7 @@ def region_command(
         )
     npz = region_npz_bytes(result)
     document = region_document(
-        result, spec, fit, emulator, training, sha256_bytes(npz), time.monotonic() - started
+        result, spec, fit, emulator, training, gate, sha256_bytes(npz), time.monotonic() - started
     )
     change = None
     if previous_document is not None:

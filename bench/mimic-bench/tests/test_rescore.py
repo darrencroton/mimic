@@ -94,6 +94,7 @@ from mimic_bench.store_inputs import (
 )
 from mimic_bench.training import run_columns  # noqa: E402
 from test_store import raw_mini_spec  # noqa: E402
+from test_validation import CRITERION, write_gate_record  # noqa: E402
 
 TABLE_LINEAR = {"kind": "table_linear", "column": "sigma_phi"}
 SIGMA_DISC = 0.1
@@ -663,6 +664,75 @@ class TestRescore(RescoreCase):
             scan = rescore_module.scan_runs(self.spec, self.store, fit, moved, self.identity)
         self.assertEqual(scan.candidates, ())
         self.assertIn(OTHER_RUN_INPUTS, scan.counts())
+
+    def gated(self, min_runs: int):
+        """F2 with a validation criterion; each ``min_runs`` is its own fit identity (and so its
+        own records and ``rescore.json``)."""
+        path = self.base / f"gated-{min_runs}.yaml"
+        path.write_text(
+            yaml.safe_dump(
+                {**fit_of(CENTRES[1:], 2), "validation": {**CRITERION, "min_runs": min_runs}},
+                sort_keys=False,
+            )
+        )
+        fit = load_fit_definition(path, self.spec)
+        return path, fit, self.store / "rescores" / fit.identity / "rescore.json"
+
+    def rescore_gated(self, path, *arguments):
+        return self.main(
+            *("rescore", "--spec", str(self.spec_path), "--fit", str(path)),
+            *("--emulator", self.emulator, "--n", "256", *arguments),
+        )
+
+    def test_a_fit_without_a_block_records_not_judged(self):
+        self.assertEqual(self.f2["document"]["validation"], {"status": "not judged", "records": []})
+        self.assertIn("not judged", self.f2["out"])
+
+    def test_known_bad_a_block_without_a_passing_record_is_refused_and_writes_nothing(self):
+        path, fit, written = self.gated(2)
+        status, _, err = self.rescore_gated(path)
+        self.assertEqual(status, 1, err)
+        self.assertIn(self.emulator, err)
+        self.assertIn(fit.identity, err)
+        self.assertFalse(written.exists())
+        self.assertEqual(self.runs_logged(), self.logged)
+        write_gate_record(self.store, self.emulator, fit, "fail")
+        status, _, err = self.rescore_gated(path)
+        self.assertEqual(status, 1, err)
+        self.assertFalse(written.exists())
+
+    def test_known_good_a_passing_record_runs_and_is_recorded(self):
+        path, fit, written = self.gated(3)
+        record = write_gate_record(self.store, self.emulator, fit, "pass")
+        status, out, err = self.rescore_gated(path)
+        self.assertEqual(status, 0, err)
+        recorded = json.loads(written.read_text())["validation"]
+        self.assertEqual(recorded["status"], "passed")
+        [entry] = recorded["records"]
+        self.assertEqual(
+            (entry["file"], entry["sha256"]), ("b.json", sha256_bytes(record.read_bytes()))
+        )
+        self.assertIn(entry["sha256"][:12], out)
+
+    def test_a_passing_record_under_another_fit_does_not_count(self):
+        path, fit, _ = self.gated(4)
+        other_path, other, written = self.gated(5)
+        write_gate_record(self.store, self.emulator, fit, "pass")
+        status, _, err = self.rescore_gated(other_path)
+        self.assertEqual(status, 1, err)
+        self.assertIn(other.identity, err)
+        self.assertFalse(written.exists())
+
+    def test_allowing_unvalidated_runs_a_refusal_and_records_the_override(self):
+        path, _, written = self.gated(6)
+        status, out, err = self.rescore_gated(path, "--allow-unvalidated")
+        self.assertEqual(status, 0, err)
+        self.assertIn("OVERRIDDEN", out)
+        recorded = json.loads(written.read_text())["validation"]
+        self.assertEqual(
+            (recorded["status"], recorded["reason"], recorded["records"]),
+            ("overridden", "no record", []),
+        )
 
 
 if __name__ == "__main__":

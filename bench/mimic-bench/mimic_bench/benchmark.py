@@ -295,6 +295,12 @@ unchanged; 2 when the run fails, has no reduction or cannot be read or compared,
 between the steps or the run command refuses the set after it is stored, an input changes, or the
 run is interrupted (the set and run stored remain and are reused).
 
+``benchmark`` states the emulator's validation and gates it before any set is stored
+(:func:`mimic_bench.validation.emulator_gate`, read when the command starts, not taken from the
+region): a fit that declares a validation criterion refuses an emulator with no passing record
+under it or any failed one unless ``--allow-unvalidated``, and ``benchmark.json`` records the
+result under ``validation``.
+
 Usage:
     status = benchmark_command(spec_path, repo_root, fit_path, emulator_id, region_dir)
     status = check_command(spec_path, repo_root, check_path, run_key=key)
@@ -377,6 +383,7 @@ from mimic_bench.store_files import StoreError, StoreLock, _write_atomic
 from mimic_bench.store_inputs import run_time_inputs
 from mimic_bench.swarm import START_RULE_VERSION
 from mimic_bench.training import run_columns
+from mimic_bench.validation import emulator_gate
 
 
 def _check_reducer(where: str, recorded: Any, reducer_identity: str) -> None:
@@ -603,6 +610,7 @@ def benchmark_document(
     spec: CalibrationSpec,
     fit: FitDefinition,
     emulator: str,
+    validation: Mapping[str, Any],
     region: RegionRecord,
     posterior: PosteriorRecord,
     reducer_identity: str,
@@ -615,7 +623,8 @@ def benchmark_document(
     agreed: Agreement,
 ) -> dict[str, Any]:
     """``benchmark.json``'s content (deterministic in its inputs; see the module docstring): each
-    input file by its :func:`canonical_spelling` beside its SHA-256."""
+    input file by its :func:`canonical_spelling` beside its SHA-256; ``validation`` is the emulator
+    gate's result (:func:`mimic_bench.validation.emulator_gate`)."""
     names = region.names
     failed = [point for swarm in swarms for point in swarm.failed]
 
@@ -634,6 +643,7 @@ def benchmark_document(
             "implausibility_cut": float(fit.implausibility_cut),
         },
         "emulator": emulator,
+        "validation": dict(validation),
         "region": {
             "file": spelled(region.path),
             "sha256": region.sha256,
@@ -699,6 +709,7 @@ def benchmark_command(
     width_threshold: float = DEFAULT_WIDTH_THRESHOLD,
     r_threshold: float = DEFAULT_R_THRESHOLD,
     schedule: str = LOCKSTEP,
+    allow_unvalidated: bool = False,
     report: Callable[[str], None] = print,
 ) -> int:
     """Run ``benchmark`` (see the module docstring): three searches in lockstep rounds, each a
@@ -719,6 +730,9 @@ def benchmark_command(
             region's emulator is stale under the current code (:func:`check_emulator_current`;
             all before any run).
         EmulatorError: If the emulator is unknown or fails verification.
+        ValidationError: If the fit declares a validation criterion and the emulator has no
+            passing record or a failed one under it, and ``allow_unvalidated`` is not given, or a
+            record is refused (before any run).
         PosteriorError: If the posterior's levels lack the 68% or 90% interval.
         StoreLockedError: If the store is locked before any set is stored.
         BenchmarkStopped: If a round stops after a set is stored, or a step after the searches is
@@ -738,6 +752,10 @@ def benchmark_command(
     with StoreLock(store):
         # The region's own refusals first: they need no built Mimic.
         region, posterior = load_region_inputs(Path(region_dir), spec, fit, emulator_id)
+        # Read now, not taken from the region: a validation that failed since refuses the benchmark.
+        gate = emulator_gate(
+            store, emulator_id, fit, allow_unvalidated=allow_unvalidated, report=report
+        )
         keys = planned_keys(spec)
         identity = keys["reducer_set_identity"]
         check_region_reducer(region, identity)
@@ -817,6 +835,7 @@ def benchmark_command(
             spec,
             fit,
             emulator_id,
+            gate,
             region,
             posterior,
             identity,
@@ -840,6 +859,7 @@ def _finish(
     spec,
     fit,
     emulator_id,
+    gate,
     region,
     posterior,
     identity,
@@ -875,6 +895,7 @@ def _finish(
         spec,
         fit,
         emulator_id,
+        gate,
         region,
         posterior,
         identity,
