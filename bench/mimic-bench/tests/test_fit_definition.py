@@ -5,13 +5,15 @@ The fixture spec is ``test_reduction``'s, with its binned median compared with t
 ``fixobjects`` (min_count 3), its rate density with ``fixdens_err`` (two summable error columns),
 its second mass function held back and its mass density without a target. The identity is shown to
 be stable, and to change with a table's bytes, its sidecar's, the spec's target block and the
-definition itself. The shipped ``specs/sage16-fit-core.yaml`` loads against the shipped spec, and
-the shipped spec's three held-back statistics cannot enter a fit.
+definition itself. The optional ``validation`` block and ``wave_stop_change`` parse, enter the
+identity only when declared, and are refused naming their key when malformed. The shipped
+``specs/sage16-fit-core.yaml`` loads against the shipped spec, and the shipped spec's three
+held-back statistics cannot enter a fit.
 
 Check definitions (:func:`~mimic_bench.fit_definition.load_check_definition`) are shown keeping
-every matched row as its own point, refusing a fitted statistic, a weight, a cut and a masked point
-without a finite sigma; the shipped ``specs/sage16-check-heldback.yaml`` loads against the shipped
-spec, its values checked by hand against the tables.
+every matched row as its own point, refusing a fitted statistic, a weight, a cut, a validation block
+and a masked point without a finite sigma; the shipped ``specs/sage16-check-heldback.yaml`` loads
+against the shipped spec, its values checked by hand against the tables.
 """
 
 import math
@@ -33,6 +35,7 @@ from mimic_bench.fit_definition import (  # noqa: E402
     CENTRE_TOLERANCE,
     CheckDefinition,
     FitDefinitionError,
+    ValidationBlock,
     load_check_definition,
     load_fit_definition,
 )
@@ -366,6 +369,64 @@ class TestRefusals(FitCase):
         self.assertEqual([e.sigma for e in fit.observed("mf")], [0.1])
 
 
+CRITERION = {"coverage_min": 0.9, "false_exclusion_max": 0.05, "sharpness_max": 1.3, "min_runs": 50}
+"""A complete validation block."""
+
+
+class TestValidationBlock(FitCase):
+    """The optional ``validation`` block and ``wave_stop_change``: parsed, in the identity only when
+    declared, and refused naming the key at fault."""
+
+    def test_known_good_each_key_parses_and_moves_the_identity(self):
+        """The block and ``wave_stop_change`` each give another identity whose document holds
+        them; a definition with neither holds neither key."""
+        base = self.fit(fit_spec_raw(), good_fit())
+        self.assertIsNone(base.validation)
+        self.assertIsNone(base.wave_stop_change)
+        self.assertNotIn("validation", base.identity_document["definition"])
+        self.assertNotIn("wave_stop_change", base.identity_document["definition"])
+        judged = self.fit(fit_spec_raw(), {**good_fit(), "validation": CRITERION})
+        self.assertEqual(judged.validation, ValidationBlock(0.9, 0.05, 1.3, 50))
+        self.assertEqual(judged.identity_document["definition"]["validation"], CRITERION)
+        stopping = self.fit(fit_spec_raw(), {**good_fit(), "wave_stop_change": 0.1})
+        self.assertEqual(stopping.wave_stop_change, 0.1)
+        self.assertNotIn("validation", stopping.identity_document["definition"])
+        self.assertEqual(stopping.identity_document["definition"]["wave_stop_change"], 0.1)
+        identities = {base.identity, judged.identity, stopping.identity}
+        self.assertEqual(len(identities), 3)
+
+    def test_known_bad_wave_stop_change(self):
+        for value in (0, -0.1, True, "0.1"):
+            with self.subTest(value=value):
+                self.refused({**good_fit(), "wave_stop_change": value}, "wave_stop_change")
+
+    def test_known_bad_a_malformed_block(self):
+        """A missing or unknown key, a value out of its range, a boolean and a block that is not a
+        mapping each name ``validation.<key>`` (or ``validation``)."""
+        cases = [({k: v for k, v in CRITERION.items() if k != key}, key) for key in CRITERION]
+        cases += [({**CRITERION, "extra": 1}, "extra")]
+        for key, value in (
+            ("coverage_min", 0),
+            ("coverage_min", 1.2),
+            ("false_exclusion_max", 1.2),
+            ("false_exclusion_max", -0.1),
+            ("sharpness_max", 0),
+            ("min_runs", 0),
+            ("min_runs", 1.5),
+        ):
+            cases.append(({**CRITERION, key: value}, key))
+        cases += [({**CRITERION, key: True}, key) for key in CRITERION]
+        for block, key in cases:
+            with self.subTest(block=block):
+                self.refused({**good_fit(), "validation": block}, f"validation.{key}")
+        self.refused({**good_fit(), "validation": [0.9]}, "validation")
+        edges = {**CRITERION, "coverage_min": 1, "false_exclusion_max": 0, "min_runs": 1}
+        self.assertEqual(
+            self.fit(fit_spec_raw(), {**good_fit(), "validation": edges}).validation,
+            ValidationBlock(1.0, 0.0, 1.3, 1),
+        )
+
+
 class TestAmbiguousCentre(TargetCase):
     def test_known_bad_a_centre_matching_two_bins_is_refused(self):
         """Edges [0, 1e-6, 2e-6, 3e-6] (an analytic target, so declared in model coordinates)
@@ -680,6 +741,10 @@ class TestCheckDefinition(FitCase):
         self.assert_check_refused(
             rows_spec_raw(), check, "implausibility_cut: a check definition takes no"
         )
+
+    def test_known_bad_a_validation_block_is_refused(self):
+        check = {**self.good_check(), "validation": CRITERION}
+        self.assert_check_refused(rows_spec_raw(), check, "validation: unknown key")
 
     def test_known_bad_a_fit_and_a_check_definition_are_not_interchangeable(self):
         """A fit definition's file is refused as a check definition (its weight), and a check

@@ -178,7 +178,7 @@ CODE_TABLE = (
         "fit_definition.py",
         (FIT,),
         "7b23d20fbc9a4b230facbf0ee202d6e9647c9906f4e55a6e3e85b57d95770492",
-        "6bca06ed4fab61a548191fab825a26280738c0fad4bdcf7675b698c59b6b9112",
+        "c9068ae9e05e4cf7d596817d365141dc1c198cf5c29c7a0c684572ac22ba9ef6",
     ),
     CodeFile(
         f"{_BENCH}/target_kinds.py",

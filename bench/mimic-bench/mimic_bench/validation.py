@@ -19,15 +19,18 @@ Columns. The fit definition's masked columns that validation cannot use are list
 :data:`NOT_SUPPORTED` (the emulator lists it as unsupported, with its reason) or
 :data:`NO_HELD_OUT_VALUE` (no held-out run has a value there). Beside them stand the denominators
 of the masked columns: *declared* (every masked column), *emulated* (supported by the emulator) and
-*with real data* (emulated, with at least one held-out value). When none has real data, validation
-is a refused input (:class:`ValidationError`).
+*with real data* (emulated, with at least one held-out value). When none is emulated, or none has
+real data, validation is a refused input (:class:`ValidationError`), unless the fit declares a
+criterion: the record then holds a failed verdict (below).
 
 With, for pair (run r, column k), the emulator's mean ``mu``, latent variance ``var_emu`` and
 nugget at r's own parameter point, the held-out value ``y`` and its own noise variance ``V``, and
 the predictive variance ``s^2 = var_emu + nugget + V``:
 
 * (i) coverage, per group: the fraction of pairs with ``|z| < 2`` (:data:`COVERAGE_Z`),
-  ``z = (y - mu) / s``; denominator the group's pairs.
+  ``z = (y - mu) / s``; denominator the group's pairs. Its 95% interval is run-clustered
+  (:func:`clustered_ratio_interval`; the pairs of one run key are one cluster, since they are
+  correlated), None below two runs.
 * (ii) false exclusion, joint over every usable masked column of the fit definition: the fraction
   of held-out runs whose own parameter point is implausible when the run's own values are the
   observations. Column k's implausibility is ``I_k = |mu_k - y_k| / sqrt(var_emu_k + nugget_k +
@@ -37,17 +40,32 @@ the predictive variance ``s^2 = var_emu + nugget + V``:
   ``sigma_disc_k`` the fit definition's. A run is implausible when the second-largest ``I_k`` over
   its columns with a value is at least the fit definition's ``implausibility_cut`` (with one such
   column, that column's ``I``). Denominator: the runs with at least one such column; a run with
-  none is excluded from (ii) and counted. The same rule within each group is reported per group as
+  none is excluded from (ii) and counted. Its 95% interval is the exact (Clopper-Pearson) interval
+  of the count over the denominator, None when a run key repeats among the eligible rows (the rows
+  are then not independent draws). The same rule within each group is reported per group as
   information only, never judged.
-* (iii) sharpness, per group: the median predictive sd ``s`` over the group's pairs divided by the
-  RMS of ``y - mu`` over them (1 for exact predictive variances that are constant over the group;
-  above 1 overcautious, below 1 overconfident); denominator the group's pairs.
-* per bin (column): its pairs, missing values, failures (``|z| >= 2``) and median predictive sd.
+* (iii) sharpness, per column: ``RMS(s) / RMS(y - mu)`` over the column's pairs (exactly 1 for an
+  exact predictive variance; above 1 overcautious, below 1 overconfident; infinite when every
+  residual is zero, NaN with no pair). A group's sharpness is the largest of its columns', so an
+  overstated column cannot hide behind wide ones; it is descriptive.
+* per bin (column): its pairs, missing values, failures (``|z| >= 2``), median predictive sd and
+  sharpness.
 
-Thresholds are never built in: a caller may pass :class:`Thresholds` (the provisional values of the
-design are 0.88, 0.05 and 1.3, which live with the caller), and each measure then carries a
-pass/fail: coverage passes at or above its threshold, sharpness and the joint false exclusion at
-or below theirs. Without thresholds (the ``emulate`` command passes none) every pass/fail is None.
+No threshold is built in. :func:`compute_measures` judges each measure against the
+:class:`Thresholds` a caller passes (the ``emulate`` command passes none, so every pass/fail of a
+measure is None). The judgment of a validation is its *verdict* (:func:`judge`), made when the fit
+definition declares a ``validation`` criterion
+(:class:`~mimic_bench.fit_definition.ValidationBlock`): per fitted group (the ``Column.group`` of
+the fit's masked columns) a ``group`` clause, failed when no masked column of it is usable or it has
+fewer than :data:`MIN_GROUP_PAIRS` pairs, then for a usable group a ``coverage`` clause (at or above
+``coverage_min``) and a ``sharpness`` clause per masked column with at least :data:`MIN_GROUP_PAIRS`
+pairs (at or below ``sharpness_max``; a column with fewer has its sharpness reported, not judged);
+then the joint ``false_exclusion`` clause (at or below ``false_exclusion_max``) and a ``runs``
+clause (distinct held-out run keys at or above ``min_runs``). The point estimates are judged as
+declared; a passing clause is *marginal* when its interval crosses its threshold, and so is a
+passing verdict with a marginal clause. With no masked column emulated, or none with real data, the
+verdict fails on the ``group`` clauses alone. A fit with no criterion is not judged (the verdict is
+None).
 
 The command side (:func:`validate_command`, ``mimic-bench.py emulate --validate SET --fit F``)
 loads the spec and the fit definition, then, holding the store lock, loads and verifies the
@@ -58,20 +76,23 @@ is read from the store records of the runs of the emulator's recorded training s
 :func:`mimic_bench.training.training_data`, since the emulator file records the sets and runs, not
 the executable; a store whose re-read no longer gives exactly the recorded training runs is
 refused rather than read for other runs' executable), computes
-the measures, writes them to ``<store>/emulators/<id>/validation-<SET>.json`` (replacing an earlier
-validation of the same set, atomically) and prints them per group with their denominators.
+the measures and the verdict, writes them to ``<store>/emulators/<id>/validation/<fit identity>/
+<SET>.json`` (the full fit-definition identity; replacing an earlier validation of the same set
+under the same fit, atomically) and prints them per group with their denominators and the verdict.
+A legacy ``validation-<SET>.json`` beside that directory is never read or written.
 
 Usage:
     with StoreLock(spec.store):
         emulator = load_emulator(spec.store, identity)
         result = validate_emulator(emulator, spec, spec.store, "holdout", fit)
     result.measures.false_exclusion.value, result.measures.groups[0].coverage.denominator
+    result.verdict.status if result.verdict else "not judged"
 """
 
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Callable, Sequence
 
@@ -79,7 +100,7 @@ import numpy as np
 from mimic_bench.calibration_spec import CalibrationSpec, load_calibration_spec
 from mimic_bench.component_contracts import TargetColumn
 from mimic_bench.design import SobolDesignError, sobol_design, spec_set_names
-from mimic_bench.fit_definition import FitDefinition, load_fit_definition
+from mimic_bench.fit_definition import FitDefinition, ValidationBlock, load_fit_definition
 from mimic_bench.multi_emulator import EMULATORS, MultiEmulator, load_emulator
 from mimic_bench.reduction import reducer_set_identity
 from mimic_bench.statistics import StatisticError, load_mimic_helpers
@@ -93,15 +114,19 @@ from mimic_bench.training import (
     column_id,
     training_data,
 )
+from scipy.stats import binomtest
 
-FORMAT_VERSION = 1
-"""The version of the layout of ``validation-<SET>.json``."""
+FORMAT_VERSION = 2
+"""The version of the layout of a validation record, ``validation/<fit identity>/<SET>.json``."""
 
 MIN_GROUP_PAIRS = 200
 """The pairs a group needs to be usable (judged against a threshold)."""
 
 COVERAGE_Z = 2.0
 """A pair is covered when ``|z|`` is below this."""
+
+INTERVAL_Z = 1.96
+"""The normal quantile of the run-clustered coverage interval's 95%."""
 
 NOT_EMULATED = "not emulated (the emulator has no such column)"
 NOT_SUPPORTED = "not supported by the emulator"
@@ -169,6 +194,8 @@ class Measure:
             sharpness.
         threshold: The threshold it was judged against, or None.
         passed: Whether it passed; None when no threshold was passed or it was not judged.
+        interval: Its 95% interval (low, high): run-clustered for a group's coverage, exact for
+            the joint false exclusion; None for another measure or where it is undefined.
     """
 
     value: float
@@ -176,6 +203,7 @@ class Measure:
     count: int | None = None
     threshold: float | None = None
     passed: bool | None = None
+    interval: tuple[float, float] | None = None
 
     def as_json(self) -> dict[str, Any]:
         """The measure as JSON-able data (a non-finite value as null)."""
@@ -185,6 +213,7 @@ class Measure:
             "count": self.count,
             "threshold": self.threshold,
             "passed": self.passed,
+            "interval": None if self.interval is None else [float(end) for end in self.interval],
         }
 
 
@@ -199,6 +228,8 @@ class ColumnReport:
         failures: The pairs with ``|z| >= 2``.
         median_sd: The median predictive sd ``sqrt(var_emu + nugget + V)`` over its pairs (NaN
             when it has none).
+        sharpness: (iii) ``RMS(s) / RMS(y - mu)`` over its pairs (infinite when every residual is
+            zero, NaN when it has none).
         sigma_obs: The target's sigma for the column (through the fit definition's ``observed``).
         sigma_disc: The fit definition's discrepancy sigma for its statistic.
     """
@@ -208,6 +239,7 @@ class ColumnReport:
     missing: int
     failures: int
     median_sd: float
+    sharpness: float
     sigma_obs: float
     sigma_disc: float
 
@@ -221,6 +253,7 @@ class ColumnReport:
             "missing": self.missing,
             "failures": self.failures,
             "median_sd": _finite_or_none(self.median_sd),
+            "sharpness": _finite_or_none(self.sharpness),
             "sigma_obs": self.sigma_obs,
             "sigma_disc": self.sigma_disc,
         }
@@ -236,8 +269,8 @@ class GroupReport:
         pairs: Its pairs (held-out values present).
         missing: Its missing values, excluded and counted.
         usable: Whether it has at least :data:`MIN_GROUP_PAIRS` pairs.
-        coverage: (i) over its pairs.
-        sharpness: (iii) over its pairs.
+        coverage: (i) over its pairs, with its run-clustered interval.
+        sharpness: The largest (iii) of its columns with a pair (descriptive), over its pairs.
         false_exclusion: (ii) within the group, information only (never judged).
         runs_without_value: Held-out runs with no value in the group (left out of its (ii)).
     """
@@ -340,6 +373,43 @@ def _false_exclusion(
     return measure, int(has_value.size - denominator)
 
 
+def clustered_ratio_interval(
+    covered: Sequence[float], totals: Sequence[float]
+) -> tuple[float, tuple[float, float] | None]:
+    """A ratio of clustered counts and its 95% interval.
+
+    Cluster r (a run, whose pairs are correlated) has ``c_r`` of its ``n_r`` pairs counted (covered,
+    say); a cluster with no pair is left out. The ratio is ``p = sum c_r / sum n_r``, its variance
+    the cluster-robust ``R / (R - 1) sum (c_r - p n_r)^2 / (sum n_r)^2`` over the R clusters left,
+    and the interval ``p +/- 1.96 sd`` (:data:`INTERVAL_Z`) clipped to [0, 1].
+
+    Args:
+        covered: ``c_r`` per cluster.
+        totals: ``n_r`` per cluster, the same length.
+
+    Returns:
+        ``p`` (NaN with no pair) and the interval (None below two clusters with a pair).
+
+    Raises:
+        ValueError: If the two are not one-dimensional of one length.
+    """
+    c = np.asarray(covered, dtype=np.float64)
+    n = np.asarray(totals, dtype=np.float64)
+    if c.ndim != 1 or c.shape != n.shape:
+        raise ValueError(f"covered of shape {c.shape}, totals of shape {n.shape}")
+    c, n = c[n > 0], n[n > 0]
+    total = float(n.sum())
+    if not total:
+        return math.nan, None
+    p = float(c.sum()) / total
+    clusters = len(n)
+    if clusters < 2:
+        return p, None
+    variance = clusters / (clusters - 1) * float(np.sum((c - p * n) ** 2)) / total**2
+    half = INTERVAL_Z * math.sqrt(variance)
+    return p, (max(0.0, p - half), min(1.0, p + half))
+
+
 def compute_measures(
     columns: Sequence[TargetColumn],
     Y: Any,
@@ -351,6 +421,8 @@ def compute_measures(
     sigma_disc: Any,
     cut: float,
     thresholds: Thresholds | None = None,
+    *,
+    runs: Sequence[Any] | None = None,
 ) -> Measures:
     """The validation measures of the module docstring, on arrays.
 
@@ -365,11 +437,13 @@ def compute_measures(
         sigma_disc: The discrepancy sigma per column, shape (columns,).
         cut: The implausibility cut (> 0).
         thresholds: The pass/fail thresholds, or None.
+        runs: Each row's run key, which clusters the intervals (None: each row its own run).
 
     Raises:
-        ValueError: If the shapes disagree, the cut is not positive, a term where a value is
-            present is not finite, a variance or sigma is negative, or a predictive variance is
-            not positive (a fault of the caller, not a refused input).
+        ValueError: If the shapes disagree (``runs`` not one key per row among them), the cut is
+            not positive, a term where a value is present is not finite, a variance or sigma is
+            negative, or a predictive variance is not positive (a fault of the caller, not a
+            refused input).
     """
     Y = np.asarray(Y, dtype=np.float64)
     if Y.ndim != 2 or Y.shape[1] != len(columns):
@@ -390,6 +464,11 @@ def compute_measures(
             raise ValueError(f"{name} must be finite and non-negative, found {array}")
     if not (math.isfinite(cut) and cut > 0):
         raise ValueError(f"implausibility cut {cut!r} must be positive")
+    keys = list(range(Y.shape[0])) if runs is None else list(runs)
+    if len(keys) != Y.shape[0]:
+        raise ValueError(f"{len(keys)} run keys for {Y.shape[0]} rows")
+    index_of = {key: r for r, key in enumerate(dict.fromkeys(keys))}
+    cluster = np.array([index_of[key] for key in keys], dtype=np.int64)
     present = np.isfinite(Y)
     V, mean, var_emu = arrays["V"], arrays["mean"], arrays["var_emu"]
     for name, array in (("V", V), ("mean", mean), ("var_emu", var_emu)):
@@ -411,6 +490,11 @@ def compute_measures(
     reports = []
     for k, column in enumerate(columns):
         pairs = int(present[:, k].sum())
+        sharpness = math.nan
+        if pairs:
+            rms_sd = math.sqrt(float(np.mean(total[present[:, k], k])))
+            rms_residual = math.sqrt(float(np.mean(residual[present[:, k], k] ** 2)))
+            sharpness = rms_sd / rms_residual if rms_residual > 0 else math.inf
         reports.append(
             ColumnReport(
                 column=column,
@@ -418,6 +502,7 @@ def compute_measures(
                 missing=int(Y.shape[0] - pairs),
                 failures=int(pairs - covered[:, k].sum()),
                 median_sd=float(np.median(sd[present[:, k], k])) if pairs else math.nan,
+                sharpness=sharpness,
                 sigma_obs=float(per_column["sigma_obs"][k]),
                 sigma_disc=float(per_column["sigma_disc"][k]),
             )
@@ -431,12 +516,12 @@ def compute_measures(
         usable = pairs >= MIN_GROUP_PAIRS
         inside = int(covered[:, index].sum())
         coverage = inside / pairs if pairs else math.nan
-        if pairs:
-            rms = math.sqrt(float(np.mean(residual[:, index][mask] ** 2)))
-            median_sd = float(np.median(sd[:, index][mask]))
-            sharpness = median_sd / rms if rms > 0 else math.inf
-        else:
-            sharpness = math.nan
+        _, interval = clustered_ratio_interval(
+            np.bincount(cluster, weights=covered[:, index].sum(axis=1), minlength=len(index_of)),
+            np.bincount(cluster, weights=mask.sum(axis=1), minlength=len(index_of)),
+        )
+        widths = [reports[k].sharpness for k in index if reports[k].pairs]
+        sharpness = max(widths) if widths else math.nan
         information, without = _false_exclusion(I[:, index], mask, cut, None, judged=False)
         groups.append(
             GroupReport(
@@ -451,6 +536,7 @@ def compute_measures(
                     inside,
                     limits.coverage,
                     _judge(coverage, limits.coverage, at_most=False, judged=usable),
+                    interval,
                 ),
                 sharpness=Measure(
                     sharpness,
@@ -464,6 +550,10 @@ def compute_measures(
             )
         )
     joint, without = _false_exclusion(I, present, cut, limits.false_exclusion, judged=True)
+    eligible = cluster[present.any(axis=1)]  # the rows (ii) is over: independent when distinct
+    if joint.denominator and len(np.unique(eligible)) == len(eligible):
+        exact = binomtest(joint.count, joint.denominator).proportion_ci(method="exact")
+        joint = replace(joint, interval=(float(exact.low), float(exact.high)))
     return Measures(
         groups=tuple(groups),
         false_exclusion=joint,
@@ -472,6 +562,110 @@ def compute_measures(
         implausibility_cut=float(cut),
         thresholds=thresholds,
     )
+
+
+@dataclass(frozen=True)
+class Verdict:
+    """The judgment of a validation against its fit's criterion (:func:`judge`).
+
+    Attributes:
+        status: ``"pass"`` when every clause passed, else ``"fail"``.
+        marginal: Whether it passed with a marginal clause.
+        clauses: Each judged clause in order, as ``{"clause", "group", "column", "value",
+            "threshold", "passed", "marginal"}``: ``clause`` one of ``group`` (value the group's
+            pairs, threshold :data:`MIN_GROUP_PAIRS`), ``coverage``, ``sharpness`` (naming its
+            column's label), ``false_exclusion`` and ``runs`` (value the distinct held-out run
+            keys); ``group`` and ``column`` null where they do not apply; a non-finite value null.
+    """
+
+    status: str
+    marginal: bool
+    clauses: tuple[dict[str, Any], ...]
+
+    def as_json(self) -> dict[str, Any]:
+        """The verdict as JSON-able data."""
+        return {
+            "status": self.status,
+            "marginal": self.marginal,
+            "clauses": [dict(clause) for clause in self.clauses],
+        }
+
+    def text(self) -> str:
+        """The status, then each failed and each marginal clause by name (clause, group, column)."""
+
+        def named(clauses) -> str:
+            return ", ".join(
+                " ".join(str(c[key]) for key in ("clause", "group", "column") if c[key] is not None)
+                for c in clauses
+            )
+
+        failed = named(c for c in self.clauses if not c["passed"])
+        marginal = named(c for c in self.clauses if c["marginal"])
+        parts = ([f"failed: {failed}"] if failed else []) + (
+            [f"marginal: {marginal}"] if marginal else []
+        )
+        return self.status + (f" ({'; '.join(parts)})" if parts else "")
+
+
+def judge(measures: Measures, block: ValidationBlock, groups: Sequence[str], runs: int) -> Verdict:
+    """The verdict of ``measures`` under ``block`` (see the module docstring).
+
+    Args:
+        measures: The validation's measures.
+        block: The fit definition's criterion.
+        groups: The fitted groups (the ``Column.group`` of the fit's masked columns), in order;
+            one absent from ``measures`` fails its ``group`` clause.
+        runs: The distinct held-out run keys.
+
+    Returns:
+        The verdict; with no column in ``measures``, only the ``group`` clauses.
+    """
+    clauses: list[dict[str, Any]] = []
+
+    def add(clause, value, threshold, passed, crosses=False, group=None, column=None) -> None:
+        clauses.append(
+            {
+                "clause": clause,
+                "group": group,
+                "column": column,
+                "value": value if isinstance(value, int) else _finite_or_none(value),
+                "threshold": threshold,
+                "passed": bool(passed),
+                "marginal": bool(passed and crosses),
+            }
+        )
+
+    reports = {report.group: report for report in measures.groups}
+    for group in groups:
+        report = reports.get(group)
+        usable = report is not None and report.usable
+        add("group", report.pairs if report else 0, MIN_GROUP_PAIRS, usable, group=group)
+        if not usable:
+            continue
+        coverage = report.coverage
+        crosses = coverage.interval is not None and coverage.interval[0] < block.coverage_min
+        passed = coverage.value >= block.coverage_min
+        add("coverage", coverage.value, block.coverage_min, passed, crosses, group=group)
+        for column in measures.columns:
+            if column.column.group == group and column.pairs >= MIN_GROUP_PAIRS:
+                passed = column.sharpness <= block.sharpness_max
+                add(
+                    "sharpness",
+                    column.sharpness,
+                    block.sharpness_max,
+                    passed,
+                    group=group,
+                    column=column.column.label,
+                )
+    if measures.columns:
+        joint = measures.false_exclusion
+        limit = block.false_exclusion_max
+        crosses = joint.interval is not None and joint.interval[1] > limit
+        add("false_exclusion", joint.value, limit, joint.value <= limit, crosses)
+        add("runs", runs, block.min_runs, runs >= block.min_runs)
+    status = "pass" if all(clause["passed"] for clause in clauses) else "fail"
+    marginal = status == "pass" and any(clause["marginal"] for clause in clauses)
+    return Verdict(status, marginal, tuple(clauses))
 
 
 @dataclass(frozen=True)
@@ -504,6 +698,7 @@ class Validation:
         declared, emulated, with_real_data: The masked columns' denominators.
         dropped: The masked columns validation cannot use, with their reasons.
         measures: The measures.
+        verdict: The verdict under the fit's criterion, or None when it declares none.
     """
 
     emulator: str
@@ -517,6 +712,7 @@ class Validation:
     with_real_data: int
     dropped: tuple[DroppedColumn, ...]
     measures: Measures
+    verdict: Verdict | None
 
     @property
     def keys(self) -> tuple[str, ...]:
@@ -524,8 +720,8 @@ class Validation:
         return tuple(dict.fromkeys(run.key for run in self.runs))
 
     def as_json(self) -> dict[str, Any]:
-        """``validation-<SET>.json``'s content."""
-        thresholds = self.measures.thresholds
+        """The validation record's content (:func:`validation_path`)."""
+        block = self.fit.validation
         return {
             "format_version": FORMAT_VERSION,
             "emulator": self.emulator,
@@ -555,7 +751,8 @@ class Validation:
                 ],
             },
             "measures": self.measures.as_json(),
-            "thresholds": None if thresholds is None else thresholds.as_json(),
+            "thresholds": None if block is None else block.as_json(),
+            "verdict": None if self.verdict is None else self.verdict.as_json(),
         }
 
 
@@ -655,17 +852,17 @@ def validate_emulator(
     store: Path,
     held_out_set: str,
     fit: FitDefinition,
-    thresholds: Thresholds | None = None,
 ) -> Validation:
     """Validate ``emulator`` on the held-out set's runs through ``fit`` (the caller holds the
-    store lock).
+    store lock), and judge it when ``fit`` declares a criterion.
 
     Raises:
         ValidationError: If the emulator's recorded reducer-set identity differs from the spec's
             current one, the held-out inputs are not the emulator's, a held-out run's key is among
             the emulator's training keys (naming it), the store no longer shows the emulator's
             training runs (:func:`_training_executable`), the held-out runs were made by another
-            executable than its training runs (naming both), or no masked column is usable.
+            executable than its training runs (naming both), or, when ``fit`` declares no
+            criterion, no masked column is usable (with one, that is a failed verdict).
         TrainingError, SobolDesignError: If the held-out set or its data is refused (no usable
             row, or runs of more than one executable, say).
         ExtensionError: If a column transform breaks its contract.
@@ -695,7 +892,7 @@ def validate_emulator(
                 masked.append((name, observed.sigma, statistic.sigma_disc))
     declared = len(masked) + len(dropped)
     emulated = len(masked)
-    if not masked:
+    if not masked and fit.validation is None:
         raise ValidationError(
             f"{fit.source}: none of the fit definition's {declared} masked column(s) is "
             f"supported by emulator {emulator.identity}, so there is nothing to validate"
@@ -730,7 +927,7 @@ def validate_emulator(
             usable.append((name, sigma_obs, sigma_disc))
         else:
             dropped.append(DroppedColumn(*name, NO_HELD_OUT_VALUE))
-    if not usable:
+    if not usable and fit.validation is None:
         raise ValidationError(
             f"held-out set {held_out_set!r}: no held-out run has a value in any of the "
             f"{emulated} emulated masked column(s) of {fit.source}, so there is nothing to "
@@ -738,19 +935,30 @@ def validate_emulator(
         )
     names = [name for name, _, _ in usable]
     picks = [index[name] for name in names]
-    prediction = emulator.predict(data.X, columns=names)
-    measures = compute_measures(
-        [data.columns[k] for k in picks],
-        data.Y[:, picks],
-        data.V[:, picks],
-        prediction.mean,
-        prediction.var_emu,
-        prediction.nugget,
-        [sigma for _, sigma, _ in usable],
-        [disc for _, _, disc in usable],
-        fit.implausibility_cut,
-        thresholds,
-    )
+    keys = [run.key for run in data.runs]
+    if usable:
+        prediction = emulator.predict(data.X, columns=names)
+        measures = compute_measures(
+            [data.columns[k] for k in picks],
+            data.Y[:, picks],
+            data.V[:, picks],
+            prediction.mean,
+            prediction.var_emu,
+            prediction.nugget,
+            [sigma for _, sigma, _ in usable],
+            [disc for _, _, disc in usable],
+            fit.implausibility_cut,
+            runs=keys,
+        )
+    else:  # a failed verdict: no column, every measure undefined
+        nothing = Measure(math.nan, 0, 0)
+        measures = Measures((), nothing, len(keys), (), fit.implausibility_cut, None)
+    verdict = None
+    if fit.validation is not None:
+        groups = dict.fromkeys(
+            observed.column.group for statistic in fit.statistics for observed in statistic.observed
+        )
+        verdict = judge(measures, fit.validation, list(groups), len(set(keys)))
     return Validation(
         emulator=str(emulator.identity),
         held_out_set=held_out_set,
@@ -763,18 +971,20 @@ def validate_emulator(
         with_real_data=len(usable),
         dropped=tuple(dropped),
         measures=measures,
+        verdict=verdict,
     )
 
 
-def validation_path(store: Path, emulator: str, held_out_set: str) -> Path:
-    """``<store>/emulators/<id>/validation-<SET>.json``."""
-    return Path(store) / EMULATORS / emulator / f"validation-{held_out_set}.json"
+def validation_path(store: Path, emulator: str, held_out_set: str, fit_identity: str) -> Path:
+    """``<store>/emulators/<id>/validation/<full fit identity>/<SET>.json``: one record per
+    held-out set and fit definition, apart from the legacy ``validation-<SET>.json`` files."""
+    return Path(store) / EMULATORS / emulator / "validation" / fit_identity / f"{held_out_set}.json"
 
 
 def write_validation(result: Validation, store: Path) -> tuple[Path, bool]:
     """Write ``result`` atomically (the caller holds the store lock); return the path and whether
-    an earlier validation of the same set was replaced."""
-    path = validation_path(store, result.emulator, result.held_out_set)
+    an earlier validation of the same set under the same fit definition was replaced."""
+    path = validation_path(store, result.emulator, result.held_out_set, result.fit.identity)
     replaced = path.exists()
     _write_json(path, result.as_json())
     return path, replaced
@@ -794,7 +1004,8 @@ def _measure_text(measure: Measure, what: str) -> str:
 
 def report_validation(result: Validation, path: Path, replaced: bool, report: Callable) -> None:
     """Print a validation: the held-out runs, the columns, the measures per group with their
-    denominators, the joint false exclusion and the per-bin failures and widths."""
+    denominators, the joint false exclusion, the per-bin failures, widths and sharpness, and the
+    verdict."""
     measures = result.measures
     report(
         f"validation of emulator {result.emulator} on held-out set {result.held_out_set!r} with "
@@ -813,7 +1024,7 @@ def report_validation(result: Validation, path: Path, replaced: bool, report: Ca
         state = "usable" if group.usable else f"not usable (fewer than {MIN_GROUP_PAIRS} pairs)"
         report(f"group {group.group}: {group.pairs} pairs, {group.missing} missing, {state}")
         report(f"  coverage |z| < {COVERAGE_Z:g}: {_measure_text(group.coverage, 'pairs')}")
-        report(f"  sharpness: {_measure_text(group.sharpness, 'pairs')}")
+        report(f"  sharpness (largest column): {_measure_text(group.sharpness, 'pairs')}")
         report(
             "  false exclusion (information): "
             f"{_measure_text(group.false_exclusion, 'runs')}, {group.runs_without_value} runs "
@@ -824,13 +1035,17 @@ def report_validation(result: Validation, path: Path, replaced: bool, report: Ca
         f"{measures.implausibility_cut:g}): {_measure_text(measures.false_exclusion, 'runs')}, "
         f"{measures.runs_without_value} runs without a value excluded"
     )
-    report("per bin (pairs, missing, failures |z| >= 2, median predictive sd):")
+    report("per bin (pairs, missing, failures |z| >= 2, median predictive sd, sharpness):")
     for column in measures.columns:
         width = "n/a" if math.isnan(column.median_sd) else f"{column.median_sd:.4g}"
+        sharpness = "n/a" if math.isnan(column.sharpness) else f"{column.sharpness:.3f}"
         report(
             f"  {column.column.statistic} {column.column.label}: {column.pairs}, "
-            f"{column.missing}, {column.failures}, {width}"
+            f"{column.missing}, {column.failures}, {width}, {sharpness}"
         )
+    verdict = result.verdict
+    judged = verdict.text() if verdict else "not judged (the fit declares no validation criterion)"
+    report(f"validation verdict: {judged}")
     report(f"{'replaced' if replaced else 'wrote'} {path}")
 
 
@@ -874,11 +1089,11 @@ def validate_command(
     held_out_set: str,
     fit_path: Path,
     *,
-    thresholds: Thresholds | None = None,
     report: Callable[[str], None] = print,
 ) -> int:
-    """Run ``emulate --validate``: validate a stored emulator on a held-out set and write and print
-    the measures (see the module docstring). Returns 0.
+    """Run ``emulate --validate``: validate a stored emulator on a held-out set, judge it when the
+    fit definition declares a criterion, and write and print the measures and the verdict (see the
+    module docstring). Returns 0 whatever the verdict.
 
     Raises:
         CalibrationSpecError, MetadataError, ExtensionError: If the spec is refused.
@@ -898,7 +1113,7 @@ def validate_command(
     check_set_name(spec, held_out_set)
     with StoreLock(store):
         emulator = load_emulator(store, emulator_id)
-        result = validate_emulator(emulator, spec, store, held_out_set, fit, thresholds)
+        result = validate_emulator(emulator, spec, store, held_out_set, fit)
         path, replaced = write_validation(result, store)
     report_validation(result, path, replaced, report)
     return 0

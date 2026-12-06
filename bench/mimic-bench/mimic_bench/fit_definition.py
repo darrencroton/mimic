@@ -2,7 +2,7 @@
 
 A fit definition names, for one calibration spec, the statistics a fit compares with their targets,
 the columns of each it uses, how each column's observational error is made and how much each
-statistic counts. It is a YAML mapping with three keys, all required::
+statistic counts. It is a YAML mapping with three required keys and two optional ones::
 
     name: <a name>
     statistics:
@@ -12,6 +12,17 @@ statistic counts. It is a YAML mapping with three keys, all required::
         error_model: {kind: <a registered error model>, <its keys>}
         mask: {columns: [<label>, ...]} | {centres: [<centre>, ...]} | {snapshots: [<snap>, ...]}
     implausibility_cut: <a number > 0>
+    validation:                         # optional; every key required when it is present
+      coverage_min: <a number in (0, 1]>
+      false_exclusion_max: <a number in [0, 1]>
+      sharpness_max: <a number > 0>
+      min_runs: <an integer >= 1>
+    wave_stop_change: <a number > 0>    # optional
+
+``validation`` is the criterion an emulator's validation on held-out runs must meet
+(:mod:`mimic_bench.validation` judges it; :class:`ValidationBlock`). ``wave_stop_change`` is the
+region's wave stopping rule: the relative change of the non-implausible fraction below which a
+further wave is not needed.
 
 ``mask`` names the columns used (:func:`mimic_bench.component_contracts.target_columns`): by
 label (a bin's ``"[lo, hi)"`` of its declared edges, a snapshot's ``"snapNNN"``), by declared bin
@@ -32,17 +43,18 @@ sigma is not finite or is negative (a sparse bootstrap bin, a missing table erro
 column and why.
 
 The identity (:attr:`FitDefinition.identity`) is the SHA-256 of the canonical JSON of the loaded
-definition, each masked column's observed value, sigma and provenance (which holds the target
-block as parsed), the SHA-256 of each table CSV and sidecar the targets read, and the code it
-depends on: the frozen SHA-256 of ``fit_definition.py``, ``target_kinds.py``, ``error_models.py``
-and ``component_contracts.py`` from the table of :mod:`mimic_bench.code_versions` (never read from
-the files), with the fit code version when that is above 1, and the SHA-256 of each extension file
-that registered a target kind, target function or error model it uses, hashed as the spec was
-loaded. So an edit to a table, its sidecar, the spec's target block or such an extension file
-changes it, and so does any edit that changes an observed value or sigma. An edit to one of the
-four files enters the code mapping only through a bump of the fit code version, which the bump rule
-asks for when the edit changes an observed value or sigma; a check definition's identity holds the
-same code mapping, so the bump moves it too.
+definition (``validation`` and ``wave_stop_change`` only when declared, so a definition without them
+has the identity it had before they existed), each masked column's observed value, sigma and
+provenance (which holds the target block as parsed), the SHA-256 of each table CSV and sidecar the
+targets read, and the code it depends on: the frozen SHA-256 of ``fit_definition.py``,
+``target_kinds.py``, ``error_models.py`` and ``component_contracts.py`` from the table of
+:mod:`mimic_bench.code_versions` (never read from the files), with the fit code version when that is
+above 1, and the SHA-256 of each extension file that registered a target kind, target function or
+error model it uses, hashed as the spec was loaded. So an edit to a table, its sidecar, the spec's
+target block or such an extension file changes it, and so does any edit that changes an observed
+value or sigma. An edit to one of the four files enters the code mapping only through a bump of the
+fit code version, which the bump rule asks for when the edit changes an observed value or sigma; a
+check definition's identity holds the same code mapping, so the bump moves it too.
 
 A check definition (:func:`load_check_definition`) is the same format for held-back statistics
 only, judged against a run and never an objective (nothing that scores or searches accepts one)::
@@ -54,7 +66,8 @@ only, judged against a run and never an objective (nothing that scores or search
         error_model: {kind: <a registered error model>, <its keys>}
         mask: <as above>
 
-``weight`` and ``implausibility_cut`` are refused by name, and so is a statistic that is not held
+``weight`` and ``implausibility_cut`` are refused by name (``validation`` and ``wave_stop_change``
+as unknown keys), and so is a statistic that is not held
 back (the converse of the fit definition's rule). A statistic whose target kind has the optional
 ``observed_rows`` capability (:data:`~mimic_bench.component_contracts.OBSERVED_ROWS`, found through
 the registry by attribute) gives one point per table row matched to a masked column, each computed
@@ -118,7 +131,13 @@ from mimic_bench.extensions import COMPONENT_TYPES, ERROR_MODEL, TARGET_KIND, Ex
 from mimic_bench.yaml_loading import CoreSchemaLoader, SpecError
 
 TOP_LEVEL_KEYS = ("name", "statistics", "implausibility_cut")
-"""A fit definition's keys, all required."""
+"""A fit definition's required keys."""
+
+OPTIONAL_TOP_LEVEL_KEYS = ("validation", "wave_stop_change")
+"""A fit definition's optional keys."""
+
+VALIDATION_KEYS = ("coverage_min", "false_exclusion_max", "sharpness_max", "min_runs")
+"""The keys of the ``validation`` block, all required when it is present."""
 
 STATISTIC_KEYS = ("name", "weight", "sigma_disc", "error_model", "mask")
 """The keys of each ``statistics`` entry, all required."""
@@ -158,6 +177,32 @@ class FitStatistic:
 
 
 @dataclass(frozen=True)
+class ValidationBlock:
+    """The criterion an emulator's validation must meet (a fit definition's ``validation``).
+
+    Attributes:
+        coverage_min: The smallest passing coverage of a fitted group, in (0, 1].
+        false_exclusion_max: The largest passing joint false exclusion, in [0, 1].
+        sharpness_max: The largest passing sharpness of a masked column, above 0.
+        min_runs: The fewest distinct held-out runs a validation may rest on, at least 1.
+    """
+
+    coverage_min: float
+    false_exclusion_max: float
+    sharpness_max: float
+    min_runs: int
+
+    def as_json(self) -> dict[str, float | int]:
+        """The block as JSON-able data, keyed as declared."""
+        return {
+            "coverage_min": self.coverage_min,
+            "false_exclusion_max": self.false_exclusion_max,
+            "sharpness_max": self.sharpness_max,
+            "min_runs": self.min_runs,
+        }
+
+
+@dataclass(frozen=True)
 class FitDefinition:
     """A loaded fit definition.
 
@@ -169,6 +214,8 @@ class FitDefinition:
         identity: The SHA-256 described in the module docstring.
         identity_document: The canonical JSON-able document :attr:`identity` hashes.
         spec: The calibration spec it was read against.
+        validation: The declared validation criterion, or None.
+        wave_stop_change: The declared wave stopping rule (> 0), or None.
     """
 
     source: Path
@@ -178,6 +225,8 @@ class FitDefinition:
     identity: str
     identity_document: Mapping[str, Any] = field(compare=False, repr=False)
     spec: CalibrationSpec = field(compare=False, repr=False)
+    validation: ValidationBlock | None = None
+    wave_stop_change: float | None = None
 
     def statistic(self, name: str) -> FitStatistic:
         """The fit's statistic called ``name``.
@@ -735,25 +784,35 @@ def _point_json(entry: ObservedColumn) -> dict[str, Any]:
 
 
 def _identity_document(
-    name: str, statistics: tuple[FitStatistic, ...], cut: float, spec: CalibrationSpec
+    name: str,
+    statistics: tuple[FitStatistic, ...],
+    cut: float,
+    spec: CalibrationSpec,
+    validation: ValidationBlock | None = None,
+    wave_stop_change: float | None = None,
 ) -> dict[str, Any]:
     """The document the fit-definition identity hashes (see the module docstring)."""
     files, code = _files_and_code(statistics, spec)
+    definition: dict[str, Any] = {
+        "name": name,
+        "implausibility_cut": cut,
+        "statistics": [
+            {
+                "name": fit.name,
+                "weight": fit.weight,
+                "sigma_disc": fit.sigma_disc,
+                "error_model": fit.error_model.provenance,
+                "mask": list(fit.mask),
+            }
+            for fit in statistics
+        ],
+    }
+    if validation is not None:
+        definition["validation"] = validation.as_json()
+    if wave_stop_change is not None:
+        definition["wave_stop_change"] = wave_stop_change
     return {
-        "definition": {
-            "name": name,
-            "implausibility_cut": cut,
-            "statistics": [
-                {
-                    "name": fit.name,
-                    "weight": fit.weight,
-                    "sigma_disc": fit.sigma_disc,
-                    "error_model": fit.error_model.provenance,
-                    "mask": list(fit.mask),
-                }
-                for fit in statistics
-            ],
-        },
+        "definition": definition,
         "observed": {
             fit.name: [_point_json(entry) for entry in fit.observed] for fit in statistics
         },
@@ -765,7 +824,7 @@ def _identity_document(
 def _parse(raw: Any, source: Path, spec: CalibrationSpec) -> FitDefinition:
     """Validate a parsed fit definition against ``spec``."""
     raw = _mapping(raw, "the fit definition")
-    _check_keys(raw, "", TOP_LEVEL_KEYS)
+    _check_keys(raw, "", TOP_LEVEL_KEYS, OPTIONAL_TOP_LEVEL_KEYS)
     name = _one_line(raw["name"], "name")
     seen: set[str] = set()
     statistics = tuple(
@@ -775,9 +834,33 @@ def _parse(raw: Any, source: Path, spec: CalibrationSpec) -> FitDefinition:
     cut = _number(raw["implausibility_cut"], "implausibility_cut")
     if cut <= 0:
         raise _Refusal(f"implausibility_cut: must be positive, found {cut!r}")
-    document = _identity_document(name, statistics, cut, spec)
+    validation = None
+    if "validation" in raw:  # every refusal names validation.<key>
+        block = _mapping(raw["validation"], "validation")
+        _check_keys(block, "validation", VALIDATION_KEYS)
+        values = {}
+        for key, low, low_open, high in (
+            ("coverage_min", 0.0, True, 1.0),
+            ("false_exclusion_max", 0.0, False, 1.0),
+            ("sharpness_max", 0.0, True, math.inf),
+        ):
+            value = _number(block[key], f"validation.{key}")
+            if not ((value > low if low_open else value >= low) and value <= high):
+                interval = f"{'(' if low_open else '['}{low:g}, {high:g}]"
+                raise _Refusal(f"validation.{key}: must be in {interval}, found {value!r}")
+            values[key] = value
+        min_runs = _integer(block["min_runs"], "validation.min_runs", minimum=1)
+        validation = ValidationBlock(**values, min_runs=min_runs)
+    wave_stop_change = None
+    if "wave_stop_change" in raw:
+        wave_stop_change = _number(raw["wave_stop_change"], "wave_stop_change")
+        if wave_stop_change <= 0:
+            raise _Refusal(f"wave_stop_change: must be positive, found {wave_stop_change!r}")
+    document = _identity_document(name, statistics, cut, spec, validation, wave_stop_change)
     identity = hashlib.sha256(canonical_json(document).encode("utf-8")).hexdigest()
-    return FitDefinition(source, name, statistics, cut, identity, document, spec)
+    return FitDefinition(
+        source, name, statistics, cut, identity, document, spec, validation, wave_stop_change
+    )
 
 
 # Check definitions: held-back statistics, never an objective.
