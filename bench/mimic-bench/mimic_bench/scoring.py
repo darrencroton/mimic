@@ -11,6 +11,7 @@ from mimic_bench.benchmark_base import CONSISTENT, OUTSIDE, SCORE_NOTE, Benchmar
 from mimic_bench.calibration_spec import CalibrationSpec
 from mimic_bench.component_contracts import Column, ObservedColumn, canonical_json
 from mimic_bench.fit_definition import (
+    ONE_SIDED_NOTE,
     TWO_SIDED,
     CheckDefinition,
     FitDefinition,
@@ -19,15 +20,6 @@ from mimic_bench.fit_definition import (
 )
 from mimic_bench.provenance import sha256_bytes
 from mimic_bench.training import VARIANCE_FLOOR, RunColumns, TrainingError, code_sha256
-
-ONE_SIDED_NOTE = (
-    "A statistic with a sense is a limit: its residual is taken from sided(y - z), max(y - z, 0) "
-    "for upper (the model must not exceed the target) and min(y - z, 0) for lower, so a column on "
-    "the satisfied side or at the target has residual 0 and I 0; a one-sided residual, not a "
-    "censored likelihood"
-)
-"""The sentence appended to a score's, benchmark's or check's rule when a statistic has a
-sense (:func:`mimic_bench.fit_definition.sided`)."""
 
 
 @dataclass(frozen=True)

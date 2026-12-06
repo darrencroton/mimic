@@ -72,6 +72,7 @@ from common import assert_approx  # noqa: E402
 from mimic_bench.calibration_spec import load_calibration_spec  # noqa: E402
 from mimic_bench.component_contracts import ObservedColumn  # noqa: E402
 from mimic_bench.fit_definition import (  # noqa: E402
+    ONE_SIDED_NOTE,
     CheckDefinition,
     FitDefinition,
     FitStatistic,
@@ -89,6 +90,7 @@ from mimic_bench.posterior import (  # noqa: E402
     FORMAT_VERSION,
     INSIDE,
     LENGTH_SHORT,
+    LIKELIHOOD_NOTE,
     MAX_STORED_STEPS,
     MIN_CHAIN_TAUS,
     POSTERIOR_JSON,
@@ -283,13 +285,27 @@ class TestOneSidedLikelihood(AnalyticCase):
         )
         self.training = training(self.inputs, HAND_X, np.asarray(HAND_V)[:, [0, 2]], [C0, C2])
 
-    def log_l(self, sense, alpha):
+    def fit_of(self, sense):
         fit_ = weighted_fit(
             self.spec, [("s", 2.0, 0.2, [(C0, 0.2, 0.1)]), ("t", 0.5, 0.0, [(C2, 2.0, 0.2)])]
         )
         s, t = fit_.statistics
-        fit_ = replace(fit_, statistics=(replace(s, sense=sense), t))
-        return log_likelihood(self.emulator, self.training, fit_, [[alpha, 0.2, 1.0, 0.0]])[0]
+        return replace(fit_, statistics=(replace(s, sense=sense), t))
+
+    def log_l(self, sense, alpha):
+        point = [[alpha, 0.2, 1.0, 0.0]]
+        return log_likelihood(self.emulator, self.training, self.fit_of(sense), point)[0]
+
+    def test_the_ranking_i_is_the_regions_under_a_sense(self):
+        """_terms' second-largest I equals region.implausibility's for the ``upper`` fit, on both
+        sides of the limit."""
+        fit_ = self.fit_of("upper")
+        X = np.array([[alpha, 0.2, 1.0, 0.0] for alpha in (0.0, 0.1, 0.19, 0.2, 0.21, 0.6, 1.0)])
+        columns = usable_columns(fit_, self.emulator, self.training)
+        lookup = NoiseLookup(self.training, columns.columns)
+        terms = _terms(self.emulator, lookup, columns, column_weights(fit_, columns), X)
+        expected = implausibility(self.emulator, self.training, fit_, X).second
+        np.testing.assert_array_equal(terms.second, expected)
 
     def test_known_good_zero_chi2_on_the_satisfied_side_with_ln_s_kept(self):
         beyond = self.AT_LIMIT - 0.5 * 2 * (0.21 - 0.2) ** 2 / 0.15
@@ -2218,20 +2234,26 @@ class TestPosteriorCommand(RegionCommandCase):
 
 
 class TestOneSidedPosteriorCommand(RegionCommandCase):
-    """``region --posterior`` with the wide fit and with frac declared ``upper``: of region.json's
-    usable columns (one of mf's, both of frac's) only frac's carry ``sense``, and posterior.json's
-    settings record the senses; the two-sided fit's carry neither."""
+    """``region --posterior`` with the wide fit, with frac declared ``upper``, and with mf declared
+    ``upper`` but masked only at its two bins the emulator does not support (every column of the
+    sole sensed statistic dropped). Of region.json's usable columns only a sensed statistic's carry
+    ``sense``; posterior.json's settings record the senses of the statistics whose columns entered
+    the likelihood, and its likelihood statement gains the one-sided sentence only then."""
 
     QUICK = ("--ess", "20", "--min-draws", "400", "--max-steps", "300")
 
-    def test_the_senses_are_recorded_only_for_a_sensed_fit(self):
+    def test_the_senses_are_recorded_only_for_statistics_in_the_likelihood(self):
         sensed = wide_fit()
         sensed["statistics"][1]["sense"] = "upper"
+        dropped = wide_fit()
+        dropped["statistics"][0].update(sense="upper", mask={"centres": [9.15, 9.25]})
+        one_sided = f"{LIKELIHOOD_NOTE}. {ONE_SIDED_NOTE}"
         cases = (
-            (self.wide_path, {}, None),
-            (self.write(sensed, "upper.yaml"), {"frac": "upper"}, "upper"),
+            (self.wide_path, [("mf", None)], {}, LIKELIHOOD_NOTE),
+            (self.write(sensed, "upper.yaml"), [("mf", None)], {"frac": "upper"}, one_sided),
+            (self.write(dropped, "dropped.yaml"), [], {}, LIKELIHOOD_NOTE),
         )
-        for fit_path, senses, frac in cases:
+        for fit_path, mf, senses, likelihood in cases:
             with self.subTest(fit=fit_path.name):
                 status, out, err = self.region("--posterior", *self.QUICK, fit=fit_path)
                 self.assertEqual(status, 0, err)
@@ -2243,13 +2265,15 @@ class TestOneSidedPosteriorCommand(RegionCommandCase):
                 ]
                 region_document = json.loads((directory / REGION_JSON).read_text())
                 columns = region_document["masked_columns"]["columns"]
+                frac = senses.get("frac")
                 self.assertEqual(
                     [(c["statistic"], c.get("sense")) for c in columns],
-                    [("mf", None)] + [("frac", frac)] * 2,
+                    mf + [("frac", frac)] * 2,
                 )
-                settings = json.loads((directory / POSTERIOR_JSON).read_text())["settings"]
-                self.assertEqual(settings.get("senses", {}), senses)
-                self.assertEqual("senses" in settings, bool(senses))
+                document = json.loads((directory / POSTERIOR_JSON).read_text())
+                self.assertEqual(document["settings"].get("senses", {}), senses)
+                self.assertEqual("senses" in document["settings"], bool(senses))
+                self.assertEqual(document["likelihood"], likelihood)
 
 
 class TestSearchedSummary(unittest.TestCase):

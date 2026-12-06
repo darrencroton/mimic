@@ -352,7 +352,12 @@ from mimic_bench.benchmark_base import (
 from mimic_bench.calibration_spec import CalibrationSpec, load_calibration_spec
 from mimic_bench.component_contracts import canonical_json
 from mimic_bench.extensions import UnlistableDirectoryError, listed_spelling
-from mimic_bench.fit_definition import TWO_SIDED, FitDefinition, load_fit_definition
+from mimic_bench.fit_definition import (
+    ONE_SIDED_NOTE,
+    TWO_SIDED,
+    FitDefinition,
+    load_fit_definition,
+)
 from mimic_bench.multi_emulator import load_emulator
 from mimic_bench.posterior import (
     CONSTRAINED_LEVEL,
@@ -370,7 +375,6 @@ from mimic_bench.region import (
     read_region_directory,
 )
 from mimic_bench.scoring import (
-    ONE_SIDED_NOTE,
     Consistency,
     Score,
     consistency,

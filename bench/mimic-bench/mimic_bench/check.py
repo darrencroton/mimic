@@ -25,9 +25,15 @@ from mimic_bench.benchmark_base import (
 )
 from mimic_bench.calibration_spec import CalibrationSpec, load_calibration_spec
 from mimic_bench.component_contracts import canonical_json, target_columns
-from mimic_bench.fit_definition import TWO_SIDED, CheckDefinition, load_check_definition, sided
+from mimic_bench.fit_definition import (
+    ONE_SIDED_NOTE,
+    TWO_SIDED,
+    CheckDefinition,
+    load_check_definition,
+    sided,
+)
 from mimic_bench.provenance import sha256_bytes
-from mimic_bench.scoring import ONE_SIDED_NOTE, run_value
+from mimic_bench.scoring import run_value
 from mimic_bench.store import EXIT_OK, read_record
 from mimic_bench.store_files import StoreLock, _write_atomic
 from mimic_bench.store_inputs import changed_run_inputs, describe_run_inputs, run_time_inputs

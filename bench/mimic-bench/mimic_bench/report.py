@@ -1239,8 +1239,9 @@ def _limits(
     w: Writer, entries: Sequence[Record], tag: str, statistic: str | None = None
 ) -> list[str]:
     """The sentence naming each entry that carries ``sense`` (a scored column, or a checked point
-    of ``statistic``), its sense and whether it is satisfied (residual 0) or violated, its residual
-    cited from ``tag``; none without one.
+    of ``statistic``, with its table rows when it records them, so points sharing a label are told
+    apart), its sense and whether it is satisfied (residual 0) or violated, its residual cited from
+    ``tag``; none without one.
 
     Raises:
         ReportError: If a ``sense`` is not ``upper`` or ``lower``.
@@ -1258,6 +1259,10 @@ def _limits(
             verdict = "satisfied" if residual == 0 else "violated"
             status = f"{verdict} (residual {w.n(residual, tag)})"
         column = f"{statistic or entry['statistic']} {entry['label']}"
+        rows = entry.get("rows") if statistic is not None else None
+        if rows is not None:
+            rows = _records(rows, entry.where("rows"))
+            column += f" row{'s' if len(rows) > 1 else ''} {', '.join(str(r) for r in rows)}"
         parts.append(f"{_code(column)} {entry['sense']}, {status}")
     return [f"Limits (one-sided targets): {'; '.join(parts)}.", ""] if parts else []
 

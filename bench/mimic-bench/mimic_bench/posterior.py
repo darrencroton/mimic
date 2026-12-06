@@ -138,7 +138,7 @@ from typing import Any, Callable, Mapping, Sequence
 import numpy as np
 import scipy
 import yaml
-from mimic_bench.fit_definition import TWO_SIDED, FitDefinition, sided
+from mimic_bench.fit_definition import ONE_SIDED_NOTE, TWO_SIDED, FitDefinition, sided
 from mimic_bench.provenance import sha256_bytes
 from mimic_bench.region import (
     GRID,
@@ -1850,8 +1850,10 @@ def posterior_document(
     and the summary. ``searched`` lists the searched parameters; ``inert`` names the inert
     coordinate and its column in the chain (the last); ``sampled`` lists both in the chain's
     order; ``conditioned`` holds only what the posterior conditions (SubSteps when it is an
-    input). ``settings`` holds ``senses``, each statistic's sense the likelihood used, only when
-    a statistic of the fit has one.
+    input). ``settings`` holds ``senses``, the sense of each statistic whose usable columns the
+    likelihood used, and ``likelihood`` gains
+    :data:`mimic_bench.fit_definition.ONE_SIDED_NOTE`, only when one of those statistics has a
+    sense.
 
     Raises:
         RuntimeError: If the summary's last row is not its one inert row (an internal failure:
@@ -1864,7 +1866,7 @@ def posterior_document(
             f"the summary's rows {list(names)} do not end in the one inert coordinate"
         )
     settings = chain.settings.as_json(len(names))
-    senses = {s.name: s.sense for s in prior.fit.statistics if s.sense != TWO_SIDED}
+    senses = {c.column.statistic: c.sense for c in prior.columns.columns if c.sense != TWO_SIDED}
     if senses:
         settings["senses"] = senses
     return {
@@ -1889,7 +1891,7 @@ def posterior_document(
         "settings": settings,
         "levels": list(summary.levels),
         "libraries": {"numpy": np.__version__, "scipy": scipy.__version__},
-        "likelihood": LIKELIHOOD_NOTE,
+        "likelihood": f"{LIKELIHOOD_NOTE}. {ONE_SIDED_NOTE}" if senses else LIKELIHOOD_NOTE,
         "likelihood_noise": PIECEWISE_NOTE,
         "noise_approximation": NEAREST_RUN_NOTE,
         "weights": [

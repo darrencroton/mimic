@@ -886,8 +886,8 @@ class TestLimitSentence(ReportCase):
     def test_the_limit_sentence_names_each_limit_its_sense_and_status(self):
         """Senses written into copies of the stored benchmark and check: smf_z0's first column
         ``upper`` at residual 0 (satisfied), its second ``lower`` at -1.5 (violated); the check's
-        first point ``upper`` at 2 (violated). The fixture's own two-sided report has no such
-        sentence."""
+        two snap063 points (rows 0 and 1, one label) ``upper`` at 2 (violated) and 0 (satisfied),
+        each named with its row. The fixture's own two-sided report has no such sentence."""
 
         def benchmark(document):
             first, second = document["best"]["score_breakdown"]["columns"]
@@ -895,7 +895,9 @@ class TestLimitSentence(ReportCase):
             second.update(sense="lower", residual=-1.5)
 
         def check(document):
-            document["check"]["statistics"][0]["points"][0].update(sense="upper", residual=2.0)
+            first, second, _ = document["check"]["statistics"][0]["points"]
+            first.update(sense="upper", residual=2.0)
+            second.update(sense="upper", residual=0.0)
 
         columns = self.json_of(self.benchmark)["best"]["score_breakdown"]["columns"]
         names = [f"`{c['statistic']} {c['label']}`" for c in columns]
@@ -916,8 +918,9 @@ class TestLimitSentence(ReportCase):
             markdown,
         )
         self.assertIn(
-            f"Limits (one-sided targets): `sfrd snap063` upper, violated (residual "
-            f"{cell(2.0, 'check')}).",
+            f"Limits (one-sided targets): `sfrd snap063 row 0` upper, violated (residual "
+            f"{cell(2.0, 'check')}); `sfrd snap063 row 1` upper, satisfied (residual "
+            f"{cell(0.0, 'check')}).",
             markdown,
         )
         self.assertNotIn("Limits (one-sided targets)", self.markdown)

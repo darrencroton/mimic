@@ -155,6 +155,15 @@ TWO_SIDED = "two_sided"
 SENSES = ("upper", "lower")
 """A statistic's sense when it declares none, and the senses it may declare (:func:`sided`)."""
 
+ONE_SIDED_NOTE = (
+    "A statistic with a sense is a limit: its residual is taken from sided(y - z), max(y - z, 0) "
+    "for upper (the model must not exceed the target) and min(y - z, 0) for lower, so a column on "
+    "the satisfied side or at the target has residual 0 and I 0; a one-sided residual, not a "
+    "censored likelihood"
+)
+"""The sentence appended to a score's, benchmark's or check's rule and to a posterior's likelihood
+statement when a statistic has a sense (:func:`sided`)."""
+
 MASK_KEYS = ("columns", "centres", "snapshots")
 """The ways a mask names columns; a mask gives exactly one."""
 
