@@ -983,17 +983,19 @@ class TestAgreement(unittest.TestCase):
         self.assertEqual(infinite.spread, math.inf)
 
 
-def swarm_run(start_scores, best_score, unit=(0.5,)):
-    """A real :class:`SwarmRun` of a start batch scoring ``start_scores`` (generation 1), a second
-    generation point scoring ``best_score`` (its best) and a polish point scoring far lower, which
-    is no part of the start batch."""
+def swarm_run(start_scores, best_score, unit=(0.5,), start_unit=None):
+    """A real :class:`SwarmRun` of a start batch scoring ``start_scores`` (generation 1, at
+    ``start_unit``, by default ``unit``), a second generation point scoring ``best_score`` (its
+    best, at ``unit``) and a polish point scoring far lower, which is no part of the start batch."""
 
-    def point(generation, score, key, phase=SWARM):
+    def point(generation, score, key, phase=SWARM, at=unit):
         return SwarmPoint(
-            generation, "set", key, unit, unit, SUBSTEPS, key, score, None, "verified", phase=phase
+            generation, "set", key, at, at, SUBSTEPS, key, score, None, "verified", phase=phase
         )
 
-    start = tuple(point(1, score, f"k{i}") for i, score in enumerate(start_scores))
+    start = tuple(
+        point(1, score, f"k{i}", at=start_unit or unit) for i, score in enumerate(start_scores)
+    )
     history = (*start, point(2, best_score, "best"), point(None, 0.5, "polish", phase=POLISH))
     return SwarmRun(
         1,
@@ -1027,11 +1029,13 @@ class TestNullAgreement(unittest.TestCase):
     def test_known_good_the_null_is_the_agreement_of_the_start_batch_bests(self):
         """Start-batch bests 6.84, 5.55 and 6.05 spread 1.29 against 2 + 0.05 x 5.55 = 2.2775: the
         null's scores agree. It is :func:`agreement` of those bests, not of the searches' (5.0,
-        5.1, 5.2, which spread 0.2 against 2.25)."""
+        5.1, 5.2, which spread 0.2 against 2.25), and of their coordinates: the start-batch bests
+        sit at units 0.1, 0.5 and 0.9, so the null's parameter A differs, while the searches' bests
+        all sit at 0.5 and agree. The thresholds are the ones passed (1 and 0 allow 1: differ)."""
         swarms = [
-            swarm_run([7.5, 6.84, 9.0], 5.0),
-            swarm_run([5.55, 8.0], 5.1),
-            swarm_run([6.05, 6.5], 5.2),
+            swarm_run([7.5, 6.84, 9.0], 5.0, start_unit=(0.1,)),
+            swarm_run([5.55, 8.0], 5.1, start_unit=(0.5,)),
+            swarm_run([6.05, 6.5], 5.2, start_unit=(0.9,)),
         ]
         summary = summary_of({"A": 0.5})
         thresholds = {"score_margin": 2.0, "score_fraction": 0.05}
@@ -1043,10 +1047,21 @@ class TestNullAgreement(unittest.TestCase):
         self.assertEqual(
             null.as_json(),
             agreement(
-                swarms_of([6.84, 5.55, 6.05], [(0.5,)] * 3), summary, ["A"], **thresholds
+                swarms_of([6.84, 5.55, 6.05], [(0.1,), (0.5,), (0.9,)]),
+                summary,
+                ["A"],
+                **thresholds,
             ).as_json(),
         )
-        self.assertEqual(agreement(swarms, summary, ["A"], **thresholds).scores, (5.0, 5.1, 5.2))
+        self.assertFalse(null.parameters[0].agree or null.agree)
+        searched = agreement(swarms, summary, ["A"], **thresholds)
+        self.assertEqual(searched.scores, (5.0, 5.1, 5.2))
+        self.assertTrue(searched.parameters[0].agree)
+        strict = null_agreement(swarms, summary, ["A"], score_margin=1.0, score_fraction=0.0)
+        self.assertEqual(
+            (strict.score_margin, strict.score_fraction, strict.allowed), (1.0, 0.0, 1.0)
+        )
+        self.assertFalse(strict.scores_agree)
 
     def test_known_bad_a_start_batch_of_infinite_scores_never_agrees(self):
         null = null_agreement(
@@ -1718,9 +1733,13 @@ class TestBenchmarkCommand(BenchmarkCase):
             document["posterior"]["convergence"],
             {"converged": True, "draws_short": False, "shortfall": []},
         )
-        self.assertEqual(
-            len([line for line in out.splitlines() if "benchmark verdict:" in line]), 1
+        expected = (
+            f"benchmark verdict: searches {verdict['searches']}"
+            + (f" in {', '.join(verdict['differ'])}" if verdict["differ"] else "")
+            + (f"; vacuous: {verdict['vacuous_reason']}" if verdict["vacuous"] else "")
+            + f"; best run: {best['label']}"
         )
+        self.assertEqual([l for l in out.splitlines() if "benchmark verdict:" in l], [expected])
         self.assertIn("posterior: converged", out)
         self.assertIn(f"wrote {path}", out)
         self.assertFalse((self.store / ".lock").exists())
@@ -2093,6 +2112,8 @@ class TestBenchmarkCommand(BenchmarkCase):
             self.assertIn(text, line[0])
         self.assertEqual(document["verdict"]["searches"], "disagree")
         self.assertEqual(document["agreement"]["agree"], False)
+        null = document["agreement"]["null"]
+        self.assertEqual((null["score_margin"], null["score_fraction"], null["allowed"]), (0, 0, 0))
 
     def test_known_bad_a_rerun_after_failures_reuses_them_and_reproduces_the_benchmark(self):
         """PM decision D2: the fake Mimic fails only the second round's runs (the three searches'

@@ -70,11 +70,11 @@ own (default 240), both checked at the end of an iteration. A polish's model is 
 evaluations only, and a search decides nothing from another search's runs, starts or results: a
 stored run is used only as the cached value of a run the search itself asked for. **Its best** is
 the lowest score of all its own evaluations (swarm and polishes), the earliest in canonical order
-on a tie, recorded with where it came from (``swarm`` or ``start <j>``); the agreement and every
-reported score use it. Every row runs at the region's SubSteps value (the drawn SubSteps coordinate
-is that integer's ``u_SubSteps`` when the spec varies SubSteps). A box edge maps to a log-scale
-parameter's range end within one ULP, as the Sobol design's mapping does; nothing bench-side
-clamps it.
+on a tie, recorded with where it came from (``swarm`` or ``start <j>``); the agreement (not its
+null control) and every reported score use it. Every row runs at the region's SubSteps value (the
+drawn SubSteps coordinate is that integer's ``u_SubSteps`` when the spec varies SubSteps). A box
+edge maps to a log-scale parameter's range end within one ULP, as the Sobol design's mapping does;
+nothing bench-side clamps it.
 
 **The cost per point.** Every swarm point is one run (reused when its key is stored). A polish
 re-reads its start first, a run its search already holds, so no new run; then each iteration asks
@@ -638,7 +638,7 @@ def verdict_line(verdict: Mapping[str, Any]) -> str:
     """The printed ``benchmark verdict:`` line for a ``verdict``."""
     differing = f" in {', '.join(verdict['differ'])}" if verdict["differ"] else ""
     vacuous = f"; vacuous: {verdict['vacuous_reason']}" if verdict["vacuous"] else ""
-    label = f"best {verdict['best']}" if verdict["best"] else "no run has a score"
+    label = f"best run: {verdict['best']}" if verdict["best"] else "no run has a score"
     return f"benchmark verdict: searches {verdict['searches']}{differing}{vacuous}; {label}"
 
 
