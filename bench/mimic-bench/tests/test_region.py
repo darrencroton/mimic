@@ -71,7 +71,9 @@ from mimic_bench.region import (  # noqa: E402
     REGION_JSON,
     REGION_NPZ,
     REGIONS,
+    VOLUME_INTERVAL_SCOPE,
     RegionError,
+    column_warnings,
     emulator_training,
     implausibility,
     propose_wave,
@@ -98,7 +100,7 @@ from test_target_kinds import (  # noqa: E402
     fit_raw,
     fit_statistic,
 )
-from test_training import K0, stored_k0  # noqa: E402
+from test_training import K0, K1, stored_k0, stored_k1  # noqa: E402
 from test_validation import (  # noqa: E402
     CRITERION,
     K5,
@@ -281,6 +283,22 @@ class TestHandWorked(AnalyticCase):
         assert_approx(result.largest[0], 2 / math.sqrt(0.33), rel_tol=1e-12)
         assert_approx(result.second[0], 2 / math.sqrt(0.33), rel_tol=1e-12)
         self.assertEqual((result.largest_column[0], result.second_column[0]), (0, 0))
+
+    def test_two_columns_pass_a_point_matching_one_and_warn_with_fewer_than_three(self):
+        """With c0 and c1 alone the second-largest of two I is the smaller: c1's 3.48 is above the
+        cut 3 but c0's 2.58 is the second-largest, so the point is non-implausible. Two usable
+        columns and one each give one warning naming the count; three give none."""
+        two = self.fit_of(C0, C1)
+        result = implausibility(self.emulator, self.training, two, [POINT])
+        assert_approx(result.second[0], 1 / math.sqrt(0.15), rel_tol=1e-12)
+        self.assertLess(result.second[0], two.implausibility_cut)
+        self.assertGreater(result.largest[0], two.implausibility_cut)
+        for chosen, count in (((C0, C1), 2), ((C1,), 1), ((C0, C1, C2), 3)):
+            columns = usable_columns(self.fit_of(*chosen), self.emulator, self.training)
+            warnings = column_warnings(columns)
+            self.assertEqual(len(warnings), 1 if count < 3 else 0)
+            for warning in warnings:
+                self.assertIn(f"only {count} usable", warning)
 
     def test_known_bad_the_inert_coordinate_and_substeps_do_not_choose_the_run(self):
         """Counted in the distance, SubSteps and the inert coordinate would make r1 nearest for c0
@@ -853,6 +871,22 @@ class TestRegionChange(unittest.TestCase):
         )
         self.assertIsNone(change.note)
 
+    def test_the_stop_rule_is_strict_and_not_met_when_undefined(self):
+        """Rule 0.125 (exact in binary, so 0.5 to 0.5625 is a change of exactly 0.125): +0.04 is
+        met; +0.25, -0.25, exactly 0.125 and an undefined change are not; no rule gives None."""
+        cases = ((0.5, 0.52, True), (0.5, 0.625, False), (0.5, 0.375, False), (0.5, 0.5625, False))
+        for previous, current, met in cases:
+            with self.subTest(previous=previous, current=current):
+                change = region_change(
+                    change_document(previous), change_document(current), stop_below=0.125
+                )
+                self.assertEqual((change.stop_below, change.stop_met), (0.125, met))
+                self.assertEqual(change.as_json()["stop_met"], met)
+        change = region_change(change_document(0.0), change_document(0.1), stop_below=0.125)
+        self.assertEqual((change.relative, change.stop_met), (None, False))
+        change = region_change(change_document(0.5), change_document(0.52))
+        self.assertEqual((change.stop_below, change.stop_met), (None, None))
+
     def test_known_bad_undefined_from_zero_and_refused_across_fits_or_substeps(self):
         change = region_change(change_document(0.0), change_document(0.1))
         self.assertIsNone(change.relative)
@@ -952,6 +986,10 @@ class TestRegionCommand(RegionCommandCase):
         self.assertEqual((columns["declared"], columns["emulated"]), (5, 3))
         self.assertIn(f"masked columns: declared 5, emulated 3, usable {columns['usable']}", out)
         self.assertIn("volume fraction", out)
+        self.assertIn("sampling only, this emulator", out)
+        self.assertEqual(document["volume"]["interval_scope"], VOLUME_INTERVAL_SCOPE)
+        self.assertEqual(document["warnings"], [])
+        self.assertNotIn("warning:", out)
         self.assertIn("shipped point:", out)
         self.assertIn(str(path), out)
         self.assertFalse((self.store / LOCK_NAME).exists())
@@ -963,10 +1001,41 @@ class TestRegionCommand(RegionCommandCase):
         status, out, err = self.region("--seed", "1", "--previous", str(first))
         self.assertEqual(status, 0, err)
         self.assertIn("volume change:", out)
+        self.assertNotIn("stopping rule", out)
         second = [path for path in self.region_files() if path != first][0]
         change = json.loads(second.read_text())["change"]
         self.assertEqual(change["previous_file"], str(first))
         self.assertEqual(change["previous_sha256"], region_module.sha256_bytes(first.read_bytes()))
+        self.assertEqual((change["stop_below"], change["stop_met"]), (None, None))
+
+    def test_a_met_stop_rule_is_reported_and_changes_nothing_else(self):
+        """The fit declares wave_stop_change 1e6, so any change is below it: the region is written
+        with ``met``, the wave is proposed and the command returns 0."""
+        raw = wide_fit()
+        raw["wave_stop_change"] = 1e6
+        fit_path = self.write(raw, "stop.yaml")
+        status, _, err = self.region(fit=fit_path)
+        self.assertEqual(status, 0, err)
+        [first] = self.region_files()
+        status, out, err = self.region(
+            "--seed",
+            "1",
+            "--previous",
+            str(first),
+            "--propose-wave",
+            "w",
+            "--runs",
+            "2",
+            "--holdout",
+            "1",
+            fit=fit_path,
+        )
+        self.assertEqual(status, 0, err)
+        self.assertIn("stopping rule (change below 1e+06): met", out)
+        second = [path for path in self.region_files() if path != first][0]
+        change = json.loads(second.read_text())["change"]
+        self.assertEqual((change["stop_below"], change["stop_met"]), (1e6, True))
+        self.assertTrue((self.store / "designs" / "w-holdout.json").is_file())
 
     def test_known_good_propose_wave_stores_sets_emulate_validate_accepts(self):
         status, out, err = self.region(
@@ -1106,7 +1175,33 @@ class TestRegionRefusals(RegionCommandCase):
         status, _, err = self.region()
         self.assertEqual(status, 1, err)
         self.assertIn("not the recorded", err)
+        self.assertNotIn("a/a-0", err)
         self.assertEqual(self.region_files(), [])
+
+    def assert_row_named(self, change):
+        """After ``change`` to the store, ``emulator_training`` raises RegionError naming row
+        a-0002 (K1's) and neither of the unchanged rows."""
+        change()
+        spec = load_calibration_spec(self.spec_path, self.root)
+        with StoreLock(self.store):
+            emulator = load_emulator(self.store, self.emulator_id)
+            with self.assertRaises(RegionError) as raised:
+                emulator_training(spec, self.store, emulator)
+        message = str(raised.exception)
+        self.assertIn("a/a-0002", message)
+        self.assertNotIn("a/a-0000", message)
+        self.assertNotIn("a/a-0001", message)
+
+    def test_known_bad_a_training_row_whose_run_is_gone_is_named(self):
+        self.assert_row_named(lambda: (self.store / "runs" / K1 / "record.json").unlink())
+
+    def test_known_bad_a_training_row_listed_by_a_second_run_is_named(self):
+        """The row is now excluded as listed by two usable runs."""
+        self.assert_row_named(
+            lambda: write_store_run(
+                self.store, f"{0xC9:064x}", [("a", "a-0002")], stored_k1(), self.identity
+            )
+        )
 
     def test_known_bad_an_emulator_unknown_altered_or_of_another_reducer_set(self):
         self.emulator_id, real = "0" * 64, self.emulator_id

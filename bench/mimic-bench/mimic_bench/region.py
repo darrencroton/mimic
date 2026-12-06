@@ -157,7 +157,13 @@ from mimic_bench.store_designs import (
 )
 from mimic_bench.store_files import DESIGNS, StoreLock, StoreManifest, write_atomic
 from mimic_bench.training import TrainingData, column_id, training_data
-from mimic_bench.validation import NOT_EMULATED, NOT_SUPPORTED, DroppedColumn, emulator_gate
+from mimic_bench.validation import (
+    NOT_EMULATED,
+    NOT_SUPPORTED,
+    DroppedColumn,
+    emulator_gate,
+    training_run_changes,
+)
 from scipy.spatial import cKDTree
 from scipy.stats import binomtest, qmc
 
@@ -172,6 +178,15 @@ REGION_NPZ = "region.npz"
 
 DEFAULT_N = 2**17
 """The default sample size."""
+
+VOLUME_INTERVAL_SCOPE = (
+    "sampling only, this emulator: the Monte Carlo error of the Sobol sample, not the emulator's "
+    "own uncertainty and not the difference between two emulators"
+)
+"""What the volume fraction's interval covers (recorded as ``volume.interval_scope``)."""
+
+MIN_USABLE_COLUMNS = 3
+"""The fewest usable columns for which the second-largest ``I`` is a rank among others."""
 
 DEFAULT_INERT = 0.5
 """The default unit coordinate of the inert control."""
@@ -299,6 +314,18 @@ class UsableColumns:
                 for d in self.dropped
             ],
         }
+
+
+def column_warnings(columns: UsableColumns) -> list[str]:
+    """The warnings a region states about its usable columns (none from
+    :data:`MIN_USABLE_COLUMNS` on)."""
+    if columns.usable >= MIN_USABLE_COLUMNS:
+        return []
+    return [
+        f"only {columns.usable} usable column(s): with fewer than {MIN_USABLE_COLUMNS} the "
+        "second-largest I is the smaller of two, or the only one, so a point matching one "
+        "column can pass"
+    ]
 
 
 def usable_columns(fit: FitDefinition, emulator: Any, training: TrainingData) -> UsableColumns:
@@ -828,6 +855,17 @@ def emulator_training(spec: CalibrationSpec, store: Path, emulator: Any) -> Trai
         raise RegionError(f"emulator {emulator.identity}: records no training sets and identity")
     data = training_data(spec, Path(store), list(sets))
     if data.identity != recorded:
+        runs = record.get("runs")
+        try:
+            was = [(str(run["key"]), str(run["set"]), str(run["row_id"])) for run in runs]
+        except (KeyError, TypeError):
+            was = None
+        if was is not None and was != [(run.key, run.set, run.row_id) for run in data.runs]:
+            raise RegionError(
+                f"emulator {emulator.identity}: its training sets {list(sets)} now give other "
+                f"runs than the recorded ones ({training_run_changes(was, data)}): run the "
+                "missing or stale rows, then refit it"
+            )
         raise RegionError(
             f"emulator {emulator.identity}: its training sets {list(sets)} now give training "
             f"identity {data.identity}, not the recorded {recorded} (a changed or added run, "
@@ -846,6 +884,9 @@ class RegionChange:
         previous_interval, current_interval: Their 95% intervals.
         relative: ``(current - previous) / previous``, or None when the previous is zero.
         note: Why it is undefined, or None.
+        stop_below: The fit's declared stopping rule (``wave_stop_change``), or None.
+        stop_met: Whether ``abs(relative) < stop_below``; False when ``relative`` is undefined;
+            None with no rule.
     """
 
     previous: float
@@ -854,6 +895,8 @@ class RegionChange:
     current_interval: tuple[float, float]
     relative: float | None
     note: str | None
+    stop_below: float | None = None
+    stop_met: bool | None = None
 
     def as_json(self) -> dict[str, Any]:
         return {
@@ -863,6 +906,8 @@ class RegionChange:
             "current_interval": list(self.current_interval),
             "relative_change": self.relative,
             "note": self.note,
+            "stop_below": self.stop_below,
+            "stop_met": self.stop_met,
         }
 
 
@@ -946,10 +991,13 @@ def check_comparable(fit_a: str, substeps_a: int, fit_b: str, substeps_b: int) -
         )
 
 
-def region_change(previous: Mapping[str, Any], current: Mapping[str, Any]) -> RegionChange:
+def region_change(
+    previous: Mapping[str, Any], current: Mapping[str, Any], stop_below: float | None = None
+) -> RegionChange:
     """The relative change in volume fraction from ``previous`` to ``current`` (two
     ``region.json`` documents), beside both fractions' intervals; undefined when the previous
-    fraction is zero. Reported, never acted on.
+    fraction is zero. With ``stop_below`` (the fit's ``wave_stop_change``) it also states whether
+    the change is strictly below it. Reported, never acted on.
 
     Raises:
         RegionError: If either is not a region record, or they differ in fit-definition identity
@@ -966,9 +1014,19 @@ def region_change(previous: Mapping[str, Any], current: Mapping[str, Any]) -> Re
             interval_b,
             None,
             "undefined: the previous volume fraction is zero",
+            stop_below,
+            None if stop_below is None else False,
         )
+    relative = (fraction_b - fraction_a) / fraction_a
     return RegionChange(
-        fraction_a, fraction_b, interval_a, interval_b, (fraction_b - fraction_a) / fraction_a, None
+        fraction_a,
+        fraction_b,
+        interval_a,
+        interval_b,
+        relative,
+        None,
+        stop_below,
+        None if stop_below is None else abs(relative) < stop_below,
     )
 
 
@@ -1207,12 +1265,14 @@ def region_document(
         "libraries": {"numpy": np.__version__, "scipy": scipy.__version__},
         "noise_approximation": NEAREST_RUN_NOTE,
         "masked_columns": columns.as_json(),
+        "warnings": column_warnings(columns),
         "volume": {
             "fraction": result.fraction,
             "non_implausible": result.count,
             "sample": result.n,
             "interval": list(result.interval),
             "interval_method": f"Clopper-Pearson, {CONFIDENCE:g}",
+            "interval_scope": VOLUME_INTERVAL_SCOPE,
         },
         "ranges": None if result.ranges is None else [r.as_json() for r in result.ranges],
         "bounding_box": (
@@ -1421,8 +1481,8 @@ def report_region(
     low, high = result.interval
     report(
         f"volume fraction {result.fraction:.6g} ({result.count} of {result.n} sample points "
-        f"non-implausible at cut {result.cut:g}; 95% interval [{low:.6g}, {high:.6g}]) at "
-        f"SubSteps {result.substeps}, inert {result.inert:g}"
+        f"non-implausible at cut {result.cut:g}; 95% interval [{low:.6g}, {high:.6g}], "
+        f"sampling only, this emulator) at SubSteps {result.substeps}, inert {result.inert:g}"
     )
     report(
         f"masked columns: declared {columns.declared}, emulated {columns.emulated}, usable "
@@ -1430,6 +1490,8 @@ def report_region(
     )
     for entry in columns.dropped:
         report(f"  dropped {entry.statistic} {entry.label}: {entry.reason}")
+    for warning in column_warnings(columns):
+        report(f"warning: {warning}")
     if result.ranges is None:
         report("non-implausible ranges: none (the region is empty)")
     else:
@@ -1454,14 +1516,18 @@ def report_region(
             f"{best.largest:.4g}, at {values}"
         )
     if change is not None:
+        rule = ""
+        if change.stop_below is not None:
+            met = "met" if change.stop_met else "not met"
+            rule = f"; stopping rule (change below {change.stop_below:g}): {met}"
         if change.relative is None:
-            report(f"volume change: {change.note} (current {change.current:.6g})")
+            report(f"volume change: {change.note} (current {change.current:.6g}){rule}")
         else:
             report(
                 f"volume change: {change.relative:+.4f} relative (previous {change.previous:.6g}, "
                 f"95% [{change.previous_interval[0]:.6g}, {change.previous_interval[1]:.6g}]; "
                 f"current {change.current:.6g}, 95% [{change.current_interval[0]:.6g}, "
-                f"{change.current_interval[1]:.6g}])"
+                f"{change.current_interval[1]:.6g}]){rule}"
             )
     report(f"wrote {path}")
 
@@ -1568,7 +1634,7 @@ def region_command(
     )
     change = None
     if previous_document is not None:
-        change = region_change(previous_document, document)
+        change = region_change(previous_document, document, fit.wave_stop_change)
         document["change"] = {
             **change.as_json(),
             "previous_file": str(previous),

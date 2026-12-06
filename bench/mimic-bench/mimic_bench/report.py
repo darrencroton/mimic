@@ -115,7 +115,12 @@ from mimic_bench.posterior import (
 )
 from mimic_bench.provenance import sha256_bytes
 from mimic_bench.reduction import reducer_set_identity
-from mimic_bench.region import REGION_JSON, REGION_NPZ, read_region_directory
+from mimic_bench.region import (
+    REGION_JSON,
+    REGION_NPZ,
+    VOLUME_INTERVAL_SCOPE,
+    read_region_directory,
+)
 from mimic_bench.statistics import StatisticError, load_mimic_helpers
 from mimic_bench.store_files import StoreLock
 from mimic_bench.training import input_names
@@ -1022,6 +1027,17 @@ def _validation_line(record: Record | None) -> list[str]:
     return [f"Emulator validation: {record['status']}{reason}; records: {found or 'none'}.", ""]
 
 
+def _change_line(w: Writer, change: Any) -> list[str]:
+    """The stored stopping-rule line of a region's change block, or nothing when it records none."""
+    if not isinstance(change, Record) or change.get("stop_below") is None:
+        return []
+    met = "met" if change.flag("stop_met") else "not met"
+    return [
+        f"Stopping rule (change below {w.n(change['stop_below'], 'region')}): {met}.",
+        "",
+    ]
+
+
 def _region_section(w: Writer, inputs: Inputs) -> None:
     region = inputs.region
     volume, columns, settings = region["volume"], region["masked_columns"], region["settings"]
@@ -1035,8 +1051,14 @@ def _region_section(w: Writer, inputs: Inputs) -> None:
         f"Volume fraction {w.n(volume['fraction'], 'region')} "
         f"({w.n(volume['non_implausible'], 'region')} of {w.n(volume['sample'], 'region')} "
         f"points), interval {w.pair(volume['interval'], 'region')} "
-        f"({_code(volume['interval_method'])}).",
+        f"({_code(volume['interval_method'])}; {VOLUME_INTERVAL_SCOPE}).",
         "",
+        *_change_line(w, region.get("change")),
+        *[
+            line
+            for warning in region.get("warnings") or []
+            for line in (f"Warning: {_code(warning)}", "")
+        ],
         *_validation_line(region.get("validation")),
         f"Denominators: declared columns {w.n(columns['declared'], 'region')}, emulated "
         f"{w.n(columns['emulated'], 'region')}, usable {w.n(columns['usable'], 'region')}.",

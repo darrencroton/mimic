@@ -384,6 +384,38 @@ class TestKnownGood(ReportCase):
             [line for i, line in enumerate(with_block) if i not in at and i - 1 not in at], without
         )
 
+    def region_section(self, change=None, without=()):
+        """The region section rendered from the loaded region, its ``change`` block set to
+        ``change`` and ``without`` (top-level names, or ``volume.<name>``) removed."""
+        inputs = report_module.load_inputs(
+            self.spec_path, self.root, self.fit_path, region=self.region
+        )
+        inputs.sources.add("settings", Path("report.json"), b"", "settings")
+        if change is not None:
+            dict.__setitem__(inputs.region, "change", change)
+        for name in without:
+            holder = dict.__getitem__(inputs.region, "volume") if "." in name else inputs.region
+            dict.__delitem__(holder, name.split(".")[-1])
+        w = report_module.Writer(inputs.sources)
+        report_module._region_section(w, inputs)
+        return "\n".join(w.lines)
+
+    def test_the_region_section_states_the_interval_scope_and_the_stored_stop_rule(self):
+        """The scope is printed for any region, one stored before it was recorded included (no
+        ``interval_scope``, no ``warnings`` renders without error); the stop-rule line only when
+        the change block records ``stop_below``."""
+        stored_format = self.region_section(without=("warnings", "volume.interval_scope"))
+        self.assertIn("sampling only, this emulator", stored_format)
+        self.assertNotIn("Stopping rule", stored_format)
+        unruled = {"relative_change": 0.5, "stop_below": None, "stop_met": None}
+        self.assertNotIn("Stopping rule", self.region_section(change=unruled))
+        for met, text in ((True, "met"), (False, "not met")):
+            ruled = {**unruled, "stop_below": 0.1, "stop_met": met}
+            self.assertIn(
+                f"Stopping rule (change below 0.1 [region]): {text}.",
+                self.region_section(change=ruled),
+            )
+
     def test_the_benchmark_and_the_report_classify_the_stored_posterior_alike(self):
         """For the stored posterior, the benchmark's classes (:func:`benchmark.posterior_classes`)
         and the report's (:func:`report.posterior_classes` on the summary its loader keeps, as the

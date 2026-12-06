@@ -37,7 +37,6 @@ import os
 import re
 import sys
 import unittest
-from types import SimpleNamespace
 from unittest import mock
 
 import numpy as np
@@ -495,8 +494,13 @@ class TestRescore(RescoreCase):
         code, simulated) is refused (exit 1), naming both, and nothing is written. The known-good
         is every other rescore here."""
         before = self.f2["path"].read_bytes()
-        stale = SimpleNamespace(identity="2" * 64)
-        with mock.patch.object(region_module, "training_data", return_value=stale):
+        real = region_module.training_data
+
+        def stale(*args, **kwargs):
+            """The real training data (so its rows are the recorded ones) under another identity."""
+            return dataclasses.replace(real(*args, **kwargs), identity="2" * 64)
+
+        with mock.patch.object(region_module, "training_data", side_effect=stale):
             status, _, err = self.main(
                 "rescore",
                 "--spec",

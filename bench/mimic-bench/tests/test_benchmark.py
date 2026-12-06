@@ -1170,7 +1170,7 @@ class BenchmarkCase(unittest.TestCase):
 
         def training_now(spec, store, sets):
             self.training_reads.append(list(sets))
-            return SimpleNamespace(identity=self.current_training)
+            return SimpleNamespace(identity=self.current_training, runs=())
 
         patcher = mock.patch.object(region_module, "training_data", side_effect=training_now)
         patcher.start()

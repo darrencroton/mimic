@@ -816,7 +816,7 @@ def _training_executable(emulator: MultiEmulator, spec: CalibrationSpec, store: 
         raise ValidationError(
             f"emulator {emulator.identity}: its training sets {sets} now give {len(now)} usable "
             f"row(s), not its {len(recorded)} recorded training run rows "
-            f"({_training_run_changes(recorded, data)}), so the store no longer shows the runs it "
+            f"({training_run_changes(recorded, data)}), so the store no longer shows the runs it "
             "was trained on and the executable of its training runs cannot be shown: the "
             "validation is refused (refit it on the store as it stands)"
         )
@@ -827,7 +827,7 @@ MAX_NAMED_ROWS = 10
 """The most rows a refusal of changed training runs names, the rest counted."""
 
 
-def _training_run_changes(recorded: Sequence[tuple[str, str, str]], data: TrainingData) -> str:
+def training_run_changes(recorded: Sequence[tuple[str, str, str]], data: TrainingData) -> str:
     """Each training row whose run differs between the emulator's record and a re-read of its
     sets, as ``<set>/<row id>: recorded <key> | none, now <key> | excluded (<reason>: <keys>)``,
     in the recorded order and then the re-read's; at most :data:`MAX_NAMED_ROWS` named, the rest
