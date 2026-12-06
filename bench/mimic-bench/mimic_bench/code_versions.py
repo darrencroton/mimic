@@ -108,7 +108,7 @@ CODE_TABLE = (
         "reduction.py",
         (REDUCER_SET,),
         "2964f9c111e7b15f2ed0e82a7518c0a1ff2819553983bc9164a230c39ae8e388",
-        "1f90bad13d256df41d46b2f7493e4ad6ce9f2420c02be2dd2f14d3a8f0175057",
+        "74accd10d85797d14366a6a15e3cacf1c0693d4898f9d102cb16fcfa780fbcc6",
     ),
     CodeFile(
         f"{_BENCH}/statistics.py",

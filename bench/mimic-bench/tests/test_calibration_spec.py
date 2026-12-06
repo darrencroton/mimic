@@ -1054,6 +1054,68 @@ class TestHeldBack(LoaderCase):
                 self.assert_refused(raw, "statistics[0].held_back", "must be true or false")
 
 
+class TestSelection(LoaderCase):
+    """The optional common key select: a closed grammar in canonical form, never seen by a kind."""
+
+    def test_known_good_canonical_form(self):
+        """Numbers become floats and in values are sorted; absent select leaves None."""
+        raw = good_spec()
+        raw["statistics"][0]["select"] = [
+            {"property": "Type", "in": [1, 0]},
+            {"ratio": ["RateField", "MassField"], "below": 1e-11},
+            {"property": "MassField", "above": 0},
+        ]
+        spec = self.load(raw)
+        self.assertEqual(
+            spec.statistics[0].selection,
+            (
+                {"property": "Type", "in": (0.0, 1.0)},
+                {"ratio": ("RateField", "MassField"), "below": 1e-11},
+                {"property": "MassField", "above": 0.0},
+            ),
+        )
+        self.assertIsInstance(spec.statistics[0].selection[2]["above"], float)
+        unselected = self.load(good_spec())
+        self.assertEqual([s.selection for s in unselected.statistics], [None] * 4)
+        self.assertEqual(spec.statistics[0].definition, unselected.statistics[0].definition)
+
+    def test_known_bad_clauses_are_refused_naming_the_key(self):
+        """Each clause outside the grammar is refused at statistics[0].select[1].<key>."""
+        good = {"property": "Type", "in": [0]}
+        cases = {
+            "two comparators": ({"property": "Type", "above": 0, "below": 2}, "below"),
+            "unknown key": ({"property": "Type", "in": [0], "over": 1}, "over"),
+            "property with ratio": (
+                {"property": "Type", "ratio": ["RateField", "MassField"], "below": 1},
+                "ratio",
+            ),
+            "ratio of one name": ({"ratio": ["RateField"], "below": 1}, "ratio"),
+            "ratio of a repeated name": (
+                {"ratio": ["RateField", "RateField"], "below": 1},
+                "ratio",
+            ),
+            "non-numeric threshold": ({"property": "Type", "above": "0"}, "above"),
+            "infinite threshold": ({"property": "Type", "below": float("inf")}, "below"),
+            "empty in": ({"property": "Type", "in": []}, "in"),
+            "repeated in value": ({"property": "Type", "in": [0, 1, 0.0]}, "in"),
+            "in on a ratio": ({"ratio": ["RateField", "MassField"], "in": [0]}, "in"),
+            "no comparator": ({"property": "Type"}, "in"),
+            "no subject": ({"below": 1}, "property"),
+        }
+        for label, (clause, key) in cases.items():
+            with self.subTest(case=label):
+                raw = good_spec()
+                raw["statistics"][0]["select"] = [good, clause]
+                self.assert_refused(raw, f"statistics[0].select[1].{key}:")
+
+    def test_known_bad_an_empty_or_non_list_select_is_refused(self):
+        for value in ([], {"property": "Type", "in": [0]}):
+            with self.subTest(value=value):
+                raw = good_spec()
+                raw["statistics"][0]["select"] = value
+                self.assert_refused(raw, "statistics[0].select:")
+
+
 class TestStoreOverride(LoaderCase):
     """``MIMIC_BENCH_STORE`` replaces the spec's ``store`` and leaves its file alone."""
 

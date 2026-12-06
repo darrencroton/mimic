@@ -47,7 +47,8 @@ Statistics and targets are components. Each load builds its own registry
 :class:`~mimic_bench.extensions.ExtensionError` naming the spec, ``extensions[i]`` and the file).
 The loader reads a statistic's common keys (:data:`COMMON_STATISTIC_KEYS`:
 ``name``, unique; ``kind``, a registered statistic kind; ``target``, optional; ``held_back``,
-optional, ``true`` or ``false``, false by default) and hands every other key to the kind's
+optional, ``true`` or ``false``, false by default; ``select``, optional, the galaxies the statistic
+is reduced over, parsed by :func:`_parse_selection`) and hands every other key to the kind's
 ``parse``, which validates them through a context whose refusals name the spec file and dotted
 key; the kind's answers are checked against its contract
 (:class:`~mimic_bench.extensions.StatisticKind`). The ``target`` block's ``kind`` names a
@@ -161,7 +162,7 @@ HELD_BY_RANGES = "held by the parameter ranges"
 HELD_NOT_RANGED = "not in the parameter ranges (the spec has no switches)"
 """Why a :class:`HeldValue` is held."""
 
-COMMON_STATISTIC_KEYS = ("name", "kind", "target", "held_back")
+COMMON_STATISTIC_KEYS = ("name", "kind", "target", "held_back", "select")
 """The keys of a ``statistics`` entry the loader reads itself; a statistic kind's ``parse`` sees
 every other key. The loader owns this list (it is not hashed into the reducer-set identity), so a
 common key added later never re-keys a stored reduction."""
@@ -310,6 +311,9 @@ class Statistic:
         target_kind: The registered target kind's name, or None for a statistic without a target.
         target: The target kind's parsed target, or None.
         held_back: True when the statistic is kept out of every fit (the spec's ``held_back``).
+        selection: The clauses a galaxy must all satisfy to enter the reduction (the spec's
+            ``select``, in canonical form: see :func:`_parse_selection`), or None to reduce every
+            galaxy of the snapshot.
     """
 
     name: str
@@ -322,6 +326,7 @@ class Statistic:
     target_kind: str | None
     target: Any
     held_back: bool = False
+    selection: tuple[dict[str, Any], ...] | None = None
 
 
 @dataclass(frozen=True)
@@ -1286,6 +1291,57 @@ def _parse_target(
     return component.name, target
 
 
+SELECTION_SUBJECTS = ("property", "ratio")
+SELECTION_COMPARATORS = ("in", "above", "below")
+"""The keys of a ``select`` clause: exactly one subject and exactly one comparator."""
+
+
+def _parse_selection(raw: Any, path: str) -> tuple[dict[str, Any], ...]:
+    """A statistic's ``select``: a non-empty list of clauses, all of which a galaxy must satisfy.
+
+    A clause is ``{property: P, in: [v, ...]}`` (distinct finite numbers), ``{property: P, above:
+    x}`` or ``{property: P, below: x}`` (strict, finite ``x``), or ``{ratio: [P, Q], above: x}`` or
+    ``{ratio: [P, Q], below: x}`` (two distinct names: P over Q in converted units). The canonical
+    form holds every number as a float and the ``in`` values sorted, so a reordered list is the
+    same selection.
+
+    Raises:
+        _Refusal: Naming ``<path>[j].<key>`` for a clause outside the grammar, or ``path`` for an
+            empty or non-list ``select``.
+    """
+    clauses = []
+    for index, clause in enumerate(_list(raw, path)):
+        where = f"{path}[{index}]"
+        clause = _mapping(clause, where)
+        _check_keys(clause, where, (), (*SELECTION_SUBJECTS, *SELECTION_COMPARATORS))
+        for keys in (SELECTION_SUBJECTS, SELECTION_COMPARATORS):
+            present = [key for key in keys if key in clause]
+            if len(present) != 1:
+                key = present[-1] if present else keys[0]
+                raise _Refusal(f"{where}.{key}: give exactly one of {', '.join(keys)}")
+        if "property" in clause:
+            canonical: dict[str, Any] = {"property": _text(clause["property"], f"{where}.property")}
+        else:
+            names = _list(clause["ratio"], f"{where}.ratio")
+            names = tuple(_text(name, f"{where}.ratio[{i}]") for i, name in enumerate(names))
+            if len(names) != 2 or names[0] == names[1]:
+                raise _Refusal(f"{where}.ratio: must be two distinct property names [P, Q]")
+            canonical = {"ratio": names}
+        if "in" in clause:
+            if "ratio" in canonical:
+                raise _Refusal(f"{where}.in: a ratio takes above or below")
+            values = _list(clause["in"], f"{where}.in")
+            values = [_number(value, f"{where}.in[{i}]") for i, value in enumerate(values)]
+            if len(set(values)) != len(values):
+                raise _Refusal(f"{where}.in: values must be distinct, found {values!r}")
+            canonical["in"] = tuple(sorted(values))
+        else:
+            comparator = "above" if "above" in clause else "below"
+            canonical[comparator] = _number(clause[comparator], f"{where}.{comparator}")
+        clauses.append(canonical)
+    return tuple(clauses)
+
+
 def _parse_statistic(
     raw: Any,
     index: int,
@@ -1315,6 +1371,7 @@ def _parse_statistic(
     held_back = raw.get("held_back", False)
     if not isinstance(held_back, bool):
         raise _Refusal(f"{path}.held_back: must be true or false, found {held_back!r}")
+    selection = _parse_selection(raw["select"], f"{path}.select") if "select" in raw else None
     target_kind, target = None, None
     if "target" in raw:
         target_context = _TargetContext(
@@ -1334,6 +1391,7 @@ def _parse_statistic(
         target_kind=target_kind,
         target=target,
         held_back=held_back,
+        selection=selection,
     )
     try:
         target_columns(statistic)

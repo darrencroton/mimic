@@ -12,6 +12,7 @@ the reducer-set code version, and not the observation side or the bytes of a has
 """
 
 import contextlib
+import copy
 import io
 import json
 import math
@@ -507,6 +508,104 @@ class TestIdentity(ReductionCase):
                 path = self.root / HELPER_DIRECTORY / f"{name}.py"
                 path.write_bytes(path.read_bytes() + b"\n# an edit\n")
                 self.assertEqual(self.identity(), base)
+
+
+def selected_spec_raw(name, base, select):
+    """The fixture spec plus a copy of statistic ``base`` named ``name`` with ``select`` (none
+    when it is None)."""
+    raw = fixture_spec_raw()
+    statistic = copy.deepcopy(next(s for s in raw["statistics"] if s["name"] == base))
+    statistic["name"] = name
+    if select is not None:
+        statistic["select"] = select
+    raw["statistics"].append(statistic)
+    return raw
+
+
+CENTRALS = [{"property": "Type", "in": [0]}]
+"""A centrals-only selection: Type is labelled ``none`` and passed unconverted."""
+
+QUIESCENT = [{"ratio": ["RateField", "MassField"], "below": 1e-9}]
+"""An sSFR below 1e-9 / yr: RateField in Msun/yr over MassField converted to Msun."""
+
+BULGE_RICH = [{"ratio": ["XField", "YField"], "above": 10**2.85}]
+"""XField over YField above 10^2.85 = 707.9, both converted to Msun (one with h, one without)."""
+
+
+class TestSelection(ReductionCase):
+    """A selected statistic is reduced over its selected galaxies only, by the core."""
+
+    def reduce(self, raw):
+        self.spec = self.load(raw)
+        output, run_info = self.write_output()
+        return reduce_run(self.spec, output, run_info)
+
+    def test_selection_free_entries_have_no_selection_key(self):
+        """The fixture spec's definition, as the reduction records it, holds no selection."""
+        output, run_info = self.write_output()
+        result = reduce_run(self.spec, output, run_info)
+        for entry in result.definition["statistics"]:
+            self.assertNotIn("selection", entry)
+
+    def test_centrals_only_mass_function(self):
+        """SNAP4's types 0, 1, 2, 0, 0, 1: the centrals are 9.05 (bin 0), 9.25 (bin 2) and the zero
+        mass, so counts [1, 0, 1] with one zero of 3 galaxies, against all types' [2, 1, 1]."""
+        result = self.reduce(selected_spec_raw("mf_central", "mf", CENTRALS))
+        central, every = result.statistics["mf_central"], result.statistics["mf"]
+        self.assertEqual(central["counts"].tolist(), [1, 0, 1])
+        self.assertEqual((central["n_zero"], central["n_galaxies"]), (1, 3))
+        self.assertEqual(every["counts"].tolist(), [2, 1, 1])
+        self.assertEqual(
+            result.definition["statistics"][-1]["selection"], [{"property": "Type", "in": [0.0]}]
+        )
+
+    def test_centrals_only_density_is_over_the_box_volume(self):
+        """phi is the selected counts over the h-free sub-volume x 0.1 dex; a volume scaled by the
+        selected fraction (3 of 6 galaxies) would give twice that."""
+        central = self.reduce(selected_spec_raw("mf_central", "mf", CENTRALS)).statistics
+        phi = central["mf_central"]["phi"]
+        assert_approx(phi, np.array([1, 0, 1]) / (VOLUME_PHYS * 0.1))
+        self.assertNotAlmostEqual(phi[0], 1 / (VOLUME_PHYS * 3 / 6 * 0.1))
+
+    def test_quiescent_mass_function(self):
+        """sSFR per galaxy: 1/10^9.05 = 8.9e-10, 2/10^9.105 = 1.6e-9, 0, 3/10^9.25 = 1.7e-9, a zero
+        mass (fails), 0.5/10^8.5 = 1.6e-9; below 1e-9 keeps 9.05 (bin 0) and 9.15 (bin 1)."""
+        stats = self.reduce(selected_spec_raw("mf_quiescent", "mf", QUIESCENT)).statistics
+        quiescent = stats["mf_quiescent"]
+        self.assertEqual(quiescent["counts"].tolist(), [1, 1, 0])
+        self.assertEqual((quiescent["n_zero"], quiescent["n_galaxies"]), (0, 2))
+
+    def test_binned_median_over_a_mass_ratio(self):
+        """log X - log Y per galaxy: 3.2, 3.0, 2.7, a zero Y (fails, where X / 0 = inf would pass),
+        a zero X (ratio 0), 3.0; above 2.85 keeps (9.2, 6.0) and (9.5, 6.5) in bin 0, median 6.25,
+        and (10.5, 7.5) alone in bin 1. Unselected, bin 0 has 3 and drops the zero Y."""
+        stats = self.reduce(selected_spec_raw("median_ratio", "median", BULGE_RICH)).statistics
+        median = stats["median_ratio"]
+        self.assertEqual(median["count"].tolist(), [2, 1])
+        assert_approx(median["median"][0], 6.25, rel_tol=1e-6)
+        self.assertTrue(math.isnan(median["median"][1]))
+        self.assertEqual((median["dropped"].tolist(), median["dropped_no_x"]), ([0, 0], 0))
+        self.assertEqual(stats["median"]["dropped"].tolist(), [1, 0])
+
+    def test_identity_follows_the_canonical_selection(self):
+        """Selected differs from unselected and from another threshold; in order is canonical."""
+
+        def identity(select):
+            spec = self.load(selected_spec_raw("s", "mf", select))
+            return reducer_set_identity(spec, load_mimic_helpers(self.root))
+
+        self.assertNotEqual(identity(CENTRALS), identity(None))
+        self.assertNotEqual(identity(QUIESCENT), identity([{**QUIESCENT[0], "below": 2e-9}]))
+        self.assertEqual(
+            identity([{"property": "Type", "in": [0, 1]}]),
+            identity([{"property": "Type", "in": [1, 0]}]),
+        )
+
+    def test_selection_property_with_an_unsupported_label_is_refused(self):
+        """A selection property labelled Mpc/h is refused, naming the property and the label."""
+        self.spec = self.load(selected_spec_raw("mf_central", "mf", CENTRALS))
+        output, run_info = self.write_output(units={**UNITS, "Type": "Mpc/h"})
+        self.assert_refused(output, run_info, "'mf_central'", "Type", "'Mpc/h'")
 
 
 class TestRealSpec(unittest.TestCase):
