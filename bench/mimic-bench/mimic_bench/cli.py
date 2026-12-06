@@ -169,7 +169,7 @@ def _run_adopt(args: argparse.Namespace) -> int:
         return EXIT_ERROR
     except KeyboardInterrupt:
         print(
-            "error: interrupted before the adoption was recorded; the store's lineage is unchanged",
+            "error: interrupted; the binary is adopted only if the store's lineage.json lists it",
             file=sys.stderr,
         )
         return EXIT_ERROR

@@ -166,6 +166,7 @@ import json
 import os
 import shutil
 import signal
+import stat
 import subprocess
 import threading
 import time
@@ -640,15 +641,17 @@ def write_record(store: Path, record: dict[str, Any]) -> None:
 def recorded_executables(store: Path) -> dict[str, int]:
     """Each executable SHA-256 the store's readable records carry
     (``key_fields.executable_sha256``), with its count of runs. A store with no ``runs/`` has
-    none. An entry of ``runs/`` that is hidden or not a directory (``.DS_Store``, say) is no run,
-    as every other scan of the store skips it; a run directory without ``record.json``
-    (:func:`load_record` finds it absent), or a record that gives no executable, counts for
-    nothing.
+    none. An entry of ``runs/`` positively known to be no run is skipped: one whose name is
+    hidden (``.DS_Store``, say), or one whose type, found with ``stat``, is not a directory; a
+    run directory without ``record.json`` (:func:`load_record` finds it absent), or a record that
+    gives no executable, counts for nothing. Every other unreadable state refuses, so a store is
+    never read as empty because it could not be read.
 
     Raises:
         StoreError: Naming ``runs/``, if it exists but cannot be listed (a dangling link, a file,
-            a refused read), or naming the record, if one exists but cannot be read
-            (:func:`unreadable_record`): what the store's runs were made by cannot then be
+            a refused read); naming the entry, if its type cannot be established (a refused or
+            failed ``stat``, a dangling link); or naming the record, if one exists but cannot be
+            read (:func:`unreadable_record`): what the store's runs were made by cannot then be
             established.
     """
     counts: dict[str, int] = {}
@@ -664,7 +667,16 @@ def recorded_executables(store: Path) -> dict[str, int]:
     except OSError as exc:
         raise StoreError(f"{runs}: cannot list the store's runs ({exc.strerror or exc})") from exc
     for path in entries:
-        if path.name.startswith(".") or not path.is_dir():
+        if path.name.startswith("."):
+            continue
+        try:
+            directory = stat.S_ISDIR(path.stat().st_mode)
+        except OSError as exc:
+            raise StoreError(
+                f"{path}: cannot inspect an entry of the store's runs ({exc.strerror or exc}), so "
+                "the executable of the store's runs cannot be established"
+            ) from exc
+        if not directory:
             continue
         record, problem = load_record(store, path.name)
         if problem is not None:

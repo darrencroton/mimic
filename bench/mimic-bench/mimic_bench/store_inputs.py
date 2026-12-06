@@ -108,7 +108,7 @@ from mimic_bench.runfile import (
     parse_template,
 )
 from mimic_bench.statistics import MimicHelpers, load_mimic_helpers
-from mimic_bench.store_files import StoreError, _canonical, _write_json
+from mimic_bench.store_files import StoreError, _canonical, write_atomic
 
 INPUTS_HASH_CACHE = "inputs-hash-cache.json"
 """The tree files' hash cache, in the store's top directory (see the module docstring)."""
@@ -214,13 +214,23 @@ def read_lineage(store: Path) -> Lineage | None:
     return Lineage(tuple(members))
 
 
-def write_lineage(store: Path, lineage: Lineage) -> None:
-    """Write ``<store>/lineage.json`` atomically; the caller holds the store lock."""
+def lineage_bytes(lineage: Lineage) -> bytes:
+    """The bytes ``lineage.json`` holds for a lineage (indented JSON, NaN refused), so a caller
+    can serialize it before the one atomic write.
+
+    Raises:
+        ValueError: If a member holds a value JSON cannot write.
+    """
     document = {
         "format_version": LINEAGE_FORMAT_VERSION,
         "members": [dict(member) for member in lineage.members],
     }
-    _write_json(Path(store) / LINEAGE, document)
+    return (json.dumps(document, indent=2, allow_nan=False) + "\n").encode("utf-8")
+
+
+def write_lineage(store: Path, lineage: Lineage) -> None:
+    """Write ``<store>/lineage.json`` atomically; the caller holds the store lock."""
+    write_atomic(Path(store) / LINEAGE, lineage_bytes(lineage))
 
 
 # Inputs checked before and after a command.

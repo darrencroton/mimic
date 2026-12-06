@@ -46,6 +46,7 @@ from mimic_bench.provenance import sha256_bytes  # noqa: E402
 from mimic_bench.reduction import reducer_set_identity  # noqa: E402
 from mimic_bench.statistics import load_mimic_helpers  # noqa: E402
 from mimic_bench.store_files import PlannedKeysChanged, StoreError  # noqa: E402
+from test_extensions import FRACTION_FILE, fraction_statistic  # noqa: E402
 from test_store import BHBM, raw_mini_spec  # noqa: E402
 
 TABLE = (
@@ -76,12 +77,16 @@ class AdoptCase(unittest.TestCase):
     QUIET = staticmethod(lambda _: None)
     EXTRA_STATISTICS: list = []
     """Statistics added to the test spec's two."""
+    EXTENSIONS: list = []
+    """Extension files the test spec lists, relative to the repository."""
 
     def setUp(self):
         self.enterContext(in_process_mimic())
         self.base = tmp_path(self)
         raw = raw_mini_spec()
         raw["statistics"] += copy.deepcopy(self.EXTRA_STATISTICS)
+        if self.EXTENSIONS:
+            raw["extensions"] = list(self.EXTENSIONS)
         raw["store"] = str(self.base / "store")
         self.spec_path = self.base / "spec.yaml"
         self.spec_path.write_text(yaml.safe_dump(raw, sort_keys=False))
@@ -151,14 +156,15 @@ class TestAdopt(AdoptCase):
         self.lineage.unlink()
         rebuilt = rebuild_fake_mimic(self.root)
         writes = []
-        real = adopt_module.write_lineage
+        real = adopt_module.write_atomic
 
-        def write(store, lineage):
-            writes.append([member["sha256"] for member in lineage.members])
+        def write(path, data):
+            writes.append([member["sha256"] for member in json.loads(data)["members"]])
+            self.assertEqual(path, self.lineage)
             self.assertTrue(self.trials())
-            return real(store, lineage)
+            return real(path, data)
 
-        with mock.patch.object(adopt_module, "write_lineage", write):
+        with mock.patch.object(adopt_module, "write_atomic", write):
             self.assertEqual(self.adopt_directly(), 0)
         self.assertEqual(writes, [[self.origin, rebuilt]])
 
@@ -352,17 +358,38 @@ class TestAdopt(AdoptCase):
         self.assertFalse((self.store / ".lock").exists())
         self.assertEqual(self.lineage_state(), before)
 
+    def test_known_bad_a_signal_during_a_members_reverification_exits_2(self):
+        """The origin re-verified: a signal during its comparison stops it at the checkpoint
+        before success is reported (exit 2), the lineage unchanged."""
+        before = self.lineage_state()
+        real = adopt_module._read_reduction
+        sent = []
+
+        def read_then_signal(path):
+            if not sent:
+                sent.append(path)
+                os.kill(os.getpid(), signal.SIGINT)
+            return real(path)
+
+        with mock.patch.object(adopt_module, "_read_reduction", read_then_signal):
+            status, out, err = self.adopt()
+        self.assertEqual(len(sent), 1)
+        self.assertEqual(status, 2, out + err)
+        self.assertNotIn("is a member of the lineage and reproduces its runs", out)
+        self.assertIn("adopted only if the store's lineage.json lists it", err)
+        self.assertEqual(self.lineage_state(), before)
+
     def test_once_published_a_signal_or_a_failed_report_keeps_the_adoption(self):
         """After lineage.json is written, a signal (exit 0, never 'unchanged') or a report that
         raises (return 0) leaves the adoption committed."""
         rebuilt = rebuild_fake_mimic(self.root)
-        real = adopt_module.write_lineage
+        real = adopt_module.write_atomic
 
-        def write_then_signal(store, lineage):
-            real(store, lineage)
+        def write_then_signal(path, data):
+            real(path, data)
             os.kill(os.getpid(), signal.SIGINT)
 
-        with mock.patch.object(adopt_module, "write_lineage", write_then_signal):
+        with mock.patch.object(adopt_module, "write_atomic", write_then_signal):
             status, out, err = self.adopt()
         self.assertEqual(status, 0, out + err)
         self.assertNotIn("unchanged", err)
@@ -413,7 +440,24 @@ class TestSparseStatistic(AdoptCase):
         rebuild_fake_mimic(self.root)
         status, out, err = self.adopt()
         self.assertEqual(status, 1, out + err)
-        self.assertIn("statistic bhbm_z0: its evidence runs produced no finite column value", err)
+        self.assertIn("statistic bhbm_z0: its evidence runs produced no finite value", err)
         self.assertRegex(out, r"statistic bhbm_z0: [1-9]\d* values compared .*, 0 finite column")
         self.assertRegex(out, r"statistic smf_z0: \d+ values compared .*, [1-9]\d* finite column")
         self.assertEqual(self.lineage_state(), before)
+
+
+class TestKindWithoutColumnTransform(AdoptCase):
+    """A statistic of the outside ``fraction_above`` kind, its columns file not listed: no column
+    transform, so its stored documents' finite numbers are what its runs produced."""
+
+    EXTENSIONS = [FRACTION_FILE]
+    EXTRA_STATISTICS = [fraction_statistic(snapshots=[63])]
+
+    def test_known_good_an_identical_binary_is_adopted(self):
+        rebuilt = rebuild_fake_mimic(self.root)
+        status, out, err = self.adopt()
+        self.assertEqual(status, 0, out + err)
+        self.assertRegex(
+            out, r"statistic frac: \d+ values compared .*, [1-9]\d* finite stored values produced"
+        )
+        self.assertEqual(json.loads(self.lineage.read_text())["members"][-1]["sha256"], rebuilt)

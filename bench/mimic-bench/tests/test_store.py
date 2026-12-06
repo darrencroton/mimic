@@ -4946,6 +4946,24 @@ class TestLineage(InProcessStoreCase):
         self.assertFalse((self.store / "lineage.json").exists())
         self.assertEqual(self.runs_logged(), 0)
 
+    def test_known_bad_entries_under_runs_whose_type_is_unknown_refuse(self):
+        """Without a lineage, ``runs/`` at mode 0o644 (listable, its entries not inspectable) is
+        not read as empty: exit 2 naming an entry, no lineage written, nothing run."""
+        if os.geteuid() == 0:
+            self.skipTest("root inspects a mode-0o644 directory's entries")
+        self.assertEqual(self.command()[0], 0)
+        (self.store / "lineage.json").unlink()
+        runs = self.store / "runs"
+        runs.chmod(0o644)
+        self.addCleanup(runs.chmod, 0o755)
+        logged = self.runs_logged()
+        status, out, err = self.command()
+        self.assertEqual(status, 2, out + err)
+        self.assertIn(f"{runs}/", err)
+        self.assertIn("cannot inspect an entry of the store's runs", err)
+        self.assertFalse((self.store / "lineage.json").exists())
+        self.assertEqual(self.runs_logged(), logged)
+
     def test_a_hidden_or_non_directory_entry_under_runs_is_no_run(self):
         """``runs/.DS_Store`` and a stray file are skipped, as every other scan skips them: the
         store's one recorded executable is still the origin."""

@@ -31,12 +31,12 @@ disk) only after it reproduces stored runs exactly:
    ``run`` block and ``statistics``, value for value as JSON text (bit for bit, NaN as null); the
    ``run`` block is compared apart from the statistics, whatever they are named. Per statistic
    the number of values compared (every number of its document, the spec's constants such as
-   bin edges included), the number of finite column values the runs produced (its column
-   transform's values, which the emulator trains on) and the largest absolute difference are
-   printed, whatever the outcome. A difference is refused, naming the statistic (or the run
+   bin edges included), the number of finite values the runs produced (its column transform's
+   values, which the emulator trains on; for a kind without a column transform, the finite
+   numbers of its stored documents) and the largest absolute difference are printed, whatever
+   the outcome, before any refusal. A difference is refused, naming the statistic (or the run
    block), the field and the index, both values and the largest absolute and relative
-   differences; a statistic whose runs produced no finite column value is refused as showing
-   nothing.
+   differences; a statistic whose runs produced no finite value is refused as showing nothing.
 5. **Lineage.** Only then is ``lineage.json`` written: the candidate appended as an ``adopted``
    member with its evidence (on a store with no lineage, the inferred origin and the member in one
    write). A candidate already a member is re-verified and nothing is recorded.
@@ -69,6 +69,7 @@ from mimic_bench import store_files
 from mimic_bench.calibration_spec import CalibrationSpec, load_calibration_spec
 from mimic_bench.design import SUBSTEPS_DRAWN_COLUMN, SUBSTEPS_UNIT_COLUMN, proposed_design
 from mimic_bench.environment import environment
+from mimic_bench.extensions import COLUMN_TRANSFORM, ExtensionError
 from mimic_bench.reduction import reducer_set_identity
 from mimic_bench.store import (
     EXIT_OK,
@@ -87,18 +88,19 @@ from mimic_bench.store import (
     run_round,
 )
 from mimic_bench.store_designs import stored_design
-from mimic_bench.store_files import RUNS, StoreError, StoreLock
+from mimic_bench.store_files import RUNS, StoreError, StoreLock, write_atomic
 from mimic_bench.store_inputs import (
     ADOPTED,
     INPUTS_HASH_CACHE,
+    LINEAGE,
     ORIGIN,
     Lineage,
     changed_run_inputs,
     describe_run_inputs,
+    lineage_bytes,
     prepare_inputs,
-    write_lineage,
 )
-from mimic_bench.training import statistic_columns_of
+from mimic_bench.training import TrainingError, statistic_columns_of
 
 ADOPTIONS = "adoptions"
 """The directory under the store holding one trial store per ``adopt`` invocation."""
@@ -106,8 +108,10 @@ ADOPTIONS = "adoptions"
 
 class AdoptError(ValueError):
     """An adoption refused: the candidate's output differs, the evidence cannot be chosen or
-    rebuilt, or a statistic compares no finite value. Nothing is written to ``lineage.json``.
-    Exit status 1."""
+    rebuilt, a statistic's column transform cannot read its stored reduction, or a statistic's
+    runs produced no finite value (no finite column value, or for a kind without a column
+    transform no finite number in its stored documents). Nothing is written to
+    ``lineage.json``. Exit status 1."""
 
 
 def evidence_rows(table: Sequence[tuple[str, Sequence[float]]]) -> list[str]:
@@ -131,9 +135,12 @@ class _Compared:
 
     Attributes:
         count: Values compared: every number and null of the document, constants included.
-        finite: Of those, values finite on both sides.
+        finite: Of those, values finite in the stored document.
         produced: Finite column values of the stored runs (the statistic's column transform's
-            values): what the runs produced, not what the spec fixes.
+            values): what the runs produced, not what the spec fixes; for a kind without a
+            column transform, ``finite``.
+        columns: Whether the statistic's kind has a column transform.
+        transform_error: Why its column transform could not read a stored reduction, or None.
         max_abs, max_rel: The largest absolute and relative differences of the finite values.
         first: The first difference found, described, or None.
         first_key: The stored run key of the first difference, or None.
@@ -142,6 +149,8 @@ class _Compared:
     count: int = 0
     finite: int = 0
     produced: int = 0
+    columns: bool = True
+    transform_error: str | None = None
     max_abs: float = 0.0
     max_rel: float = 0.0
     first: str | None = None
@@ -172,8 +181,8 @@ def _compare(compared: _Compared, stored: Any, scratch: Any, row_id: str, key: s
     for path, old, new in _leaves(stored, scratch):
         if _is_number(old) and _is_number(new):
             compared.count += 1
+            compared.finite += old is not None
             if old is not None and new is not None:
-                compared.finite += 1
                 difference = abs(new - old)
                 compared.max_abs = max(compared.max_abs, float(difference))
                 if difference:
@@ -227,7 +236,8 @@ def adopt_command(
     Raises:
         AdoptError: If the store holds no run, no row of the first design set is eligible, a
             row's record holds other run-time inputs, a rebuilt run file differs from the stored
-            row's, the output differs, or a statistic compares no finite value.
+            row's, the output differs, a statistic's column transform cannot read its stored
+            reduction, or a statistic's runs produced no finite value (see :class:`AdoptError`).
         CalibrationSpecError, MetadataError, ExtensionError, SobolDesignError, StoreLockedError,
             TreeLayoutError: As the ``run`` command refuses them (exit 1).
         StoreError: If a check before the evidence fails, an evidence run fails or is
@@ -385,6 +395,7 @@ def _adopt_locked(
     )
     _refuse_differences(store, trial, candidate, identity, run_block, compared)
     if candidate in lineage:
+        checkpoint()
         report(f"adopt: {candidate[:12]} is a member of the lineage and reproduces its runs")
         return EXIT_OK
     first = load_record(trial, scratch_keys[0])[0] or {}
@@ -414,8 +425,9 @@ def _adopt_locked(
             },
         },
     }
-    checkpoint()
-    write_lineage(store, Lineage((*lineage.members, member)))
+    data = lineage_bytes(Lineage((*lineage.members, member)))
+    checkpoint()  # the last: only the atomic write follows
+    write_atomic(store / LINEAGE, data)
     # Committed: a failure to report it, or a signal now, does not undo the adoption.
     with contextlib.suppress(Exception):
         report(
@@ -457,9 +469,8 @@ def _compare_evidence(
     column transform; print each statistic's counts and largest absolute difference, and return
     the run block's comparison and the statistics' by name.
 
-    Raises:
-        TrainingError, ExtensionError: If a statistic's column transform cannot read its stored
-            reduction.
+    A column transform that cannot read a stored reduction is recorded on its statistic
+    (refused by :func:`_refuse_differences`, after the read-out).
     """
     run_block = _Compared()
     compared: dict[str, _Compared] = {}
@@ -473,16 +484,28 @@ def _compare_evidence(
             entry = compared.setdefault(label, _Compared())
             _compare(entry, statistics.get(label), scratch_statistics.get(label), row.row_id, key)
         for statistic in spec.statistics:
-            if isinstance(statistics.get(statistic.name), dict):
+            entry = compared.setdefault(statistic.name, _Compared())
+            entry.columns = spec.registry.has(COLUMN_TRANSFORM, statistic.kind)
+            if not entry.columns or not isinstance(statistics.get(statistic.name), dict):
+                continue
+            try:
                 columns = statistic_columns_of(spec, statistic, statistics[statistic.name])
-                compared.setdefault(statistic.name, _Compared()).produced += sum(
-                    1 for column in columns if math.isfinite(column.y)
-                )
+            except (TrainingError, ExtensionError) as exc:
+                entry.transform_error = entry.transform_error or f"row {row.row_id}: {exc}"
+                continue
+            entry.produced += sum(1 for column in columns if math.isfinite(column.y))
     for label, entry in compared.items():
+        if not entry.columns:
+            entry.produced = entry.finite
+        produced = (
+            "finite column values produced"
+            if entry.columns
+            else "finite stored values produced (its kind has no column transform)"
+        )
         report(
             f"adopt: statistic {label}: {entry.count} values compared (every number of its "
-            f"document, constants included), {entry.produced} finite column values produced, "
-            f"largest absolute difference {entry.max_abs!r}"
+            f"document, constants included), {entry.produced} {produced}, largest absolute "
+            f"difference {entry.max_abs!r}"
         )
     return run_block, compared
 
@@ -495,13 +518,13 @@ def _refuse_differences(
     run_block: _Compared,
     compared: Mapping[str, _Compared],
 ) -> None:
-    """Refuse a difference in the ``run`` block or any statistic, then a statistic whose runs
-    produced no finite column value.
+    """Refuse a difference in the ``run`` block or any statistic, then a statistic whose column
+    transform could not read a stored reduction, then one whose runs produced no finite value.
 
     Raises:
         AdoptError: Naming the statistic, the field and the index, both values and the largest
             differences, and the libraries when the stored reduction's differ from this
-            process's; or naming the vacuous statistic.
+            process's; or naming the statistic whose transform failed, or the vacuous one.
     """
     for what, entry in [("the run block", run_block)] + [
         (f"statistic {label}", entry) for label, entry in compared.items()
@@ -523,9 +546,16 @@ def _refuse_differences(
             f"{libraries}"
         )
     for label, entry in compared.items():
+        if entry.transform_error is not None:
+            raise AdoptError(
+                f"{store}: statistic {label}: its column transform cannot read a stored "
+                f"reduction ({entry.transform_error}), so the store cannot adopt the binary "
+                f"{candidate[:12]}"
+            )
+    for label, entry in compared.items():
         if entry.produced == 0:
             raise AdoptError(
-                f"{store}: statistic {label}: its evidence runs produced no finite column value, "
+                f"{store}: statistic {label}: its evidence runs produced no finite value, "
                 f"so its equality shows nothing: the store cannot adopt the binary "
                 f"{candidate[:12]}"
             )
