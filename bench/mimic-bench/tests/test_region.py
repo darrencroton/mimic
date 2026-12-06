@@ -875,6 +875,8 @@ class TestRegionChange(unittest.TestCase):
         """Rule 0.125 (exact in binary, so 0.5 to 0.5625 is a change of exactly 0.125): +0.04 is
         met; +0.25, -0.25, exactly 0.125 and an undefined change are not; no rule gives None."""
         cases = ((0.5, 0.52, True), (0.5, 0.625, False), (0.5, 0.375, False), (0.5, 0.5625, False))
+        exact = region_change(change_document(0.625), change_document(0.6875), stop_below=0.1)
+        self.assertEqual((exact.relative, exact.stop_met), (0.1, False))
         for previous, current, met in cases:
             with self.subTest(previous=previous, current=current):
                 change = region_change(
@@ -1202,6 +1204,34 @@ class TestRegionRefusals(RegionCommandCase):
                 self.store, f"{0xC9:064x}", [("a", "a-0002")], stored_k1(), self.identity
             )
         )
+
+    def test_known_bad_a_training_row_replaced_by_a_run_of_other_statistics_is_named(self):
+        """A new run key lists a-0002 with other statistics: the identity changes and the row is
+        named (a key-only replacement with the same statistics keeps the identity)."""
+        changed = stored_k1()
+        changed["frac"] = {"n": [10, 4], "above": [1, 1]}
+
+        def replace_row():
+            (self.store / "runs" / K1 / "record.json").unlink()
+            write_store_run(self.store, f"{0xCA:064x}", [("a", "a-0002")], changed, self.identity)
+
+        self.assert_row_named(replace_row)
+
+    def test_known_bad_training_runs_empty_or_malformed_keep_the_identity_explanation(self):
+        """With ``training.runs`` ``[]``, ``{}`` or holding a null row id, a changed row is not
+        named: the refusal is the identity's, naming no row."""
+        (self.store / "runs" / K1 / "record.json").unlink()
+        spec = load_calibration_spec(self.spec_path, self.root)
+        with StoreLock(self.store):
+            emulator = load_emulator(self.store, self.emulator_id)
+            runs = emulator.training["runs"]
+            for value in ([], {}, [{**runs[0], "row_id": None}, *runs[1:]]):
+                with self.subTest(runs=value):
+                    edited = replace(emulator, training={**emulator.training, "runs": value})
+                    with self.assertRaises(RegionError) as raised:
+                        emulator_training(spec, self.store, edited)
+                    self.assertNotIn("a/a-", str(raised.exception))
+                    self.assertIn("not the recorded", str(raised.exception))
 
     def test_known_bad_an_emulator_unknown_altered_or_of_another_reducer_set(self):
         self.emulator_id, real = "0" * 64, self.emulator_id

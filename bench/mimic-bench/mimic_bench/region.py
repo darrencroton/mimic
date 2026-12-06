@@ -856,16 +856,22 @@ def emulator_training(spec: CalibrationSpec, store: Path, emulator: Any) -> Trai
     data = training_data(spec, Path(store), list(sets))
     if data.identity != recorded:
         runs = record.get("runs")
-        try:
-            was = [(str(run["key"]), str(run["set"]), str(run["row_id"])) for run in runs]
-        except (KeyError, TypeError):
-            was = None
-        if was is not None and was != [(run.key, run.set, run.row_id) for run in data.runs]:
-            raise RegionError(
-                f"emulator {emulator.identity}: its training sets {list(sets)} now give other "
-                f"runs than the recorded ones ({training_run_changes(was, data)}): run the "
-                "missing or stale rows, then refit it"
+        if (
+            isinstance(runs, list)
+            and runs
+            and all(
+                isinstance(run, Mapping)
+                and all(isinstance(run.get(field), str) for field in ("key", "set", "row_id"))
+                for run in runs
             )
+        ):
+            was = [(run["key"], run["set"], run["row_id"]) for run in runs]
+            if was != [(run.key, run.set, run.row_id) for run in data.runs]:
+                raise RegionError(
+                    f"emulator {emulator.identity}: its training sets {list(sets)} now give other "
+                    f"runs than the recorded ones ({training_run_changes(was, data)}): run the "
+                    "missing or stale rows, then refit it"
+                )
         raise RegionError(
             f"emulator {emulator.identity}: its training sets {list(sets)} now give training "
             f"identity {data.identity}, not the recorded {recorded} (a changed or added run, "

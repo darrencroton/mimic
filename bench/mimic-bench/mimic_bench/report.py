@@ -1038,6 +1038,20 @@ def _change_line(w: Writer, change: Any) -> list[str]:
     ]
 
 
+def _warnings(region: Record) -> list[str]:
+    """A region's stored warnings (none when it records none).
+
+    Raises:
+        ReportError: If ``warnings`` is present and not a list of strings.
+    """
+    warnings = region.get("warnings")
+    if warnings is None:
+        return []
+    if not isinstance(warnings, list) or not all(isinstance(entry, str) for entry in warnings):
+        raise ReportError(f"{region.where('warnings')}: {warnings!r} is not a list of strings")
+    return list(warnings)
+
+
 def _region_section(w: Writer, inputs: Inputs) -> None:
     region = inputs.region
     volume, columns, settings = region["volume"], region["masked_columns"], region["settings"]
@@ -1054,11 +1068,7 @@ def _region_section(w: Writer, inputs: Inputs) -> None:
         f"({_code(volume['interval_method'])}; {VOLUME_INTERVAL_SCOPE}).",
         "",
         *_change_line(w, region.get("change")),
-        *[
-            line
-            for warning in region.get("warnings") or []
-            for line in (f"Warning: {_code(warning)}", "")
-        ],
+        *[line for warning in _warnings(region) for line in (f"Warning: {_code(warning)}", "")],
         *_validation_line(region.get("validation")),
         f"Denominators: declared columns {w.n(columns['declared'], 'region')}, emulated "
         f"{w.n(columns['emulated'], 'region')}, usable {w.n(columns['usable'], 'region')}.",

@@ -416,6 +416,21 @@ class TestKnownGood(ReportCase):
                 self.region_section(change=ruled),
             )
 
+    def test_a_region_warning_is_printed_and_a_malformed_field_is_refused(self):
+        """The stored warnings are printed as lines (an absent field prints none); a field that
+        is not a list of strings is refused naming it."""
+        inputs = report_module.load_inputs(
+            self.spec_path, self.root, self.fit_path, region=self.region
+        )
+        inputs.sources.add("settings", Path("report.json"), b"", "settings")
+        dict.__setitem__(inputs.region, "warnings", ["only two columns"])
+        w = report_module.Writer(inputs.sources)
+        report_module._region_section(w, inputs)
+        self.assertIn("Warning: `only two columns`", w.lines)
+        dict.__setitem__(inputs.region, "warnings", 7)
+        with self.assertRaisesRegex(report_module.ReportError, "warnings"):
+            report_module._region_section(report_module.Writer(inputs.sources), inputs)
+
     def test_the_benchmark_and_the_report_classify_the_stored_posterior_alike(self):
         """For the stored posterior, the benchmark's classes (:func:`benchmark.posterior_classes`)
         and the report's (:func:`report.posterior_classes` on the summary its loader keeps, as the
