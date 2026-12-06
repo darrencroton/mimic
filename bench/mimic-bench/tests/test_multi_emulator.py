@@ -1200,7 +1200,7 @@ class TestEmulateCommand(StoreCase):
         self.assertIn(
             "\n  dens snap002: finite fraction 0.5 (2 of 4 rows); no count recorded\n", out
         )
-        self.assertNotIn("mf [9.2, 9.3): finite in", out)
+        self.assertNotIn("mf [9.2, 9.3): finite fraction", out)
 
     def test_known_bad_floor_empty_with_emulator_is_the_form_error(self):
         status, _, err = self.main("--emulator", "0" * 64, "--floor-empty")
