@@ -21,7 +21,7 @@ and ``extensions``::
     inert_control: {name, range: [<low>, <high>], scale}
     switches: {<modules.parameters key>: <the template's value>, ...}
     extensions: [<extension file, relative to the repository root>, ...]
-    statistics: [{name, kind, target?, held_back?, <the kind's own keys>}, ...]
+    statistics: [{name, kind, target?, held_back?, select?, <the kind's own keys>}, ...]
     design: {seed: <int >= 0>, sets: [{name, size}, ...]}
     store: <path, absolute or relative to the spec file>
 

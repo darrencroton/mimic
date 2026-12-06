@@ -596,31 +596,36 @@ class TestSelection(ReductionCase):
     def test_clauses_are_anded_and_strict(self):
         """Type 0 and RateField above 0.5 keep SNAP4 rows 0 (9.05, bin 0) and 3 (9.25, bin 2) only:
         either clause alone keeps 3 galaxies, and an inclusive above admits row 4 (rate 0.5, zero
-        mass)."""
+        mass). Type below 1 keeps the centrals' [1, 0, 1]; an inclusive below adds the type-1
+        9.105 (bin 0)."""
         select = [*CENTRALS, {"property": "RateField", "above": 0.5}]
         stats = self.reduce(selected_spec_raw("mf_both", "mf", select)).statistics
         both = stats["mf_both"]
         self.assertEqual(both["counts"].tolist(), [1, 0, 1])
         self.assertEqual((both["n_zero"], both["n_galaxies"]), (0, 2))
+        select = [{"property": "Type", "below": 1}]
+        below = self.reduce(selected_spec_raw("mf_below", "mf", select)).statistics["mf_below"]
+        self.assertEqual(below["counts"].tolist(), [1, 0, 1])
 
-    def test_a_ratio_with_a_non_finite_value_fails(self):
+    def test_a_ratio_with_a_non_finite_value_or_a_negative_denominator_fails(self):
         """An infinite RateField on row 1 (9.105) would pass above 1e-9, leaving rows 3 (9.25) and
-        5 (8.5, below the edges); an infinite MassField on row 0 would pass below 1e-9 (1 / inf =
-        0), leaving row 2 (9.15, rate 0)."""
+        5 (8.5, below the edges); an infinite or negative MassField on row 0 would pass below 1e-9
+        (1 / inf = 0; 1 / -1.4e10 < 0), leaving row 2 (9.15, rate 0)."""
 
-        def infinite(name, row):
-            return lambda array: array[name].__setitem__(row, np.inf)
+        def edited(name, row, value):
+            return lambda array: array[name].__setitem__(row, value)
 
         cases = (
-            ("RateField", 1, "above", [0, 0, 1], 2),
-            ("MassField", 0, "below", [0, 1, 0], 1),
+            ("RateField", 1, np.inf, "above", [0, 0, 1], 2),
+            ("MassField", 0, np.inf, "below", [0, 1, 0], 1),
+            ("MassField", 0, -1.0, "below", [0, 1, 0], 1),
         )
-        for name, row, comparator, counts, n_galaxies in cases:
-            with self.subTest(field=name):
+        for name, row, value, comparator, counts, n_galaxies in cases:
+            with self.subTest(field=name, value=value):
                 select = [{"ratio": ["RateField", "MassField"], comparator: 1e-9}]
                 raw = selected_spec_raw("mf_ratio", "mf", select)
-                raw["statistics"] = raw["statistics"][-1:]  # the others refuse the infinity
-                result = self.reduce(raw, infinite(name, row)).statistics["mf_ratio"]
+                raw["statistics"] = raw["statistics"][-1:]  # the others refuse the edited row
+                result = self.reduce(raw, edited(name, row, value)).statistics["mf_ratio"]
                 self.assertEqual(result["counts"].tolist(), counts)
                 self.assertEqual(result["n_galaxies"], n_galaxies)
 

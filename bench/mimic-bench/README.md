@@ -126,7 +126,7 @@ The top-level keys, all required but `substeps`, `switches` and `extensions`:
 | `inert_control` | `{name, range: [low, high], scale}`: a design coordinate written to no run file, so any response the emulator finds to it measures the emulator, not the model. Its name must not be a template parameter. |
 | `switches` | Optional. `{<modules.parameters key>: <the template's value>, ...}`: run-file parameters held fixed that the parameter ranges do not list (flags, choices, single-valued settings). Each value must equal the template's, and a switch may not also have a range. With `switches`, every template `modules.parameters` key must be a parameter-ranges entry or a switch; without it, every key the ranges do not list is held at the template's value. |
 | `extensions` | Optional. Extension files, relative to the repository root, whose components the spec uses (see [Extension files](#extension-files)). |
-| `statistics` | What each run is reduced to and what each is compared with: a list of `{name, kind, target?, held_back?, <the kind's own keys>}` (see [Statistics and targets](#statistics-and-targets)). |
+| `statistics` | What each run is reduced to and what each is compared with: a list of `{name, kind, target?, held_back?, select?, <the kind's own keys>}` (see [Statistics and targets](#statistics-and-targets)). |
 | `design` | `{seed, sets: [{name, size}, ...]}`: the integer seed (>= 0) and the design sets, each a name and a size (>= 1). |
 | `store` | The run store's directory, absolute or relative to the spec file; `--store PATH` or `MIMIC_BENCH_STORE` replaces it, the flag first (a relative override is taken from the working directory). |
 
