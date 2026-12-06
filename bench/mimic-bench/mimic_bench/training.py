@@ -1120,7 +1120,7 @@ def _statistic_counts(
     for value, target in zip(answer, expected, strict=True):
         if (
             isinstance(value, bool)
-            or not isinstance(value, (int, float, np.floating))
+            or not isinstance(value, (int, float, np.integer, np.floating))
             or not (math.isnan(value) or (math.isfinite(value) and value >= 0))
         ):
             raise ExtensionError(

@@ -1324,13 +1324,18 @@ def emulate_command(
     ]
     if sparse:
         report(f"columns finite in fewer than all training rows, before flooring ({len(sparse)}):")
+    rows = len(data.runs)
     for column, (fraction, minimum, median) in sparse:
         counted = (
             "no count recorded"
             if math.isnan(minimum)
             else f"count minimum {minimum:g}, median {median:g}"
         )
-        report(f"  {column.statistic} {column.label}: finite in {fraction:.3g}; {counted}")
+        # The rows, not a rounded fraction, so a column finite in all but one row never reads 1.
+        report(
+            f"  {column.statistic} {column.label}: finite in {round(fraction * rows)} of {rows} "
+            f"rows; {counted}"
+        )
     start = time.perf_counter()
     emulator = fit_emulator(data, settings, workers, report, calibrate_set)
     seconds = time.perf_counter() - start

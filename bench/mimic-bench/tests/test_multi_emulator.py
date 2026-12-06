@@ -1188,13 +1188,14 @@ class TestEmulateCommand(StoreCase):
         )
 
     def test_the_count_read_out_on_four_rows(self):
-        """mf [9, 9.1) holds 0, 3, 5 and 8 objects: finite in 0.75, minimum 0, median 4; dens
-        snap002 has no counts; mf [9.2, 9.3), finite in every row, is not listed."""
+        """mf [9, 9.1) holds 0, 3, 5 and 8 objects: finite in 3 of 4 rows (0.75), minimum 0,
+        median 4; dens snap002 has no counts; mf [9.2, 9.3), finite in every row, is not
+        listed."""
         self.write_four_runs()
         status, out, err = self.main("--train", "a", "--restarts", "0")
         self.assertEqual(status, 0, err)
-        self.assertIn("\n  mf [9, 9.1): finite in 0.75; count minimum 0, median 4\n", out)
-        self.assertIn("\n  dens snap002: finite in 0.5; no count recorded\n", out)
+        self.assertIn("\n  mf [9, 9.1): finite in 3 of 4 rows; count minimum 0, median 4\n", out)
+        self.assertIn("\n  dens snap002: finite in 2 of 4 rows; no count recorded\n", out)
         self.assertNotIn("mf [9.2, 9.3): finite in", out)
 
     def test_known_bad_floor_empty_with_emulator_is_the_form_error(self):

@@ -170,7 +170,7 @@ class StoreCase(TargetCase):
     def write_floor_runs(self):
         """The fixture's runs with stored edges, ``mf`` [9.1, 9.2) filled in K0 (two rows) and
         empty in K1 (one row), ``multi`` [10.049, 10.1475) empty in both, and a volume recorded for
-        ``mf`` only."""
+        every statistic but ``multi``, as the reducer records one for each statistic."""
         k0, k1 = stored_k0(), stored_k1()
         k0["mf"] = {"counts": [4, 2, 1], "phi": [4e-3, 2e-3, 1e-3]}
         for stored in (k0, k1):
@@ -180,7 +180,12 @@ class StoreCase(TargetCase):
                 "counts": [1, 0, 2],
                 "phi": [1e-4, 0.0, 2e-4],
             }
-        self.write_runs(k0, k1, {"statistics": [{"name": "mf", "volume": {"value": VOLUME}}]})
+        volumes = [
+            {"name": statistic.name, "volume": {"value": VOLUME}}
+            for statistic in self.spec.statistics
+            if statistic.name != "multi"
+        ]
+        self.write_runs(k0, k1, {"statistics": volumes})
 
     def write_four_runs(self):
         """Set a's four rows each with its own verified run, mf [9, 9.1) holding 0, 3, 5 and 8
@@ -702,6 +707,7 @@ class TestTransformContract(TargetCase):
             )
         )
         text = (
+            "import numpy as np\n"
             "from mimic_bench.component_contracts import Column, column_of\n"
             "class Bad:\n"
             "    def columns(self, definition, reduction, target_columns):\n"
@@ -755,8 +761,12 @@ class TestTransformContract(TargetCase):
         per target column; a transform without ``counts`` has none."""
         good = "[column_of(c, 0.5, 0.01) for c in target_columns]"
         stored = {"n": [10, 4], "above": [3, 0]}
-        spec = self.bad_transform_spec(good, "[10, float('nan')]")
-        self.assertEqual(training._statistic_counts(spec, spec.statistics[-1], stored)[0], 10.0)
+        for counts in ("[10, float('nan')]", "[np.int64(10), float('nan')]"):
+            spec = self.bad_transform_spec(good, counts)
+            with self.subTest(counts=counts):
+                found = training._statistic_counts(spec, spec.statistics[-1], stored)
+                self.assertEqual(found[0], 10.0)
+                self.assertTrue(math.isnan(found[1]))
         spec = self.bad_transform_spec(good)
         self.assertIsNone(training._statistic_counts(spec, spec.statistics[-1], stored))
         for counts, fragment in (
@@ -951,8 +961,9 @@ class TestFloorEmpty(StoreCase):
         self.assertEqual(self.flagged.options.non_default(), {"floor_empty": True})
 
     def test_every_other_column_is_the_unflagged_value(self):
-        """The binned median, the densities, frac (a transform without floored_columns) and multi
-        (a mass function with no recorded volume, its empty middle bin NaN) are unchanged."""
+        """The binned median, the densities and frac (transforms without floored_columns, each
+        with a recorded volume) and multi (a mass function with no recorded volume, its empty
+        middle bin NaN) are unchanged."""
         others = [i for i in range(len(self.plain.columns)) if i != self.index]
         np.testing.assert_array_equal(self.flagged.Y[:, others], self.plain.Y[:, others])
         np.testing.assert_array_equal(self.flagged.V[:, others], self.plain.V[:, others])
@@ -990,6 +1001,8 @@ class TestCounts(StoreCase):
         data = self.data(sets=["a"], read_counts=True)
         self.assertEqual(data.counts[self.column(data, "mf", "[9, 9.1)")], (0.75, 0.0, 4.0))
         self.assertEqual(data.counts[self.column(data, "mf", "[9.2, 9.3)")], (1.0, 1.0, 1.0))
+        # The binned median's [9, 10) holds 3, 2, 3 and 2 objects (K0's, K1's): median 2.5.
+        self.assertEqual(data.counts[self.column(data, "median", "[9, 10)")], (1.0, 2.0, 2.5))
         for statistic, label, fraction in (("dens", "snap002", 0.5), ("frac", "snap004", 1.0)):
             found = data.counts[self.column(data, statistic, label)]
             self.assertEqual(found[0], fraction)
