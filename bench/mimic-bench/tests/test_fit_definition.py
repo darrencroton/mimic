@@ -893,13 +893,17 @@ class TestModelRunFit(StoreCase):
         self.assertEqual(self.fit_of(K4).observed("frac")[0].value, 0.3)
 
     def test_known_bad_a_run_that_cannot_be_read_is_refused_naming_it(self):
-        """Not stored, its latest attempt unverified, reduced only under another reducer set, and
-        stored in another store than ``store`` names (or the spec's, when absent) each refuse."""
+        """Not stored, its latest attempt unverified or failed (not by a reduction), reduced only
+        under another reducer set, and stored in another store than ``store`` names (or the
+        spec's, when absent) each refuse."""
         other = tmp_path(self) / "other"
         write_store_run(other, K4, [], stored_k0(), self.identity)
+        failed = f"{0xA5:064x}"
+        write_store_run(self.store, failed, [], stored_k0(), self.identity, status="failed")
         cases = (
             ("9" * 64, {}),
             (K2, {}),
+            (failed, {}),
             (K3, {}),
             (K4, {}),
             (K0, {"store": str(other)}),

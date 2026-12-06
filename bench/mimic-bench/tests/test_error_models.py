@@ -589,10 +589,6 @@ class TestOutsideErrorModel(ErrorModelCase):
         self.assertIn("one number per target column (2)", str(caught.exception))
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 COLUMN_SIGMAS = {
     "kind": "column_sigmas",
     "sigmas": {"snap004": 0.2, "snap003": 0.0},
@@ -687,3 +683,7 @@ class TestColumnSigmas(ErrorModelCase):
             )
         outside = self.fit_of({"kind": "per_column", "base": 0.3}, spec_raw=extended)
         self.assertEqual([e.sigma for e in outside.observed("frac")], [0.3, 0.3])
+
+
+if __name__ == "__main__":
+    unittest.main()
