@@ -3492,21 +3492,28 @@ class TestCompareRuns(unittest.TestCase):
             confirm_module.compare_runs(spec_box, box, fit_of({}))
 
 
-def compared_of(statistic: str, differences: dict, floored: tuple = ()) -> list:
+def compared_of(
+    statistic: str,
+    differences: dict,
+    floored: tuple = (),
+    in_units: dict | None = None,
+    in_obs_sigma: dict | None = None,
+) -> list:
     """:class:`ComparedColumn` entries built by hand: per label its difference in sigma (NaN for
-    a column either run has no value in, its larger sigma then NaN too), the difference in output
-    units twice that and in obs sigma half of it; the labels in ``floored`` floored in the box."""
-    nan = math.nan
+    a column either run has no value in, its larger sigma then NaN too); the difference in output
+    units (``in_units``) and in obs sigma (``in_obs_sigma``) by label, by default twice and half the
+    sigma difference; the labels in ``floored`` floored in the box."""
+    units, obs = in_units or {}, in_obs_sigma or {}
     return [
         confirm_module.ComparedColumn(
             statistic,
             label,
             scoring_module.RunValue(0.0, 1.0, False),
             scoring_module.RunValue(0.0, 1.0, label in floored),
-            nan if math.isnan(d) else 1.0,
-            2 * d,
+            math.nan if math.isnan(d) else 1.0,
+            units.get(label, 2 * d),
             d,
-            d / 2,
+            obs.get(label, d / 2),
         )
         for label, d in differences.items()
     ]
@@ -3609,6 +3616,41 @@ class TestConfirmSummary(unittest.TestCase):
         listed = {c["label"]: c for c in document["columns"]}
         self.assertEqual(list(listed), ["t0", "f", "t2"])
         self.assertTrue(listed["f"]["box"]["floored"])
+
+    def test_each_unit_chooses_its_own_largest_column(self):
+        """x0, x1, x2: the sigma differences (3, 1, 2) have their largest at x0, the output-unit
+        ones (1, 5, 2) at x1 and the obs-sigma ones (1, 2, 4) at x2; the sign does not matter."""
+        compared = compared_of(
+            "x",
+            {"x0": 3.0, "x1": -1.0, "x2": 2.0},
+            in_units={"x0": 1.0, "x1": -5.0, "x2": 2.0},
+            in_obs_sigma={"x0": 1.0, "x1": 2.0, "x2": -4.0},
+        )
+        [entry] = self.document(compared)["statistics"]
+        self.assertEqual(
+            (entry["largest_column"], entry["largest_abs_difference_sigma"]), ("x0", 3.0)
+        )
+        self.assertEqual(
+            (entry["largest_difference_column"], entry["largest_abs_difference"]), ("x1", 5.0)
+        )
+        self.assertEqual(
+            (entry["largest_obs_sigma_column"], entry["largest_abs_difference_obs_sigma"]),
+            ("x2", 4.0),
+        )
+
+    def test_a_statistic_with_no_obs_sigma_difference_is_strict_json(self):
+        """Every ``difference_obs_sigma`` null (the fit masks none of its columns): the whole
+        document serialises with ``allow_nan=False`` and the obs-sigma largest is null, the other
+        two units' not."""
+        nan = math.nan
+        compared = compared_of("u", {"u0": 1.0, "u1": -2.0}, in_obs_sigma={"u0": nan, "u1": nan})
+        document = self.document(compared)
+        entry = json.loads(json.dumps(document, allow_nan=False))["statistics"][0]
+        self.assertIsNone(entry["largest_abs_difference_obs_sigma"])
+        self.assertIsNone(entry["largest_obs_sigma_column"])
+        self.assertEqual(entry["largest_column"], "u1")
+        self.assertEqual(entry["largest_difference_column"], "u1")
+        self.assertEqual([c["difference_obs_sigma"] for c in document["columns"]], [None, None])
 
     def test_the_document_records_the_fit_the_scores_and_the_rule_version(self):
         document = self.document(compared_of("p", {"p0": 1.0}))

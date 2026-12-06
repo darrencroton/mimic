@@ -677,7 +677,7 @@ class TestKnownGood(ReportCase):
         """The confirmation section rendered from ``document`` in place of the stored one."""
         inputs = report_module.load_inputs(self.spec_path, self.root, self.fit_path)
         inputs.sources.add("confirm", Path("confirm.json"), b"", "confirm")
-        inputs.confirm = document
+        inputs.confirm = report_module.Record(document, self.confirm)
         w = report_module.Writer(inputs.sources)
         report_module._confirm_section(w, inputs)
         return w.lines
@@ -742,11 +742,39 @@ class TestKnownGood(ReportCase):
             f"{cell(first['largest_abs_difference_sigma'], 'confirm')} | "
             f"{'—' if first['largest_column'] is None else '`' + first['largest_column'] + '`'} |",
         )
-        self.assertIn(
-            "| column | y (spec box) | y (box) | larger sigma | difference (sigma) |", tables
-        )
+        self.assertIn("| column | y (spec box) | y (box) | larger sigma | difference |", tables)
         self.assertTrue(any("Differences in units of the larger noise sigma." in x for x in lines))
         self.assertFalse(any("Score under" in line for line in lines))
+
+    def test_the_scored_tables_name_each_unit(self):
+        """A scored file's statistics table names the unit of every largest difference."""
+        tables = [x for x in self.confirm_section(self.json_of(self.confirm)) if x[:1] == "|"]
+        self.assertEqual(
+            tables[0],
+            "| statistic | columns | compared | floored | largest abs difference (sigma) | at | "
+            "largest abs difference (output units) | at | "
+            "largest abs difference (obs sigma) | at |",
+        )
+
+    def test_known_bad_a_confirmation_of_another_fit_is_refused(self):
+        """A confirmation that records another fit definition than the report's is refused,
+        naming the confirmation's ``fit.identity``."""
+        document = self.json_of(self.confirm)
+        document["fit"]["identity"] = "0" * 64
+        with self.assertRaises(report_module.ReportError) as raised:
+            self.confirm_section(document)
+        self.assertIn("fit.identity", str(raised.exception))
+        self.assertIn("0" * 64, str(raised.exception))
+
+    def test_known_bad_a_floored_flag_that_is_not_a_boolean_is_refused(self):
+        """Either run's ``floored`` flag that is not true or false is refused naming the field
+        (not read by truthiness: the text "false" is true to Python)."""
+        for run in ("spec_box", "box"):
+            document = self.json_of(self.confirm)
+            document["columns"][0][run]["floored"] = "false"
+            with self.subTest(run=run), self.assertRaises(report_module.ReportError) as raised:
+                self.confirm_section(document)
+            self.assertIn(f"columns.0.{run}.floored", str(raised.exception))
 
     def test_every_figure_is_written_and_non_empty(self):
         """The corner figure, one per fitted statistic, one per held-back statistic: PNG files,

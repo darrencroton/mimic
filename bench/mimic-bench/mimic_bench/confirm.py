@@ -438,7 +438,8 @@ def _confirmation(
 
     Raises:
         BenchmarkError: If the two runs give other columns, or a file cannot be read.
-        ValueError: If a value is not JSON-able, or a run lacks a column the fit scores.
+        ValueError: If a value is not JSON-able.
+        TrainingError: If a run lacks a statistic the fit scores (a ``ValueError``).
     """
     compared = compare_runs(spec_columns, box_columns, fit)
     runs = {

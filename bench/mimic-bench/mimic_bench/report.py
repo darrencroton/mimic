@@ -1401,7 +1401,18 @@ def _check_section(w: Writer, inputs: Inputs, figures: list[str]) -> None:
 
 
 def _confirm_section(w: Writer, inputs: Inputs) -> None:
+    """The confirmation section.
+
+    Raises:
+        ReportError: If the file records a fit definition other than the report's, or a floored
+            flag that is not true or false.
+    """
     document = inputs.confirm
+    if "fit" in document and document["fit"]["identity"] != inputs.fit.identity:
+        raise ReportError(
+            f"{document.where('fit')}.identity: {document['fit']['identity']!r} is not the "
+            f"report's fit definition {inputs.fit.identity}"
+        )
     spec_box, box = document["spec_box"], document["box"]
     scored = "scores" in document  # a file with the fit's scores and the three units
     units = (
@@ -1431,7 +1442,7 @@ def _confirm_section(w: Writer, inputs: Inputs) -> None:
             "",
         )
     header = ["statistic", "columns", "compared"] + ["floored"] * scored
-    header += ["largest abs difference", "at"]
+    header += ["largest abs difference (sigma)" if scored else "largest abs difference", "at"]
     largest = [("largest_abs_difference_sigma", "largest_column")]
     if scored:
         header += ["largest abs difference (output units)", "at"]
@@ -1449,9 +1460,8 @@ def _confirm_section(w: Writer, inputs: Inputs) -> None:
             row += [w.n(s[value], "confirm"), "—" if s[column] is None else _code(s[column])]
         rows.append(row)
     w.table(header, rows)
-    header = ["column", "y (spec box)", "y (box)", "larger sigma"] + ["difference"] * scored
-    header += ["difference (sigma)"]
-    header += ["difference (obs sigma)", "floored"] if scored else []
+    header = ["column", "y (spec box)", "y (box)", "larger sigma", "difference"]
+    header += ["difference (sigma)", "difference (obs sigma)", "floored"] if scored else []
     rows = []
     for c in document["columns"]:
         row = [
@@ -1462,10 +1472,12 @@ def _confirm_section(w: Writer, inputs: Inputs) -> None:
         ]
         if scored:
             row.append(w.n(c["difference"], "confirm"))
-        row.append(w.n(c["difference_sigma"], "confirm"))
-        if scored:
+            row.append(w.n(c["difference_sigma"], "confirm"))
             row.append(w.n(c["difference_obs_sigma"], "confirm"))
-            row.append(_flag(c["spec_box"]["floored"] or c["box"]["floored"]))
+            spec_floored, box_floored = c["spec_box"].flag("floored"), c["box"].flag("floored")
+            row.append(_flag(spec_floored or box_floored))
+        else:
+            row.append(w.n(c["difference_sigma"], "confirm"))
         rows.append(row)
     w.table(header, rows)
 
