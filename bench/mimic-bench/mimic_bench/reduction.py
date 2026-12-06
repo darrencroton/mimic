@@ -97,6 +97,10 @@ SELECTION_RAW_UNITS = ("dimensionless", "none")
 """The schema unit labels a selection property may have beside the mass labels and ``Msun/yr``;
 its values arrive unconverted."""
 
+EXACT_INTEGER_LIMIT = 2**53
+"""The largest integer magnitude a selection property may hold: float64, in which the canonical
+thresholds are held, represents every integer up to it exactly."""
+
 RUN_TOLERANCE = 1e-6
 """The relative tolerance between the run's ``Hubble_h`` or ``BoxSize`` and the spec's."""
 
@@ -429,7 +433,9 @@ def _selection_mask(
 
     Raises:
         ReductionError: Naming the property and the label, for a label that is not a mass label,
-            ``Msun/yr`` or one of :data:`SELECTION_RAW_UNITS`.
+            ``Msun/yr`` or one of :data:`SELECTION_RAW_UNITS`; naming the property, for integer
+            values beyond :data:`EXACT_INTEGER_LIMIT` in magnitude, which float64 cannot compare
+            exactly.
     """
 
     def converted(name: str) -> np.ndarray:
@@ -443,7 +449,13 @@ def _selection_mask(
                 f"{at}: unit label {label!r} is not supported for a selection (a mass label, "
                 f"{RATE_LABEL!r} or one of {list(SELECTION_RAW_UNITS)})"
             )
-        return _field(galaxies[name], label, SELECTION_RAW_UNITS, run, helpers, at).values
+        raw = galaxies[name]
+        if np.issubdtype(raw.dtype, np.integer) and raw.size:
+            if raw.max() > EXACT_INTEGER_LIMIT or raw.min() < -EXACT_INTEGER_LIMIT:
+                raise ReductionError(
+                    f"{at}: integer values beyond 2**53 in magnitude cannot be selected exactly"
+                )
+        return _field(raw, label, SELECTION_RAW_UNITS, run, helpers, at).values
 
     count = len(galaxies)
     mask = np.ones(count, dtype=bool)

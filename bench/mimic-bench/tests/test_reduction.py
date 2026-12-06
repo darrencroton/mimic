@@ -535,10 +535,16 @@ BULGE_RICH = [{"ratio": ["XField", "YField"], "above": 10**2.85}]
 class TestSelection(ReductionCase):
     """A selected statistic is reduced over its selected galaxies only, by the core."""
 
-    def reduce(self, raw):
+    def reduce(self, raw, edit=None, fields=DTYPE, units=UNITS):
+        """Reduce the synthetic run under ``raw``, after ``edit`` changes snapshot 4's array."""
         self.spec = self.load(raw)
-        output, run_info = self.write_output()
-        return reduce_run(self.spec, output, run_info)
+        arrays = {
+            snap: galaxies(rows, fields) for snap, rows in ((4, SNAP4), (3, SNAP3), (2, SNAP2))
+        }
+        if edit is not None:
+            edit(arrays[4])
+        master = write_synthetic_output(tmp_path(self) / "output", arrays, units, RUN)
+        return reduce_run(self.spec, master.parent, read_run_info(master))
 
     def test_selection_free_entries_have_no_selection_key(self):
         """The fixture spec's definition, as the reduction records it, holds no selection."""
@@ -586,6 +592,69 @@ class TestSelection(ReductionCase):
         self.assertTrue(math.isnan(median["median"][1]))
         self.assertEqual((median["dropped"].tolist(), median["dropped_no_x"]), ([0, 0], 0))
         self.assertEqual(stats["median"]["dropped"].tolist(), [1, 0])
+
+    def test_clauses_are_anded_and_strict(self):
+        """Type 0 and RateField above 0.5 keep SNAP4 rows 0 (9.05, bin 0) and 3 (9.25, bin 2) only:
+        either clause alone keeps 3 galaxies, and an inclusive above admits row 4 (rate 0.5, zero
+        mass)."""
+        select = [*CENTRALS, {"property": "RateField", "above": 0.5}]
+        stats = self.reduce(selected_spec_raw("mf_both", "mf", select)).statistics
+        both = stats["mf_both"]
+        self.assertEqual(both["counts"].tolist(), [1, 0, 1])
+        self.assertEqual((both["n_zero"], both["n_galaxies"]), (0, 2))
+
+    def test_a_ratio_with_a_non_finite_value_fails(self):
+        """An infinite RateField on row 1 (9.105) would pass above 1e-9, leaving rows 3 (9.25) and
+        5 (8.5, below the edges); an infinite MassField on row 0 would pass below 1e-9 (1 / inf =
+        0), leaving row 2 (9.15, rate 0)."""
+
+        def infinite(name, row):
+            return lambda array: array[name].__setitem__(row, np.inf)
+
+        cases = (
+            ("RateField", 1, "above", [0, 0, 1], 2),
+            ("MassField", 0, "below", [0, 1, 0], 1),
+        )
+        for name, row, comparator, counts, n_galaxies in cases:
+            with self.subTest(field=name):
+                select = [{"ratio": ["RateField", "MassField"], comparator: 1e-9}]
+                raw = selected_spec_raw("mf_ratio", "mf", select)
+                raw["statistics"] = raw["statistics"][-1:]  # the others refuse the infinity
+                result = self.reduce(raw, infinite(name, row)).statistics["mf_ratio"]
+                self.assertEqual(result["counts"].tolist(), counts)
+                self.assertEqual(result["n_galaxies"], n_galaxies)
+
+    def test_selected_fields_are_read_only(self):
+        """The kind receives the 3 centrals' masses, and writing to them raises."""
+        raw = selected_spec_raw("mf_central", "mf", CENTRALS)
+        kind = self.load(raw).registry.statistic_kind("mass_function")
+        received = []
+        original = type(kind).reduce
+
+        def spy(self_kind, definition, fields, context):
+            received.append(fields)
+            return original(self_kind, definition, fields, context)
+
+        with mock.patch.object(type(kind), "reduce", spy):
+            self.reduce(raw)
+        values = received[-1][4]["MassField"].values  # mf_central, the last mass function
+        self.assertEqual(len(values), 3)
+        with self.assertRaises(ValueError):
+            values[0] = 1.0
+
+    def test_integers_beyond_2_53_are_refused(self):
+        """Adjacent IDs 9007200000000000 and ...001 are one float64; selecting on them is refused,
+        naming the property."""
+
+        def ids(array):
+            array["Type"][:2] = [9007200000000000, 9007200000000001]
+
+        fields = [("Type", "i8"), *DTYPE[1:]]
+        raw = selected_spec_raw("mf_id", "mf", [{"property": "Type", "in": [9007200000000000]}])
+        with self.assertRaises(ReductionError) as caught:
+            self.reduce(raw, ids, fields, {**UNITS, "Type": "dimensionless"})
+        self.assertIn("'mf_id'", str(caught.exception))
+        self.assertIn("Type", str(caught.exception))
 
     def test_identity_follows_the_canonical_selection(self):
         """Selected differs from unselected and from another threshold; in order is canonical."""
