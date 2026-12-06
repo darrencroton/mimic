@@ -27,6 +27,7 @@ import sys
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
+from unittest import mock
 
 import numpy as np
 import yaml
@@ -35,15 +36,20 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from common import class_tmp_path, in_process_mimic, module_tmp_path, tmp_path  # noqa: E402
+from mimic_bench.calibration_spec import STORE_ENV  # noqa: E402
 from mimic_bench.compare import (  # noqa: E402
     CompareError,
     check_comparable,
+    compare_document,
+    compare_markdown,
+    compare_regions,
     paired_volume,
     total_variation,
     tv_null,
     wasserstein1,
 )
 from mimic_bench.provenance import sha256_bytes  # noqa: E402
+from mimic_bench.report import load_inputs  # noqa: E402
 from test_report import NUMBER, ReportCase, fit_of  # noqa: E402
 
 _MINE: dict = {}
@@ -244,6 +250,17 @@ class TestSelfComparison(CompareCase):
         self.assertEqual(paired["jaccard"]["value"], 1.0)
         self.assertEqual(paired["interval"], None)
         self.assertIsNotNone(paired["reason"])
+        self.assertEqual(paired["jaccard"]["from"], ["a.region.npz", "b.region.npz"])
+
+    def test_each_sides_whole_recorded_agreement_block_is_carried_and_shown(self):
+        stored = json.loads(self.benchmark.read_text())["agreement"]
+        for side in "ab":
+            carried = self.json["benchmarks"][f"agreement_{side}"]
+            self.assertEqual(sorted(carried), sorted(stored))
+            self.assertEqual([v["value"] for v in carried["best_scores"]], stored["best_scores"])
+            self.assertEqual(len(carried["parameters"]), len(stored["parameters"]))
+            self.assertEqual(carried["spread"]["from"], [f"{side}.benchmark"])
+            self.assertIn(f"Side {side.upper()} agreement", (self.out / "compare.md").read_text())
 
     def test_every_number_has_a_source_file_and_its_sha256(self):
         files = self.json["files"]
@@ -327,7 +344,10 @@ class TestOtherRegions(CompareCase):
         self.assertEqual(
             [document[s]["interval_check"]["informational"] for s in "ab"], [False, True]
         )
-        self.assertEqual(document["a"]["interval_check"]["max_abs_difference"]["value"], 0.0)
+        a_check, b_check = (document[s]["interval_check"] for s in "ab")
+        self.assertEqual((a_check["max_abs_difference"]["value"], a_check["reason"]), (0.0, None))
+        self.assertEqual(b_check["max_abs_difference"]["value"], None)
+        self.assertIsNotNone(b_check["reason"])
         for row in document["coordinates"]:
             for interval in row["intervals"]:
                 self.assertEqual(interval["width_a"]["value"], interval["width_b"]["value"])
@@ -354,6 +374,77 @@ class TestSecondSpec(CompareCase):
             "--b-spec", str(spec), "--b-fit", str(self.other_fit_path),
         )  # fmt: skip
         self.assertIn("fit_definition.identity", err)
+
+
+class TestOtherOutputs(CompareCase):
+    """Outputs that differ in what they record."""
+
+    def edited(self, name, source, edit) -> Path:
+        path = tmp_path(self) / name
+        document = json.loads(self.own(source).read_text())
+        edit(document)
+        path.write_text(json.dumps(document, indent=2) + "\n")
+        return path
+
+    def test_an_unscored_best_gives_no_point_comparison_and_says_why(self):
+        unscored = self.edited(
+            "benchmark.json", self.benchmark, lambda d: d["best"].update(score=None)
+        )
+        region = str(self.own(self.region))
+        out = tmp_path(self) / "compare"
+        status, _, err = self.compare(
+            out, "--a-region", region, "--b-region", region, "--a-benchmark", str(unscored),
+            "--b-benchmark", str(self.own(self.benchmark)),
+        )  # fmt: skip
+        self.assertEqual(status, 0, err)
+        benchmarks = self.document(out)["benchmarks"]
+        self.assertIsNotNone(benchmarks["not_compared"])
+        for key in ("score_a", "score_difference", "distance_all", "distance_constrained_in_both"):
+            self.assertIsNone(benchmarks[key]["value"], key)
+        for row in benchmarks["parameters"]:
+            for key in ("unit_shift", "shift_in_a_widths", "shift_in_b_widths", "physical_ratio"):
+                self.assertIsNone(row[key]["value"], key)
+            self.assertEqual([row["a_inside_b_90"], row["b_inside_a_90"]], [None, None])
+
+    def test_checks_of_other_definitions_keep_their_values_and_give_no_differences(self):
+        other = self.edited(
+            "check.json", self.check, lambda d: d["check_definition"].update(identity="other")
+        )
+        out = tmp_path(self) / "compare"
+        arguments = self.everything()
+        arguments[arguments.index("--b-check") + 1] = str(other)
+        status, _, err = self.compare(out, *arguments)
+        self.assertEqual(status, 0, err)
+        checks = self.document(out)["checks"]
+        self.assertFalse(checks["definitions"]["same"])
+        self.assertEqual(checks["definitions"]["b"], "other")
+        for row in checks["statistics"]:
+            self.assertIsNotNone(row["chi2_per_point_a"]["value"])
+            self.assertIsNotNone(row["chi2_per_point_b"]["value"])
+            self.assertIsNone(row["chi2_per_point_difference"]["value"])
+            self.assertIsNone(row["beyond_difference"]["value"])
+
+    def test_a_paired_interval_of_two_loaded_regions_reaches_the_json_and_the_markdown(self):
+        """The fixture's region read twice, B's non-implausible array with its first three
+        non-implausible points cleared: three points only in A, so the volume difference is
+        ``-3 / n`` with the Clopper-Pearson interval of 0 of 3 mapped by ``(2 p - 1) m / n``."""
+        with mock.patch.dict(os.environ, {STORE_ENV: str(self.mine)}):
+            a, b = (
+                load_inputs(self.spec_path, self.root, self.fit_path, region=self.own(self.region))
+                for _ in "ab"
+            )
+        verdicts = b.region_npz["non_implausible"].copy()
+        verdicts[np.flatnonzero(verdicts)[:3]] = False
+        b.region_npz["non_implausible"] = verdicts
+        n = verdicts.size
+        paired = compare_regions(a, b)["paired"]
+        high = (2 * (1 - 0.025 ** (1 / 3)) - 1) * 3 / n
+        self.assertAlmostEqual(paired["difference"]["value"], -3 / n, delta=1e-12)
+        self.assertAlmostEqual(paired["interval"][0]["value"], -3 / n, delta=1e-12)
+        self.assertAlmostEqual(paired["interval"][1]["value"], high, delta=1e-12)
+        self.assertEqual(paired["only_a"]["value"], 3)
+        markdown = compare_markdown(compare_document(a, b))
+        self.assertIn(f"{-3 / n:.6g} to {high:.6g}", markdown)
 
 
 class TestRefusals(CompareCase):
@@ -402,6 +493,16 @@ class TestRefusals(CompareCase):
     def test_a_benchmark_of_another_region(self):
         err = self.refused(*self.everything(region=self.seed1_region))
         self.assertIn("region SHA-256", err)
+
+    def test_checks_and_confirmations_given_without_the_benchmarks_that_link_them(self):
+        region = str(self.own(self.region))
+        for option, file in (("check", self.check), ("confirm", self.confirm)):
+            with self.subTest(option=option):
+                err = self.refused(
+                    "--a-region", region, "--b-region", region,
+                    f"--a-{option}", str(self.own(file)), f"--b-{option}", str(self.own(file)),
+                )  # fmt: skip
+                self.assertIn("give --a-benchmark and --b-benchmark", err)
 
     def test_a_benchmark_given_for_one_side_only(self):
         err = self.refused(

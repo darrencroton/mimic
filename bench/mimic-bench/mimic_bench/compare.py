@@ -76,6 +76,9 @@ QUANTILE_POINTS = 2000
 NOT_RECORDED = "not recorded"
 """What a field an artifact was written without is shown as."""
 
+NOT_GIVEN = "not given"
+"""What an output the command was not given is shown as."""
+
 A, B = "a", "b"
 """The sides' tag prefixes."""
 
@@ -257,11 +260,11 @@ def compare_regions(a: Inputs, b: Inputs) -> dict[str, Any]:
         },
         "paired": (
             {
-                **{k: num(paired[k], *region_tags) for k in _PAIRED},
+                **{k: num(paired[k], *npz_tags) for k in _PAIRED},
                 "interval": (
                     None
                     if paired["interval"] is None
-                    else [num(v, *region_tags) for v in paired["interval"]]
+                    else [num(v, *npz_tags) for v in paired["interval"]]
                 ),
                 "reason": paired["reason"],
             }
@@ -305,14 +308,22 @@ def interval_reproduction(inputs: Inputs) -> float:
 
 
 def _stored(inputs: Inputs, side: str) -> dict[str, Any]:
+    """The side's ``stored_thinning`` and the check that its draws reproduce its recorded
+    intervals, which only an unthinned chain can: a thinned side's check is not computed."""
     k = thinning(inputs)
+    thinned = k not in (None, 1)
+    tags = (_tag(side, "posterior"), _tag(side, "draws"))
     return {
-        "stored_thinning": "absent" if k is None else num(k, _tag(side, "posterior")),
+        "stored_thinning": "absent" if k is None else num(k, tags[0]),
         "interval_check": {
-            "max_abs_difference": num(
-                interval_reproduction(inputs), _tag(side, "posterior"), _tag(side, "draws")
+            "max_abs_difference": num(None if thinned else interval_reproduction(inputs), *tags),
+            "informational": thinned,
+            "reason": (
+                "not computed: the draws are every k-th step, so they cannot reproduce intervals "
+                "recorded over the whole retained chain"
+                if thinned
+                else None
             ),
-            "informational": k not in (None, 1),
         },
     }
 
@@ -391,10 +402,15 @@ def compare_benchmarks(a: Inputs, b: Inputs) -> dict[str, Any]:
     unit_b = np.array([best_b["unit"].number(n) for n in names])
     keep = np.array([n in both for n in names])
     score_a, score_b = best_a.number("score"), best_b.number("score")
+    scored = math.isfinite(score_a) and math.isfinite(score_b)
+
+    def if_scored(value):
+        return value if scored else None
+
     parameters = []
     for i, name in enumerate(names):
         row_a, row_b = a.summary.parameters[i], b.summary.parameters[i]
-        shift = float(unit_b[i] - unit_a[i])
+        shift = if_scored(float(unit_b[i] - unit_a[i]))
         width_a, width_b = row_a.interval(0.68).width, row_b.interval(0.68).width
         phys_a, phys_b = best_a["physical"].number(name), best_b["physical"].number(name)
         parameters.append(
@@ -402,14 +418,16 @@ def compare_benchmarks(a: Inputs, b: Inputs) -> dict[str, Any]:
                 "name": name,
                 "unit_shift": num(shift, *tags),
                 "shift_in_a_widths": num(
-                    None if width_a == 0 else shift / width_a, *tags, *posteriors
+                    None if width_a == 0 or not scored else shift / width_a, *tags, *posteriors
                 ),
                 "shift_in_b_widths": num(
-                    None if width_b == 0 else shift / width_b, *tags, *posteriors
+                    None if width_b == 0 or not scored else shift / width_b, *tags, *posteriors
                 ),
-                "physical_ratio": num(None if phys_a == 0 else phys_b / phys_a, *tags),
-                "a_inside_b_90": _inside(unit_a[i], row_b.interval(0.90).unit),
-                "b_inside_a_90": _inside(unit_b[i], row_a.interval(0.90).unit),
+                "physical_ratio": num(
+                    None if phys_a == 0 or not scored else phys_b / phys_a, *tags
+                ),
+                "a_inside_b_90": if_scored(_inside(unit_a[i], row_b.interval(0.90).unit)),
+                "b_inside_a_90": if_scored(_inside(unit_b[i], row_a.interval(0.90).unit)),
                 "face_a": _face(best_a, name),
                 "face_b": _face(best_b, name),
             }
@@ -420,21 +438,22 @@ def compare_benchmarks(a: Inputs, b: Inputs) -> dict[str, Any]:
         "score_a": num(score_a, tags[0]),
         "score_b": num(score_b, tags[1]),
         "score_difference": num(score_b - score_a, *tags),
-        "distance_all": num(float(np.linalg.norm(unit_b - unit_a)), *tags),
+        "not_compared": (
+            None
+            if scored
+            else "a side's best run has no score (every evaluation failed), so its point is not "
+            "compared"
+        ),
+        "distance_all": num(if_scored(float(np.linalg.norm(unit_b - unit_a))), *tags),
         "distance_constrained_in_both": num(
-            float(np.linalg.norm((unit_b - unit_a)[keep])) if keep.any() else None, *tags
+            float(np.linalg.norm((unit_b - unit_a)[keep])) if keep.any() and scored else None,
+            *tags,
         ),
         "constrained_in_both": num(int(keep.sum()), *tags),
         "parameters": parameters,
-        "agreement_a": _agreement(a, tags[0]),
-        "agreement_b": _agreement(b, tags[1]),
+        "agreement_a": traced(a.benchmark["agreement"], tags[0]),
+        "agreement_b": traced(b.benchmark["agreement"], tags[1]),
     }
-
-
-def _agreement(inputs: Inputs, tag: str) -> dict[str, Any]:
-    block = inputs.benchmark["agreement"]
-    keys = ("best_scores", "spread", "allowed", "scores_agree", "agree", "vacuous")
-    return {k: traced(block[k], tag) if k in block else NOT_RECORDED for k in keys}
 
 
 def _by_statistic(records: Sequence[Mapping[str, Any]], key: str) -> dict[str, Any]:
@@ -442,9 +461,15 @@ def _by_statistic(records: Sequence[Mapping[str, Any]], key: str) -> dict[str, A
 
 
 def _paired_statistics(
-    a: Sequence[Any], b: Sequence[Any], key: str, fields: Mapping[str, str], tags: tuple[str, str]
+    a: Sequence[Any],
+    b: Sequence[Any],
+    key: str,
+    fields: Mapping[str, str],
+    tags: tuple[str, str],
+    differences: bool = True,
 ) -> list[dict[str, Any]]:
-    """One row per statistic either side has: its ``fields`` for A, for B and the difference."""
+    """One row per statistic either side has: its ``fields`` for A, for B and, with
+    ``differences``, their difference (null otherwise)."""
     rows_a, rows_b = _by_statistic(a, key), _by_statistic(b, key)
     rows = []
     for name in [*rows_a, *(n for n in rows_b if n not in rows_a)]:
@@ -453,21 +478,29 @@ def _paired_statistics(
             va = rows_a[name].get(field) if name in rows_a else None
             vb = rows_b[name].get(field) if name in rows_b else None
             row[label + "_a"], row[label + "_b"] = num(va, tags[0]), num(vb, tags[1])
-            numbers = all(isinstance(v, (int, float)) for v in (va, vb))
+            numbers = differences and all(isinstance(v, (int, float)) for v in (va, vb))
             row[label + "_difference"] = num(vb - va if numbers else None, *tags)
         rows.append(row)
     return rows
 
 
-def compare_checks(a: Inputs, b: Inputs) -> list[dict[str, Any]]:
-    """Each held-back statistic's recorded chi-squared per point and points beyond the limit."""
-    return _paired_statistics(
-        a.check["check"]["statistics"],
-        b.check["check"]["statistics"],
-        "statistic",
-        {"chi2_per_point": "chi2_per_point", "points_beyond_sigma_limit": "beyond"},
-        (_tag(A, "check"), _tag(B, "check")),
-    )
+def compare_checks(a: Inputs, b: Inputs) -> dict[str, Any]:
+    """Each held-back statistic's recorded chi-squared per point and points beyond the limit, with
+    the two check definitions' identities; two definitions of other identities are not
+    comparable statistic by statistic, so their values are kept and no difference is given."""
+    identities = [i.check["check_definition"]["identity"] for i in (a, b)]
+    same = identities[0] == identities[1]
+    return {
+        "definitions": {"a": identities[0], "b": identities[1], "same": same},
+        "statistics": _paired_statistics(
+            a.check["check"]["statistics"],
+            b.check["check"]["statistics"],
+            "statistic",
+            {"chi2_per_point": "chi2_per_point", "points_beyond_sigma_limit": "beyond"},
+            (_tag(A, "check"), _tag(B, "check")),
+            same,
+        ),
+    }
 
 
 def compare_confirmations(a: Inputs, b: Inputs) -> list[dict[str, Any]]:
@@ -578,7 +611,7 @@ def compare_document(a: Inputs, b: Inputs) -> dict[str, Any]:
                 "settings": traced(inputs.region["settings"], _tag(side, "region")),
                 "conditioned": traced(inputs.region["conditioned"], _tag(side, "region")),
                 "benchmark_settings": (
-                    NOT_RECORDED
+                    NOT_GIVEN
                     if inputs.benchmark is None
                     else traced(inputs.benchmark["settings"], _tag(side, "benchmark"))
                 ),
@@ -590,7 +623,9 @@ def compare_document(a: Inputs, b: Inputs) -> dict[str, Any]:
         "validation": {
             side: {
                 "region": _validation(inputs.region),
-                "benchmark": _validation(inputs.benchmark),
+                "benchmark": (
+                    NOT_GIVEN if inputs.benchmark is None else _validation(inputs.benchmark)
+                ),
             }
             for side, inputs in ((A, a), (B, b))
         },
@@ -630,8 +665,11 @@ def _pick(item: Any, path: str) -> Any:
 
 def _table(items: Sequence[Any], columns: str) -> list[str]:
     """A table with a row per item and a column per ``header=path`` of ``columns`` (``;``
-    separated), the path a dotted key into the item."""
-    pairs = [column.split("=") for column in columns.split(";")]
+    separated; a bare name is both), the path a dotted key into the item."""
+    pairs = []
+    for column in columns.split(";"):
+        header, _, path = column.partition("=")
+        pairs.append((header, path or header))
     return [
         "| " + " | ".join(header.strip() for header, _ in pairs) + " |",
         "|" + "---|" * len(pairs),
@@ -647,6 +685,35 @@ def _validation_text(block: Any) -> str:
     if not isinstance(block, Mapping):
         return block
     return f"{block['status']}: {', '.join(block['records']) or 'no records'}"
+
+
+def _agreement_line(side: str, block: Mapping[str, Any]) -> str:
+    """One side's recorded agreement block as a line: its scores and thresholds and, when the
+    benchmark records them, its constrained parameters' agreement and null control."""
+
+    def got(key: str, source: Mapping[str, Any] = block) -> Any:
+        return source.get(key, NOT_RECORDED)
+
+    def scores(source: Mapping[str, Any]) -> str:
+        values = got("best_scores", source)
+        return ", ".join(_cell(v) for v in values) if isinstance(values, list) else _cell(values)
+
+    parameters = ", ".join(_cell(p["name"]) for p in block.get("parameters", [])) or "none"
+    line = (
+        f"Side {side.upper()} agreement: best scores {scores(block)}; spread "
+        f"{_cell(got('spread'))} "
+        f"against {_cell(got('allowed'))}; scores agree {_cell(got('scores_agree'))}; agree "
+        f"{_cell(got('agree'))}; vacuous {_cell(got('vacuous'))}; constrained parameters "
+        f"{parameters}."
+    )
+    null = block.get("null")
+    if isinstance(null, Mapping):
+        line += (
+            f" Null control: best scores {scores(null)}; spread {_cell(got('spread', null))} "
+            f"against {_cell(got('allowed', null))}; scores agree "
+            f"{_cell(got('scores_agree', null))}."
+        )
+    return line + "\n"
 
 
 def compare_markdown(document: Mapping[str, Any]) -> str:
@@ -721,7 +788,8 @@ def compare_markdown(document: Mapping[str, Any]) -> str:
         *_table(
             [{**sides[s], **posteriors[s], **posteriors[s]["interval_check"]} for s in sides],
             "side=side; stored thinning=stored_thinning; "
-            "interval check difference=max_abs_difference; informational=informational",
+            "interval check difference=max_abs_difference; informational=informational; "
+            "reason=reason",
         ),
         *_table(
             posteriors["coordinates"],
@@ -737,7 +805,12 @@ def compare_markdown(document: Mapping[str, Any]) -> str:
             "",
             f"Best-point distance {_cell(benchmarks['distance_all'])} over every searched "
             f"parameter and {_cell(benchmarks['distance_constrained_in_both'])} over the "
-            f"{_cell(benchmarks['constrained_in_both'])} constrained in both.",
+            f"{_cell(benchmarks['constrained_in_both'])} constrained in both."
+            + (
+                f" Not compared: {benchmarks['not_compared']}."
+                if benchmarks["not_compared"]
+                else ""
+            ),
             "",
             *_table(
                 benchmarks["parameters"],
@@ -746,25 +819,36 @@ def compare_markdown(document: Mapping[str, Any]) -> str:
                 "A inside B's `90%`=a_inside_b_90; B inside A's `90%`=b_inside_a_90; "
                 "face A=face_a; face B=face_b",
             ),
+            *(_agreement_line(s, benchmarks["agreement_" + s]) for s in sides),
         ]
-    for key, title, columns in (
-        (
-            "checks",
-            "Held-back checks",
-            "chi2_per_point_a; chi2_per_point_b; chi2_per_point_difference; "
-            "beyond_a; beyond_b; beyond_difference",
-        ),
-        (
-            "confirmations",
-            "Confirmations",
-            "largest_sigma_a; largest_sigma_b; " "largest_sigma_difference; column_a; column_b",
-        ),
-    ):
-        if key in document:
-            spec = "statistic=statistic; " + "; ".join(
-                f"{c.strip()}={c.strip()}" for c in columns.split(";")
-            )
-            lines += [f"## {title}", "", *_table(document[key], spec)]
+    if "checks" in document:
+        definitions = document["checks"]["definitions"]
+        lines += [
+            "## Held-back checks",
+            "",
+            (
+                "The two check definitions are the same."
+                if definitions["same"]
+                else f"The two check definitions differ ({_cell(definitions['a'])} and "
+                f"{_cell(definitions['b'])}), so no statistic is differenced."
+            ),
+            "",
+            *_table(
+                document["checks"]["statistics"],
+                "statistic=statistic; chi2_per_point_a; chi2_per_point_b; "
+                "chi2_per_point_difference; beyond_a; beyond_b; beyond_difference",
+            ),
+        ]
+    if "confirmations" in document:
+        lines += [
+            "## Confirmations",
+            "",
+            *_table(
+                document["confirmations"],
+                "statistic=statistic; largest_sigma_a; largest_sigma_b; "
+                "largest_sigma_difference; column_a; column_b",
+            ),
+        ]
     text = [
         {
             "side": s.upper(),
@@ -814,6 +898,11 @@ def compare_command(
     ):
         if (one is None) != (other is None):
             raise CompareError(f"--a-{name} and --b-{name} are given together or not at all")
+    if a_benchmark is None and (a_check or a_confirm):
+        raise CompareError(
+            "--a-check, --a-confirm and their --b- options link their run to a benchmark: "
+            "give --a-benchmark and --b-benchmark with them"
+        )
     sides = []
     for spec, fit, region, benchmark, check, confirm in (
         (spec_path, fit_path, a_region, a_benchmark, a_check, a_confirm),
@@ -831,12 +920,15 @@ def compare_command(
         )
         sides.append(inputs)
     document = compare_document(*sides)
-    markdown = compare_markdown(document)
+    payloads = {
+        COMPARE_JSON: _json_bytes(document),
+        COMPARE_MD: compare_markdown(document).encode("utf-8"),
+    }
     try:
         out.mkdir(parents=True, exist_ok=False)
     except FileExistsError as exc:
         raise CompareError(f"{out}: exists; a comparison is never written over another") from exc
-    (out / COMPARE_JSON).write_bytes(_json_bytes(document))
-    (out / COMPARE_MD).write_bytes(markdown.encode("utf-8"))
+    for name, data in payloads.items():
+        (out / name).write_bytes(data)
     report(f"wrote {out / COMPARE_MD} and {out / COMPARE_JSON}")
     return 0
