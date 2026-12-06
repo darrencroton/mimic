@@ -856,6 +856,7 @@ The calibration runs in command order, each command taking `--spec <calibration 
 8. [`confirm`](../bench/mimic-bench/README.md#confirm) reads a benchmark's best point, re-runs it on another box of tree files and writes the comparison to `confirm-<h>.json` beside the benchmark.
 9. [`rescore`](../bench/mimic-bench/README.md#rescore) reads a stored emulator and a second fit definition and writes the second fit's answer, from the runs already stored and with no new Mimic run, to `<store>/rescores/<fit id>/rescore.json`.
 10. [`report`](../bench/mimic-bench/README.md#report) reads the files the earlier commands wrote and writes `report.md`, `report.json` and figures to a new directory, with no emulator fit and no Mimic run.
+11. [`compare`](../bench/mimic-bench/README.md#compare) reads the stored outputs of two calibrations (two regions with their posteriors and, optionally, their benchmarks, held-back checks and confirmations) and writes `compare.json` and `compare.md` to a new directory: their differences with noise references, never a verdict, with no emulator fit and no Mimic run.
 
 ### Where results are kept
 

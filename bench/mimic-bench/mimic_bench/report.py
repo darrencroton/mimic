@@ -451,6 +451,7 @@ class Inputs:
     posterior: dict[str, Any] | None = None
     summary: Summary | None = None
     draws: np.ndarray | None = field(default=None, repr=False)
+    chain: np.ndarray | None = field(default=None, repr=False)
     sensitivity: dict[str, Any] | None = None
     benchmark: dict[str, Any] | None = None
     check: dict[str, Any] | None = None
@@ -555,7 +556,9 @@ def _load_region(inputs: Inputs, directory: Path) -> None:
         f"the one {path.name} records",
     )
     inputs.register("region.npz", npz_path, npz, "region.npz: the pair grids (region)")
-    inputs.region_npz = _load_npz(npz_path, npz, ("pairs", "grid_fraction"))
+    inputs.region_npz = _load_npz(
+        npz_path, npz, ("pairs", "grid_fraction", "grid_inside", "non_implausible")
+    )
     pairs, grids = inputs.region_npz["pairs"], inputs.region_npz["grid_fraction"]
     count = len(region.names)
     if (
@@ -596,6 +599,7 @@ def _load_region(inputs: Inputs, directory: Path) -> None:
     inputs.posterior = Record(posterior.document, posterior.path)
     inputs.summary = posterior.summary
     inputs.draws = posterior.samples
+    inputs.chain = posterior.full
 
 
 def _load_sensitivity(inputs: Inputs, path: Path) -> None:

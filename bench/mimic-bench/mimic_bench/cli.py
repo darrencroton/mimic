@@ -36,6 +36,7 @@ from mimic_bench.benchmark_base import (
 from mimic_bench.calibration_spec import STORE_ENV, CalibrationSpecError
 from mimic_bench.capture import CaptureError, TreeLayoutError
 from mimic_bench.check import check_command
+from mimic_bench.compare import CompareError, compare_command
 from mimic_bench.confirm import confirm_command
 from mimic_bench.design import SobolDesignError
 from mimic_bench.extensions import ExtensionError
@@ -106,10 +107,11 @@ REFUSED_INPUT_ERRORS = (
     BenchmarkError,
     RescoreError,
     ReportError,
+    CompareError,
     TreeLayoutError,
 )
 """Errors the ``run``, ``adopt``, ``emulate``, ``sensitivity``, ``region``, ``benchmark``,
-``check``, ``confirm``, ``rescore`` and ``report`` stages
+``check``, ``confirm``, ``rescore``, ``report`` and ``compare`` stages
 report as ``error: <message>`` and exit status 1: an input the user can fix (only those stages
 raise them; an :class:`~mimic_bench.adopt.AdoptError` is a binary the store cannot adopt or an
 adoption that cannot be made as asked; an :class:`~mimic_bench.extensions.ExtensionError` is a
@@ -124,8 +126,9 @@ cannot be made as asked; a :class:`~mimic_bench.posterior.PosteriorError` is a p
 cannot be made as asked; a :class:`~mimic_bench.benchmark_base.BenchmarkError` is a benchmark, a
 check or a confirmation that cannot be made as asked; a :class:`~mimic_bench.rescore.RescoreError`
 is a rescore that cannot be made as asked; a :class:`~mimic_bench.report.ReportError` is a report
-that cannot be made as asked; a :class:`~mimic_bench.capture.TreeLayoutError` is a run's
-``tree_type`` whose tree files the bench cannot name)."""
+that cannot be made as asked; a :class:`~mimic_bench.compare.CompareError` is a comparison that
+cannot be made as asked; a :class:`~mimic_bench.capture.TreeLayoutError` is a run's ``tree_type``
+whose tree files the bench cannot name)."""
 
 
 def _run_run(args: argparse.Namespace) -> int:
@@ -444,6 +447,30 @@ def _run_report(args: argparse.Namespace) -> int:
             check=args.check,
             confirm=args.confirm,
             width_threshold=args.width_threshold,
+        )
+    except REFUSED_INPUT_ERRORS as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return EXIT_FAIL
+
+
+def _run_compare(args: argparse.Namespace) -> int:
+    """Run the ``compare`` stage: two calibrations' stored outputs set side by side."""
+    try:
+        return compare_command(
+            args.spec,
+            REPO_ROOT,
+            args.fit,
+            a_region=args.a_region,
+            b_region=args.b_region,
+            out=args.out,
+            b_spec=args.b_spec,
+            b_fit=args.b_fit,
+            a_benchmark=args.a_benchmark,
+            b_benchmark=args.b_benchmark,
+            a_check=args.a_check,
+            b_check=args.b_check,
+            a_confirm=args.a_confirm,
+            b_confirm=args.b_confirm,
         )
     except REFUSED_INPUT_ERRORS as exc:
         print(f"error: {exc}", file=sys.stderr)
@@ -953,6 +980,44 @@ def build_parser() -> argparse.ArgumentParser:
         "--out", type=Path, required=True, help="the report directory (must not exist)"
     )
     written.set_defaults(handler=_run_report)
+
+    compared = stages.add_parser(
+        "compare",
+        help="two calibrations' stored outputs set side by side, the differences reported with "
+        "their noise references and never judged, with no emulator fit and no Mimic run",
+    )
+    compared.add_argument(
+        "--spec", type=Path, required=True, help="calibration spec (YAML), side A's"
+    )
+    compared.add_argument("--fit", type=Path, required=True, help="fit definition (YAML), side A's")
+    compared.add_argument("--b-spec", type=Path, help="side B's calibration spec (default: --spec)")
+    compared.add_argument("--b-fit", type=Path, help="side B's fit definition (default: --fit)")
+    for side in ("a", "b"):
+        compared.add_argument(
+            f"--{side}-region",
+            type=Path,
+            required=True,
+            help=f"side {side.upper()}'s region directory (written by region --posterior)",
+        )
+        compared.add_argument(
+            f"--{side}-benchmark",
+            type=Path,
+            help=f"side {side.upper()}'s benchmark.json (given for both sides or neither)",
+        )
+        compared.add_argument(
+            f"--{side}-check",
+            type=Path,
+            help=f"side {side.upper()}'s check.json (given for both sides or neither)",
+        )
+        compared.add_argument(
+            f"--{side}-confirm",
+            type=Path,
+            help=f"side {side.upper()}'s confirm-<h>.json (given for both sides or neither)",
+        )
+    compared.add_argument(
+        "--out", type=Path, required=True, help="the comparison directory (must not exist)"
+    )
+    compared.set_defaults(handler=_run_compare)
     return parser
 
 

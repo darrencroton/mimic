@@ -1947,6 +1947,8 @@ class PosteriorRecord:
             which is not a run-file parameter. The stored chain is the retained chain thinned to
             every k-th step when it is longer than :data:`MAX_STORED_STEPS`
             (``convergence.stored_thinning``), so it gives start points, never widths.
+        full: The whole stored chain, shape (steps, walkers, sampled coordinates): the searched
+            parameters then the inert coordinate, unit coordinates (``chain`` and the inert column).
         levels: Its interval levels.
         summary: The summary the document records, over the whole retained chain
             (:func:`summary_of`): its rows are the searched parameters then the inert coordinate.
@@ -1960,6 +1962,7 @@ class PosteriorRecord:
     draws_path: Path
     draws_sha256: str
     chain: np.ndarray = field(repr=False)
+    full: np.ndarray = field(repr=False)
     levels: tuple[float, ...]
     summary: Summary
     data: bytes = field(repr=False)
@@ -2239,6 +2242,7 @@ def read_posterior(
         draws_path,
         draws_sha256,
         chain[:, :, : len(names)],
+        chain,
         levels,
         summary,
         data,
