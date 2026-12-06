@@ -1331,10 +1331,10 @@ def emulate_command(
             if math.isnan(minimum)
             else f"count minimum {minimum:g}, median {median:g}"
         )
-        # The rows, not a rounded fraction, so a column finite in all but one row never reads 1.
+        # The rows beside the rounded fraction, so a column missing one value never reads as 1.
         report(
-            f"  {column.statistic} {column.label}: finite in {round(fraction * rows)} of {rows} "
-            f"rows; {counted}"
+            f"  {column.statistic} {column.label}: finite fraction {fraction:.3g} "
+            f"({round(fraction * rows)} of {rows} rows); {counted}"
         )
     start = time.perf_counter()
     emulator = fit_emulator(data, settings, workers, report, calibrate_set)
