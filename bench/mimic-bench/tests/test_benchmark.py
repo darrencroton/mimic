@@ -141,6 +141,7 @@ from mimic_bench.training import (  # noqa: E402
     TrainingError,
     run_columns,
 )
+from mimic_bench.validation import emulator_gate  # noqa: E402
 from test_extensions import FRACTION_FILE, fraction_statistic  # noqa: E402
 from test_fit_definition import BOOTSTRAP, FitCase, fit_spec_raw  # noqa: E402
 from test_store import raw_mini_spec  # noqa: E402
@@ -2513,13 +2514,21 @@ class TestBenchmarkGate(BenchmarkCase):
     read when the benchmark starts."""
 
     def gate_fit(self):
-        """Switch to the fit with a criterion and a region written for it."""
+        """Switch to the fit with a criterion; its region is written by :meth:`write_region`."""
         self.fit_path.write_text(
             yaml.safe_dump({**mini_fit(), "validation": CRITERION}, sort_keys=False)
         )
         self.fit = load_fit_definition(self.fit_path, self.spec)
+        self.write_region()
+
+    def write_region(self, **changes):
         self.region = write_region_directory(
-            self.store / "regions" / "gated", self.spec, self.fit, self.emulator, free=self.FREE
+            self.store / "regions" / "gated",
+            self.spec,
+            self.fit,
+            self.emulator,
+            free=self.FREE,
+            changes=changes,
         )
 
     def record(self, status):
@@ -2563,6 +2572,9 @@ class TestBenchmarkGate(BenchmarkCase):
     def test_known_bad_a_record_replaced_by_a_failing_one_after_the_region_refuses(self):
         self.gate_fit()
         self.record("pass")
+        passed = emulator_gate(self.store, self.emulator, self.fit, report=lambda _: None)
+        self.assertEqual(passed["status"], "passed")
+        self.write_region(validation=passed)  # the region and its posterior record the pass
         self.record("fail")  # the same set's record, replaced after the region was written
         status, _, err = self.main(*self.SMALL)
         self.assertEqual(status, 1, err)

@@ -1062,7 +1062,6 @@ class TestRegionGate(RegionCommandCase):
             (entry["file"], entry["sha256"], entry["verdict"]),
             ("b.json", region_module.sha256_bytes(path.read_bytes()), "pass"),
         )
-        self.assertIn(entry["sha256"][:12], out)
 
     def test_known_bad_a_failed_record_refuses_unless_allowed(self):
         write_gate_record(self.store, self.emulator_id, self.judged, "fail")

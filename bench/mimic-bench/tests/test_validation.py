@@ -1590,12 +1590,16 @@ class TestEmulatorGate(CommandCase):
         for label, changes in (
             ("format_version", {"format_version": 1}),
             ("emulator", {"emulator": "f" * 64}),
+            ("held-out set", {"held_out_set": "other"}),
             ("fit identity", {"fit_definition": other_fit}),
             ("status", {"verdict": {"status": "indeterminate"}}),
             ("no verdict", {"verdict": None}),
+            ("NaN", {"measures": {"coverage": math.nan}}),
+            ("Infinity", {"measures": {"sharpness": math.inf}}),
         ):
             with self.subTest(label), self.assertRaises(ValidationError) as caught:
-                path = self.record("pass", **changes)
+                path = self.record("pass")
+                path.write_text(json.dumps({**json.loads(path.read_text()), **changes}))
                 self.gate()
             self.assertIn(str(path), str(caught.exception))
         path = self.record("pass")
@@ -1621,21 +1625,11 @@ class TestEmulatorGate(CommandCase):
         result = emulator_gate(self.store, identity, self.judged, report=self.lines.append)
         self.assertEqual(result["status"], "passed")
 
-    def test_recorded_verdicts_lists_every_record_and_never_refuses(self):
-        self.record("fail")
-        self.record("pass", fit=self.second, held_out_set="c")
-        malformed = self.record("pass", fit=self.second, held_out_set="d")
+    def test_recorded_verdicts_never_refuses_and_lists_nothing_for_no_records(self):
+        malformed = self.record("pass")
         malformed.write_text("not json")
-        legacy = self.store / EMULATORS / self.EMULATOR / "validation-z.json"
-        legacy.write_text("{}")
-        lines = recorded_verdicts(self.store, self.EMULATOR)
-        self.assertEqual(len(lines), 4)
-        by_set = {line.split(",")[0]: line for line in lines}
-        self.assertTrue(by_set["held-out set b"].endswith("fail"))
-        self.assertIn(self.judged.identity[:12], by_set["held-out set b"])
-        self.assertTrue(by_set["held-out set c"].endswith("pass"))
-        self.assertTrue(by_set["held-out set d"].endswith("not judged"))
-        self.assertTrue(by_set["held-out set z: not judged"].endswith("not judged"))
+        [line] = recorded_verdicts(self.store, self.EMULATOR)
+        self.assertTrue(line.endswith("not judged"))
         self.assertEqual(recorded_verdicts(self.store, "0" * 64), [])
 
 

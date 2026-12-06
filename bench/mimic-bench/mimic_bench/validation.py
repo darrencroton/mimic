@@ -1006,16 +1006,22 @@ def write_validation(result: Validation, store: Path) -> tuple[Path, bool]:
     return path, replaced
 
 
+def _refuse_constant(constant: str) -> Any:
+    raise ValueError(f"{constant} is not strict JSON")
+
+
 def _gate_record(path: Path, emulator: str, fit_identity: str) -> dict[str, Any]:
     """One record under a fit's directory as the gate reads it.
 
     Raises:
-        ValidationError: If the file is unreadable, not JSON, not a format-2 record of this
-            emulator and fit identity, or its verdict's status is neither ``pass`` nor ``fail``.
+        ValidationError: If the file is unreadable, not strict JSON (a bare ``NaN`` or
+            ``Infinity`` is refused, as the writer refuses them), not a format-2 record of this
+            emulator, held-out set (its file name) and fit identity, or its verdict's status is
+            neither ``pass`` nor ``fail``.
     """
     try:
         data = path.read_bytes()
-        document = json.loads(data)
+        document = json.loads(data, parse_constant=_refuse_constant)
     except (OSError, ValueError) as exc:
         raise ValidationError(f"{path}: cannot be read as a validation record ({exc})") from exc
     fit = document.get("fit_definition") if isinstance(document, dict) else None
@@ -1024,6 +1030,8 @@ def _gate_record(path: Path, emulator: str, fit_identity: str) -> dict[str, Any]
         raise ValidationError(f"{path}: not a format {FORMAT_VERSION} validation record")
     if document.get("emulator") != emulator:
         raise ValidationError(f"{path}: a record of emulator {document.get('emulator')!r}")
+    if document.get("held_out_set") != path.stem:
+        raise ValidationError(f"{path}: a record of held-out set {document.get('held_out_set')!r}")
     if not isinstance(fit, dict) or fit.get("identity") != fit_identity:
         raise ValidationError(f"{path}: a record of another fit definition identity")
     status = verdict.get("status") if isinstance(verdict, dict) else None

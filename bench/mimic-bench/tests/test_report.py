@@ -356,7 +356,34 @@ class TestKnownGood(ReportCase):
             self.assertEqual(
                 self.json_of(path)["validation"], {"status": "not judged", "records": []}
             )
-        self.assertEqual(self.markdown.count("Emulator validation: not judged; records: none."), 2)
+        lines = [l for l in self.markdown.splitlines() if l.startswith("Emulator validation: ")]
+        self.assertEqual(len(lines), 2)
+        for line in lines:
+            self.assertIn("not judged", line)
+
+    def test_a_document_without_the_block_renders_its_sections_as_before(self):
+        """The region and benchmark sections rendered from the loaded documents, and again with
+        ``validation`` removed from each: they differ by that line (and the blank after it)."""
+        inputs = report_module.load_inputs(
+            self.spec_path, self.root, self.fit_path, region=self.region, benchmark=self.benchmark
+        )
+        inputs.sources.add("settings", Path("report.json"), b"", "settings")
+
+        def rendered():
+            w = report_module.Writer(inputs.sources)
+            report_module._region_section(w, inputs)
+            report_module._benchmark_section(w, inputs, [])
+            return w.lines
+
+        with_block = rendered()
+        dict.__delitem__(inputs.region, "validation")
+        dict.__delitem__(inputs.benchmark, "validation")
+        without = rendered()
+        at = [i for i, line in enumerate(with_block) if line.startswith("Emulator validation: ")]
+        self.assertEqual(len(at), 2)
+        self.assertEqual(
+            [line for i, line in enumerate(with_block) if i not in at and i - 1 not in at], without
+        )
 
     def test_the_benchmark_and_the_report_classify_the_stored_posterior_alike(self):
         """For the stored posterior, the benchmark's classes (:func:`benchmark.posterior_classes`)
@@ -1256,20 +1283,27 @@ class TestHelpers(unittest.TestCase):
         self.assertEqual(shipped_cdf(draws, [0.0]), [0.0])
         self.assertEqual(shipped_cdf(draws, [1.0]), [1.0])
 
-    def test_the_validation_line_states_a_recorded_block_and_is_absent_without_one(self):
+    def test_the_validation_line_tells_records_apart_and_is_absent_without_a_block(self):
         path = Path("document.json")
-        block = report_module.Record(
-            {
-                "status": "overridden",
-                "reason": "a failed record",
-                "records": [{"file": "b.json", "verdict": "fail"}],
-            },
-            path,
-        )
-        [line, blank] = report_module._validation_line(block)
-        for text in ("overridden", "a failed record", "b.json", "fail"):
-            self.assertIn(text, line)
-        self.assertEqual(blank, "")
+
+        def line_of(file, sha256, marginal, verdict="pass", **block):
+            record = {"file": file, "sha256": sha256, "marginal": marginal, "verdict": verdict}
+            status = {"status": "passed", "records": [record], **block}
+            [line, blank] = report_module._validation_line(report_module.Record(status, path))
+            self.assertEqual(blank, "")
+            return line
+
+        first = line_of("b.json", "a" * 64, False)
+        marginal = line_of("b.json", "a" * 64, True)
+        edited = line_of("b.json", "c" * 64, False)
+        self.assertEqual(len({first, marginal, edited}), 3)
+        self.assertIn("marginal", marginal)
+        self.assertNotIn("marginal", first)
+        self.assertIn("a" * 12, first)
+        self.assertIn("c" * 12, edited)
+        overridden = line_of("b.json", "a" * 64, False, "fail", status="overridden", reason="why")
+        for text in ("overridden", "why", "fail"):
+            self.assertIn(text, overridden)
         campaign = report_module.Record({"volume": {}}, path)
         self.assertEqual(report_module._validation_line(campaign.get("validation")), [])
 

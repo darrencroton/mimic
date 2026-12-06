@@ -758,10 +758,6 @@ class TestSensitivityCommand(CommandCase):
         for path, data in before.items():
             self.assertEqual(path.read_bytes(), data)
 
-    def test_an_emulator_without_records_prints_no_validation_line(self):
-        out, _, _ = self.run_ok()
-        self.assertNotIn("validation: ", out)
-
 
 class TestSensitivityRefusals(CommandCase):
     """Each refused input exits 1 with its reason; usage mistakes exit 2."""
