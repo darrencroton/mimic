@@ -1130,6 +1130,78 @@ class TestEmulateCommand(StoreCase):
                 self.assertEqual(status, 1, err)
                 self.assertIn("--min-finite-fraction only go with --train", err)
 
+    def saved_record(self, out: str) -> tuple[str, dict]:
+        """The id and ``emulator.json`` of the emulator ``out`` reports saved."""
+        identity = out.split("emulator ")[1].split()[0]
+        return identity, json.loads((self.store / EMULATORS / identity / EMULATOR_JSON).read_text())
+
+    def test_known_good_a_floored_fit_records_and_prints_its_floored_columns(self):
+        """K1's empty mf [9.1, 9.2) is floored in one row: the rule and the column are printed and
+        recorded with the option; without the flag neither is printed or recorded."""
+        self.write_floor_runs()
+        rule = "empty bins trained as count-floored upper bounds"
+        status, out, err = self.main("--train", "a,b", "--restarts", "0", "--floor-empty")
+        self.assertEqual(status, 0, err)
+        self.assertIn(f"{rule}: log10(1 / (volume x width)), the variance of one object\n", out)
+        self.assertIn("\n  mf [9.1, 9.2): 1 empty value(s) floored\n", out)
+        _, record = self.saved_record(out)
+        self.assertEqual(record["training"]["options"], {"floor_empty": True})
+        self.assertEqual(
+            record["training"]["count_floored"],
+            [{"statistic": "mf", "label": "[9.1, 9.2)", "count": 1}],
+        )
+        status, out, err = self.main("--train", "a,b", "--restarts", "0")
+        self.assertEqual(status, 0, err)
+        self.assertNotIn(rule, out)
+        self.assertNotIn("empty value(s) floored", out)
+        self.assertNotIn("count_floored", self.saved_record(out)[1]["training"])
+
+    def test_both_options_are_recorded_in_one_mapping(self):
+        self.write_floor_runs()
+        status, out, err = self.main(
+            "--train", "a,b", "--restarts", "0", "--floor-empty", "--min-finite-fraction", "0.3"
+        )
+        self.assertEqual(status, 0, err)
+        self.assertEqual(
+            self.saved_record(out)[1]["training"]["options"],
+            {"min_finite_fraction": 0.3, "floor_empty": True},
+        )
+
+    def test_a_floored_emulator_is_accepted_and_reads_as_stale_without_the_option(self):
+        """emulator_training re-reads with the recorded option (identity equal); the same sets
+        read without it give another identity."""
+        from mimic_bench.region import emulator_training
+        from mimic_bench.training import training_data
+
+        self.write_floor_runs()
+        status, out, err = self.main("--train", "a,b", "--restarts", "0", "--floor-empty")
+        self.assertEqual(status, 0, err)
+        identity, record = self.saved_record(out)
+        emulator = load_emulator(self.store, identity)
+        self.assertEqual(
+            emulator_training(self.spec, self.store, emulator).identity,
+            record["training"]["identity"],
+        )
+        self.assertNotEqual(
+            training_data(self.spec, self.store, ["a", "b"]).identity,
+            record["training"]["identity"],
+        )
+
+    def test_the_count_read_out_on_four_rows(self):
+        """mf [9, 9.1) holds 0, 3, 5 and 8 objects: finite in 0.75, minimum 0, median 4; dens
+        snap002 has no counts; mf [9.2, 9.3), finite in every row, is not listed."""
+        self.write_four_runs()
+        status, out, err = self.main("--train", "a", "--restarts", "0")
+        self.assertEqual(status, 0, err)
+        self.assertIn("\n  mf [9, 9.1): finite in 0.75; count minimum 0, median 4\n", out)
+        self.assertIn("\n  dens snap002: finite in 0.5; no count recorded\n", out)
+        self.assertNotIn("mf [9.2, 9.3): finite in", out)
+
+    def test_known_bad_floor_empty_with_emulator_is_the_form_error(self):
+        status, _, err = self.main("--emulator", "0" * 64, "--floor-empty")
+        self.assertEqual(status, 1, err)
+        self.assertIn("--floor-empty only go with --train", err)
+
     def test_known_bad_an_out_of_range_seed_exits_1(self):
         status, _, err = self.main("--train", "a", "--seed", str(2**32))
         self.assertEqual(status, 1)

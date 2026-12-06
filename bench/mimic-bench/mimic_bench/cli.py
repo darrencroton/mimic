@@ -154,6 +154,7 @@ EMULATE_DEFAULTS = {
     "workers": 1,
     "calibrate_set": None,
     "min_finite_fraction": MIN_FINITE_FRACTION,
+    "floor_empty": False,
 }
 """The fitting options' defaults (given only with ``--train``; ``calibrate_set`` None is the last
 training set)."""
@@ -600,6 +601,14 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="F",
         help="the fraction of training rows in which a column must be finite to be supported, in "
         "(0, 1] (default 0.95; --train only; a value other than the default changes the training "
+        "identity)",
+    )
+    emulate.add_argument(
+        "--floor-empty",
+        action="store_const",
+        const=True,
+        help="train each empty mass-function bin as a count-floored upper bound, log10(1 / "
+        "(volume x width)) with the variance of one object (--train only; changes the training "
         "identity)",
     )
     emulate.add_argument(

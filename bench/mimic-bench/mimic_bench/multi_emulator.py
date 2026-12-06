@@ -98,6 +98,7 @@ from __future__ import annotations
 import hashlib
 import io
 import json
+import math
 import multiprocessing
 import os
 import re
@@ -796,7 +797,9 @@ class MultiEmulator:
 
 def _training_record(data: TrainingData) -> dict[str, Any]:
     """What an emulator records of its training data (JSON-able): ``options`` (the non-default
-    :class:`~mimic_bench.training.TrainingOptions`) only when one is not default."""
+    :class:`~mimic_bench.training.TrainingOptions`) only when one is not default, and
+    ``count_floored`` (each column whose values ``floor_empty`` floored, with how many) only when
+    one was."""
     record = {
         "identity": data.identity,
         "sets": list(data.sets),
@@ -810,6 +813,14 @@ def _training_record(data: TrainingData) -> dict[str, Any]:
     }
     if data.options.non_default():
         record["options"] = data.options.non_default()
+    # count_floored is empty for data not read by training_data: nothing was floored.
+    floored = [
+        {"statistic": column.statistic, "label": column.label, "count": count}
+        for column, count in zip(data.columns, data.count_floored, strict=False)
+        if count
+    ]
+    if floored:
+        record["count_floored"] = floored
     return record
 
 
@@ -1246,6 +1257,7 @@ def emulate_command(
     workers: int = 1,
     calibrate_set: str | None = None,
     min_finite_fraction: float = MIN_FINITE_FRACTION,
+    floor_empty: bool = False,
     report: Callable[[str], None] = print,
 ) -> int:
     """Run ``emulate``: read the training data under the store lock, fit with it released, save
@@ -1255,7 +1267,11 @@ def emulate_command(
     last of ``sets``); one that is not among ``sets`` is refused once the training data is read,
     before any column is fitted. ``min_finite_fraction`` is the fraction of the training rows in
     which a column must be finite to be supported (:class:`~mimic_bench.training.TrainingOptions`);
-    a value other than the default is part of the training identity and is recorded.
+    a value other than the default is part of the training identity and is recorded, as is
+    ``floor_empty`` set (empty bins trained as count-floored upper bounds). It prints, for each
+    column finite in fewer than all the training rows, its finite fraction before flooring and the
+    minimum and median count of objects behind it over the rows, and with ``floor_empty`` the rule
+    and each column it floored.
 
     Returns:
         0 when the emulator is fitted and saved; 2 when SIGINT or SIGTERM ends the wait for the
@@ -1271,7 +1287,7 @@ def emulate_command(
         StoreLockedError: If the store is locked when the training data is read.
     """
     settings = FitSettings(restarts=restarts, seed=seed)
-    options = TrainingOptions(min_finite_fraction=min_finite_fraction)
+    options = TrainingOptions(min_finite_fraction=min_finite_fraction, floor_empty=floor_empty)
     if isinstance(workers, bool) or not isinstance(workers, int) or workers < 1:
         raise EmulatorError(f"--workers: must be a positive integer, found {workers!r}")
     spec = load_calibration_spec(Path(spec_path), Path(repo_root))
@@ -1279,7 +1295,7 @@ def emulate_command(
     if not store.is_dir():
         raise TrainingError(f"{store}: the spec's run store does not exist")
     with StoreLock(store):
-        data = training_data(spec, store, sets, options=options)
+        data = training_data(spec, store, sets, options=options, read_counts=True)
     calibrate_set = check_calibrate_set(data, calibrate_set)
     report(
         f"training: sets {list(data.sets)}, {len(data.runs)} rows from {len(data.keys)} runs, "
@@ -1293,6 +1309,28 @@ def emulate_command(
     for column, count in zip(data.columns, data.floored, strict=True):
         if count:
             report(f"  {column.statistic} {column.label}: {count} variance(s) floored")
+    if options.floor_empty:
+        report(
+            "empty bins trained as count-floored upper bounds: log10(1 / (volume x width)), the "
+            "variance of one object"
+        )
+        for column, count in zip(data.columns, data.count_floored, strict=True):
+            if count:
+                report(f"  {column.statistic} {column.label}: {count} empty value(s) floored")
+    sparse = [
+        (column, counts)
+        for column, counts in zip(data.columns, data.counts, strict=True)
+        if counts[0] < 1
+    ]
+    if sparse:
+        report(f"columns finite in fewer than all training rows, before flooring ({len(sparse)}):")
+    for column, (fraction, minimum, median) in sparse:
+        counted = (
+            "no count recorded"
+            if math.isnan(minimum)
+            else f"count minimum {minimum:g}, median {median:g}"
+        )
+        report(f"  {column.statistic} {column.label}: finite in {fraction:.3g}; {counted}")
     start = time.perf_counter()
     emulator = fit_emulator(data, settings, workers, report, calibrate_set)
     seconds = time.perf_counter() - start

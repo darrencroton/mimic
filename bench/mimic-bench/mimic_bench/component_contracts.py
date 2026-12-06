@@ -146,8 +146,8 @@ refuses a second), and has one attribute
   (``mimic_bench.training.VARIANCE_FLOOR``) and counts what it floored, so a transform gives the
   formula's value (zero included). It must be pure.
 
-A transform may also have one optional capability, :data:`FLOORED_COLUMNS` (found by attribute;
-the core never asks a transform by its kind's name):
+A transform may also have two optional capabilities, :data:`FLOORED_COLUMNS` and :data:`COUNTS`
+(each found by attribute; the core never asks a transform by its kind's name):
 
 * ``floored_columns(definition, reduction, target_columns, volume) -> Sequence[Column]``: the
   same columns as ``columns``, but with each column that has no value there (an empty bin) given
@@ -159,7 +159,13 @@ the core never asks a transform by its kind's name):
   document records none (the transform then floors nothing that needs it). The core
   (``mimic_bench.training.run_columns``) checks the answer as it checks ``columns``, reads it only
   where ``columns`` gave NaN, and floors its variances as it floors theirs. Scores and
-  consistency tests use it (``mimic_bench.scoring``); training never does. It must be pure.
+  consistency tests use it (``mimic_bench.scoring``); training uses it only when asked to floor
+  empty values (``mimic_bench.training.TrainingOptions``). It must be pure.
+* ``counts(definition, reduction, target_columns) -> Sequence[float]``: the count of objects
+  behind each target column, in the same order, a non-negative number, or NaN where it is unknown.
+  The core (``mimic_bench.training.training_data``) refuses an answer of another length or holding
+  anything else, and reports each sparse column's counts over the training rows so that a stored
+  pilot set shows whether a design will contain the objects. It must be pure.
 
 A statistic whose kind has no column transform cannot be emulated: training refuses it, naming the
 statistic. Transforms are not hashed into the reducer-set identity (a change to a variance formula
@@ -187,6 +193,10 @@ LABEL_FORMAT = "%.6g"
 FLOORED_COLUMNS = "floored_columns"
 """The optional capability of a column transform: the columns with each empty one floored (see
 the module docstring)."""
+
+COUNTS = "counts"
+"""The optional capability of a column transform: the count of objects behind each column (see the
+module docstring)."""
 
 OBSERVED_ROWS = "observed_rows"
 """The optional capability of a target kind: each column's observed value per matched table row
@@ -420,6 +430,18 @@ class FlooredColumnTransform(ColumnTransform, Protocol):
     ) -> Sequence[Column]:
         """The columns, each empty one given its value with its count floored at 1 (NaN where it
         cannot be floored)."""
+
+
+class CountedColumnTransform(ColumnTransform, Protocol):
+    """A column transform with the optional :data:`COUNTS` capability."""
+
+    def counts(
+        self,
+        definition: Any,
+        reduction: Mapping[str, Any],
+        target_columns: tuple[TargetColumn, ...],
+    ) -> Sequence[float]:
+        """The count of objects behind each target column, in order (NaN where unknown)."""
 
 
 def target_columns(statistic: Any) -> tuple[TargetColumn, ...]:

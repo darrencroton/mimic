@@ -89,6 +89,13 @@ LOG10E2 = LOG10E**2
 K0, K1, K2, K3 = (f"{n:064x}" for n in (0xA0, 0xA1, 0xA2, 0xA3))
 """The fixture's run keys."""
 
+K4 = f"{0xA4:064x}"
+"""The run of row a-0003 in the four-run store (:meth:`StoreCase.write_four_runs`)."""
+
+VOLUME = 1.0e6
+"""The volume the floored-training store records for ``mf`` (:meth:`StoreCase.write_floor_runs`;
+none for ``multi``)."""
+
 OTHER_IDENTITY = "f" * 64
 """A reducer-set identity that is not the spec's."""
 
@@ -140,17 +147,51 @@ class StoreCase(TargetCase):
         self.rows = {name: write_store_design(self.store, self.spec, name) for name in "ab"}
         self.write_runs()
 
-    def write_runs(self, k0=None, k1=None):
-        """Write the fixture's runs, K0's and K1's statistics replaceable."""
+    def write_runs(self, k0=None, k1=None, definition=None):
+        """Write the fixture's runs, K0's and K1's statistics and reduction definition
+        replaceable."""
         identity = self.identity
         write_store_run(
-            self.store, K0, [("a", "a-0000"), ("a", "a-0001")], k0 or stored_k0(), identity
+            self.store,
+            K0,
+            [("a", "a-0000"), ("a", "a-0001")],
+            k0 or stored_k0(),
+            identity,
+            definition=definition,
         )
-        write_store_run(self.store, K1, [("a", "a-0002")], k1 or stored_k1(), identity)
+        write_store_run(
+            self.store, K1, [("a", "a-0002")], k1 or stored_k1(), identity, definition=definition
+        )
         write_store_run(
             self.store, K2, [("a", "a-0003")], stored_k1(), identity, status="unverified"
         )
         write_store_run(self.store, K3, [("b", "b-0000")], stored_k1(), OTHER_IDENTITY)
+
+    def write_floor_runs(self):
+        """The fixture's runs with stored edges, ``mf`` [9.1, 9.2) filled in K0 (two rows) and
+        empty in K1 (one row), ``multi`` [10.049, 10.1475) empty in both, and a volume recorded for
+        ``mf`` only."""
+        k0, k1 = stored_k0(), stored_k1()
+        k0["mf"] = {"counts": [4, 2, 1], "phi": [4e-3, 2e-3, 1e-3]}
+        for stored in (k0, k1):
+            stored["mf"]["edges"] = [9.0, 9.1, 9.2, 9.3]
+            stored["multi"] = {
+                "edges": [9.951, 10.049, 10.1475, 10.2465],
+                "counts": [1, 0, 2],
+                "phi": [1e-4, 0.0, 2e-4],
+            }
+        self.write_runs(k0, k1, {"statistics": [{"name": "mf", "volume": {"value": VOLUME}}]})
+
+    def write_four_runs(self):
+        """Set a's four rows each with its own verified run, mf [9, 9.1) holding 0, 3, 5 and 8
+        objects; K0's other values in rows 0 and 2, K1's in rows 1 and 3."""
+        for number, (key, count) in enumerate(zip((K0, K1, K2, K4), (0, 3, 5, 8), strict=True)):
+            stored = stored_k0() if number % 2 == 0 else stored_k1()
+            stored["mf"] = {
+                "counts": [count, 1 + number, 1],
+                "phi": [count * 1e-3, (1 + number) * 1e-3, 1e-3],
+            }
+            write_store_run(self.store, key, [("a", f"a-{number:04d}")], stored, self.identity)
 
     def data(self, sets=("a", "b"), **keywords):
         return training_data(self.spec, self.store, list(sets), **keywords)
@@ -648,14 +689,24 @@ class TestColumns(StoreCase):
 class TestTransformContract(TargetCase):
     """The core's checks of a column transform's answer."""
 
-    def bad_transform_spec(self, body: str):
+    def bad_transform_spec(self, body: str, counts: str | None = None):
         """The fixture spec with ``fraction_above`` and a test transform file answering
-        ``body`` (a return expression over ``target_columns``)."""
+        ``body`` (a return expression over ``target_columns``), with a ``counts`` method answering
+        ``counts`` when given."""
+        method = (
+            ""
+            if counts is None
+            else (
+                "    def counts(self, definition, reduction, target_columns):\n"
+                f"        return {counts}\n"
+            )
+        )
         text = (
             "from mimic_bench.component_contracts import Column, column_of\n"
             "class Bad:\n"
             "    def columns(self, definition, reduction, target_columns):\n"
             f"        return {body}\n"
+            f"{method}"
             "def register(registry):\n"
             "    registry.register_column_transform('fraction_above', Bad())\n"
         )
@@ -698,6 +749,26 @@ class TestTransformContract(TargetCase):
         for body, fragment in cases.items():
             with self.subTest(body=body), self.assertRaisesRegex(ExtensionError, fragment):
                 self.answer(body)
+
+    def test_known_bad_counts_of_another_length_or_value_are_refused_naming_the_transform(self):
+        """A transform's counts are checked as its columns are: one non-negative number or NaN
+        per target column; a transform without ``counts`` has none."""
+        good = "[column_of(c, 0.5, 0.01) for c in target_columns]"
+        stored = {"n": [10, 4], "above": [3, 0]}
+        spec = self.bad_transform_spec(good, "[10, float('nan')]")
+        self.assertEqual(training._statistic_counts(spec, spec.statistics[-1], stored)[0], 10.0)
+        spec = self.bad_transform_spec(good)
+        self.assertIsNone(training._statistic_counts(spec, spec.statistics[-1], stored))
+        for counts, fragment in (
+            ("[1.0]", "gave 1 counts"),
+            ("[-1.0, 2.0]", "column 'snap004' count -1.0"),
+            ("[True, 2.0]", "column 'snap004' count True"),
+            ("1 / 0", "counts\\(\\) raised ZeroDivisionError"),
+        ):
+            spec = self.bad_transform_spec(good, counts)
+            with self.subTest(counts=counts):
+                with self.assertRaisesRegex(ExtensionError, f"fraction_above.*{fragment}"):
+                    training._statistic_counts(spec, spec.statistics[-1], stored)
 
     def test_known_bad_a_kind_without_a_transform_is_refused_naming_the_statistic(self):
         """fraction_above without its columns file has no transform: training refuses it."""
@@ -848,6 +919,94 @@ class TestMinFiniteFraction(StoreCase):
         self.assertEqual(loose.options.non_default(), {"min_finite_fraction": 0.3})
         self.assertNotEqual(loose.identity, default.identity)
         self.assertEqual(self.data().identity, default.identity)
+
+
+class TestFloorEmpty(StoreCase):
+    """Floored-count training: with ``floor_empty`` an empty mass-function bin whose volume is
+    recorded trains on its count-floored upper bound; every other value reads as without it."""
+
+    def setUp(self):
+        super().setUp()
+        self.write_floor_runs()
+        self.plain = self.data()
+        self.flagged = self.data(options=TrainingOptions(floor_empty=True))
+        self.index = self.column(self.flagged, "mf", "[9.1, 9.2)")
+
+    def test_known_good_an_empty_bin_trains_on_its_floored_value(self):
+        """K1's empty mf [9.1, 9.2) (row 2): log10(1 / (1e6 x (9.2 - 9.1))) = log10(1e-5) = -5
+        (to the rounding of the width) with LOG10E^2 / max(0, 1) = 0.18861169701161387; K0's two
+        rows hold log10(2e-3). Unflagged, the same bin is NaN."""
+        y, v = self.flagged.Y[:, self.index], self.flagged.V[:, self.index]
+        self.assertAlmostEqual(y[2], -5.0, places=12)
+        self.assertAlmostEqual(v[2], LOG10E2, places=15)
+        assert_approx(y[:2], [math.log10(2e-3)] * 2)
+        self.assertTrue(math.isnan(self.plain.Y[2, self.index]))
+        self.assertEqual(self.flagged.count_floored[self.index], 1)
+        self.assertEqual(sum(self.flagged.count_floored), 1)
+        self.assertEqual(self.plain.count_floored, (0,) * len(self.plain.columns))
+
+    def test_the_option_changes_the_identity_and_the_default_does_not(self):
+        self.assertNotEqual(self.flagged.identity, self.plain.identity)
+        self.assertEqual(self.data(options=TrainingOptions()).identity, self.plain.identity)
+        self.assertEqual(self.flagged.options.non_default(), {"floor_empty": True})
+
+    def test_every_other_column_is_the_unflagged_value(self):
+        """The binned median, the densities, frac (a transform without floored_columns) and multi
+        (a mass function with no recorded volume, its empty middle bin NaN) are unchanged."""
+        others = [i for i in range(len(self.plain.columns)) if i != self.index]
+        np.testing.assert_array_equal(self.flagged.Y[:, others], self.plain.Y[:, others])
+        np.testing.assert_array_equal(self.flagged.V[:, others], self.plain.V[:, others])
+        self.assertTrue(
+            np.all(
+                np.isnan(self.flagged.Y[:, self.column(self.flagged, "multi", "[10.049, 10.1475)")])
+            )
+        )
+        statistics = {self.flagged.columns[i].statistic for i in others}
+        self.assertEqual(statistics, {"mf", "multi", "median", "dens", "mdens", "frac"})
+
+    def test_both_options_join_one_mapping_and_a_refused_flag_names_it(self):
+        both = TrainingOptions(min_finite_fraction=0.5, floor_empty=True)
+        mapping = {"min_finite_fraction": 0.5, "floor_empty": True}
+        self.assertEqual(both.non_default(), mapping)
+        self.assertEqual(TrainingOptions.from_recorded(mapping), both)
+        document = {"reducer_set_identity": "r", "code": {}, "data": "d", "options": mapping}
+        self.assertEqual(
+            training_identity("r", {}, "d", both),
+            sha256_bytes(canonical_json(document).encode()),
+        )
+        with self.assertRaisesRegex(TrainingError, "--floor-empty"):
+            TrainingOptions(floor_empty=1)
+
+
+class TestCounts(StoreCase):
+    """The count read-out: per column, the finite fraction before flooring and the minimum and
+    median count over the rows, read only on the screening path when asked."""
+
+    def test_known_good_four_rows_worked_by_hand(self):
+        """mf [9, 9.1) holds 0, 3, 5 and 8 objects: finite in 3 of 4 rows (0.75), minimum 0,
+        median (3 + 5) / 2 = 4. dens snap002 (no counts) and frac (an extension transform without
+        counts) give NaN counts; mf [9.2, 9.3) is finite in every row."""
+        self.write_four_runs()
+        data = self.data(sets=["a"], read_counts=True)
+        self.assertEqual(data.counts[self.column(data, "mf", "[9, 9.1)")], (0.75, 0.0, 4.0))
+        self.assertEqual(data.counts[self.column(data, "mf", "[9.2, 9.3)")], (1.0, 1.0, 1.0))
+        for statistic, label, fraction in (("dens", "snap002", 0.5), ("frac", "snap004", 1.0)):
+            found = data.counts[self.column(data, statistic, label)]
+            self.assertEqual(found[0], fraction)
+            self.assertTrue(math.isnan(found[1]) and math.isnan(found[2]))
+
+    def test_the_fraction_is_taken_before_flooring(self):
+        """mf [9.1, 9.2) is finite in 2 of 3 rows before flooring and in every row after it."""
+        self.write_floor_runs()
+        data = self.data(read_counts=True, options=TrainingOptions(floor_empty=True))
+        index = self.column(data, "mf", "[9.1, 9.2)")
+        self.assertTrue(np.all(np.isfinite(data.Y[:, index])))
+        self.assertEqual(data.counts[index], (2 / 3, 0.0, 2.0))
+
+    def test_counts_are_read_only_on_the_screening_path_when_asked(self):
+        self.assertEqual(len(self.data(read_counts=True).counts), len(self.data().columns))
+        self.assertEqual(self.data().counts, ())
+        self.assertEqual(self.data(columns=[("mf", "[9, 9.1)")], read_counts=True).counts, ())
 
 
 PLANNED_TEMPLATE = """\

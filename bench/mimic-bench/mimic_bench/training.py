@@ -82,7 +82,23 @@ reducer set; beside each statistic's columns it gives, when the column transform
 ``floored_columns`` capability (:data:`~mimic_bench.component_contracts.FLOORED_COLUMNS`), the
 columns with each empty one floored, passing the volume the reduction document records for the
 statistic under its top-level ``definition``. Scores and consistency labels read runs through it
-(:mod:`mimic_bench.scoring`); training never uses the floored columns.
+(:mod:`mimic_bench.scoring`).
+
+Floored training. By default training never uses the floored columns: an empty bin is NaN in
+``Y``. With ``options.floor_empty`` (``emulate --floor-empty``), a statistic whose transform has
+the ``floored_columns`` capability and whose volume the reduction records takes each value its
+``columns`` leave NaN from ``floored_columns``: an empty mass-function bin trains on ``log10(1 /
+(volume x width))`` with the variance of one object, ``LOG10E^2``, an upper bound rather than a
+measurement. Any other statistic is read as by default. :attr:`TrainingData.count_floored` counts
+the values so floored per column.
+
+Counts. With ``read_counts`` and no fixed column list, :attr:`TrainingData.counts` gives per column
+the fraction of the training rows in which it is finite before flooring and the minimum and median
+over the rows of the count of objects behind it, read through the transform's optional ``counts``
+capability (:data:`~mimic_bench.component_contracts.COUNTS`) and checked as ``columns`` is (one
+non-negative number or NaN per target column; otherwise an
+:class:`~mimic_bench.extensions.ExtensionError` naming the transform); NaN where the transform has
+none or every row's count is NaN.
 
 Identity. The training identity is the SHA-256 of the canonical JSON of the reducer-set identity;
 the code mapping (:func:`code_sha256`): the frozen SHA-256 of ``statistic_columns.py``,
@@ -95,9 +111,9 @@ changed it), a changed transform extension file, a bump of the training code ver
 stored value changes it, while none of them changes the reducer-set identity. The version governs
 only the code mapping's part: an edit to one of the three files enters the mapping only through a
 bump, which the bump rule asks for when the edit changes a column. The options that differ from
-the defaults (:meth:`TrainingOptions.non_default`) enter the identity document as ``options`` and an
-emulator records them; with every option default the document has no such key, so a default fit's
-identity is what it always was.
+the defaults (:meth:`TrainingOptions.non_default`) enter the identity document as one ``options``
+mapping and an emulator records them; with every option default the document has no such key, so a
+default fit's identity is what it always was.
 
 Usage:
     with StoreLock(spec.store):
@@ -118,6 +134,7 @@ import numpy as np
 from mimic_bench.calibration_spec import CalibrationSpec, Statistic
 from mimic_bench.code_versions import TRAINING, code_digests
 from mimic_bench.component_contracts import (
+    COUNTS,
     FLOORED_COLUMNS,
     Column,
     TargetColumn,
@@ -190,13 +207,16 @@ class TrainingOptions:
         min_finite_fraction: The fraction of the training rows in which a column must be finite to
             be supported, in (0, 1] (``--min-finite-fraction``), stored as a float so that 1 and
             1.0 are one setting; applied only when no fixed column list is given.
+        floor_empty: Whether a value its transform leaves empty is trained on as floored
+            (``--floor-empty``; see the module docstring).
 
     Raises:
         TrainingError: If ``min_finite_fraction`` is not a number in (0, 1] (NaN, infinity and a
-            boolean included).
+            boolean included), or ``floor_empty`` is not a boolean.
     """
 
     min_finite_fraction: float = MIN_FINITE_FRACTION
+    floor_empty: bool = False
 
     def __post_init__(self) -> None:
         value = self.min_finite_fraction
@@ -207,6 +227,8 @@ class TrainingOptions:
                 f"--min-finite-fraction: must be a number in (0, 1], found {value!r}"
             )
         object.__setattr__(self, "min_finite_fraction", float(value))
+        if not isinstance(self.floor_empty, bool):
+            raise TrainingError(f"--floor-empty: must be a boolean, found {self.floor_empty!r}")
 
     def non_default(self) -> dict[str, Any]:
         """The options that differ from the defaults, by name (empty when none does): what the
@@ -307,6 +329,11 @@ class TrainingData:
             records' ``key_fields`` give it; None when they give none (a record written by hand,
             or data not read from a store).
         options: The :class:`TrainingOptions` the data was read with.
+        count_floored: Per column, the rows whose value ``options.floor_empty`` floored (empty
+            for data not read by :func:`training_data`).
+        counts: Per column, ``(finite fraction before flooring, minimum count, median count)``
+            over the rows, a count NaN where none is recorded; empty unless read with
+            ``read_counts`` and no fixed column list.
     """
 
     sets: tuple[str, ...]
@@ -325,6 +352,8 @@ class TrainingData:
     identity: str
     executable_sha256: str | None = None
     options: TrainingOptions = DEFAULT_OPTIONS
+    count_floored: tuple[int, ...] = ()
+    counts: tuple[tuple[float, float, float], ...] = ()
 
     @property
     def keys(self) -> tuple[str, ...]:
@@ -830,6 +859,7 @@ def training_data(
     *,
     columns: Sequence[tuple[str, str]] | None = None,
     options: TrainingOptions = DEFAULT_OPTIONS,
+    read_counts: bool = False,
 ) -> TrainingData:
     """Read a store's verified runs of the named design sets, reduced under the spec's reducer
     set, as training data (see the module docstring).
@@ -842,6 +872,7 @@ def training_data(
             screening; None reads every column of every statistic and screens them.
         options: How the data is read (:class:`TrainingOptions`); a non-default one is part of the
             training identity.
+        read_counts: Whether to fill :attr:`TrainingData.counts` (only when ``columns`` is None).
 
     Returns:
         The :class:`TrainingData`.
@@ -852,10 +883,11 @@ def training_data(
             unknown, a stored reduction is unreadable, the run-file template cannot be used to
             check the stored runs, the current run-time inputs cannot be read when a stored run
             records its own, no row has a usable run, or the rows' runs were made by more than
-            one executable.
+            one executable, or a recorded volume read for ``options.floor_empty`` is not a finite
+            positive number.
         SobolDesignError: If a set name is not one safe path component, or neither the spec's
             nor a stored proposed set that the resolver accepts.
-        ExtensionError: If a column transform breaks its contract.
+        ExtensionError: If a column transform breaks its contract (its counts' included).
     """
     store = Path(store)
     sets = tuple(sets)
@@ -916,7 +948,8 @@ def training_data(
     x_rows: list[list[float]] = []
     runs: list[TrainingRun] = []
     excluded: list[ExcludedRun] = []
-    outputs: dict[str, tuple[np.ndarray, np.ndarray]] = {}
+    outputs: dict[str, tuple[np.ndarray, ...]] = {}
+    read_counts = read_counts and requested is None
     usability: dict[str, tuple[str | None, dict | None]] = {}
     for set_name in sets:
         design = _stored_design(spec, store, set_name)
@@ -938,7 +971,18 @@ def training_data(
                 if key not in usability:
                     usability[key] = _usability(store, key, reducer_identity)
                     if usability[key][1] is not None:
-                        outputs[key] = _run_outputs(spec, statistics, selected, usability[key][1])
+                        outputs[key] = _run_outputs(
+                            spec,
+                            statistics,
+                            selected,
+                            usability[key][1],
+                            floor_where=(
+                                str(store / RUNS / key / REDUCTIONS / f"{reducer_identity}.json")
+                                if options.floor_empty
+                                else None
+                            ),
+                            read_counts=read_counts,
+                        )
             usable = tuple(key for key in current if usability[key][1] is not None)
             if len(usable) == 1:
                 x_rows.append([float(row.value(name)) for name in names])
@@ -952,6 +996,7 @@ def training_data(
     X = np.asarray(x_rows, dtype=np.float64)
     Y = np.vstack([outputs[run.key][0] for run in runs])
     V = np.vstack([outputs[run.key][1] for run in runs])
+    floored_by_option = np.vstack([outputs[run.key][2] for run in runs])
     V[~np.isfinite(Y)] = np.nan
     low = np.isfinite(Y) & (V < VARIANCE_FLOOR)
     floored = tuple(int(count) for count in low.sum(axis=0))
@@ -960,6 +1005,14 @@ def training_data(
         supported, unsupported = _support(Y, selected, options.min_finite_fraction)
     else:
         supported, unsupported = tuple(True for _ in selected), ()
+    counts: tuple[tuple[float, float, float], ...] = ()
+    if read_counts:
+        finite = (np.isfinite(Y) & ~floored_by_option).sum(axis=0) / Y.shape[0]
+        count = np.vstack([outputs[run.key][3] for run in runs])
+        counts = tuple(
+            (float(fraction), *_count_range(count[:, index]))
+            for index, fraction in enumerate(finite)
+        )
     code = _code_sha256(spec, statistics)
     identity = training_identity(reducer_identity, code, data_sha256(X, Y, V, selected), options)
     return TrainingData(
@@ -979,7 +1032,18 @@ def training_data(
         identity=identity,
         executable_sha256=executable,
         options=options,
+        count_floored=tuple(int(n) for n in floored_by_option.sum(axis=0)),
+        counts=counts,
     )
+
+
+def _count_range(counts: np.ndarray) -> tuple[float, float]:
+    """The minimum and median of a column's counts over the rows, ignoring NaN; NaN for both
+    when every count is NaN."""
+    known = counts[~np.isnan(counts)]
+    if not known.size:
+        return math.nan, math.nan
+    return float(known.min()), float(np.median(known))
 
 
 def _run_outputs(
@@ -987,21 +1051,83 @@ def _run_outputs(
     statistics: Sequence[Statistic],
     selected: Sequence[TargetColumn],
     reduction: Mapping[str, Any],
-) -> tuple[np.ndarray, np.ndarray]:
-    """One run's values and variances in the order of ``selected``."""
-    values: dict[tuple[str, str], tuple[float, float]] = {}
+    *,
+    floor_where: str | None = None,
+    read_counts: bool = False,
+) -> tuple[np.ndarray, ...]:
+    """One run's values, variances, whether each value was floored and its count (NaN where
+    none is recorded, or where not ``read_counts``), in the order of ``selected``. With
+    ``floor_where`` (the reduction file's path, which a refused volume names) each value
+    ``columns`` leaves NaN is taken from ``floored_columns`` when the transform has it and the
+    reduction records the statistic's volume."""
+    values: dict[tuple[str, str], tuple[float, float, bool, float]] = {}
     stored = reduction["statistics"]
+    volumes = {} if floor_where is None else _recorded_volumes(reduction, floor_where)
     for statistic in statistics:
         if statistic.name not in stored or not isinstance(stored[statistic.name], dict):
             raise TrainingError(
                 f"reduction {reduction.get('identity')}: no stored result for statistic "
                 f"{statistic.name!r}"
             )
-        for column in statistic_columns_of(spec, statistic, stored[statistic.name]):
-            values[column_id(column)] = (column.y, column.variance)
-    y = np.array([values[column_id(column)][0] for column in selected], dtype=np.float64)
-    v = np.array([values[column_id(column)][1] for column in selected], dtype=np.float64)
-    return y, v
+        columns = statistic_columns_of(spec, statistic, stored[statistic.name])
+        floored: Sequence[Column | None] = [None] * len(columns)
+        if volumes.get(statistic.name) is not None:
+            answer = statistic_floored_columns_of(
+                spec, statistic, stored[statistic.name], volumes[statistic.name]
+            )
+            floored = floored if answer is None else answer
+        counts = _statistic_counts(spec, statistic, stored[statistic.name]) if read_counts else None
+        for index, (column, floor) in enumerate(zip(columns, floored, strict=True)):
+            count = math.nan if counts is None else counts[index]
+            if math.isnan(column.y) and floor is not None and math.isfinite(floor.y):
+                values[column_id(column)] = (floor.y, floor.variance, True, count)
+            else:
+                values[column_id(column)] = (column.y, column.variance, False, count)
+    return tuple(
+        np.array([values[column_id(column)][part] for column in selected], dtype=dtype)
+        for part, dtype in enumerate((np.float64, np.float64, bool, np.float64))
+    )
+
+
+def _statistic_counts(
+    spec: CalibrationSpec, statistic: Statistic, reduction: Mapping[str, Any]
+) -> list[float] | None:
+    """One run's count of objects behind each column of one statistic, through its column
+    transform's optional ``counts`` capability (:data:`~mimic_bench.component_contracts.COUNTS`);
+    None when the transform lacks it.
+
+    Raises:
+        ExtensionError: If ``counts()`` raises, or gives other than one non-negative number or NaN
+            per target column; naming the statistic and the transform's source.
+    """
+    entry = spec.registry.entry(COLUMN_TRANSFORM, statistic.kind)
+    method = getattr(entry.component, COUNTS, None)
+    if method is None:
+        return None
+    where = f"statistic {statistic.name!r}: column transform of {statistic.kind!r} ({entry.source})"
+    expected = target_columns(statistic)
+    try:
+        answer = list(method(statistic.definition, reduction, expected))
+    except (KeyboardInterrupt, MemoryError):
+        raise
+    except BaseException as exc:  # a transform's own fault, refused as a broken component
+        raise ExtensionError(f"{where}: {COUNTS}() raised {type(exc).__name__}: {exc}") from exc
+    if len(answer) != len(expected):
+        raise ExtensionError(
+            f"{where}: gave {len(answer)} counts for the statistic's {len(expected)} target "
+            "columns"
+        )
+    for value, target in zip(answer, expected, strict=True):
+        if (
+            isinstance(value, bool)
+            or not isinstance(value, (int, float, np.floating))
+            or not (math.isnan(value) or (math.isfinite(value) and value >= 0))
+        ):
+            raise ExtensionError(
+                f"{where}: column {target.label!r} count {value!r}; a count is a non-negative "
+                "number, or NaN where it is unknown"
+            )
+    return [float(value) for value in answer]
 
 
 @dataclass(frozen=True)
