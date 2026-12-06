@@ -327,11 +327,32 @@ class SwarmRun:
         }
 
 
+SEARCH_DOMAIN = "unit_cube"
+"""The domain every search runs in, recorded under ``settings.search.domain``."""
+
+FACE_TOLERANCE = 0.01
+"""How near a face of the unit cube a coordinate lies to count as on it, in the unit range."""
+
+
+def faces_of(unit: Sequence[float], names: Sequence[str]) -> dict[str, str | None]:
+    """The face of the search box each parameter sits on: ``"lower"`` (its unit coordinate at most
+    :data:`FACE_TOLERANCE`), ``"upper"`` (at least ``1 - FACE_TOLERANCE``) or None."""
+    return {
+        name: (
+            "lower" if value <= FACE_TOLERANCE else "upper" if value >= 1 - FACE_TOLERANCE else None
+        )
+        for name, value in zip(names, unit, strict=True)
+    }
+
+
 def search_settings(starts: int, separation: float) -> dict[str, Any]:
-    """The polish start rule's settings as ``benchmark.json`` records them under ``search``: its
-    version, ``k``, separation, floors and metric version
+    """The search's settings as ``benchmark.json`` records them under ``search``: the domain
+    searched (``unit_cube``: a search's box is the whole unit cube, not the region's bounding
+    box, so a benchmark of the same inputs from before the marker is never rewritten), the polish
+    start rule's version, ``k``, separation, floors and metric version
     (:data:`mimic_bench.search.GATE_METRIC_VERSION`, the version of the distances it judges by)."""
     return {
+        "domain": SEARCH_DOMAIN,
         "start_rule_version": POLISH_START_RULE_VERSION,
         "starts": int(starts),
         "separation": float(separation),
@@ -705,7 +726,7 @@ def run_searches(
     # rounds; the keys keep the canonical executable.
     expected["binary_sha256"] = file_sha256(Path(spec.repo_root).resolve() / EXECUTABLE)
     identity = run_keys["reducer_set_identity"]
-    bounds = region.bounds
+    bounds = ((0.0, 1.0),) * dimension
     summary, classes = posterior_classes(
         posterior, spec.parameters.searched, width_threshold, r_threshold
     )

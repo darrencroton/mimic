@@ -932,6 +932,38 @@ class TestRefusals(ReportCase):
         )
         self.assertNotIn("`polish` generation", markdown)
 
+    def test_the_face_line_is_printed_only_when_the_benchmark_records_it(self):
+        """``best.on_face`` names the parameters on a face of the search box on one line, says
+        none is when none is, and a file without it prints no face line."""
+        names = [parameter.name for parameter in self.spec.parameters.searched]
+        cases = {
+            "both faces": (dict.fromkeys(names) | {names[0]: "lower", names[1]: "upper"}, True),
+            "no face": (dict.fromkeys(names), True),
+            "not recorded": (None, False),
+        }
+        for label, (on_face, recorded) in cases.items():
+            with self.subTest(label):
+                document = self.json_of(self.benchmark)
+                if on_face is None:
+                    del document["best"]["on_face"]
+                else:
+                    document["best"]["on_face"] = on_face
+                path = tmp_path(self) / "benchmark.json"
+                path.write_text(json.dumps(document, indent=2) + "\n")
+                out = tmp_path(self) / "report"
+                status, _, err = self.report_main(
+                    out, "--region", str(self.region), "--benchmark", str(path)
+                )
+                self.assertEqual(status, 0, err)
+                lines = [
+                    line
+                    for line in (out / "report.md").read_text().splitlines()
+                    if "face of the search box" in line
+                ]
+                self.assertEqual(len(lines), 1 if recorded else 0)
+                if label == "both faces":
+                    self.assertIn(f"`{names[0]}` (lower), `{names[1]}` (upper)", lines[0])
+
     def region_copy(self, name: str, change=None, chain=None) -> Path:
         """A copy of the region directory whose ``posterior.json`` is changed by ``change`` (a
         function of its document) and, with ``chain``, whose draws are ``chain`` (``posterior.json``

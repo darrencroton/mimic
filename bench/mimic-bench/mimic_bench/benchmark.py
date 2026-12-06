@@ -1,11 +1,11 @@
-"""The benchmark: three searches on the real model inside the non-implausible region, the
-held-back check of a run, and the confirmation of the best point on another box.
+"""The benchmark: three searches on the real model over the unit cube, the held-back check of a
+run, and the confirmation of the best point on another box.
 
 Every evaluation is a stored Mimic run. A search (:mod:`mimic_bench.search`) is a particle swarm
-(:mod:`mimic_bench.swarm`) in the unit coordinates of the searched parameters, inside the region's
-bounding box (the whole box when the region is empty), followed by trust-region regression
-polishes (:mod:`mimic_bench.polish`) of several of its own points. Each batch a search asks for
-becomes a proposed design set; the three searches' batches are stored and run together, one
+(:mod:`mimic_bench.swarm`) in the unit coordinates of the searched parameters, over the whole unit
+cube (the region's bounding box is recorded for information, not a limit), followed by trust-region
+regression polishes (:mod:`mimic_bench.polish`) of several of its own points. Each batch a search
+asks for becomes a proposed design set; the three searches' batches are stored and run together, one
 round at a time, through the run store (:func:`mimic_bench.store.run_round`), and each run is
 scored on its stored reduction.
 
@@ -46,7 +46,7 @@ counted as the first, so ``size x generations`` evaluations). The seed's
 :class:`numpy.random.SeedSequence` spawns four streams (:func:`mimic_bench.search.seed_streams`):
 the starts (``size`` distinct draws of the posterior's stored draws, their searched coordinates
 only, since the chain's last column, the inert coordinate, is not a run-file parameter, clipped to
-the region's bounding box), the swarm's own draws, one inert-coordinate seed per generation (the
+the unit cube), the swarm's own draws, one inert-coordinate seed per generation (the
 generation's 32-bit state word; :func:`mimic_bench.design.proposed_design`), and a fourth stream
 spawned once more per polish start, whose words are that start's polish batches' inert seeds. The
 first three are the streams a swarm without polishes drew. The swarm's starting velocities follow
@@ -372,6 +372,7 @@ from mimic_bench.searches import (
     check_region_substeps,
     check_search_settings,
     check_swarm_settings,
+    faces_of,
     planned_keys,
     polish_settings,
     run_searches,
@@ -672,6 +673,7 @@ def benchmark_document(
             "score_breakdown": None if best_score is None else best_score.as_json(),
             "consistency": None if best_consistency is None else best_consistency.as_json(),
             "label": None if best_consistency is None else best_consistency.label,
+            "on_face": faces_of(best.unit, names),
         },
         "classification": [entry.as_json() for entry in classes],
         "constrained": [entry.name for entry in classes if entry.constrained],
@@ -926,7 +928,18 @@ def _finish(
                 _write_atomic(path, data)
                 written = True
         failed = [point for swarm in swarms for point in swarm.failed]
-        _report(report, ran, best, best_score, best_consistency, agreed, failed, path, written)
+        _report(
+            report,
+            ran,
+            best,
+            best_score,
+            best_consistency,
+            agreed,
+            failed,
+            path,
+            written,
+            region.names,
+        )
     except KeyboardInterrupt:
         if not written:
             raise
@@ -944,8 +957,11 @@ def _where(point: SwarmPoint) -> str:
     return f"swarm generation {point.generation}"
 
 
-def _report(report, ran, best, best_score, best_consistency, agreed, failed, path, written) -> None:
+def _report(
+    report, ran, best, best_score, best_consistency, agreed, failed, path, written, names
+) -> None:
     """Print the benchmark's outcome."""
+    faces = faces_of(best.unit, names)
     for swarm in ran.searches:
         counts: dict[str, int] = {}
         for point in swarm.history:
@@ -980,6 +996,12 @@ def _report(report, ran, best, best_score, best_consistency, agreed, failed, pat
         )
         for name, value in best_score.per_statistic().items():
             report(f"  {name}: weighted chi^2 {value:.6g}")
+    on_faces = [f"{name} ({face})" for name, face in faces.items() if face]
+    report(
+        f"on a face of the search box: {', '.join(on_faces)}"
+        if on_faces
+        else "no parameter on a face"
+    )
     report(
         f"agreement: best scores spread {agreed.spread:.4g} against {agreed.allowed:.4g} "
         f"({agreed.score_margin:g} + {agreed.score_fraction:g} x {agreed.lowest:.6g}): "

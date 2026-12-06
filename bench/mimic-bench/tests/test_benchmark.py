@@ -108,6 +108,7 @@ from mimic_bench.reduction import reducer_set_identity  # noqa: E402
 from mimic_bench.scoring import consistency, score, weighted_residuals  # noqa: E402
 from mimic_bench.searches import (  # noqa: E402
     check_region_substeps,
+    faces_of,
     planned_keys,
     polish_set_name,
     run_searches,
@@ -823,21 +824,32 @@ class TestCheckCommand(CheckCase):
         self.assertEqual(self.main("--run", self.key)[0], 0)
         written = self.path().read_bytes()
         spec_sha = sha256_bytes(self.spec_path.read_bytes())
-        benchmark = tmp_path(self) / "benchmark.json"
-        benchmark.write_text(
-            json.dumps(
-                {
-                    "format_version": BENCHMARK_FORMAT_VERSION,
-                    "spec": {"sha256": spec_sha},
-                    "searched": [p.name for p in self.spec.parameters.searched],
-                    "best": {"key": self.key},
-                }
-            )
-        )
-        status, out, err = self.main("--benchmark", str(benchmark))
-        self.assertEqual(status, 0, err)
-        self.assertIn(f"the best run of {benchmark}", out)
-        self.assertEqual(self.path().read_bytes(), written)
+        names = [p.name for p in self.spec.parameters.searched]
+        recorded = {
+            "without on_face and domain": ({"key": self.key}, {}),
+            "with on_face and domain": (
+                {"key": self.key, "on_face": dict.fromkeys(names)},
+                {"search": {"domain": "unit_cube"}},
+            ),
+        }
+        for label, (best, settings) in recorded.items():
+            with self.subTest(label):
+                benchmark = tmp_path(self) / "benchmark.json"
+                benchmark.write_text(
+                    json.dumps(
+                        {
+                            "format_version": BENCHMARK_FORMAT_VERSION,
+                            "spec": {"sha256": spec_sha},
+                            "searched": names,
+                            "settings": settings,
+                            "best": best,
+                        }
+                    )
+                )
+                status, out, err = self.main("--benchmark", str(benchmark))
+                self.assertEqual(status, 0, err)
+                self.assertIn(f"the best run of {benchmark}", out)
+                self.assertEqual(self.path().read_bytes(), written)
 
     def test_known_bad_refused_inputs_exit_1(self):
         """A run key that is not one, and one that is not stored (a refused benchmark file is
@@ -1092,6 +1104,11 @@ class BenchmarkCase(unittest.TestCase):
     other eleven are held at 0.5, so a polish iteration's repair batch holds at most four points
     and its ladder four, and the tests' benchmarks stay quick."""
 
+    @staticmethod
+    def cube(region):
+        """The unit cube over the region's searched parameters: every search's box."""
+        return ((0.0, 1.0),) * len(region.names)
+
     QUICK = (
         "--size",
         "3",
@@ -1228,8 +1245,8 @@ class TestRunSearches(BenchmarkCase):
 
     def test_known_good_the_swarm_phase_through_the_store(self):
         """One search of size 3 and 3 batches: its swarm starts are the posterior draws the starts
-        stream (the first of the seed's SeedSequence children) chooses, clipped to the region's
-        box (worked here from the seed, as the swarm drew them before the polishes), and replaying
+        stream (the first of the seed's SeedSequence children) chooses, clipped to the unit
+        cube (worked here from the seed, as the swarm drew them before the polishes), and replaying
         its scores through :func:`mimic_bench.swarm.minimise`, seeded from the second child, asks
         for exactly the points it stored; its generations' inert seeds are the third child's
         words; each batch is the set sw-<g>-s9-gNN, every row at the region's SubSteps, and every
@@ -1246,7 +1263,7 @@ class TestRunSearches(BenchmarkCase):
         starts_stream, swarm_stream, inert_stream = np.random.SeedSequence(9).spawn(3)
         samples = posterior.samples
         chosen = np.random.default_rng(starts_stream).choice(samples.shape[0], 3, replace=False)
-        box = np.asarray(region.bounds)
+        box = np.asarray(self.cube(region))
         expected = np.clip(samples[chosen], box[:, 0], box[:, 1])
         swarm = [p for p in result.history if p.phase == "swarm"]
         self.assertEqual(list(result.starts), [tuple(r) for r in expected])
@@ -1261,7 +1278,7 @@ class TestRunSearches(BenchmarkCase):
             return scores[len(asked)]
 
         seed = int(swarm_stream.generate_state(1, dtype=np.uint32)[0])
-        minimise(replay, region.bounds, 3, 2, expected, seed)
+        minimise(replay, self.cube(region), 3, 2, expected, seed)
         self.assertEqual(asked, [[p.unit for p in swarm if p.generation == g] for g in (1, 2, 3)])
         self.assertEqual(
             list(result.inert_seeds),
@@ -1284,6 +1301,58 @@ class TestRunSearches(BenchmarkCase):
                 self.assertLessEqual(abs(total - point.score), 1e-12 * point.score)
         self.assertEqual(result.failed, ())
         self.assertEqual(ran.rounds, 3 + len(result.polishes[0].sets))
+
+    def test_a_search_runs_over_the_unit_cube_whatever_the_regions_box(self):
+        """A region whose bounding box is [0.4, 0.6] on every parameter: the box handed to every
+        ``Search``, each ``SwarmRun.bounds``, its record and the stored sets' provenance are the
+        unit cube. Known-bad control: the set names hash that cube, not the region's box (the
+        name a search over the box had)."""
+        names = [parameter.name for parameter in self.spec.parameters.searched]
+        ranges = [{"name": name, "scale": "linear", "unit": [0.4, 0.6]} for name in names]
+        narrow = write_region_directory(
+            self.store / "regions" / "narrow",
+            self.spec,
+            self.fit,
+            self.emulator,
+            changes={"ranges": ranges},
+        )
+        with StoreLock(self.store):
+            region, posterior = load_region_inputs(
+                narrow, self.spec, self.fit, self.emulator, self.identity
+            )
+        self.assertEqual(region.bounds, ((0.4, 0.6),) * len(names))
+        cube = self.cube(region)
+        boxes = []
+        real = searches_module.Search
+
+        def spying(bounds, *args, **kwargs):
+            boxes.append(bounds)
+            return real(bounds, *args, **kwargs)
+
+        with mock.patch.object(searches_module, "Search", spying):
+            ran = run_searches(
+                self.spec,
+                self.store,
+                self.fit,
+                region,
+                posterior,
+                (9,),
+                2,
+                1,
+                starts=1,
+                polish_max_iterations=1,
+                workers=3,
+                report=str,
+            )
+        [result] = ran.searches
+        self.assertEqual(boxes, [cube])
+        self.assertEqual(result.bounds, cube)
+        self.assertEqual(result.as_json()["bounds"], [[0.0, 1.0]] * len(names))
+        args = (self.fit.identity, region.sha256, posterior.sha256, 2, 1)
+        self.assertEqual(result.hash, swarm_hash(*args, cube))
+        self.assertNotEqual(result.hash, swarm_hash(*args, region.bounds))
+        design = json.loads((self.store / "designs" / f"{result.sets[0]}.json").read_text())
+        self.assertEqual(design["provenance"]["settings"]["bounds"], [[0.0, 1.0]] * len(names))
 
     def test_known_good_a_polish_through_the_store(self):
         """One search of size 2 and 2 batches polishing one start for at most two iterations. The
@@ -1352,7 +1421,7 @@ class TestRunSearches(BenchmarkCase):
         replayed = polish_module.run(
             start.unit,
             lambda X: np.array([stored[tuple(x)] for x in X.tolist()]),
-            region.bounds,
+            self.cube(region),
             max_iterations=2,
             reused=lambda X: [tuple(x) in swarm_units for x in X.tolist()],
         )
@@ -1425,8 +1494,15 @@ class TestBenchmarkCommand(BenchmarkCase):
             self.assertIn([point["set"], point["row_id"]], record["rows"])
             self.assertEqual(point["substeps"], SUBSTEPS)
             for value in point["unit"].values():
-                self.assertTrue(BOX[0] <= value <= BOX[1], value)
+                self.assertTrue(0.0 <= value <= 1.0, value)
             self.assertTrue(math.isfinite(point["score"]))
+        searched = document["searched"]
+        best = document["best"]
+        self.assertEqual(list(best["on_face"]), searched)
+        self.assertEqual(best["on_face"], faces_of(list(best["unit"].values()), searched))
+        self.assertEqual(len([line for line in out.splitlines() if "on a face" in line]), 1)
+        self.assertEqual(document["settings"]["search"]["domain"], "unit_cube")
+        self.assertEqual([swarm["bounds"] for swarm in document["swarms"]], [[[0.0, 1.0]] * 13] * 3)
         keys = {point["key"] for point in history}
         self.assertEqual(self.runs_logged(), len(keys))
         for name, data in self.designs().items():
@@ -1509,6 +1585,7 @@ class TestBenchmarkCommand(BenchmarkCase):
         self.assertEqual(
             settings["search"],
             {
+                "domain": "unit_cube",
                 "start_rule_version": 2,
                 "starts": 2,
                 "separation": 0.25,
@@ -1846,7 +1923,7 @@ class TestBenchmarkCommand(BenchmarkCase):
             region, posterior = load_region_inputs(
                 self.region, self.spec, self.fit, self.emulator, self.identity
             )
-        h = swarm_hash(self.fit.identity, region.sha256, posterior.sha256, 3, 2, region.bounds)
+        h = swarm_hash(self.fit.identity, region.sha256, posterior.sha256, 3, 2, self.cube(region))
         name = swarm_set_name(h, 1, 2)
         dimension = len(self.spec.parameters.searched) + 1
         write_proposed_design(self.spec, name, [[0.5] * dimension] * 3, 0)
@@ -1904,7 +1981,7 @@ class TestBenchmarkCommand(BenchmarkCase):
             region, posterior = load_region_inputs(
                 self.region, self.spec, self.fit, self.emulator, self.identity
             )
-        g = swarm_hash(self.fit.identity, region.sha256, posterior.sha256, 2, 1, region.bounds)
+        g = swarm_hash(self.fit.identity, region.sha256, posterior.sha256, 2, 1, self.cube(region))
         h = searches_module.polish_hash(g, posterior.sha256, 0.7, 1.0)
         name = polish_set_name(h, 1, 1, 2)
         dimension = len(self.spec.parameters.searched) + 1
@@ -1995,6 +2072,45 @@ class TestBenchmarkCommand(BenchmarkCase):
         self.assertEqual(self.benchmark_files(), [first])
         self.assertEqual(first.read_bytes(), first_bytes)
         self.assertEqual(self.runs_logged(), runs)
+
+    def test_a_best_on_both_faces_records_and_prints_both(self):
+        """A best whose first parameter is at unit 0 and second at unit 1 records ``lower`` and
+        ``upper`` under ``best.on_face`` and prints both on the one face line."""
+        real = benchmark_module.faces_of
+        self.enterContext(
+            mock.patch.object(
+                benchmark_module, "faces_of", lambda unit, names: real([0.0, 1.0, *unit[2:]], names)
+            )
+        )
+        status, out, err = self.main(*self.QUICK)
+        self.assertEqual(status, 0, err + out)
+        [path] = self.benchmark_files()
+        on_face = json.loads(path.read_text())["best"]["on_face"]
+        first, second = list(on_face)[:2]
+        self.assertEqual((on_face[first], on_face[second]), ("lower", "upper"))
+        self.assertIn(f"on a face of the search box: {first} (lower), {second} (upper)", out)
+
+    def test_a_benchmark_from_before_the_domain_marker_is_never_rewritten(self):
+        """The same inputs as a stored benchmark whose settings lack ``search.domain`` give
+        another settings hash, so the rerun writes a new directory and leaves the old file's bytes
+        as they were."""
+        real = benchmark_module.search_settings
+        with mock.patch.object(
+            benchmark_module,
+            "search_settings",
+            lambda *args: {k: v for k, v in real(*args).items() if k != "domain"},
+        ):
+            status, out, err = self.main(*self.QUICK)
+        self.assertEqual(status, 0, err + out)
+        [old] = self.benchmark_files()
+        old_bytes = old.read_bytes()
+        self.assertNotIn("domain", json.loads(old_bytes)["settings"]["search"])
+        status, out, err = self.main(*self.QUICK)
+        self.assertEqual(status, 0, err + out)
+        [new] = [path for path in self.benchmark_files() if path != old]
+        self.assertNotEqual(new.parent.name, old.parent.name)
+        self.assertEqual(old.read_bytes(), old_bytes)
+        self.assertEqual(json.loads(new.read_text())["settings"]["search"]["domain"], "unit_cube")
 
     def test_an_empty_region_searches_the_whole_box(self):
         region = write_region_directory(
@@ -2227,7 +2343,7 @@ class TestBenchmarkCommand(BenchmarkCase):
             region, posterior = load_region_inputs(
                 self.region, self.spec, self.fit, self.emulator, self.identity
             )
-        h = swarm_hash(self.fit.identity, region.sha256, posterior.sha256, 3, 2, region.bounds)
+        h = swarm_hash(self.fit.identity, region.sha256, posterior.sha256, 3, 2, self.cube(region))
         dimension = len(self.spec.parameters.searched) + 1
         write_proposed_design(self.spec, swarm_set_name(h, 1, 1), [[0.5] * dimension] * 3, 0)
         status, out, err = self.main(*self.QUICK)
@@ -3018,7 +3134,7 @@ class TestBenchmarkWithMimic(unittest.TestCase):
         document = json.loads(path.read_text())
         self.assertEqual(document["format_version"], BENCHMARK_FORMAT_VERSION)
         identity = reducer_set_identity(spec, load_mimic_helpers(self.root))
-        free = BenchmarkCase.FREE
+        free = len(spec.parameters.searched)  # a search's box is the whole unit cube
         for swarm in document["swarms"]:
             [record] = swarm["polishes"]
             self.assertEqual(len(record["iterations"]), 1)
@@ -3058,6 +3174,18 @@ def run_columns_of(key: str, columns: dict, floored: dict | None = None) -> RunC
         floored={"s": None if floored is None else made(floored)},
         volumes={"s": None},
     )
+
+
+class TestFacesOf(unittest.TestCase):
+    def test_the_boundary_of_each_face(self):
+        """At most 0.01 of the unit range from 0 is the lower face and at least 0.99 the upper;
+        anything between is on neither."""
+        units = [0.0, 0.01, 0.0101, 0.5, 0.9899, 0.99, 1.0]
+        names = [f"p{i}" for i in range(len(units))]
+        self.assertEqual(
+            list(faces_of(units, names).values()),
+            ["lower", "lower", None, None, None, "upper", "upper"],
+        )
 
 
 class TestCompareRuns(unittest.TestCase):
@@ -3657,6 +3785,19 @@ def command_modules_imported(source: str) -> set[str]:
                     found.update(parts[1:2])
     return found & COMMAND_MODULES
 
+    def test_a_benchmark_without_on_face_and_domain_gives_the_same_best(self):
+        """``confirm`` reads the best point of a file that lacks ``best.on_face`` and
+        ``settings.search.domain`` as it does of one that has them."""
+        path = self.benchmark()
+        document = json.loads(path.read_text())
+        self.assertIn("on_face", document["best"])
+        del document["best"]["on_face"]
+        del document["settings"]["search"]["domain"]
+        best = confirm_module.read_benchmark_best(path, self.spec)
+        path.write_text(json.dumps(document, indent=2) + "\n")
+        same = confirm_module.read_benchmark_best(path, self.spec)
+        self.assertEqual((same.key, same.unit, same.physical), (best.key, best.unit, best.physical))
+
 
 class TestDesignMappingsOfBenchmarks(ConfirmCase):
     """A benchmark written under design mapping 1 reruns and confirms under mapping 2: its sets
@@ -3722,7 +3863,7 @@ class TestDesignMappingsOfBenchmarks(ConfirmCase):
         self.assertEqual(design.mapping, 1)
         self.assertEqual(self.planned_key(design), best.key)
         name = self.spec.parameters.searched[0].name
-        value = math.nextafter(best.physical[0], math.inf)
+        value = best.physical[0] + 1.0  # one ulp could be the other mapping's value
         moved = dataclasses.replace(best, physical=(value, *best.physical[1:]))
         with self.assertRaises(BenchmarkError) as caught:
             confirm_module.confirm_design(self.spec, moved, "cf-x")

@@ -1231,6 +1231,16 @@ def _benchmark_section(w: Writer, inputs: Inputs, figures: list[str]) -> None:
             f"{w.n(consistency['second_largest'], 'benchmark')}: {consistency['label']}.",
             "",
         )
+    if "on_face" in best:
+        on_faces = [f"{_code(name)} ({face})" for name, face in best["on_face"].items() if face]
+        w.add(
+            (
+                f"On a face of the search box: {', '.join(on_faces)}."
+                if on_faces
+                else "No parameter of the best run is on a face of the search box."
+            ),
+            "",
+        )
     agreement = document["agreement"]
     w.add(
         "Agreement: best scores "
