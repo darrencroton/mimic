@@ -477,13 +477,11 @@ class TestWeightedScore(unittest.TestCase):
         a: (2 - 1) / 1 = 1, (3 - 1) / 1 = 2;   b: (1.5 - 1) / 1 = 0.5.
 
     With weights 1 (a) and 3 (b): a 1 x (1^2 + 2^2) = 5, b 3 x 0.5^2 = 0.75, total 5.75; every
-    value is dyadic, so the sums are exact. The unmasked columns' information is not what is
-    tested here and reads the fit's spec, which a fit built directly has not:
-    :func:`benchmark._unmasked` is replaced by one returning none."""
+    value is dyadic, so the sums are exact. A fit built directly keeps no unmasked column's target,
+    so its score has no unmasked information."""
 
     def scored(self, weight_a, weight_b):
-        with mock.patch.object(scoring_module, "_unmasked", return_value=()):
-            return score(weighted_fit_of(weight_a, weight_b), weighted_run())
+        return score(weighted_fit_of(weight_a, weight_b), weighted_run())
 
     def test_known_good_the_weighted_chi2_per_statistic(self):
         result = self.scored(1, 3)

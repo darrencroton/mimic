@@ -689,6 +689,25 @@ class TestCheckDefinition(FitCase):
             self.assertIn(fragment, message)
         return message
 
+    def test_column_sigmas_give_each_row_wise_point_its_columns_entry(self):
+        """A row-wise check asks the error model one column at a time: dens' five points take
+        their snapshot's entry (0.1, then 0.2 three times, then 0.3), and an entry that is no
+        column of the statistic is refused at load, naming its key."""
+        sigmas = {"snap004": 0.1, "snap003": 0.2, "snap002": 0.3}
+        model = {"kind": "column_sigmas", "sigmas": sigmas, "label": "x"}
+        check = self.check(
+            rows_spec_raw(), check_raw(check_statistic("dens", model, {"snapshots": [4, 3, 2]}))
+        )
+        self.assertEqual(
+            [p.sigma for p in check.statistic("dens").points], [0.1, 0.2, 0.2, 0.2, 0.3]
+        )
+        model = {**model, "sigmas": {**sigmas, "snap009": 0.4}}
+        self.assert_check_refused(
+            rows_spec_raw(),
+            check_raw(check_statistic("dens", model, {"snapshots": [4, 3, 2]})),
+            "statistics[0].error_model.sigmas.snap009",
+        )
+
     def test_known_good_every_row_kept_and_the_identity(self):
         """dens held back, snapshot 3 matched to rows 1, 2, 3: five points in column then row
         order (rows 0; 1, 2, 3; 4), values -1.9; -1.8, -1.7, -1.6; -1.3 and sigmas err_a + err_b
@@ -907,12 +926,14 @@ class TestModelRunFit(StoreCase):
         with mock.patch("mimic_bench.training.run_columns", side_effect=AssertionError) as read:
             before = score(fit, run)
             changed = stored_k0()
-            changed["frac"]["above"] = [4, 0]
+            changed["frac"]["above"] = [4, 2]  # moves both the masked and the unmasked target
             self.write_runs(k0=changed)
             after = score(fit, run)
         read.assert_not_called()
         self.assertEqual(after.as_json(), before.as_json())
         self.assertEqual([c.label for c in after.unmasked], ["snap003"])
+        reread = self.fit_of().statistic("frac").all_observed  # the control: a reload moves them
+        self.assertEqual([e.value for e in reread], [0.4, 0.5])
 
 
 class TestShippedDefinitions(unittest.TestCase):

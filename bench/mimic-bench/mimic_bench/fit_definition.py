@@ -309,6 +309,7 @@ class _ErrorModelContext:
         self.path = path
         self.statistic = statistic.name
         self.output_scale = statistic.needs.value_scale
+        self.column_labels = tuple(column.label for column in target_columns(statistic))
         self._columns = columns
         self.resolved: list[TableColumn] = []
         """Every table column the model resolved by name (its error columns), in order."""

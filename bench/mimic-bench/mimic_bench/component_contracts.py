@@ -603,11 +603,13 @@ class ErrorModelParseContext(Protocol):
         path: The dotted key of the block, for example ``statistics[0].error_model``.
         statistic: The statistic's name.
         output_scale: The statistic's output scale (its ``TargetNeeds.value_scale``).
+        column_labels: The labels of every target column of the statistic, masked or not.
     """
 
     path: str
     statistic: str
     output_scale: str
+    column_labels: tuple[str, ...]
 
     def refuse(self, key: str, message: str) -> NoReturn:
         """Raise the loader's error naming the file and ``path.key``."""

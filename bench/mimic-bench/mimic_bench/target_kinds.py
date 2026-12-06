@@ -1307,7 +1307,7 @@ class ModelRun:
             tuple(
                 ObservedColumn(
                     column=column,
-                    value=value.y,
+                    value=float(value.y),
                     sigma=float(sigma[index]),
                     provenance=provenance,
                     note=None if math.isfinite(value.y) else "the model run has no value here",

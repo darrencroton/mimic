@@ -225,7 +225,7 @@ class Score:
         }
 
 
-def _all_observed(fit: FitDefinition, statistic: FitStatistic) -> tuple[ObservedColumn, ...]:
+def _all_observed(statistic: FitStatistic) -> tuple[ObservedColumn, ...]:
     """Every column's observed value of a fitted statistic, through its target kind and the fit's
     error model, as :func:`mimic_bench.fit_definition.load_fit_definition` read them (the target is
     not read again)."""
@@ -238,7 +238,7 @@ def _unmasked(fit: FitDefinition, run: RunColumns) -> tuple[UnmaskedColumn, ...]
     for statistic in fit.statistics:
         columns = run.statistics[statistic.name]
         floored = run.floored.get(statistic.name)
-        for index, observed in enumerate(_all_observed(fit, statistic)):
+        for index, observed in enumerate(_all_observed(statistic)):
             if observed.column.label in statistic.mask or not math.isfinite(observed.value):
                 continue
             value = run_value(columns, floored, index)

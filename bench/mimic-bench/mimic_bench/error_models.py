@@ -35,9 +35,10 @@ The models and their keys, all required:
 * ``column_sigmas`` ``{sigmas, label}``: requires nothing and accepts any scale; one sigma per
   column, ``sigmas`` mapping each masked column's label to a finite number of at least zero in the
   statistic's output space, ``label`` saying where they come from (``column_sigmas: true``, the
-  ``sigmas`` and the ``label`` in its provenance). A column without an entry has a NaN sigma, which
-  a fit definition refuses for a masked column; an entry whose label is no column of the statistic
-  is refused.
+  ``sigmas`` and the ``label`` in its provenance). An entry whose label is no column of the
+  statistic is refused when the definition is read; a column without an entry has a NaN sigma,
+  which a fit definition refuses for a masked column. A column of a row-wise check is given its
+  entry like any other.
 
 A column a model names must be one the target declares, through an error role (``err``,
 ``err_low``, ``err_high``) or the table target's ``columns:``; the statistic's coordinate (role
@@ -479,6 +480,12 @@ class ColumnSigmas:
             key = f"sigmas.{label}"
             if not isinstance(label, str):
                 ctx.refuse("sigmas", f"a column label must be text, found {label!r}")
+            if label not in ctx.column_labels:
+                ctx.refuse(
+                    key,
+                    f"{label!r} is no column of the statistic (columns: "
+                    f"{', '.join(ctx.column_labels)})",
+                )
             sigma = ctx.number(value, key)
             if sigma < 0:
                 ctx.refuse(key, f"must not be negative, found {sigma!r}")
@@ -497,19 +504,8 @@ class ColumnSigmas:
         data: Mapping[str, Any],
         target_columns: tuple[TargetColumn, ...],
     ) -> np.ndarray:
-        """Each column's entry, NaN where it has none.
-
-        Raises:
-            ObservedError: If an entry's label is no column of the statistic.
-        """
+        """Each given column's entry, NaN where it has none."""
         given = dict(model.sigmas)
-        labels = {column.label for column in target_columns}
-        unknown = [label for label in given if label not in labels]
-        if unknown:
-            raise ObservedError(
-                f"sigmas: {unknown[0]!r} is no column of the statistic (columns: "
-                f"{', '.join(column.label for column in target_columns)})"
-            )
         return np.array([given.get(column.label, math.nan) for column in target_columns])
 
     def __repr__(self) -> str:
