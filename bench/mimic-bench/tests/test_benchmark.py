@@ -341,6 +341,33 @@ class TestScore(ScoreCase):
         self.assertEqual(judged.label, CONSISTENT)
         self.assertEqual(consistency(self.frac_fit(cut=2), run).label, OUTSIDE)
 
+    def test_a_model_run_target_scores_zero_against_its_own_run_and_detects_another(self):
+        """frac's target is run 1's own value, 12.5 of 25 = 0.5 at snapshot 4 (masked, sigma 0.05)
+        and 0 at snapshot 3 (unmasked, sigma 0.1). Run 1 scores 0.0, every residual 0.0. Run 2, 15
+        of 25 = 0.6 (V = 0.6 x 0.4 / 25 = 0.0096) at snapshot 4 and 1.0 at snapshot 3, scores
+        0.1^2 / (0.05^2 + 0.0096) = 0.01 / 0.0121, its unmasked residual 1 / sqrt(0.1^2 + 1e-10)."""
+        own = self.run_of(1, stored())
+        other = self.run_of(2, stored(frac=((25, 15), (4, 4))))
+        raw = spec_raw()
+        raw["statistics"][-1]["target"] = {"kind": "model_run", "run": f"{1:064x}"}
+        self.spec_path.write_text(yaml.safe_dump(raw))
+        self.spec = load_calibration_spec(self.spec_path, self.root)
+        sigmas = {
+            "kind": "column_sigmas",
+            "sigmas": {"snap004": 0.05, "snap003": 0.1},
+            "label": "x",
+        }
+        fit = self.load_fit(fit_statistic("frac", sigmas, {"snapshots": [4]}))
+        result = score(fit, own)
+        self.assertEqual(result.total, 0.0)
+        self.assertEqual([c.residual for c in result.columns], [0.0])
+        self.assertEqual([(c.label, c.residual) for c in result.unmasked], [("snap003", 0.0)])
+        result = score(fit, other)
+        self.assertAlmostEqual(result.total, 0.01 / 0.0121, places=12)
+        self.assertAlmostEqual(
+            result.unmasked[0].residual, 1.0 / math.sqrt(0.01 + 1e-10), places=12
+        )
+
     def test_known_bad_a_fit_with_no_masked_column_is_refused(self):
         """Nothing to score or judge: a refusal, not a score of 0 or an IndexError."""
         empty = SimpleNamespace(name="empty", statistics=(SimpleNamespace(observed=()),))

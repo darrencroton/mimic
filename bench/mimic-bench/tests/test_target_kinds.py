@@ -29,6 +29,8 @@ import shutil
 import sys
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
 
 import yaml
 
@@ -48,6 +50,7 @@ from mimic_bench.error_models import AssumedModel  # noqa: E402
 from mimic_bench.extensions import ExtensionError  # noqa: E402
 from mimic_bench.fit_definition import (  # noqa: E402
     FitDefinitionError,
+    call_observed,
     load_check_definition,
     load_fit_definition,
 )
@@ -172,6 +175,13 @@ def analytic_spec_raw(**changes) -> dict:
     raw = fixture_spec_raw()
     raw["extensions"] = [FRACTION_FILE, COLUMNS_FILE]
     raw["statistics"].append(fraction_statistic(target=analytic_target(**changes)))
+    return raw
+
+
+def model_run_spec_raw(run: str = "ab" * 32, **changes) -> dict:
+    """:func:`analytic_spec_raw` with ``frac``'s target a ``model_run`` of run key ``run``."""
+    raw = analytic_spec_raw()
+    raw["statistics"][5]["target"] = {"kind": "model_run", "run": run, **changes}
     return raw
 
 
@@ -491,6 +501,68 @@ class TestAnalyticTarget(TargetCase):
             text = path.read_text()
             for name in ("fraction_above", "constant_fraction"):
                 self.assertNotIn(name, text, f"{path.name} names {name}")
+
+
+class TestModelRunTarget(TargetCase):
+    """The ``model_run`` kind's parsing, and how the loader calls a kind's ``observed``; its
+    values, identity and scores are tested against a store in test_fit_definition."""
+
+    def test_known_good_a_spec_loads_without_a_store(self):
+        """Parsing reads no store: neither the spec's own nor a ``store`` that does not exist."""
+        for changes in ({}, {"store": str(tmp_path(self) / "absent")}):
+            with self.subTest(changes=changes):
+                target = self.load(model_run_spec_raw(**changes)).statistics[5].target
+                self.assertEqual(target.run, "ab" * 32)
+                self.assertEqual(target.store, Path(changes["store"]) if changes else None)
+                self.assertEqual(
+                    (target.table_columns, target.files, target.components), ({}, (), ())
+                )
+
+    def test_known_bad_malformed_blocks_name_their_key(self):
+        """An unknown or missing key, a run that is not 64 lowercase hex characters and a relative
+        store are refused at spec load, naming the key."""
+        cases = (
+            (dict(extra=1), "statistics[5].target.extra"),
+            (dict(run="ab" * 31), "statistics[5].target.run"),
+            (dict(run="AB" * 32), "statistics[5].target.run"),
+            (dict(run=7), "statistics[5].target.run"),
+            (dict(store="relative/store"), "statistics[5].target.store"),
+        )
+        for changes, key in cases:
+            with self.subTest(changes=changes):
+                with self.assertRaises(CalibrationSpecError) as caught:
+                    self.load(model_run_spec_raw(**changes))
+                self.assertIn(key, str(caught.exception))
+        raw = model_run_spec_raw()
+        del raw["statistics"][5]["target"]["run"]
+        with self.assertRaises(CalibrationSpecError) as caught:
+            self.load(raw)
+        self.assertIn("statistics[5].target.run: required key is missing", str(caught.exception))
+
+    def test_a_kind_is_given_the_spec_only_when_it_asks_for_it(self):
+        """``needs_spec`` is found by attribute: a kind with it true is called with ``spec=``, any
+        other is called as before, and a fit that does not use model_run reads no store."""
+        calls = []
+
+        def observed(*arguments, **keywords):
+            calls.append(keywords)
+
+        kinds = {
+            "asks": SimpleNamespace(needs_spec=True, observed=observed),
+            "plain": SimpleNamespace(observed=observed),
+            "declines": SimpleNamespace(needs_spec=False, observed=observed),
+        }
+        registry = SimpleNamespace(target_kind=kinds.__getitem__)
+        spec = SimpleNamespace(registry=registry)
+        for name in kinds:
+            call_observed(spec, SimpleNamespace(target_kind=name, target=None), (), None)
+        self.assertEqual(calls, [{"spec": spec}, {}, {}])
+        with mock.patch("mimic_bench.training.run_columns") as read:
+            fit = self.fit(
+                analytic_spec_raw(), fit_raw(fit_statistic("frac", ASSUMED, {"snapshots": [4, 3]}))
+            )
+        self.assertFalse(fit.spec.store.exists())
+        read.assert_not_called()
 
 
 class TestErrorColumnConversions(TargetCase):

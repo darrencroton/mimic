@@ -16,10 +16,13 @@ and a masked point without a finite sigma; the shipped ``specs/sage16-check-held
 against the shipped spec, its values checked by hand against the tables.
 """
 
+import json
 import math
 import os
+import shutil
 import sys
 import unittest
+from unittest import mock
 
 import numpy as np
 import yaml
@@ -27,7 +30,7 @@ import yaml
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from common import BENCH_DIR, REPO_ROOT, assert_approx, tmp_path  # noqa: E402
+from common import BENCH_DIR, REPO_ROOT, assert_approx, tmp_path, write_store_run  # noqa: E402
 from mimic_bench.calibration_spec import load_calibration_spec  # noqa: E402
 from mimic_bench.code_versions import FIT, code_digests  # noqa: E402
 from mimic_bench.extensions import ExtensionError  # noqa: E402
@@ -39,6 +42,9 @@ from mimic_bench.fit_definition import (  # noqa: E402
     load_check_definition,
     load_fit_definition,
 )
+from mimic_bench.scoring import score  # noqa: E402
+from mimic_bench.store_files import StoreLock  # noqa: E402
+from mimic_bench.training import run_columns  # noqa: E402
 from test_calibration_spec import none_conversion, sidecar  # noqa: E402
 from test_extensions import fraction_statistic  # noqa: E402
 from test_reduction import fixture_spec_raw  # noqa: E402
@@ -52,8 +58,10 @@ from test_target_kinds import (  # noqa: E402
     check_statistic,
     fit_raw,
     fit_statistic,
+    model_run_spec_raw,
     rows_spec_raw,
 )
+from test_training import K0, K1, K2, K3, K4, OTHER_IDENTITY, StoreCase, stored_k0  # noqa: E402
 
 H3 = 0.73**3
 """h^3 = 0.389017: the fixture mf's phi and sigma_phi are converted by it."""
@@ -795,6 +803,116 @@ class TestCheckDefinition(FitCase):
             check_raw(check_statistic("dens", TABLE_SUM, {"snapshots": [4, 2]})),
         )
         self.assertEqual(len(check.statistic("dens").points), 2)
+
+
+class TestModelRunFit(StoreCase):
+    """A fit whose ``frac`` target is a stored run (``model_run``) with ``column_sigmas``: K0's
+    ``frac`` is 0.3 at snapshot 4 (3 of 10, variance 0.021) and 0 at snapshot 3 (0 of 4), K1's 0.5
+    (5 of 10, variance 0.025) and 1.0 (4 of 4)."""
+
+    SIGMAS = {"kind": "column_sigmas", "sigmas": {"snap004": 0.05, "snap003": 0.1}, "label": "x"}
+
+    def fit_of(self, run=K0, sigmas=SIGMAS, mask=(4,), **target):
+        """The fit, read against the fixture spec with ``frac``'s target the run ``run`` (the spec
+        file is rewritten in place, so the spec's store is the fixture's)."""
+        self.spec_path.write_text(yaml.safe_dump(model_run_spec_raw(run, **target)))
+        self.fit_path = self.write(
+            fit_raw(fit_statistic("frac", sigmas, {"snapshots": list(mask)})), "fit.yaml"
+        )
+        return load_fit_definition(self.fit_path, load_calibration_spec(self.spec_path, self.root))
+
+    def refused(self, run, **target) -> str:
+        with self.assertRaises(FitDefinitionError) as caught:
+            self.fit_of(run, **target)
+        message = str(caught.exception)
+        self.assertTrue(message.startswith(f"{self.fit_path}: "), message)
+        return message
+
+    def test_known_good_the_target_is_the_runs_own_values(self):
+        """Masked at snapshot 4 only, the target is K0's 0.3 with sigma 0.05; both columns' values
+        are kept for the unmasked information; the provenance names the run and the reducer set,
+        not the store."""
+        fit = self.fit_of()
+        [masked] = fit.observed("frac")
+        every = fit.statistic("frac").all_observed
+        self.assertEqual(
+            [(e.column.label, e.value, e.sigma) for e in every],
+            [("snap004", 0.3, 0.05), ("snap003", 0.0, 0.1)],
+        )
+        self.assertEqual(masked, every[0])
+        self.assertEqual(
+            {key: value for key, value in masked.provenance.items() if key != "error_model"},
+            {"target_kind": "model_run", "run": K0, "reducer_set_identity": self.identity},
+        )
+        self.assertNotIn(str(self.store), json.dumps(fit.identity_document))
+
+    def test_the_identity_follows_the_values_and_sigmas_and_not_the_store_path(self):
+        """The same on reload and for the same run read from a copy of the store named by
+        ``store``; moved by K0's reduction values and by one sigma."""
+        identity = self.fit_of().identity
+        self.assertEqual(self.fit_of().identity, identity)
+        copy = tmp_path(self) / "copy"
+        shutil.copytree(self.store, copy)
+        self.assertEqual(self.fit_of(store=str(copy)).identity, identity)
+        moved = {**self.SIGMAS, "sigmas": {"snap004": 0.06, "snap003": 0.1}}
+        self.assertNotEqual(self.fit_of(sigmas=moved).identity, identity)
+        changed = stored_k0()
+        changed["frac"]["above"] = [4, 0]
+        self.write_runs(k0=changed)
+        self.assertNotEqual(self.fit_of().identity, identity)
+
+    def test_a_run_that_failed_only_by_a_reduction_is_accepted(self):
+        write_store_run(
+            self.store,
+            K4,
+            [],
+            stored_k0(),
+            self.identity,
+            status="failed",
+            failed_reduction=OTHER_IDENTITY,
+        )
+        self.assertEqual(self.fit_of(K4).observed("frac")[0].value, 0.3)
+
+    def test_known_bad_a_run_that_cannot_be_read_is_refused_naming_it(self):
+        """Not stored, its latest attempt unverified, reduced only under another reducer set, and
+        stored in another store than ``store`` names (or the spec's, when absent) each refuse."""
+        other = tmp_path(self) / "other"
+        write_store_run(other, K4, [], stored_k0(), self.identity)
+        cases = (
+            ("9" * 64, {}),
+            (K2, {}),
+            (K3, {}),
+            (K4, {}),
+            (K0, {"store": str(other)}),
+        )
+        for run, target in cases:
+            with self.subTest(run=run, store=target):
+                self.assertIn(run, self.refused(run, **target))
+
+    def test_known_bad_a_masked_column_without_a_value_is_refused(self):
+        """A run with no galaxy (N = 0) at snapshot 4 has no fraction there: NaN, refused when
+        masked, naming the mask; unmasked, the fit loads."""
+        empty = stored_k0()
+        empty["frac"] = {"n": [0, 4], "above": [0, 0]}
+        write_store_run(self.store, K4, [], empty, self.identity)
+        self.assertIn("statistics[0].mask", self.refused(K4))
+        self.assertEqual(self.fit_of(K4, mask=(3,)).observed("frac")[0].value, 0.0)
+
+    def test_scoring_never_reads_the_target_run_again(self):
+        """Scoring K1 against K0's fit reads no run for the target, and replacing K0's reduction
+        afterwards leaves the score and the unmasked columns' information as they were."""
+        fit = self.fit_of()
+        with StoreLock(self.store):
+            run = run_columns(self.spec, self.store, K1, ["frac"])
+        with mock.patch("mimic_bench.training.run_columns", side_effect=AssertionError) as read:
+            before = score(fit, run)
+            changed = stored_k0()
+            changed["frac"]["above"] = [4, 0]
+            self.write_runs(k0=changed)
+            after = score(fit, run)
+        read.assert_not_called()
+        self.assertEqual(after.as_json(), before.as_json())
+        self.assertEqual([c.label for c in after.unmasked], ["snap003"])
 
 
 class TestShippedDefinitions(unittest.TestCase):

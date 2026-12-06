@@ -56,6 +56,11 @@ the core never asks a target kind by its name):
   target kind without it serves a check only through ``observed``, where such a column has no
   value. It must be pure.
 
+A target kind may also have the optional capability :data:`NEEDS_SPEC` (found by attribute): a kind
+with a true ``needs_spec`` is called as ``observed(target, columns, error_model, spec=spec)``, with
+the loaded calibration spec, for a target read from the spec's run store; every other kind is
+called as ``observed(target, columns, error_model)``.
+
 A parsed target (what ``parse`` returns) is a frozen value with three attributes the core reads
 (:class:`ParsedTarget`): ``table_columns``, ``files`` and ``components``.
 
@@ -201,6 +206,10 @@ module docstring)."""
 OBSERVED_ROWS = "observed_rows"
 """The optional capability of a target kind: each column's observed value per matched table row
 (see the module docstring)."""
+
+NEEDS_SPEC = "needs_spec"
+"""The optional capability of a target kind: ``observed`` is also given the calibration spec (see
+the module docstring)."""
 
 TABLE_ROWS = "table_rows"
 """The capability of a table holding one row per column: :class:`TableRows`."""

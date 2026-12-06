@@ -9,7 +9,7 @@ from typing import Any, Sequence
 import numpy as np
 from mimic_bench.benchmark_base import CONSISTENT, OUTSIDE, SCORE_NOTE, BenchmarkError, number
 from mimic_bench.calibration_spec import CalibrationSpec
-from mimic_bench.component_contracts import Column, ObservedColumn, canonical_json, target_columns
+from mimic_bench.component_contracts import Column, ObservedColumn, canonical_json
 from mimic_bench.fit_definition import CheckDefinition, FitDefinition, FitStatistic
 from mimic_bench.provenance import sha256_bytes
 from mimic_bench.training import VARIANCE_FLOOR, RunColumns, TrainingError, code_sha256
@@ -227,12 +227,9 @@ class Score:
 
 def _all_observed(fit: FitDefinition, statistic: FitStatistic) -> tuple[ObservedColumn, ...]:
     """Every column's observed value of a fitted statistic, through its target kind and the fit's
-    error model (as :func:`mimic_bench.fit_definition.load_fit_definition` computed them)."""
-    spec = fit.spec
-    definition = next(s for s in spec.statistics if s.name == statistic.name)
-    kind = spec.registry.target_kind(definition.target_kind)
-    observed = kind.observed(definition.target, target_columns(definition), statistic.error_model)
-    return tuple(observed.columns)
+    error model, as :func:`mimic_bench.fit_definition.load_fit_definition` read them (the target is
+    not read again)."""
+    return statistic.all_observed
 
 
 def _unmasked(fit: FitDefinition, run: RunColumns) -> tuple[UnmaskedColumn, ...]:

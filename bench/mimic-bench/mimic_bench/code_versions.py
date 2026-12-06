@@ -171,28 +171,28 @@ CODE_TABLE = (
         "component_contracts.py",
         (TRAINING, FIT),
         "74b040b19b9e03416e1dc2d37efb790f51a92e44fe8afd3ca620eba47053e072",
-        "f167fa62b0953ff70713dcb523e8bb595e1e2127436b92c1ca4d84412dceec50",
+        "dfdb023002b09f3e7e35932d439b43621417722da38ca9895c3756930f642f14",
     ),
     CodeFile(
         f"{_BENCH}/fit_definition.py",
         "fit_definition.py",
         (FIT,),
         "7b23d20fbc9a4b230facbf0ee202d6e9647c9906f4e55a6e3e85b57d95770492",
-        "d865503d61967d79983b78e9e676ee129b83ac01d39e5c95fe15c34570b27aed",
+        "4f718bba979eda805a8c3092e322fa129c47d1c989fab82d8e3366f420518957",
     ),
     CodeFile(
         f"{_BENCH}/target_kinds.py",
         "target_kinds.py",
         (FIT,),
         "650e34665bc16060e2680a14b0ccdbc5574a8fa4af4f4a0db50c60a7396f0b31",
-        "9f204116c41eff365397494e48fc10b296118f66359c1484d12c4a1562d3c5db",
+        "3071642ff1169b0888ddf3134ac3a3922b5eea902f2cf86a51b73273ff0f391c",
     ),
     CodeFile(
         f"{_BENCH}/error_models.py",
         "error_models.py",
         (FIT,),
         "a107bac0ce509f809676694dc734005f1b8dc3bb71755ad505f792be65bb25c6",
-        "3cb47fd164560c3ddee86226c188e9252bf1c390e9bc09783c19bd16cabbae1e",
+        "a1c5856a1fbf77e0b90be3acc7b2208d84d275889ff6fb5e1550301856b31cf7",
     ),
 )
 """The fourteen source files the three identities rest on, in the order each identity's code

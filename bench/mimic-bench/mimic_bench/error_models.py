@@ -32,6 +32,12 @@ The models and their keys, all required:
   statistic's output space (``sigma`` finite and positive), the same for every column, labelled
   assumed (``assumed: true`` and its ``label`` in its provenance, so in every report): the declared
   tolerance of an analytic target, or an error a table does not give.
+* ``column_sigmas`` ``{sigmas, label}``: requires nothing and accepts any scale; one sigma per
+  column, ``sigmas`` mapping each masked column's label to a finite number of at least zero in the
+  statistic's output space, ``label`` saying where they come from (``column_sigmas: true``, the
+  ``sigmas`` and the ``label`` in its provenance). A column without an entry has a NaN sigma, which
+  a fit definition refuses for a masked column; an entry whose label is no column of the statistic
+  is refused.
 
 A column a model names must be one the target declares, through an error role (``err``,
 ``err_low``, ``err_high``) or the table target's ``columns:``; the statistic's coordinate (role
@@ -436,6 +442,80 @@ class Assumed:
         return f"<error model {self.name}>"
 
 
+@dataclass(frozen=True)
+class ColumnSigmasModel:
+    """A parsed ``column_sigmas`` error.
+
+    Attributes:
+        sigmas: Each named column's label and sigma, in the statistic's output space, in spec
+            order.
+        label: Where they come from.
+        table_scale: None: it reads no table.
+        provenance: ``column_sigmas: true``, the sigmas and the label.
+    """
+
+    sigmas: tuple[tuple[str, float], ...]
+    label: str
+    table_scale: None
+    provenance: Mapping[str, Any] = field(compare=False)
+
+
+class ColumnSigmas:
+    """``column_sigmas`` (see the module docstring)."""
+
+    name = "column_sigmas"
+    requires = frozenset()
+    scales = Assumed.scales
+
+    def parse(
+        self, entry: Mapping[str, Any], target: Any, ctx: ErrorModelParseContext
+    ) -> ColumnSigmasModel:
+        ctx.check_keys(entry, ("sigmas", "label"))
+        raw = entry["sigmas"]
+        if not isinstance(raw, Mapping) or not raw:
+            ctx.refuse("sigmas", "must be a non-empty mapping of column labels to sigmas")
+        sigmas = []
+        for label, value in raw.items():
+            key = f"sigmas.{label}"
+            if not isinstance(label, str):
+                ctx.refuse("sigmas", f"a column label must be text, found {label!r}")
+            sigma = ctx.number(value, key)
+            if sigma < 0:
+                ctx.refuse(key, f"must not be negative, found {sigma!r}")
+            sigmas.append((label, sigma))
+        label = ctx.one_line(entry["label"], "label")
+        return ColumnSigmasModel(
+            sigmas=tuple(sigmas),
+            label=label,
+            table_scale=None,
+            provenance={"column_sigmas": True, "sigmas": dict(sigmas), "label": label},
+        )
+
+    def sigma(
+        self,
+        model: ColumnSigmasModel,
+        data: Mapping[str, Any],
+        target_columns: tuple[TargetColumn, ...],
+    ) -> np.ndarray:
+        """Each column's entry, NaN where it has none.
+
+        Raises:
+            ObservedError: If an entry's label is no column of the statistic.
+        """
+        given = dict(model.sigmas)
+        labels = {column.label for column in target_columns}
+        unknown = [label for label in given if label not in labels]
+        if unknown:
+            raise ObservedError(
+                f"sigmas: {unknown[0]!r} is no column of the statistic (columns: "
+                f"{', '.join(column.label for column in target_columns)})"
+            )
+        return np.array([given.get(column.label, math.nan) for column in target_columns])
+
+    def __repr__(self) -> str:
+        return f"<error model {self.name}>"
+
+
 ERROR_MODELS = (
     TableLinear(),
     TableLog(),
@@ -443,6 +523,7 @@ ERROR_MODELS = (
     TableSum(),
     BootstrapMedian(),
     Assumed(),
+    ColumnSigmas(),
 )
 """The built-in error models, in the order they are registered."""
 

@@ -195,7 +195,7 @@ class TestRegistry(unittest.TestCase):
         self.assertEqual(
             registry.names(STATISTIC_KIND), ("mass_function", "binned_median", "density")
         )
-        self.assertEqual(registry.names(TARGET_KIND), ("table", "analytic"))
+        self.assertEqual(registry.names(TARGET_KIND), ("table", "analytic", "model_run"))
         self.assertEqual(registry.entry(TARGET_KIND, "analytic").source, "mimic_bench.target_kinds")
         self.assertEqual(
             registry.entry(STATISTIC_KIND, "density").source, "mimic_bench.statistic_kinds"
@@ -1107,7 +1107,9 @@ class TestTargets(FixtureCase):
         raw = fixture_spec_raw()
         raw["statistics"][0]["target"]["kind"] = "no_such_kind"
         self.assert_spec_refused(
-            raw, "statistics[0].target.kind: must be one of table, analytic, found 'no_such_kind'"
+            raw,
+            "statistics[0].target.kind: must be one of table, analytic, model_run, "
+            "found 'no_such_kind'",
         )
 
     def test_scale_is_required_on_a_none_value_and_refused_on_x(self):

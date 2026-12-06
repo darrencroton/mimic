@@ -591,3 +591,99 @@ class TestOutsideErrorModel(ErrorModelCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+COLUMN_SIGMAS = {
+    "kind": "column_sigmas",
+    "sigmas": {"snap004": 0.2, "snap003": 0.0},
+    "label": "copied from another fit",
+}
+"""A ``column_sigmas`` error model for the fixture fraction's two snapshot columns."""
+
+BOTH = {"snapshots": [4, 3]}
+"""The mask of the fixture fraction's two snapshot columns."""
+
+
+class TestColumnSigmas(ErrorModelCase):
+    def fit_of(self, error_model: dict, mask: dict = BOTH, spec_raw: dict | None = None):
+        return self.fit(
+            spec_raw or analytic_spec_raw(), fit_raw(fit_statistic("frac", error_model, mask))
+        )
+
+    def test_known_good_each_column_has_its_own_sigma_with_its_provenance(self):
+        """snap004 0.2 and snap003 0.0 (a zero sigma loads), in the column order whatever the
+        order of the entries."""
+        swapped = {**COLUMN_SIGMAS, "sigmas": {"snap003": 0.0, "snap004": 0.2}}
+        for model in (COLUMN_SIGMAS, swapped):
+            observed = self.fit_of(model).observed("frac")
+            self.assertEqual([e.sigma for e in observed], [0.2, 0.0])
+        self.assertEqual(
+            observed[0].provenance["error_model"],
+            {
+                "name": "column_sigmas",
+                "column_sigmas": True,
+                "sigmas": {"snap003": 0.0, "snap004": 0.2},
+                "label": "copied from another fit",
+            },
+        )
+
+    def test_a_column_without_an_entry_is_refused_only_when_masked(self):
+        """snap003 has no entry: masked, it has no sigma; unmasked, the fit loads."""
+        model = {**COLUMN_SIGMAS, "sigmas": {"snap004": 0.2}}
+        self.assert_fit_refused(
+            analytic_spec_raw(),
+            fit_raw(fit_statistic("frac", model, BOTH)),
+            "statistics[0].mask",
+            "snap003",
+        )
+        self.assertEqual(
+            [e.sigma for e in self.fit_of(model, {"snapshots": [4]}).observed("frac")], [0.2]
+        )
+
+    def test_known_bad_malformed_blocks_name_their_key(self):
+        """Each refusal names the dotted key at fault (a zero sigma is not one)."""
+        sigmas = COLUMN_SIGMAS["sigmas"]
+        cases = (
+            ({"sigmas": sigmas}, "error_model.label"),
+            ({"label": "x"}, "error_model.sigmas"),
+            ({"sigmas": {}, "label": "x"}, "error_model.sigmas"),
+            ({"sigmas": [0.1], "label": "x"}, "error_model.sigmas"),
+            ({"sigmas": {"snap004": -0.1}, "label": "x"}, "error_model.sigmas.snap004"),
+            ({"sigmas": {"snap004": float("inf")}, "label": "x"}, "error_model.sigmas.snap004"),
+            ({"sigmas": {"snap004": True}, "label": "x"}, "error_model.sigmas.snap004"),
+            ({"sigmas": sigmas, "label": "x", "extra": 1}, "error_model.extra"),
+        )
+        for model, key in cases:
+            with self.subTest(key=key, model=model):
+                self.assert_fit_refused(
+                    analytic_spec_raw(),
+                    fit_raw(fit_statistic("frac", {"kind": "column_sigmas", **model}, BOTH)),
+                    f"statistics[0].{key}",
+                )
+
+    def test_known_bad_an_entry_that_is_no_column_is_refused(self):
+        """An entry for snap005, which the statistic does not have, names the label and sigmas."""
+        model = {**COLUMN_SIGMAS, "sigmas": {**COLUMN_SIGMAS["sigmas"], "snap005": 0.1}}
+        self.assert_fit_refused(
+            analytic_spec_raw(),
+            fit_raw(fit_statistic("frac", model, BOTH)),
+            "sigmas",
+            "snap005",
+        )
+
+    def test_it_loads_beside_an_extension_error_model_named_per_column(self):
+        """An extension registering ``per_column`` and the built-in ``column_sigmas`` are both
+        registered (no duplicate-name refusal), each usable; the built-in loads without it."""
+        source = SCALED_SOURCE.replace("{SCALES}", "{(None, 'linear')}").replace(
+            "RESULT", "np.full(len(target_columns), model.base)"
+        )
+        source = source.replace("snapshot_scaled", "per_column")
+        extended = analytic_spec_raw()
+        extended["extensions"].append(self.write_extension("ext/per_column.py", source))
+        for raw in (extended, analytic_spec_raw()):
+            self.assertEqual(
+                [e.sigma for e in self.fit_of(COLUMN_SIGMAS, spec_raw=raw).observed("frac")],
+                [0.2, 0.0],
+            )
+        outside = self.fit_of({"kind": "per_column", "base": 0.3}, spec_raw=extended)
+        self.assertEqual([e.sigma for e in outside.observed("frac")], [0.3, 0.3])

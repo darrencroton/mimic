@@ -1,5 +1,6 @@
-"""The built-in target kinds: ``table``, a statistic compared with an observation table, and
-``analytic``, a statistic compared with a registered function's prediction.
+"""The built-in target kinds: ``table``, a statistic compared with an observation table,
+``analytic``, a statistic compared with a registered function's prediction, and ``model_run``, a
+statistic compared with a stored run's own values.
 
 A target kind (:class:`mimic_bench.component_contracts.TargetKind`) is registered by
 :func:`register`, which :mod:`mimic_bench.builtin_components` calls for every spec load. ``table``
@@ -101,6 +102,23 @@ declares its edges in model coordinates: ``model_coordinate`` is the identity. `
 provides no capability, so only an error model requiring none (an assumed error, its declared
 tolerance) can serve it. Its provenance is the function, its params, the label and the note.
 
+The ``model_run`` target
+------------------------
+
+``{kind: model_run, run, store}``: ``run`` is a run key (64 lowercase hex characters) and ``store``,
+optional, the absolute directory of the run store holding it (the spec's own store when absent).
+Parsing reads no store. When the fit definition is loaded, each column's value is the run's training
+value (:func:`mimic_bench.training.run_columns`'s ``y``, in the statistic's output space, not
+floored) under the spec's reducer-set identity; a run that is not stored, whose latest attempt did
+not pass Mimic's checks or that has no reduction under that identity is refused
+(:class:`~mimic_bench.component_contracts.ObservedError`), and a column the run has no value for is
+NaN, with a note. The target declares its edges in model coordinates (``model_coordinate`` is the
+identity) and provides no capability, so only an error model requiring none (``assumed``,
+``column_sigmas``) can serve it. It has the optional
+:data:`~mimic_bench.component_contracts.NEEDS_SPEC` capability. Its provenance is the kind, the run
+key, the reducer-set identity and the error model, never the store's path, so a fit's identity
+follows the run's values and not where the store sits.
+
 Usage:
     register(registry)  # through mimic_bench.builtin_components
 """
@@ -111,6 +129,7 @@ import dataclasses
 import hashlib
 import keyword
 import math
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Mapping
@@ -182,6 +201,9 @@ ANALYTIC_KEYS = ("function", "params", "label", "note")
 
 RESERVED_PARAMETERS = ("centres", "snapshots", "redshifts")
 """The arguments every target function receives, so no declared parameter may take their names."""
+
+RUN_KEY = re.compile(r"[0-9a-f]{64}")
+"""A run key: 64 lowercase hexadecimal characters."""
 
 
 @dataclass(frozen=True)
@@ -1186,7 +1208,120 @@ class Analytic:
         return f"<target kind {self.name}>"
 
 
-TARGET_KINDS = (Table(), Analytic())
+@dataclass(frozen=True)
+class ModelRunTarget:
+    """A statistic's ``model_run`` target.
+
+    Attributes:
+        run: The run key.
+        store: The absolute directory of the run store holding it, or None for the spec's own.
+    """
+
+    run: str
+    store: Path | None
+
+    @property
+    def table_columns(self) -> dict[str, TableColumn]:
+        """None: a model-run target reads no table."""
+        return {}
+
+    @property
+    def files(self) -> tuple[tuple[str, str], ...]:
+        """None: a model-run target reads no file when it is parsed."""
+        return ()
+
+    @property
+    def components(self) -> tuple[tuple[str, str], ...]:
+        """None: a model-run target calls no other registered component."""
+        return ()
+
+
+class ModelRun:
+    """The ``model_run`` target kind (see the module docstring)."""
+
+    name = "model_run"
+    default = False
+    needs_spec = True
+
+    def parse(
+        self,
+        entry: Mapping[str, Any],
+        needs: TargetNeeds,
+        definition: Any,
+        ctx: TargetParseContext,
+    ) -> ModelRunTarget:
+        """Validate a ``model_run`` target block (its keys but ``kind``); no store is read."""
+        ctx.check_keys(entry, ("run",), ("store",))
+        run = ctx.text(entry["run"], "run")
+        if not RUN_KEY.fullmatch(run):
+            ctx.refuse(
+                "run", f"must be a run key of 64 lowercase hexadecimal characters, found {run!r}"
+            )
+        store = None
+        if "store" in entry:
+            store = Path(ctx.text(entry["store"], "store"))
+            if not store.is_absolute():
+                ctx.refuse("store", f"must be an absolute directory, found {str(store)!r}")
+        return ModelRunTarget(run, store)
+
+    def provides(self, target: ModelRunTarget) -> frozenset[str]:
+        """None: a model-run target hands an error model no data."""
+        return frozenset()
+
+    def model_coordinate(
+        self, target: ModelRunTarget, values: tuple[float, ...], ctx: CoordinateContext
+    ) -> tuple[float, ...]:
+        """The identity: a model-run target's edges are declared in model coordinates."""
+        return tuple(float(value) for value in values)
+
+    def observed(
+        self,
+        target: ModelRunTarget,
+        target_columns: tuple[TargetColumn, ...],
+        error_model: ErrorModelUse,
+        *,
+        spec: Any,
+    ) -> Observed:
+        """Per target column: the run's training value, its sigma and the provenance.
+
+        Raises:
+            ObservedError: If the run cannot be read (not stored, its latest attempt not passed,
+                no reduction under the spec's reducer-set identity).
+        """
+        from mimic_bench.training import TrainingError, run_columns
+
+        columns = tuple(target_columns)
+        try:
+            run = run_columns(spec, target.store or spec.store, target.run, [columns[0].statistic])
+        except TrainingError as exc:
+            raise ObservedError(f"model run {target.run}: {exc}") from exc
+        values = run.statistics[columns[0].statistic]
+        sigma = error_model.sigma({}, columns)
+        provenance = {
+            "target_kind": self.name,
+            "run": target.run,
+            "reducer_set_identity": run.reducer_set_identity,
+            "error_model": error_model.provenance,
+        }
+        return Observed(
+            tuple(
+                ObservedColumn(
+                    column=column,
+                    value=value.y,
+                    sigma=float(sigma[index]),
+                    provenance=provenance,
+                    note=None if math.isfinite(value.y) else "the model run has no value here",
+                )
+                for index, (column, value) in enumerate(zip(columns, values, strict=True))
+            ),
+            (),
+        )
+
+    def __repr__(self) -> str:
+        return f"<target kind {self.name}>"
+
+
+TARGET_KINDS = (Table(), Analytic(), ModelRun())
 """The built-in target kinds, in the order they are registered."""
 
 

@@ -118,6 +118,7 @@ from mimic_bench.calibration_spec import (
 )
 from mimic_bench.code_versions import FIT, code_digests
 from mimic_bench.component_contracts import (
+    NEEDS_SPEC,
     OBSERVED_ROWS,
     ErrorModelUse,
     ObservedColumn,
@@ -165,6 +166,8 @@ class FitStatistic:
         mask: The labels of the columns used, in the statistic's column order.
         observed: Each masked column's target value, sigma and provenance, in that order.
         notes: The target's statistic-level reports (non-positive values counted, say).
+        all_observed: Every column's target value, sigma and provenance as read when the fit was
+            loaded, masked or not, in the statistic's column order; not part of the identity.
     """
 
     name: str
@@ -174,6 +177,7 @@ class FitStatistic:
     mask: tuple[str, ...]
     observed: tuple[ObservedColumn, ...]
     notes: tuple[str, ...]
+    all_observed: tuple[ObservedColumn, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -672,6 +676,19 @@ def _check_point(
         ) from None
 
 
+def call_observed(
+    spec: CalibrationSpec,
+    statistic: Statistic,
+    columns: tuple[TargetColumn, ...],
+    use: ErrorModelUse,
+) -> Any:
+    """The statistic's target kind's ``observed``, given the spec when the kind has
+    :data:`~mimic_bench.component_contracts.NEEDS_SPEC`."""
+    kind = spec.registry.target_kind(statistic.target_kind)
+    keywords = {"spec": spec} if getattr(kind, NEEDS_SPEC, False) else {}
+    return kind.observed(statistic.target, columns, use, **keywords)
+
+
 def _observed_columns(
     statistic: Statistic,
     use: ErrorModelUse,
@@ -682,10 +699,7 @@ def _observed_columns(
     """Every column's observed value through the target kind's ``observed``, checked against its
     contract (one ObservedColumn per target column, in order, value and sigma real numbers); with
     the statistic-level notes."""
-    target_kind = spec.registry.target_kind(statistic.target_kind)
-    observed = _component(
-        where, "observed()", lambda: target_kind.observed(statistic.target, columns, use)
-    )
+    observed = _component(where, "observed()", lambda: call_observed(spec, statistic, columns, use))
     given = getattr(observed, "columns", None)
     if (
         not isinstance(given, tuple)
@@ -711,15 +725,15 @@ def _observe(
     path: str,
     spec: CalibrationSpec,
     source: Path,
-) -> tuple[tuple[ObservedColumn, ...], tuple[str, ...]]:
+) -> tuple[tuple[ObservedColumn, ...], tuple[str, ...], tuple[ObservedColumn, ...]]:
     """The masked columns' observed values, each refused unless its value is finite and its
-    sigma finite and non-negative."""
+    sigma finite and non-negative; with the statistic's notes and every column's observed value."""
     where = _target_where(statistic, spec, source, path)
     given, notes = _observed_columns(statistic, use, columns, spec, where)
     chosen = tuple(entry for entry in given if entry.column.label in mask)
     for entry in chosen:
         _check_point(entry, statistic, use, path, where, "observed()")
-    return chosen, notes
+    return chosen, notes, given
 
 
 def _parse_statistic(
@@ -745,8 +759,8 @@ def _parse_statistic(
     )
     columns = target_columns(statistic)
     mask = _parse_mask(raw["mask"], f"{path}.mask", columns)
-    observed, notes = _observe(statistic, use, columns, mask, path, spec, source)
-    return FitStatistic(statistic.name, weight, sigma_disc, use, mask, observed, notes)
+    observed, notes, every = _observe(statistic, use, columns, mask, path, spec, source)
+    return FitStatistic(statistic.name, weight, sigma_disc, use, mask, observed, notes, every)
 
 
 def _files_and_code(
