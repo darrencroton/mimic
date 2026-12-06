@@ -387,7 +387,7 @@ def _run_confirm(args: argparse.Namespace) -> int:
     first, last = args.box
     try:
         return confirm_command(
-            args.spec, REPO_ROOT, args.benchmark, first, last, timeout_s=args.timeout_s
+            args.spec, REPO_ROOT, args.fit, args.benchmark, first, last, timeout_s=args.timeout_s
         )
     except REFUSED_INPUT_ERRORS as exc:
         print(f"error: {exc}", file=sys.stderr)
@@ -834,6 +834,12 @@ def build_parser() -> argparse.ArgumentParser:
         "with its run on the spec's box",
     )
     confirm.add_argument("--spec", type=Path, required=True, help="calibration spec (YAML)")
+    confirm.add_argument(
+        "--fit",
+        type=Path,
+        required=True,
+        help="the fit definition (YAML) the benchmark was run under: it scores both runs",
+    )
     confirm.add_argument(
         "--benchmark",
         type=Path,

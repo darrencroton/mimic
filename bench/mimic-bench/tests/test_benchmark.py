@@ -3430,12 +3430,22 @@ class TestFacesOf(unittest.TestCase):
         )
 
 
+def fit_of(sigma_obs: dict) -> SimpleNamespace:
+    """A stand-in fit of statistic ``s`` masking the labels of ``sigma_obs`` at those sigmas."""
+    observed = tuple(
+        SimpleNamespace(column=SimpleNamespace(label=label), sigma=sigma)
+        for label, sigma in sigma_obs.items()
+    )
+    return SimpleNamespace(statistics=(SimpleNamespace(name="s", observed=observed),))
+
+
 class TestCompareRuns(unittest.TestCase):
-    def test_known_good_differences_in_units_of_the_larger_sigma(self):
-        """Worked by hand: a: (-1.9 - -2.0) / sqrt(max(0.01, 0.04)) = 0.1 / 0.2 = 0.5; b: (0.4 -
-        1.0) / sqrt(max(0.09, 0.01)) = -0.6 / 0.3 = -2; c: the spec-box run has no value and no
-        floored one, so no difference; d: the spec-box run's empty bin takes its floored value
-        -3.0 (variance 0.25), (-2.0 - -3.0) / sqrt(max(0.25, 0.04)) = 1 / 0.5 = 2."""
+    def test_known_good_differences_in_the_three_units(self):
+        """Worked by hand: a (masked, sigma_obs 0.05): -1.9 - -2.0 = 0.1, / sqrt(max(0.01, 0.04))
+        = 0.1 / 0.2 = 0.5 sigma, 0.1 / 0.05 = 2 obs sigma; b (not masked): 0.4 - 1.0 = -0.6, /
+        sqrt(max(0.09, 0.01)) = -0.6 / 0.3 = -2 sigma, no obs sigma; c: the spec-box run has no
+        value and no floored one, so no difference; d (masked): the spec-box run's empty bin takes
+        its floored value -3.0 (variance 0.25), -2.0 - -3.0 = 1, / sqrt(0.25) = 2 sigma."""
         nan = math.nan
         spec_box = run_columns_of(
             "a" * 64,
@@ -3445,33 +3455,58 @@ class TestCompareRuns(unittest.TestCase):
         box = run_columns_of(
             "b" * 64, {"a": (-1.9, 0.04), "b": (0.4, 0.01), "c": (1.0, 0.04), "d": (-2.0, 0.04)}
         )
-        compared = confirm_module.compare_runs(spec_box, box)
+        compared = confirm_module.compare_runs(spec_box, box, fit_of({"a": 0.05, "d": 0.5}))
         self.assertEqual([c.label for c in compared], ["a", "b", "c", "d"])
         a, b, c, d = compared
         self.assertAlmostEqual(a.larger_sigma, 0.2, places=15)
-        self.assertAlmostEqual(a.difference, 0.5, places=12)
+        self.assertAlmostEqual(a.difference, 0.1, places=12)
+        self.assertAlmostEqual(a.difference_sigma, 0.5, places=12)
+        self.assertAlmostEqual(a.difference_obs_sigma, 2.0, places=12)
         self.assertAlmostEqual(b.larger_sigma, 0.3, places=15)
-        self.assertAlmostEqual(b.difference, -2.0, places=12)
+        self.assertAlmostEqual(b.difference, -0.6, places=12)
+        self.assertAlmostEqual(b.difference_sigma, -2.0, places=12)
+        self.assertTrue(math.isnan(b.difference_obs_sigma))
         self.assertTrue(math.isnan(c.difference) and math.isnan(c.larger_sigma))
         self.assertIsNone(c.as_json()["difference_sigma"])
-        self.assertAlmostEqual(d.difference, 2.0, places=12)
-        self.assertTrue(d.spec_box.floored)
+        self.assertAlmostEqual(d.difference_sigma, 2.0, places=12)
+        self.assertAlmostEqual(d.difference_obs_sigma, 2.0, places=12)
+        self.assertTrue(d.spec_box.floored and d.floored)
         self.assertFalse(d.box.floored)
+
+    def test_a_masked_column_of_sigma_obs_zero_has_no_obs_sigma_difference(self):
+        """A masked column whose sigma_obs is 0 has a null ``difference_obs_sigma`` (a division
+        by zero would be an infinity), and its JSON is strict."""
+        spec_box = run_columns_of("a" * 64, {"a": (1.0, 0.1)})
+        box = run_columns_of("b" * 64, {"a": (2.0, 0.1)})
+        [column] = confirm_module.compare_runs(spec_box, box, fit_of({"a": 0.0}))
+        self.assertEqual(column.difference, 1.0)
+        self.assertTrue(math.isnan(column.difference_obs_sigma))
+        entry = json.loads(json.dumps(column.as_json(), allow_nan=False))
+        self.assertIsNone(entry["difference_obs_sigma"])
+        self.assertEqual(entry["difference"], 1.0)
 
     def test_known_bad_other_columns_are_refused(self):
         spec_box = run_columns_of("a" * 64, {"a": (1.0, 0.1)})
         box = run_columns_of("b" * 64, {"z": (1.0, 0.1)})
         with self.assertRaisesRegex(BenchmarkError, "other columns"):
-            confirm_module.compare_runs(spec_box, box)
+            confirm_module.compare_runs(spec_box, box, fit_of({}))
 
 
-def compared_of(statistic: str, differences: dict) -> list:
+def compared_of(statistic: str, differences: dict, floored: tuple = ()) -> list:
     """:class:`ComparedColumn` entries built by hand: per label its difference in sigma (NaN for
-    a column either run has no value in, its larger sigma then NaN too)."""
-    value = scoring_module.RunValue(0.0, 1.0, False)
+    a column either run has no value in, its larger sigma then NaN too), the difference in output
+    units twice that and in obs sigma half of it; the labels in ``floored`` floored in the box."""
+    nan = math.nan
     return [
         confirm_module.ComparedColumn(
-            statistic, label, value, value, math.nan if math.isnan(d) else 1.0, d
+            statistic,
+            label,
+            scoring_module.RunValue(0.0, 1.0, False),
+            scoring_module.RunValue(0.0, 1.0, label in floored),
+            nan if math.isnan(d) else 1.0,
+            2 * d,
+            d,
+            d / 2,
         )
         for label, d in differences.items()
     ]
@@ -3479,7 +3514,8 @@ def compared_of(statistic: str, differences: dict) -> list:
 
 class TestConfirmSummary(unittest.TestCase):
     """``confirm_document``'s per-statistic summary on compared columns built by hand (the spec,
-    the declared box's spec and the best point are stand-ins: only the summary is read)."""
+    the declared box's spec, the best point and the fit are stand-ins: only the summary and the
+    scores are read)."""
 
     def document(self, compared) -> dict:
         base = tmp_path(self)
@@ -3490,12 +3526,20 @@ class TestConfirmSummary(unittest.TestCase):
         best = confirm_module.BenchmarkBest(
             base / "benchmark.json", "0" * 64, "a" * 64, (), (), 10, base, "set"
         )
-        return confirm_module.confirm_document(spec, spec, best, "cf-x", {}, "0" * 64, compared)
+        fit = SimpleNamespace(name="fit", identity="f" * 64)
+        result = SimpleNamespace(
+            total=3.5, per_statistic=lambda: {"p": 3.5}, floored=(("p", "p1"),)
+        )
+        scores = {"spec_box": result, "box": result}
+        return confirm_module.confirm_document(
+            spec, spec, best, "cf-x", {}, "0" * 64, compared, fit, scores
+        )
 
     def test_known_good_counts_and_largest_by_hand(self):
-        """p: differences (0.5, -2, NaN): 3 columns, 2 compared (the NaN has no value), the
-        largest |d| is |-2| = 2 at p1. q: (1, NaN): 2 columns, 1 compared, the largest |1| = 1 at
-        q0."""
+        """p: differences in sigma (0.5, -2, NaN), twice that in output units, half in obs sigma:
+        3 columns, 2 compared (the NaN has no value), 0 floored; the largest |d| is 2 at p1 in
+        sigma, 4 in output units and 1 in obs sigma. q: (1, NaN): 2 columns, 1 compared, the
+        largest |1| at q0 (2 and 0.5)."""
         nan = math.nan
         compared = compared_of("p", {"p0": 0.5, "p1": -2.0, "p2": nan})
         compared += compared_of("q", {"q0": 1.0, "q1": nan})
@@ -3507,15 +3551,25 @@ class TestConfirmSummary(unittest.TestCase):
                     "statistic": "p",
                     "columns": 3,
                     "compared": 2,
+                    "floored": 0,
                     "largest_abs_difference_sigma": 2.0,
                     "largest_column": "p1",
+                    "largest_abs_difference": 4.0,
+                    "largest_difference_column": "p1",
+                    "largest_abs_difference_obs_sigma": 1.0,
+                    "largest_obs_sigma_column": "p1",
                 },
                 {
                     "statistic": "q",
                     "columns": 2,
                     "compared": 1,
+                    "floored": 0,
                     "largest_abs_difference_sigma": 1.0,
                     "largest_column": "q0",
+                    "largest_abs_difference": 2.0,
+                    "largest_difference_column": "q0",
+                    "largest_abs_difference_obs_sigma": 0.5,
+                    "largest_obs_sigma_column": "q0",
                 },
             ],
         )
@@ -3523,7 +3577,7 @@ class TestConfirmSummary(unittest.TestCase):
     def test_known_bad_a_nan_column_is_neither_compared_nor_largest(self):
         """A NaN first in its statistic, where ``max`` over every column would keep it (each
         comparison with NaN is false), and a statistic of NaN only: neither NaN is counted as
-        compared, chosen as largest or written as a largest value."""
+        compared, chosen as largest or written as a largest value, in any unit."""
         nan = math.nan
         compared = compared_of("r", {"r0": nan, "r1": 0.5, "r2": -2.0})
         compared += compared_of("s", {"s0": nan})
@@ -3531,8 +3585,60 @@ class TestConfirmSummary(unittest.TestCase):
         self.assertEqual((r["columns"], r["compared"]), (3, 2))
         self.assertEqual((r["largest_column"], r["largest_abs_difference_sigma"]), ("r2", 2.0))
         self.assertEqual((s["columns"], s["compared"]), (1, 0))
-        self.assertIsNone(s["largest_column"])
-        self.assertIsNone(s["largest_abs_difference_sigma"])
+        for key in ("largest_column", "largest_difference_column", "largest_obs_sigma_column"):
+            self.assertIsNone(s[key])
+        for key in (
+            "largest_abs_difference_sigma",
+            "largest_abs_difference",
+            "largest_abs_difference_obs_sigma",
+        ):
+            self.assertIsNone(s[key])
+
+    def test_known_bad_a_floored_column_is_not_the_largest(self):
+        """f has the largest difference of its statistic but is floored in the box run: the
+        largest is the next column, ``compared`` leaves f out, ``floored`` counts it and the
+        document still lists it with its flag."""
+        compared = compared_of("t", {"t0": 0.5, "f": 9.0, "t2": -2.0}, floored=("f",))
+        document = self.document(compared)
+        [entry] = document["statistics"]
+        self.assertEqual((entry["columns"], entry["compared"], entry["floored"]), (3, 2, 1))
+        self.assertEqual(entry["largest_column"], "t2")
+        self.assertEqual(entry["largest_difference_column"], "t2")
+        self.assertEqual(entry["largest_obs_sigma_column"], "t2")
+        self.assertEqual(entry["largest_abs_difference_sigma"], 2.0)
+        listed = {c["label"]: c for c in document["columns"]}
+        self.assertEqual(list(listed), ["t0", "f", "t2"])
+        self.assertTrue(listed["f"]["box"]["floored"])
+
+    def test_the_document_records_the_fit_the_scores_and_the_rule_version(self):
+        document = self.document(compared_of("p", {"p0": 1.0}))
+        self.assertEqual(document["fit"], {"name": "fit", "identity": "f" * 64})
+        self.assertEqual(document["rule_version"], 2)
+        for run in ("spec_box", "box"):
+            self.assertEqual(
+                document["scores"][run],
+                {"total": 3.5, "per_statistic": {"p": 3.5}, "floored": [["p", "p1"]]},
+            )
+
+
+class TestConfirmHash(unittest.TestCase):
+    BENCHMARK = "64fa88d6bc3645343f0b540192d6d8db119d66fed0b6ed1e1dbde166353a1dc7"
+
+    def test_known_good_the_rule_is_in_the_hash(self):
+        """The campaign's benchmark on files 0-511: the hash with the rule is 4f959ee9d6a6, and
+        the document without it hashes to the earlier rule's 4378c400c74d."""
+        self.assertEqual(confirm_module.confirm_hash(self.BENCHMARK, 0, 511), "4f959ee9d6a6")
+        unversioned = {"benchmark_sha256": self.BENCHMARK, "box": [0, 511]}
+        text = json.dumps(unversioned, sort_keys=True, separators=(",", ":"))
+        self.assertEqual(sha256_bytes(text.encode())[:12], "4378c400c74d")
+
+    def test_another_benchmark_or_box_is_another_hash(self):
+        hashes = {
+            confirm_module.confirm_hash(benchmark, first, last)
+            for benchmark in (self.BENCHMARK, "0" * 64)
+            for first, last in ((0, 511), (0, 255))
+        }
+        self.assertEqual(len(hashes), 4)
 
 
 class TestFailureReason(unittest.TestCase):
@@ -3608,9 +3714,9 @@ class ConfirmCase(BenchmarkCase):
         [path] = self.benchmark_files()
         return path
 
-    def confirm(self, benchmark: Path, box: str = "0,7", *extra):
-        argv = ["confirm", "--spec", str(self.spec_path), "--benchmark", str(benchmark)]
-        argv += ["--box", box, *extra]
+    def confirm(self, benchmark: Path, box: str = "0,7", *extra, fit: Path | None = None):
+        argv = ["confirm", "--spec", str(self.spec_path), "--fit", str(fit or self.fit_path)]
+        argv += ["--benchmark", str(benchmark), "--box", box, *extra]
         out, err = io.StringIO(), io.StringIO()
         with mock.patch.object(cli, "REPO_ROOT", self.root):
             with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
@@ -3636,7 +3742,7 @@ class TestConfirm(ConfirmCase):
 
         # <h>: the SHA-256 of the canonical JSON of the benchmark file's SHA-256 and the box.
         digest = sha256_bytes(path.read_bytes())
-        text = '{"benchmark_sha256":"' + digest + '","box":[0,7]}'
+        text = '{"benchmark_sha256":"' + digest + '","box":[0,7],"rule":2}'
         h = sha256_bytes(text.encode())[:12]
         self.assertEqual(confirm_module.confirm_hash(digest, 0, 7), h)
         name = f"cf-{h}"
@@ -3698,8 +3804,17 @@ class TestConfirm(ConfirmCase):
                     larger = max(a.variance, b.variance, VARIANCE_FLOOR)
                     expected = (b.y - a.y) / math.sqrt(larger)
                     self.assertAlmostEqual(entry["difference_sigma"], expected, places=9)
+                    self.assertEqual(entry["difference"], b.y - a.y)
                     compared += 1
         self.assertGreater(compared, 0)
+        # The fit, the rule version and each run's score under the fit.
+        self.assertEqual(document["fit"], {"name": self.fit.name, "identity": self.fit.identity})
+        self.assertEqual(document["rule_version"], 2)
+        for run, columns_of_run in (("spec_box", first), ("box", second)):
+            result = score(self.fit, columns_of_run)
+            self.assertEqual(document["scores"][run]["total"], result.total)
+            self.assertEqual(document["scores"][run]["per_statistic"], dict(result.per_statistic()))
+            self.assertEqual(document["scores"][run]["floored"], [list(c) for c in result.floored])
         self.assertIn(f"wrote {written}", out)
 
         before = (self.runs_logged(), self.designs(), written.read_bytes())
@@ -3742,6 +3857,33 @@ class TestConfirm(ConfirmCase):
         self.assertEqual((self.runs_logged(), self.designs()), before)
         self.assertEqual(self.confirmations(), [])
 
+    def test_known_bad_the_fit_is_required_and_must_be_the_benchmarks(self):
+        """No ``--fit`` is a usage error (exit 2); a fit of another identity than the
+        benchmark's is a BenchmarkError naming both identities, before anything is stored or
+        run."""
+        path = self.benchmark()
+        before = (self.runs_logged(), self.designs())
+        argv = ["confirm", "--spec", str(self.spec_path), "--benchmark", str(path), "--box", "0,7"]
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as caught:
+            cli.main(argv)
+        self.assertEqual(caught.exception.code, 2)
+        other = mini_fit()
+        other["statistics"][0]["weight"] = 2
+        other_path = self.base / "other-fit.yaml"
+        other_path.write_text(yaml.safe_dump(other, sort_keys=False))
+        other_identity = load_fit_definition(other_path, self.spec).identity
+        self.assertNotEqual(other_identity, self.fit.identity)
+        with self.assertRaises(BenchmarkError) as raised:
+            confirm_module.confirm_command(
+                self.spec_path, self.root, other_path, path, 0, 7, report=lambda _: None
+            )
+        self.assertIn(other_identity, str(raised.exception))
+        self.assertIn(self.fit.identity, str(raised.exception))
+        status, _, err = self.confirm(path, fit=other_path)
+        self.assertEqual(status, 1, err)
+        self.assertEqual((self.runs_logged(), self.designs()), before)
+        self.assertEqual(self.confirmations(), [])
+
     def test_known_bad_a_member_binary_switched_before_the_run_stops_it(self):
         """The binary replaced by another member of the lineage after confirm prepared its run
         stops it (PlannedKeysChanged, exit 2) before the run; the member binary then confirms, and
@@ -3762,7 +3904,7 @@ class TestConfirm(ConfirmCase):
         with mock.patch.object(confirm_module, "run_round", switched):
             with self.assertRaises(PlannedKeysChanged) as caught:
                 confirm_module.confirm_command(
-                    self.spec_path, self.root, path, 0, 7, report=lambda _: None
+                    self.spec_path, self.root, self.fit_path, path, 0, 7, report=lambda _: None
                 )
         self.assertIn("binary_sha256", str(caught.exception))
         self.assertEqual(self.runs_logged(), runs)

@@ -28,9 +28,10 @@ from mimic_bench.calibration_spec import CalibrationSpec, load_calibration_spec,
 from mimic_bench.component_contracts import canonical_json
 from mimic_bench.design import MAPPINGS, SobolDesign, proposed_design, resolve_mapping
 from mimic_bench.extensions import ExtensionError
+from mimic_bench.fit_definition import FitDefinition, load_fit_definition
 from mimic_bench.provenance import sha256_bytes
 from mimic_bench.reduction import reducer_set_identity
-from mimic_bench.scoring import RunValue, run_value
+from mimic_bench.scoring import RunValue, Score, run_value, score
 from mimic_bench.searches import check_region_substeps, drawn_substeps, row_substeps
 from mimic_bench.store import (
     EXIT_OK,
@@ -65,12 +66,19 @@ CONFIRM_INERT_SEED = 0
 FIT_IDENTITY_PATTERN = re.compile(r"[0-9a-f]{64}")
 SETTINGS_HASH_PATTERN = re.compile(r"[0-9a-f]{12}")
 
+CONFIRM_RULE_VERSION = 2
+"""The version of the comparison rule, hashed into the confirmation's name and recorded."""
+
 CONFIRM_NOTE = (
     "per column of every statistic: each run's value and noise variance from its column transform "
     f"under the zero-count rule (a column without a run value takes its count-floored value when "
     f"its transform gives one; the variance floored at {VARIANCE_FLOOR:g} as in training), and "
-    "difference = (y_box - y_spec_box) / sqrt(max(V_spec_box, V_box)), the difference in units of "
-    "the larger noise sigma (null when either run has no value)"
+    "the difference y_box - y_spec_box in the column's output units (difference), in units of "
+    "the larger noise sigma sqrt(max(V_spec_box, V_box)) (difference_sigma) and in units of the "
+    "fit's observational sigma (difference_obs_sigma, null for a column the fit does not mask or "
+    "whose sigma is 0), each null when either run has no value; a column floored in either run is "
+    "listed but left out of its statistic's summary (compared, largest); scores: each run's "
+    "score under the fit (the benchmark's own rule)"
 )
 
 CONFIRM_MANIFEST_NOTE = (
@@ -170,8 +178,13 @@ def read_benchmark_best(path: Path, spec: CalibrationSpec) -> BenchmarkBest:
 
 def confirm_hash(benchmark_sha256: str, first_file: int, last_file: int) -> str:
     """The first 12 hex digits of the SHA-256 of the canonical JSON of the benchmark file's
-    SHA-256 and the box: ``{"benchmark_sha256": ..., "box": [first, last]}``."""
-    document = {"benchmark_sha256": benchmark_sha256, "box": [int(first_file), int(last_file)]}
+    SHA-256, the box and the rule version: ``{"benchmark_sha256": ..., "box": [first, last],
+    "rule": 2}``."""
+    document = {
+        "benchmark_sha256": benchmark_sha256,
+        "box": [int(first_file), int(last_file)],
+        "rule": CONFIRM_RULE_VERSION,
+    }
     return hashlib.sha256(canonical_json(document).encode("utf-8")).hexdigest()[:12]
 
 
@@ -241,7 +254,11 @@ class ComparedColumn:
         statistic, label: The column.
         spec_box, box: Each run's value under the zero-count rule (:class:`RunValue`).
         larger_sigma: ``sqrt(max(V_spec_box, V_box))`` (NaN when either has no value).
-        difference: ``(y_box - y_spec_box) / larger_sigma`` (NaN when either has no value).
+        difference: ``y_box - y_spec_box`` in the column's output units (NaN when either has no
+            value).
+        difference_sigma: ``difference / larger_sigma`` (NaN when either has no value).
+        difference_obs_sigma: ``difference / sigma_obs`` from the fit's ``observed`` (NaN for a
+            column the fit does not mask, where ``sigma_obs`` is 0, or when either has no value).
     """
 
     statistic: str
@@ -250,6 +267,13 @@ class ComparedColumn:
     box: RunValue
     larger_sigma: float
     difference: float
+    difference_sigma: float
+    difference_obs_sigma: float
+
+    @property
+    def floored(self) -> bool:
+        """Whether either run's value is the count-floored one."""
+        return self.spec_box.floored or self.box.floored
 
     def as_json(self) -> dict[str, Any]:
         def run(value: RunValue) -> dict[str, Any]:
@@ -265,18 +289,26 @@ class ComparedColumn:
             "spec_box": run(self.spec_box),
             "box": run(self.box),
             "larger_sigma": number(self.larger_sigma),
-            "difference_sigma": number(self.difference),
+            "difference": number(self.difference),
+            "difference_sigma": number(self.difference_sigma),
+            "difference_obs_sigma": number(self.difference_obs_sigma),
         }
 
 
-def compare_runs(spec_box: RunColumns, box: RunColumns) -> tuple[ComparedColumn, ...]:
+def compare_runs(
+    spec_box: RunColumns, box: RunColumns, fit: FitDefinition
+) -> tuple[ComparedColumn, ...]:
     """Every column of every statistic of ``spec_box`` (the order its statistics and columns
-    have) beside ``box``'s, the difference in units of the larger noise sigma (see
-    :data:`CONFIRM_NOTE`).
+    have) beside ``box``'s, the difference in the three units of :data:`CONFIRM_NOTE`.
 
     Raises:
         BenchmarkError: If the two runs do not give the same statistics and columns.
     """
+    sigma_obs = {
+        (statistic.name, observed.column.label): observed.sigma
+        for statistic in fit.statistics
+        for observed in statistic.observed
+    }
     compared = []
     for name, columns in spec_box.statistics.items():
         other = box.statistics.get(name)
@@ -285,11 +317,19 @@ def compare_runs(spec_box: RunColumns, box: RunColumns) -> tuple[ComparedColumn,
         for index, column in enumerate(columns):
             first = run_value(columns, spec_box.floored.get(name), index)
             second = run_value(other, box.floored.get(name), index)
-            sigma = difference = math.nan
+            sigma = difference = in_sigma = in_obs_sigma = math.nan
             if first.has_value and second.has_value:
                 sigma = math.sqrt(max(first.variance, second.variance))
-                difference = (second.y - first.y) / sigma
-            compared.append(ComparedColumn(name, column.label, first, second, sigma, difference))
+                difference = second.y - first.y
+                in_sigma = difference / sigma
+                obs = sigma_obs.get((name, column.label), 0.0)
+                if math.isfinite(obs) and obs > 0:
+                    in_obs_sigma = difference / obs
+            compared.append(
+                ComparedColumn(
+                    name, column.label, first, second, sigma, difference, in_sigma, in_obs_sigma
+                )
+            )
     return tuple(compared)
 
 
@@ -312,29 +352,43 @@ def confirm_document(
     runs: Mapping[str, Mapping[str, str]],
     scoring_code: str,
     compared: Sequence[ComparedColumn],
+    fit: FitDefinition,
+    scores: Mapping[str, Score],
 ) -> dict[str, Any]:
-    """``confirm-<h>.json``'s content: deterministic in what the comparison rests on."""
+    """``confirm-<h>.json``'s content: deterministic in what the comparison rests on. A column
+    floored in either run is listed but left out of its statistic's summary (``floored`` counts
+    them); ``scores`` holds each run's :class:`~mimic_bench.scoring.Score` under ``fit``."""
     names = [parameter.name for parameter in spec.parameters.searched]
     statistics: dict[str, list[ComparedColumn]] = {}
     for column in compared:
         statistics.setdefault(column.statistic, []).append(column)
     summary = []
     for name, columns in statistics.items():
-        valued = [c for c in columns if math.isfinite(c.difference)]
-        largest = max(valued, key=lambda c: abs(c.difference)) if valued else None
-        summary.append(
-            {
-                "statistic": name,
-                "columns": len(columns),
-                "compared": len(valued),
-                "largest_abs_difference_sigma": (
-                    None if largest is None else abs(largest.difference)
-                ),
-                "largest_column": None if largest is None else largest.label,
-            }
-        )
+        valued = [c for c in columns if math.isfinite(c.difference) and not c.floored]
+        entry: dict[str, Any] = {
+            "statistic": name,
+            "columns": len(columns),
+            "compared": len(valued),
+            "floored": sum(1 for c in columns if math.isfinite(c.difference) and c.floored),
+        }
+        for attribute, largest_key, column_key in (
+            ("difference_sigma", "largest_abs_difference_sigma", "largest_column"),
+            ("difference", "largest_abs_difference", "largest_difference_column"),
+            (
+                "difference_obs_sigma",
+                "largest_abs_difference_obs_sigma",
+                "largest_obs_sigma_column",
+            ),
+        ):
+            measured = [c for c in valued if math.isfinite(getattr(c, attribute))]
+            largest = max(measured, key=lambda c: abs(getattr(c, attribute)), default=None)
+            entry[largest_key] = None if largest is None else abs(getattr(largest, attribute))
+            entry[column_key] = None if largest is None else largest.label
+        summary.append(entry)
     return {
         "format_version": FORMAT_VERSION,
+        "rule_version": CONFIRM_RULE_VERSION,
+        "fit": {"name": fit.name, "identity": fit.identity},
         "spec": {"source": str(Path(spec.source).resolve()), "sha256": file_sha256(spec.source)},
         "benchmark": {
             "file": str(best.path.resolve()),
@@ -352,6 +406,14 @@ def confirm_document(
         "runs": {name: dict(entry) for name, entry in runs.items()},
         "scoring_code_sha256": scoring_code,
         "rule": CONFIRM_NOTE,
+        "scores": {
+            run: {
+                "total": number(result.total),
+                "per_statistic": {k: number(v) for k, v in result.per_statistic().items()},
+                "floored": [list(column) for column in result.floored],
+            }
+            for run, result in scores.items()
+        },
         "statistics": summary,
         "columns": [column.as_json() for column in compared],
         "manifest": CONFIRM_MANIFEST_NOTE,
@@ -369,15 +431,16 @@ def _confirmation(
     expected: Mapping[str, str],
     inputs: StoreInputs,
     spec_identity: str,
+    fit: FitDefinition,
 ) -> dict[str, Any]:
     """The confirmation's document from the two runs' columns (:func:`compare_runs`,
-    :func:`confirm_document`).
+    :func:`confirm_document`), each run scored under ``fit``.
 
     Raises:
         BenchmarkError: If the two runs give other columns, or a file cannot be read.
-        ValueError: If a value is not JSON-able.
+        ValueError: If a value is not JSON-able, or a run lacks a column the fit scores.
     """
-    compared = compare_runs(spec_columns, box_columns)
+    compared = compare_runs(spec_columns, box_columns, fit)
     runs = {
         "spec_box": {
             "key": best.key,
@@ -390,7 +453,10 @@ def _confirmation(
     scoring_code = sha256_bytes(
         canonical_json(code_sha256(spec, list(spec.statistics))).encode("utf-8")
     )
-    return confirm_document(spec, box_spec, best, set_name, runs, scoring_code, compared)
+    scores = {"spec_box": score(fit, spec_columns), "box": score(fit, box_columns)}
+    return confirm_document(
+        spec, box_spec, best, set_name, runs, scoring_code, compared, fit, scores
+    )
 
 
 def _refuse_other_confirmation(path: Path, expected: Mapping[str, str]) -> None:
@@ -431,6 +497,7 @@ def _refuse_other_confirmation(path: Path, expected: Mapping[str, str]) -> None:
 def confirm_command(
     spec_path: Path,
     repo_root: Path,
+    fit_path: Path,
     benchmark_file: Path,
     first_file: int,
     last_file: int,
@@ -439,7 +506,7 @@ def confirm_command(
     report: Callable[[str], None] = print,
 ) -> int:
     """Run ``confirm`` (see the module docstring): the benchmark's best point re-run on another
-    box and compared, column by column, with its run on the spec's box.
+    box and compared, column by column, with its run on the spec's box, and scored under the fit.
 
     Returns:
         0 when the confirmation run is verified and reduced and ``confirm-<h>.json`` is written
@@ -448,14 +515,16 @@ def confirm_command(
     Raises:
         CalibrationSpecError, MetadataError, ExtensionError: If the spec is refused, or the box
             is not within the simulation's files.
+        FitDefinitionError: If the fit definition is refused.
         BenchmarkError: If the store does not exist, the benchmark file is refused
-            (:func:`read_benchmark_best`), the box is the spec's own, the spec's design mapping
-            no longer gives the recorded point, or the spec now plans another key for the point
-            on its own box than the benchmark's best (a rebuild, changed tree files or template
-            since the benchmark), the best run's latest attempt records run-time inputs other than
-            the current ones (:func:`mimic_bench.store_inputs.changed_run_inputs`, naming each
-            changed role; a run that records none is not checked), the run-time inputs changed while
-            the two runs' inputs were prepared, or ``confirm-<h>.json`` already holds a
+            (:func:`read_benchmark_best`), the fit's identity is not the benchmark's, the box is
+            the spec's own, the spec's design mapping no longer gives the recorded point, or the
+            spec now plans another key for the point on its own box than the benchmark's best (a
+            rebuild, changed tree files or template since the benchmark), the best run's latest
+            attempt records run-time inputs other than the current ones
+            (:func:`mimic_bench.store_inputs.changed_run_inputs`, naming each changed role; a run
+            that records none is not checked), the run-time inputs changed while the two runs'
+            inputs were prepared, or ``confirm-<h>.json`` already holds a
             confirmation whose run was planned with another executable, inputs or reducer set (all
             before any set is stored).
         TrainingError: If the benchmark's best run is not stored, not verified or has no
@@ -475,6 +544,7 @@ def confirm_command(
     """
     check_run_arguments(1, timeout_s, None)  # the run's own check, before anything is stored
     spec = load_calibration_spec(Path(spec_path), Path(repo_root))
+    fit = load_fit_definition(Path(fit_path), spec)
     store = spec.store
     if not store.is_dir():
         raise BenchmarkError(f"{store}: the spec's run store does not exist")
@@ -488,6 +558,12 @@ def confirm_command(
             "is that run"
         )
     best = read_benchmark_best(Path(benchmark_file), spec)
+    recorded = best.directory.name.rsplit("-", 1)[0]  # the benchmark's fit identity
+    if fit.identity != recorded:
+        raise BenchmarkError(
+            f"{fit_path}: the fit definition's identity {fit.identity} is not the benchmark's "
+            f"{recorded} ({best.path})"
+        )
     check_region_substeps(spec, best.substeps, str(best.path))
     hash12 = confirm_hash(best.sha256, box_spec.box.first_file, box_spec.box.last_file)
     set_name = confirm_set_name(hash12)
@@ -602,6 +678,7 @@ def confirm_command(
             expected,
             inputs,
             spec_identity,
+            fit,
         )
         data = (json.dumps(document, indent=2, allow_nan=False) + "\n").encode("utf-8")
     except ValueError as exc:  # after the run: never a refused input (exit 2)
@@ -629,6 +706,11 @@ def confirm_command(
     return EXIT_OK
 
 
+def _total(value: float | None) -> str:
+    """A score for printing (``inf`` for the null of a run with a masked column unvalued)."""
+    return "inf" if value is None else f"{value:.4g}"
+
+
 def _report_confirm(report, document: Mapping[str, Any], path: Path, written: bool) -> None:
     """Print the confirmation's outcome."""
     runs = document["runs"]
@@ -641,7 +723,12 @@ def _report_confirm(report, document: Mapping[str, Any], path: Path, written: bo
         largest = entry["largest_abs_difference_sigma"]
         text = "none" if largest is None else f"{largest:.4g} sigma ({entry['largest_column']})"
         report(
-            f"  {entry['statistic']}: {entry['compared']} of {entry['columns']} columns compared, "
-            f"largest |difference| {text}"
+            f"  {entry['statistic']}: {entry['compared']} of {entry['columns']} columns compared "
+            f"({entry['floored']} floored), largest |difference| {text}"
         )
+    totals = {run: document["scores"][run]["total"] for run in ("spec_box", "box")}
+    report(
+        f"score under {document['fit']['name']}: spec box {_total(totals['spec_box'])}, "
+        f"box {_total(totals['box'])}"
+    )
     report(f"{'wrote' if written else 'unchanged (already written)'} {path}")

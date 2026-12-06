@@ -263,6 +263,8 @@ class ReportCase(unittest.TestCase):
             "confirm",
             "--spec",
             str(cls.spec_path),
+            "--fit",
+            str(cls.fit_path),
             "--benchmark",
             str(cls.benchmark),
             "--box",
@@ -671,15 +673,80 @@ class TestKnownGood(ReportCase):
         self.assertNotIn("posterior draws", self.markdown)
         self.assertEqual((self.out / "report.md").read_bytes().decode("utf-8"), self.markdown)
 
+    def confirm_section(self, document: dict) -> list:
+        """The confirmation section rendered from ``document`` in place of the stored one."""
+        inputs = report_module.load_inputs(self.spec_path, self.root, self.fit_path)
+        inputs.sources.add("confirm", Path("confirm.json"), b"", "confirm")
+        inputs.confirm = document
+        w = report_module.Writer(inputs.sources)
+        report_module._confirm_section(w, inputs)
+        return w.lines
+
     def test_the_confirmation(self):
+        """The statistics' floored count and largest difference in each unit, each column's three
+        differences and flag, and both scores, as the file holds them."""
         document = self.json_of(self.confirm)
         for entry in document["statistics"]:
+            largest = "".join(
+                f"{cell(entry[value], 'confirm')} | "
+                f"{'—' if entry[column] is None else '`' + entry[column] + '`'} | "
+                for value, column in (
+                    ("largest_abs_difference_sigma", "largest_column"),
+                    ("largest_abs_difference", "largest_difference_column"),
+                    ("largest_abs_difference_obs_sigma", "largest_obs_sigma_column"),
+                )
+            )
             self.assertIn(
                 f"| `{entry['statistic']}` | {cell(entry['columns'], 'confirm')} | "
-                f"{cell(entry['compared'], 'confirm')} | "
-                f"{cell(entry['largest_abs_difference_sigma'], 'confirm')} |",
+                f"{cell(entry['compared'], 'confirm')} | {cell(entry['floored'], 'confirm')} | "
+                f"{largest}".rstrip(),
                 self.markdown,
             )
+        for column in document["columns"]:
+            self.assertIn(
+                f"| {cell(column['difference'], 'confirm')} | "
+                f"{cell(column['difference_sigma'], 'confirm')} | "
+                f"{cell(column['difference_obs_sigma'], 'confirm')} | ",
+                self.markdown,
+            )
+        totals = document["scores"]
+        self.assertIn(
+            f"spec box {cell(totals['spec_box']['total'], 'confirm')}, "
+            f"box {cell(totals['box']['total'], 'confirm')}.",
+            self.markdown,
+        )
+
+    def test_a_confirmation_stored_before_the_scores_renders_as_it_did(self):
+        """A file with no ``fit``, ``scores``, ``rule_version`` or ``difference`` fields prints the
+        statistics table with its original columns, the column table of the sigma-unit difference
+        and no score."""
+        document = self.json_of(self.confirm)
+        for key in ("fit", "scores", "rule_version"):
+            del document[key]
+        for entry in document["statistics"]:
+            for key in ("floored", "largest_abs_difference", "largest_difference_column"):
+                del entry[key]
+            del entry["largest_abs_difference_obs_sigma"], entry["largest_obs_sigma_column"]
+        for column in document["columns"]:
+            del column["difference"], column["difference_obs_sigma"]
+        lines = self.confirm_section(document)
+        tables = [line for line in lines if line.startswith("|")]
+        [first, *_] = document["statistics"]
+        self.assertEqual(
+            tables[0], "| statistic | columns | compared | largest abs difference | at |"
+        )
+        self.assertEqual(
+            tables[2],
+            f"| `{first['statistic']}` | {cell(first['columns'], 'confirm')} | "
+            f"{cell(first['compared'], 'confirm')} | "
+            f"{cell(first['largest_abs_difference_sigma'], 'confirm')} | "
+            f"{'—' if first['largest_column'] is None else '`' + first['largest_column'] + '`'} |",
+        )
+        self.assertIn(
+            "| column | y (spec box) | y (box) | larger sigma | difference (sigma) |", tables
+        )
+        self.assertTrue(any("Differences in units of the larger noise sigma." in x for x in lines))
+        self.assertFalse(any("Score under" in line for line in lines))
 
     def test_every_figure_is_written_and_non_empty(self):
         """The corner figure, one per fitted statistic, one per held-back statistic: PNG files,
@@ -883,7 +950,7 @@ class TestRefusals(ReportCase):
             out = tmp_path(self) / f"out-{name}"
             commands = (
                 ("check", "--check", str(check_path), "--benchmark", str(path)),
-                ("confirm", "--benchmark", str(path), "--box", "0,7"),
+                ("confirm", "--fit", str(self.fit_path), "--benchmark", str(path), "--box", "0,7"),
                 (
                     "report",
                     "--fit",

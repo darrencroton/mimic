@@ -1403,6 +1403,14 @@ def _check_section(w: Writer, inputs: Inputs, figures: list[str]) -> None:
 def _confirm_section(w: Writer, inputs: Inputs) -> None:
     document = inputs.confirm
     spec_box, box = document["spec_box"], document["box"]
+    scored = "scores" in document  # a file with the fit's scores and the three units
+    units = (
+        "Differences in the column's output units, in units of the larger noise sigma and in "
+        "units of the fit's observational sigma; a column floored in either run is listed but "
+        "left out of its statistic's summary."
+        if scored
+        else "Differences in units of the larger noise sigma."
+    )
     w.add(
         "## The confirmation",
         "",
@@ -1411,35 +1419,55 @@ def _confirm_section(w: Writer, inputs: Inputs) -> None:
         "spec's box "
         f"{w.pair([spec_box['first_file'], spec_box['last_file']], 'confirm')} (volume "
         f"{w.n(spec_box['volume_mpc3_h3'], 'confirm')} {_code('(Mpc/h)^3')}); run "
-        f"{_code(document['runs']['box']['key'])}. Differences in units of the larger noise sigma.",
+        f"{_code(document['runs']['box']['key'])}. {units}",
         "",
     )
-    w.table(
-        ["statistic", "columns", "compared", "largest abs difference", "at"],
-        [
-            [
-                _code(s["statistic"]),
-                w.n(s["columns"], "confirm"),
-                w.n(s["compared"], "confirm"),
-                w.n(s["largest_abs_difference_sigma"], "confirm"),
-                "—" if s["largest_column"] is None else _code(s["largest_column"]),
-            ]
-            for s in document["statistics"]
-        ],
-    )
-    w.table(
-        ["column", "y (spec box)", "y (box)", "larger sigma", "difference"],
-        [
-            [
-                _code(f"{c['statistic']} {c['label']}"),
-                w.n(c["spec_box"]["y"], "confirm"),
-                w.n(c["box"]["y"], "confirm"),
-                w.n(c["larger_sigma"], "confirm"),
-                w.n(c["difference_sigma"], "confirm"),
-            ]
-            for c in document["columns"]
-        ],
-    )
+    if scored:
+        scores = document["scores"]
+        w.add(
+            f"Score under the fit {_code(document['fit']['name'])}: spec box "
+            f"{w.n(scores['spec_box']['total'], 'confirm')}, box "
+            f"{w.n(scores['box']['total'], 'confirm')}.",
+            "",
+        )
+    header = ["statistic", "columns", "compared"] + ["floored"] * scored
+    header += ["largest abs difference", "at"]
+    largest = [("largest_abs_difference_sigma", "largest_column")]
+    if scored:
+        header += ["largest abs difference (output units)", "at"]
+        header += ["largest abs difference (obs sigma)", "at"]
+        largest += [
+            ("largest_abs_difference", "largest_difference_column"),
+            ("largest_abs_difference_obs_sigma", "largest_obs_sigma_column"),
+        ]
+    rows = []
+    for s in document["statistics"]:
+        row = [_code(s["statistic"]), w.n(s["columns"], "confirm"), w.n(s["compared"], "confirm")]
+        if scored:
+            row.append(w.n(s["floored"], "confirm"))
+        for value, column in largest:
+            row += [w.n(s[value], "confirm"), "—" if s[column] is None else _code(s[column])]
+        rows.append(row)
+    w.table(header, rows)
+    header = ["column", "y (spec box)", "y (box)", "larger sigma"] + ["difference"] * scored
+    header += ["difference (sigma)"]
+    header += ["difference (obs sigma)", "floored"] if scored else []
+    rows = []
+    for c in document["columns"]:
+        row = [
+            _code(f"{c['statistic']} {c['label']}"),
+            w.n(c["spec_box"]["y"], "confirm"),
+            w.n(c["box"]["y"], "confirm"),
+            w.n(c["larger_sigma"], "confirm"),
+        ]
+        if scored:
+            row.append(w.n(c["difference"], "confirm"))
+        row.append(w.n(c["difference_sigma"], "confirm"))
+        if scored:
+            row.append(w.n(c["difference_obs_sigma"], "confirm"))
+            row.append(_flag(c["spec_box"]["floored"] or c["box"]["floored"]))
+        rows.append(row)
+    w.table(header, rows)
 
 
 def _sources_section(sources: Sources) -> list[str]:
