@@ -566,6 +566,19 @@ class TestKnownGood(ReportCase):
             self.markdown,
         )
 
+    def test_the_sensitivity_matrix_leads_the_section(self):
+        """One row per statistic and a first row of modules, before the per-statistic tables."""
+        document = self.json_of(self.sensitivity)
+        lines = self.markdown.splitlines()
+        header = next(i for i, line in enumerate(lines) if line.startswith("| statistic |"))
+        first_table = lines.index(
+            f"### `{document['statistics'][0]['name']}` (`{document['statistics'][0]['kind']}`)"
+        )
+        self.assertLess(header, first_table)
+        self.assertTrue(lines[header + 2].startswith("| module |"))
+        names = [line.split(" | ")[0][3:-1] for line in lines[header + 3 : first_table] if line]
+        self.assertEqual(names, [statistic["name"] for statistic in document["statistics"]])
+
     def test_the_region(self):
         region = self.json_of(self.region / "region.json")
         volume, columns = region["volume"], region["masked_columns"]
@@ -1628,6 +1641,130 @@ def sensitivity_record(entries) -> report_module.Record:
     return report_module.Record(document, Path("sensitivity.json"))
 
 
+def fit_observing(sigmas: dict) -> SimpleNamespace:
+    """A fit stand-in whose ``observed(statistic)`` gives each masked column's sigma, by statistic
+    then label, and raises KeyError for a statistic outside ``sigmas``."""
+
+    def observed(statistic):
+        return tuple(
+            SimpleNamespace(column=SimpleNamespace(label=label), sigma=sigma)
+            for label, sigma in sigmas[statistic].items()
+        )
+
+    return SimpleNamespace(observed=observed)
+
+
+def matrix_document() -> report_module.Record:
+    """A sensitivity analysis of four statistics over the inputs ``u_A`` and ``u_B``. ``masked``
+    has two columns: c0 (total 0.3 for A) and c1 (total 0.6 for A, 0.75 range). ``zero`` and
+    ``outside`` have one column each; ``empty`` has none."""
+
+    def entry(name, total, range_, direction):
+        return {"input": name, "total": total, "range": range_, "direction": direction}
+
+    def statistic(name, columns):
+        return {"name": name, "kind": "k", "range_units": "dex", "columns": columns}
+
+    document = {
+        "statistics": [
+            statistic(
+                "masked",
+                [
+                    {"label": "c0", "inputs": [entry("u_A", 0.3, 0.1, "increases")]},
+                    {
+                        "label": "c1",
+                        "inputs": [
+                            entry("u_A", 0.6, 0.75, "decreases"),
+                            entry("u_B", 0.2, 0.125, "flat"),
+                        ],
+                    },
+                ],
+            ),
+            statistic("zero", [{"label": "z0", "inputs": [entry("u_A", 0.4, 0.5, "increases")]}]),
+            statistic("outside", [{"label": "o0", "inputs": [entry("u_A", 0.5, 2.0, "flat")]}]),
+            statistic("empty", []),
+        ]
+    }
+    return report_module.Record(document, Path("sensitivity.json"))
+
+
+class TestSensitivityMatrix(unittest.TestCase):
+    """The matrix's cells, order and dashes, from a hand-built analysis."""
+
+    SIGMAS = {"masked": {"c0": 0.1, "c1": 0.5}, "zero": {"z0": 0.0}}
+    MODULES = {"A": ("zeta",), "B": ("eta", "zeta"), "C": ("eta",)}
+
+    def rows(self, parameters=("A", "B", "C", "D")) -> list:
+        sources = report_module.Sources(Path("store"))
+        sources.add("sensitivity", Path("sensitivity.json"), b"", "sensitivity")
+        w = report_module.Writer(sources)
+        report_module._sensitivity_matrix(
+            w, matrix_document(), fit_observing(self.SIGMAS), parameters, self.MODULES
+        )
+        return [line[2:-2].split(" | ") for line in w.lines if line.startswith("| ")]
+
+    def test_known_good_order_modules_and_cells(self):
+        """Parameters run by first module (eta: B then C by spec order; zeta: A), then the
+        undeclared D; B sits under both its modules. The masked cell for A is column c1 (total
+        0.6 beats 0.3), its range 0.75 over sigma_obs 0.5 is 1.5."""
+        header, module, masked, *rest = self.rows()
+        self.assertEqual(header, ["statistic", "`B`", "`C`", "`A`", "`D`"])
+        self.assertEqual(module, ["module", "`eta`, `zeta`", "`eta`", "`zeta`", "ungrouped"])
+        self.assertEqual(masked[0], "`masked`")
+        self.assertEqual(
+            masked[3],
+            "0.6 [sensitivity] decreases, 0.75 [sensitivity] dex at `c1` "
+            "(1.5 [sensitivity] sigma_obs)",
+        )
+        self.assertEqual(
+            masked[1],
+            "0.2 [sensitivity] flat, 0.125 [sensitivity] dex at `c1` "
+            "(0.25 [sensitivity] sigma_obs)",
+        )
+
+    def test_the_ratio_is_absent_without_a_usable_sigma_obs(self):
+        """A statistic outside the fit and a column whose sigma_obs is 0 show no ratio."""
+        _, _, _, zero, outside, _ = self.rows()
+        self.assertEqual(zero[3], "0.4 [sensitivity] increases, 0.5 [sensitivity] dex at `z0`")
+        self.assertEqual(outside[3], "0.5 [sensitivity] flat, 2 [sensitivity] dex at `o0`")
+
+    def test_dashes_where_no_column_has_the_input(self):
+        """No supported column, or no column with the parameter's input, shows dashes."""
+        *_, empty = self.rows()
+        self.assertEqual(empty, ["`empty`", "-", "-", "-", "-"])
+        masked = self.rows()[2]
+        self.assertEqual((masked[2], masked[4]), ("-", "-"))
+
+    def test_the_section_leads_with_the_matrix_grouped_by_the_package_modules(self):
+        """The section reads the spec's package: A is declared by module m, Z by none (last, under
+        ungrouped); the matrix comes before the per-statistic table."""
+        root = tmp_path(self)
+        info = root / "models" / "pkg" / "modules" / "m" / "module_info.yaml"
+        info.parent.mkdir(parents=True)
+        info.write_text("module:\n  name: m\n  dependencies:\n    parameters: [A]\n")
+        spec = SimpleNamespace(
+            parameters=SimpleNamespace(
+                searched=(SimpleNamespace(name="Z"), SimpleNamespace(name="A"))
+            ),
+            repo_root=root,
+            model="pkg",
+        )
+        sources = report_module.Sources(Path("store"))
+        sources.add("sensitivity", Path("sensitivity.json"), b"", "sensitivity")
+        w = report_module.Writer(sources)
+        inputs = SimpleNamespace(
+            sensitivity=sensitivity_record([("u_A", False, True), ("u_Z", False, True)]),
+            spec=spec,
+            fit=fit_observing({}),
+        )
+        report_module._sensitivity_section(w, inputs)
+        rows = [line[2:-2].split(" | ") for line in w.lines if line.startswith("| ")]
+        self.assertEqual(rows[0], ["statistic", "`A`", "`Z`"])
+        self.assertEqual(rows[1], ["module", "`m`", "ungrouped"])
+        matrix = next(i for i, line in enumerate(w.lines) if line.startswith("| statistic |"))
+        self.assertLess(matrix, w.lines.index("### `s` (`mass_function`)"))
+
+
 class TestDerivedFields(unittest.TestCase):
     """The fields the report derives rather than copies, each through the report's own code. Read
     from report.py: the parameter table's *degenerate* cell (``_parameters_section``: the summary
@@ -1679,7 +1816,14 @@ class TestDerivedFields(unittest.TestCase):
         """Each input's role cell of the sensitivity table, by input."""
         w = self.writer()
         report_module._sensitivity_section(
-            w, SimpleNamespace(sensitivity=sensitivity_record(entries))
+            w,
+            SimpleNamespace(
+                sensitivity=sensitivity_record(entries),
+                spec=SimpleNamespace(
+                    parameters=SimpleNamespace(searched=()), repo_root=Path("none"), model="none"
+                ),
+                fit=fit_observing({}),
+            ),
         )
         rows = [line[2:-2].split(" | ") for line in w.lines if line.startswith("| `c0` |")]
         return {cells[1].strip("`"): cells[5] for cells in rows}

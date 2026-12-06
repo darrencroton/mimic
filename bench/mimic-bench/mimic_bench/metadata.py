@@ -31,9 +31,14 @@ the offending entry and key (for example ``parameters[2] (Name).range``). The re
 * a ``searched`` that is not a boolean; an empty ``description`` or ``reason``;
 * the same name twice.
 
+:func:`read_parameter_modules` reads which modules declare each parameter, from the package's
+``modules/*/module_info.yaml`` (``module.name`` and ``module.dependencies.parameters``); the report
+groups the sensitivity matrix by it.
+
 Usage:
     records = read_parameter_ranges(Path("models/<model>"), Path("models/<model>/input/x.yaml"))
     searched = [record.name for record in records if record.searched]
+    modules = read_parameter_modules(Path("models/<model>"))  # {parameter: (module names)}
 """
 
 from __future__ import annotations
@@ -262,3 +267,33 @@ def read_parameter_ranges(package_dir: Path, template_path: Path) -> list[Parame
         first_index[record.name] = index
         records.append(record)
     return records
+
+
+def read_parameter_modules(package_dir: Path) -> dict[str, tuple[str, ...]]:
+    """Which modules declare each parameter, from ``<package_dir>/modules/*/module_info.yaml``.
+
+    A module with no ``module.dependencies.parameters`` list contributes nothing; a package with
+    no ``modules/`` directory gives ``{}``.
+
+    Args:
+        package_dir: The model package's directory.
+
+    Returns:
+        Each declared parameter's name and the sorted names of the modules declaring it.
+
+    Raises:
+        MetadataError: If a ``module_info.yaml`` is not YAML or has no ``module.name``; the message
+            starts with the file.
+    """
+    declared: dict[str, set[str]] = {}
+    for path in sorted((Path(package_dir) / "modules").glob("*/module_info.yaml")):
+        raw = _load_yaml(path, "module info")
+        module = raw.get("module") if isinstance(raw, dict) else None
+        name = module.get("name") if isinstance(module, dict) else None
+        if not isinstance(name, str) or not name:
+            raise MetadataError(f"{path}: module.name: must be non-empty text, not {name!r}")
+        dependencies = module.get("dependencies")
+        parameters = dependencies.get("parameters") if isinstance(dependencies, dict) else None
+        for parameter in parameters if isinstance(parameters, list) else ():
+            declared.setdefault(str(parameter), set()).add(name)
+    return {parameter: tuple(sorted(names)) for parameter, names in declared.items()}

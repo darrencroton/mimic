@@ -45,7 +45,8 @@ ranges are judged there; then every run-file key
 held at the template's value, switches included); where the shipped parameter values sit (their
 ``I`` per column and second-largest ``I`` as ``region`` recorded them, and each parameter's
 posterior CDF at its shipped value, the fraction of stored draws below it); the sensitivity tables
-per statistic; the region (its volume fraction and interval, the denominators, the dropped
+per statistic, led by a matrix of statistic by parameter (the parameters grouped by the modules that
+declare them); the region (its volume fraction and interval, the denominators, the dropped
 columns, the best attainable point of an empty region, and a corner figure of the 2-D
 non-implausible fractions); the benchmark (its label, score breakdown, consistency, agreement
 values and one figure per fitted statistic, the best run against the target with error bars);
@@ -99,6 +100,7 @@ from mimic_bench.benchmark_base import read_benchmark_file
 from mimic_bench.calibration_spec import CalibrationSpec, load_calibration_spec
 from mimic_bench.component_contracts import target_columns
 from mimic_bench.fit_definition import FitDefinition, load_fit_definition
+from mimic_bench.metadata import read_parameter_modules
 from mimic_bench.multi_emulator import EMULATORS
 from mimic_bench.posterior import (
     ESS_SHORT,
@@ -955,6 +957,79 @@ def _shipped_section(w: Writer, inputs: Inputs) -> None:
     )
 
 
+UNGROUPED = "ungrouped"
+"""The matrix's group for a searched parameter no module declares."""
+
+
+def _sensitivity_matrix(
+    w: Writer,
+    document: Record,
+    fit: FitDefinition,
+    parameters: Sequence[str],
+    modules: Mapping[str, Sequence[str]],
+) -> None:
+    """The sensitivity matrix: a row per statistic, a column per searched parameter.
+
+    The parameters run by their first module, then in ``parameters`` order, those no module
+    declares last; the first row names each one's modules. A cell is the statistic's column with
+    the largest total index for the parameter's input ``u_<name>``, or dashes when no column has
+    one.
+    """
+    order = sorted(
+        range(len(parameters)),
+        key=lambda i: (parameters[i] not in modules, modules.get(parameters[i], ("",))[0], i),
+    )
+    names = [parameters[i] for i in order]
+    w.add(
+        "### Summary",
+        "",
+        "Each cell is the column of the statistic with the largest total index for the "
+        "parameter's input `u_<name>`: that index, the direction of the change, the range it "
+        "moves the column over and the column's label; and, for a column the fit masks, that "
+        "range as a multiple of the column's sigma_obs. The parameters are grouped by the modules "
+        f"that declare them, each under every module that does, and {UNGROUPED} when none does.",
+        "",
+    )
+    rows = [
+        [
+            "module",
+            *(
+                ", ".join(_code(m) for m in modules[n]) if n in modules else UNGROUPED
+                for n in names
+            ),
+        ]
+    ]
+    for statistic in document["statistics"]:
+        try:
+            sigmas = {o.column.label: o.sigma for o in fit.observed(statistic["name"])}
+        except KeyError:  # a statistic outside the fit
+            sigmas = {}
+        row = [_code(statistic["name"])]
+        for name in names:
+            found = [
+                (entry.number("total"), column, entry)
+                for column in statistic["columns"]
+                for entry in column["inputs"]
+                if entry["input"] == f"u_{name}"
+            ]
+            found = [item for item in found if math.isfinite(item[0])]
+            if not found:
+                row.append("-")
+                continue
+            _, column, entry = max(found, key=lambda item: item[0])
+            cell = (
+                f"{w.n(entry['total'], 'sensitivity')} {entry['direction']}, "
+                f"{w.n(entry['range'], 'sensitivity')} {statistic['range_units']} at "
+                f"{_code(column['label'])}"
+            )
+            sigma = sigmas.get(column["label"], 0.0)
+            if math.isfinite(sigma) and sigma > 0 and math.isfinite(entry.number("range")):
+                cell += f" ({w.n(entry.number('range') / sigma, 'sensitivity')} sigma_obs)"
+            row.append(cell)
+        rows.append(row)
+    w.table(["statistic", *(_code(n) for n in names)], rows)
+
+
 def _sensitivity_section(w: Writer, inputs: Inputs) -> None:
     document = inputs.sensitivity
     settings = document["settings"]
@@ -969,6 +1044,14 @@ def _sensitivity_section(w: Writer, inputs: Inputs) -> None:
         + (", ".join(_code(name) for name in document["inert_inputs"]) or "none")
         + ".",
         "",
+    )
+    spec = inputs.spec
+    _sensitivity_matrix(
+        w,
+        document,
+        inputs.fit,
+        [parameter.name for parameter in spec.parameters.searched],
+        read_parameter_modules(Path(spec.repo_root) / "models" / spec.model),
     )
     for statistic in document["statistics"]:
         w.add(f"### {_code(statistic['name'])} ({_code(statistic['kind'])})", "")

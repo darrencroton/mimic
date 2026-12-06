@@ -20,6 +20,7 @@ from mimic_bench.metadata import (  # noqa: E402
     RANGES_FILENAME,
     MetadataError,
     ParameterRange,
+    read_parameter_modules,
     read_parameter_ranges,
 )
 
@@ -379,6 +380,60 @@ class TestSage16ParameterRanges(unittest.TestCase):
             with self.subTest(name=record.name):
                 self.assertEqual(record.default, run_file[record.name])
                 self.assertEqual(record.description, comments[record.name])
+
+
+def write_module(package: Path, directory: str, text: str) -> Path:
+    """``<package>/modules/<directory>/module_info.yaml`` holding ``text``."""
+    path = package / "modules" / directory / "module_info.yaml"
+    path.parent.mkdir(parents=True)
+    path.write_text(text)
+    return path
+
+
+class TestReadParameterModules(unittest.TestCase):
+    """The module map of a package: each parameter and the modules that declare it."""
+
+    def test_known_good_three_modules(self):
+        """Two modules share Beta (listed sorted); a module with no parameters list, one with an
+        empty list and a utility directory with no dependencies add nothing."""
+        package = tmp_path(self)
+        write_module(
+            package,
+            "b",
+            "module:\n  name: zeta\n  dependencies:\n    parameters: [Alpha, Beta]\n",
+        )
+        write_module(
+            package,
+            "a",
+            "module:\n  name: eta\n  dependencies:\n    parameters: [Beta, Gamma]\n",
+        )
+        write_module(package, "c", "module:\n  name: theta\n  dependencies:\n    parameters: []\n")
+        write_module(package, "_tests", "module:\n  name: _tests\n")
+        self.assertEqual(
+            read_parameter_modules(package),
+            {"Alpha": ("zeta",), "Beta": ("eta", "zeta"), "Gamma": ("eta",)},
+        )
+
+    def test_a_package_without_modules_gives_nothing(self):
+        self.assertEqual(read_parameter_modules(tmp_path(self)), {})
+
+    def test_known_bad_a_file_that_is_not_yaml_or_has_no_name(self):
+        for text in ("module: [unclosed\n", "module:\n  description: nameless\n", "[]\n"):
+            with self.subTest(text=text):
+                package = tmp_path(self)
+                path = write_module(package, "m", text)
+                with self.assertRaises(MetadataError) as caught:
+                    read_parameter_modules(package)
+                self.assertTrue(str(caught.exception).startswith(str(path)))
+
+
+class TestShippedModuleMaps(unittest.TestCase):
+    def test_every_shipped_package_reads(self):
+        packages = [path for path in sorted((REPO_ROOT / "models").iterdir()) if path.is_dir()]
+        self.assertTrue(packages)
+        for package in packages:
+            with self.subTest(package=package.name):
+                read_parameter_modules(package)
 
 
 if __name__ == "__main__":
