@@ -11,6 +11,7 @@ statistic counts. It is a YAML mapping with three required keys and two optional
         sigma_disc: <a number >= 0, in the statistic's output space>
         error_model: {kind: <a registered error model>, <its keys>}
         mask: {columns: [<label>, ...]} | {centres: [<centre>, ...]} | {snapshots: [<snap>, ...]}
+        sense: upper | lower            # optional; absent for a two-sided target
     implausibility_cut: <a number > 0>
     validation:                         # optional; every key required when it is present
       coverage_min: <a number in (0, 1]>
@@ -28,6 +29,11 @@ further wave is not needed.
 label (a bin's ``"[lo, hi)"`` of its declared edges, a snapshot's ``"snapNNN"``), by declared bin
 centre (matched to :data:`CENTRE_TOLERANCE`, which must match exactly one bin; bins only) or by
 snapshot (snapshot columns only). Every named column must exist, and none may be named twice.
+
+``sense`` makes the statistic's target a limit (:func:`sided`): ``upper``, the model must not exceed
+it; ``lower``, the model must not fall below it. A column on the satisfied side (or exactly at the
+target) has residual 0; on the wrong side it has the two-sided residual. It enters the identity
+only when declared, so a definition without it has the identity it had before it existed.
 
 The loader resolves the error model through the spec's registry and decides compatibility from
 the components' attributes alone: the statistic's target must ``provide`` every capability the
@@ -65,6 +71,7 @@ only, judged against a run and never an objective (nothing that scores or search
         sigma_disc: <a number >= 0>
         error_model: {kind: <a registered error model>, <its keys>}
         mask: <as above>
+        sense: upper | lower            # optional, as above
 
 ``weight`` and ``implausibility_cut`` are refused by name (``validation`` and ``wave_stop_change``
 as unknown keys), and so is a statistic that is not held
@@ -103,6 +110,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Mapping, NoReturn, Sequence
 
+import numpy as np
 import yaml
 from mimic_bench.calibration_spec import (
     CalibrationSpec,
@@ -143,6 +151,10 @@ VALIDATION_KEYS = ("coverage_min", "false_exclusion_max", "sharpness_max", "min_
 STATISTIC_KEYS = ("name", "weight", "sigma_disc", "error_model", "mask")
 """The keys of each ``statistics`` entry, all required."""
 
+TWO_SIDED = "two_sided"
+SENSES = ("upper", "lower")
+"""A statistic's sense when it declares none, and the senses it may declare (:func:`sided`)."""
+
 MASK_KEYS = ("columns", "centres", "snapshots")
 """The ways a mask names columns; a mask gives exactly one."""
 
@@ -152,6 +164,19 @@ CENTRE_TOLERANCE = 1e-6
 
 class FitDefinitionError(ValueError):
     """A fit definition that is malformed or disagrees with the spec it is read against."""
+
+
+def sided(difference: Any, senses: Any) -> Any:
+    """The part of ``difference`` (model minus target) a statistic's sense counts: unchanged for
+    :data:`TWO_SIDED`, ``max(difference, 0)`` for ``upper`` (the model must not exceed the target),
+    ``min(difference, 0)`` for ``lower``. A NaN difference stays NaN for every sense (a column
+    without a model value is unevaluable, never satisfied). ``senses`` is one sense or an array of
+    one per column (the last axis of ``difference``); the two-sided result is bit-identical to
+    ``difference`` (a clip to infinite bounds)."""
+    senses = np.asarray(senses)
+    low = np.where(senses == "upper", 0.0, -np.inf)
+    high = np.where(senses == "lower", 0.0, np.inf)
+    return np.clip(difference, low, high)
 
 
 @dataclass(frozen=True)
@@ -168,6 +193,7 @@ class FitStatistic:
         notes: The target's statistic-level reports (non-positive values counted, say).
         all_observed: Every column's target value, sigma and provenance as read when the fit was
             loaded, masked or not, in the statistic's column order; not part of the identity.
+        sense: :data:`TWO_SIDED`, or ``upper`` or ``lower`` for a limit (:func:`sided`).
     """
 
     name: str
@@ -178,6 +204,7 @@ class FitStatistic:
     observed: tuple[ObservedColumn, ...]
     notes: tuple[str, ...]
     all_observed: tuple[ObservedColumn, ...] = ()
+    sense: str = TWO_SIDED
 
 
 @dataclass(frozen=True)
@@ -743,7 +770,10 @@ def _parse_statistic(
     """Validate one ``statistics`` entry."""
     path = f"statistics[{index}]"
     raw = _mapping(raw, path)
-    _check_keys(raw, path, STATISTIC_KEYS)
+    _check_keys(raw, path, STATISTIC_KEYS, ("sense",))
+    sense = raw.get("sense", TWO_SIDED)
+    if "sense" in raw and sense not in SENSES:
+        raise _Refusal(f"{path}.sense: must be one of {list(SENSES)}, found {sense!r}")
     statistic = _find_statistic(raw["name"], f"{path}.name", spec)
     if statistic.name in seen:
         raise _Refusal(f"{path}.name: {statistic.name!r} is repeated")
@@ -761,7 +791,9 @@ def _parse_statistic(
     columns = target_columns(statistic)
     mask = _parse_mask(raw["mask"], f"{path}.mask", columns)
     observed, notes, every = _observe(statistic, use, columns, mask, path, spec, source)
-    return FitStatistic(statistic.name, weight, sigma_disc, use, mask, observed, notes, every)
+    return FitStatistic(
+        statistic.name, weight, sigma_disc, use, mask, observed, notes, every, sense
+    )
 
 
 def _files_and_code(
@@ -818,6 +850,7 @@ def _identity_document(
                 "sigma_disc": fit.sigma_disc,
                 "error_model": fit.error_model.provenance,
                 "mask": list(fit.mask),
+                **({} if fit.sense == TWO_SIDED else {"sense": fit.sense}),
             }
             for fit in statistics
         ],
@@ -908,6 +941,7 @@ class CheckStatistic:
             ``observed_rows`` (a column matched to several rows, say). Reported, never compared.
         by_rows: Whether the points came from the target kind's ``observed_rows``.
         notes: The target's statistic-level reports.
+        sense: As :attr:`FitStatistic.sense`.
     """
 
     name: str
@@ -918,6 +952,7 @@ class CheckStatistic:
     without_value: tuple[ObservedColumn, ...]
     by_rows: bool
     notes: tuple[str, ...]
+    sense: str = TWO_SIDED
 
 
 @dataclass(frozen=True)
@@ -1071,7 +1106,10 @@ def _parse_check_statistic(
     path = f"statistics[{index}]"
     raw = _mapping(raw, path)
     _refuse_objective_key(raw, path, "weight")
-    _check_keys(raw, path, CHECK_STATISTIC_KEYS)
+    _check_keys(raw, path, CHECK_STATISTIC_KEYS, ("sense",))
+    sense = raw.get("sense", TWO_SIDED)
+    if "sense" in raw and sense not in SENSES:
+        raise _Refusal(f"{path}.sense: must be one of {list(SENSES)}, found {sense!r}")
     statistic = _find_statistic(raw["name"], f"{path}.name", spec, check=True)
     if statistic.name in seen:
         raise _Refusal(f"{path}.name: {statistic.name!r} is repeated")
@@ -1088,7 +1126,9 @@ def _parse_check_statistic(
     points, without, by_rows, notes = _observe_rows(
         statistic, use, columns, mask, path, spec, source
     )
-    return CheckStatistic(statistic.name, sigma_disc, use, mask, points, without, by_rows, notes)
+    return CheckStatistic(
+        statistic.name, sigma_disc, use, mask, points, without, by_rows, notes, sense
+    )
 
 
 def _check_identity_document(
@@ -1105,6 +1145,7 @@ def _check_identity_document(
                     "sigma_disc": check.sigma_disc,
                     "error_model": check.error_model.provenance,
                     "mask": list(check.mask),
+                    **({} if check.sense == TWO_SIDED else {"sense": check.sense}),
                 }
                 for check in statistics
             ],

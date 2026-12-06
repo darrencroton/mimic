@@ -157,6 +157,7 @@ from test_region import (  # noqa: E402
     column,
     disc_mean,
     training,
+    wide_fit,
     write_row,
 )
 
@@ -256,6 +257,47 @@ class TestLogLikelihood(AnalyticCase):
         )
         assert_approx(moved, expected, rel_tol=1e-12)
         self.assertNotEqual(moved, same)
+
+
+class TestOneSidedLikelihood(AnalyticCase):
+    """An ``upper`` limit on c0 (statistic s, weight 2, target 0.2, sigma_obs 0.1, sigma_disc 0.2),
+    whose emulator mean is the point's u_Alpha, beside c2 (statistic t, weight 0.5, mean 3, target
+    2, two-sided). Near POINT both columns take r0's V, so S is (0.15, 0.20) as in
+    :class:`TestLogLikelihood`, and::
+
+        at or under the limit (u_Alpha <= 0.2): log L = -1/2 [0.5 x 5 + ln 0.15 + ln 0.20]
+        beyond it (u_Alpha 0.21):               the same - 1/2 x 2 x (0.21 - 0.2)^2 / 0.15
+
+    the chi^2 term 0 on the satisfied side with ln S kept, so log L is continuous at the limit."""
+
+    AT_LIMIT = -0.5 * (0.5 * 5 + math.log(0.15) + math.log(0.20))
+
+    def setUp(self):
+        super().setUp()
+        self.emulator = FakeEmulator(
+            self.inputs,
+            [C0, C2],
+            lambda X: np.column_stack([X[:, 0], np.full(X.shape[0], 3.0)]),
+            [0.05, 0.10],
+            [0.01, 0.05],
+        )
+        self.training = training(self.inputs, HAND_X, np.asarray(HAND_V)[:, [0, 2]], [C0, C2])
+
+    def log_l(self, sense, alpha):
+        fit_ = weighted_fit(
+            self.spec, [("s", 2.0, 0.2, [(C0, 0.2, 0.1)]), ("t", 0.5, 0.0, [(C2, 2.0, 0.2)])]
+        )
+        s, t = fit_.statistics
+        fit_ = replace(fit_, statistics=(replace(s, sense=sense), t))
+        return log_likelihood(self.emulator, self.training, fit_, [[alpha, 0.2, 1.0, 0.0]])[0]
+
+    def test_known_good_zero_chi2_on_the_satisfied_side_with_ln_s_kept(self):
+        beyond = self.AT_LIMIT - 0.5 * 2 * (0.21 - 0.2) ** 2 / 0.15
+        for alpha in (0.19, 0.2):
+            assert_approx(self.log_l("upper", alpha), self.AT_LIMIT, rel_tol=1e-12)
+        assert_approx(self.log_l("upper", 0.21), beyond, rel_tol=1e-12)
+        assert_approx(self.log_l("two_sided", 0.19), beyond, rel_tol=1e-9)
+        assert_approx(self.log_l("two_sided", 0.2), self.AT_LIMIT, rel_tol=1e-12)
 
 
 class TestTermsHandWorked(unittest.TestCase):
@@ -2173,6 +2215,41 @@ class TestPosteriorCommand(RegionCommandCase):
                 with self.assertRaises(SystemExit) as caught:
                     cli.main(["region", "--spec", "s", "--fit", "f", "--emulator", "e", *arguments])
             self.assertEqual(caught.exception.code, 2)
+
+
+class TestOneSidedPosteriorCommand(RegionCommandCase):
+    """``region --posterior`` with the wide fit and with frac declared ``upper``: of region.json's
+    usable columns (one of mf's, both of frac's) only frac's carry ``sense``, and posterior.json's
+    settings record the senses; the two-sided fit's carry neither."""
+
+    QUICK = ("--ess", "20", "--min-draws", "400", "--max-steps", "300")
+
+    def test_the_senses_are_recorded_only_for_a_sensed_fit(self):
+        sensed = wide_fit()
+        sensed["statistics"][1]["sense"] = "upper"
+        cases = (
+            (self.wide_path, {}, None),
+            (self.write(sensed, "upper.yaml"), {"frac": "upper"}, "upper"),
+        )
+        for fit_path, senses, frac in cases:
+            with self.subTest(fit=fit_path.name):
+                status, out, err = self.region("--posterior", *self.QUICK, fit=fit_path)
+                self.assertEqual(status, 0, err)
+                identity = load_fit_definition(fit_path, self.spec).identity
+                [directory] = [
+                    path.parent
+                    for path in (self.store / REGIONS).glob(f"*/{POSTERIOR_JSON}")
+                    if json.loads(path.read_text())["fit_definition"]["identity"] == identity
+                ]
+                region_document = json.loads((directory / REGION_JSON).read_text())
+                columns = region_document["masked_columns"]["columns"]
+                self.assertEqual(
+                    [(c["statistic"], c.get("sense")) for c in columns],
+                    [("mf", None)] + [("frac", frac)] * 2,
+                )
+                settings = json.loads((directory / POSTERIOR_JSON).read_text())["settings"]
+                self.assertEqual(settings.get("senses", {}), senses)
+                self.assertEqual("senses" in settings, bool(senses))
 
 
 class TestSearchedSummary(unittest.TestCase):

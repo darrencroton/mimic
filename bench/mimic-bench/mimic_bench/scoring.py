@@ -10,9 +10,24 @@ import numpy as np
 from mimic_bench.benchmark_base import CONSISTENT, OUTSIDE, SCORE_NOTE, BenchmarkError, number
 from mimic_bench.calibration_spec import CalibrationSpec
 from mimic_bench.component_contracts import Column, ObservedColumn, canonical_json
-from mimic_bench.fit_definition import CheckDefinition, FitDefinition, FitStatistic
+from mimic_bench.fit_definition import (
+    TWO_SIDED,
+    CheckDefinition,
+    FitDefinition,
+    FitStatistic,
+    sided,
+)
 from mimic_bench.provenance import sha256_bytes
 from mimic_bench.training import VARIANCE_FLOOR, RunColumns, TrainingError, code_sha256
+
+ONE_SIDED_NOTE = (
+    "A statistic with a sense is a limit: its residual is taken from sided(y - z), max(y - z, 0) "
+    "for upper (the model must not exceed the target) and min(y - z, 0) for lower, so a column on "
+    "the satisfied side or at the target has residual 0 and I 0; a one-sided residual, not a "
+    "censored likelihood"
+)
+"""The sentence appended to a score's, benchmark's or check's rule when a statistic has a
+sense (:func:`mimic_bench.fit_definition.sided`)."""
 
 
 @dataclass(frozen=True)
@@ -77,9 +92,10 @@ class ScoredColumn:
         target, sigma_obs: The observed value and sigma.
         sigma_disc: Its statistic's discrepancy sigma.
         variance: The run's noise variance (floored; NaN without a value).
-        residual: ``(y - z) / sqrt(sigma_obs^2 + sigma_disc^2 + V)`` (NaN without a value).
+        residual: ``sided(y - z) / sqrt(sigma_obs^2 + sigma_disc^2 + V)`` (NaN without a value).
         chi2: ``weight x residual^2`` (``+inf`` without a value).
         floored: Whether ``y`` is the count-floored value.
+        sense: Its statistic's sense (:func:`mimic_bench.fit_definition.sided`).
     """
 
     statistic: str
@@ -93,6 +109,7 @@ class ScoredColumn:
     residual: float
     chi2: float
     floored: bool
+    sense: str = TWO_SIDED
 
     @property
     def has_value(self) -> bool:
@@ -112,6 +129,7 @@ class ScoredColumn:
             "weighted_chi2": number(self.chi2),
             "floored": self.floored,
             "has_value": self.has_value,
+            **({} if self.sense == TWO_SIDED else {"sense": self.sense}),
         }
 
 
@@ -203,7 +221,11 @@ class Score:
         return {
             "key": self.key,
             "score": number(self.total),
-            "rule": SCORE_NOTE,
+            "rule": (
+                f"{SCORE_NOTE}. {ONE_SIDED_NOTE}"
+                if any(column.sense != TWO_SIDED for column in self.columns)
+                else SCORE_NOTE
+            ),
             "statistics": [
                 {"statistic": name, "weighted_chi2": number(value)}
                 for name, value in self.per_statistic().items()
@@ -245,7 +267,8 @@ def _unmasked(fit: FitDefinition, run: RunColumns) -> tuple[UnmaskedColumn, ...]
             residual = math.nan
             if value.has_value and math.isfinite(observed.sigma) and observed.sigma >= 0:
                 denominator = observed.sigma**2 + statistic.sigma_disc**2 + value.variance
-                residual = (value.y - observed.value) / math.sqrt(denominator)
+                difference = float(sided(value.y - observed.value, statistic.sense))
+                residual = difference / math.sqrt(denominator)
             result.append(
                 UnmaskedColumn(
                     statistic.name,
@@ -262,9 +285,10 @@ def _unmasked(fit: FitDefinition, run: RunColumns) -> tuple[UnmaskedColumn, ...]
 
 def score(fit: FitDefinition, run_columns: RunColumns) -> Score:
     """A run's score under a fit definition (see the module docstring): the weighted chi^2 over
-    its masked columns, each run variance floored at :data:`VARIANCE_FLOOR` as training floors
-    it, under the zero-count rule, with the residuals, the per-column weighted chi^2, the floored
-    and valueless columns and the unmasked columns' residuals (information).
+    its masked columns (each residual from :func:`mimic_bench.fit_definition.sided`, so a limit
+    counts only on its wrong side), each run variance floored at :data:`VARIANCE_FLOOR` as
+    training floors it, under the zero-count rule, with the residuals, the per-column weighted
+    chi^2, the floored and valueless columns and the unmasked columns' residuals (information).
 
     Args:
         fit: The fit definition.
@@ -282,7 +306,8 @@ def score(fit: FitDefinition, run_columns: RunColumns) -> Score:
     for statistic, observed, value in _masked(fit, run_columns):
         if value.has_value:
             denominator = observed.sigma**2 + statistic.sigma_disc**2 + value.variance
-            residual = (value.y - observed.value) / math.sqrt(denominator)
+            difference = float(sided(value.y - observed.value, statistic.sense))
+            residual = difference / math.sqrt(denominator)
             chi2 = statistic.weight * residual**2
         else:
             residual, chi2 = math.nan, math.inf
@@ -299,6 +324,7 @@ def score(fit: FitDefinition, run_columns: RunColumns) -> Score:
                 residual,
                 chi2,
                 value.floored,
+                statistic.sense,
             )
         )
     total = math.fsum(part.chi2 for part in parts) if all(p.has_value for p in parts) else math.inf
@@ -371,7 +397,8 @@ class Consistency:
 
 def consistency(fit: FitDefinition, run_columns: RunColumns) -> Consistency:
     """The consistency of a run's real values with a fit definition (see the module docstring):
-    per masked column ``I_k = |y_k - z_k| / sqrt(V_k + sigma_obs_k^2 + sigma_disc^2)``, ``V_k``
+    per masked column ``I_k = |sided(y_k - z_k)| / sqrt(V_k + sigma_obs_k^2 + sigma_disc^2)``
+    (:func:`mimic_bench.fit_definition.sided`), ``V_k``
     floored at :data:`VARIANCE_FLOOR` as training floors it, under the zero-count rule, the run
     labelled by its second-largest ``I_k`` against the fit's cut.
 
@@ -388,7 +415,8 @@ def consistency(fit: FitDefinition, run_columns: RunColumns) -> Consistency:
         names.append(name)
         if value.has_value:
             denominator = value.variance + observed.sigma**2 + statistic.sigma_disc**2
-            values.append(abs(value.y - observed.value) / math.sqrt(denominator))
+            difference = float(sided(value.y - observed.value, statistic.sense))
+            values.append(abs(difference) / math.sqrt(denominator))
         else:
             values.append(math.inf)
             missing.append(name)

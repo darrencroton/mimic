@@ -138,7 +138,7 @@ from typing import Any, Callable, Mapping, Sequence
 import numpy as np
 import scipy
 import yaml
-from mimic_bench.fit_definition import FitDefinition
+from mimic_bench.fit_definition import TWO_SIDED, FitDefinition, sided
 from mimic_bench.provenance import sha256_bytes
 from mimic_bench.region import (
     GRID,
@@ -383,7 +383,9 @@ def _terms(
     X: np.ndarray,
 ) -> Terms:
     """``log L`` and the second-largest ``I`` at points ``X`` of the emulator's input space, from
-    one prediction (``I`` exactly as :func:`mimic_bench.region.implausibility` computes it)."""
+    one prediction (``I`` exactly as :func:`mimic_bench.region.implausibility` computes it). The
+    residual is :func:`mimic_bench.fit_definition.sided`'s, so a limit's chi^2 term is 0 on its
+    satisfied side while its ``ln S_k`` term is kept."""
     X = np.asarray(X, dtype=np.float64)
     names = [column.name for column in columns.columns]
     prediction = emulator.predict(X, None, names)
@@ -391,7 +393,8 @@ def _terms(
     target = np.array([column.target for column in columns.columns])
     sigma = np.array([c.sigma_obs**2 + c.sigma_disc**2 for c in columns.columns])
     total = prediction.var_emu + prediction.nugget[None, :] + V + sigma[None, :]
-    residual = prediction.mean - target[None, :]
+    senses = [column.sense for column in columns.columns]
+    residual = sided(prediction.mean - target[None, :], senses)
     I = np.abs(residual) / np.sqrt(total)
     if not np.all(np.isfinite(I)):
         raise RuntimeError("an implausibility is not finite (a non-finite prediction or variance)")
@@ -1847,7 +1850,8 @@ def posterior_document(
     and the summary. ``searched`` lists the searched parameters; ``inert`` names the inert
     coordinate and its column in the chain (the last); ``sampled`` lists both in the chain's
     order; ``conditioned`` holds only what the posterior conditions (SubSteps when it is an
-    input).
+    input). ``settings`` holds ``senses``, each statistic's sense the likelihood used, only when
+    a statistic of the fit has one.
 
     Raises:
         RuntimeError: If the summary's last row is not its one inert row (an internal failure:
@@ -1859,6 +1863,10 @@ def posterior_document(
         raise RuntimeError(
             f"the summary's rows {list(names)} do not end in the one inert coordinate"
         )
+    settings = chain.settings.as_json(len(names))
+    senses = {s.name: s.sense for s in prior.fit.statistics if s.sense != TWO_SIDED}
+    if senses:
+        settings["senses"] = senses
     return {
         "format_version": FORMAT_VERSION,
         "region": {"file": str(region_path), "sha256": region_sha256},
@@ -1878,7 +1886,7 @@ def posterior_document(
             "note": INERT_NOTE,
         },
         "sampled": list(names),
-        "settings": chain.settings.as_json(len(names)),
+        "settings": settings,
         "levels": list(summary.levels),
         "libraries": {"numpy": np.__version__, "scipy": scipy.__version__},
         "likelihood": LIKELIHOOD_NOTE,

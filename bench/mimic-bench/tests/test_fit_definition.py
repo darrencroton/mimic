@@ -41,6 +41,7 @@ from mimic_bench.fit_definition import (  # noqa: E402
     ValidationBlock,
     load_check_definition,
     load_fit_definition,
+    sided,
 )
 from mimic_bench.scoring import score  # noqa: E402
 from mimic_bench.store_files import StoreLock  # noqa: E402
@@ -450,6 +451,79 @@ class TestValidationBlock(FitCase):
         self.assertEqual(
             self.fit(fit_spec_raw(), {**good_fit(), "validation": edges}).validation,
             ValidationBlock(1.0, 0.0, 1.3, 1),
+        )
+
+
+class TestSense(FitCase):
+    """A statistic's optional ``sense``: in the identity only when declared, refused naming
+    ``statistics[i].sense`` otherwise, and :func:`sided`'s rule."""
+
+    def with_sense(self, sense):
+        raw = good_fit()
+        raw["statistics"][1]["sense"] = sense
+        return raw
+
+    def test_known_good_the_sense_moves_the_identity_only_when_declared(self):
+        """``upper`` and ``lower`` on the median give two more identities; the two-sided
+        definition's document has no ``sense`` key, a sensed one has it on that statistic only."""
+        base = self.fit(fit_spec_raw(), good_fit())
+        upper = self.fit(fit_spec_raw(), self.with_sense("upper"))
+        lower = self.fit(fit_spec_raw(), self.with_sense("lower"))
+        self.assertEqual(len({base.identity, upper.identity, lower.identity}), 3)
+        self.assertEqual([s.sense for s in base.statistics], ["two_sided"] * 3)
+        self.assertEqual(upper.statistic("median").sense, "upper")
+        entries = [base.identity_document["definition"]["statistics"]]
+        entries.append(upper.identity_document["definition"]["statistics"])
+        self.assertEqual(
+            [["sense" in e for e in each] for each in entries],
+            [[False, False, False], [False, True, False]],
+        )
+        self.assertEqual(entries[1][1]["sense"], "upper")
+
+    def test_known_bad_another_sense_is_refused_naming_its_key(self):
+        """``two_sided`` (the default, never declared), any other text, a boolean and a list."""
+        for sense in ("two_sided", "Upper", "both", True, ["upper"]):
+            with self.subTest(sense=sense):
+                raw = good_fit()
+                raw["statistics"][0]["sense"] = sense
+                self.refused(raw, "statistics[0].sense")
+
+    def test_known_bad_a_check_definition_refuses_another_sense(self):
+        """A check definition takes the same key: ``lower`` moves its identity, ``middle`` is
+        refused naming ``statistics[0].sense``."""
+        mask = {"snapshots": [4, 3, 2]}
+        base = self.check(rows_spec_raw(), check_raw(check_statistic("dens", TABLE_SUM, mask)))
+        lower = self.check(
+            rows_spec_raw(), check_raw(check_statistic("dens", TABLE_SUM, mask, sense="lower"))
+        )
+        self.assertEqual(
+            (base.statistics[0].sense, lower.statistics[0].sense), ("two_sided", "lower")
+        )
+        self.assertNotEqual(base.identity, lower.identity)
+        self.assertNotIn("sense", base.identity_document["definition"]["statistics"][0])
+        bad = check_raw(check_statistic("dens", TABLE_SUM, mask, sense="middle"))
+        path = self.write(bad, "check.yaml")
+        with self.assertRaises(FitDefinitionError) as caught:
+            load_check_definition(path, self.load(rows_spec_raw()))
+        self.assertIn("statistics[0].sense", str(caught.exception))
+
+    def test_known_good_sided(self):
+        """Model minus target: ``upper`` keeps a positive difference and gives 0 at or below the
+        target; ``lower`` mirrors it; two-sided returns every value bit for bit; NaN (no model
+        value) stays NaN for every sense, never 0. Per-column senses apply column by column."""
+        difference = np.array([-2.0, -0.0, 0.0, 1.5, np.nan, 1e-300, -np.inf, np.inf])
+        upper = [0.0, 0.0, 0.0, 1.5, np.nan, 1e-300, 0.0, np.inf]
+        lower = [-2.0, -0.0, 0.0, 0.0, np.nan, 0.0, -np.inf, 0.0]
+        np.testing.assert_array_equal(sided(difference, "upper"), upper)
+        np.testing.assert_array_equal(sided(difference, "lower"), lower)
+        two_sided = sided(difference, "two_sided")
+        self.assertEqual(two_sided.tobytes(), difference.tobytes())
+        for sense in ("upper", "lower", "two_sided"):
+            with self.subTest(sense=sense):
+                self.assertTrue(math.isnan(sided(math.nan, sense)))
+        rows = np.array([[-1.0, -1.0, -1.0], [2.0, 2.0, 2.0]])
+        np.testing.assert_array_equal(
+            sided(rows, ["upper", "lower", "two_sided"]), [[0.0, -1.0, -1.0], [2.0, 0.0, 2.0]]
         )
 
 

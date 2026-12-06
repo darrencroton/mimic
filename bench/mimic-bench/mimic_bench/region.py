@@ -145,7 +145,13 @@ from mimic_bench.design import (
     _from_unit,
     proposed_design,
 )
-from mimic_bench.fit_definition import CheckDefinition, FitDefinition, load_fit_definition
+from mimic_bench.fit_definition import (
+    TWO_SIDED,
+    CheckDefinition,
+    FitDefinition,
+    load_fit_definition,
+    sided,
+)
 from mimic_bench.multi_emulator import load_emulator
 from mimic_bench.provenance import sha256_bytes
 from mimic_bench.sensitivity import check_emulator, resolve_substeps
@@ -259,6 +265,7 @@ class UsableColumn:
         sigma_obs: The target's sigma.
         sigma_disc: The fit definition's discrepancy sigma of its statistic.
         index: Its index among the training data's columns (``V``'s column).
+        sense: Its statistic's sense (:func:`mimic_bench.fit_definition.sided`).
     """
 
     column: TargetColumn
@@ -266,6 +273,7 @@ class UsableColumn:
     sigma_obs: float
     sigma_disc: float
     index: int
+    sense: str = TWO_SIDED
 
     @property
     def name(self) -> tuple[str, str]:
@@ -306,6 +314,7 @@ class UsableColumns:
                     "target": c.target,
                     "sigma_obs": c.sigma_obs,
                     "sigma_disc": c.sigma_disc,
+                    **({} if c.sense == TWO_SIDED else {"sense": c.sense}),
                 }
                 for c in self.columns
             ],
@@ -366,6 +375,7 @@ def usable_columns(fit: FitDefinition, emulator: Any, training: TrainingData) ->
                     float(observed.sigma),
                     float(statistic.sigma_disc),
                     k,
+                    statistic.sense,
                 )
             )
     declared = len(usable) + len(dropped)
@@ -465,7 +475,8 @@ def _evaluate(emulator: Any, lookup: NoiseLookup, columns: UsableColumns, X: np.
     target = np.array([column.target for column in columns.columns])
     sigma = np.array([c.sigma_obs**2 + c.sigma_disc**2 for c in columns.columns])
     total = prediction.var_emu + prediction.nugget[None, :] + V + sigma[None, :]
-    I = np.abs(prediction.mean - target[None, :]) / np.sqrt(total)
+    senses = [column.sense for column in columns.columns]
+    I = np.abs(sided(prediction.mean - target[None, :], senses)) / np.sqrt(total)
     if not np.all(np.isfinite(I)):
         raise RuntimeError("an implausibility is not finite (a non-finite prediction or variance)")
     return I, nearest

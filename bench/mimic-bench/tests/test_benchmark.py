@@ -87,16 +87,23 @@ from mimic_bench.benchmark import (  # noqa: E402
 )
 from mimic_bench.benchmark_base import (  # noqa: E402
     BENCHMARK_FORMAT_VERSION,
+    CHECK_NOTE,
     CONSISTENT,
     OUTSIDE,
     POLISH,
+    SCORE_NOTE,
     SWARM,
     BenchmarkError,
     default_size,
 )
 from mimic_bench.calibration_spec import load_calibration_spec, with_box  # noqa: E402
 from mimic_bench.check import check, check_command, checks_directory  # noqa: E402
-from mimic_bench.component_contracts import ObservedColumn, TargetColumn, column_of  # noqa: E402
+from mimic_bench.component_contracts import (  # noqa: E402
+    ObservedColumn,
+    TargetColumn,
+    canonical_json,
+    column_of,
+)
 from mimic_bench.fit_definition import (  # noqa: E402
     FitDefinitionError,
     FitStatistic,
@@ -503,6 +510,131 @@ class TestWeightedScore(unittest.TestCase):
         self.assertEqual(result.per_statistic(), {"a": 15.0, "b": 0.25})
 
 
+def sensed_fit_and_run(values: dict, weight: float = 3.0):
+    """A fit and a run built directly: per statistic ``name: (sense, [(label, y), ...])``, every
+    column's target 1, sigma_obs 1.5, sigma_disc 0.5 and noise variance 1.5, so the denominator
+    is sqrt(2.25 + 0.25 + 1.5) = 2 exactly; every statistic weighs ``weight``."""
+    statistics, columns = [], {}
+    for name, (sense, entries) in values.items():
+        labels = tuple(label for label, _ in entries)
+        observed = tuple(
+            ObservedColumn(TargetColumn(label, name, name, None, None), 1.0, 1.5, {}, None)
+            for label in labels
+        )
+        statistics.append(
+            FitStatistic(name, weight, 0.5, None, labels, observed, (), observed, sense)
+        )
+        columns[name] = tuple(
+            column_of(TargetColumn(label, name, name, None, None), y, 1.5) for label, y in entries
+        )
+    run = RunColumns(
+        key="d" * 64,
+        reducer_set_identity="0" * 64,
+        statistics=columns,
+        floored={name: None for name in values},
+        volumes={name: None for name in values},
+    )
+    return SimpleNamespace(name="sensed", statistics=tuple(statistics), implausibility_cut=3), run
+
+
+SENSED = {
+    "up": ("upper", [("below", 0.5), ("at", 1.0), ("above", 3.0)]),
+    "low": ("lower", [("above", 1.5), ("at", 1.0), ("below", -1.0)]),
+    "both": ("two_sided", [("above", 3.0)]),
+}
+"""An upper, a lower and a two-sided statistic around the target 1: each limit satisfied below
+(upper) or above (lower) it, at it, and violated by 2 on its wrong side."""
+
+
+class TestOneSidedScore(unittest.TestCase):
+    """A limit counts only on its wrong side (:func:`mimic_bench.fit_definition.sided`). With the
+    denominator 2 of :func:`sensed_fit_and_run` and the weight 3:
+
+        up:   y 0.5, 1.0 -> residual 0, chi2 0;   y 3.0  -> (3 - 1) / 2 = 1,   chi2 3 x 1 = 3
+        low:  y 1.5, 1.0 -> residual 0, chi2 0;   y -1.0 -> (-1 - 1) / 2 = -1, chi2 3 x 1 = 3
+        both: y 3.0      -> 1 (two-sided, as without a sense), chi2 3
+    """
+
+    def scored(self):
+        return score(*sensed_fit_and_run(SENSED))
+
+    def test_known_good_the_residual_is_zero_on_the_satisfied_side(self):
+        result = self.scored()
+        self.assertEqual(
+            [(c.statistic, c.label, c.residual) for c in result.columns],
+            [
+                ("up", "below", 0.0),
+                ("up", "at", 0.0),
+                ("up", "above", 1.0),
+                ("low", "above", 0.0),
+                ("low", "at", 0.0),
+                ("low", "below", -1.0),
+                ("both", "above", 1.0),
+            ],
+        )
+        judged = consistency(*sensed_fit_and_run(SENSED))
+        self.assertEqual(judged.I, (0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 1.0))
+
+    def test_known_good_the_weighted_chi2_is_zero_on_the_satisfied_side(self):
+        result = self.scored()
+        self.assertEqual([c.chi2 for c in result.columns], [0.0, 0.0, 3.0, 0.0, 0.0, 3.0, 3.0])
+        self.assertEqual(result.per_statistic(), {"up": 3.0, "low": 3.0, "both": 3.0})
+        self.assertEqual(result.total, 9.0)
+
+    def test_known_bad_a_sign_reversed_rule_fails_it(self):
+        """The control: with upper and lower swapped, the satisfied side would count and the wrong
+        side would not, so the residuals differ from the test's above."""
+        real = scoring_module.sided
+        swap = {"upper": "lower", "lower": "upper"}
+        reversed_rule = mock.patch.object(
+            scoring_module, "sided", lambda d, s: real(d, swap.get(s, s))
+        )
+        with reversed_rule:
+            result = self.scored()
+        self.assertEqual(
+            [c.residual for c in result.columns], [-0.25, 0.0, 0.0, 0.25, 0.0, 0.0, 1.0]
+        )
+
+    def test_a_column_without_a_value_is_unevaluable_for_every_sense(self):
+        """y NaN: residual NaN and chi2 +inf under upper, lower and two-sided alike, never 0."""
+        for sense in ("upper", "lower", "two_sided"):
+            with self.subTest(sense=sense):
+                result = score(*sensed_fit_and_run({"s": (sense, [("x", math.nan)])}))
+                [column] = result.columns
+                self.assertTrue(math.isnan(column.residual))
+                self.assertEqual((column.chi2, result.total), (math.inf, math.inf))
+                self.assertEqual(result.missing, (("s", "x"),))
+
+    def test_the_document_marks_the_sensed_columns_and_the_rule(self):
+        """``sense`` on the limits' columns only; the rule gains the one-sided sentence."""
+        document = self.scored().as_json()
+        self.assertEqual(
+            [c.get("sense") for c in document["columns"]],
+            ["upper"] * 3 + ["lower"] * 3 + [None],
+        )
+        self.assertEqual(document["rule"], f"{SCORE_NOTE}. {scoring_module.ONE_SIDED_NOTE}")
+        two_sided = score(*sensed_fit_and_run({"both": SENSED["both"]})).as_json()
+        self.assertEqual(two_sided["rule"], SCORE_NOTE)
+        self.assertNotIn("sense", two_sided["columns"][0])
+
+
+class TestTwoSidedScoreUnchanged(ScoreCase):
+    SHA256 = "982d309fb96ae49d37de2784f0f51bd0f15f947fb7aeb624045be45b07839783"
+    """The SHA-256 of the canonical JSON of :meth:`test_the_score_document_is_bit_identical`'s
+    score document, recorded with the code before ``sense`` existed."""
+
+    def test_the_score_document_is_bit_identical(self):
+        """mf masked at [9, 9.1) (an empty bin, scored at its floored value; two unmasked columns)
+        and frac (weight 2) at snapshots 4 and 3: the document of a fit without a sense."""
+        fit = self.load_fit(
+            fit_statistic("mf", TABLE_LINEAR, {"centres": [9.05]}),
+            fit_statistic("frac", ASSUMED, {"snapshots": [4, 3]}, weight=2),
+        )
+        result = score(fit, self.run_of(1, stored(mf_counts=(0, 5, 5))))
+        document = canonical_json(result.as_json()).encode("utf-8")
+        self.assertEqual(sha256_bytes(document), self.SHA256)
+
+
 class TestWeightedResiduals(ScoreCase):
     """The polish's residuals (:func:`weighted_residuals`): ``sqrt(w_s) x r_k`` per masked column,
     from the score's own columns, so their sum of squares is the score."""
@@ -677,6 +809,32 @@ class TestCheck(CheckCase):
         )
         with self.assertRaisesRegex(BenchmarkError, "takes a check definition"):
             check(fit, run, chi2_per_point_limit=1.5, sigma_limit=3)
+
+
+class TestOneSidedCheck(CheckCase):
+    def test_a_sensed_check_statistic_counts_only_its_wrong_side(self):
+        """TestCheck's run and points (residuals 0, 0.754970, -0.675052, -1.501042, 3.382294):
+        ``upper`` keeps the positive ones and gives 0 to the rest, ``lower`` the reverse; each
+        point records the sense, and the rule gains the one-sided sentence."""
+        run = self.run_of(1, dens_stored())
+        two_sided = check(self.load_check(), run, chi2_per_point_limit=1.5, sigma_limit=3)
+        residuals = [p.residual for p in two_sided.statistics[0].points]
+        for sense, kept in (("upper", lambda r: r > 0), ("lower", lambda r: r < 0)):
+            with self.subTest(sense=sense):
+                result = check(
+                    self.load_check(sense=sense), run, chi2_per_point_limit=1.5, sigma_limit=3
+                )
+                points = result.statistics[0].points
+                expected = [r if kept(r) else 0.0 for r in residuals]
+                self.assertEqual([p.residual for p in points], expected)
+                self.assertEqual([p.chi2 for p in points], [r**2 for r in expected])
+                document = result.as_json()
+                self.assertEqual({p["sense"] for p in document["statistics"][0]["points"]}, {sense})
+                self.assertEqual(document["rule"], f"{CHECK_NOTE}. {scoring_module.ONE_SIDED_NOTE}")
+        self.assertEqual(sum(1 for r in residuals if r > 0), 2)
+        self.assertEqual(sum(1 for r in residuals if r < 0), 2)
+        self.assertEqual(two_sided.as_json()["rule"], CHECK_NOTE)
+        self.assertNotIn("sense", two_sided.as_json()["statistics"][0]["points"][0])
 
 
 class TestCheckWithoutRows(CheckCase):
@@ -2889,6 +3047,35 @@ class TestBenchmarkCommand(BenchmarkCase):
         self.assertEqual(default_size(len(self.spec.parameters.searched)), 18)
         self.assertEqual(len(self.spec.parameters.searched), 13)
         self.assertTrue(re.fullmatch(r"[0-9a-f]{64}", self.emulator))
+
+
+class TestOneSidedBenchmark(BenchmarkCase):
+    def test_benchmark_json_marks_a_limit_and_leaves_a_two_sided_fit_unmarked(self):
+        """The fixture fit, then the same fit with smf_z0 ``upper`` (its own region directory):
+        the two-sided benchmark.json has no ``sense`` and the plain score rule; the sensed one has
+        ``sense`` on each of smf_z0's columns and the one-sided sentence in both rules."""
+        status, out, err = self.main(*self.SMALL)
+        self.assertEqual(status, 0, err + out)
+        raw = mini_fit()
+        raw["statistics"][0]["sense"] = "upper"
+        self.fit_path = self.base / "upper.yaml"
+        self.fit_path.write_text(yaml.safe_dump(raw, sort_keys=False))
+        sensed = load_fit_definition(self.fit_path, self.spec)
+        region = write_region_directory(
+            self.store / "regions" / "upper", self.spec, sensed, self.emulator, free=self.FREE
+        )
+        status, out, err = self.main(*self.SMALL, region=region)
+        self.assertEqual(status, 0, err + out)
+        documents = {
+            json.loads(path.read_text())["fit_definition"]["identity"]: json.loads(path.read_text())
+            for path in self.benchmark_files()
+        }
+        two_sided, upper = documents[self.fit.identity], documents[sensed.identity]
+        one_sided = f"{SCORE_NOTE}. {scoring_module.ONE_SIDED_NOTE}"
+        for document, sense, rule in ((two_sided, None, SCORE_NOTE), (upper, "upper", one_sided)):
+            breakdown = document["best"]["score_breakdown"]
+            self.assertEqual({c.get("sense") for c in breakdown["columns"]}, {sense})
+            self.assertEqual((document["score_rule"], breakdown["rule"]), (rule, rule))
 
 
 class TestBenchmarkGate(BenchmarkCase):

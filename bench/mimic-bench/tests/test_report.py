@@ -872,6 +872,57 @@ class TestTracing(ReportCase):
         self.assertEqual(len(untraced("width 0.7.")), 1)
 
 
+class TestLimitSentence(ReportCase):
+    def copy_with(self, path: Path, edit) -> Path:
+        """A copy of ``path``'s directory (same name, outside the store) with ``edit`` applied to
+        its JSON document."""
+        directory = tmp_path(self) / path.parent.name
+        shutil.copytree(path.parent, directory)
+        document = self.json_of(path)
+        edit(document)
+        (directory / path.name).write_text(json.dumps(document))
+        return directory / path.name
+
+    def test_the_limit_sentence_names_each_limit_its_sense_and_status(self):
+        """Senses written into copies of the stored benchmark and check: smf_z0's first column
+        ``upper`` at residual 0 (satisfied), its second ``lower`` at -1.5 (violated); the check's
+        first point ``upper`` at 2 (violated). The fixture's own two-sided report has no such
+        sentence."""
+
+        def benchmark(document):
+            first, second = document["best"]["score_breakdown"]["columns"]
+            first.update(sense="upper", residual=0.0)
+            second.update(sense="lower", residual=-1.5)
+
+        def check(document):
+            document["check"]["statistics"][0]["points"][0].update(sense="upper", residual=2.0)
+
+        columns = self.json_of(self.benchmark)["best"]["score_breakdown"]["columns"]
+        names = [f"`{c['statistic']} {c['label']}`" for c in columns]
+        out = tmp_path(self) / "report"
+        status, _, err = self.report_main(
+            out,
+            "--benchmark",
+            str(self.copy_with(self.benchmark, benchmark)),
+            "--check",
+            str(self.copy_with(self.check, check)),
+        )
+        self.assertEqual(status, 0, err)
+        markdown = (out / "report.md").read_text()
+        self.assertIn(
+            f"Limits (one-sided targets): {names[0]} upper, satisfied (residual "
+            f"{cell(0.0, 'benchmark')}); {names[1]} lower, violated (residual "
+            f"{cell(-1.5, 'benchmark')}).",
+            markdown,
+        )
+        self.assertIn(
+            f"Limits (one-sided targets): `sfrd snap063` upper, violated (residual "
+            f"{cell(2.0, 'check')}).",
+            markdown,
+        )
+        self.assertNotIn("Limits (one-sided targets)", self.markdown)
+
+
 class TestRefusals(ReportCase):
     def assert_refused(self, *arguments, fit=None, fragment=""):
         out = tmp_path(self) / "report"

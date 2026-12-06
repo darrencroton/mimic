@@ -28,6 +28,7 @@ change, a wave stored and validated on, and every refusal exiting 1.
 import ast
 import codecs
 import contextlib
+import dataclasses
 import io
 import json
 import math
@@ -342,6 +343,50 @@ class TestHandWorked(AnalyticCase):
 
 
 # The disc region.
+
+
+class TestOneSidedImplausibility(AnalyticCase):
+    """c0's emulator mean is the point's u_Alpha (target 0.5, sigma_obs 0.1, sigma_disc 0.2); c2's
+    is 3 (target 2, statistic t, two-sided). With ``upper`` on statistic s, c0's I is 0 where
+    the mean is at or under the target and the two-sided I above it; c2's never changes."""
+
+    ALPHAS = np.linspace(0.0, 1.0, 11)
+
+    def setUp(self):
+        super().setUp()
+        self.emulator = FakeEmulator(
+            self.inputs,
+            [C0, C2],
+            lambda X: np.column_stack([X[:, 0], np.full(X.shape[0], 3.0)]),
+            [0.05, 0.10],
+            [0.01, 0.05],
+        )
+        self.training = training(self.inputs, HAND_X, np.asarray(HAND_V)[:, [0, 2]], [C0, C2])
+        self.X = [[alpha, 0.2, 1.0, 0.0] for alpha in self.ALPHAS]
+
+    def fit_of(self, sense):
+        two_sided = fit(self.spec, [("s", 0.2, [(C0, 0.5, 0.1)]), ("t", 0.0, [(C2, 2.0, 0.2)])])
+        first, second = two_sided.statistics
+        return dataclasses.replace(
+            two_sided, statistics=(dataclasses.replace(first, sense=sense), second)
+        )
+
+    def test_known_good_an_upper_limit_is_never_above_the_two_sided_I(self):
+        two = implausibility(self.emulator, self.training, self.fit_of("two_sided"), self.X).I
+        upper = implausibility(self.emulator, self.training, self.fit_of("upper"), self.X).I
+        under = self.ALPHAS < 0.5
+        self.assertTrue(np.all(upper <= two))
+        self.assertTrue(np.all(upper[under, 0] < two[under, 0]))
+        np.testing.assert_array_equal(upper[under, 0], 0.0)
+        np.testing.assert_array_equal(upper[~under, 0], two[~under, 0])
+        np.testing.assert_array_equal(upper[:, 1], two[:, 1])
+        assert_approx(two[0, 0], 0.5 / math.sqrt(0.15), rel_tol=1e-12)
+
+    def test_the_region_columns_carry_the_sense_of_a_limit_only(self):
+        for sense, expected in (("upper", ["upper", None]), ("two_sided", [None, None])):
+            with self.subTest(sense=sense):
+                columns = usable_columns(self.fit_of(sense), self.emulator, self.training)
+                self.assertEqual([c.get("sense") for c in columns.as_json()["columns"]], expected)
 
 
 def write_result(spec, fit_, emulator, data, result, name):

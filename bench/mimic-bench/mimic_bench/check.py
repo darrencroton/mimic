@@ -25,9 +25,9 @@ from mimic_bench.benchmark_base import (
 )
 from mimic_bench.calibration_spec import CalibrationSpec, load_calibration_spec
 from mimic_bench.component_contracts import canonical_json, target_columns
-from mimic_bench.fit_definition import CheckDefinition, load_check_definition
+from mimic_bench.fit_definition import TWO_SIDED, CheckDefinition, load_check_definition, sided
 from mimic_bench.provenance import sha256_bytes
-from mimic_bench.scoring import run_value
+from mimic_bench.scoring import ONE_SIDED_NOTE, run_value
 from mimic_bench.store import EXIT_OK, read_record
 from mimic_bench.store_files import StoreLock, _write_atomic
 from mimic_bench.store_inputs import changed_run_inputs, describe_run_inputs, run_time_inputs
@@ -45,9 +45,10 @@ class CheckedPoint:
         target, sigma_obs: The point's observed value and sigma.
         sigma_disc: Its statistic's discrepancy sigma.
         variance: The run's noise variance (floored; NaN without a value).
-        residual: ``(y - z_p) / sqrt(sigma_p^2 + sigma_disc^2 + V)`` (NaN without a value).
+        residual: ``sided(y - z_p) / sqrt(sigma_p^2 + sigma_disc^2 + V)`` (NaN without a value).
         chi2: ``residual^2`` (``+inf`` without a value).
         floored: Whether ``y`` is the count-floored value.
+        sense: Its statistic's sense (:func:`mimic_bench.fit_definition.sided`).
     """
 
     statistic: str
@@ -61,6 +62,7 @@ class CheckedPoint:
     residual: float
     chi2: float
     floored: bool
+    sense: str = TWO_SIDED
 
     @property
     def has_value(self) -> bool:
@@ -85,6 +87,7 @@ class CheckedPoint:
             "floored": self.floored,
             "has_value": self.has_value,
             "beyond_sigma_limit": self.beyond(sigma_limit),
+            **({} if self.sense == TWO_SIDED else {"sense": self.sense}),
         }
 
 
@@ -187,7 +190,11 @@ class Check:
     def as_json(self) -> dict[str, Any]:
         return {
             "key": self.key,
-            "rule": CHECK_NOTE,
+            "rule": (
+                f"{CHECK_NOTE}. {ONE_SIDED_NOTE}"
+                if any(p.sense != TWO_SIDED for s in self.statistics for p in s.points)
+                else CHECK_NOTE
+            ),
             "chi2_per_point_limit": self.chi2_per_point_limit,
             "sigma_limit": self.sigma_limit,
             "statistics": [statistic.as_json() for statistic in self.statistics],
@@ -212,10 +219,11 @@ def check(
     """A run compared with a check definition's held-back statistics (see the module docstring).
 
     Per statistic and per observed point p of a masked column k (one per matched table row when
-    the target kind has ``observed_rows``), the residual ``r_p = (y_k - z_p) / sqrt(sigma_p^2 +
-    sigma_disc^2 + V_k)`` and ``chi2_p = r_p^2``, ``V_k`` floored at :data:`VARIANCE_FLOOR` as
-    training floors it, under the zero-count rule (a point whose column has no model value has
-    ``chi2_p = +inf`` and is beyond any limit); per statistic, ``chi^2`` per point (the sum over its
+    the target kind has ``observed_rows``), the residual ``r_p = sided(y_k - z_p) / sqrt(sigma_p^2 +
+    sigma_disc^2 + V_k)`` (:func:`mimic_bench.fit_definition.sided`) and ``chi2_p = r_p^2``,
+    ``V_k`` floored at :data:`VARIANCE_FLOOR` as training floors it, under the zero-count rule (a
+    point whose column has no model value has ``chi2_p = +inf`` and is beyond any limit); per
+    statistic, ``chi^2`` per point (the sum over its
     points over their number), the points with ``|r_p| > sigma_limit`` and the masked columns
     without real data (no observed value), judged against the thresholds passed in (D4's
     benchmark thresholds, ``chi^2`` per point at most 1.5 and no point beyond 3 sigma, are the
@@ -259,7 +267,8 @@ def check(
             value = run_value(columns, floored, index[observed.column.label])
             if value.has_value:
                 denominator = observed.sigma**2 + statistic.sigma_disc**2 + value.variance
-                residual = (value.y - observed.value) / math.sqrt(denominator)
+                difference = float(sided(value.y - observed.value, statistic.sense))
+                residual = difference / math.sqrt(denominator)
                 chi2 = residual**2
             else:
                 residual, chi2 = math.nan, math.inf
@@ -277,6 +286,7 @@ def check(
                     residual,
                     chi2,
                     value.floored,
+                    statistic.sense,
                 )
             )
         definition = next(s for s in spec.statistics if s.name == statistic.name)

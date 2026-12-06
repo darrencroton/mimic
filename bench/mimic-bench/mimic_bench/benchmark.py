@@ -352,7 +352,7 @@ from mimic_bench.benchmark_base import (
 from mimic_bench.calibration_spec import CalibrationSpec, load_calibration_spec
 from mimic_bench.component_contracts import canonical_json
 from mimic_bench.extensions import UnlistableDirectoryError, listed_spelling
-from mimic_bench.fit_definition import FitDefinition, load_fit_definition
+from mimic_bench.fit_definition import TWO_SIDED, FitDefinition, load_fit_definition
 from mimic_bench.multi_emulator import load_emulator
 from mimic_bench.posterior import (
     CONSTRAINED_LEVEL,
@@ -369,7 +369,14 @@ from mimic_bench.region import (
     emulator_training,
     read_region_directory,
 )
-from mimic_bench.scoring import Consistency, Score, consistency, score, scoring_code_sha256
+from mimic_bench.scoring import (
+    ONE_SIDED_NOTE,
+    Consistency,
+    Score,
+    consistency,
+    score,
+    scoring_code_sha256,
+)
 from mimic_bench.search import DEFAULT_SEPARATION, DEFAULT_STARTS
 from mimic_bench.searches import (
     SwarmPoint,
@@ -716,7 +723,11 @@ def benchmark_document(
         "substeps": region.substeps,
         "searched": list(names),
         "libraries": {"numpy": np.__version__, "scipy": scipy.__version__},
-        "score_rule": SCORE_NOTE,
+        "score_rule": (
+            f"{SCORE_NOTE}. {ONE_SIDED_NOTE}"
+            if any(statistic.sense != TWO_SIDED for statistic in fit.statistics)
+            else SCORE_NOTE
+        ),
         "best": {
             "seed": next(s.seed for s in swarms if s.best is best),
             **best.as_json(names),

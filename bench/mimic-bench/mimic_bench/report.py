@@ -1235,6 +1235,33 @@ def _figure_name(prefix: str, statistic: str) -> str:
     return f"{prefix}-{re.sub(r'[^A-Za-z0-9_.-]', '_', statistic)}.png"
 
 
+def _limits(
+    w: Writer, entries: Sequence[Record], tag: str, statistic: str | None = None
+) -> list[str]:
+    """The sentence naming each entry that carries ``sense`` (a scored column, or a checked point
+    of ``statistic``), its sense and whether it is satisfied (residual 0) or violated, its residual
+    cited from ``tag``; none without one.
+
+    Raises:
+        ReportError: If a ``sense`` is not ``upper`` or ``lower``.
+    """
+    parts = []
+    for entry in entries:
+        if "sense" not in entry:
+            continue
+        if entry["sense"] not in ("upper", "lower"):
+            raise ReportError(f"{entry.where('sense')}: {entry['sense']!r} is not upper or lower")
+        residual = entry.number("residual")
+        if math.isnan(residual):
+            status = "no model value"
+        else:
+            verdict = "satisfied" if residual == 0 else "violated"
+            status = f"{verdict} (residual {w.n(residual, tag)})"
+        column = f"{statistic or entry['statistic']} {entry['label']}"
+        parts.append(f"{_code(column)} {entry['sense']}, {status}")
+    return [f"Limits (one-sided targets): {'; '.join(parts)}.", ""] if parts else []
+
+
 def _benchmark_section(w: Writer, inputs: Inputs, figures: list[str]) -> None:
     document = inputs.benchmark
     best = document["best"]
@@ -1306,6 +1333,7 @@ def _benchmark_section(w: Writer, inputs: Inputs, figures: list[str]) -> None:
                 for c in breakdown["columns"]
             ],
         )
+        w.add(*_limits(w, breakdown["columns"], "benchmark"))
     if consistency is not None:
         w.add(
             f"Consistency (the run's real values against the cut "
@@ -1474,6 +1502,7 @@ def _check_section(w: Writer, inputs: Inputs, figures: list[str]) -> None:
                 for p in statistic["points"]
             ],
         )
+        w.add(*_limits(w, statistic["points"], "check", statistic["statistic"]))
         name = _figure_name("heldback", statistic["statistic"])
         figures.append(name)
         w.add(

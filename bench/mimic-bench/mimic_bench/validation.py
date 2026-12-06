@@ -52,6 +52,10 @@ the predictive variance ``s^2 = var_emu + nugget + V``:
 * per bin (column): its pairs, missing values, failures (``|z| >= 2``), median predictive sd and
   sharpness.
 
+Every measure is two-sided, whatever ``sense`` a fit statistic declares
+(:func:`mimic_bench.fit_definition.sided`): it measures the emulator at a run's own point, which
+does not depend on how a target is scored.
+
 No threshold is built in. :func:`compute_measures` judges each measure against the
 :class:`Thresholds` a caller passes (the ``emulate`` command passes none, so every pass/fail of a
 measure is None). The judgment of a validation is its *verdict* (:func:`judge`), made when the fit
