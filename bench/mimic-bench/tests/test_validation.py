@@ -1502,6 +1502,12 @@ class TestEmulatorGate(CommandCase):
             self.store, self.EMULATOR, fit or self.judged, status, held_out_set, **changes
         )
 
+    def altered_record(self, changes):
+        """A passing record whose top-level fields ``changes`` replace, after it is written."""
+        path = self.record("pass")
+        path.write_text(json.dumps({**json.loads(path.read_text()), **changes}))
+        return path
+
     def test_a_fit_without_a_block_is_not_judged_and_reads_no_file(self):
         plain = load_fit_definition(self.fit_path, self.spec)
         directory = validation.validation_directory(self.store, self.EMULATOR, plain.identity)
@@ -1594,12 +1600,12 @@ class TestEmulatorGate(CommandCase):
             ("fit identity", {"fit_definition": other_fit}),
             ("status", {"verdict": {"status": "indeterminate"}}),
             ("no verdict", {"verdict": None}),
+            ("marginal", {"verdict": {"status": "pass", "marginal": "false"}}),
             ("NaN", {"measures": {"coverage": math.nan}}),
             ("Infinity", {"measures": {"sharpness": math.inf}}),
         ):
             with self.subTest(label), self.assertRaises(ValidationError) as caught:
-                path = self.record("pass")
-                path.write_text(json.dumps({**json.loads(path.read_text()), **changes}))
+                path = self.altered_record(changes)
                 self.gate()
             self.assertIn(str(path), str(caught.exception))
         path = self.record("pass")
@@ -1625,11 +1631,19 @@ class TestEmulatorGate(CommandCase):
         result = emulator_gate(self.store, identity, self.judged, report=self.lines.append)
         self.assertEqual(result["status"], "passed")
 
-    def test_recorded_verdicts_never_refuses_and_lists_nothing_for_no_records(self):
-        malformed = self.record("pass")
-        malformed.write_text("not json")
+    def test_recorded_verdicts_never_lists_a_record_the_gate_refuses_as_pass(self):
+        for label, changes in (
+            ("held-out set", {"held_out_set": "other"}),
+            ("NaN", {"measures": {"coverage": math.nan}}),
+        ):
+            with self.subTest(label):
+                self.altered_record(changes)
+                [line] = recorded_verdicts(self.store, self.EMULATOR)
+                self.assertIn("not judged", line)
+                self.assertNotIn("pass", line)
+        self.record("pass").write_text("not json")
         [line] = recorded_verdicts(self.store, self.EMULATOR)
-        self.assertTrue(line.endswith("not judged"))
+        self.assertIn("not judged", line)
         self.assertEqual(recorded_verdicts(self.store, "0" * 64), [])
 
 

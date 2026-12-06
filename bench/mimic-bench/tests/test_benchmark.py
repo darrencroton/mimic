@@ -2578,6 +2578,7 @@ class TestBenchmarkGate(BenchmarkCase):
         self.record("fail")  # the same set's record, replaced after the region was written
         status, _, err = self.main(*self.SMALL)
         self.assertEqual(status, 1, err)
+        self.assertIn("b.json fail", err)
         self.assert_nothing_written()
 
     def test_allowing_unvalidated_runs_a_refusal_and_records_the_override(self):

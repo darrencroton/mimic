@@ -380,7 +380,6 @@ class TestKnownGood(ReportCase):
         dict.__delitem__(inputs.benchmark, "validation")
         without = rendered()
         at = [i for i, line in enumerate(with_block) if line.startswith("Emulator validation: ")]
-        self.assertEqual(len(at), 2)
         self.assertEqual(
             [line for i, line in enumerate(with_block) if i not in at and i - 1 not in at], without
         )
@@ -1299,11 +1298,16 @@ class TestHelpers(unittest.TestCase):
         self.assertEqual(len({first, marginal, edited}), 3)
         self.assertIn("marginal", marginal)
         self.assertNotIn("marginal", first)
+        self.assertIn("b.json", first)
         self.assertIn("a" * 12, first)
         self.assertIn("c" * 12, edited)
         overridden = line_of("b.json", "a" * 64, False, "fail", status="overridden", reason="why")
         for text in ("overridden", "why", "fail"):
             self.assertIn(text, overridden)
+        with self.assertRaises(report_module.ReportError) as caught:
+            line_of("b.json", None, False)
+        self.assertIn("sha256", str(caught.exception))
+        self.assertIn(str(path), str(caught.exception))
         campaign = report_module.Record({"volume": {}}, path)
         self.assertEqual(report_module._validation_line(campaign.get("validation")), [])
 

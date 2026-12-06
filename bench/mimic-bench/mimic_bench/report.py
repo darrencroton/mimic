@@ -1009,11 +1009,15 @@ def _validation_line(record: Record | None) -> list[str]:
     """The emulator validation a document records, as one line (empty for a document without it)."""
     if record is None:
         return []
-    found = ", ".join(
-        f"{_code(entry['file'])} {entry['verdict']}"
-        f"{' (marginal)' if entry.flag('marginal') else ''} sha256 {_code(entry['sha256'][:12])}"
-        for entry in record["records"]
-    )
+
+    def described(entry: Record) -> str:
+        digest = entry["sha256"]
+        if not isinstance(digest, str):
+            raise ReportError(f"{entry.where('sha256')}: {digest!r} is not a string")
+        marginal = " (marginal)" if entry.flag("marginal") else ""
+        return f"{_code(entry['file'])} {entry['verdict']}{marginal} sha256 {_code(digest[:12])}"
+
+    found = ", ".join(described(entry) for entry in record["records"])
     reason = f" ({record['reason']})" if "reason" in record else ""
     return [f"Emulator validation: {record['status']}{reason}; records: {found or 'none'}.", ""]
 

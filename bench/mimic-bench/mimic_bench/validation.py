@@ -1017,7 +1017,7 @@ def _gate_record(path: Path, emulator: str, fit_identity: str) -> dict[str, Any]
         ValidationError: If the file is unreadable, not strict JSON (a bare ``NaN`` or
             ``Infinity`` is refused, as the writer refuses them), not a format-2 record of this
             emulator, held-out set (its file name) and fit identity, or its verdict's status is
-            neither ``pass`` nor ``fail``.
+            neither ``pass`` nor ``fail`` or its ``marginal`` is not a JSON boolean.
     """
     try:
         data = path.read_bytes()
@@ -1037,12 +1037,15 @@ def _gate_record(path: Path, emulator: str, fit_identity: str) -> dict[str, Any]
     status = verdict.get("status") if isinstance(verdict, dict) else None
     if status not in ("pass", "fail"):
         raise ValidationError(f"{path}: the verdict's status is {status!r}, not pass or fail")
+    marginal = verdict.get("marginal")
+    if not isinstance(marginal, bool):
+        raise ValidationError(f"{path}: the verdict's marginal is {marginal!r}, not true or false")
     return {
         "set": path.stem,
         "file": path.name,
         "sha256": hashlib.sha256(data).hexdigest(),
         "verdict": status,
-        "marginal": bool(verdict.get("marginal")),
+        "marginal": marginal,
     }
 
 
@@ -1098,17 +1101,16 @@ def emulator_gate(
 
 def recorded_verdicts(store: Path, emulator_id: str) -> list[str]:
     """One line per validation record of an emulator, never refusing: the held-out set, the first
-    12 hex digits of the fit identity (a fit-keyed record) and ``pass``, ``fail`` or ``not
-    judged``. A legacy ``validation-<SET>.json`` has no verdict and is not read."""
+    12 hex digits of the fit identity (a fit-keyed record) and ``pass`` or ``fail``, read by the
+    gate's own checks (:func:`_gate_record`), or ``not judged`` with the reason for a record the
+    gate cannot trust. A legacy ``validation-<SET>.json`` has no verdict and is not read."""
     root = Path(store) / EMULATORS / emulator_id
     lines = []
     for path in sorted(root.glob("validation/*/*.json")):
         try:
-            verdict = json.loads(path.read_bytes()).get("verdict")
-            status = verdict.get("status")
-        except (OSError, ValueError, AttributeError):
-            status = None
-        judged = status if status in ("pass", "fail") else "not judged"
+            judged = _gate_record(path, emulator_id, path.parent.name)["verdict"]
+        except ValidationError as exc:
+            judged = f"not judged ({str(exc).removeprefix(f'{path}: ')})"
         lines.append(f"held-out set {path.stem}, fit {path.parent.name[:12]}: {judged}")
     for path in sorted(root.glob("validation-*.json")):
         lines.append(f"held-out set {path.stem.removeprefix('validation-')}: not judged")

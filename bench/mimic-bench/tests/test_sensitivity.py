@@ -92,6 +92,7 @@ from mimic_bench.training import TrainingData  # noqa: E402
 from test_extensions import FRACTION_FILE  # noqa: E402
 from test_target_kinds import analytic_spec_raw  # noqa: E402
 from test_training import StoreCase  # noqa: E402
+from test_validation import write_gate_record  # noqa: E402
 
 A, B = 7.0, 0.1
 """The Ishigami constants."""
@@ -737,9 +738,8 @@ class TestSensitivityCommand(CommandCase):
         root = self.store / EMULATORS / self.emulator
         failing, passing = "a" * 64, "b" * 64
         for identity, status in ((failing, "fail"), (passing, "pass")):
-            (root / "validation" / identity).mkdir(parents=True)
-            (root / "validation" / identity / "h.json").write_text(
-                json.dumps({"verdict": {"status": status}})
+            write_gate_record(
+                self.store, self.emulator, SimpleNamespace(identity=identity), status, "h"
             )
         (root / "validation-old.json").write_text('{"format_version": 1}')
         before = {path: path.read_bytes() for path in sorted(root.rglob("*.json"))}
