@@ -68,8 +68,9 @@ variance is set to NaN (it is not used); where a value is finite its variance mu
 non-negative, and is floored at :data:`VARIANCE_FLOOR` (output units squared), the number floored
 counted per column.
 
-Support. A column is supported when it is finite in at least :data:`MIN_FINITE_FRACTION` of the
-training rows and its finite values have a standard deviation (population, ddof 0) of at least
+Support. A column is supported when it is finite in at least ``options.min_finite_fraction``
+(:class:`TrainingOptions`, default :data:`MIN_FINITE_FRACTION`) of the training rows and its
+finite values have a standard deviation (population, ddof 0) of at least
 :data:`MIN_STANDARD_DEVIATION`; otherwise it is listed as unsupported with the reason ``sparse``
 (checked first) or ``constant``, never silently dropped. With ``columns=`` a fixed list (a held-out
 set read for a stored emulator's columns), exactly those columns are read, the variance floor
@@ -93,7 +94,10 @@ column labels (:func:`data_sha256`). So a changed column (through ``Y`` and ``V`
 changed it), a changed transform extension file, a bump of the training code version or a changed
 stored value changes it, while none of them changes the reducer-set identity. The version governs
 only the code mapping's part: an edit to one of the three files enters the mapping only through a
-bump, which the bump rule asks for when the edit changes a column.
+bump, which the bump rule asks for when the edit changes a column. The options that differ from
+the defaults (:meth:`TrainingOptions.non_default`) enter the identity document as ``options`` and an
+emulator records them; with every option default the document has no such key, so a default fit's
+identity is what it always was.
 
 Usage:
     with StoreLock(spec.store):
@@ -106,7 +110,7 @@ from __future__ import annotations
 import hashlib
 import json
 import math
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields
 from pathlib import Path
 from typing import Any, Callable, Mapping, Sequence
 
@@ -152,7 +156,7 @@ MIN_STANDARD_DEVIATION = 1e-12
 """The smallest standard deviation of a supported column's finite training values."""
 
 SPARSE = "sparse"
-"""Unsupported: finite in fewer than :data:`MIN_FINITE_FRACTION` of the training rows."""
+"""Unsupported: finite in fewer than ``min_finite_fraction`` of the training rows."""
 
 CONSTANT = "constant"
 """Unsupported: its finite training values vary by less than :data:`MIN_STANDARD_DEVIATION`."""
@@ -176,6 +180,53 @@ class TrainingError(ValueError):
     that differs from the spec's, a statistic without a column transform, an unknown fixed column,
     a run-file template that cannot be used to check the stored runs, no usable run, or usable runs
     of more than one executable. A refused input (exit 1)."""
+
+
+@dataclass(frozen=True)
+class TrainingOptions:
+    """The settings of how training data is read that are not the store's or the spec's.
+
+    Attributes:
+        min_finite_fraction: The fraction of the training rows in which a column must be finite to
+            be supported, in (0, 1] (``--min-finite-fraction``); applied only when no fixed column
+            list is given.
+
+    Raises:
+        TrainingError: If ``min_finite_fraction`` is not a finite number in (0, 1], or is a boolean.
+    """
+
+    min_finite_fraction: float = MIN_FINITE_FRACTION
+
+    def __post_init__(self) -> None:
+        value = self.min_finite_fraction
+        if (
+            isinstance(value, bool)
+            or not isinstance(value, (int, float))
+            or not math.isfinite(value)
+            or not 0 < value <= 1
+        ):
+            raise TrainingError(
+                f"--min-finite-fraction: must be a number in (0, 1], found {value!r}"
+            )
+
+    def non_default(self) -> dict[str, Any]:
+        """The options that differ from the defaults, by name (empty when none does): what the
+        training identity hashes and an emulator records."""
+        return {
+            item.name: getattr(self, item.name)
+            for item in fields(self)
+            if getattr(self, item.name) != item.default
+        }
+
+    @classmethod
+    def from_recorded(cls, recorded: Mapping[str, Any] | None) -> TrainingOptions:
+        """The options of a :meth:`non_default` mapping; None (an emulator that records none) is
+        the defaults."""
+        return cls(**(recorded or {}))
+
+
+DEFAULT_OPTIONS = TrainingOptions()
+"""The default options: every option at its default."""
 
 
 @dataclass(frozen=True)
@@ -256,6 +307,7 @@ class TrainingData:
         executable_sha256: The one executable SHA-256 the rows' runs were made by, as their
             records' ``key_fields`` give it; None when they give none (a record written by hand,
             or data not read from a store).
+        options: The :class:`TrainingOptions` the data was read with.
     """
 
     sets: tuple[str, ...]
@@ -273,6 +325,7 @@ class TrainingData:
     code: Mapping[str, str]
     identity: str
     executable_sha256: str | None = None
+    options: TrainingOptions = DEFAULT_OPTIONS
 
     @property
     def keys(self) -> tuple[str, ...]:
@@ -717,10 +770,18 @@ def data_sha256(
     return digest.hexdigest()
 
 
-def training_identity(reducer_identity: str, code: Mapping[str, str], data: str) -> str:
+def training_identity(
+    reducer_identity: str,
+    code: Mapping[str, str],
+    data: str,
+    options: TrainingOptions = DEFAULT_OPTIONS,
+) -> str:
     """The training identity: the SHA-256 of the canonical JSON of the reducer-set identity, the
-    code files' SHA-256s and the data's SHA-256 (:func:`data_sha256`)."""
+    code files' SHA-256s, the data's SHA-256 (:func:`data_sha256`) and, only when any is not
+    default, the options (:meth:`TrainingOptions.non_default`)."""
     document = {"reducer_set_identity": reducer_identity, "code": dict(code), "data": data}
+    if options.non_default():
+        document["options"] = options.non_default()
     return sha256_bytes(canonical_json(document).encode("utf-8"))
 
 
@@ -741,7 +802,7 @@ def _code_sha256(spec: CalibrationSpec, statistics: Sequence[Statistic]) -> dict
 
 
 def _support(
-    Y: np.ndarray, columns: Sequence[TargetColumn]
+    Y: np.ndarray, columns: Sequence[TargetColumn], min_finite_fraction: float
 ) -> tuple[tuple[bool, ...], tuple[Unsupported, ...]]:
     """Screen each column for support (see the module docstring)."""
     supported = []
@@ -751,7 +812,7 @@ def _support(
         values = Y[:, index]
         finite = values[np.isfinite(values)]
         fraction = finite.size / rows if rows else 0.0
-        if fraction < MIN_FINITE_FRACTION:
+        if fraction < min_finite_fraction:
             reason = SPARSE
         elif float(np.std(finite)) < MIN_STANDARD_DEVIATION:
             reason = CONSTANT
@@ -769,6 +830,7 @@ def training_data(
     sets: Sequence[str],
     *,
     columns: Sequence[tuple[str, str]] | None = None,
+    options: TrainingOptions = DEFAULT_OPTIONS,
 ) -> TrainingData:
     """Read a store's verified runs of the named design sets, reduced under the spec's reducer
     set, as training data (see the module docstring).
@@ -779,6 +841,8 @@ def training_data(
         sets: The design sets, at least one, none repeated.
         columns: A fixed list of ``(statistic, label)`` columns to read, with no support
             screening; None reads every column of every statistic and screens them.
+        options: How the data is read (:class:`TrainingOptions`); a non-default one is part of the
+            training identity.
 
     Returns:
         The :class:`TrainingData`.
@@ -894,11 +958,11 @@ def training_data(
     floored = tuple(int(count) for count in low.sum(axis=0))
     V[low] = VARIANCE_FLOOR
     if requested is None:
-        supported, unsupported = _support(Y, selected)
+        supported, unsupported = _support(Y, selected, options.min_finite_fraction)
     else:
         supported, unsupported = tuple(True for _ in selected), ()
     code = _code_sha256(spec, statistics)
-    identity = training_identity(reducer_identity, code, data_sha256(X, Y, V, selected))
+    identity = training_identity(reducer_identity, code, data_sha256(X, Y, V, selected), options)
     return TrainingData(
         sets=sets,
         inputs=names,
@@ -915,6 +979,7 @@ def training_data(
         code=code,
         identity=identity,
         executable_sha256=executable,
+        options=options,
     )
 
 

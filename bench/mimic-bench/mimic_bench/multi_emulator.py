@@ -120,9 +120,11 @@ from mimic_bench.component_contracts import TargetColumn
 from mimic_bench.environment import environment
 from mimic_bench.store_files import LOCK_NAME, StoreLock, StoreLockedError
 from mimic_bench.training import (
+    MIN_FINITE_FRACTION,
     VARIANCE_FLOOR,
     TrainingData,
     TrainingError,
+    TrainingOptions,
     Unsupported,
     column_id,
     training_data,
@@ -793,8 +795,9 @@ class MultiEmulator:
 
 
 def _training_record(data: TrainingData) -> dict[str, Any]:
-    """What an emulator records of its training data (JSON-able)."""
-    return {
+    """What an emulator records of its training data (JSON-able): ``options`` (the non-default
+    :class:`~mimic_bench.training.TrainingOptions`) only when one is not default."""
+    record = {
         "identity": data.identity,
         "sets": list(data.sets),
         "runs": [{"key": r.key, "set": r.set, "row_id": r.row_id} for r in data.runs],
@@ -805,6 +808,9 @@ def _training_record(data: TrainingData) -> dict[str, Any]:
         ],
         "code": dict(data.code),
     }
+    if data.options.non_default():
+        record["options"] = data.options.non_default()
+    return record
 
 
 def check_calibrate_set(data: TrainingData, calibrate_set: str | None) -> str:
@@ -1239,6 +1245,7 @@ def emulate_command(
     seed: int = 0,
     workers: int = 1,
     calibrate_set: str | None = None,
+    min_finite_fraction: float = MIN_FINITE_FRACTION,
     report: Callable[[str], None] = print,
 ) -> int:
     """Run ``emulate``: read the training data under the store lock, fit with it released, save
@@ -1246,7 +1253,9 @@ def emulate_command(
     the supported and unsupported columns and, per statistic, the variance scales' median, range
     and flag counts. ``calibrate_set`` names the training set the scales are fitted on (None: the
     last of ``sets``); one that is not among ``sets`` is refused once the training data is read,
-    before any column is fitted.
+    before any column is fitted. ``min_finite_fraction`` is the fraction of the training rows in
+    which a column must be finite to be supported (:class:`~mimic_bench.training.TrainingOptions`);
+    a value other than the default is part of the training identity and is recorded.
 
     Returns:
         0 when the emulator is fitted and saved; 2 when SIGINT or SIGTERM ends the wait for the
@@ -1255,12 +1264,14 @@ def emulate_command(
 
     Raises:
         CalibrationSpecError, MetadataError, ExtensionError: If the spec is refused.
-        SobolDesignError, TrainingError: If a set or the training data is refused.
+        SobolDesignError, TrainingError: If a set or the training data is refused, or
+            ``min_finite_fraction`` is not a number in (0, 1].
         EmulatorError: If the settings are refused, ``calibrate_set`` is not a training set or
             no column is supported.
         StoreLockedError: If the store is locked when the training data is read.
     """
     settings = FitSettings(restarts=restarts, seed=seed)
+    options = TrainingOptions(min_finite_fraction=min_finite_fraction)
     if isinstance(workers, bool) or not isinstance(workers, int) or workers < 1:
         raise EmulatorError(f"--workers: must be a positive integer, found {workers!r}")
     spec = load_calibration_spec(Path(spec_path), Path(repo_root))
@@ -1268,13 +1279,14 @@ def emulate_command(
     if not store.is_dir():
         raise TrainingError(f"{store}: the spec's run store does not exist")
     with StoreLock(store):
-        data = training_data(spec, store, sets)
+        data = training_data(spec, store, sets, options=options)
     calibrate_set = check_calibrate_set(data, calibrate_set)
     report(
         f"training: sets {list(data.sets)}, {len(data.runs)} rows from {len(data.keys)} runs, "
         f"{len(data.excluded)} rows excluded, {len(data.inputs)} inputs, "
         f"{len(data.columns)} columns, reducer set {data.reducer_set_identity[:12]}, "
-        f"training identity {data.identity[:12]}"
+        f"training identity {data.identity[:12]}, minimum finite fraction "
+        f"{options.min_finite_fraction}"
     )
     for entry in data.excluded:
         report(f"  excluded {entry.set} {entry.row_id}: {entry.reason}")

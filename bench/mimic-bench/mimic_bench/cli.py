@@ -63,7 +63,7 @@ from mimic_bench.sensitivity import (
 from mimic_bench.statistics import StatisticError
 from mimic_bench.store import RUN_TIMEOUT_S, run_command
 from mimic_bench.store_files import StoreError, StoreLockedError
-from mimic_bench.training import TrainingError
+from mimic_bench.training import MIN_FINITE_FRACTION, TrainingError
 from mimic_bench.validation import ValidationError, check_validation_request, validate_command
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -148,7 +148,13 @@ def _run_run(args: argparse.Namespace) -> int:
         return EXIT_ERROR
 
 
-EMULATE_DEFAULTS = {"restarts": 1, "seed": 0, "workers": 1, "calibrate_set": None}
+EMULATE_DEFAULTS = {
+    "restarts": 1,
+    "seed": 0,
+    "workers": 1,
+    "calibrate_set": None,
+    "min_finite_fraction": MIN_FINITE_FRACTION,
+}
 """The fitting options' defaults (given only with ``--train``; ``calibrate_set`` None is the last
 training set)."""
 
@@ -179,7 +185,8 @@ def emulate_form_error(args: argparse.Namespace) -> str | None:
     """Why the ``emulate`` options are outside its two forms (a refused input), or None.
 
     The forms are ``--train SET[,SET] [--restarts N] [--seed N] [--workers N] [--calibrate-set
-    SET] [--validate SET --fit F]`` and ``--emulator ID --validate SET --fit F``.
+    SET] [--min-finite-fraction F] [--validate SET --fit F]`` and ``--emulator ID --validate SET
+    --fit F``.
     """
     if (args.train is None) == (args.emulator is None):
         return (
@@ -577,6 +584,14 @@ def build_parser() -> argparse.ArgumentParser:
         "--workers",
         type=_count(1),
         help="processes fitting columns (default 1; --train only)",
+    )
+    emulate.add_argument(
+        "--min-finite-fraction",
+        type=float,
+        metavar="F",
+        help="the fraction of training rows in which a column must be finite to be supported, in "
+        "(0, 1] (default 0.95; --train only; a value other than the default changes the training "
+        "identity)",
     )
     emulate.add_argument(
         "--calibrate-set",

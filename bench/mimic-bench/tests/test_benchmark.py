@@ -1353,7 +1353,7 @@ class BenchmarkCase(unittest.TestCase):
         self.current_training = self.FIXTURE_TRAINING
         self.training_reads = []
 
-        def training_now(spec, store, sets):
+        def training_now(spec, store, sets, options=None):
             self.training_reads.append(list(sets))
             return SimpleNamespace(identity=self.current_training, runs=())
 
@@ -2738,9 +2738,9 @@ class TestBenchmarkCommand(BenchmarkCase):
         locked = []
         real = region_module.training_data.side_effect
 
-        def read(spec, store, sets):
+        def read(spec, store, sets, options=None):
             locked.append((Path(store) / LOCK_NAME).exists())
-            return real(spec, store, sets)
+            return real(spec, store, sets, options)
 
         region_module.training_data.side_effect = read
         self.current_training = "2" * 64

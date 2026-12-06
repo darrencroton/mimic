@@ -89,7 +89,13 @@ from mimic_bench.region import (  # noqa: E402
 from mimic_bench.sensitivity import SensitivityError  # noqa: E402
 from mimic_bench.store_designs import store_proposed_design, stored_design
 from mimic_bench.store_files import LOCK_NAME, StoreLock, StoreManifest
-from mimic_bench.training import TrainingData, Unsupported, input_names  # noqa: E402
+from mimic_bench.training import (  # noqa: E402
+    TrainingData,
+    TrainingOptions,
+    Unsupported,
+    input_names,
+    training_data,
+)
 from mimic_bench.validation import NOT_EMULATED, NOT_SUPPORTED  # noqa: E402
 from test_benchmark import BOX, BenchmarkCase  # noqa: E402
 from test_store import InProcessStoreCase as FakeMimicCase  # noqa: E402
@@ -1101,6 +1107,26 @@ class TestRegionCommand(RegionCommandCase):
         self.assertEqual(
             json.loads(path.read_text())["validation"], {"status": "not judged", "records": []}
         )
+
+    def test_an_emulator_fitted_with_a_non_default_fraction_is_re_read_with_it(self):
+        """Fitted with 0.5 it records the option and ``emulator_training`` accepts it; the same
+        sets read with the default options give another identity. The emulator fitted with the
+        default records none and is read as before."""
+        status, out, err = self.main(
+            "--train", "a", "--restarts", "0", "--min-finite-fraction", "0.5"
+        )
+        self.assertEqual(status, 0, err)
+        spec = load_calibration_spec(self.spec_path, self.root)
+        with StoreLock(self.store):
+            plain = load_emulator(self.store, self.emulator_id)
+            emulator = load_emulator(self.store, out.split("emulator ")[1].split()[0])
+            data = emulator_training(spec, self.store, emulator)
+            default = training_data(spec, self.store, ["a"])
+            self.assertNotIn("options", plain.training)
+            self.assertEqual(emulator_training(spec, self.store, plain).options, TrainingOptions())
+        self.assertEqual(emulator.training["options"], {"min_finite_fraction": 0.5})
+        self.assertEqual(data.identity, emulator.training["identity"])
+        self.assertNotEqual(default.identity, emulator.training["identity"])
 
 
 class TestRegionGate(RegionCommandCase):

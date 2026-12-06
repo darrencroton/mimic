@@ -1100,6 +1100,34 @@ class TestEmulateCommand(StoreCase):
         self.assertEqual(status, 1)
         self.assertIn("the spec's run store does not exist", err)
 
+    def test_a_default_fit_records_no_options_and_a_non_default_one_records_them(self):
+        """``_training_record`` of default data has the keys it always had; ``--min-finite-
+        fraction`` is recorded under ``training.options`` and the emulator re-reads as it."""
+        keys = {"identity", "sets", "runs", "keys", "excluded", "code"}
+        self.assertEqual(set(multi_emulator._training_record(self.data())), keys)
+        status, out, err = self.main(
+            "--train", "a,b", "--restarts", "0", "--min-finite-fraction", "0.3"
+        )
+        self.assertEqual(status, 0, err)
+        identity = out.split("emulator ")[1].split()[0]
+        record = json.loads((self.store / EMULATORS / identity / EMULATOR_JSON).read_text())
+        self.assertEqual(record["training"]["options"], {"min_finite_fraction": 0.3})
+        self.assertEqual(set(record["training"]) - {"options"}, keys)
+        self.assertNotIn("dens snap002: sparse", out)
+
+    def test_known_bad_a_refused_fraction_exits_1(self):
+        for value in ("0", "1.2", "nan"):
+            with self.subTest(value=value):
+                status, out, err = self.main("--train", "a", "--min-finite-fraction", value)
+                self.assertEqual(status, 1, err)
+                self.assertIn("--min-finite-fraction", err)
+                self.assertFalse((self.store / EMULATORS).exists())
+
+    def test_known_bad_the_fraction_with_emulator_is_the_form_error(self):
+        status, _, err = self.main("--emulator", "0" * 64, "--min-finite-fraction", "0.5")
+        self.assertEqual(status, 1, err)
+        self.assertIn("--min-finite-fraction only go with --train", err)
+
     def test_known_bad_an_out_of_range_seed_exits_1(self):
         status, _, err = self.main("--train", "a", "--seed", str(2**32))
         self.assertEqual(status, 1)

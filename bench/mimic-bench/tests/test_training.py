@@ -48,9 +48,10 @@ from mimic_bench.code_versions import (  # noqa: E402
     VERSION_KEY,
     code_digests,
 )
-from mimic_bench.component_contracts import target_columns  # noqa: E402
+from mimic_bench.component_contracts import canonical_json, target_columns  # noqa: E402
 from mimic_bench.design import SobolDesignError  # noqa: E402
 from mimic_bench.extensions import ExtensionError  # noqa: E402
+from mimic_bench.provenance import sha256_bytes  # noqa: E402
 from mimic_bench.reduction import reducer_set_identity  # noqa: E402
 from mimic_bench.runfile import parse_template  # noqa: E402
 from mimic_bench.statistic_columns import LOG10E, MEDIAN_EFFICIENCY  # noqa: E402
@@ -63,11 +64,13 @@ from mimic_bench.training import (  # noqa: E402
     NO_RUN,
     VARIANCE_FLOOR,
     TrainingError,
+    TrainingOptions,
     TrainingRun,
     column_id,
     input_names,
     statistic_columns_of,
     training_data,
+    training_identity,
 )
 from test_extensions import FRACTION_FILE, fraction_statistic  # noqa: E402
 from test_reduction import fixture_spec_raw  # noqa: E402
@@ -774,6 +777,69 @@ class TestIdentity(StoreCase):
         self.assertEqual(
             (self.root / COLUMNS_FILE).read_bytes(), (REPO_ROOT / COLUMNS_FILE).read_bytes()
         )
+
+
+class TestMinFiniteFraction(StoreCase):
+    """The support rule's fraction is a setting: it decides the boundary, is validated, and joins
+    the training identity only when it is not the default."""
+
+    def test_the_boundary_of_20_rows(self):
+        """One column finite in 19 of 20 rows (0.95), one in 18 (0.9)."""
+        values = np.arange(20, dtype=float)
+        Y = np.column_stack([values, values])
+        Y[19:, 0] = np.nan
+        Y[18:, 1] = np.nan
+        columns = target_columns(self.spec.statistics[0])[:2]
+        for fraction, expected in (
+            (0.95, [None, training.SPARSE]),
+            (0.9, [None, None]),
+            (1.0, [training.SPARSE, training.SPARSE]),
+        ):
+            with self.subTest(min_finite_fraction=fraction):
+                supported, unsupported = training._support(Y, columns, fraction)
+                self.assertEqual([u.reason for u in unsupported], [r for r in expected if r])
+                self.assertEqual(supported, tuple(r is None for r in expected))
+
+    def test_a_refused_value_names_the_option(self):
+        for value in (0, 1.2, math.nan, "0.5", True):
+            with self.subTest(value=value):
+                with self.assertRaisesRegex(TrainingError, "--min-finite-fraction"):
+                    TrainingOptions(min_finite_fraction=value)
+
+    def test_options_map_to_and_from_the_non_default_record(self):
+        self.assertEqual(TrainingOptions().non_default(), {})
+        self.assertEqual(TrainingOptions.from_recorded(None), TrainingOptions())
+        options = TrainingOptions(min_finite_fraction=0.5)
+        self.assertEqual(options.non_default(), {"min_finite_fraction": 0.5})
+        self.assertEqual(TrainingOptions.from_recorded(options.non_default()), options)
+
+    def test_the_options_join_the_identity_document_only_when_not_default(self):
+        document = {"reducer_set_identity": "r", "code": {"f": "c"}, "data": "d"}
+        default = training_identity("r", {"f": "c"}, "d")
+        self.assertEqual(default, sha256_bytes(canonical_json(document).encode()))
+        changed = training_identity("r", {"f": "c"}, "d", TrainingOptions(0.5))
+        self.assertEqual(
+            changed,
+            sha256_bytes(
+                canonical_json({**document, "options": {"min_finite_fraction": 0.5}}).encode()
+            ),
+        )
+        self.assertNotEqual(changed, default)
+
+    def test_a_non_default_fraction_changes_the_support_and_the_identity(self):
+        """dens snap002 is finite in 1 of 3 rows: sparse by default, past that rule (and constant,
+        its one value) at 0.3."""
+        default = self.data()
+        loose = self.data(options=TrainingOptions(min_finite_fraction=0.3))
+        reasons = [
+            {column_id(u.column): u.reason for u in data.unsupported} for data in (default, loose)
+        ]
+        self.assertEqual(default.options, TrainingOptions())
+        self.assertEqual(reasons[0][("dens", "snap002")], training.SPARSE)
+        self.assertEqual(reasons[1][("dens", "snap002")], training.CONSTANT)
+        self.assertEqual(loose.options.non_default(), {"min_finite_fraction": 0.3})
+        self.assertNotEqual(loose.identity, default.identity)
+        self.assertEqual(self.data().identity, default.identity)
 
 
 PLANNED_TEMPLATE = """\

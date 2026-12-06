@@ -156,7 +156,7 @@ from mimic_bench.store_designs import (
     store_proposed_design,
 )
 from mimic_bench.store_files import DESIGNS, StoreLock, StoreManifest, write_atomic
-from mimic_bench.training import TrainingData, column_id, training_data
+from mimic_bench.training import TrainingData, TrainingOptions, column_id, training_data
 from mimic_bench.validation import (
     NOT_EMULATED,
     NOT_SUPPORTED,
@@ -838,7 +838,8 @@ def region(
 
 def emulator_training(spec: CalibrationSpec, store: Path, emulator: Any) -> TrainingData:
     """Re-read an emulator's training data from its recorded sets (the caller holds the store
-    lock), refusing it unless its training identity equals the emulator's recorded one.
+    lock) with the options it recorded (the defaults when it records none), refusing it unless its
+    training identity equals the emulator's recorded one.
 
     Raises:
         SensitivityError: If the emulator was fitted under another reducer set, or its inputs are
@@ -853,7 +854,8 @@ def emulator_training(spec: CalibrationSpec, store: Path, emulator: Any) -> Trai
     recorded = record.get("identity") if isinstance(record, Mapping) else None
     if not sets or not isinstance(recorded, str):
         raise RegionError(f"emulator {emulator.identity}: records no training sets and identity")
-    data = training_data(spec, Path(store), list(sets))
+    options = TrainingOptions.from_recorded(record.get("options"))
+    data = training_data(spec, Path(store), list(sets), options=options)
     if data.identity != recorded:
         runs = record.get("runs")
         if (
