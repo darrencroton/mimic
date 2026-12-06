@@ -707,7 +707,7 @@ def benchmark_document(
                 "converged": convergence["converged"],
                 "draws_short": convergence["draws_short"],
                 "shortfall": [
-                    {"name": entry["name"], "kinds": entry["kinds"]}
+                    {"name": entry["name"], "kinds": entry.get("kinds")}
                     for entry in convergence["shortfall"]
                 ],
             },

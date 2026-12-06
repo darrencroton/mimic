@@ -1069,7 +1069,14 @@ class TestVerdict(unittest.TestCase):
         return benchmark_verdict(agreed, null, list(constrained), label)
 
     def test_known_good_an_agreement_the_null_does_not_share_is_not_vacuous(self):
-        verdict = self.verdict([10.0, 11.0], [10.0, 20.0])
+        """Three searches whose bests (5.0, 5.1, 5.2) agree and whose start-batch bests (6, 12, 8)
+        spread 6 against 2 + 0.05 x 6 = 2.3: the null's scores differ."""
+        swarms = [swarm_run([6.0, 9.0], 5.0), swarm_run([12.0, 13.0], 5.1), swarm_run([8.0], 5.2)]
+        agreed = agreement(swarms, self.SUMMARY, ["A"])
+        null = null_agreement(swarms, self.SUMMARY, ["A"])
+        self.assertTrue(agreed.agree)
+        self.assertFalse(null.scores_agree)
+        verdict = benchmark_verdict(agreed, null, ["A"], CONSISTENT)
         self.assertEqual(verdict["searches"], "agree")
         self.assertEqual(verdict["differ"], [])
         self.assertFalse(verdict["vacuous"])
@@ -2046,15 +2053,19 @@ class TestBenchmarkCommand(BenchmarkCase):
         )
 
     def test_an_unconverged_posterior_is_recorded_not_refused_and_a_disagreement_exits_0(self):
-        """A posterior short of its draws and of Alpha's convergence: the benchmark runs, records
-        both and prints the not-converged line. With both thresholds zero the searches' scores
-        differ, a verdict of disagreement, and the exit status is still 0."""
+        """A posterior short of its draws and of Alpha's and Gamma's convergence (Gamma's entry as
+        an older posterior wrote it, without ``kinds``, recorded as null): the benchmark runs,
+        records them and prints the not-converged line. With both thresholds zero the searches'
+        scores differ, a verdict of disagreement, and the exit status is still 0."""
 
         def unconverged(document):
             document["convergence"] = {
                 "converged": False,
                 "draws_short": True,
-                "shortfall": [{"name": "Alpha", "reason": "ess", "kinds": ["ess"]}],
+                "shortfall": [
+                    {"name": "Alpha", "reason": "ess", "kinds": ["ess"]},
+                    {"name": "Gamma", "reason": "ess below its target"},
+                ],
             }
 
         directory = self.rewrite_posterior("unconverged", unconverged)
@@ -2069,13 +2080,17 @@ class TestBenchmarkCommand(BenchmarkCase):
             {
                 "converged": False,
                 "draws_short": True,
-                "shortfall": [{"name": "Alpha", "kinds": ["ess"]}],
+                "shortfall": [
+                    {"name": "Alpha", "kinds": ["ess"]},
+                    {"name": "Gamma", "kinds": None},
+                ],
             },
         )
         line = [line for line in out.splitlines() if line.startswith("posterior:")]
         self.assertEqual(len(line), 1)
         self.assertIn("not converged", line[0])
-        self.assertTrue("Alpha" in line[0] and "too few draws" in line[0], line[0])
+        for text in ("Alpha", "Gamma", "too few draws"):
+            self.assertIn(text, line[0])
         self.assertEqual(document["verdict"]["searches"], "disagree")
         self.assertEqual(document["agreement"]["agree"], False)
 

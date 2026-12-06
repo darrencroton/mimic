@@ -1260,12 +1260,15 @@ def _benchmark_section(w: Writer, inputs: Inputs, figures: list[str]) -> None:
         "",
     )
     verdict, null = document.get("verdict"), agreement.get("null")
+    if null is not None and not isinstance(null, Record):
+        raise ReportError(f"{agreement.where('null')}: {null!r} is not an object")
     if verdict is not None and null is not None:
+        best_scores = _records(null["best_scores"], null.where("best_scores"))
         differ = _records(verdict["differ"], verdict.where("differ"))
         reason = verdict["vacuous_reason"]
         w.add(
             "Null control (the same rule on each search's start-batch best): best scores "
-            + ", ".join(w.n(v, "benchmark") for v in null["best_scores"])
+            + ", ".join(w.n(v, "benchmark") for v in best_scores)
             + f"; spread {w.n(null['spread'], 'benchmark')} against "
             f"{w.n(null['allowed'], 'benchmark')}: the null's scores agree "
             f"{w.flag(null, 'scores_agree')}. Verdict: the searches {_code(verdict['searches'])}"

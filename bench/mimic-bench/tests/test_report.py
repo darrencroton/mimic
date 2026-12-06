@@ -1008,6 +1008,27 @@ class TestRefusals(ReportCase):
         self.assertIn("best.on_face", err)
         self.assertFalse(out.exists())
 
+    def test_known_bad_a_malformed_null_control_is_refused(self):
+        """``agreement.null`` that is not an object, or whose ``best_scores`` is not a list, is
+        refused, exit 1, naming the field; nothing is written."""
+        cases = {
+            "agreement.null": lambda null: False,
+            "agreement.null.best_scores": lambda null: {**null, "best_scores": 6.84},
+        }
+        for field, malformed in cases.items():
+            with self.subTest(field):
+                document = self.json_of(self.benchmark)
+                document["agreement"]["null"] = malformed(document["agreement"]["null"])
+                path = tmp_path(self) / "benchmark.json"
+                path.write_text(json.dumps(document, indent=2) + "\n")
+                out = tmp_path(self) / "report"
+                status, _, err = self.report_main(
+                    out, "--region", str(self.region), "--benchmark", str(path)
+                )
+                self.assertEqual(status, 1, err)
+                self.assertIn(field, err)
+                self.assertFalse(out.exists())
+
     def region_copy(self, name: str, change=None, chain=None) -> Path:
         """A copy of the region directory whose ``posterior.json`` is changed by ``change`` (a
         function of its document) and, with ``chain``, whose draws are ``chain`` (``posterior.json``
