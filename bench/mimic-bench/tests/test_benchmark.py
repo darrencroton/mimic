@@ -2740,7 +2740,7 @@ class TestBenchmarkCommand(BenchmarkCase):
 
         def read(spec, store, sets, options=None):
             locked.append((Path(store) / LOCK_NAME).exists())
-            return real(spec, store, sets, options)
+            return real(spec, store, sets, options=options)
 
         region_module.training_data.side_effect = read
         self.current_training = "2" * 64

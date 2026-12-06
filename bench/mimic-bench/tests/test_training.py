@@ -801,7 +801,7 @@ class TestMinFiniteFraction(StoreCase):
                 self.assertEqual(supported, tuple(r is None for r in expected))
 
     def test_a_refused_value_names_the_option(self):
-        for value in (0, 1.2, math.nan, "0.5", True):
+        for value in (0, 1.2, math.nan, 10**350, "0.5", True):
             with self.subTest(value=value):
                 with self.assertRaisesRegex(TrainingError, "--min-finite-fraction"):
                     TrainingOptions(min_finite_fraction=value)
@@ -812,6 +812,14 @@ class TestMinFiniteFraction(StoreCase):
         options = TrainingOptions(min_finite_fraction=0.5)
         self.assertEqual(options.non_default(), {"min_finite_fraction": 0.5})
         self.assertEqual(TrainingOptions.from_recorded(options.non_default()), options)
+
+    def test_one_and_one_point_zero_are_one_setting(self):
+        whole, real = TrainingOptions(1), TrainingOptions(1.0)
+        self.assertIsInstance(whole.min_finite_fraction, float)
+        self.assertEqual(whole.non_default(), real.non_default())
+        self.assertEqual(
+            training_identity("r", {}, "d", whole), training_identity("r", {}, "d", real)
+        )
 
     def test_the_options_join_the_identity_document_only_when_not_default(self):
         document = {"reducer_set_identity": "r", "code": {"f": "c"}, "data": "d"}

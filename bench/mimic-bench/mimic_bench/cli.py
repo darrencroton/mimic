@@ -479,6 +479,15 @@ def _count(minimum: int) -> Callable[[str], int]:
     return parse
 
 
+def _number_or_text(text: str) -> float | str:
+    """An argparse type: numeric text as a float, any other text unchanged, so the command that
+    uses the value refuses it as a refused input (exit 1) rather than as a usage mistake."""
+    try:
+        return float(text)
+    except ValueError:
+        return text
+
+
 def _store_path(text: str) -> str:
     """The ``--store`` value: any non-empty text."""
     if not text:
@@ -587,7 +596,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     emulate.add_argument(
         "--min-finite-fraction",
-        type=float,
+        type=_number_or_text,
         metavar="F",
         help="the fraction of training rows in which a column must be finite to be supported, in "
         "(0, 1] (default 0.95; --train only; a value other than the default changes the training "

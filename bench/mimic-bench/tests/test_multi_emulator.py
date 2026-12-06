@@ -1116,7 +1116,7 @@ class TestEmulateCommand(StoreCase):
         self.assertNotIn("dens snap002: sparse", out)
 
     def test_known_bad_a_refused_fraction_exits_1(self):
-        for value in ("0", "1.2", "nan"):
+        for value in ("0", "1.2", "nan", "abc"):
             with self.subTest(value=value):
                 status, out, err = self.main("--train", "a", "--min-finite-fraction", value)
                 self.assertEqual(status, 1, err)
@@ -1124,9 +1124,11 @@ class TestEmulateCommand(StoreCase):
                 self.assertFalse((self.store / EMULATORS).exists())
 
     def test_known_bad_the_fraction_with_emulator_is_the_form_error(self):
-        status, _, err = self.main("--emulator", "0" * 64, "--min-finite-fraction", "0.5")
-        self.assertEqual(status, 1, err)
-        self.assertIn("--min-finite-fraction only go with --train", err)
+        for value in ("0.5", "abc"):
+            with self.subTest(value=value):
+                status, _, err = self.main("--emulator", "0" * 64, "--min-finite-fraction", value)
+                self.assertEqual(status, 1, err)
+                self.assertIn("--min-finite-fraction only go with --train", err)
 
     def test_known_bad_an_out_of_range_seed_exits_1(self):
         status, _, err = self.main("--train", "a", "--seed", str(2**32))

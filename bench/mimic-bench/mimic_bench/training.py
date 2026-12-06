@@ -188,26 +188,25 @@ class TrainingOptions:
 
     Attributes:
         min_finite_fraction: The fraction of the training rows in which a column must be finite to
-            be supported, in (0, 1] (``--min-finite-fraction``); applied only when no fixed column
-            list is given.
+            be supported, in (0, 1] (``--min-finite-fraction``), stored as a float so that 1 and
+            1.0 are one setting; applied only when no fixed column list is given.
 
     Raises:
-        TrainingError: If ``min_finite_fraction`` is not a finite number in (0, 1], or is a boolean.
+        TrainingError: If ``min_finite_fraction`` is not a number in (0, 1] (NaN, infinity and a
+            boolean included).
     """
 
     min_finite_fraction: float = MIN_FINITE_FRACTION
 
     def __post_init__(self) -> None:
         value = self.min_finite_fraction
-        if (
-            isinstance(value, bool)
-            or not isinstance(value, (int, float))
-            or not math.isfinite(value)
-            or not 0 < value <= 1
-        ):
+        # The range check compares the original value (a huge int, NaN and infinity all fail it),
+        # so nothing is converted to float before it is known to be in range.
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or not 0 < value <= 1:
             raise TrainingError(
                 f"--min-finite-fraction: must be a number in (0, 1], found {value!r}"
             )
+        object.__setattr__(self, "min_finite_fraction", float(value))
 
     def non_default(self) -> dict[str, Any]:
         """The options that differ from the defaults, by name (empty when none does): what the
