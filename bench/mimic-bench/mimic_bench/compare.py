@@ -178,6 +178,14 @@ def paired_volume(a: np.ndarray, b: np.ndarray) -> dict[str, Any]:
 
 _PAIRED = ("jaccard", "only_a", "only_b", "difference")
 
+BOXES = ("spec_box", "box")
+"""The two boxes of a confirmation: the spec's and the one the best point was re-run on."""
+
+BOX_FIELDS = ("first_file", "last_file", "n_files", "total_files", "volume_mpc3_h3")
+"""What a confirmation records of a box (the fields it lacks are left out): a confirmation is
+differenced with another only when every one of them is equal, since a file range of another
+simulation covers another volume."""
+
 
 def _counts(inputs: Inputs) -> np.ndarray:
     """The region's non-implausible counts per pair cell.
@@ -521,7 +529,7 @@ def compare_confirmations(a: Inputs, b: Inputs) -> dict[str, Any]:
     tags = (_tag(A, "confirm"), _tag(B, "confirm"))
     rules = [i.confirm.get("rule_version", 1) for i in (a, b)]
     boxes = [
-        {k: [i.confirm[k]["first_file"], i.confirm[k]["last_file"]] for k in ("spec_box", "box")}
+        {k: {f: i.confirm[k][f] for f in BOX_FIELDS if f in i.confirm[k]} for k in BOXES}
         for i in (a, b)
     ]
     same = rules[0] == rules[1] and boxes[0] == boxes[1]
@@ -896,7 +904,12 @@ def compare_markdown(document: Mapping[str, Any]) -> str:
         same = rules["same"] and boxes["same"]
 
         def files(side: str) -> str:
-            return ", ".join(f"{k} {_cell(v[0])} to {_cell(v[1])}" for k, v in boxes[side].items())
+            return ", ".join(
+                f"{k} {_cell(v.get('first_file'))} to {_cell(v.get('last_file'))} (volume "
+                f"{_cell(v.get('volume_mpc3_h3'))}, {_cell(v.get('n_files'))} of "
+                f"{_cell(v.get('total_files'))} files)"
+                for k, v in boxes[side].items()
+            )
 
         lines += [
             "## Confirmations",

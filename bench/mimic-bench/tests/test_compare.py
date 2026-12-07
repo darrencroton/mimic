@@ -459,6 +459,33 @@ class TestOtherOutputs(CompareCase):
             self.assertIsNone(row["largest_sigma_difference"]["value"])
             self.assertIsNotNone(row["column_a"])
 
+    def test_confirmations_of_equal_file_ranges_and_other_volumes_give_no_differences(self):
+        """Tree files 0 to 511 of another simulation cover another volume: the boxes are not the
+        same box, however equal their file ranges."""
+
+        def smaller(document):
+            document["box"]["volume_mpc3_h3"] /= 8
+
+        other = self.edited("confirm.json", self.confirm, smaller)
+        arguments = self.everything()
+        arguments[arguments.index("--b-confirm") + 1] = str(other)
+        out = tmp_path(self) / "compare"
+        status, _, err = self.compare(out, *arguments)
+        self.assertEqual(status, 0, err)
+        confirmations = self.document(out)["confirmations"]
+        a_box, b_box = (confirmations["boxes"][s]["box"] for s in "ab")
+        self.assertEqual(
+            (a_box["first_file"]["value"], a_box["last_file"]["value"]),
+            (b_box["first_file"]["value"], b_box["last_file"]["value"]),
+        )
+        self.assertEqual(b_box["volume_mpc3_h3"]["value"], a_box["volume_mpc3_h3"]["value"] / 8)
+        self.assertEqual(
+            (confirmations["rules"]["same"], confirmations["boxes"]["same"]), (True, False)
+        )
+        for row in confirmations["statistics"]:
+            self.assertIsNotNone(row["largest_sigma_b"]["value"])
+            self.assertIsNone(row["largest_sigma_difference"]["value"])
+
     def test_checks_of_other_limits_keep_the_chi_squared_difference_only(self):
         other = self.edited(
             "check.json",
