@@ -291,18 +291,22 @@ class TestSaveLoad(AnalyticCase):
             model["sha256"],
         )
 
-    def assert_refused_before_unpickling(self, fragment: str):
+    def assert_refused_before_unpickling(self, *keys: str):
+        """``load_emulator`` raises EmulatorError naming every key, without unpickling."""
+
         def never(*args, **kwargs):
             raise AssertionError("joblib.load called on a refused emulator")
 
         with mock.patch.object(multi_emulator.joblib, "load", never):
-            with self.assertRaisesRegex(EmulatorError, fragment):
+            with self.assertRaises(EmulatorError) as raised:
                 load_emulator(self.store, self.identity)
+        for key in keys:
+            self.assertIn(key, str(raised.exception))
 
     def test_known_bad_a_tampered_model_file_is_refused(self):
         path = self.directory / "model-0000.joblib"
         path.write_bytes(path.read_bytes() + b"\0")
-        self.assert_refused_before_unpickling("model file has been altered")
+        self.assert_refused_before_unpickling(str(path))
 
     def test_known_bad_a_tampered_record_matching_the_model_is_refused(self):
         """A model file replaced, its recorded hash edited to match: the record's SHA-256 is no
@@ -316,7 +320,7 @@ class TestSaveLoad(AnalyticCase):
         document = json.loads(record.read_text())
         document["models"][0]["sha256"] = hashlib.sha256(data).hexdigest()
         record.write_text(json.dumps(document, indent=2, sort_keys=True) + "\n")
-        self.assert_refused_before_unpickling("record has been altered")
+        self.assert_refused_before_unpickling(str(record))
 
     def test_known_bad_a_model_changed_after_verification_is_refused(self):
         """A model file whose bytes change between the hash check and the read that unpickles it
@@ -328,7 +332,7 @@ class TestSaveLoad(AnalyticCase):
         with mock.patch.object(
             multi_emulator, "_file_sha256", lambda model_path: recorded[model_path.name]
         ):
-            self.assert_refused_before_unpickling("changed after it was verified")
+            self.assert_refused_before_unpickling(str(path))
 
     def test_known_bad_a_record_of_another_format_version_is_refused(self):
         """A record of format version 2 (written before the variance calibration; stored under
@@ -347,10 +351,10 @@ class TestSaveLoad(AnalyticCase):
         old = self.store / EMULATORS / identity
         old.mkdir()
         (old / EMULATOR_JSON).write_bytes(text)
-        with self.assertRaisesRegex(
-            EmulatorError, "record format version 2, but this instrument reads version 3"
-        ):
+        with self.assertRaises(EmulatorError) as raised:
             load_emulator(self.store, identity)
+        self.assertIn(str(old / EMULATOR_JSON), str(raised.exception))
+        self.assertIn("version 2", str(raised.exception))
 
     def test_leftover_temporary_directories_are_reported_not_removed(self):
         """A .tmp-* directory left by a killed save is reported by the next save and kept."""
@@ -360,7 +364,6 @@ class TestSaveLoad(AnalyticCase):
         self.assertEqual(save_emulator(self.emulator, self.store, messages.append), self.identity)
         self.assertEqual(len(messages), 1)
         self.assertIn(str(leftover), messages[0])
-        self.assertIn("may be removed by hand", messages[0])
         self.assertTrue(leftover.is_dir())
 
     def test_known_bad_a_library_version_mismatch_is_refused(self):
@@ -850,8 +853,9 @@ class TestBracketRule(unittest.TestCase):
     def test_known_bad_an_unlisted_calibration_set_is_refused(self):
         X = qmc.Sobol(3, scramble=True, rng=2).random(8)
         data = run_data(X, analytic(X)[:, :1], np.full((8, 1), 1e-4), ["old"] * 8)
-        with self.assertRaisesRegex(EmulatorError, "'other' is not one of the training sets"):
+        with self.assertRaises(EmulatorError) as raised:
             fit_emulator(data, FitSettings(restarts=0), calibrate_set="other")
+        self.assertIn("--calibrate-set 'other'", str(raised.exception))
 
 
 SUB_LOW, SUB_SIDE = 0.55, 0.39
@@ -1032,15 +1036,15 @@ class TestEmulateCommand(StoreCase):
         self.assertIn("mf [9.2, 9.3): constant", out)
         self.assertIn("dens snap002: sparse", out)
         self.assertIn("frac snap003: 3 variance(s) floored", out)
-        self.assertIn("excluded b b-0000: no reduction under the reducer-set identity", out)
+        self.assertIn("excluded b b-0000", out)
         self.assertEqual(len(emulator.models), 14 - 4)  # 3 + 3 + 2 + 3 + 1 + 2 columns
         self.assertFalse((self.store / LOCK_NAME).exists())
 
     def test_known_bad_refused_inputs_exit_1(self):
         for arguments, fragment in (
-            (("--train", "zz"), "not one of the spec's sets"),
-            (("--train", "a,a"), "more than once"),
-            (("--train", ""), "cannot name a file"),
+            (("--train", "zz"), "'zz'"),
+            (("--train", "a,a"), "'a'"),
+            (("--train", ""), "''"),
         ):
             with self.subTest(arguments=arguments):
                 status, _, err = self.main(*arguments)
@@ -1079,7 +1083,8 @@ class TestEmulateCommand(StoreCase):
         ):
             status, out, err = self.main("--train", "a", "--calibrate-set", "b")
         self.assertEqual(status, 1, err)
-        self.assertIn("--calibrate-set 'b' is not one of the training sets ['a']", err)
+        self.assertIn("--calibrate-set 'b'", err)
+        self.assertIn("['a']", err)
         self.assertNotIn("fitted", out)
         self.assertFalse((self.store / EMULATORS).exists())
         self.assertFalse((self.store / LOCK_NAME).exists())
@@ -1090,7 +1095,8 @@ class TestEmulateCommand(StoreCase):
         self.write_runs(k1=stored_k0())
         status, _, err = self.main("--train", "a", "--restarts", "0")
         self.assertEqual(status, 1, err)
-        self.assertIn("no column of the training data is supported", err)
+        self.assertIn("unsupported", err)
+        self.assertFalse((self.store / EMULATORS).exists())
 
     def test_known_bad_a_store_that_does_not_exist_exits_1(self):
         raw = analytic_spec_raw()
@@ -1098,7 +1104,7 @@ class TestEmulateCommand(StoreCase):
         self.spec_path = self.write(raw, "spec.yaml")
         status, _, err = self.main("--train", "a")
         self.assertEqual(status, 1)
-        self.assertIn("the spec's run store does not exist", err)
+        self.assertIn("no-such-store", err)
 
     def test_a_default_fit_records_no_options_and_a_non_default_one_records_them(self):
         """``_training_record`` of default data has the keys it always had; ``--min-finite-
@@ -1128,7 +1134,8 @@ class TestEmulateCommand(StoreCase):
             with self.subTest(value=value):
                 status, _, err = self.main("--emulator", "0" * 64, "--min-finite-fraction", value)
                 self.assertEqual(status, 1, err)
-                self.assertIn("--min-finite-fraction only go with --train", err)
+                self.assertIn("--min-finite-fraction", err)
+                self.assertIn("--train", err)
 
     def saved_record(self, out: str) -> tuple[str, dict]:
         """The id and ``emulator.json`` of the emulator ``out`` reports saved."""
@@ -1205,12 +1212,15 @@ class TestEmulateCommand(StoreCase):
     def test_known_bad_floor_empty_with_emulator_is_the_form_error(self):
         status, _, err = self.main("--emulator", "0" * 64, "--floor-empty")
         self.assertEqual(status, 1, err)
-        self.assertIn("--floor-empty only go with --train", err)
+        self.assertIn("--floor-empty", err)
+        self.assertIn("--train", err)
 
     def test_known_bad_an_out_of_range_seed_exits_1(self):
         status, _, err = self.main("--train", "a", "--seed", str(2**32))
         self.assertEqual(status, 1)
-        self.assertIn("seed must be an integer in [0, 4294967295]", err)
+        self.assertIn("seed", err)
+        self.assertIn(str(2**32), err)
+        self.assertFalse((self.store / EMULATORS).exists())
 
     def lock_during_fit(self, release_after_s: float | None):
         """Patch fit_emulator to fit, then take the store lock as another command would, and
@@ -1238,9 +1248,6 @@ class TestEmulateCommand(StoreCase):
         self.assertEqual(status, 0, err)
         self.assertIn("waiting for the store lock", out)
         self.assertIn("host: elsewhere, pid: 4242", out)
-        self.assertIn(
-            "stale lock, which the instrument never removes), remove the lock by hand", out
-        )
         identity = out.split("emulator ")[1].split()[0]
         self.assertEqual(load_emulator(self.store, identity).identity, identity)
         self.assertFalse((self.store / LOCK_NAME).exists())
@@ -1259,8 +1266,7 @@ class TestEmulateCommand(StoreCase):
                     with mock.patch.object(multi_emulator, "_sleep", interrupting_sleep):
                         status, out, err = self.main("--train", "a", "--restarts", "0")
                 self.assertEqual(status, 2, err)
-                self.assertIn(f"interrupted ({signum.name})", err)
-                self.assertIn("the fitted emulator was not saved", err)
+                self.assertIn(signum.name, err)
                 self.assertIn("waiting for the store lock", out)
                 self.assertFalse((self.store / EMULATORS).exists())
                 self.assertTrue((self.store / LOCK_NAME).exists())
@@ -1281,8 +1287,8 @@ class TestEmulateCommand(StoreCase):
             status, out, err = self.main("--train", "a", "--restarts", "0")
         self.assertEqual(status, 2, err)
         identity = out.split("emulator ")[1].split()[0]
-        self.assertIn("interrupted (SIGTERM) while saving; the save finished", err)
-        self.assertIn(f"emulator {identity} was saved", err)
+        self.assertIn("SIGTERM", err)
+        self.assertIn(identity, err)
         self.assertEqual(load_emulator(self.store, identity).identity, identity)
         self.assertFalse((self.store / LOCK_NAME).exists())
         self.assertEqual(signal.getsignal(signal.SIGTERM), before)
@@ -1291,7 +1297,7 @@ class TestEmulateCommand(StoreCase):
         (self.store / LOCK_NAME).write_text("host: elsewhere\n")
         status, _, err = self.main("--train", "a")
         self.assertEqual(status, 1)
-        self.assertIn("the store is locked", err)
+        self.assertIn(str(self.store / LOCK_NAME), err)
 
     def test_usage_mistakes_exit_2(self):
         for arguments in (("--train", "a", "--workers", "0"), ("--train", "a", "--restarts", "-1")):

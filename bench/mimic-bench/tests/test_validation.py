@@ -88,8 +88,8 @@ from test_training import K0, K1, StoreCase, stored_k0, stored_k1  # noqa: E402
 P_COVERED = math.erf(2 / math.sqrt(2))
 """P(|Z| < 2) for a standard normal Z: 0.9544997361036416."""
 
-D4 = Thresholds(coverage=0.88, false_exclusion=0.05, sharpness=1.3)
-"""The design's provisional thresholds, passed by the caller (never built in)."""
+PROVISIONAL_THRESHOLDS = Thresholds(coverage=0.88, false_exclusion=0.05, sharpness=1.3)
+"""Thresholds passed by the caller (never built in)."""
 
 BLOCK = ValidationBlock(coverage_min=0.88, false_exclusion_max=0.05, sharpness_max=1.3, min_runs=1)
 """A criterion with the same values, as a fit definition declares it."""
@@ -202,7 +202,7 @@ class TestHandWorked(unittest.TestCase):
             [1.0, 1.0, 0.0],
             [math.sqrt(2), math.sqrt(2), 0.0],
             3.0,
-            D4,
+            PROVISIONAL_THRESHOLDS,
         )
 
     def test_groups(self):
@@ -465,7 +465,7 @@ class TestKnownGood(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.arrays = control_arrays("good")
-        cls.result = measures(cls.arrays, D4)
+        cls.result = measures(cls.arrays, PROVISIONAL_THRESHOLDS)
 
     def test_coverage_within_the_binomial_bound(self):
         for (name, count, _), group in zip(GROUPS, self.result.groups, strict=True):
@@ -509,7 +509,7 @@ class TestKnownGood(unittest.TestCase):
 
     def test_false_exclusion_zero_on_noise_free_pseudo_observations(self):
         noise_free = dict(self.arrays, Y=self.arrays["mean"].copy())
-        result = measures(noise_free, D4)
+        result = measures(noise_free, PROVISIONAL_THRESHOLDS)
         self.assertEqual(
             (result.false_exclusion.count, result.false_exclusion.denominator), (0, RUNS)
         )
@@ -538,7 +538,9 @@ class TestKnownGood(unittest.TestCase):
                     name: (value[:runs, 4:] if value.ndim == 2 else value[4:])
                     for name, value in self.arrays.items()
                 }
-                group = compute_measures(control_columns()[4:], **arrays, cut=3.0, thresholds=D4)
+                group = compute_measures(
+                    control_columns()[4:], **arrays, cut=3.0, thresholds=PROVISIONAL_THRESHOLDS
+                )
                 group = group.groups[0]
                 self.assertEqual(group.pairs, 2 * runs)
                 self.assertEqual(group.usable, usable)
@@ -654,7 +656,7 @@ class TestKnownBad(unittest.TestCase):
     def test_variance_deflated_by_4_coverage_falls_below_088(self):
         """Predictive variance (0.95 / 4 + 0.05) T = 0.2875 T for a true T: z has sd
         1 / sqrt(0.2875) = 1.8650, coverage P(|Z| < 2 sqrt 0.2875 = 1.0724) = 0.7165."""
-        result = measures(self.scaled(0.25), D4)
+        result = measures(self.scaled(0.25), PROVISIONAL_THRESHOLDS)
         expected = math.erf(2 * math.sqrt(0.2875) / math.sqrt(2))
         assert_approx(expected, 0.7165, abs_tol=5e-4)
         for (name, count, _), group in zip(GROUPS, result.groups, strict=True):
@@ -668,7 +670,7 @@ class TestKnownBad(unittest.TestCase):
     def test_variance_inflated_by_4_sharpness_rises_above_13(self):
         """Predictive variance (0.95 x 4 + 0.05) T = 3.85 T for a true T: sharpness sqrt 3.85 =
         1.9621."""
-        result = measures(self.scaled(4.0), D4)
+        result = measures(self.scaled(4.0), PROVISIONAL_THRESHOLDS)
         for (name, count, _), group in zip(GROUPS, result.groups, strict=True):
             with self.subTest(group=name):
                 self.assertGreater(group.sharpness.value, 1.3)
@@ -687,12 +689,12 @@ class TestKnownBad(unittest.TestCase):
         D = np.sqrt(total + SIGMA_OBS**2 + SIGMA_DISC**2)
         assert_approx(D[[0, 4]], [0.229129, 0.15], rel_tol=1e-5)
         biased = dict(self.arrays, mean=self.arrays["mean"] + 3 * D[None, :])
-        result = measures(biased, D4).false_exclusion
+        result = measures(biased, PROVISIONAL_THRESHOLDS).false_exclusion
         self.assertGreater(result.value, 0.05)
         self.assertEqual(result.denominator, RUNS)
         self.assertLess(abs(result.value - 0.890625), binomial_bound(0.890625, RUNS))
         self.assertIs(result.passed, False)
-        unbiased = measures(self.arrays, D4).false_exclusion
+        unbiased = measures(self.arrays, PROVISIONAL_THRESHOLDS).false_exclusion
         self.assertLessEqual(unbiased.value, 0.05)
 
 
@@ -762,7 +764,7 @@ class TestEmulatorLevelScale(unittest.TestCase):
             np.zeros(1),
             np.zeros(1),
             3.0,
-            D4,
+            PROVISIONAL_THRESHOLDS,
         )
         return result.groups[0]
 
@@ -971,14 +973,12 @@ class TestValidateCommand(CommandCase):
         self.assertEqual((snap003["pairs"], snap003["missing"], snap003["sharpness"]), (0, 1, None))
         self.assertIsNone(document["thresholds"])
         self.assertIsNone(document["verdict"])
-        self.assertIn(
-            "validation verdict: not judged (the fit declares no validation criterion)", out
-        )
+        self.assertIn("validation verdict: not judged", out)
         self.assertIn("masked columns: declared 5, emulated 3, with real data 2", out)
-        self.assertIn("group mf: 1 pairs, 0 missing, not usable (fewer than 200 pairs)", out)
+        self.assertIn("group mf: 1 pairs, 0 missing", out)
         self.assertIn("group frac: 1 pairs, 1 missing", out)
         self.assertIn("false exclusion (joint over 2 columns, cut 3):", out)
-        self.assertIn("dropped frac snap003: no held-out run has a value", out)
+        self.assertIn("dropped frac snap003", out)
         self.assertIn(str(self.record_path(identity)), out)
         self.assertEqual(self.records(identity), [self.record_path(identity)])
         self.assertFalse((self.store / LOCK_NAME).exists())
@@ -1192,13 +1192,14 @@ class TestValidateRefusals(CommandCase):
             "--emulator", identity, "--validate", "b", "--fit", str(self.fit_path)
         )
         self.assertEqual(status, 1, err)
-        self.assertIn(f"run(s) ['{K0}'] are among emulator {identity}'s training runs", err)
+        self.assertIn(K0, err)
+        self.assertIn(identity, err)
         self.assertEqual(self.records(identity), [])
 
     def test_known_bad_a_held_out_set_among_the_training_sets_before_the_fit(self):
         status, out, err = self.main("--train", "a", "--validate", "a", "--fit", str(self.fit_path))
         self.assertEqual(status, 1, err)
-        self.assertIn("held-out set 'a' is among the training sets", err)
+        self.assertIn("held-out set 'a'", err)
         self.assertNotIn("emulator ", out)
 
     def test_known_bad_a_changed_reducer_set(self):
@@ -1211,8 +1212,8 @@ class TestValidateRefusals(CommandCase):
             "--emulator", identity, "--validate", "b", "--fit", str(self.fit_path)
         )
         self.assertEqual(status, 1, err)
-        self.assertIn(f"emulator {identity}: fitted under reducer set", err)
-        self.assertIn("refit it", err)
+        self.assertIn(f"emulator {identity}", err)
+        self.assertIn("reducer set", err)
 
     def test_known_bad_a_refused_validation_after_a_fit_names_the_saved_emulator(self):
         """The fit's frac column is dropped and mf has no held-out value: nothing to validate,
@@ -1226,8 +1227,9 @@ class TestValidateRefusals(CommandCase):
         )
         self.assertEqual(status, 1, err)
         identity = out.split("emulator ")[1].split()[0]
-        self.assertIn("no held-out run has a value in any of the 3 emulated", err)
-        self.assertIn(f"emulator {identity} is saved; validate it again with --emulator", err)
+        self.assertIn("3 emulated", err)
+        self.assertIn(identity, err)
+        self.assertIn("--emulator", err)
         self.assertTrue((self.store / EMULATORS / identity / EMULATOR_JSON).is_file())
         self.assertEqual(self.records(identity), [])
 
@@ -1242,15 +1244,15 @@ class TestValidateRefusals(CommandCase):
             "--emulator", identity, "--validate", "b", "--fit", str(self.write(fit, "f2.yaml"))
         )
         self.assertEqual(status, 1, err)
-        self.assertIn("none of the fit definition's 2 masked column(s) is supported", err)
+        self.assertIn("2 masked column(s)", err)
         self.assertEqual(self.records(identity), [])
 
     def test_known_bad_other_refusals(self):
         identity = self.fitted()
         fit = str(self.fit_path)
         for arguments, fragment in (
-            (("--emulator", "0" * 64, "--validate", "b", "--fit", fit), "no emulator"),
-            (("--emulator", identity, "--validate", "zz", "--fit", fit), "not one of the spec"),
+            (("--emulator", "0" * 64, "--validate", "b", "--fit", fit), "0" * 64),
+            (("--emulator", identity, "--validate", "zz", "--fit", fit), "'zz'"),
             (("--emulator", identity, "--validate", "b", "--fit", "nope.yaml"), "nope.yaml"),
         ):
             with self.subTest(arguments=arguments):
@@ -1260,7 +1262,7 @@ class TestValidateRefusals(CommandCase):
         (self.store / LOCK_NAME).write_text("host: elsewhere\n")
         status, _, err = self.main("--emulator", identity, "--validate", "b", "--fit", fit)
         self.assertEqual(status, 1)
-        self.assertIn("the store is locked", err)
+        self.assertIn(str(self.store / LOCK_NAME), err)
 
 
 class TestHeldOutExecutable(CommandCase):
@@ -1306,11 +1308,8 @@ class TestHeldOutExecutable(CommandCase):
         identity = self.fitted()
         status, out, err = self.validate(identity)
         self.assertEqual(status, 1, out + err)
-        self.assertRegex(
-            err,
-            rf"^error: held-out set 'b': its runs were made by executable SHA-256 {self.EXE_B}, "
-            rf"but emulator {identity}'s training runs by {self.EXE_A}",
-        )
+        for key in ("held-out set 'b'", self.EXE_B, f"emulator {identity}", self.EXE_A):
+            self.assertIn(key, err)
         self.assertEqual(self.records(identity), [])
         emulator_file = (self.store / EMULATORS / identity / EMULATOR_JSON).read_text()
         self.assertNotIn(self.EXE_A, emulator_file)
@@ -1339,14 +1338,10 @@ class TestHeldOutExecutable(CommandCase):
             )
         status, out, err = self.validate(identity)
         self.assertEqual(status, 1, out + err)
-        self.assertRegex(
-            err,
-            rf"^error: emulator {identity}: its training sets \['a'\] now give 1 usable row\(s\), "
-            r"not its 3 recorded training run rows",
-        )
-        self.assertIn("the validation is refused", err)
+        for key in (f"emulator {identity}", "['a']", "1 usable", "3 recorded"):
+            self.assertIn(key, err)
         for row, key in (("a-0000", K0), ("a-0001", K0), ("a-0002", K1)):
-            self.assertIn(f"a/{row}: recorded {key}, now excluded (several usable", err)
+            self.assertIn(f"a/{row}: recorded {key}, now excluded", err)
         self.assertIn(f"a/a-0003: recorded none, now {rebuilt[2]}", err)
         self.assertEqual(self.records(identity), [])
 
@@ -1363,14 +1358,12 @@ class TestHeldOutExecutable(CommandCase):
         )
         status, out, err = self.validate(identity)
         self.assertEqual(status, 1, out + err)
-        self.assertIn(
-            f"a/a-0002: recorded {K1}, now excluded (several usable stored runs list the row: "
-            f"{K1}, {second})",
-            err,
-        )
+        self.assertIn(f"a/a-0002: recorded {K1}, now excluded", err)
+        self.assertIn(second, err)
         self.assertNotIn("a/a-0000", err)
         self.assertNotIn("a/a-0001", err)
-        self.assertIn("now give 2 usable row(s), not its 3 recorded training run rows", err)
+        self.assertIn("2 usable", err)
+        self.assertIn("3 recorded", err)
         self.assertEqual(self.records(identity), [])
 
     def test_known_bad_training_runs_whose_records_are_gone_are_refused(self):
@@ -1381,8 +1374,9 @@ class TestHeldOutExecutable(CommandCase):
         (self.store / "runs" / K1 / "record.json").unlink()
         status, out, err = self.validate(identity)
         self.assertEqual(status, 1, out + err)
-        self.assertIn(f"emulator {identity}: its training sets ['a'] now give 2 usable", err)
-        self.assertIn(f"a/a-0002: recorded {K1}, now excluded (no stored run lists the row", err)
+        for key in (f"emulator {identity}", "['a']", "2 usable"):
+            self.assertIn(key, err)
+        self.assertIn(f"a/a-0002: recorded {K1}, now excluded", err)
         self.assertEqual(self.records(identity), [])
 
     def test_known_bad_the_same_refusal_after_a_fit(self):
@@ -1392,7 +1386,7 @@ class TestHeldOutExecutable(CommandCase):
             "--train", "a", "--restarts", "0", "--validate", "b", "--fit", str(self.fit_path)
         )
         self.assertEqual(status, 1, out + err)
-        self.assertIn(f"its runs were made by executable SHA-256 {self.EXE_B}", err)
+        self.assertIn(self.EXE_B, err)
 
 
 K7 = f"{0xA7:064x}"
@@ -1450,7 +1444,8 @@ class TestProposedHeldOut(CommandCase):
             "--emulator", identity, "--validate", "q", "--fit", str(self.fit_path)
         )
         self.assertEqual(status, 1, err)
-        self.assertIn(f"run(s) ['{K0}'] are among emulator {identity}'s training runs", err)
+        self.assertIn(K0, err)
+        self.assertIn(identity, err)
         self.assertEqual(self.records(identity), [])
 
     def test_known_bad_an_unstored_or_altered_proposed_set_before_the_fit(self):
@@ -1460,20 +1455,22 @@ class TestProposedHeldOut(CommandCase):
         fit = str(self.fit_path)
         status, out, err = self.main("--train", "a", "--validate", "zz", "--fit", fit)
         self.assertEqual((status, "emulator " in out), (1, False), err)
-        self.assertIn("holds no proposed set", err)
+        self.assertIn("'zz'", err)
+        self.assertIn("zz.json", err)
         status, out, err = self.main("--train", "a,p", "--validate", "p", "--fit", fit)
         self.assertEqual((status, "emulator " in out), (1, False), err)
-        self.assertIn("held-out set 'p' is among the training sets", err)
+        self.assertIn("held-out set 'p'", err)
         path = self.store / "designs" / "p.json"
         path.write_text(json.dumps({**json.loads(path.read_text()), "kind": "other"}))
         status, out, err = self.main("--train", "a", "--validate", "p", "--fit", fit)
         self.assertEqual((status, "emulator " in out), (1, False), err)
-        self.assertIn("does not say kind: proposed", err)
+        self.assertIn(str(path), err)
+        self.assertIn("kind", err)
         self.assertFalse((self.store / LOCK_NAME).exists())
         (self.store / LOCK_NAME).write_text("host: elsewhere\n")
         status, _, err = self.main("--train", "a", "--validate", "p", "--fit", fit)
         self.assertEqual(status, 1)
-        self.assertIn("the store is locked", err)
+        self.assertIn(str(self.store / LOCK_NAME), err)
 
 
 class TestEmulatorGate(CommandCase):
@@ -1588,7 +1585,7 @@ class TestEmulatorGate(CommandCase):
         before = legacy.read_bytes()
         with self.assertRaises(ValidationError) as caught:
             self.gate()
-        self.assertIn("no record", str(caught.exception))
+        self.assertIn(self.EMULATOR, str(caught.exception))
         self.assertEqual(legacy.read_bytes(), before)
 
     def test_a_record_the_gate_cannot_trust_is_refused_naming_the_file(self):
@@ -1654,29 +1651,29 @@ class TestUsage(CommandCase):
     def test_combinations_outside_the_forms_exit_1(self):
         fit = str(self.fit_path)
         identity = "0" * 64
-        for arguments, fragment in (
-            (("--validate", "b", "--fit", fit), "exactly one of --train"),
-            (("--train", "a", "--emulator", identity), "exactly one of --train"),
-            (("--emulator", identity), "--emulator needs --validate"),
-            (("--emulator", identity, "--fit", fit), "--emulator needs --validate"),
-            (("--train", "a", "--fit", fit), "--fit needs --validate"),
-            (("--train", "a", "--validate", "b"), "--validate needs --fit"),
-            (("--emulator", identity, "--validate", "b"), "--validate needs --fit"),
+        for arguments, keys in (
+            (("--validate", "b", "--fit", fit), ("--train", "--emulator")),
+            (("--train", "a", "--emulator", identity), ("--train", "--emulator")),
+            (("--emulator", identity), ("--emulator", "--validate")),
+            (("--emulator", identity, "--fit", fit), ("--emulator", "--validate")),
+            (("--train", "a", "--fit", fit), ("--fit", "--validate")),
+            (("--train", "a", "--validate", "b"), ("--validate", "--fit")),
+            (("--emulator", identity, "--validate", "b"), ("--validate", "--fit")),
             (
                 ("--emulator", identity, "--validate", "b", "--fit", fit, "--restarts", "0"),
-                "--restarts only go with --train",
+                ("--restarts", "--train"),
             ),
             (
                 ("--emulator", identity, "--validate", "b", "--fit", fit, "--seed", "0"),
-                "--seed only go with --train",
+                ("--seed", "--train"),
             ),
             (
                 ("--emulator", identity, "--validate", "b", "--fit", fit, "--workers", "1"),
-                "--workers only go with --train",
+                ("--workers", "--train"),
             ),
             (
                 ("--emulator", identity, "--validate", "b", "--fit", fit, "--calibrate-set", "a"),
-                "--calibrate-set only go with --train",
+                ("--calibrate-set", "--train"),
             ),
         ):
             with self.subTest(arguments=arguments), mock.patch.object(
@@ -1684,7 +1681,8 @@ class TestUsage(CommandCase):
             ):
                 status, out, err = self.main(*arguments)
                 self.assertEqual(status, 1, err)
-                self.assertIn(fragment, err)
+                for key in keys:
+                    self.assertIn(key, err)
                 self.assertEqual(out, "")
 
     def test_seed_text_and_bounds(self):

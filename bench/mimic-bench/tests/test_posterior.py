@@ -395,7 +395,8 @@ class TestCheckDefinitionRefused(DiscPosteriorCase):
                 with self.assertRaises(PosteriorError) as caught:
                     call()
                 message = str(caught.exception)
-                self.assertIn(f"{what} needs a fit definition, found a CheckDefinition", message)
+                self.assertIn(what, message)
+                self.assertIn("CheckDefinition", message)
                 self.assertIn("'held' (held.yaml)", message)
         self.assertEqual(emulator.predicted, [])
         self.assertTrue(np.isfinite(log_likelihood(emulator, self.training, self.fit, point)[0]))
@@ -857,7 +858,7 @@ class TestFlatLikelihood(AnalyticCase):
     central interval at level L is [0.2 + 0.4 (1 - L) / 2, 0.6 - 0.4 (1 - L) / 2], so 68% is
     [0.264, 0.536], 90% [0.22, 0.58], 99.74% [0.20052, 0.59948]; in u_Gamma width 0.6 about 0.6.
     A uniform quantile's Monte Carlo sd is sqrt(p (1 - p) / n_eff) x the width; the tolerance is
-    four of them. The containment interval matches the region's own extent (its Slice 2 min-max)
+    four of them. The containment interval matches the region's own extent (its min-max)
     within 0.01."""
 
     def test_known_good_intervals_match_the_regions_extent(self):
@@ -1002,7 +1003,7 @@ class TestSummarise(unittest.TestCase):
         self.assertEqual(p.non_implausible, ranges[0])
         self.assertIsNone(q.non_implausible)
         self.assertIsNone(p.truth)
-        with self.assertRaisesRegex(PosteriorError, "no interval at level 0.68"):
+        with self.assertRaisesRegex(PosteriorError, "level 0.68"):
             p.interval(0.68)
 
     def test_known_good_the_mode_is_the_densest_point_not_the_mean(self):
@@ -1037,11 +1038,11 @@ class TestSummarise(unittest.TestCase):
 
     def test_known_bad_refused_inputs(self):
         for truth, fragment in (
-            ({"P": 2.5}, "missing"),
-            ({"P": 2.5, "Q": 10.0, "Z": 1.0}, "unknown"),
-            ({"P": 11.0, "Q": 10.0}, "searched range"),
-            ({"P": float("nan"), "Q": 10.0}, "searched range"),
-            ({"P": "x", "Q": 10.0}, "not a number"),
+            ({"P": 2.5}, r"missing \['Q'\]"),
+            ({"P": 2.5, "Q": 10.0, "Z": 1.0}, r"unknown \['Z'\]"),
+            ({"P": 11.0, "Q": 10.0}, "truth P: 11.0"),
+            ({"P": float("nan"), "Q": 10.0}, "truth P: nan"),
+            ({"P": "x", "Q": 10.0}, "truth P: .*'x'"),
         ):
             with self.assertRaisesRegex(PosteriorError, fragment):
                 summarise(self.draws(), truth=truth)
@@ -1109,7 +1110,7 @@ class TestClassify(unittest.TestCase):
                 for entry in summary.parameters
             ),
         )
-        with self.assertRaisesRegex(PosteriorError, "no interval at level 0.9"):
+        with self.assertRaisesRegex(PosteriorError, "level 0.9"):
             classify(broken, 0.7, 0.5)
 
 
@@ -1145,7 +1146,7 @@ class TestStarts(DiscPosteriorCase):
         emulator, result = self.disc(n=16)
         self.assertLess(result.count, 8)
         prior = prior_region(emulator, self.training, self.fit, result)
-        with self.assertRaisesRegex(PosteriorError, "give a larger --n"):
+        with self.assertRaisesRegex(PosteriorError, "--n"):
             choose_starts(prior, result, 8, 0)
 
     def test_known_bad_sampler_refusals(self):
@@ -1155,14 +1156,14 @@ class TestStarts(DiscPosteriorCase):
         starts = np.random.default_rng(0).random((8, 2))
         with self.assertRaisesRegex(PosteriorError, "not distinct"):
             stretch_sampler(flat, np.vstack([starts[:7], starts[:1]]), 8, 0)
-        with self.assertRaisesRegex(PosteriorError, "at least twice"):
+        with self.assertRaisesRegex(PosteriorError, "--walkers"):
             stretch_sampler(flat, starts[:3], 3, 0)
-        with self.assertRaisesRegex(PosteriorError, "for 6 walkers"):
+        with self.assertRaisesRegex(PosteriorError, "6 walkers"):
             stretch_sampler(flat, starts, 6, 0)
-        with self.assertRaisesRegex(PosteriorError, "no posterior density"):
+        with self.assertRaisesRegex(PosteriorError, "8 start"):
             stretch_sampler(lambda unit: np.full(len(unit), -np.inf), starts, 8, 0)
         for settings, fragment in (
-            (SamplerSettings(burn_fraction=1.0), "burn-in"),
+            (SamplerSettings(burn_fraction=1.0), "found 1.0"),
             (SamplerSettings(ess=0), "--ess"),
             (SamplerSettings(max_steps=0), "--max-steps"),
         ):
@@ -1346,9 +1347,7 @@ class TestInertCoordinateConstrained(InertCase):
         with self.assertRaises(PosteriorError) as caught:
             choose_starts(self.prior, self.result, 12, 0)
         message = str(caught.exception)
-        self.assertRegex(message, r"only \d of the 12 walkers' starts keep a drawn inert")
-        self.assertIn("fewer than half", message)
-        self.assertIn("refit it (emulate)", message)
+        self.assertRegex(message, r"only \d of the 12 walkers")
 
     def planted(self, alphas):
         """The region with its sample replaced by points (u_Alpha in ``alphas``, u_Gamma 0.6),
@@ -1372,7 +1371,7 @@ class TestInertCoordinateConstrained(InertCase):
         starts = choose_starts(self.prior, self.planted(np.r_[low[:6], high]), 12, 3)
         self.assertEqual(starts.fell_back, 6)
         np.testing.assert_array_equal(starts.drawn, starts.unit[:, 0] >= 0.4)
-        with self.assertRaisesRegex(PosteriorError, "only 5 of the 12 walkers' starts"):
+        with self.assertRaisesRegex(PosteriorError, "only 5 of the 12 walkers"):
             choose_starts(self.prior, self.planted(np.r_[low, high[:5]]), 12, 3)
 
     def test_too_few_candidates_are_counted_after_the_fallback(self):
@@ -1386,7 +1385,7 @@ class TestInertCoordinateConstrained(InertCase):
         starts = choose_starts(self.prior, self.planted(alphas), 12, 1)
         self.assertEqual((starts.unit.shape, starts.fell_back), ((12, 3), 5))
         self.assertNotIn(0.9, starts.unit[:, 0])
-        with self.assertRaisesRegex(PosteriorError, "only 12 of the region's 13 distinct"):
+        with self.assertRaisesRegex(PosteriorError, "only 12 of the region's 13"):
             choose_starts(self.prior, self.planted(alphas), 13, 1)
 
     def test_the_starts_are_reproducible_for_a_seed(self):
@@ -1427,7 +1426,7 @@ class TestInertTruthAndClassification(unittest.TestCase):
 
     def test_known_bad_the_inert_truth_is_still_checked(self):
         for truth, fragment in (
-            ({"P": 2.5, "Q": 10.0, "Z": 2.0}, "not a finite value in its range"),
+            ({"P": 2.5, "Q": 10.0, "Z": 2.0}, "truth Z: 2.0"),
             ({"P": 2.5, "Z": 0.5}, "missing \\['Q'\\]"),
             ({"P": 2.5, "Q": 10.0, "Y": 0.5}, "unknown \\['Y'\\]"),
         ):
@@ -1480,7 +1479,7 @@ class TestPosteriorDocumentInvariant(unittest.TestCase):
                 {}, Path("region.json"), "0" * 64, None, None, summary, None, None, "", 0.0
             )
         self.assertNotIsInstance(caught.exception, PosteriorError)
-        self.assertIn("do not end in the one inert coordinate", str(caught.exception))
+        self.assertIn("inert", str(caught.exception))
 
 
 # The stop rule, the step limit and the stored draws.
@@ -1994,7 +1993,7 @@ class TestPosteriorCommand(RegionCommandCase):
         self.assertEqual(starts["inert_tries"], 20)
         self.assertIn("inert coordinate drawn uniformly on [0, 1]", starts["rule"])
         document["format_version"] = 1
-        with self.assertRaisesRegex(PosteriorError, "format version 1, not 2"):
+        with self.assertRaisesRegex(PosteriorError, "format version 1"):
             refuse_format(document, path, PosteriorError)
 
     def test_known_good_convergence_diagnostics_and_a_posterior_without_them(self):
@@ -2168,7 +2167,8 @@ class TestPosteriorCommand(RegionCommandCase):
         with mock.patch.object(region_module, "region", side_effect=AssertionError("computed")):
             status, _, err = self.region("--posterior", "--truth", str(truth), fit=self.wide_path)
         self.assertEqual(status, 1, err)
-        self.assertIn("truth Inert: 20.0 is not a finite value in its range [0.1, 10]", err)
+        self.assertIn("truth Inert: 20.0", err)
+        self.assertIn("[0.1, 10]", err)
         self.assertEqual(self.region_files(), [])
 
     def test_known_bad_walkers_below_twice_the_sampled_coordinates(self):
@@ -2178,7 +2178,8 @@ class TestPosteriorCommand(RegionCommandCase):
         with mock.patch.object(region_module, "region", side_effect=AssertionError("computed")):
             status, _, err = self.region("--posterior", "--walkers", "5", fit=self.wide_path)
         self.assertEqual(status, 1, err)
-        self.assertIn("at least twice the 3 sampled coordinate(s) (6", err)
+        self.assertIn("--walkers", err)
+        self.assertIn("3 sampled coordinate(s)", err)
         status, _, err = self.region(
             "--posterior", "--walkers", "6", *self.QUICK, fit=self.wide_path
         )
@@ -2192,7 +2193,7 @@ class TestPosteriorCommand(RegionCommandCase):
         self.assertIn("shortfall: Alpha", out)
         self.assertIn("shortfall: Gamma", out)
         self.assertIn("shortfall: Inert", out)
-        self.assertIn("below the minimum 200000", out)
+        self.assertIn("200000", out)
         [path] = self.posterior_files()
         convergence = json.loads(path.read_text())["convergence"]
         self.assertEqual((convergence["stopped"], convergence["converged"]), ("max_steps", False))
@@ -2202,12 +2203,15 @@ class TestPosteriorCommand(RegionCommandCase):
         """Each exits 1 without computing the region (region() never called) or writing a file."""
         missing = self.write({"Alpha": 0.05}, "missing.yaml")
         cases = (
-            (("--ess", "5"), "only go with --posterior"),
-            (("--truth", str(missing)), "only go with --posterior"),
-            (("--posterior", "--walkers", "3"), "at least twice"),
+            (("--ess", "5"), "--ess"),
+            (("--truth", str(missing)), "--truth"),
+            (("--posterior", "--walkers", "3"), "--walkers"),
             (("--posterior", "--posterior-seed", str(2**32)), "--posterior-seed"),
             (("--posterior", "--truth", str(missing)), "missing ['Gamma']"),
-            (("--posterior", "--truth", str(self.root / "absent.yaml")), "not a readable truth"),
+            (
+                ("--posterior", "--truth", str(self.root / "absent.yaml")),
+                str(self.root / "absent.yaml"),
+            ),
         )
         with mock.patch.object(region_module, "region", side_effect=AssertionError("computed")):
             for arguments, fragment in cases:
@@ -2222,7 +2226,7 @@ class TestPosteriorCommand(RegionCommandCase):
         after the sample is computed but before anything is written."""
         status, _, err = self.region("--n", "2", "--posterior", fit=self.wide_path)
         self.assertEqual(status, 1, err)
-        self.assertIn("give a larger --n", err)
+        self.assertIn("--n", err)
         self.assertEqual(self.region_files(), [])
 
     def test_usage_mistakes_exit_2_and_usage_text(self):

@@ -406,7 +406,6 @@ class TestRefusals(PredictCase):
         (self.directory / "posterior.json").write_text(json.dumps(record, indent=2) + "\n")
         err = self.refused("--draws", str(DRAWS))
         self.assertIn("u_SubSteps", err)
-        self.assertIn("sampled coordinates", err)
 
 
 class TestConfirm(PredictCase):

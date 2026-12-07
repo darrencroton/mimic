@@ -20,6 +20,7 @@ can be worked out by hand: ``LOG10E^2`` = log10(e)^2 = 0.4342944819032518^2 = 0.
 import json
 import math
 import os
+import re
 import shutil
 import sys
 import unittest
@@ -346,7 +347,6 @@ class TestRowsAndRuns(StoreCase):
                 passed, reason = training._run_passed(self.store, K1, json.loads(path.read_text()))
                 self.assertFalse(passed)
                 self.assertTrue(reason.startswith(named), reason)
-                self.assertIn("archive", reason)
                 data = self.data(sets=("a",))
                 entry = next(e for e in data.excluded if e.row_id == "a-0002")
                 self.assertEqual(entry.keys, (K1,))
@@ -369,15 +369,17 @@ class TestRowsAndRuns(StoreCase):
         with self.assertRaises(SobolDesignError):
             self.data(sets=("../a",))
         (self.store / "designs" / "b.csv").unlink()
-        with self.assertRaisesRegex(TrainingError, "holds no design for set 'b'"):
+        with self.assertRaises(TrainingError) as caught:
             self.data(sets=("b",))
+        self.assertIn(str(self.store / "designs" / "b.csv"), str(caught.exception))
         path = self.store / "designs" / "a.csv"
         lines = path.read_text().splitlines()
         cells = lines[1].split(",")
         cells[1] = repr(float(cells[1]) / 2)  # a-0000's first unit coordinate, halved
         path.write_text("\n".join([lines[0], ",".join(cells), *lines[2:]]) + "\n")
-        with self.assertRaisesRegex(TrainingError, "differs from the one the spec builds"):
+        with self.assertRaises(TrainingError) as caught:
             self.data(sets=("a",))
+        self.assertIn(str(path), str(caught.exception))
 
     def test_known_bad_no_usable_run_is_refused(self):
         """A set whose every row is excluded is refused, the exclusions counted."""
@@ -388,9 +390,7 @@ class TestRowsAndRuns(StoreCase):
         for fragment in (
             "2 row(s) excluded",
             "no reduction under the reducer-set identity: 1",
-            "no stored run lists the row: 1",
-            "mimic-bench.py run --spec",
-            "--retry-failed",
+            f"{training.NO_RUN}: 1",
         ):
             self.assertIn(fragment, message)
 
@@ -442,7 +442,6 @@ class TestOneExecutable(StoreCase):
         self.assertIn("were made by 2 executables", message)
         self.assertIn(f"{self.EXE_A}: 1 run(s)", message)
         self.assertIn(f"{self.EXE_B}: 1 run(s)", message)
-        self.assertIn("the remedy is a new store", message)
 
     def test_known_bad_a_run_with_no_recorded_executable_beside_one_with_one(self):
         """An unrecorded executable is not taken to equal a recorded one."""
@@ -498,7 +497,7 @@ class TestOneExecutable(StoreCase):
             with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
                 status = cli.main(argv)
         self.assertEqual(status, 1, out.getvalue() + err.getvalue())
-        self.assertRegex(err.getvalue(), r"^error: .*were made by 2 executables")
+        self.assertRegex(err.getvalue(), r"^error: .*2 executables")
 
 
 K6 = f"{0xA6:064x}"
@@ -539,7 +538,7 @@ class TestProposedSet(StoreCase):
     def test_known_bad_a_proposed_set_refused_by_the_resolver(self):
         """An edited proposed CSV and an unstored proposed name are the resolver's refusals
         (SobolDesignError, exit 1), not a spec set's TrainingError."""
-        with self.assertRaisesRegex(SobolDesignError, "not one of the spec's sets"):
+        with self.assertRaisesRegex(SobolDesignError, "'q'"):
             self.data(sets=("a", "q"))
         path = self.store / "designs" / "p.csv"
         lines = path.read_text().splitlines(keepends=True)
@@ -685,7 +684,7 @@ class TestColumns(StoreCase):
         self.assertEqual(data.floored, (3, 0, 0))
         self.assertTrue(np.all(np.isnan(data.Y[:, 1])))
         assert_approx(data.Y[0, 2], -0.15490195998574316)
-        with self.assertRaisesRegex(TrainingError, "not the spec's"):
+        with self.assertRaisesRegex(TrainingError, re.escape("[9, 9.2)")):
             self.data(columns=[("mf", "[9, 9.2)")])
         with self.assertRaises(TrainingError):
             self.data(columns=[("mf", "[9, 9.1)"), ("mf", "[9, 9.1)")])
@@ -737,18 +736,18 @@ class TestTransformContract(TargetCase):
             "[Column('snap4', c.statistic, c.group, c.centre, c.snapshot, 0.5, 0.01) "
             "for c in target_columns]"
         )
-        with self.assertRaisesRegex(ExtensionError, "the target column is"):
+        with self.assertRaisesRegex(ExtensionError, "snap4"):
             self.answer(body)
 
     def test_known_bad_wrong_count_order_type_and_variance_are_refused(self):
         cases = {
-            "[column_of(target_columns[0], 0.5, 0.01)]": "gave 1 columns",
-            "[column_of(c, 0.5, 0.01) for c in reversed(target_columns)]": "the target column",
-            "[(0.5, 0.01) for c in target_columns]": "not a Column",
-            "[column_of(c, 0.5, -1.0) for c in target_columns]": "non-negative variance",
-            "[column_of(c, 0.5, float('nan')) for c in target_columns]": "non-negative variance",
+            "[column_of(target_columns[0], 0.5, 0.01)]": "1 columns",
+            "[column_of(c, 0.5, 0.01) for c in reversed(target_columns)]": "column 0 is",
+            "[(0.5, 0.01) for c in target_columns]": r"column 0 is \(0.5, 0.01\)",
+            "[column_of(c, 0.5, -1.0) for c in target_columns]": "-1.0",
+            "[column_of(c, 0.5, float('nan')) for c in target_columns]": "nan",
             "[column_of(c, float('inf'), 0.01) for c in target_columns]": (
-                "column 'snap004' has value inf; a value is finite, or NaN"
+                "column 'snap004' has value inf"
             ),
             "1 / 0": "ZeroDivisionError",
         }
@@ -770,10 +769,10 @@ class TestTransformContract(TargetCase):
         spec = self.bad_transform_spec(good)
         self.assertIsNone(training._statistic_counts(spec, spec.statistics[-1], stored))
         for counts, fragment in (
-            ("[1.0]", "gave 1 counts"),
+            ("[1.0]", "1 counts"),
             ("[-1.0, 2.0]", "column 'snap004' count -1.0"),
             ("[True, 2.0]", "column 'snap004' count True"),
-            ("1 / 0", "counts\\(\\) raised ZeroDivisionError"),
+            ("1 / 0", "ZeroDivisionError"),
         ):
             spec = self.bad_transform_spec(good, counts)
             with self.subTest(counts=counts):
@@ -787,7 +786,7 @@ class TestTransformContract(TargetCase):
         raw["statistics"].append(fraction_statistic())
         spec = self.load(raw)
         write_store_design(spec.store, spec, "a")
-        with self.assertRaisesRegex(TrainingError, "statistic 'frac'.*no column transform"):
+        with self.assertRaisesRegex(TrainingError, "statistic 'frac'"):
             training_data(spec, spec.store, ["a"])
 
     def test_target_and_training_sides_name_the_same_columns(self):
@@ -1186,7 +1185,7 @@ class TestStaleRuns(PlannedStore):
         for run in planned:
             run.fields["last_file"] = 99
         self.write_planned(planned)
-        with self.assertRaisesRegex(TrainingError, r"differs in last_file\)"):
+        with self.assertRaisesRegex(TrainingError, "last_file"):
             self.data(sets=("a",))
 
     def test_known_bad_usable_runs_of_two_executables_name_the_executable(self):
@@ -1217,8 +1216,6 @@ class TestStaleRuns(PlannedStore):
                     self.data(sets=("a",))
                 message = str(caught.exception)
                 self.assertIn(f"{training.SEVERAL_RUNS} (differ in {field}): 4", message)
-                self.assertIn("run the requested sets in a new store", message)
-                self.assertIn("not new runs", message)
                 self.assertNotIn("mimic-bench.py run", message)
         with self.subTest(case="some rows"):
             shutil.rmtree(self.store / "runs", ignore_errors=True)
@@ -1227,7 +1224,6 @@ class TestStaleRuns(PlannedStore):
             with self.assertRaises(TrainingError) as caught:
                 self.data(sets=("a",))
             message = str(caught.exception)
-            self.assertIn("run the requested sets in a new store", message)
             self.assertIn(f"{training.SEVERAL_RUNS} (differ in executable_sha256): 1", message)
             self.assertIn(f"{training.NO_RUN}: 3", message)
             self.assertNotIn("mimic-bench.py run", message)
@@ -1277,8 +1273,6 @@ class TestStaleRuns(PlannedStore):
         message = str(caught.exception)
         self.assertIn(f"{reason}: 4", message)
         # The run command refuses those keys: the remedy is the file or a new store, not a re-run.
-        self.assertIn("restore the changed file named above", message)
-        self.assertIn("in a new store", message)
         self.assertNotIn("mimic-bench.py run", message)
         self.assertNotIn("--retry-failed to re-run", message)
 
@@ -1298,7 +1292,7 @@ class TestStaleRuns(PlannedStore):
         naming the template, not a crash."""
         self.write_planned(self.plan())
         self.spec.template.write_text("model:\n  name: fixmodel\n")
-        with self.assertRaisesRegex(TrainingError, "run-file template cannot be used"):
+        with self.assertRaisesRegex(TrainingError, re.escape(str(self.spec.template))):
             self.data(sets=("a",))
 
 

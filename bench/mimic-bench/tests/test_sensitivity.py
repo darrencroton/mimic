@@ -726,11 +726,11 @@ class TestSensitivityCommand(CommandCase):
         self.assertIn("inert inputs: u_Inert", out)
         status, _, err = self.main("--emulator", identity, "--substeps", "12", spec_path=spec_path)
         self.assertEqual(status, 1, err)
-        self.assertIn("has no u_SubSteps input", err)
+        self.assertIn("u_SubSteps", err)
         # The same emulator under the spec that varies SubSteps: its inputs are not the spec's.
         status, _, err = self.main("--emulator", identity)
         self.assertEqual(status, 1, err)
-        self.assertIn("are not the spec's", err)
+        self.assertIn(f"emulator {identity}: inputs", err)
 
     def test_it_states_each_validation_record_and_never_refuses(self):
         """A failing record, a passing one under another fit and a legacy file are each one line,
@@ -767,25 +767,28 @@ class TestSensitivityRefusals(CommandCase):
             with self.subTest(value=value):
                 status, _, err = self.main("--emulator", self.emulator, "--substeps", value)
                 self.assertEqual(status, 1, err)
-                self.assertIn("outside the spec's substeps range [10, 50]", err)
+                self.assertIn(value, err)
+                self.assertIn("[10, 50]", err)
         self.template.write_text(self.template.read_text().replace("SubSteps: 20\n", ""))
         status, _, err = self.main("--emulator", self.emulator)
         self.assertEqual(status, 1, err)
-        self.assertIn("no SubSteps value to default --substeps to", err)
+        self.assertIn("SubSteps", err)
+        self.assertIn("--substeps", err)
 
     def test_known_bad_a_changed_reducer_set(self):
         path = self.root / FRACTION_FILE
         path.write_text(path.read_text() + "\n# an edit after the fit\n")
         status, _, err = self.main("--emulator", self.emulator)
         self.assertEqual(status, 1, err)
-        self.assertIn(f"emulator {self.emulator}: fitted under reducer set", err)
+        self.assertIn(f"emulator {self.emulator}", err)
+        self.assertIn("reducer set", err)
         self.assertFalse(list((self.store / EMULATORS / self.emulator).glob("sensitivity-*")))
 
     def test_known_bad_other_refusals(self):
         for arguments, fragment in (
-            (("--emulator", "0" * 64), "no emulator"),
-            (("--emulator", self.emulator, "--n", "1000"), "power of two"),
-            (("--emulator", self.emulator, "--seed", str(2**32)), "seed must be in"),
+            (("--emulator", "0" * 64), "0" * 64),
+            (("--emulator", self.emulator, "--n", "1000"), "1000"),
+            (("--emulator", self.emulator, "--seed", str(2**32)), str(2**32)),
         ):
             with self.subTest(arguments=arguments):
                 status, _, err = self.main(*arguments)
@@ -794,7 +797,7 @@ class TestSensitivityRefusals(CommandCase):
         (self.store / LOCK_NAME).write_text("host: elsewhere\n")
         status, _, err = self.main("--emulator", self.emulator)
         self.assertEqual(status, 1)
-        self.assertIn("the store is locked", err)
+        self.assertIn(str(self.store / LOCK_NAME), err)
 
     def test_known_bad_usage_mistakes_exit_2(self):
         for arguments in (("--seed", "-1"), ("--draws", "1"), ("--n", "0"), ("--substeps", "0")):

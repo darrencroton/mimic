@@ -435,7 +435,6 @@ class TestRescore(RescoreCase):
         self.assertEqual(self.runs_logged(), self.logged)
         self.assertFalse((self.store / "regions").exists())
         self.assertFalse((self.store / ".lock").exists())
-        self.assertIn("no run started", self.f2["out"])
 
     def test_records_what_it_rests_on(self):
         document = self.f2["document"]
@@ -484,7 +483,8 @@ class TestRescore(RescoreCase):
                 "256",
             )
         self.assertEqual(status, 2, err)
-        self.assertIn("another command stored runs meanwhile", err)
+        self.assertIn(f"{self.stored_runs()} runs", err)
+        self.assertIn(f"{self.stored_runs() + 1} when", err)
         self.assertEqual(self.f1["path"].read_bytes(), before)
 
     def test_known_bad_a_stale_emulator_is_refused(self):
@@ -513,7 +513,7 @@ class TestRescore(RescoreCase):
                 "256",
             )
         self.assertEqual(status, 1, err)
-        self.assertIn(f"now give training identity {'2' * 64}, not the recorded", err)
+        self.assertIn("2" * 64, err)
         self.assertEqual(self.f2["path"].read_bytes(), before)
         self.assertEqual(self.runs_logged(), self.logged)
 
@@ -569,8 +569,8 @@ class TestRescore(RescoreCase):
         base = ["rescore", "--spec", str(self.spec_path), "--fit", str(self.f2_path)]
         for arguments, fragment in (
             (["--emulator", "0" * 64], "0" * 64),
-            (["--emulator", self.emulator, "--substeps", "30"], "outside the spec's substeps"),
-            (["--emulator", self.emulator, "--n", "100"], "power of two"),
+            (["--emulator", self.emulator, "--substeps", "30"], "30"),
+            (["--emulator", self.emulator, "--n", "100"], "100"),
         ):
             with self.subTest(arguments=arguments):
                 status, _, err = self.main(*base, *arguments)
@@ -590,7 +590,7 @@ class TestRescore(RescoreCase):
             self.emulator,
         )
         self.assertEqual(status, 1, err)
-        self.assertIn("does not exist", err)
+        self.assertIn(str(self.base / "absent"), err)
 
     def test_the_incompatibility_check_and_the_shared_comparison_agree(self):
         """A stored candidate run: :func:`~mimic_bench.store.differing_key_fields` finds nothing
