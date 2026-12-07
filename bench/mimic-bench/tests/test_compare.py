@@ -58,6 +58,7 @@ _MINE: dict = {}
 ZERO_KEYS = (
     "difference tv tv_median tv_max wasserstein1 median_shift_in_a_widths unit_shift "
     "shift_in_a_widths shift_in_b_widths score_difference distance_all "
+    "distance_constrained_in_both "
     "chi2_per_point_difference beyond_difference largest_sigma_difference max_abs_difference "
     "above_null"
 ).split()
@@ -239,11 +240,10 @@ class TestSelfComparison(CompareCase):
         self.assertEqual(shape["above_null"]["value"], 0)
         self.assertEqual(shape["judged"]["value"], len(shape["pairs"]))
 
-    def test_the_constrained_distance_is_defined_only_where_both_judge_a_parameter(self):
+    def test_the_constrained_distance_is_0_with_its_count_beside_it(self):
         benchmarks = self.json["benchmarks"]
-        count = benchmarks["constrained_in_both"]["value"]
-        distance = benchmarks["distance_constrained_in_both"]["value"]
-        self.assertEqual(distance, 0.0 if count else None)
+        self.assertIsNotNone(benchmarks["constrained_in_both"]["value"])
+        self.assertEqual(benchmarks["distance_constrained_in_both"]["value"], 0.0)
 
     def test_the_volumes_are_paired_with_no_differing_point(self):
         paired = self.json["regions"]["paired"]
@@ -261,6 +261,23 @@ class TestSelfComparison(CompareCase):
             self.assertEqual(len(carried["parameters"]), len(stored["parameters"]))
             self.assertEqual(carried["spread"]["from"], [f"{side}.benchmark"])
             self.assertIn(f"Side {side.upper()} agreement", (self.out / "compare.md").read_text())
+
+    def test_the_markdown_renders_the_thresholds_and_each_parameters_agreement_values(self):
+        document = json.loads(json.dumps(self.json))
+        leaf = lambda value: {"value": value, "from": ["a.benchmark"]}  # noqa: E731
+        block = document["benchmarks"]["agreement_a"]
+        block["parameters"] = [
+            {
+                "name": "P",
+                "spread": leaf(0.123456),
+                "interval_68_width": leaf(0.654321),
+                "agree": True,
+            }
+        ]
+        markdown = compare_markdown(document)
+        self.assertIn(f"margin {block['score_margin']['value']:.6g}", markdown)
+        self.assertIn(f"fraction {block['score_fraction']['value']:.6g}", markdown)
+        self.assertIn("| `P` | 0.123456 | 0.654321 | yes |", markdown)
 
     def test_every_number_has_a_source_file_and_its_sha256(self):
         files = self.json["files"]
@@ -423,6 +440,47 @@ class TestOtherOutputs(CompareCase):
             self.assertIsNotNone(row["chi2_per_point_b"]["value"])
             self.assertIsNone(row["chi2_per_point_difference"]["value"])
             self.assertIsNone(row["beyond_difference"]["value"])
+
+    def test_confirmations_of_other_rules_keep_their_values_and_give_no_differences(self):
+        other = self.edited("confirm.json", self.confirm, lambda d: d.update(rule_version=1))
+        arguments = self.everything()
+        arguments[arguments.index("--b-confirm") + 1] = str(other)
+        out = tmp_path(self) / "compare"
+        status, _, err = self.compare(out, *arguments)
+        self.assertEqual(status, 0, err)
+        confirmations = self.document(out)["confirmations"]
+        self.assertEqual(
+            (confirmations["rules"]["same"], confirmations["boxes"]["same"]), (False, True)
+        )
+        self.assertEqual(confirmations["rules"]["b"]["value"], 1)
+        for row in confirmations["statistics"]:
+            self.assertIsNotNone(row["largest_sigma_a"]["value"])
+            self.assertIsNotNone(row["largest_sigma_b"]["value"])
+            self.assertIsNone(row["largest_sigma_difference"]["value"])
+            self.assertIsNotNone(row["column_a"])
+
+    def test_checks_of_other_limits_keep_the_chi_squared_difference_only(self):
+        other = self.edited(
+            "check.json",
+            self.check,
+            lambda d: d["check"].update(sigma_limit=d["check"]["sigma_limit"] + 1),
+        )
+        arguments = self.everything()
+        arguments[arguments.index("--b-check") + 1] = str(other)
+        out = tmp_path(self) / "compare"
+        status, _, err = self.compare(out, *arguments)
+        self.assertEqual(status, 0, err)
+        checks = self.document(out)["checks"]
+        self.assertTrue(checks["definitions"]["same"])
+        self.assertFalse(checks["limits"]["same_sigma_limit"])
+        self.assertEqual(
+            checks["limits"]["b"]["sigma_limit"]["value"],
+            checks["limits"]["a"]["sigma_limit"]["value"] + 1,
+        )
+        for row in checks["statistics"]:
+            self.assertEqual(row["chi2_per_point_difference"]["value"], 0.0)
+            self.assertIsNone(row["beyond_difference"]["value"])
+            self.assertIsNotNone(row["beyond_a"]["value"])
 
     def test_a_paired_interval_of_two_loaded_regions_reaches_the_json_and_the_markdown(self):
         """The fixture's region read twice, B's non-implausible array with its first three

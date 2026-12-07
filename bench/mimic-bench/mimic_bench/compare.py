@@ -53,7 +53,7 @@ from __future__ import annotations
 import json
 import math
 from pathlib import Path
-from typing import Any, Callable, Mapping, Sequence
+from typing import Any, Callable, Collection, Mapping, Sequence
 
 import numpy as np
 from mimic_bench.region import CONFIDENCE, VOLUME_INTERVAL_SCOPE
@@ -446,7 +446,7 @@ def compare_benchmarks(a: Inputs, b: Inputs) -> dict[str, Any]:
         ),
         "distance_all": num(if_scored(float(np.linalg.norm(unit_b - unit_a))), *tags),
         "distance_constrained_in_both": num(
-            float(np.linalg.norm((unit_b - unit_a)[keep])) if keep.any() and scored else None,
+            float(np.linalg.norm((unit_b - unit_a)[keep])) if scored else None,
             *tags,
         ),
         "constrained_in_both": num(int(keep.sum()), *tags),
@@ -466,10 +466,10 @@ def _paired_statistics(
     key: str,
     fields: Mapping[str, str],
     tags: tuple[str, str],
-    differences: bool = True,
+    differenced: Collection[str],
 ) -> list[dict[str, Any]]:
-    """One row per statistic either side has: its ``fields`` for A, for B and, with
-    ``differences``, their difference (null otherwise)."""
+    """One row per statistic either side has: its ``fields`` for A, for B and, for the labels in
+    ``differenced``, their difference (null for the others)."""
     rows_a, rows_b = _by_statistic(a, key), _by_statistic(b, key)
     rows = []
     for name in [*rows_a, *(n for n in rows_b if n not in rows_a)]:
@@ -478,45 +478,78 @@ def _paired_statistics(
             va = rows_a[name].get(field) if name in rows_a else None
             vb = rows_b[name].get(field) if name in rows_b else None
             row[label + "_a"], row[label + "_b"] = num(va, tags[0]), num(vb, tags[1])
-            numbers = differences and all(isinstance(v, (int, float)) for v in (va, vb))
+            numbers = label in differenced and all(isinstance(v, (int, float)) for v in (va, vb))
             row[label + "_difference"] = num(vb - va if numbers else None, *tags)
         rows.append(row)
     return rows
 
 
 def compare_checks(a: Inputs, b: Inputs) -> dict[str, Any]:
-    """Each held-back statistic's recorded chi-squared per point and points beyond the limit, with
-    the two check definitions' identities; two definitions of other identities are not
-    comparable statistic by statistic, so their values are kept and no difference is given."""
+    """Each held-back statistic's recorded chi-squared per point and points beyond the sigma
+    limit, with the two check definitions' identities and the limits each check used. Statistics
+    of definitions of other identities are not comparable, so their values are kept and no
+    difference is given; points beyond the limit are not differenced when the limits differ."""
+    tags = (_tag(A, "check"), _tag(B, "check"))
     identities = [i.check["check_definition"]["identity"] for i in (a, b)]
+    limits = [
+        {k: i.check["check"][k] for k in ("chi2_per_point_limit", "sigma_limit")} for i in (a, b)
+    ]
     same = identities[0] == identities[1]
+    same_limit = limits[0]["sigma_limit"] == limits[1]["sigma_limit"]
     return {
         "definitions": {"a": identities[0], "b": identities[1], "same": same},
+        "limits": {
+            "a": traced(limits[0], tags[0]),
+            "b": traced(limits[1], tags[1]),
+            "same_sigma_limit": same_limit,
+        },
         "statistics": _paired_statistics(
             a.check["check"]["statistics"],
             b.check["check"]["statistics"],
             "statistic",
             {"chi2_per_point": "chi2_per_point", "points_beyond_sigma_limit": "beyond"},
-            (_tag(A, "check"), _tag(B, "check")),
-            same,
+            tags,
+            ({"chi2_per_point"} | ({"beyond"} if same_limit else set())) if same else (),
         ),
     }
 
 
-def compare_confirmations(a: Inputs, b: Inputs) -> list[dict[str, Any]]:
-    """Each statistic's largest ``|difference|`` in sigma, with its column."""
+def compare_confirmations(a: Inputs, b: Inputs) -> dict[str, Any]:
+    """Each statistic's largest ``|difference|`` in sigma, with its column, and the rule version
+    (absent: 1) and tree-file boxes each confirmation records. Confirmations of other rules or
+    boxes are not comparable, so their values are kept and no difference is given."""
+    tags = (_tag(A, "confirm"), _tag(B, "confirm"))
+    rules = [i.confirm.get("rule_version", 1) for i in (a, b)]
+    boxes = [
+        {k: [i.confirm[k]["first_file"], i.confirm[k]["last_file"]] for k in ("spec_box", "box")}
+        for i in (a, b)
+    ]
+    same = rules[0] == rules[1] and boxes[0] == boxes[1]
     rows = _paired_statistics(
         a.confirm["statistics"],
         b.confirm["statistics"],
         "statistic",
         {"largest_abs_difference_sigma": "largest_sigma"},
-        (_tag(A, "confirm"), _tag(B, "confirm")),
+        tags,
+        {"largest_sigma"} if same else (),
     )
     for row in rows:
         for side, inputs in ((A, a), (B, b)):
             found = _by_statistic(inputs.confirm["statistics"], "statistic").get(row["statistic"])
             row["column_" + side] = None if found is None else found.get("largest_column")
-    return rows
+    return {
+        "rules": {
+            "a": num(rules[0], tags[0]),
+            "b": num(rules[1], tags[1]),
+            "same": rules[0] == rules[1],
+        },
+        "boxes": {
+            "a": traced(boxes[0], tags[0]),
+            "b": traced(boxes[1], tags[1]),
+            "same": boxes[0] == boxes[1],
+        },
+        "statistics": rows,
+    }
 
 
 def _validation(document: Mapping[str, Any] | None) -> Any:
@@ -687,9 +720,9 @@ def _validation_text(block: Any) -> str:
     return f"{block['status']}: {', '.join(block['records']) or 'no records'}"
 
 
-def _agreement_line(side: str, block: Mapping[str, Any]) -> str:
-    """One side's recorded agreement block as a line: its scores and thresholds and, when the
-    benchmark records them, its constrained parameters' agreement and null control."""
+def _agreement_lines(side: str, block: Mapping[str, Any]) -> list[str]:
+    """One side's recorded agreement block: a line of its scores and the thresholds they were
+    judged by, its null control when it records one, and a table of its constrained parameters."""
 
     def got(key: str, source: Mapping[str, Any] = block) -> Any:
         return source.get(key, NOT_RECORDED)
@@ -698,13 +731,12 @@ def _agreement_line(side: str, block: Mapping[str, Any]) -> str:
         values = got("best_scores", source)
         return ", ".join(_cell(v) for v in values) if isinstance(values, list) else _cell(values)
 
-    parameters = ", ".join(_cell(p["name"]) for p in block.get("parameters", [])) or "none"
     line = (
         f"Side {side.upper()} agreement: best scores {scores(block)}; spread "
-        f"{_cell(got('spread'))} "
-        f"against {_cell(got('allowed'))}; scores agree {_cell(got('scores_agree'))}; agree "
-        f"{_cell(got('agree'))}; vacuous {_cell(got('vacuous'))}; constrained parameters "
-        f"{parameters}."
+        f"{_cell(got('spread'))} against {_cell(got('allowed'))} (margin "
+        f"{_cell(got('score_margin'))} + fraction {_cell(got('score_fraction'))} x the lowest "
+        f"{_cell(got('lowest'))}); scores agree {_cell(got('scores_agree'))}; agree "
+        f"{_cell(got('agree'))}; vacuous {_cell(got('vacuous'))}."
     )
     null = block.get("null")
     if isinstance(null, Mapping):
@@ -713,7 +745,16 @@ def _agreement_line(side: str, block: Mapping[str, Any]) -> str:
             f"against {_cell(got('allowed', null))}; scores agree "
             f"{_cell(got('scores_agree', null))}."
         )
-    return line + "\n"
+    parameters = block.get("parameters", [])
+    return [
+        line,
+        "",
+        *(
+            _table(parameters, "parameter=name; spread; width=interval_68_width; agree")
+            if parameters
+            else []
+        ),
+    ]
 
 
 def compare_markdown(document: Mapping[str, Any]) -> str:
@@ -819,10 +860,10 @@ def compare_markdown(document: Mapping[str, Any]) -> str:
                 "A inside B's `90%`=a_inside_b_90; B inside A's `90%`=b_inside_a_90; "
                 "face A=face_a; face B=face_b",
             ),
-            *(_agreement_line(s, benchmarks["agreement_" + s]) for s in sides),
+            *(line for s in sides for line in _agreement_lines(s, benchmarks["agreement_" + s])),
         ]
     if "checks" in document:
-        definitions = document["checks"]["definitions"]
+        definitions, limits = document["checks"]["definitions"], document["checks"]["limits"]
         lines += [
             "## Held-back checks",
             "",
@@ -833,6 +874,16 @@ def compare_markdown(document: Mapping[str, Any]) -> str:
                 f"{_cell(definitions['b'])}), so no statistic is differenced."
             ),
             "",
+            "Limits (chi-squared per point, sigma): "
+            f"A {_cell(limits['a']['chi2_per_point_limit'])}, "
+            f"{_cell(limits['a']['sigma_limit'])}; B {_cell(limits['b']['chi2_per_point_limit'])}, "
+            f"{_cell(limits['b']['sigma_limit'])}"
+            + (
+                "."
+                if limits["same_sigma_limit"]
+                else "; points beyond the limit are not differenced."
+            ),
+            "",
             *_table(
                 document["checks"]["statistics"],
                 "statistic=statistic; chi2_per_point_a; chi2_per_point_b; "
@@ -840,11 +891,21 @@ def compare_markdown(document: Mapping[str, Any]) -> str:
             ),
         ]
     if "confirmations" in document:
+        confirmations = document["confirmations"]
+        rules, boxes = confirmations["rules"], confirmations["boxes"]
+        same = rules["same"] and boxes["same"]
+
+        def files(side: str) -> str:
+            return ", ".join(f"{k} {_cell(v[0])} to {_cell(v[1])}" for k, v in boxes[side].items())
+
         lines += [
             "## Confirmations",
             "",
+            f"Rule A {_cell(rules['a'])}, B {_cell(rules['b'])}; tree files A {files('a')}, "
+            f"B {files('b')}" + ("." if same else "; the largest differences are not differenced."),
+            "",
             *_table(
-                document["confirmations"],
+                confirmations["statistics"],
                 "statistic=statistic; largest_sigma_a; largest_sigma_b; "
                 "largest_sigma_difference; column_a; column_b",
             ),
