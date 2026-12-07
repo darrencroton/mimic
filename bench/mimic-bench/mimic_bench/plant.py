@@ -55,9 +55,9 @@ from mimic_bench.reduction import model_edges, reducer_set_identity
 from mimic_bench.region import emulator_training, implausibility
 from mimic_bench.report import ReportError, load_inputs
 from mimic_bench.statistics import load_mimic_helpers
-from mimic_bench.store import read_record
+from mimic_bench.store import RECORD
 from mimic_bench.store_designs import store_proposed_set
-from mimic_bench.store_files import StoreLock
+from mimic_bench.store_files import RUNS, StoreLock
 from mimic_bench.training import (
     NO_RUN,
     RunColumns,
@@ -846,6 +846,17 @@ def _width_90(entry: Mapping[str, Any]) -> float:
     raise PlantError(f"posterior summary {entry['name']}: no 90% interval")
 
 
+def _finite(value: Any, field: str) -> float:
+    """A stored benchmark number, which must be finite (a non-finite one is stored as null).
+
+    Raises:
+        PlantError: Otherwise, naming ``--benchmark`` and the field.
+    """
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+        raise PlantError(f"--benchmark: {field}: {value!r} is not a finite number")
+    return float(value)
+
+
 def _rows(posterior: Mapping[str, Any]) -> dict[str, Mapping[str, Any]]:
     return {entry["name"]: entry for entry in posterior["summary"]["parameters"]}
 
@@ -872,8 +883,14 @@ def recovery_gate(
     every searched parameter the benchmark classifies constrained, or identifiable, is
     :data:`CONTAINED`, the posterior converged (its recorded flag), and the best run's score per
     masked column is at most ``chi2_per_bin`` with no column's standardised residual above
-    ``sigma`` in magnitude (a column without one fails, its value null)."""
+    ``sigma`` in magnitude.
+
+    Raises:
+        PlantError: If the best run's score or a masked column's residual is not a finite number
+            (``benchmark_base.number`` writes a non-finite one as null), naming ``--benchmark``.
+    """
     rows = _rows(posterior)
+    level = max(posterior["levels"]) if "levels" in posterior else None
     constrained = set(benchmark["constrained"])
     widths = {}
     for name in identifiable:
@@ -884,23 +901,25 @@ def recovery_gate(
         if not entry["inert"] and (name in constrained or name in identifiable):
             truth = entry["truth"]
             placed = {"placed": truth["placed"], "split_half": truth["split_half"]}
-            contained[name] = _clause(placed, CONTAINED, placed == CONTAINED, q=truth["q"])
+            contained[name] = _clause(
+                placed,
+                CONTAINED,
+                placed == CONTAINED,
+                q=truth["q"],
+                bounds=truth["bounds"],
+                level=level,
+            )
     best = benchmark["best"]
     columns = best["score_breakdown"]["columns"]
-    per_bin = float(best["score"]) / len(columns)
+    per_bin = _finite(best["score"], "best.score") / len(columns)
     magnitude, column = max(
         (
-            math.inf if c["residual"] is None else abs(float(c["residual"])),
+            abs(_finite(c["residual"], f"best.score_breakdown.columns.{i}.residual")),
             [c["statistic"], c["label"]],
         )
-        for c in columns
+        for i, c in enumerate(columns)
     )
-    residual = _clause(
-        None if math.isinf(magnitude) else magnitude,
-        gates.sigma,
-        magnitude <= gates.sigma,
-        column=column,
-    )
+    residual = _clause(magnitude, gates.sigma, magnitude <= gates.sigma, column=column)
     return _gate(
         {
             "implausibility": _clause(second_largest, cut, second_largest < cut),
@@ -949,9 +968,16 @@ def inert_gate(
 def agreement_gate(benchmark: Mapping[str, Any], gates: Gates) -> dict[str, Any]:
     """Gate ``agreement``: the recorded best scores' spread is at most ``score_margin +
     score_fraction x`` the lowest, and each parameter the benchmark classifies constrained has
-    its recorded ``spread`` at most its recorded 68% width."""
+    its recorded ``spread`` at most its recorded 68% width.
+
+    Raises:
+        PlantError: If a best score is not a finite number, naming ``--benchmark``.
+    """
     agreement = benchmark["agreement"]
-    scores = [float(value) for value in agreement["best_scores"]]
+    scores = [
+        _finite(value, f"agreement.best_scores.{i}")
+        for i, value in enumerate(agreement["best_scores"])
+    ]
     lowest = min(scores)
     spread = max(scores) - lowest
     allowed = gates.score_margin + gates.score_fraction * lowest
@@ -1058,8 +1084,15 @@ def _score_document(
     if recorded.get("sha256") != truth_sha256:
         raise PlantError(f"--truth: {truth_path} is not the truth the posterior records (sha256)")
     key, run_store = _planted_run(spec, fit)
-    record = read_record(run_store, key)
-    fields = (record or {}).get("key_fields")
+    if any(_is_or_inside(out, store) for store in (spec.store, run_store)):
+        raise PlantError(f"--out: {out} is the calibration or planted store or inside one")
+    record_path = run_store / RUNS / key / RECORD
+    try:
+        record_bytes = record_path.read_bytes()
+        record = json.loads(record_bytes.decode("utf-8"))
+    except (OSError, UnicodeDecodeError, ValueError):
+        record = None
+    fields = record.get("key_fields") if isinstance(record, dict) else None
     if not isinstance(fields, dict) or not isinstance(fields.get("parameters"), dict):
         raise PlantError(f"--fit: planted run {key} has no record with key_fields in {run_store}")
     differ = [
@@ -1112,6 +1145,7 @@ def _score_document(
     }
     files["truth"] = {"path": str(Path(truth_path).resolve()), "sha256": truth_sha256}
     files["rule"] = {"path": str(Path(rule_path).resolve()), "sha256": _sha256(rule_bytes)}
+    files["planted_run"] = {"path": str(record_path), "sha256": _sha256(record_bytes)}
     document = {
         "format_version": SCORE_FORMAT_VERSION,
         "inputs": files,
@@ -1156,11 +1190,13 @@ def score_command(
     Raises:
         PlantError: For an input :func:`mimic_bench.report.load_inputs` refuses (an existing
             ``out`` or one inside the store, and a region, benchmark or sensitivity analysis of
-            another spec, fit, region or emulator than the others), a posterior with no truth or
-            another truth's SHA-256, a planted fit that is not one run's ``model_run`` targets
-            with ``sigma_disc`` 0, a planted run whose parameters are not the truth's, a target
-            run, region and sensitivity analysis that disagree on SubSteps, or an invalid rule
-            file, naming the input. Nothing is written.
+            another spec, fit, region or emulator than the others), an ``out`` that is or lies
+            inside the calibration store or the planted run's store (as directories), a benchmark
+            number the gates read that is not finite, a posterior with no truth or another
+            truth's SHA-256, a planted fit that is not one run's ``model_run`` targets with
+            ``sigma_disc`` 0, a planted run whose parameters are not the truth's, a target run,
+            region and sensitivity analysis that disagree on SubSteps, or an invalid rule file,
+            naming the input. Nothing is written.
         CalibrationSpecError, FitDefinitionError, EmulatorError, RegionError, TrainingError,
             StoreLockedError: As the spec, fit, emulator and its training data are loaded.
     """

@@ -1023,10 +1023,6 @@ class TestControls(BuildCase):
             self.checked(truth=path)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 GATES = plant.parse_gates(yaml.safe_load(EXAMPLE_RULE.read_text())["gates"])
 """The example rule's gates: width 0.80, chi^2 per bin 1.5, sigma 3.0, inert total index 0.01 and
 width 0.80, score margin 2.0 and fraction 0.05."""
@@ -1041,7 +1037,7 @@ def fragments():
             "name": name,
             "inert": inert,
             "intervals": [{"level": 0.9, "width_fraction_of_searched_range": width}],
-            "truth": {"placed": "inside", "split_half": "agree", "q": 0.5},
+            "truth": {"placed": "inside", "split_half": "agree", "q": 0.5, "bounds": [0.1, 0.9]},
         }
 
     def column(residual):
@@ -1196,13 +1192,18 @@ class TestGates(unittest.TestCase):
     def test_the_spread_boundary_is_exact(self):
         self.assertEqual(ALLOWED - 1.0, GATES.score_margin + GATES.score_fraction * 1.0)
 
-    def test_a_masked_column_without_a_residual_fails_the_residual_clause(self):
-        records = fragments()
-        put("benchmark", "best", "score_breakdown", "columns", 1, "residual", None)(records)
-        clause = judged(records)["gates"]["recovery"]["clauses"]["residual"]
-        self.assertEqual(
-            (clause["pass"], clause["value"], clause["column"]), (False, None, ["s", "[-0.5)"])
-        )
+    def test_a_null_benchmark_number_is_refused_naming_the_field(self):
+        for change, field in (
+            (put("benchmark", "best", "score", None), "best.score"),
+            (put("benchmark", "agreement", "best_scores", 1, None), "agreement.best_scores.1"),
+            (residual(None), "best.score_breakdown.columns.0.residual"),
+        ):
+            with self.subTest(field=field):
+                records = fragments()
+                change(records)
+                with self.assertRaises(PlantError) as caught:
+                    judged(records)
+                self.assertIn(f"--benchmark: {field}:", str(caught.exception))
 
     def test_a_pre_correction_posterior_uses_its_flag_and_never_claims_convergence(self):
         for converged in (True, False):
@@ -1275,6 +1276,7 @@ class ScoreCase(unittest.TestCase):
         raw = yaml.safe_load(MINI_STORE_SPEC.read_text())
         raw["store"] = str(store)
         real_spec, real_fit = cls.base / "real-spec.yaml", cls.base / "real-fit.yaml"
+        cls.real_spec, cls.real_fit = real_spec, real_fit
         real_spec.write_text(yaml.safe_dump(raw, sort_keys=False))
         real_fit.write_text(yaml.safe_dump(SCORE_FIT, sort_keys=False))
         cls.root = fake_mimic_root(
@@ -1433,10 +1435,11 @@ class TestScore(ScoreCase):
             "region": self.region / "region.json", "posterior": self.region / "posterior.json",
             "benchmark": self.benchmark, "sensitivity": self.sensitivity,
         }  # fmt: skip
+        run = self.document["planted_run"]
+        files["planted_run"] = Path(run["store"]) / "runs" / run["key"] / "record.json"
         for tag, path in files.items():
             self.assertEqual(inputs[tag]["sha256"], sha256_of(path), tag)
-        run = self.document["planted_run"]
-        record = json.loads((Path(run["store"]) / "runs" / run["key"] / "record.json").read_text())
+        record = json.loads(files["planted_run"].read_text())
         executable = record["key_fields"]["executable_sha256"]
         self.assertEqual(
             self.document["executables"],
@@ -1454,6 +1457,10 @@ class TestScore(ScoreCase):
         convergence = self.document["gates"]["recovery"]["clauses"]["convergence"]
         converged = posterior["convergence"]["converged"]
         self.assertEqual(self.document["estimator"], "recorded")
+        rows = {row["name"]: row for row in posterior["summary"]["parameters"]}
+        for name, clause in self.document["gates"]["recovery"]["clauses"]["containment"].items():
+            recorded = (clause["bounds"], clause["level"])
+            self.assertEqual(recorded, (rows[name]["truth"]["bounds"], max(posterior["levels"])))
         self.assertEqual((convergence["pass"], convergence["claimed"]), (converged, converged))
 
     def test_a_pre_correction_posterior_is_scored_and_never_claims_convergence(self):
@@ -1482,6 +1489,7 @@ class TestScoreRefusals(ScoreCase):
         self.assertEqual(status, 1, err)
         self.assertIn(named, err)
         self.assertEqual(out.read_bytes() if out.exists() else None, before)
+        return err
 
     def test_a_posterior_without_a_truth_is_refused(self):
         def drop(inputs):
@@ -1500,10 +1508,39 @@ class TestScoreRefusals(ScoreCase):
         self.refused("region SHA-256", region=self.other_region)
 
     def test_a_sensitivity_analysis_of_another_emulator_is_refused(self):
-        self.refused("emulator", sensitivity=self.other_sensitivity)
+        err = self.refused("emulator", sensitivity=self.other_sensitivity)
+        self.assertIn(self.emulator, err)
+        self.assertIn(self.other_emulator, err)
 
     def test_a_region_and_sensitivity_analysis_at_other_substeps_are_refused(self):
         self.refused("SubSteps", sensitivity=self.other_substeps)
+
+    def test_a_planted_run_whose_parameters_are_not_the_truths_is_refused(self):
+        values = yaml.safe_load(self.truth.read_text())
+        values["SfrEfficiency"] *= 1.01
+        other = tmp_path(self) / "truth.yaml"
+        other.write_text(yaml.safe_dump(values))
+
+        def recorded_as_other(inputs):
+            raw_field(inputs.posterior, "truth")["sha256"] = sha256_of(other)
+
+        err = self.refused("--truth", recorded_as_other, truth=other)
+        self.assertIn("['SfrEfficiency']", err)
+
+    def test_a_fitted_statistic_whose_target_is_not_a_model_run_is_refused(self):
+        spec = load_calibration_spec(self.real_spec, self.root)
+        with self.assertRaises(PlantError) as caught:
+            plant._planted_run(spec, load_fit_definition(self.real_fit, spec))
+        self.assertIn("--fit: statistic 'smf_z0'", str(caught.exception))
+
+    def test_an_out_in_another_spelling_of_the_planted_runs_store_is_refused(self):
+        store = Path(json.loads(self.out.read_text())["planted_run"]["store"])
+        spelled = store.with_name(store.name.upper())
+        if not spelled.exists():
+            self.skipTest("the test volume is case-sensitive: no other spelling of the store")
+        before = sorted(store.rglob("*"))
+        self.refused("--out", out=spelled / "score.json")
+        self.assertEqual(sorted(store.rglob("*")), before)
 
     def test_a_planted_fit_with_a_non_zero_sigma_disc_is_refused(self):
         def widen(inputs):
@@ -1524,3 +1561,7 @@ class TestScoreRefusals(ScoreCase):
         other = tmp_path(self) / "rule.yaml"
         other.write_text(yaml.safe_dump(rule))
         self.refused("gates.inert.total_index", rule=other)
+
+
+if __name__ == "__main__":
+    unittest.main()
