@@ -20,10 +20,12 @@ import hashlib
 import io
 import json
 import os
+import re
 import shlex
 import shutil
 import sys
 import unittest
+from pathlib import Path
 from unittest import mock
 
 import numpy as np
@@ -44,6 +46,7 @@ from common import (  # noqa: E402
     fake_mimic_root,
     in_process_mimic,
     tmp_path,
+    write_proposed_design,
 )
 from mimic_bench import design  # noqa: E402
 from mimic_bench.calibration_spec import load_calibration_spec  # noqa: E402
@@ -1022,3 +1025,502 @@ class TestControls(BuildCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+GATES = plant.parse_gates(yaml.safe_load(EXAMPLE_RULE.read_text())["gates"])
+"""The example rule's gates: width 0.80, chi^2 per bin 1.5, sigma 3.0, inert total index 0.01 and
+width 0.80, score margin 2.0 and fraction 0.05."""
+
+
+def fragments():
+    """Hand-built posterior, benchmark and sensitivity records on which every clause passes: two
+    searched parameters ``a`` (identifiable) and ``b`` (constrained), the inert ``Inert``."""
+
+    def row(name, width, inert=False):
+        return {
+            "name": name,
+            "inert": inert,
+            "intervals": [{"level": 0.9, "width_fraction_of_searched_range": width}],
+            "truth": {"placed": "inside", "split_half": "agree", "q": 0.5},
+        }
+
+    def column(residual):
+        return {"statistic": "s", "label": f"[{residual})", "residual": residual}
+
+    posterior = {
+        "inert": {"name": "Inert", "input": "u_Inert"},
+        "convergence": {"converged": True, "estimator": "tau ..."},
+        "summary": {"parameters": [row("a", 0.5), row("b", 0.5), row("Inert", 0.9, True)]},
+    }
+    benchmark = {
+        "constrained": ["b"],
+        "best": {"score": 1.0, "score_breakdown": {"columns": [column(0.5), column(-0.5)]}},
+        "agreement": {
+            "best_scores": [1.0, 2.0],
+            "parameters": [{"name": "b", "spread": 0.1, "interval_68_width": 0.2}],
+        },
+    }
+    inputs = [{"input": "u_a", "total": 0.5}, {"input": "u_Inert", "total": 0.001}]
+    sensitivity = {"statistics": [{"name": "s", "columns": [{"label": "x", "inputs": inputs}]}]}
+    return {"posterior": posterior, "benchmark": benchmark, "sensitivity": sensitivity}
+
+
+def judged(records, second=1.0):
+    return plant.score_gates(
+        records["posterior"],
+        records["benchmark"],
+        records["sensitivity"],
+        GATES,
+        ["a"],
+        3.0,
+        second,
+    )
+
+
+def put(*path):
+    """A change setting ``records[path[0]]...[path[-2]]`` to ``path[-1]``."""
+
+    def change(records):
+        target = records
+        for key in path[:-2]:
+            target = target[key]
+        target[path[-2]] = path[-1]
+
+    return change
+
+
+def summary_row(name, key, value):
+    def change(records):
+        rows = records["posterior"]["summary"]["parameters"]
+        entry = next(row for row in rows if row["name"] == name)
+        if key == "width":
+            entry["intervals"][0]["width_fraction_of_searched_range"] = value
+        else:
+            entry["truth"][key] = value
+
+    return change
+
+
+def best_scores(high):
+    return put("benchmark", "agreement", "best_scores", [1.0, float(high)])
+
+
+ALLOWED = 1.0 + (GATES.score_margin + GATES.score_fraction * 1.0)
+"""The highest best score that agrees with a lowest of 1.0 (3.05; ``ALLOWED - 1.0`` is exactly the
+allowed spread)."""
+
+
+def residual(value):
+    return put("benchmark", "best", "score_breakdown", "columns", 0, "residual", value)
+
+
+def inert_total(value):
+    return put("sensitivity", "statistics", 0, "columns", 0, "inputs", 1, "total", value)
+
+
+def unchanged(records):
+    pass
+
+
+BOUNDARIES = [
+    # (gate, clause path, a change that passes, a change that fails)
+    ("recovery", ("implausibility",), unchanged, unchanged),
+    ("recovery", ("containment", "a"), unchanged, summary_row("a", "placed", "outside")),
+    ("recovery", ("containment", "b"), unchanged, summary_row("b", "split_half", "split")),
+    ("recovery", ("width", "a"), summary_row("a", "width", 0.80), summary_row("a", "width", 0.81)),
+    (
+        "recovery",
+        ("chi2_per_bin",),
+        put("benchmark", "best", "score", 3.0),
+        put("benchmark", "best", "score", 3.02),
+    ),
+    ("recovery", ("residual",), residual(3.0), residual(-3.1)),
+    ("recovery", ("convergence",), unchanged, put("posterior", "convergence", "converged", False)),
+    ("inert", ("total_index",), inert_total(0.0099), inert_total(0.0101)),
+    ("inert", ("width",), summary_row("Inert", "width", 0.81), summary_row("Inert", "width", 0.80)),
+    ("agreement", ("scores",), best_scores(ALLOWED), best_scores(np.nextafter(ALLOWED, 4.0))),
+    (
+        "agreement",
+        ("parameters", "b"),
+        put("benchmark", "agreement", "parameters", 0, "spread", 0.2),
+        put("benchmark", "agreement", "parameters", 0, "spread", 0.21),
+    ),
+]
+"""Per clause, the masked columns being two, the implausibility cut 3.0 and the lowest best score
+1.0: a known-good change at the boundary and a known-bad one just beyond it (the implausibility
+clause is given the value just below the cut and the cut itself)."""
+
+
+def clause_flags(result):
+    """Every clause's ``(gate, name[, parameter])`` and pass flag."""
+    for gate, judged_gate in result["gates"].items():
+        for name, entry in judged_gate["clauses"].items():
+            if "pass" in entry:
+                yield (gate, name), entry["pass"]
+            else:
+                yield from (((gate, name, key), c["pass"]) for key, c in entry.items())
+
+
+class TestGates(unittest.TestCase):
+    """Each clause's known-good and known-bad control at its boundary, on hand-built records: the
+    known-bad one fails that clause and its gate only, and the verdict with it."""
+
+    def test_the_hand_built_records_pass_every_clause(self):
+        result = judged(fragments())
+        self.assertEqual(result["verdict"], "PASS")
+        self.assertEqual(set(result["gates"]["recovery"]["clauses"]["containment"]), {"a", "b"})
+
+    def test_each_clause_passes_at_its_boundary_and_fails_just_beyond_it(self):
+        cut = 3.0
+        for gate, path, good, bad in BOUNDARIES:
+            for change, second, passes in (
+                (good, float(np.nextafter(cut, 0.0)), True),
+                (bad, cut, False),
+            ):
+                with self.subTest(clause=(gate, *path), passes=passes):
+                    records = fragments()
+                    change(records)
+                    if path != ("implausibility",):
+                        second = 1.0
+                    result = judged(records, second)
+                    clause = result["gates"][gate]["clauses"]
+                    for key in path:
+                        clause = clause[key]
+                    self.assertIs(clause["pass"], passes)
+                    flags = {name: g["pass"] for name, g in result["gates"].items()}
+                    self.assertEqual(flags, {**dict.fromkeys(flags, True), gate: passes})
+                    failed = [where for where, flag in clause_flags(result) if not flag]
+                    self.assertEqual(failed, [] if passes else [(gate, *path)])
+                    self.assertEqual(result["verdict"], "PASS" if passes else "FAIL")
+
+    def test_the_spread_boundary_is_exact(self):
+        self.assertEqual(ALLOWED - 1.0, GATES.score_margin + GATES.score_fraction * 1.0)
+
+    def test_a_masked_column_without_a_residual_fails_the_residual_clause(self):
+        records = fragments()
+        put("benchmark", "best", "score_breakdown", "columns", 1, "residual", None)(records)
+        clause = judged(records)["gates"]["recovery"]["clauses"]["residual"]
+        self.assertEqual(
+            (clause["pass"], clause["value"], clause["column"]), (False, None, ["s", "[-0.5)"])
+        )
+
+    def test_a_pre_correction_posterior_uses_its_flag_and_never_claims_convergence(self):
+        for converged in (True, False):
+            for estimator in (True, False):
+                with self.subTest(converged=converged, estimator=estimator):
+                    convergence = {"converged": converged}
+                    if estimator:
+                        convergence["estimator"] = "tau ..."
+                    clause = plant.convergence_clause(convergence)
+                    self.assertIs(clause["pass"], converged)
+                    self.assertIs(clause["claimed"], converged and estimator)
+                    self.assertEqual(
+                        clause["estimator"], "recorded" if estimator else plant.PRE_CORRECTION
+                    )
+
+
+class TestGateRule(unittest.TestCase):
+    def test_the_example_rules_gates_are_the_stated_values(self):
+        self.assertEqual(GATES, plant.Gates(0.80, 1.5, 3.0, 0.01, 0.80, 2.0, 0.05))
+
+    def test_a_missing_or_unknown_gate_key_or_absent_gates_are_refused_naming_the_key(self):
+        raw = yaml.safe_load(EXAMPLE_RULE.read_text())["gates"]
+        missing = copy.deepcopy(raw)
+        del missing["inert"]["total_index"]
+        unknown = copy.deepcopy(raw)
+        unknown["recovery"]["extra"] = 1
+        negative = {**copy.deepcopy(raw), "width_bound": -0.1}
+        for gates, key in (
+            (missing, "gates.inert.total_index"),
+            (unknown, "gates.recovery.extra"),
+            (negative, "width_bound"),
+            (None, "gates"),
+        ):
+            with self.subTest(key=key):
+                with self.assertRaises(PlantError) as caught:
+                    plant.parse_gates(gates)
+                self.assertIn(key, str(caught.exception))
+
+
+SCORE_FIT = {
+    "name": "score fit",
+    "statistics": [
+        {
+            "name": "smf_z0",
+            "weight": 1,
+            "sigma_disc": 0,
+            "error_model": {"kind": "assumed", "sigma": 100.0, "label": "wide"},
+            "mask": {"centres": [9.55, 10.05]},
+        }
+    ],
+    "implausibility_cut": 3,
+}
+"""A fit whose sigma makes the whole box non-implausible, so the planted region is not empty."""
+
+EMULATOR_LINE = re.compile(r"emulator ([0-9a-f]{64}) \(")
+
+
+class ScoreCase(unittest.TestCase):
+    """A planted calibration made by the ordinary commands on a fake Mimic: ``plant points``,
+    ``plant build``, ``run``, ``plant build``; then, on the planted spec and fit, ``emulate`` on
+    16 training runs, ``region --posterior --truth``, ``sensitivity`` and ``benchmark``, and
+    ``plant score`` of it all. The refusals use a second region (another seed, no truth), a
+    sensitivity analysis at other SubSteps and one of a second emulator."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.enterClassContext(in_process_mimic())
+        cls.base = class_tmp_path(cls)
+        store = cls.base / "store"
+        raw = yaml.safe_load(MINI_STORE_SPEC.read_text())
+        raw["store"] = str(store)
+        real_spec, real_fit = cls.base / "real-spec.yaml", cls.base / "real-fit.yaml"
+        real_spec.write_text(yaml.safe_dump(raw, sort_keys=False))
+        real_fit.write_text(yaml.safe_dump(SCORE_FIT, sort_keys=False))
+        cls.root = fake_mimic_root(
+            cls.base, fake_calibration_mimic_script(), calibration_spec=real_spec
+        )
+        spec = load_calibration_spec(real_spec, cls.root)
+        cls.rule = cls.base / "rule.yaml"
+        gates = yaml.safe_load(EXAMPLE_RULE.read_text())["gates"]
+        cls.rule.write_text(yaml.safe_dump({**valid_rule(spec), "gates": gates}))
+        points, planted, cls.planted = (
+            cls.base / "points.json",
+            cls.base / "planted",
+            cls.base / "out",
+        )
+        cls.command(*points_arguments(points, 7, rule=cls.rule, spec=real_spec))
+        build = (
+            "plant", "build", "--spec", str(real_spec), "--fit", str(real_fit), "--points",
+            str(points), "--point", "P1", "--planted-store", str(planted), "--out",
+            str(cls.planted),
+        )  # fmt: skip
+        cls.command(*build)
+        cls.command(
+            "--store", str(planted), "run", "--spec", str(real_spec), "--set", "plant-p1",
+            "--workers", "1",
+        )  # fmt: skip
+        cls.command(*build)
+        cls.spec, cls.fit, cls.truth = (cls.planted / name for name in FILES)
+        rng = np.random.default_rng(3)
+        units = [[*rng.random(13).tolist(), u] for u in rng.random(16)]
+        write_proposed_design(spec, "train", units)
+        cls.command("run", "--spec", str(real_spec), "--set", "train", "--workers", "4")
+        cls.emulator, cls.other_emulator = cls.emulate(), cls.emulate("--seed", "1")
+        region = (
+            "region", "--spec", str(cls.spec), "--fit", str(cls.fit), "--emulator", cls.emulator,
+            "--n", "256", "--posterior", "--ess", "20", "--min-draws", "400", "--max-steps", "60",
+        )  # fmt: skip
+        cls.command(*region, "--truth", str(cls.truth))
+        [cls.region] = (store / "regions").iterdir()
+        cls.command(*region, "--seed", "1")
+        [cls.other_region] = [d for d in (store / "regions").iterdir() if d != cls.region]
+        cls.sensitivity = cls.analyse(cls.emulator)
+        cls.other_substeps = cls.analyse(cls.emulator, "--substeps", "20")
+        cls.other_sensitivity = cls.analyse(cls.other_emulator)
+        cls.command(
+            "benchmark", "--spec", str(cls.spec), "--fit", str(cls.fit), "--emulator",
+            cls.emulator, "--region", str(cls.region), "--size", "2", "--generations", "1",
+            "--starts", "1", "--polish-max-iterations", "1", "--workers", "4",
+        )  # fmt: skip
+        [cls.benchmark] = (store / "benchmarks").glob("*/benchmark.json")
+        cls.out = cls.base / "plant-score.json"
+        cls.status, cls.stdout, cls.stderr = cls.score(cls.out)
+
+    @classmethod
+    def command(cls, *arguments):
+        status, out, err = invoke(cls.root, *arguments)
+        assert status == 0, (arguments, out, err)
+        return out
+
+    @classmethod
+    def emulate(cls, *extra):
+        out = cls.command(
+            "emulate", "--spec", str(cls.spec), "--train", "train", "--restarts", "0", *extra
+        )
+        return EMULATOR_LINE.search(out).group(1)
+
+    @classmethod
+    def analyse(cls, emulator, *extra):
+        before = set((cls.base / "store" / "emulators" / emulator).glob("sensitivity-*.json"))
+        cls.command(
+            "sensitivity", "--spec", str(cls.spec), "--emulator", emulator, "--n", "64",
+            "--draws", "2", *extra,
+        )  # fmt: skip
+        [path] = (
+            set((cls.base / "store" / "emulators" / emulator).glob("sensitivity-*.json")) - before
+        )
+        return path
+
+    @classmethod
+    def score(cls, out, **changes):
+        options = {
+            "spec": cls.spec, "fit": cls.fit, "truth": cls.truth, "region": cls.region,
+            "benchmark": cls.benchmark, "sensitivity": cls.sensitivity, "rule": cls.rule,
+            "out": out,
+        }  # fmt: skip
+        options.update(changes)
+        arguments = [item for key, value in options.items() for item in (f"--{key}", str(value))]
+        return invoke(cls.root, "plant", "score", *arguments)
+
+
+def altered_inputs(change):
+    """``plant.load_inputs`` with ``change`` applied to what it loads (a record's state that the
+    fixture's own commands do not write)."""
+    real = plant.load_inputs
+
+    def load(*arguments, **options):
+        inputs = real(*arguments, **options)
+        change(inputs)
+        return inputs
+
+    return mock.patch.object(plant, "load_inputs", load)
+
+
+def raw_field(record, key):
+    """A record's field itself (a :class:`report.Record` hands out copies)."""
+    return dict.__getitem__(record, key)
+
+
+def sha256_of(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+class TestScore(ScoreCase):
+    """The wiring: every clause is evaluated and recorded, the verdict is their conjunction and
+    the command exits 0 whatever it is."""
+
+    def setUp(self):
+        self.assertEqual(self.status, 0, self.stderr)
+        self.document = json.loads(self.out.read_text())
+
+    def test_every_clause_is_recorded_and_the_verdict_is_the_conjunction_of_the_flags(self):
+        identifiable = valid_rule(load_calibration_spec(self.spec, self.root))["identifiable"]
+        gates = self.document["gates"]
+        self.assertEqual(
+            {name: set(gate["clauses"]) for name, gate in gates.items()},
+            {
+                "recovery": {
+                    "implausibility", "width", "containment", "convergence", "chi2_per_bin",
+                    "residual",
+                },
+                "inert": {"total_index", "width"},
+                "agreement": {"scores", "parameters"},
+            },
+        )  # fmt: skip
+        self.assertEqual(list(gates["recovery"]["clauses"]["width"]), identifiable)
+        flags = list(clause_flags(self.document))
+        for where, _ in flags:
+            clause = gates[where[0]]["clauses"]
+            for key in where[1:]:
+                clause = clause[key]
+            self.assertTrue({"value", "threshold", "pass"} <= set(clause), where)
+        for name, gate in gates.items():
+            self.assertEqual(gate["pass"], all(f for w, f in flags if w[0] == name), name)
+        verdict = "PASS" if all(flag for _, flag in flags) else "FAIL"
+        self.assertEqual(self.document["verdict"], verdict)
+        states = ", ".join(f"{name} {'pass' if g['pass'] else 'fail'}" for name, g in gates.items())
+        self.assertEqual(
+            self.stdout.splitlines()[-1],
+            f"plant score: {verdict} ({states}); emulator validation: region not judged, "
+            f"benchmark not judged; written to {self.out}",
+        )
+
+    def test_the_document_records_its_inputs_executables_and_the_stored_flags(self):
+        inputs = self.document["inputs"]
+        files = {
+            "spec": self.spec, "fit": self.fit, "truth": self.truth, "rule": self.rule,
+            "region": self.region / "region.json", "posterior": self.region / "posterior.json",
+            "benchmark": self.benchmark, "sensitivity": self.sensitivity,
+        }  # fmt: skip
+        for tag, path in files.items():
+            self.assertEqual(inputs[tag]["sha256"], sha256_of(path), tag)
+        run = self.document["planted_run"]
+        record = json.loads((Path(run["store"]) / "runs" / run["key"] / "record.json").read_text())
+        executable = record["key_fields"]["executable_sha256"]
+        self.assertEqual(
+            self.document["executables"],
+            {"planted_run": executable, "emulator_training": executable},
+        )
+        region = json.loads((self.region / "region.json").read_text())
+        benchmark = json.loads(self.benchmark.read_text())
+        self.assertEqual(
+            self.document["validation"],
+            {"region": region["validation"], "benchmark": benchmark["validation"]},
+        )
+        flags = {key: benchmark["agreement"][key] for key in ("scores_agree", "vacuous")}
+        self.assertEqual(self.document["benchmark_flags"], flags)
+        posterior = json.loads((self.region / "posterior.json").read_text())
+        convergence = self.document["gates"]["recovery"]["clauses"]["convergence"]
+        converged = posterior["convergence"]["converged"]
+        self.assertEqual(self.document["estimator"], "recorded")
+        self.assertEqual((convergence["pass"], convergence["claimed"]), (converged, converged))
+
+    def test_a_pre_correction_posterior_is_scored_and_never_claims_convergence(self):
+        def strip(inputs):
+            del raw_field(inputs.posterior, "convergence")["estimator"]
+            raw_field(inputs.posterior, "convergence")["converged"] = True
+
+        out = tmp_path(self) / "score.json"
+        with altered_inputs(strip):
+            status, _, err = self.score(out)
+        self.assertEqual(status, 0, err)
+        document = json.loads(out.read_text())
+        convergence = document["gates"]["recovery"]["clauses"]["convergence"]
+        self.assertEqual(document["estimator"], plant.PRE_CORRECTION)
+        self.assertEqual((convergence["pass"], convergence["claimed"]), (True, False))
+
+
+class TestScoreRefusals(ScoreCase):
+    """Each refusal exits 1, names its input and writes nothing."""
+
+    def refused(self, named, change=None, **options):
+        out = options.pop("out", None) or tmp_path(self) / "score.json"
+        before = out.read_bytes() if out.exists() else None
+        with altered_inputs(change) if change else contextlib.nullcontext():
+            status, _, err = self.score(out, **options)
+        self.assertEqual(status, 1, err)
+        self.assertIn(named, err)
+        self.assertEqual(out.read_bytes() if out.exists() else None, before)
+
+    def test_a_posterior_without_a_truth_is_refused(self):
+        def drop(inputs):
+            del inputs.posterior["truth"]
+
+        self.refused("--region", drop)
+
+    def test_a_truth_file_of_another_sha256_is_refused(self):
+        values = yaml.safe_load(self.truth.read_text())
+        values["InertControl"] *= 1.5
+        other = tmp_path(self) / "truth.yaml"
+        other.write_text(yaml.safe_dump(values))
+        self.refused("--truth", truth=other)
+
+    def test_a_benchmark_of_another_region_is_refused(self):
+        self.refused("region SHA-256", region=self.other_region)
+
+    def test_a_sensitivity_analysis_of_another_emulator_is_refused(self):
+        self.refused("emulator", sensitivity=self.other_sensitivity)
+
+    def test_a_region_and_sensitivity_analysis_at_other_substeps_are_refused(self):
+        self.refused("SubSteps", sensitivity=self.other_substeps)
+
+    def test_a_planted_fit_with_a_non_zero_sigma_disc_is_refused(self):
+        def widen(inputs):
+            [statistic] = inputs.fit.statistics
+            changed = dataclasses.replace(statistic, sigma_disc=0.1)
+            inputs.fit = dataclasses.replace(inputs.fit, statistics=(changed,))
+
+        self.refused("--fit", widen)
+
+    def test_an_existing_out_is_refused_and_left_alone(self):
+        out = tmp_path(self) / "score.json"
+        out.write_bytes(b"kept")
+        self.refused(str(out), out=out)
+
+    def test_a_rule_with_a_missing_gate_key_is_refused(self):
+        rule = yaml.safe_load(self.rule.read_text())
+        del rule["gates"]["inert"]["total_index"]
+        other = tmp_path(self) / "rule.yaml"
+        other.write_text(yaml.safe_dump(rule))
+        self.refused("gates.inert.total_index", rule=other)

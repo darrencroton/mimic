@@ -78,7 +78,7 @@ class TestCommands(unittest.TestCase):
         self.assertIn("invalid choice: 'no-such-command'", stderr.getvalue())
 
 
-NESTED = {"plant": ("points", "build")}
+NESTED = {"plant": ("points", "build", "score")}
 """The commands that take a sub-stage, each with its sub-stages; their README usage blocks hold
 one ``<command> <sub-stage> ...`` entry per sub-stage."""
 

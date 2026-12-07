@@ -18,6 +18,14 @@ ordinary ``run`` runs it) and, once that run is stored, writes the planted spec,
 each masked column carries the real fit's sigma (``column_sigmas``, ``sigma_disc`` 0), and the
 planted spec keeps the real spec's reducer-set identity, so the calibration's emulators train on
 the same reduction the planted run has. :func:`check_planted` proves that of what was written.
+
+:func:`score_command` (``plant score``) reads the stored outputs of a planted calibration once,
+through :func:`mimic_bench.report.load_inputs`, and states from the rule's ``gates`` whether the
+instrument recovered the planted truth. The gates (:func:`recovery_gate`, :func:`inert_gate`,
+:func:`agreement_gate`, joined by :func:`score_gates`) are pure functions of the loaded records, so
+they run on stored JSON with no spec or fit loaded; the one value they take from outside the
+records is the planted vector's second-largest implausibility, which the command computes from
+the region's emulator and its training data.
 """
 
 from __future__ import annotations
@@ -41,9 +49,13 @@ from mimic_bench import design
 from mimic_bench.calibration_spec import CalibrationSpec, load_calibration_spec
 from mimic_bench.component_contracts import target_columns
 from mimic_bench.fit_definition import FitDefinition, load_fit_definition
-from mimic_bench.posterior import read_truth
+from mimic_bench.multi_emulator import load_emulator
+from mimic_bench.posterior import PosteriorError, check_truth, read_truth
 from mimic_bench.reduction import model_edges, reducer_set_identity
+from mimic_bench.region import emulator_training, implausibility
+from mimic_bench.report import ReportError, load_inputs
 from mimic_bench.statistics import load_mimic_helpers
+from mimic_bench.store import read_record
 from mimic_bench.store_designs import store_proposed_set
 from mimic_bench.store_files import StoreLock
 from mimic_bench.training import (
@@ -74,7 +86,8 @@ class PlantError(ValueError):
 
 @dataclass(frozen=True)
 class PlantRule:
-    """A read rule file (``gates`` is validated by ``plant score``, not here).
+    """A read rule file (``gates`` is kept as read and validated by :func:`parse_gates`, which
+    ``plant score`` calls).
 
     Attributes:
         identifiable: Searched-parameter names whose coordinate must differ from the shipped one.
@@ -86,6 +99,7 @@ class PlantRule:
         numerics: The numerics value of each point, in order.
         candidates_log2: The candidates are ``2 ** candidates_log2`` Sobol rows.
         fixed: ``(parameter, unit)`` set on the first point, exempt from ``domain``, or None.
+        gates: The ``gates`` mapping as read, or None when the file has none.
     """
 
     identifiable: tuple[str, ...]
@@ -97,6 +111,7 @@ class PlantRule:
     numerics: tuple[int, ...]
     candidates_log2: int
     fixed: tuple[str, float] | None
+    gates: Any = None
 
 
 @dataclass(frozen=True)
@@ -203,6 +218,7 @@ def parse_rule(raw: Any, spec: CalibrationSpec) -> PlantRule:
         tuple(numerics),
         log2,
         fixed,
+        raw.get("gates"),
     )
 
 
@@ -745,4 +761,414 @@ def build_command(
         documents = planted_documents(spec, fit, raw_spec, raw_fit, run, point, planted_store)
         identity = _write_build(fit, repo_root, documents, run, point, out)
     print(f"plant build: planted run {run.key}, planted fit {identity}, written to {out}")
+    return 0
+
+
+SCORE_FORMAT_VERSION = 1
+GATE_GROUPS = {
+    "recovery": ("chi2_per_bin", "sigma"),
+    "inert": ("total_index", "unconstrained_width"),
+    "agreement": ("score_margin", "score_fraction"),
+}
+"""The rule's ``gates`` keys that hold a mapping, with that mapping's keys; ``width_bound`` is the
+one number beside them."""
+CONTAINED = {"placed": "inside", "split_half": "agree"}
+"""A truth's posterior placement that counts as recovered."""
+PRE_CORRECTION = "pre-correction"
+"""The estimator of a posterior whose ``convergence`` records none: written before the estimator
+was corrected, so its ``converged`` flag is used as it stands and never claimed."""
+NOT_RECORDED = "not recorded"
+
+
+@dataclass(frozen=True)
+class Gates:
+    """The rule's ``gates``: the tolerances ``plant score`` judges by (none is built in).
+
+    Attributes:
+        width_bound: The largest 90% width, as a fraction of its searched range, of an
+            identifiable parameter.
+        chi2_per_bin: The largest best-run score per masked column.
+        sigma: The largest magnitude of a masked column's standardised residual.
+        total_index: The inert coordinate's total index must be below it in every column.
+        unconstrained_width: The inert coordinate's 90% width must exceed it.
+        score_margin, score_fraction: The best scores' spread may be at most
+            ``score_margin + score_fraction x`` the lowest.
+    """
+
+    width_bound: float
+    chi2_per_bin: float
+    sigma: float
+    total_index: float
+    unconstrained_width: float
+    score_margin: float
+    score_fraction: float
+
+
+def parse_gates(raw: Any) -> Gates:
+    """The rule's ``gates`` mapping, every key required.
+
+    Raises:
+        PlantError: If it is absent, a key is missing or unknown, or a value is not a finite
+            non-negative number, naming the key.
+    """
+    if raw is None:
+        raise PlantError("gates: missing (plant score reads its tolerances there)")
+    _keys(raw, ("width_bound", *GATE_GROUPS), (), "gates.")
+    values = {"width_bound": _number(raw["width_bound"], "gates.width_bound")}
+    for group, keys in GATE_GROUPS.items():
+        _keys(raw[group], keys, (), f"gates.{group}.")
+        values.update({key: _number(raw[group][key], f"gates.{group}.{key}") for key in keys})
+    negative = [key for key, value in values.items() if value < 0.0]
+    if negative:
+        raise PlantError(f"gates: {negative[0]} must be non-negative")
+    return Gates(**values)
+
+
+def _clause(value: Any, threshold: Any, passed: bool, **information: Any) -> dict[str, Any]:
+    return {"value": value, "threshold": threshold, "pass": bool(passed), **information}
+
+
+def _gate(clauses: Mapping[str, Any]) -> dict[str, Any]:
+    """A gate of named clauses (a clause, or a mapping of clauses by parameter); it passes when
+    every clause does."""
+    flags = [
+        clause["pass"]
+        for entry in clauses.values()
+        for clause in (entry.values() if "pass" not in entry else [entry])
+    ]
+    return {"pass": all(flags), "clauses": dict(clauses)}
+
+
+def _width_90(entry: Mapping[str, Any]) -> float:
+    for interval in entry["intervals"]:
+        if math.isclose(interval["level"], 0.90, abs_tol=1e-12):
+            return float(interval["width_fraction_of_searched_range"])
+    raise PlantError(f"posterior summary {entry['name']}: no 90% interval")
+
+
+def _rows(posterior: Mapping[str, Any]) -> dict[str, Mapping[str, Any]]:
+    return {entry["name"]: entry for entry in posterior["summary"]["parameters"]}
+
+
+def convergence_clause(convergence: Mapping[str, Any]) -> dict[str, Any]:
+    """The posterior's recorded ``converged`` flag; ``claimed`` only with the corrected estimator
+    (a ``convergence`` that records no ``estimator`` is :data:`PRE_CORRECTION`)."""
+    converged = convergence["converged"] is True
+    estimator = "recorded" if "estimator" in convergence else PRE_CORRECTION
+    claimed = converged and estimator != PRE_CORRECTION
+    return _clause(converged, True, converged, estimator=estimator, claimed=claimed)
+
+
+def recovery_gate(
+    posterior: Mapping[str, Any],
+    benchmark: Mapping[str, Any],
+    gates: Gates,
+    identifiable: Sequence[str],
+    cut: float,
+    second_largest: float,
+) -> dict[str, Any]:
+    """Gate ``recovery``: the planted vector is non-implausible (``second_largest`` below the
+    ``cut``), each identifiable parameter's 90% width is at most ``width_bound``, the truth of
+    every searched parameter the benchmark classifies constrained, or identifiable, is
+    :data:`CONTAINED`, the posterior converged (its recorded flag), and the best run's score per
+    masked column is at most ``chi2_per_bin`` with no column's standardised residual above
+    ``sigma`` in magnitude (a column without one fails, its value null)."""
+    rows = _rows(posterior)
+    constrained = set(benchmark["constrained"])
+    widths = {}
+    for name in identifiable:
+        width = _width_90(rows[name])
+        widths[name] = _clause(width, gates.width_bound, width <= gates.width_bound)
+    contained = {}
+    for name, entry in rows.items():
+        if not entry["inert"] and (name in constrained or name in identifiable):
+            truth = entry["truth"]
+            placed = {"placed": truth["placed"], "split_half": truth["split_half"]}
+            contained[name] = _clause(placed, CONTAINED, placed == CONTAINED, q=truth["q"])
+    best = benchmark["best"]
+    columns = best["score_breakdown"]["columns"]
+    per_bin = float(best["score"]) / len(columns)
+    magnitude, column = max(
+        (
+            math.inf if c["residual"] is None else abs(float(c["residual"])),
+            [c["statistic"], c["label"]],
+        )
+        for c in columns
+    )
+    residual = _clause(
+        None if math.isinf(magnitude) else magnitude,
+        gates.sigma,
+        magnitude <= gates.sigma,
+        column=column,
+    )
+    return _gate(
+        {
+            "implausibility": _clause(second_largest, cut, second_largest < cut),
+            "width": widths,
+            "containment": contained,
+            "convergence": convergence_clause(posterior["convergence"]),
+            "chi2_per_bin": _clause(
+                per_bin, gates.chi2_per_bin, per_bin <= gates.chi2_per_bin, columns=len(columns)
+            ),
+            "residual": residual,
+        }
+    )
+
+
+def inert_gate(
+    posterior: Mapping[str, Any], sensitivity: Mapping[str, Any], gates: Gates
+) -> dict[str, Any]:
+    """Gate ``inert``: the inert coordinate's total index is below ``total_index`` in every
+    supported column of the sensitivity analysis (its largest is the value; none fails), and its
+    posterior 90% width exceeds ``unconstrained_width``."""
+    inert = posterior["inert"]
+    totals = []
+    for statistic in sensitivity["statistics"]:
+        for entry in statistic["columns"]:
+            found = {i["input"]: i for i in entry["inputs"]}
+            if inert["input"] not in found:
+                raise PlantError(
+                    f"--sensitivity: column {statistic['name']} {entry['label']} has no "
+                    f"{inert['input']}"
+                )
+            totals.append(
+                (float(found[inert["input"]]["total"]), [statistic["name"], entry["label"]])
+            )
+    largest, column = max(totals, default=(None, None))
+    passed = bool(totals) and largest < gates.total_index
+    index = _clause(largest, gates.total_index, passed, column=column, columns=len(totals))
+    width = _width_90(_rows(posterior)[inert["name"]])
+    return _gate(
+        {
+            "total_index": index,
+            "width": _clause(width, gates.unconstrained_width, width > gates.unconstrained_width),
+        }
+    )
+
+
+def agreement_gate(benchmark: Mapping[str, Any], gates: Gates) -> dict[str, Any]:
+    """Gate ``agreement``: the recorded best scores' spread is at most ``score_margin +
+    score_fraction x`` the lowest, and each parameter the benchmark classifies constrained has
+    its recorded ``spread`` at most its recorded 68% width."""
+    agreement = benchmark["agreement"]
+    scores = [float(value) for value in agreement["best_scores"]]
+    lowest = min(scores)
+    spread = max(scores) - lowest
+    allowed = gates.score_margin + gates.score_fraction * lowest
+    entries = {entry["name"]: entry for entry in agreement["parameters"]}
+    parameters = {}
+    for name in benchmark["constrained"]:
+        entry = entries.get(name)
+        if entry is None:
+            raise PlantError(f"--benchmark: agreement.parameters has no {name}")
+        value, width = float(entry["spread"]), float(entry["interval_68_width"])
+        parameters[name] = _clause(value, width, value <= width)
+    return _gate(
+        {
+            "scores": _clause(spread, allowed, spread <= allowed, lowest=lowest),
+            "parameters": parameters,
+        }
+    )
+
+
+def score_gates(
+    posterior: Mapping[str, Any],
+    benchmark: Mapping[str, Any],
+    sensitivity: Mapping[str, Any],
+    gates: Gates,
+    identifiable: Sequence[str],
+    cut: float,
+    second_largest: float,
+) -> dict[str, Any]:
+    """The three gates and the verdict, ``PASS`` only when all three pass."""
+    judged = {
+        "recovery": recovery_gate(posterior, benchmark, gates, identifiable, cut, second_largest),
+        "inert": inert_gate(posterior, sensitivity, gates),
+        "agreement": agreement_gate(benchmark, gates),
+    }
+    verdict = "PASS" if all(gate["pass"] for gate in judged.values()) else "FAIL"
+    return {"gates": judged, "verdict": verdict}
+
+
+def _planted_run(spec: CalibrationSpec, fit: FitDefinition) -> tuple[str, Path]:
+    """The planted run's key and store: every fitted statistic's ``model_run`` target.
+
+    Raises:
+        PlantError: If a statistic's target is not ``model_run``, the targets name more than one
+            run, or a ``sigma_disc`` is not 0, naming ``--fit``.
+    """
+    by_name = {statistic.name: statistic for statistic in spec.statistics}
+    runs = set()
+    for fitted in fit.statistics:
+        statistic = by_name[fitted.name]
+        if statistic.target_kind != "model_run":
+            raise PlantError(
+                f"--fit: statistic {fitted.name!r} has a {statistic.target_kind} target, not the "
+                "planted run (model_run)"
+            )
+        if fitted.sigma_disc != 0:
+            raise PlantError(f"--fit: statistic {fitted.name!r} has sigma_disc {fitted.sigma_disc}")
+        runs.add((statistic.target.run, Path(statistic.target.store or spec.store)))
+    if len(runs) != 1:
+        raise PlantError(f"--fit: the targets name {len(runs)} runs, not one planted run")
+    return runs.pop()
+
+
+def _same_value(stored: Any, value: float) -> bool:
+    try:
+        return repr(float(stored)) == repr(float(value))
+    except (TypeError, ValueError):
+        return False
+
+
+def _score_document(
+    spec_path: Path,
+    repo_root: Path,
+    fit_path: Path,
+    truth_path: Path,
+    region: Path,
+    benchmark: Path,
+    sensitivity: Path,
+    rule_path: Path,
+    out: Path,
+) -> tuple[dict[str, Any], str]:
+    """The ``plant-score.json`` document and the line printed (a refused field of a stored file
+    is a ``ReportError``)."""
+    inputs = load_inputs(
+        spec_path,
+        repo_root,
+        fit_path,
+        region=region,
+        benchmark=benchmark,
+        sensitivity=sensitivity,
+        out=out,
+    )
+    spec, fit = inputs.spec, inputs.fit
+    rule, rule_bytes = load_rule(rule_path, spec)
+    gates = parse_gates(rule.gates)
+    searched = spec.parameters.searched
+    try:
+        values, truth_sha256 = read_truth(truth_path, searched, spec.inert_control)
+    except PosteriorError as exc:
+        raise PlantError(f"--truth: {exc}") from exc
+    posterior, region_document = inputs.posterior, inputs.region
+    recorded = posterior.get("truth")
+    if not isinstance(recorded, dict):
+        raise PlantError(f"--region: {inputs.files['posterior'][0]} has no truth (region --truth)")
+    if recorded.get("sha256") != truth_sha256:
+        raise PlantError(f"--truth: {truth_path} is not the truth the posterior records (sha256)")
+    key, run_store = _planted_run(spec, fit)
+    record = read_record(run_store, key)
+    fields = (record or {}).get("key_fields")
+    if not isinstance(fields, dict) or not isinstance(fields.get("parameters"), dict):
+        raise PlantError(f"--fit: planted run {key} has no record with key_fields in {run_store}")
+    differ = [
+        p.name
+        for p in searched
+        if not _same_value(fields["parameters"].get(p.name), values[p.name])
+    ]
+    if differ:
+        raise PlantError(
+            f"--truth: the planted run {key}'s parameters {differ} are not the truth's"
+        )
+    substeps = {
+        "planted run": fields.get("substeps"),
+        "--region": region_document["settings"]["substeps"],
+        "--sensitivity": inputs.sensitivity["settings"]["substeps"],
+    }
+    if len(set(substeps.values())) != 1:
+        raise PlantError(f"SubSteps differ: {substeps}")
+    with StoreLock(spec.store):
+        emulator = load_emulator(spec.store, region_document["emulator"])
+        training = emulator_training(spec, spec.store, emulator)
+    units = check_truth(values, searched, spec.inert_control)
+    conditioned = dict(region_document["conditioned"])
+    if units[-1] is not None:
+        conditioned[posterior["inert"]["input"]] = units[-1]
+    point = emulator.full_inputs([units[: len(searched)]], conditioned)
+    judged = implausibility(emulator, training, fit, point)
+    second = float(judged.second[0])
+    result = score_gates(
+        posterior,
+        inputs.benchmark,
+        inputs.sensitivity,
+        gates,
+        rule.identifiable,
+        float(fit.implausibility_cut),
+        second,
+    )
+    result["gates"]["recovery"]["clauses"]["implausibility"]["largest"] = float(judged.largest[0])
+    agreement = inputs.benchmark["agreement"]
+    validation = {
+        name: document.get("validation", NOT_RECORDED)
+        for name, document in (("region", region_document), ("benchmark", inputs.benchmark))
+    }
+    statuses = [
+        f"{name} {block if block == NOT_RECORDED else block['status']}"
+        for name, block in validation.items()
+    ]
+    files = {
+        tag: {"path": str(path), "sha256": digest} for tag, (path, digest) in inputs.files.items()
+    }
+    files["truth"] = {"path": str(Path(truth_path).resolve()), "sha256": truth_sha256}
+    files["rule"] = {"path": str(Path(rule_path).resolve()), "sha256": _sha256(rule_bytes)}
+    document = {
+        "format_version": SCORE_FORMAT_VERSION,
+        "inputs": files,
+        "planted_run": {"key": key, "store": str(run_store)},
+        "emulator": str(emulator.identity),
+        "executables": {
+            "planted_run": fields.get("executable_sha256"),
+            "emulator_training": training.executable_sha256,
+        },
+        "estimator": result["gates"]["recovery"]["clauses"]["convergence"]["estimator"],
+        "validation": validation,
+        "benchmark_flags": {
+            "scores_agree": agreement.get("scores_agree", NOT_RECORDED),
+            "vacuous": agreement.get("vacuous", NOT_RECORDED),
+        },
+        **result,
+    }
+    flags = ", ".join(
+        f"{name} {'pass' if g['pass'] else 'fail'}" for name, g in result["gates"].items()
+    )
+    line = (
+        f"plant score: {result['verdict']} ({flags}); emulator validation: {', '.join(statuses)}; "
+        f"written to {out}"
+    )
+    return document, line
+
+
+def score_command(
+    spec_path: Path,
+    repo_root: Path,
+    fit_path: Path,
+    truth_path: Path,
+    region: Path,
+    benchmark: Path,
+    sensitivity: Path,
+    rule_path: Path,
+    out: Path,
+) -> int:
+    """Judge a planted calibration's stored outputs against its truth; the ``plant score``
+    command. Exits 0 whatever the verdict.
+
+    Raises:
+        PlantError: For an input :func:`mimic_bench.report.load_inputs` refuses (an existing
+            ``out`` or one inside the store, and a region, benchmark or sensitivity analysis of
+            another spec, fit, region or emulator than the others), a posterior with no truth or
+            another truth's SHA-256, a planted fit that is not one run's ``model_run`` targets
+            with ``sigma_disc`` 0, a planted run whose parameters are not the truth's, a target
+            run, region and sensitivity analysis that disagree on SubSteps, or an invalid rule
+            file, naming the input. Nothing is written.
+        CalibrationSpecError, FitDefinitionError, EmulatorError, RegionError, TrainingError,
+            StoreLockedError: As the spec, fit, emulator and its training data are loaded.
+    """
+    arguments = (spec_path, repo_root, fit_path, truth_path, region, benchmark, sensitivity)
+    try:
+        document, line = _score_document(*arguments, rule_path, out)
+    except ReportError as exc:
+        raise PlantError(str(exc)) from exc
+    write_new(out, (json.dumps(document, indent=2, allow_nan=False) + "\n").encode("utf-8"))
+    print(line)
     return 0

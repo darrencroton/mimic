@@ -19,3 +19,16 @@ points:
   candidates_log2: 16     # 2**16 scrambled Sobol candidates
   # The first point's coordinate is set here, outside `domain`, before any test.
   fixed: {parameter: ReIncorporationFactor, unit: 0.95}
+
+# The tolerances `plant score` judges a planted calibration by (every key required).
+gates:
+  width_bound: 0.80  # an identifiable parameter's 90% width, as a fraction of its searched range
+  recovery:
+    chi2_per_bin: 1.5  # the best run's score per masked column
+    sigma: 3.0         # the largest magnitude of a masked column's standardised residual
+  inert:
+    total_index: 0.01         # the inert coordinate's total index, in every supported column
+    unconstrained_width: 0.80 # the inert coordinate's 90% width must exceed it
+  agreement:
+    score_margin: 2.0     # the best scores' spread may be at most
+    score_fraction: 0.05  # score_margin + score_fraction x the lowest

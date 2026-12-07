@@ -43,7 +43,7 @@ from mimic_bench.extensions import ExtensionError
 from mimic_bench.fit_definition import FitDefinitionError
 from mimic_bench.metadata import MetadataError
 from mimic_bench.multi_emulator import EmulatorError, emulate_command
-from mimic_bench.plant import PlantError, build_command, points_command
+from mimic_bench.plant import PlantError, build_command, points_command, score_command
 from mimic_bench.posterior import (
     DEFAULT_ESS,
     DEFAULT_MAX_STEPS,
@@ -511,9 +511,22 @@ def _run_predict(args: argparse.Namespace) -> int:
 
 
 def _run_plant(args: argparse.Namespace) -> int:
-    """Run a ``plant`` stage: ``points`` (the parameter vectors truths will be planted at) or
-    ``build`` (the planted spec, fit and truth of one of them)."""
+    """Run a ``plant`` stage: ``points`` (the parameter vectors truths will be planted at),
+    ``build`` (the planted spec, fit and truth of one of them) or ``score`` (whether a planted
+    calibration recovered its truth)."""
     try:
+        if args.plant_stage == "score":
+            return score_command(
+                args.spec,
+                REPO_ROOT,
+                args.fit,
+                args.truth,
+                args.region,
+                args.benchmark,
+                args.sensitivity,
+                args.rule,
+                args.out,
+            )
         if args.plant_stage == "build":
             return build_command(
                 args.spec,
@@ -1165,6 +1178,34 @@ def build_parser() -> argparse.ArgumentParser:
         help="directory for spec.yaml, fit.yaml and truth.yaml (must not exist)",
     )
     built.set_defaults(handler=_run_plant)
+    scored = plant_stages.add_parser(
+        "score",
+        help="state from a rule's gates whether a planted calibration's stored outputs recovered "
+        "its truth",
+    )
+    scored.add_argument("--spec", type=Path, required=True, help="the planted spec (YAML)")
+    scored.add_argument("--fit", type=Path, required=True, help="the planted fit (YAML)")
+    scored.add_argument(
+        "--truth", type=Path, required=True, help="the truth file region --truth read"
+    )
+    scored.add_argument(
+        "--region",
+        type=Path,
+        required=True,
+        help="the region directory with its posterior (region --posterior --truth)",
+    )
+    scored.add_argument("--benchmark", type=Path, required=True, help="the benchmark.json")
+    scored.add_argument(
+        "--sensitivity", type=Path, required=True, help="the emulator's sensitivity analysis"
+    )
+    scored.add_argument("--rule", type=Path, required=True, help="plant rule file with gates")
+    scored.add_argument(
+        "--out",
+        type=Path,
+        required=True,
+        help="plant-score.json (must not exist; outside the store)",
+    )
+    scored.set_defaults(handler=_run_plant)
     return parser
 
 

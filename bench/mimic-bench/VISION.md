@@ -54,4 +54,3 @@ In: running and storing, emulation and its validation, sensitivity, the consiste
 - **Principle 3.** The observation tables' sidecars do not all yet state their conventions (units, the power of h, the IMF, what the errors mean): several record these as "not stated" and none has yet been checked against its paper. In the `sage16` ranges file, `RecycleFraction` and `Yield` still carry a placeholder reason, their ranges not being settled.
 - **Principle 5.** Whether a statistic will contain enough objects is known only from a stored pilot set (`emulate` prints each column's finite fraction and counts from the runs stored), not before any run.
 - **Principle 6.** A store is shared between machines only where the output is shown to be the same, and that is not yet shown across platforms.
-- **Principle 7.** The planted-truth control is not yet a command.

@@ -516,6 +516,8 @@ Writes `predict-<h>.json` (`h` hashes the statistics, draws, seed, K, the region
 ```text
 plant points --spec S --rule RULE --seed N [--mapping M] --out FILE
 plant build --spec S --fit F --points FILE --point P --planted-store DIR --out DIR
+plant score --spec PLANTED_SPEC --fit PLANTED_FIT --truth FILE --region DIR --benchmark FILE
+            --sensitivity FILE --rule RULE --out FILE
 ```
 
 `plant points` is the first stage of the planted-truth control: it chooses, by a declared rule and a seed, the parameter vectors at which truths will be planted, and runs nothing. The candidates are the rows of `scipy.stats.qmc.Sobol(d=n_searched + 1, scramble=True, rng=N).random_base2(candidates_log2)`, the searched parameters' unit coordinates in spec order and then the inert control's, drawn as a design set draws them. The shipped point is each searched parameter's default as its unit coordinate. In order, a candidate is accepted when every searched coordinate lies inside `domain` (the inert coordinate is not tested against it), its Euclidean distance from the shipped point over the searched coordinates is at least `shipped`, each `identifiable` coordinate is at least `identifiable` from the shipped value, and it is at least `pair` from every point already accepted; a candidate that would be the first point has the `fixed` coordinate set first, and that coordinate is exempt from `domain` for that point. The search stops at `count` points and is refused, naming how many it found, when the `2 ** candidates_log2` candidates run out. `--seed` is any non-negative integer (derive it from a commit hash to blind the points; the tool does not). `--mapping` is the design mapping version (default: the current one, see `design.py`); the physical values and each point's numerics cell come from the mapping the proposed sets use, and the file records the mapping so a later stage rebuilds the point under it. A point whose numerics cell is not its requested value is refused. `--out` must not exist.
@@ -531,7 +533,7 @@ The rule file is YAML read by the strict loader, with no defaults: a missing or 
 | `points.numerics` | One SubSteps value per point, each inside the spec's SubSteps range (a spec with none is refused). |
 | `points.candidates_log2` | An integer from 1 to 24: the number of candidates is its power of 2. |
 | `points.fixed` | Optional `{parameter, unit}`: a searched parameter set to `unit` in `[0, 1]` on the first point. |
-| `gates` | Optional: ignored by `plant points`. |
+| `gates` | Optional for `plant points`, which ignores it; required by `plant score` (see below). |
 
 Writes `points.json` (`format_version` 1, no timestamps, so one seed gives the same bytes): the spec's and the rule's path and SHA-256, the seed, the `mapping`, the Sobol dimension and number of candidates, the numpy and scipy versions (the scramble depends on them), and per point `P1`, `P2`, ... its `candidate_index`, `unit` and `physical` values of every searched parameter, `numerics`, `u_numerics_drawn`, `inert` and `distances`, then the number of candidates rejected while seeking each point by the first reason that failed (`domain`, `shipped`, `identifiable`, `pair`).
 
@@ -549,6 +551,31 @@ Step one stores the point as the proposed set `plant-p<N>` (`N` the point's numb
 
 - **0**: the point is stored and the command printed the `run` command, or `--out` is written.
 - **1**: a `--point` that is not a label of the file, a points file that is unreadable, written for another spec or whose values its recorded mapping does not reproduce, a `--planted-store` or `--out` that is or lies inside a calibration store, a planted store at or inside `--out`, an existing `--out` or a leftover `.<out>.partial` beside it (an interrupted build: remove that directory), a locked planted store, a different proposed set under the name, a run that cannot be used, a statistic whose edges are not under `bins.edges`, a masked column without a value, a failed control check.
+- **2**: a usage mistake, an internal error.
+
+`plant score` is the last stage: it reads the stored outputs of a planted calibration (the region with its posterior, written by `region --posterior --truth`, the benchmark and the sensitivity analysis, made under the planted spec and fit of `plant build`) and states, from the rule file's `gates`, whether the instrument recovered the planted truth. It is one pass over stored files: it runs nothing, proposes no wave and neither resamples nor recomputes the chain. The inputs are read once, as `report` reads and checks them (the spec, the fit, the region and posterior, the benchmark and the sensitivity analysis against each other and the spec); the emulator is the region's, and the benchmark's and the sensitivity analysis's must be it. `--out` must not exist and lies outside the store.
+
+The `gates` keys, all required and none built in:
+
+| Key | Meaning |
+|---|---|
+| `gates.width_bound` | The largest 90% width of an identifiable parameter, as a fraction of its searched range. |
+| `gates.recovery.chi2_per_bin` | The largest best-run score per masked column. |
+| `gates.recovery.sigma` | The largest magnitude of a masked column's standardised residual in the best run. |
+| `gates.inert.total_index` | The inert coordinate's total index must be below it in every supported column. |
+| `gates.inert.unconstrained_width` | The inert coordinate's 90% width must exceed it. |
+| `gates.agreement.score_margin`, `gates.agreement.score_fraction` | The best scores' spread may be at most `score_margin + score_fraction x` the lowest. |
+
+The gates, each a set of clauses with a measured value, a threshold and a pass flag:
+
+- **recovery** passes when the planted vector's second-largest implausibility (the region's emulator and training data at the truth's unit coordinates, with the region's conditioned inputs and the truth's inert value, or the region's when the truth has none) is below the fit's `implausibility_cut`; each `identifiable` parameter's 90% width is at most `width_bound`; the truth of every searched parameter the benchmark classifies constrained, or identifiable, is contained (`placed` is `inside` and `split_half` is `agree`); the posterior converged (its recorded flag); and the best run's score per masked column is at most `chi2_per_bin`, with no masked column's standardised residual above `sigma` in magnitude (a column without one fails).
+- **inert** passes when the inert coordinate's total index is below `total_index` in every supported column of the sensitivity analysis and its posterior 90% width exceeds `unconstrained_width`.
+- **agreement** passes when the benchmark's recorded best scores' spread is at most `score_margin + score_fraction x` the lowest and each parameter the benchmark classifies constrained has its recorded `spread` at most its recorded 68% width.
+
+The verdict is PASS only when all three gates pass. A posterior whose `convergence` records no `estimator` was written before the estimator was corrected: it is scored with its recorded `converged` flag, marked `estimator: pre-correction`, and its convergence is never claimed. Writes `plant-score.json` (`format_version` 1): every input's path and SHA-256 (the truth and the rule included), the planted run, the emulator, the executable SHA-256 of the planted run and of the emulator's training runs (recorded, never refused), the estimator, the emulator validation `region.json` and `benchmark.json` record (or `not recorded`), the benchmark's own `scores_agree` and `vacuous` flags (information only), each clause and the verdict. It prints one line, `plant score: PASS (recovery pass, inert pass, agreement pass); emulator validation: region <status>, benchmark <status>; written to <out>`.
+
+- **0**: `plant-score.json` is written, whatever the verdict (a failed control is an answer).
+- **1**: an existing `--out` or one inside the store, a region, benchmark or sensitivity analysis of another spec, fit, region or emulator than the others, a posterior with no truth or one whose recorded truth SHA-256 is not `--truth`'s, a planted fit with a statistic whose target is not `model_run` of one run or with a non-zero `sigma_disc`, a planted run whose searched parameters' values are not the truth's, a planted run, region and sensitivity analysis that disagree on SubSteps, a rule file with a missing, unknown or invalid key, a locked store.
 - **2**: a usage mistake, an internal error.
 
 ## Extension files
@@ -654,7 +681,7 @@ All modules are in `bench/mimic-bench/mimic_bench/`; `mimic-bench.py` is a thin 
 | `report.py` | The report, its figures and its sources (`report`). |
 | `compare.py` | Two calibrations' stored outputs set side by side, with noise references and no verdict (`compare`). |
 | `predict.py` | The emulator's band over a region's posterior and its test against runs at posterior draws (`predict`). |
-| `plant.py` | The rule file and the choice of the points truths will be planted at (`plant points`). |
+| `plant.py` | The planted-truth control: the rule file, the points truths will be planted at (`plant points`), the planted spec, fit and truth (`plant build`) and the score of a planted calibration against its truth (`plant score`). |
 
 ## Documentation Directory
 
