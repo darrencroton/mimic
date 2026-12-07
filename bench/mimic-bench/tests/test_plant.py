@@ -6,13 +6,21 @@
   own reason and accepts a neighbour just on the other side of its threshold.
 * The rule file is strict, the output is one set of bytes per seed, and the command refuses what it
   cannot plant with nothing written.
+
+``plant build`` runs on a fake Mimic (:func:`common.fake_mimic_root`): the point is stored, run
+through the ``run`` command and built, and the documents are read back through the loaders. The
+known-bad controls each corrupt a copy of the planted store, or the command line, and expect exit 1
+with ``--out`` absent.
 """
 
 import contextlib
+import copy
+import dataclasses
 import hashlib
 import io
 import json
 import os
+import shutil
 import sys
 import unittest
 from unittest import mock
@@ -26,16 +34,38 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import mimic_bench.cli as cli  # noqa: E402
 import mimic_bench.plant as plant  # noqa: E402
-from common import BENCH_DIR, MINI_STORE_SPEC, REPO_ROOT, tmp_path  # noqa: E402
+from common import (  # noqa: E402
+    BENCH_DIR,
+    MINI_STORE_SPEC,
+    REPO_ROOT,
+    class_tmp_path,
+    fake_calibration_mimic_script,
+    fake_mimic_root,
+    in_process_mimic,
+    tmp_path,
+)
 from mimic_bench import design  # noqa: E402
 from mimic_bench.calibration_spec import load_calibration_spec  # noqa: E402
+from mimic_bench.component_contracts import target_columns  # noqa: E402
+from mimic_bench.fit_definition import load_fit_definition  # noqa: E402
 from mimic_bench.plant import (  # noqa: E402
     PlantError,
     PlantRule,
+    check_planted,
     load_rule,
     parse_rule,
+    planted_documents,
+    read_point,
     select_points,
 )
+from mimic_bench.posterior import read_truth  # noqa: E402
+from mimic_bench.reduction import reducer_set_identity  # noqa: E402
+from mimic_bench.runfile import parse_template  # noqa: E402
+from mimic_bench.scoring import score  # noqa: E402
+from mimic_bench.statistics import load_mimic_helpers  # noqa: E402
+from mimic_bench.store import plan_runs  # noqa: E402
+from mimic_bench.store_designs import stored_design  # noqa: E402
+from mimic_bench.training import NO_REDUCTION, UNVERIFIED, run_columns  # noqa: E402
 
 SAGE16_SPEC = BENCH_DIR / "specs" / "sage16-calibration.yaml"
 EXAMPLE_RULE = BENCH_DIR / "specs" / "sage16-plant-rule.yaml"
@@ -508,6 +538,384 @@ class TestCommand(unittest.TestCase):
             status, err, out = self.points("a.json")
         self.assertEqual(status, 2)
         self.assertFalse(out.exists())
+
+
+FIT = {
+    "name": "plant fit",
+    "statistics": [
+        {
+            "name": "smf_z0",
+            "weight": 1,
+            "sigma_disc": 0.1,
+            "error_model": {"kind": "table_linear", "column": "sigma_phi"},
+            "mask": {"centres": [9.55, 10.05, 10.55]},
+        },
+        {
+            "name": "sfrd",
+            "weight": 2,
+            "sigma_disc": 0.2,
+            "error_model": {
+                "kind": "table_sum",
+                "columns": ["err_sum_1", "err_sum_2", "err_sum_3"],
+            },
+            "mask": {"snapshots": [63, 58]},
+        },
+    ],
+    "implausibility_cut": 3,
+}
+FILES = ("spec.yaml", "fit.yaml", "truth.yaml")
+
+
+def invoke(root, *arguments):
+    """``cli.main(arguments)`` on the fake Mimic ``root``: status, standard output and error."""
+    out, err = io.StringIO(), io.StringIO()
+    with mock.patch.object(cli, "REPO_ROOT", root):
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            status = cli.main(list(arguments))
+    return status, out.getvalue(), err.getvalue()
+
+
+class BuildCase(unittest.TestCase):
+    """A fake Mimic root, a spec and fit on it, and the planted point of each design mapping, run
+    and built; a test that stores or corrupts anything does so in a store of its own."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.enterClassContext(in_process_mimic())
+        cls.base = class_tmp_path(cls)
+        raw = yaml.safe_load(MINI_STORE_SPEC.read_text())
+        raw["store"] = str(cls.base / "store")
+        cls.spec_path = cls.base / "spec.yaml"
+        cls.spec_path.write_text(yaml.safe_dump(raw, sort_keys=False))
+        cls.root = fake_mimic_root(
+            cls.base, fake_calibration_mimic_script(), calibration_spec=cls.spec_path
+        )
+        cls.fit_path = cls.base / "fit.yaml"
+        cls.fit_path.write_text(yaml.safe_dump(FIT, sort_keys=False))
+        cls.spec = load_calibration_spec(cls.spec_path, cls.root)
+        cls.fit = load_fit_definition(cls.fit_path, cls.spec)
+        rule = cls.base / "rule.yaml"
+        rule.write_text(yaml.safe_dump(valid_rule(cls.spec)))
+        cls.real_bytes = [path.read_bytes() for path in (cls.spec_path, cls.fit_path)]
+        cls.points, cls.stores, cls.outs = {}, {}, {}
+        for mapping in (1, 2):
+            points = cls.points[mapping] = cls.base / f"points-{mapping}.json"
+            arguments = points_arguments(
+                points, 7, "--mapping", str(mapping), rule=rule, spec=cls.spec_path
+            )
+            assert invoke(cls.root, *arguments)[0] == 0
+            store = cls.stores[mapping] = cls.base / f"planted-{mapping}"
+            out = cls.outs[mapping] = cls.base / f"out-{mapping}"
+            first = cls.build(points, store, out)
+            assert first[0] == 0 and not out.exists(), first
+            arguments = ["--store", str(store), "run", "--spec", str(cls.spec_path)]
+            status, _, err = invoke(cls.root, *arguments, "--set", "plant-p1", "--workers", "1")
+            assert status == 0, err
+            built = cls.build(points, store, out)
+            assert built[0] == 0, built
+
+    @classmethod
+    def build(cls, points, store, out, *, spec=None, fit=None, point="P1"):
+        return invoke(
+            cls.root, "plant", "build", "--spec", str(spec or cls.spec_path), "--fit",
+            str(fit or cls.fit_path), "--points", str(points), "--point", point,
+            "--planted-store", str(store), "--out", str(out),
+        )  # fmt: skip
+
+    def planted_store(self, mapping=2):
+        """A copy of the planted store that has run its point, for a test to corrupt."""
+        copy_of = tmp_path(self) / "planted"
+        shutil.copytree(self.stores[mapping], copy_of)
+        return copy_of
+
+    def key(self, store):
+        [key] = [path.name for path in (store / "runs").iterdir()]
+        return key
+
+    def run_columns(self, mapping=2):
+        store = self.stores[mapping]
+        return run_columns(self.spec, store, self.key(store), ["smf_z0", "sfrd"])
+
+    def loaded(self, out):
+        spec = load_calibration_spec(out / "spec.yaml", self.root)
+        return spec, load_fit_definition(out / "fit.yaml", spec)
+
+
+class TestBuild(BuildCase):
+    """The known-good control: the documents of a run point, as loaded."""
+
+    def test_the_planted_fit_observes_the_run_exactly_with_the_real_sigmas_and_scores_zero(self):
+        planted_spec, planted_fit = self.loaded(self.outs[2])
+        run = self.run_columns()
+        for real, planted in zip(self.fit.statistics, planted_fit.statistics, strict=True):
+            statistic = next(s for s in planted_spec.statistics if s.name == real.name)
+            labels = [column.label for column in target_columns(statistic)]
+            positions = [labels.index(label) for label in planted.mask]
+            self.assertEqual(
+                [(o.value, o.sigma) for o in planted.observed],
+                [
+                    (run.statistics[real.name][i].y, o.sigma)
+                    for i, o in zip(positions, real.observed, strict=True)
+                ],
+            )
+            self.assertEqual((planted.sigma_disc, planted.error_model.name), (0, "column_sigmas"))
+            self.assertEqual(statistic.target.run, run.key)
+        self.assertEqual(len(planted_fit.statistics[0].mask), 3)
+        names = [statistic.name for statistic in planted_fit.statistics]
+        planted_run = run_columns(planted_spec, self.stores[2], run.key, names)
+        self.assertEqual(score(planted_fit, planted_run).total, 0.0)
+
+    def test_the_planted_spec_keeps_the_reducer_set_and_the_real_store_and_the_fit_is_new(self):
+        planted_spec, planted_fit = self.loaded(self.outs[2])
+        helpers = load_mimic_helpers(self.root)
+        self.assertEqual(
+            reducer_set_identity(planted_spec, helpers), reducer_set_identity(self.spec, helpers)
+        )
+        self.assertEqual(planted_spec.store, self.spec.store)
+        self.assertNotEqual(planted_fit.identity, self.fit.identity)
+        self.assertEqual(planted_fit.name, "plant fit-planted-p1")
+        raw, real = (
+            yaml.safe_load(path.read_text())
+            for path in (self.outs[2] / "spec.yaml", self.spec_path)
+        )
+        rest = lambda document: {
+            k: v for k, v in document.items() if k != "statistics"
+        }  # noqa: E731
+        self.assertEqual(rest(raw), rest(real))
+
+    def test_the_truth_is_the_points_physical_values_and_the_inert_one(self):
+        point = json.loads(self.points[2].read_text())["points"][0]
+        planted_spec, _ = self.loaded(self.outs[2])
+        values, _ = read_truth(
+            self.outs[2] / "truth.yaml",
+            planted_spec.parameters.searched,
+            planted_spec.inert_control,
+        )
+        self.assertEqual(values, {**point["physical"], "InertControl": point["inert"]["physical"]})
+
+    def test_a_second_build_of_the_point_gives_the_same_documents_and_fit_identity(self):
+        again = self.base / "again"
+        status, _, err = self.build(self.points[2], self.stores[2], again)
+        self.assertEqual(status, 0, err)
+        self.assertEqual(self.loaded(again)[1].identity, self.loaded(self.outs[2])[1].identity)
+        for name in FILES:
+            self.assertEqual((again / name).read_bytes(), (self.outs[2] / name).read_bytes())
+
+    def test_each_form_of_mask_is_rewritten_in_its_own_form(self):
+        for form, statistic, mask in (
+            ("columns", 0, ["[9.5, 9.6)", "[10, 10.1)"]),
+            ("snapshots", 1, [63]),
+        ):
+            with self.subTest(form):
+                raw = copy.deepcopy(FIT)
+                raw["statistics"][statistic]["mask"] = {form: mask}
+                fit_path = self.base / f"fit-{form}.yaml"
+                fit_path.write_text(yaml.safe_dump(raw, sort_keys=False))
+                out = self.base / f"out-{form}"
+                status, _, err = self.build(self.points[2], self.stores[2], out, fit=fit_path)
+                self.assertEqual(status, 0, err)
+                written = yaml.safe_load((out / "fit.yaml").read_text())
+                (planted,) = written["statistics"][statistic]["mask"].values()
+                self.assertEqual(len(planted), len(mask))
+                self.assertTrue(self.loaded(out)[1].statistics[statistic].mask)
+
+    def test_the_real_spec_and_fit_files_are_byte_identical_after_the_commands(self):
+        self.assertEqual(
+            [path.read_bytes() for path in (self.spec_path, self.fit_path)], self.real_bytes
+        )
+
+
+class TestStoredPoint(BuildCase):
+    """The point is a proposed set of the planted store, under the mapping its file records."""
+
+    def stored_row(self, mapping):
+        planted = dataclasses.replace(self.spec, store=self.stores[mapping])
+        [row] = stored_design(planted, self.stores[mapping], "plant-p1").rows
+        return row
+
+    def planned(self, mapping):
+        """The cells and run key the point plans under ``mapping`` (the stored run's binary and
+        inputs), from the unit coordinates the points file records."""
+        point = json.loads(self.points[1].read_text())["points"][0]
+        low, high = self.spec.substeps.range
+        drawn = design.substeps_drawn_unit(low, high, point["numerics"], mapping)
+        units = [*point["unit"].values(), drawn]
+        cells = design.proposed_cells(self.spec, units, point["inert"]["unit"], mapping=mapping)
+        store = self.stores[1]
+        record = json.loads((store / "runs" / self.key(store) / "record.json").read_text())
+        row = design.SobolRow("plant-p1-0000", cells, 1)
+        one = design.SobolDesign(
+            "plant-p1", tuple(design.sobol_columns(self.spec)), (row,), mapping
+        )
+        template = parse_template(self.spec.template.read_bytes(), self.spec.template)
+        fields = record["key_fields"]
+        [run] = plan_runs(
+            self.spec, template, one, fields["executable_sha256"], fields["inputs_sha256"]
+        )
+        return cells, run.key
+
+    def test_it_is_one_kept_row_in_the_planted_store_and_the_specs_store_gains_nothing(self):
+        point = json.loads(self.points[2].read_text())["points"][0]
+        row = self.stored_row(2)
+        self.assertEqual((row.row_id, row.keep), ("plant-p1-0000", 1))
+        self.assertEqual(row.value("InertControl"), point["inert"]["physical"])
+        for name, value in point["physical"].items():
+            self.assertEqual(row.value(name), value)
+        self.assertFalse(self.spec.store.exists())
+
+    def test_a_points_file_of_mapping_1_is_rebuilt_under_mapping_1_not_the_default(self):
+        self.assertEqual(design.MAPPING_VERSION, 2)
+        cells_1, key_1 = self.planned(1)
+        cells_2, key_2 = self.planned(2)
+        self.assertEqual(self.stored_row(1).cells, cells_1)  # known good
+        self.assertEqual(self.key(self.stores[1]), key_1)
+        self.assertNotEqual(cells_1, cells_2)  # known bad: what the default would have stored
+        self.assertNotEqual(key_1, key_2)
+
+
+class TestRefusals(BuildCase):
+    """Each known-bad control exits 1 and leaves ``--out`` absent."""
+
+    def refuse(self, store, *, points=None, out=None, **options):
+        out = out or self.base / "refused"
+        status, _, err = self.build(points or self.points[2], store, out, **options)
+        self.assertEqual(status, 1, err)
+        self.assertFalse(out.exists())
+        self.assertEqual(list(out.parent.glob(".*.partial")), [])
+        return err
+
+    def test_without_a_run_it_prints_the_run_command_and_writes_nothing_else(self):
+        store, out = self.base / "fresh", self.base / "fresh-out"
+        for _ in range(2):  # storing the same point again is accepted
+            status, printed, err = self.build(self.points[2], store, out)
+            self.assertEqual(status, 0, err)
+        self.assertIn(f"--store {store} run --spec {self.spec_path} --set plant-p1", printed)
+        self.assertFalse(out.exists())
+        self.assertEqual(
+            sorted(path.name for path in (store / "designs").iterdir()),
+            ["plant-p1.csv", "plant-p1.json"],
+        )
+        self.assertFalse((store / "runs").exists())
+
+    def test_a_reduction_under_another_reducer_set_identity_is_refused(self):
+        store = self.planted_store()
+        directory = store / "runs" / self.key(store)
+        [reduction] = (directory / "reductions").iterdir()
+        reduction.rename(reduction.with_name("0" * 64 + ".json"))
+        record = json.loads((directory / "record.json").read_text())
+        record["reductions"] = {"0" * 64: next(iter(record["reductions"].values()))}
+        (directory / "record.json").write_text(json.dumps(record))
+        self.assertIn(NO_REDUCTION, self.refuse(store))
+
+    def test_a_run_whose_latest_attempt_is_not_verified_is_refused(self):
+        store = self.planted_store()
+        path = store / "runs" / self.key(store) / "record.json"
+        record = json.loads(path.read_text())
+        record["attempts"][-1]["status"] = "unverified"
+        path.write_text(json.dumps(record))
+        self.assertIn(UNVERIFIED, self.refuse(store))
+
+    def test_a_masked_column_with_no_value_in_the_run_is_refused_naming_the_statistic(self):
+        store = self.planted_store()
+        [path] = (store / "runs" / self.key(store) / "reductions").iterdir()
+        document = json.loads(path.read_text())
+        document["statistics"]["sfrd"]["density"][0] = None  # snapshot 63, masked
+        path.write_text(json.dumps(document))
+        err = self.refuse(store)
+        self.assertIn("sfrd", err)
+        self.assertIn("snap063", err)
+
+    def test_a_planted_store_in_the_specs_store_and_an_out_in_it_are_refused_before_storing(self):
+        store = self.spec.store
+        elsewhere = self.base / "planted-3"
+        for planted, out, option in (
+            (store, None, "--planted-store"),
+            (store / "nested", None, "--planted-store"),
+            (elsewhere, store / "out", "--out"),
+        ):
+            with self.subTest(option, planted=planted):
+                self.assertIn(option, self.refuse(planted, out=out))
+                self.assertFalse(store.exists())
+                self.assertFalse(elsewhere.exists())
+
+    def test_a_points_file_of_another_spec_is_refused_before_storing(self):
+        other = self.base / "other-spec.yaml"
+        other.write_bytes(self.spec_path.read_bytes() + b"# another file\n")
+        store = self.base / "never"
+        self.assertIn("spec.sha256", self.refuse(store, spec=other))
+        self.assertFalse(store.exists())
+
+    def test_a_point_the_recorded_mapping_cannot_reproduce_is_refused_before_storing(self):
+        document = json.loads(self.points[1].read_text())
+        document["mapping"] = 2  # the values were made under mapping 1
+        points = self.base / "wrong-mapping.json"
+        points.write_text(json.dumps(document))
+        store = self.base / "never"
+        self.assertIn("--points", self.refuse(store, points=points))
+        self.assertFalse(store.exists())
+
+    def test_a_label_that_is_not_a_point_of_the_file_is_refused(self):
+        for point in ("P9", "first"):
+            with self.subTest(point):
+                self.assertIn("--point", self.refuse(self.base / "never", point=point))
+
+    def test_a_different_proposed_set_under_the_name_stays_refused(self):
+        store = self.planted_store(2)
+        before = (store / "designs" / "plant-p1.csv").read_bytes()
+        self.refuse(store, points=self.points[1])
+        self.assertEqual((store / "designs" / "plant-p1.csv").read_bytes(), before)
+
+    def test_a_statistic_whose_edges_are_not_under_bins_edges_is_refused_naming_it(self):
+        point = read_point(self.points[2], self.spec_path, self.spec, "P1")
+        raw = yaml.safe_load(self.spec_path.read_text())
+        raw["statistics"][0]["binning"] = raw["statistics"][0].pop("bins")
+        with self.assertRaises(PlantError) as caught:
+            planted_documents(
+                self.spec, self.fit, raw, FIT, self.run_columns(), point, self.stores[2]
+            )
+        self.assertIn("smf_z0", str(caught.exception))
+        self.assertIn("bins.edges", str(caught.exception))
+
+
+class TestControls(BuildCase):
+    """Each control check refuses a planted calibration that breaks it."""
+
+    def checked(self, run=None, truth=None):
+        planted_spec, planted_fit = self.loaded(self.outs[2])
+        point = read_point(self.points[2], self.spec_path, self.spec, "P1")
+        check_planted(
+            self.fit,
+            planted_spec,
+            planted_fit,
+            run or self.run_columns(),
+            point,
+            truth or self.outs[2] / "truth.yaml",
+        )
+
+    def test_the_written_documents_pass_their_own_checks(self):
+        self.checked()
+
+    def test_a_run_that_differs_from_the_planted_values_is_refused_naming_the_statistic(self):
+        run = self.run_columns()
+        [first, *rest] = run.statistics["sfrd"]
+        moved = {**run.statistics, "sfrd": (dataclasses.replace(first, y=first.y + 1.0), *rest)}
+        with self.assertRaises(PlantError) as caught:
+            self.checked(dataclasses.replace(run, statistics=moved))
+        self.assertIn("sfrd", str(caught.exception))
+
+    def test_a_run_of_another_reducer_set_identity_is_refused(self):
+        run = dataclasses.replace(self.run_columns(), reducer_set_identity="0" * 64)
+        with self.assertRaises(PlantError) as caught:
+            self.checked(run)
+        self.assertIn("reducer-set identity", str(caught.exception))
+
+    def test_a_truth_that_is_not_the_points_is_refused(self):
+        truth = yaml.safe_load((self.outs[2] / "truth.yaml").read_text())
+        truth["Yield"] *= 1.5
+        path = self.base / "truth.yaml"
+        path.write_text(yaml.safe_dump(truth, sort_keys=False))
+        with self.assertRaises(PlantError):
+            self.checked(truth=path)
 
 
 if __name__ == "__main__":

@@ -1,6 +1,7 @@
-"""The ``plant`` command's first stage, ``plant points``: the parameter vectors at which truths will
-be planted, chosen by a declared rule and a seed, running nothing (the README's ``plant`` section
-states the rule file and the output).
+"""The ``plant`` command's stages: ``plant points``, the parameter vectors at which truths will be
+planted, chosen by a declared rule and a seed, running nothing, and ``plant build``, the planted
+spec, fit and truth for one of them (the README's ``plant`` section states the rule file, the
+outputs and the order a person runs the stages in).
 
 The candidates are the rows of ``scipy.stats.qmc.Sobol(d=n_searched + 1, scramble=True,
 rng=seed).random_base2(candidates_log2)``: the searched parameters' unit coordinates in spec order,
@@ -10,22 +11,46 @@ from it in each identifiable coordinate and far enough from every point already 
 first rule that fails names a rejected candidate's reason. A candidate's numerics cell and physical
 values come from :func:`mimic_bench.design.proposed_cells`, the mapping the confirmation design
 uses, under the design mapping the file records.
+
+:func:`build_command` stores the chosen point as a one-row proposed set in a planted store (so the
+ordinary ``run`` runs it) and, once that run is stored, writes the planted spec, fit and truth
+(:func:`planted_documents`): each fitted statistic's target is the planted run (``model_run``),
+each masked column carries the real fit's sigma (``column_sigmas``, ``sigma_disc`` 0), and the
+planted spec keeps the real spec's reducer-set identity, so the calibration's emulators train on
+the same reduction the planted run has. :func:`check_planted` proves that of what was written.
 """
 
 from __future__ import annotations
 
+import copy
 import hashlib
 import json
 import math
-from dataclasses import dataclass
+import re
+import shutil
+from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Any, Sequence
+from typing import Any, Mapping, Sequence
 
 import numpy as np
 import scipy
 import yaml
 from mimic_bench import design
 from mimic_bench.calibration_spec import CalibrationSpec, load_calibration_spec
+from mimic_bench.component_contracts import target_columns
+from mimic_bench.fit_definition import FitDefinition, load_fit_definition
+from mimic_bench.posterior import read_truth
+from mimic_bench.reduction import model_edges, reducer_set_identity
+from mimic_bench.statistics import load_mimic_helpers
+from mimic_bench.store_designs import store_proposed_set
+from mimic_bench.store_files import StoreLock
+from mimic_bench.training import (
+    NO_RUN,
+    RunColumns,
+    TrainingError,
+    run_columns,
+    training_data,
+)
 from mimic_bench.yaml_loading import CoreSchemaLoader, SpecError
 
 FORMAT_VERSION = 1
@@ -386,4 +411,302 @@ def points_command(
     }
     write_new(out, (json.dumps(document, indent=2, allow_nan=False) + "\n").encode("utf-8"))
     print(f"plant points: {len(document['points'])} points written to {out}")
+    return 0
+
+
+POINT_LABEL = re.compile(r"P([0-9]+)")
+BUILD_FILES = ("spec.yaml", "fit.yaml", "truth.yaml")
+"""What ``plant build`` writes into ``--out``, in the order :func:`planted_documents` returns."""
+MASK_ATTRIBUTES = {"columns": "label", "centres": "centre", "snapshots": "snapshot"}
+"""The attribute of a target column by which each form of a fit's ``mask`` names it."""
+
+
+@dataclass(frozen=True)
+class PlantedPoint:
+    """One point of a points file, rebuilt under the design mapping the file records.
+
+    Attributes:
+        number: The point label's number ``N``; the point is stored as set ``plant-p<N>``.
+        mapping: The design mapping the file records.
+        cells: The row's cells (:func:`mimic_bench.design.proposed_cells`).
+        truth: Each searched parameter's physical value, then the inert control's.
+        source_sha256: The SHA-256 of the points file.
+    """
+
+    number: int
+    mapping: int
+    cells: tuple[tuple[str, float | int], ...]
+    truth: dict[str, float]
+    source_sha256: str
+
+    @property
+    def set_name(self) -> str:
+        return f"plant-p{self.number}"
+
+
+def read_point(
+    points_path: Path, spec_path: Path, spec: CalibrationSpec, label: str
+) -> PlantedPoint:
+    """The point ``label`` of a points file, rebuilt under the design mapping the file records.
+
+    Raises:
+        PlantError: If ``label`` is not ``P<N>`` or not a point of the file, a file is unreadable
+            or not a points file, the file was written for another spec (its spec SHA-256), or the
+            recorded mapping does not give the point's physical values, inert value and numerics
+            bit for bit; the message names the option or key.
+    """
+    match = POINT_LABEL.fullmatch(label)
+    if match is None:
+        raise PlantError(f"--point: {label!r} is not a point label (P1, P2, ...)")
+    try:
+        data, spec_sha256 = points_path.read_bytes(), _sha256(spec_path.read_bytes())
+    except OSError as exc:
+        raise PlantError(f"{exc.filename}: unreadable ({exc.strerror})") from exc
+    names = [parameter.name for parameter in spec.parameters.searched]
+    try:
+        document = json.loads(data.decode("utf-8"))
+        recorded, mapping = document["spec"]["sha256"], document["mapping"]
+        point = next((p for p in document["points"] if p["label"] == label), None)
+        if point is not None:
+            units = [*(point["unit"][name] for name in names), point["u_numerics_drawn"]]
+            inert, physical, numerics = point["inert"], point["physical"], point["numerics"]
+    except (UnicodeDecodeError, ValueError, KeyError, TypeError) as exc:
+        raise PlantError(f"--points: {points_path}: not a points file ({exc!r})") from exc
+    if recorded != spec_sha256:
+        raise PlantError(f"--points: {points_path} was written for another spec (spec.sha256)")
+    if point is None:
+        raise PlantError(f"--point: {label} is not a point of {points_path}")
+    if mapping is None:  # resolve_mapping would take the current one
+        raise PlantError(f"--points: {points_path}: mapping is null")
+    cells = design.proposed_cells(
+        spec, units, inert["unit"], mapping=design.resolve_mapping(mapping)
+    )
+    values, inert_name = dict(cells), spec.inert_control.name
+    truth = {name: values[name] for name in [*names, inert_name]}
+    if truth != {**physical, inert_name: inert["physical"]} or (
+        values[design.SUBSTEPS_COLUMN] != numerics
+    ):
+        raise PlantError(
+            f"--points: the recorded values of {label} are not what design mapping {mapping} "
+            "gives (physical, inert.physical, numerics)"
+        )
+    return PlantedPoint(int(match.group(1)), mapping, cells, truth, _sha256(data))
+
+
+def planted_documents(
+    spec: CalibrationSpec,
+    fit: FitDefinition,
+    raw_spec: Mapping[str, Any],
+    raw_fit: Mapping[str, Any],
+    run: RunColumns,
+    point: PlantedPoint,
+    planted_store: Path,
+) -> tuple[dict[str, Any], dict[str, Any], dict[str, float]]:
+    """The planted spec, fit and truth documents, from the real spec and fit (loaded, and as
+    their files' mappings) and the planted run's columns.
+
+    Each fitted statistic of the spec gets the planted run as its target (``model_run``) and, with
+    bins, its model-space edges under ``bins.edges``; ``store`` is the real spec's. The fit's name
+    gains ``-planted-p<N>``; each statistic gets ``sigma_disc`` 0, the real fit's sigma of each
+    masked column (``column_sigmas``, by the planted column's label) and a mask naming the same
+    columns by position, in the form the real mask has.
+
+    Raises:
+        PlantError: If a statistic with bins does not declare its edges under ``bins.edges``, or a
+            masked column has no value in the planted run, naming the statistic.
+    """
+    spec_document, fit_document = copy.deepcopy(dict(raw_spec)), copy.deepcopy(dict(raw_fit))
+    spec_document["store"] = str(spec.store)
+    fit_document["name"] = f"{raw_fit['name']}-planted-p{point.number}"
+    declared = {entry["name"]: entry for entry in spec_document["statistics"]}
+    by_name = {statistic.name: statistic for statistic in spec.statistics}
+    for fitted, entry in zip(fit.statistics, fit_document["statistics"], strict=True):
+        name, statistic = fitted.name, by_name[fitted.name]
+        declared[name]["target"] = {
+            "kind": "model_run",
+            "run": run.key,
+            "store": str(planted_store),
+        }
+        planted = statistic
+        if statistic.needs.layout == "bins":
+            bins = declared[name].get("bins")
+            if not isinstance(bins, dict) or "edges" not in bins:
+                raise PlantError(f"statistic {name!r}: its edges are not under bins.edges")
+            edges = model_edges(spec, statistic)
+            bins["edges"] = list(edges)
+            planted = replace(statistic, edges=edges)
+        labels = [column.label for column in target_columns(statistic)]
+        positions = [labels.index(label) for label in fitted.mask]
+        chosen = [target_columns(planted)[position] for position in positions]
+        empty = [
+            c.label
+            for c, i in zip(chosen, positions, strict=True)
+            if not math.isfinite(_y(run, name, i))
+        ]
+        if empty:
+            raise PlantError(f"statistic {name!r}: the planted run has no value for {empty}")
+        entry["sigma_disc"] = 0
+        entry["error_model"] = {
+            "kind": "column_sigmas",
+            "sigmas": {
+                c.label: float(o.sigma) for c, o in zip(chosen, fitted.observed, strict=True)
+            },
+            "label": f"the sigmas of fit {raw_fit['name']}",
+        }
+        form = next(key for key in entry["mask"] if key in MASK_ATTRIBUTES)
+        entry["mask"] = {form: [getattr(c, MASK_ATTRIBUTES[form]) for c in chosen]}
+    return spec_document, fit_document, dict(point.truth)
+
+
+def _y(run: RunColumns, statistic: str, position: int) -> float:
+    return run.statistics[statistic][position].y
+
+
+def check_planted(
+    fit: FitDefinition,
+    planted_spec: CalibrationSpec,
+    planted_fit: FitDefinition,
+    run: RunColumns,
+    point: PlantedPoint,
+    truth_path: Path,
+) -> None:
+    """Check the written planted calibration, as loaded, against the real ``fit`` and the planted
+    ``run``.
+
+    Raises:
+        PlantError: If the planted spec's reducer-set identity is not the run's, a statistic masks
+            another number of columns than the real fit, a masked column's value is not the run's
+            or its sigma not the real fit's (exactly), a ``sigma_disc`` is not 0, or the truth
+            does not read back as the point's values.
+    """
+    identity = reducer_set_identity(planted_spec, load_mimic_helpers(planted_spec.repo_root))
+    if identity != run.reducer_set_identity:
+        raise PlantError(
+            f"the planted spec's reducer-set identity {identity} is not the run's "
+            f"{run.reducer_set_identity}"
+        )
+    for real, planted in zip(fit.statistics, planted_fit.statistics, strict=True):
+        name = real.name
+        if len(planted.mask) != len(real.mask):
+            raise PlantError(
+                f"statistic {name!r}: {len(planted.mask)} masked columns, not {len(real.mask)}"
+            )
+        statistic = next(s for s in planted_spec.statistics if s.name == name)
+        labels = [column.label for column in target_columns(statistic)]
+        for label, observed, wanted in zip(
+            planted.mask, planted.observed, real.observed, strict=True
+        ):
+            value = _y(run, name, labels.index(label))
+            if observed.value != value or observed.sigma != wanted.sigma:
+                raise PlantError(
+                    f"statistic {name!r} column {label!r}: observed {observed.value!r} (sigma "
+                    f"{observed.sigma!r}), not the run's {value!r} (real fit: {wanted.sigma!r})"
+                )
+        if planted.sigma_disc != 0:
+            raise PlantError(f"statistic {name!r}: sigma_disc is {planted.sigma_disc!r}, not 0")
+    values, _ = read_truth(truth_path, planted_spec.parameters.searched, planted_spec.inert_control)
+    if values != point.truth:
+        raise PlantError(f"{truth_path}: reads back as {values}, not the point's {point.truth}")
+
+
+def _within(path: Path, directory: Path) -> bool:
+    return path == directory or directory in path.parents
+
+
+def _write_build(
+    fit: FitDefinition,
+    repo_root: Path,
+    documents: tuple[Mapping[str, Any], ...],
+    run: RunColumns,
+    point: PlantedPoint,
+    out: Path,
+) -> str:
+    """Write ``documents`` as :data:`BUILD_FILES` beside ``out``, load and check them
+    (:func:`check_planted`) and rename the directory to ``out``, so a failure leaves nothing.
+    Returns the planted fit's identity."""
+    staging = out.with_name(f".{out.name}.partial")
+    try:
+        staging.mkdir(parents=True)
+    except FileExistsError as exc:
+        raise PlantError(f"--out: {staging} exists (an interrupted build)") from exc
+    try:
+        for name, document in zip(BUILD_FILES, documents, strict=True):
+            data = yaml.safe_dump(document, sort_keys=False)  # floats by repr: read back exactly
+            (staging / name).write_text(data, encoding="utf-8")
+        planted_spec = load_calibration_spec(staging / "spec.yaml", repo_root)
+        planted_fit = load_fit_definition(staging / "fit.yaml", planted_spec)
+        check_planted(fit, planted_spec, planted_fit, run, point, staging / "truth.yaml")
+        staging.rename(out)
+    except BaseException:
+        shutil.rmtree(staging, ignore_errors=True)
+        raise
+    return planted_fit.identity
+
+
+def build_command(
+    spec_path: Path,
+    repo_root: Path,
+    fit_path: Path,
+    points_path: Path,
+    label: str,
+    planted_store: Path,
+    out: Path,
+) -> int:
+    """Store a point as a proposed set in a planted store and, once its run is stored, write the
+    planted spec, fit and truth into ``out``; the ``plant build`` command.
+
+    Step one stores the point as set ``plant-p<N>`` (one row marked ``keep``, the point's own
+    inert value) in ``planted_store`` only; storing it again is accepted. Step two needs the row's
+    run stored, verified and reduced under the spec's reducer set; without a run it prints the
+    ``run`` command and writes nothing else.
+
+    Raises:
+        PlantError: As :func:`read_point`, :func:`planted_documents` and :func:`check_planted`,
+            and for a planted store equal to the spec's store or inside it, an ``out`` inside it
+            or existing (before anything is stored).
+        CalibrationSpecError: If the spec cannot be loaded.
+        FitDefinitionError: If the fit cannot be loaded.
+        SobolDesignError: If a different proposed set is stored under the name.
+        TrainingError: If the row's run exists and cannot be used (not verified, no reduction
+            under the reducer set, several runs).
+        StoreLockedError: If the planted store is locked.
+    """
+    spec = load_calibration_spec(spec_path, repo_root)
+    fit = load_fit_definition(fit_path, spec)
+    point = read_point(points_path, spec_path, spec, label)
+    planted_store, out, store = planted_store.resolve(), out.resolve(), spec.store.resolve()
+    if _within(planted_store, store):
+        raise PlantError(f"--planted-store: {planted_store} is the spec's store or inside it")
+    if _within(out, store):
+        raise PlantError(f"--out: {out} is inside the spec's store")
+    if out.exists():
+        raise PlantError(f"--out: {out} exists")
+    raw_spec, raw_fit = (
+        yaml.load(path.read_text(encoding="utf-8"), Loader=CoreSchemaLoader)
+        for path in (spec_path, fit_path)
+    )
+    planted = replace(spec, store=planted_store)
+    row = design.SobolRow(f"{point.set_name}-0000", point.cells, 0)
+    columns = tuple(design.sobol_columns(spec))
+    one = design.with_keep(design.SobolDesign(point.set_name, columns, (row,), point.mapping), 1)
+    provenance = {"source": str(points_path.resolve()), "sha256": point.source_sha256}
+    store_proposed_set(planted, point.set_name, one, {**provenance, "point": label}, print)
+    with StoreLock(planted_store):
+        try:
+            data = training_data(planted, planted_store, [point.set_name])
+        except TrainingError as exc:
+            if NO_RUN not in str(exc):
+                raise
+            print(
+                f"plant build: run the point, then build again: mimic-bench.py --store "
+                f"{planted_store} run --spec {spec_path} --set {point.set_name}"
+            )
+            return 0
+        names = [statistic.name for statistic in fit.statistics]
+        run = run_columns(
+            spec, planted_store, data.runs[0].key, names, reducer_identity=data.reducer_set_identity
+        )
+        documents = planted_documents(spec, fit, raw_spec, raw_fit, run, point, planted_store)
+        identity = _write_build(fit, repo_root, documents, run, point, out)
+    print(f"plant build: planted run {run.key}, planted fit {identity}, written to {out}")
     return 0

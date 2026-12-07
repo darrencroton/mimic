@@ -43,7 +43,7 @@ from mimic_bench.extensions import ExtensionError
 from mimic_bench.fit_definition import FitDefinitionError
 from mimic_bench.metadata import MetadataError
 from mimic_bench.multi_emulator import EmulatorError, emulate_command
-from mimic_bench.plant import PlantError, points_command
+from mimic_bench.plant import PlantError, build_command, points_command
 from mimic_bench.posterior import (
     DEFAULT_ESS,
     DEFAULT_MAX_STEPS,
@@ -511,8 +511,19 @@ def _run_predict(args: argparse.Namespace) -> int:
 
 
 def _run_plant(args: argparse.Namespace) -> int:
-    """Run a ``plant`` stage: ``points``, the parameter vectors truths will be planted at."""
+    """Run a ``plant`` stage: ``points`` (the parameter vectors truths will be planted at) or
+    ``build`` (the planted spec, fit and truth of one of them)."""
     try:
+        if args.plant_stage == "build":
+            return build_command(
+                args.spec,
+                REPO_ROOT,
+                args.fit,
+                args.points,
+                args.point,
+                args.planted_store,
+                args.out,
+            )
         return points_command(
             args.spec, REPO_ROOT, args.rule, args.seed, args.out, mapping=args.mapping
         )
@@ -1132,6 +1143,28 @@ def build_parser() -> argparse.ArgumentParser:
     )
     points.add_argument("--out", type=Path, required=True, help="points.json (must not exist)")
     points.set_defaults(handler=_run_plant)
+    built = plant_stages.add_parser(
+        "build",
+        help="store a chosen point as a proposed set in a planted store and, once it has run, "
+        "write the planted spec, fit and truth",
+    )
+    built.add_argument("--spec", type=Path, required=True, help="calibration spec (YAML)")
+    built.add_argument("--fit", type=Path, required=True, help="fit definition (YAML)")
+    built.add_argument("--points", type=Path, required=True, help="points.json of plant points")
+    built.add_argument("--point", required=True, help="the point's label in the file (P1, ...)")
+    built.add_argument(
+        "--planted-store",
+        type=Path,
+        required=True,
+        help="the run store of planted runs (never the spec's store, nor inside it)",
+    )
+    built.add_argument(
+        "--out",
+        type=Path,
+        required=True,
+        help="directory for spec.yaml, fit.yaml and truth.yaml (must not exist)",
+    )
+    built.set_defaults(handler=_run_plant)
     return parser
 
 
