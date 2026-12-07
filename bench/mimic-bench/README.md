@@ -492,6 +492,25 @@ Writes `compare.json` (every number as `{"value", "from"}`, each `from` tag nami
 - **1**, before anything is written: an `--out` that exists or lies inside a store; fit definitions of another identity; searched parameters of another name, scale or declared range (compared between the two specs); posteriors of other sampled coordinates, inert coordinate or levels; benchmarks of another score rule; pair grids of another shape; a benchmark, check or confirmation given for one side only, or a check or confirmation given without the benchmarks that link it to its run; any input `report` refuses for its side (a file unreadable or not of its command's layout, another spec, fit, reducer set or searched parameters than its side's, a benchmark of another region, a check of another run than its benchmark's best, a confirmation of another benchmark); a locked store.
 - **2**: a usage mistake; an internal error.
 
+### predict
+
+```text
+predict --spec S --fit F --region DIR [--statistic NAME ...] [--draws 4000] [--seed 0]
+        [--confirm K] [--workers 1] [--timeout-s 900]
+```
+
+Gives the band the region's emulator predicts for the statistics over the region's posterior and, with `--confirm`, tests that band against real runs at posterior draws, stating the rates and judging nothing. `--region` is a directory of the store's `regions/` written by `region --posterior`, read as `report` reads it (its spec, fit, reducer set and posterior must be the given ones); the emulator is the region's own, re-checked as `region` checks it, so an emulator whose training data have since changed is refused. Its free inputs must be exactly the posterior's sampled coordinates, the searched parameters then the inert one, the rest being what the posterior conditions.
+
+`--draws` distinct rows of the stored chain are chosen by a generator seeded with `--seed` (the stored rows are the draws, every k-th step of a thinned chain; more draws than stored rows are refused), and the emulator is evaluated at them with each draw's own inert value. For each supported column of the statistics named (every spec statistic by default), at each of the posterior's levels, the output holds two central bands: the parameter band, the quantiles of the emulator's mean over the draws, and the predictive band, the quantiles of the equal-weight mixture of `N(mu_i, var_emu_i + nugget)`, which leaves out the run's own noise. A cost line (the draws, the columns and the runs `--confirm` requests) is printed before anything is evaluated. The emulator's unsupported columns of those statistics are listed with its reason and never predicted.
+
+With `--confirm K` (at most `--draws`) the first K draws become the proposed set `pr-<h>`, run at the region's SubSteps through the store's one run path, so a stored run is reused and a second call starts none, and a rebuilt executable or a changed run-time input stops it before any run. Three numbers are reported: the rows requested (K), the unique run keys among them (two draws can plan one key) and the runs started, which is printed and never written. Per statistic the output states, beside the nominal rate, the fraction of (run, column) pairs whose value lies inside the central 90% of the predictive mixture (the value's probability integral transform, the mixture's CDF at it, between 0.05 and 0.95) and the fraction with `|z| < 2`, `z = (y - mu_i) / sqrt(var_emu_i + nugget + V_run)` at the pair's own draw, against 0.9545, each with the run-clustered 95% ratio interval (rows that share a run key are one cluster). A column a run has no value for is listed and never judged. The rates are stated and not tested: there is no verdict.
+
+Writes `predict-<h>.json` (`h` hashes the statistics, draws, seed, K, the region's and posterior's SHA-256 and the emulator id) in the region directory, once, under the store lock: the same bytes are left and reported unchanged, other bytes are refused. It records the posterior's `stored_thinning` (`absent` when it records none) and the region's `validation` block (`not recorded` for a region written without one) and never refuses on either. The run store is the only thing it writes besides that file, and only with `--confirm`.
+
+- **0**: `predict-<h>.json` is written or already holds this output.
+- **1**: a `--confirm` above `--draws`, more `--draws` than stored rows, a statistic that is not the spec's or has no supported column, a `--region` that is not a directory of the store's `regions/`, a region or posterior that is not the spec's and fit's (another spec file, fit, reducer set, searched parameters or region), an emulator that is stale or whose free inputs are not the posterior's coordinates, a proposed set `pr-<h>` already stored with other rows, a `predict-<h>.json` of other bytes, a locked store.
+- **2**: a usage mistake; with `--confirm`, a missing executable, an input or the executable changed after it was read, a run that failed or was interrupted (the runs made stay stored and are reused), an internal error.
+
 ## Extension files
 
 Statistic kinds, target kinds, error models, target functions and column transforms are components, registered by name in a registry built for each spec load: first the built-in modules (`statistic_kinds.py`, `target_kinds.py`, `error_models.py`, `statistic_columns.py`, in the order of `builtin_components.py`), then each file the spec's `extensions` list names, in order. A spec can use only what is built in or what its own extension files register. The core decides everything from a component's declared attributes, never from its name.
@@ -531,7 +550,7 @@ It runs the unittest suite under `bench/mimic-bench/tests/` through `tests/frame
 
 Most tests run no Mimic: they drive the commands with a fake Mimic (a stand-in repository root whose `./mimic` is a test script), synthetic stores and the test spec `tests/specs/mini-store-test.yaml`, and read the checkout's own templates, metadata and tables. **Three classes run the real `./mimic`**: `TestVerificationWithMimic` (`tests/test_capture.py`), `TestStoreWithMimic` (`tests/test_store.py`) and `TestBenchmarkWithMimic` (`tests/test_benchmark.py`, a `benchmark` with a one-iteration polish). They skip, with their reason, unless `./mimic` is an executable built for `sage16` on `mini-millennium` and the test spec's mini-Millennium tree files exist. A skip is not a pass for those paths: build `make MODEL=sage16 SIMULATION=mini-millennium` first to exercise them.
 
-The tests pair known-good with known-bad controls: for example, a refused input exits 1 beside a correct one that is accepted, a stored run is reused beside a changed input that re-keys it, and a held-back statistic is refused by a fit definition beside its acceptance by a check definition. `tests/test_package.py` checks that no file under `mimic_bench/` names a model, parameter, property or paper, and `tests/test_cli.py` that `--help` lists exactly the eleven commands.
+The tests pair known-good with known-bad controls: for example, a refused input exits 1 beside a correct one that is accepted, a stored run is reused beside a changed input that re-keys it, and a held-back statistic is refused by a fit definition beside its acceptance by a check definition. `tests/test_package.py` checks that no file under `mimic_bench/` names a model, parameter, property or paper, and `tests/test_cli.py` that `--help` lists exactly the twelve commands.
 
 ## Limits
 
@@ -594,6 +613,7 @@ All modules are in `bench/mimic-bench/mimic_bench/`; `mimic-bench.py` is a thin 
 | `rescore.py` | Rescoring the stored runs under a second fit definition (`rescore`). |
 | `report.py` | The report, its figures and its sources (`report`). |
 | `compare.py` | Two calibrations' stored outputs set side by side, with noise references and no verdict (`compare`). |
+| `predict.py` | The emulator's band over a region's posterior and its test against runs at posterior draws (`predict`). |
 
 ## Documentation Directory
 

@@ -1425,6 +1425,9 @@ class RoundRun:
         interrupted: Whether SIGINT or SIGTERM halted the round.
         errors: The round's fatal errors (as :attr:`SetRun.errors`).
         planned_with: What the round planned its run keys with (as :attr:`SetRun.planned_with`).
+        started: The keys whose run the round started and that passed, in canonical order: the
+            keys the final ``run N`` line counts (a reused key, one reduced from kept output and a
+            failed one are not among them).
     """
 
     status: int
@@ -1433,6 +1436,7 @@ class RoundRun:
     interrupted: bool = False
     errors: tuple[str, ...] = ()
     planned_with: Mapping[str, str] = field(default_factory=dict)
+    started: tuple[str, ...] = ()
 
 
 def run_round(
@@ -1625,7 +1629,8 @@ def run_round(
         results[name] = SetRun(status, rows, keys, interrupted, errors, planned_with)
     failed = any(outcome.outcome == KEY_FAILED for outcome in round_keys.values())
     status = EXIT_ERROR if failed or errors or interrupted else EXIT_OK
-    return RoundRun(status, results, round_keys, interrupted, errors, planned_with)
+    started = tuple(entry.key for entry in planned if outcomes[entry.key].action == "run")
+    return RoundRun(status, results, round_keys, interrupted, errors, planned_with, started)
 
 
 def _check_round(spec: CalibrationSpec, sets: Sequence[RoundSet]) -> None:

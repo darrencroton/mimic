@@ -50,6 +50,7 @@ from mimic_bench.posterior import (
     PosteriorError,
     SamplerSettings,
 )
+from mimic_bench.predict import DEFAULT_DRAWS, PredictError, predict_command
 from mimic_bench.region import DEFAULT_INERT, DEFAULT_N, RegionError, region_command
 from mimic_bench.report import DEFAULT_WIDTH_THRESHOLD as REPORT_WIDTH_THRESHOLD
 from mimic_bench.report import ReportError, report_command
@@ -108,10 +109,11 @@ REFUSED_INPUT_ERRORS = (
     RescoreError,
     ReportError,
     CompareError,
+    PredictError,
     TreeLayoutError,
 )
 """Errors the ``run``, ``adopt``, ``emulate``, ``sensitivity``, ``region``, ``benchmark``,
-``check``, ``confirm``, ``rescore``, ``report`` and ``compare`` stages
+``check``, ``confirm``, ``rescore``, ``report``, ``compare`` and ``predict`` stages
 report as ``error: <message>`` and exit status 1: an input the user can fix (only those stages
 raise them; an :class:`~mimic_bench.adopt.AdoptError` is a binary the store cannot adopt or an
 adoption that cannot be made as asked; an :class:`~mimic_bench.extensions.ExtensionError` is a
@@ -127,6 +129,7 @@ cannot be made as asked; a :class:`~mimic_bench.benchmark_base.BenchmarkError` i
 check or a confirmation that cannot be made as asked; a :class:`~mimic_bench.rescore.RescoreError`
 is a rescore that cannot be made as asked; a :class:`~mimic_bench.report.ReportError` is a report
 that cannot be made as asked; a :class:`~mimic_bench.compare.CompareError` is a comparison that
+cannot be made as asked; a :class:`~mimic_bench.predict.PredictError` is a prediction that
 cannot be made as asked; a :class:`~mimic_bench.capture.TreeLayoutError` is a run's ``tree_type``
 whose tree files the bench cannot name)."""
 
@@ -475,6 +478,33 @@ def _run_compare(args: argparse.Namespace) -> int:
     except REFUSED_INPUT_ERRORS as exc:
         print(f"error: {exc}", file=sys.stderr)
         return EXIT_FAIL
+
+
+def _run_predict(args: argparse.Namespace) -> int:
+    """Run the ``predict`` stage: the emulator's band over a region's posterior, tested against
+    real runs with ``--confirm``."""
+    try:
+        return predict_command(
+            args.spec,
+            REPO_ROOT,
+            args.fit,
+            args.region,
+            statistics=args.statistic,
+            draws=args.draws,
+            seed=args.seed,
+            confirm=args.confirm,
+            workers=args.workers,
+            timeout_s=args.timeout_s,
+        )
+    except REFUSED_INPUT_ERRORS as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return EXIT_FAIL
+    except StoreError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return EXIT_ERROR
+    except KeyboardInterrupt:
+        print("error: interrupted (the set and runs stored remain and are reused)", file=sys.stderr)
+        return EXIT_ERROR
 
 
 def _box(text: str) -> tuple[int, int]:
@@ -1018,6 +1048,54 @@ def build_parser() -> argparse.ArgumentParser:
         "--out", type=Path, required=True, help="the comparison directory (must not exist)"
     )
     compared.set_defaults(handler=_run_compare)
+
+    predicted = stages.add_parser(
+        "predict",
+        help="the band an emulator predicts for the statistics over a region's posterior, tested "
+        "against real runs at random posterior draws with --confirm, judging nothing",
+    )
+    predicted.add_argument("--spec", type=Path, required=True, help="calibration spec (YAML)")
+    predicted.add_argument("--fit", type=Path, required=True, help="fit definition (YAML)")
+    predicted.add_argument(
+        "--region",
+        type=Path,
+        required=True,
+        help="a region directory of the store written by region --posterior",
+    )
+    predicted.add_argument(
+        "--statistic",
+        action="append",
+        default=[],
+        help="a spec statistic to predict, repeatable (default: every one with a supported column)",
+    )
+    predicted.add_argument(
+        "--draws",
+        type=_count(1),
+        default=DEFAULT_DRAWS,
+        help=f"posterior draws the band is made from (default {DEFAULT_DRAWS})",
+    )
+    predicted.add_argument(
+        "--seed", type=_count(0), default=0, help="the seed choosing the draws (default 0)"
+    )
+    predicted.add_argument(
+        "--confirm",
+        type=_count(1),
+        help="run the first K draws on Mimic and state how the runs sit in the band "
+        "(at most --draws)",
+    )
+    predicted.add_argument(
+        "--workers",
+        type=_count(1),
+        default=1,
+        help="concurrent runs for --confirm (default 1)",
+    )
+    predicted.add_argument(
+        "--timeout-s",
+        type=float,
+        default=RUN_TIMEOUT_S,
+        help=f"seconds each run may take (default {RUN_TIMEOUT_S:g})",
+    )
+    predicted.set_defaults(handler=_run_predict)
     return parser
 
 
