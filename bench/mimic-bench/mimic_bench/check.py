@@ -1,4 +1,28 @@
-"""The held-back check of a run, and the ``check`` command."""
+"""The held-back check of a run, and the ``check`` command.
+
+A check definition (:func:`mimic_bench.fit_definition.load_check_definition`) holds held-back
+statistics only and is never an objective: :func:`mimic_bench.scoring.score`,
+:func:`mimic_bench.scoring.consistency` and the searches refuse one, and the ``benchmark`` command's
+fit-definition loader refuses its file. Per held-back statistic and per observed point ``p`` of a
+masked column ``k`` (one point per matched table row when the statistic's target kind has
+``observed_rows``, so a snapshot matched to several surveys' rows gives several points, never one
+combined value), the residual ``r_p = (y_k - z_p) / sqrt(sigma_p^2 + sigma_disc^2 + V_k)`` and
+``chi2_p = r_p^2``, with ``V_k`` floored and the zero-count rule as for the score
+(:mod:`mimic_bench.scoring`): a point whose column has no model value has ``chi2_p = +inf`` and
+counts as beyond any limit. Each statistic reports its ``chi^2`` per point, the points with
+``|r_p|`` above the sigma limit, its masked columns without real data (no observed value: a target
+kind without ``observed_rows`` gives a column matched to several rows none) and its denominators,
+judged against the thresholds passed in.
+
+The command compares one stored run, named by its key or as the best run a ``benchmark.json`` of the
+same spec file records, and writes ``<store>/checks/<check id>-<run key>/check.json``. The file's
+content is deterministic in what the comparison rests on (the spec file's SHA-256, the reducer-set
+identity, the check definition's file, SHA-256 and identity, the run key, the scoring code's SHA-256
+and the thresholds) and does not record how the run was named, so the same check of the same run
+gives the same bytes either way. ``checks/`` is outside the store's manifest. A written file is
+never replaced: a rerun whose document equals it but for the path fields (:data:`CHECK_PATH_FIELDS`)
+writes nothing, and any other difference is refused, naming the fields.
+"""
 
 from __future__ import annotations
 
@@ -42,19 +66,13 @@ from mimic_bench.training import RunColumns, TrainingError, code_sha256, run_col
 
 @dataclass(frozen=True)
 class CheckedPoint:
-    """One observed point of a held-back statistic, compared with a run.
+    """One observed point of a held-back statistic, compared with a run: ``rows`` are the table rows
+    it stands for (from its provenance), ``sense`` its statistic's
+    (:func:`mimic_bench.fit_definition.sided`).
 
     Attributes:
-        statistic, label: The point's column.
-        rows: The table rows the point stands for (from its provenance), or None.
-        y: The run's value (or floored value; NaN without one).
-        target, sigma_obs: The point's observed value and sigma.
-        sigma_disc: Its statistic's discrepancy sigma.
-        variance: The run's noise variance (floored; NaN without a value).
-        residual: ``sided(y - z_p) / sqrt(sigma_p^2 + sigma_disc^2 + V)`` (NaN without a value).
-        chi2: ``residual^2`` (``+inf`` without a value).
-        floored: Whether ``y`` is the count-floored value.
-        sense: Its statistic's sense (:func:`mimic_bench.fit_definition.sided`).
+        residual: ``sided(y - z_p) / sqrt(sigma_p^2 + sigma_disc^2 + V)``; NaN without a value.
+        chi2: ``residual^2``; ``+inf`` without a value.
     """
 
     statistic: str
@@ -99,17 +117,9 @@ class CheckedPoint:
 
 @dataclass(frozen=True)
 class CheckedStatistic:
-    """One held-back statistic's comparison with a run.
-
-    Attributes:
-        name: The statistic.
-        declared: Its declared columns.
-        masked: The check definition's masked columns of it.
-        points: Every observed point, each compared on its own (rows never combined).
-        without_real_data: ``(label, note)`` of each masked column without an observed value.
-        by_rows: Whether its points are its target kind's ``observed_rows`` (one per matched row).
-        chi2_per_point_limit, sigma_limit: The thresholds judged against, as passed in.
-    """
+    """One held-back statistic's comparison with a run: ``declared`` and ``masked`` count its
+    columns, ``without_real_data`` is ``(label, note)`` of each masked column without an observed
+    value, and ``by_rows`` says its points are its target kind's ``observed_rows``."""
 
     name: str
     declared: int
@@ -180,13 +190,8 @@ class CheckedStatistic:
 
 @dataclass(frozen=True)
 class Check:
-    """What :func:`check` returns.
-
-    Attributes:
-        key: The run key.
-        statistics: Each held-back statistic's comparison, in the check definition's order.
-        chi2_per_point_limit, sigma_limit: The thresholds, as passed in.
-    """
+    """What :func:`check` returns: each held-back statistic's comparison, in the check
+    definition's order, and the thresholds as passed in."""
 
     key: str
     statistics: tuple[CheckedStatistic, ...]
@@ -222,18 +227,10 @@ def check(
     chi2_per_point_limit: float,
     sigma_limit: float,
 ) -> Check:
-    """A run compared with a check definition's held-back statistics (see the module docstring).
-
-    Per statistic and per observed point p of a masked column k (one per matched table row when
-    the target kind has ``observed_rows``), the residual ``r_p = sided(y_k - z_p) / sqrt(sigma_p^2 +
-    sigma_disc^2 + V_k)`` (:func:`mimic_bench.fit_definition.sided`) and ``chi2_p = r_p^2``,
-    ``V_k`` floored at :data:`VARIANCE_FLOOR` as training floors it, under the zero-count rule (a
-    point whose column has no model value has ``chi2_p = +inf`` and is beyond any limit); per
-    statistic, ``chi^2`` per point (the sum over its
-    points over their number), the points with ``|r_p| > sigma_limit`` and the masked columns
-    without real data (no observed value), judged against the thresholds passed in (D4's
-    benchmark thresholds, ``chi^2`` per point at most 1.5 and no point beyond 3 sigma, are the
-    caller's). Rows are never combined: each point is its own comparison.
+    """A run compared with a check definition's held-back statistics, by the rule in the module
+    docstring (``y_k - z_p`` through :func:`mimic_bench.fit_definition.sided`). The thresholds are
+    the caller's; ``check_command`` passes :data:`DEFAULT_CHECK_CHI2_PER_POINT` and
+    :data:`DEFAULT_CHECK_SIGMA`.
 
     Args:
         check_definition: The check definition
@@ -325,8 +322,8 @@ def check_document(
     reducer_identity: str,
     scoring_code: str,
 ) -> dict[str, Any]:
-    """``check.json``'s content: deterministic in what the comparison rests on (see the module
-    docstring); how the run was named (a key or a benchmark's best) is not part of it."""
+    """``check.json``'s content: deterministic in what the comparison rests on; how the run was
+    named (a key or a benchmark's best) is not part of it."""
     return {
         "format_version": FORMAT_VERSION,
         "spec": {"source": str(Path(spec.source).resolve()), "sha256": file_sha256(spec.source)},
@@ -386,11 +383,12 @@ def check_command(
     sigma_limit: float = DEFAULT_CHECK_SIGMA,
     report: Callable[[str], None] = print,
 ) -> int:
-    """Run ``check`` (see the module docstring): compare one stored run (``run_key``, or the best
-    run ``benchmark_file`` records) with a check definition and write ``check.json``.
+    """Compare one stored run (``run_key``, or the best run ``benchmark_file`` records) with a check
+    definition and write ``check.json``.
 
     Returns:
-        0 when ``check.json`` is written (or already holds these bytes), whatever the verdicts.
+        0 when ``check.json`` is written or already holds the same comparison, whatever the
+        verdicts.
 
     Raises:
         CalibrationSpecError, MetadataError, ExtensionError: If the spec is refused.
@@ -402,6 +400,7 @@ def check_command(
             checked as before), or ``check.json`` already holds other content.
         TrainingError: If the run is not stored, not verified or has no reduction under the
             spec's reducer set.
+        StoreError: If a run-time input cannot be read for that comparison.
         StoreLockedError: If the store is locked.
     """
     if (run_key is None) == (benchmark_file is None):

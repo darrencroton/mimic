@@ -1,4 +1,12 @@
-"""The agreement of the searches' best points on the constrained parameters."""
+"""The agreement of the searches' best points, and its null control.
+
+The best scores agree when their spread (largest minus smallest) is at most ``score_margin +
+score_fraction x`` the lowest. Each constrained parameter agrees when the spread of the searches'
+best values, in its scale coordinate (log10 of the value for a ``log`` parameter), is at most the
+width of its posterior's 68% central interval in the same coordinate. The searches agree when the
+scores and every constrained parameter do; every value is reported beside its comparison, and the
+thresholds are passed in.
+"""
 
 from __future__ import annotations
 
@@ -23,10 +31,9 @@ class ParameterAgreement:
     """One constrained parameter's agreement across the swarms.
 
     Attributes:
-        name: The parameter.
-        values: Each swarm's best value in its scale coordinate.
-        spread: Their largest minus their smallest.
-        width: Its posterior's 68% interval width in the scale coordinate.
+        values: Each swarm's best value in the parameter's scale coordinate.
+        spread: The largest of ``values`` minus the smallest.
+        width: The posterior's 68% interval width in the scale coordinate.
         agree: ``spread <= width``.
     """
 
@@ -48,16 +55,12 @@ class ParameterAgreement:
 
 @dataclass(frozen=True)
 class Agreement:
-    """What :func:`agreement` returns (D4 item 6(e)).
+    """What :func:`agreement` returns.
 
     Attributes:
-        scores: Each swarm's best score.
-        lowest: The lowest of them.
-        spread: The largest minus the lowest (``+inf`` when one is not finite).
+        spread: The largest score minus the lowest (``+inf`` when one is not finite).
         allowed: ``score_margin + score_fraction x lowest``.
-        score_margin, score_fraction: The thresholds.
         scores_agree: ``spread <= allowed`` (False when a score is not finite).
-        parameters: Each constrained parameter's agreement.
     """
 
     scores: tuple[float, ...]
@@ -104,7 +107,7 @@ def agreement(
     score_margin: float = DEFAULT_SCORE_MARGIN,
     score_fraction: float = DEFAULT_SCORE_FRACTION,
 ) -> Agreement:
-    """Whether the swarms' best points agree (see the module docstring).
+    """Whether the swarms' best points agree, by the rule in the module docstring.
 
     Args:
         swarms: The swarms (at least one).
@@ -166,10 +169,10 @@ def null_agreement(
     score_margin: float = DEFAULT_SCORE_MARGIN,
     score_fraction: float = DEFAULT_SCORE_FRACTION,
 ) -> Agreement:
-    """The null control: :func:`agreement`, unchanged and with the same thresholds, applied to each
-    swarm's start-batch best in place of its best. When the start batches already agree, the
-    searches' agreement shows nothing about the search; the allowance is the null's own
-    (``score_margin + score_fraction x`` its lowest score)."""
+    """The null control: :func:`agreement`, with the same thresholds, applied to each swarm's
+    start-batch best in place of its best, so the score allowance is the null's own
+    (``score_margin + score_fraction x`` its lowest score). When the start batches already agree,
+    the searches' agreement shows nothing about the search."""
     return agreement(
         [replace(swarm, best=start_batch_best(swarm)) for swarm in swarms],
         posterior,

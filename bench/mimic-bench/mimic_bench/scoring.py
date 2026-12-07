@@ -1,4 +1,37 @@
-"""The score of a run against the fit, and the consistency label of a best point."""
+"""The score of a run against the fit, and the consistency label of a best point.
+
+A run's values (:func:`mimic_bench.training.run_columns`). Each masked column ``k`` of the fit
+definition takes the run's value ``y_k`` and noise variance ``V_k`` from its statistic's column
+transform, ``V_k`` floored at :data:`mimic_bench.training.VARIANCE_FLOOR` as the training data
+floors it, so a run is scored with the variances the emulator was trained on.
+
+The zero-count rule: a column whose run value is NaN takes the value its transform's
+``floored_columns`` gives (the statistic with its count floored at 1; the mass function's empty bin
+is log10 of 1 / (volume x bin width)), with that answer's variance. When the transform has no such
+capability or gives NaN too, the column has *no value*: it contributes ``+inf`` to the score and to
+the consistency test, and the run is labelled with the column. So a point that empties a fitted
+column without a floored value never beats one that fills it, and an empty mass-function bin scores
+as a one-galaxy bin: it never beats a filled bin whose value lies nearer the target, but it can
+beat a fuller bin when the target is at or below the one-galaxy level.
+
+The score (:func:`score`)::
+
+    score = sum_s w_s sum_{k in mask(s)} (y_k - z_k)^2 / (sigma_obs_k^2 + sigma_disc_s^2 + V_k)
+
+``z_k`` and ``sigma_obs_k`` are the fit definition's observed value and sigma, ``sigma_disc_s`` and
+``w_s`` its statistic's discrepancy sigma and weight; a statistic with a sense takes ``y_k - z_k``
+through :func:`mimic_bench.fit_definition.sided`. Reported beside it: each column's residual
+``r_k = (y_k - z_k) / sqrt(sigma_obs_k^2 + sigma_disc_s^2 + V_k)`` and weighted chi^2 ``w_s r_k^2``,
+the largest ``|r_k|``, the columns scored at a floored value and those without a value, the chi^2
+per statistic, and, informationally and never in the score, the residuals of the fitted statistics'
+columns that have a target value but are not masked, with the same denominator, the same zero-count
+rule and the target kind's own sigma.
+
+Consistency (:func:`consistency`): the implausibility of the run's real values, ``I_k = |y_k - z_k|
+/ sqrt(V_k + sigma_obs_k^2 + sigma_disc_s^2)`` (no emulator variance), over the masked columns,
+under the same rule. The run is :data:`CONSISTENT` when the second-largest ``I_k`` (the one ``I``
+with one column) is below the fit definition's cut, else :data:`OUTSIDE`.
+"""
 
 from __future__ import annotations
 
@@ -24,12 +57,11 @@ from mimic_bench.training import VARIANCE_FLOOR, RunColumns, TrainingError, code
 
 @dataclass(frozen=True)
 class RunValue:
-    """One column's value for scoring: the run's, or its floored one, or none.
+    """One column's value for scoring: the run's, its count-floored one (``floored``), or none.
 
     Attributes:
-        y: The value (NaN when the column has none).
-        variance: Its noise variance, floored at :data:`VARIANCE_FLOOR` (NaN when none).
-        floored: Whether ``y`` is the count-floored value.
+        y: NaN when the column has no value.
+        variance: Floored at :data:`VARIANCE_FLOOR`; NaN when ``y`` is.
     """
 
     y: float
@@ -42,7 +74,7 @@ class RunValue:
 
 
 def run_value(columns: Sequence[Column], floored: Sequence[Column] | None, index: int) -> RunValue:
-    """Column ``index``'s value under the zero-count rule (see the module docstring)."""
+    """Column ``index``'s value under the zero-count rule (module docstring)."""
     column = columns[index]
     if math.isfinite(column.y):
         return RunValue(column.y, max(column.variance, VARIANCE_FLOOR), False)
@@ -75,19 +107,12 @@ def _masked(fit: FitDefinition, run: RunColumns):
 
 @dataclass(frozen=True)
 class ScoredColumn:
-    """One masked column's part of a score.
+    """One masked column's part of a score; ``target`` and ``sigma_obs`` are the observed value and
+    sigma, ``sense`` the statistic's (:func:`mimic_bench.fit_definition.sided`).
 
     Attributes:
-        statistic, label: The column.
-        weight: Its statistic's weight.
-        y: The run's value (or floored value; NaN without one).
-        target, sigma_obs: The observed value and sigma.
-        sigma_disc: Its statistic's discrepancy sigma.
-        variance: The run's noise variance (floored; NaN without a value).
-        residual: ``sided(y - z) / sqrt(sigma_obs^2 + sigma_disc^2 + V)`` (NaN without a value).
-        chi2: ``weight x residual^2`` (``+inf`` without a value).
-        floored: Whether ``y`` is the count-floored value.
-        sense: Its statistic's sense (:func:`mimic_bench.fit_definition.sided`).
+        residual: ``sided(y - z) / sqrt(sigma_obs^2 + sigma_disc^2 + V)``; NaN without a value.
+        chi2: ``weight x residual^2``; ``+inf`` without a value.
     """
 
     statistic: str
@@ -128,15 +153,8 @@ class ScoredColumn:
 @dataclass(frozen=True)
 class UnmaskedColumn:
     """A fitted statistic's column with a target value that the fit does not mask: reported,
-    never scored.
-
-    Attributes:
-        statistic, label: The column.
-        y: The run's value under the zero-count rule (NaN without one).
-        target, sigma_obs: The target kind's value and sigma (the sigma may be NaN).
-        residual: As :attr:`ScoredColumn.residual` (NaN without a value or a finite sigma).
-        floored: Whether ``y`` is the count-floored value.
-    """
+    never scored. ``sigma_obs`` is the target kind's own and may be NaN; ``residual`` is as
+    :attr:`ScoredColumn.residual`, NaN without a value or a finite sigma."""
 
     statistic: str
     label: str
@@ -160,13 +178,11 @@ class UnmaskedColumn:
 
 @dataclass(frozen=True)
 class Score:
-    """What :func:`score` returns (see the module docstring).
+    """What :func:`score` returns: each masked column's part, in the fit's order, and the unmasked
+    columns' residuals (information).
 
     Attributes:
-        key: The run key.
-        total: The score (``+inf`` when a masked column has no value).
-        columns: Each masked column's part, in the fit's order.
-        unmasked: The fitted statistics' unmasked columns with a target value (information).
+        total: The score; ``+inf`` when a masked column has no value.
     """
 
     key: str
@@ -194,8 +210,8 @@ class Score:
     @property
     def weighted_residuals(self) -> np.ndarray:
         """Each masked column's weighted standardised residual ``sqrt(w_s) x r_k``, in the fit's
-        order (NaN for a column without a value): the residuals whose sum of squares is
-        :attr:`total` (to rounding), which the polish minimises."""
+        order (NaN for a column without a value): their sum of squares is :attr:`total` (to
+        rounding), and the polish minimises it."""
         return np.array(
             [math.sqrt(column.weight) * column.residual for column in self.columns],
             dtype=np.float64,
@@ -240,9 +256,9 @@ class Score:
 
 
 def _all_observed(statistic: FitStatistic) -> tuple[ObservedColumn, ...]:
-    """Every column's observed value of a fitted statistic, through its target kind and the fit's
-    error model, as :func:`mimic_bench.fit_definition.load_fit_definition` read them (the target is
-    not read again)."""
+    """Every column's observed value of a fitted statistic, as
+    :func:`mimic_bench.fit_definition.load_fit_definition` read them (the target is not read
+    again)."""
     return statistic.all_observed
 
 
@@ -276,11 +292,8 @@ def _unmasked(fit: FitDefinition, run: RunColumns) -> tuple[UnmaskedColumn, ...]
 
 
 def score(fit: FitDefinition, run_columns: RunColumns) -> Score:
-    """A run's score under a fit definition (see the module docstring): the weighted chi^2 over
-    its masked columns (each residual from :func:`mimic_bench.fit_definition.sided`, so a limit
-    counts only on its wrong side), each run variance floored at :data:`VARIANCE_FLOOR` as
-    training floors it, under the zero-count rule, with the residuals, the per-column weighted
-    chi^2, the floored and valueless columns and the unmasked columns' residuals (information).
+    """A run's score under a fit definition, by the rule in the module docstring (a limit counts
+    only on its wrong side, through :func:`mimic_bench.fit_definition.sided`).
 
     Args:
         fit: The fit definition.
@@ -325,7 +338,7 @@ def score(fit: FitDefinition, run_columns: RunColumns) -> Score:
 
 def weighted_residuals(fit: FitDefinition, run_columns: RunColumns) -> np.ndarray:
     """A run's weighted standardised residuals over the fit's masked columns, ``sqrt(w_s) (y_k -
-    z_k) / sqrt(sigma_obs_k^2 + sigma_disc_s^2 + V_k)``, from :func:`score` itself
+    z_k) / sqrt(sigma_obs_k^2 + sigma_disc_s^2 + V_k)``, read from :func:`score` itself
     (:attr:`Score.weighted_residuals`), so their sum of squares is the score; NaN for a column
     without a value.
 
@@ -337,18 +350,12 @@ def weighted_residuals(fit: FitDefinition, run_columns: RunColumns) -> np.ndarra
 
 @dataclass(frozen=True)
 class Consistency:
-    """What :func:`consistency` returns.
+    """What :func:`consistency` returns, one ``(statistic, label)`` per masked column, in the fit's
+    order.
 
     Attributes:
-        key: The run key.
-        columns: ``(statistic, label)`` of each masked column, in the fit's order.
-        I: Each column's implausibility on the run's real values (``+inf`` without a value).
-        largest, second: The largest and second-largest ``I`` (both the one ``I`` with one
-            column).
-        largest_column, second_column: The columns that gave them.
-        cut: The fit definition's implausibility cut.
-        missing: The columns without a value.
-        floored: The columns judged at their count-floored value.
+        I: Each column's implausibility; ``+inf`` without a value.
+        largest, second: The largest and second-largest ``I``; both the one ``I`` with one column.
     """
 
     key: str
@@ -388,11 +395,9 @@ class Consistency:
 
 
 def consistency(fit: FitDefinition, run_columns: RunColumns) -> Consistency:
-    """The consistency of a run's real values with a fit definition (see the module docstring):
-    per masked column ``I_k = |sided(y_k - z_k)| / sqrt(V_k + sigma_obs_k^2 + sigma_disc^2)``
-    (:func:`mimic_bench.fit_definition.sided`), ``V_k``
-    floored at :data:`VARIANCE_FLOOR` as training floors it, under the zero-count rule, the run
-    labelled by its second-largest ``I_k`` against the fit's cut.
+    """The consistency of a run's real values with a fit definition, by the rule in the module
+    docstring (``y_k - z_k`` through :func:`mimic_bench.fit_definition.sided`): the run is labelled
+    by its second-largest ``I_k`` against the fit's cut.
 
     Raises:
         BenchmarkError: If ``fit`` is a check definition (never an objective).
@@ -446,8 +451,8 @@ def refuse_check_definition(fit: Any, what: str) -> None:
 
 
 def scoring_code_sha256(spec: CalibrationSpec, fit: FitDefinition) -> str:
-    """The SHA-256 of the canonical JSON of the code files that turn the fit's statistics'
-    stored reductions into scored columns (:func:`mimic_bench.training.code_sha256`: the column
+    """The SHA-256 of the canonical JSON of the code files that turn the fit's statistics' stored
+    reductions into scored columns (:func:`mimic_bench.training.code_sha256`: the column
     transforms' code and extension files, as the training identity hashes them)."""
     names = {statistic.name for statistic in fit.statistics}
     statistics = [statistic for statistic in spec.statistics if statistic.name in names]

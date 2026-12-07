@@ -1,7 +1,7 @@
 """A particle swarm that minimises an objective evaluated one batch per generation.
 
 :func:`minimise` moves ``size`` particles through a box (``bounds``, one ``(low, high)`` per
-dimension; the benchmark's box is a sub-box of the searched parameters' unit cube) by the
+dimension; the benchmark's box is the searched parameters' unit cube) by the
 constriction-coefficient update of Clerc and Kennedy (2002)::
 
     v <- w v + c1 r1 (p - x) + c2 r2 (g - x)
@@ -21,21 +21,22 @@ The start batch is the ``starts`` given (one row per particle, clipped to the bo
 velocities follow the start rule (:func:`start_velocities`, version :data:`START_RULE_VERSION`):
 each particle's is half the distance from its start to another particle's start, the other chosen
 uniformly from the rest with the swarm's seeded generator, within the clamp. With one particle the
-velocity is zero; with two, each particle's other is the one other particle, a defined choice that
-draws nothing. The starts the benchmark gives are drawn from a posterior that fills a region of a
-few percent of the box, so a first move scaled to the whole box (half the distance to a point
-drawn uniformly in the box, the SPSO 2006 initialisation this rule replaces) throws the particles
-out of that region. A velocity scaled to the starts' own spread bounds the first move by the
-starts' spread: with every start within ``r`` of a point, no coordinate of the first move exceeds
-``(w + 2 c) r`` (the cognitive term is zero then, every particle's own best being its start, and
-the social term's distance is at most ``2r``). Starts that coincide give each
-other a zero velocity, and a swarm whose starts all coincide never moves. Every generation, the
-start batch first, is
-evaluated as one call ``objective_batch(points) -> scores`` on an array of shape (size,
-dimensions); a NaN score is taken as ``+inf`` (a point without a value never becomes a best), and
-the particles' and the swarm's bests change only on a strictly lower score (the earlier point
-keeps a tie). ``generations`` counts the moves after the start batch: zero evaluates the starts
-only and returns the best of them, so ``size x (generations + 1)`` points are evaluated in all.
+velocity is zero; with two, each particle's other is the one other particle, a choice that draws
+nothing. The benchmark's starts are drawn from a posterior that fills a region of a few percent of
+the box, and a first move scaled to the whole box (half the distance to a point drawn uniformly in
+the box, the SPSO 2006 initialisation this rule replaces) would throw the particles out of it. A
+velocity scaled to the starts' own spread bounds the first move by it: with every start within
+``r`` of a point, no coordinate of the first move exceeds ``(w + 2 c) r`` (the cognitive term is
+zero then, every particle's own best being its start, and the social term's distance is at most
+``2r``). Starts that coincide give each other a zero velocity, and a swarm whose starts all
+coincide never moves.
+
+Every generation, the start batch first, is evaluated as one call ``objective_batch(points) ->
+scores`` on an array of shape (size, dimensions); a NaN score is taken as ``+inf`` (a point
+without a value never becomes a best), and the particles' and the swarm's bests change only on a
+strictly lower score (the earlier point keeps a tie). ``generations`` counts the moves after the
+start batch: zero evaluates the starts only and returns the best of them, so ``size x (generations
++ 1)`` points are evaluated in all.
 
 The random draws come from ``numpy.random.default_rng(seed)``: the same arguments and objective
 give the same history.
@@ -43,10 +44,6 @@ give the same history.
 :class:`Swarm` is the same loop as an ask/tell object (:func:`minimise` drives it): it gives each
 generation's points and is told their scores, so a caller can evaluate the generations itself,
 and the same arguments and scores give the same history, by either.
-
-The benchmark's searches (:mod:`mimic_bench.search`) follow each swarm with trust-region
-regression polishes of several of its points (:class:`mimic_bench.polish.TrustRegionPolish`, on the
-score's weighted residuals), and a search's best is the best of all its evaluations.
 
 Usage:
     result = minimise(lambda X: np.sum((X - 0.3) ** 2, axis=1), [(0, 1)] * 4, 14, 11, starts, 0)
@@ -85,13 +82,11 @@ class SwarmError(ValueError):
 
 @dataclass(frozen=True)
 class Evaluation:
-    """One evaluated point.
+    """One evaluated point, in the box's coordinates.
 
     Attributes:
-        generation: The batch it was evaluated in (0 for the start batch).
-        particle: The particle's index.
-        point: The point, in the box's coordinates.
-        score: Its score (``+inf`` for a point without a value).
+        generation: The batch it was evaluated in; 0 for the start batch.
+        score: ``+inf`` for a point without a value.
     """
 
     generation: int
@@ -102,14 +97,8 @@ class Evaluation:
 
 @dataclass(frozen=True)
 class SwarmResult:
-    """What :func:`minimise` returns.
-
-    Attributes:
-        history: Every evaluated point, in evaluation order (generation, then particle).
-        best: The point with the lowest score (the first evaluated on a tie).
-        size, generations, seed: The arguments.
-        bounds: The box, one ``(low, high)`` per dimension.
-    """
+    """What :func:`minimise` returns: the ``history`` of every evaluated point in evaluation order
+    (generation, then particle), the ``best`` (the first evaluated on a tie) and the arguments."""
 
     history: tuple[Evaluation, ...] = field(repr=False)
     best: Evaluation
@@ -198,8 +187,7 @@ def minimise(
     starts: Sequence[Sequence[float]],
     seed: int,
 ) -> SwarmResult:
-    """Minimise ``objective_batch`` over ``bounds`` with a particle swarm (see the module
-    docstring).
+    """Minimise ``objective_batch`` over ``bounds`` with a particle swarm (module docstring).
 
     Args:
         objective_batch: Scores a batch: an array of shape (size, dimensions) to one number per

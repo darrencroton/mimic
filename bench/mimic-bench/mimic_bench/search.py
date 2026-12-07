@@ -152,14 +152,10 @@ class SearchError(ValueError):
 
 @dataclass(frozen=True)
 class SeedStreams:
-    """A search's seed streams (:func:`seed_streams`).
-
-    Attributes:
-        starts: The stream that draws the swarm's starts from the draws.
-        swarm: The stream whose first state word seeds the swarm.
-        inert: The stream of the generations' inert-coordinate seeds.
-        polish: One stream per start, in start order, of its polish batches' inert-coordinate seeds.
-    """
+    """A search's seed streams (:func:`seed_streams`): ``starts`` draws the swarm's starts from the
+    draws, the first state word of ``swarm`` seeds the swarm, ``inert`` gives the generations'
+    inert-coordinate seeds and ``polish`` has one stream per start, in start order, for its polish
+    batches'."""
 
     starts: np.random.SeedSequence
     swarm: np.random.SeedSequence
@@ -190,18 +186,16 @@ def inert_seed(stream: np.random.SeedSequence, batch: int) -> int:
 
 @dataclass(frozen=True)
 class SearchBatch:
-    """A batch a :class:`Search` asks to be evaluated.
+    """A batch a :class:`Search` asks to be evaluated, in phase :data:`SWARM` or :data:`POLISH`.
+    Its ``role`` is :data:`GENERATION` for a swarm batch, else the polish batch's kind, and its
+    ``batch`` the generation or the polish's batch, from 1 (the start batch, or the start's
+    re-read, first).
 
     Attributes:
-        phase: :data:`SWARM` or :data:`POLISH`.
-        role: :data:`GENERATION` for a swarm batch; the polish batch's kind otherwise.
         start: The polish's start ``j`` (from 1); None for a swarm batch.
-        batch: The generation (from 1, the start batch first) or the polish's batch (from 1, the
-            start's re-read first).
-        iteration: The polish iteration that asked for it (0 for the re-read); None for a swarm
+        iteration: The polish iteration that asked for it, 0 for the re-read; None for a swarm
             batch.
-        inert_seed: The batch's inert-coordinate seed (see the module docstring).
-        points: The points, shape (n, dimensions), in the box's coordinates.
+        points: Shape (n, dimensions), in the box's coordinates.
     """
 
     phase: str
@@ -215,17 +209,11 @@ class SearchBatch:
 
 @dataclass(frozen=True)
 class SearchEvaluation:
-    """One evaluated point of a search.
+    """One evaluated point of a search; ``role``, ``start``, ``batch`` and ``iteration`` are those
+    of its :class:`SearchBatch`, ``row`` its place in the batch (a swarm point's particle).
 
     Attributes:
-        phase: :data:`SWARM` or :data:`POLISH`.
-        role: As :attr:`SearchBatch.role`.
-        start: The polish's start ``j``; None for a swarm point.
-        batch: As :attr:`SearchBatch.batch`.
-        row: The point's row in its batch (a swarm point's particle).
-        iteration: As :attr:`SearchBatch.iteration`.
-        point: The point, in the box's coordinates.
-        score: The score told for it (``+inf`` for NaN: a point without a value).
+        score: The score told for it; ``+inf`` for NaN, a point without a value.
         reused: For a polish point, whether it equals one of the search's swarm-phase points (its
             run is one the search already holds); False for a swarm point.
     """
@@ -262,12 +250,8 @@ def canonical_order(evaluations: Sequence[SearchEvaluation]) -> tuple[SearchEval
 
 @dataclass(frozen=True)
 class PolishStartChoice:
-    """What :func:`choose_polish_starts` returns.
-
-    Attributes:
-        indices: The starts, as indices into the candidates' points, in the order taken.
-        shortfall: ``k`` less the starts taken (0 when ``k`` were found).
-    """
+    """What :func:`choose_polish_starts` returns: the starts as ``indices`` into the candidates'
+    points, in the order taken, and the ``shortfall``, ``k`` less the starts taken."""
 
     indices: tuple[int, ...]
     shortfall: int
@@ -364,12 +348,8 @@ def choose_polish_starts(
 
 @dataclass(frozen=True)
 class PolishStart:
-    """One polish start: the swarm-phase evaluation it is.
-
-    Attributes:
-        start: Its index ``j``, from 1.
-        evaluation: The swarm-phase evaluation (its generation, row, point and score).
-    """
+    """One polish start: its index ``start`` ``j`` from 1 and the swarm-phase ``evaluation`` it
+    is."""
 
     start: int
     evaluation: SearchEvaluation
@@ -377,18 +357,11 @@ class PolishStart:
 
 @dataclass(frozen=True)
 class SearchResult:
-    """What a :class:`Search` gives when it is done.
-
-    Attributes:
-        seed: The search's seed.
-        evaluations: Every evaluation, in canonical order.
-        swarm: The swarm phase's result (:class:`mimic_bench.swarm.SwarmResult`; its generations
-            numbered from 0).
-        starts: The polish starts, in start order.
-        shortfall: The starts wanted less those found.
-        polishes: Each start's polish result, in start order.
-        best: The lowest-scoring evaluation, the earliest in canonical order on a tie.
-    """
+    """What a :class:`Search` gives when it is done: every evaluation in canonical order, the
+    swarm phase's result (:class:`mimic_bench.swarm.SwarmResult`, its generations numbered from 0),
+    the polish ``starts`` and each start's polish result in start order, the ``shortfall`` (starts
+    wanted less those found) and the ``best``, the lowest-scoring evaluation, the earliest in
+    canonical order on a tie."""
 
     seed: int
     evaluations: tuple[SearchEvaluation, ...] = field(repr=False)

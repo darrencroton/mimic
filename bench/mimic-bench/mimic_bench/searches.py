@@ -1,5 +1,67 @@
 """The three searches: their records, settings, set names and hashes, and the rounds that run
-them."""
+them.
+
+Every evaluation is a stored Mimic run, scored on its stored reduction. A search
+(:mod:`mimic_bench.search`) works in the unit coordinates of the searched parameters over the whole
+unit cube; the region's bounding box is recorded for information, not as a limit. A box edge maps to
+a log-scale parameter's range end within one ULP, as the Sobol design's mapping does, and nothing
+bench-side clamps it. Every row runs at the region's SubSteps value (the drawn SubSteps coordinate
+is that integer's ``u_SubSteps`` when the spec varies SubSteps). A search decides nothing from
+another search's runs, starts or results: a stored run is used only as the cached value of a run
+the search itself asked for.
+
+**Rounds.** The three searches advance in lockstep (:data:`LOCKSTEP`): generation ``g`` of every
+search is one round, then each round holds the next batch of every polish not yet stopped, search by
+search in seed order and, within a search, start by start. Each round is one call of
+:func:`~mimic_bench.store.run_round`, which, under one store lock, checks every set (a stored set of
+the same name with other points refuses the whole round, nothing written), stores them, writes the
+manifest once and runs each distinct key once in canonical order (search, then generation or start,
+batch, row), in one pool of ``workers``. The runs' columns are then read holding the lock and scored
+with it released, and each search is told its batches' scores and residuals. The batches, and so
+``benchmark.json``, do not depend on the schedule: run one search after another
+(:data:`ONE_AFTER_ANOTHER`) and every set, run and byte is the same.
+
+**Set names.** Generation ``NN`` of seed ``s`` (01 the start batch) is the proposed set
+``sw-<g>-s<s>-gNN`` and start ``j``'s polish batch ``NN`` (01 the start's re-read) is
+``sw-<p>-s<s>-k<j>-pNN``. ``<g>`` (:func:`swarm_hash`) and ``<p>`` (:func:`polish_hash`) say what
+each hashes; ``<p>`` leaves out ``k`` and the polish's caps, because start ``j``'s batches depend on
+neither (the first ``j`` starts are the same for every larger ``k``, and a cap decides only where a
+polish stops, at the end of an iteration), so a benchmark of another ``k`` or caps reuses the sets
+and runs they share. A batch with nothing new (every point a duplicate of the polish's own earlier
+evaluations) is never asked for, stores no set, and its number is not used. ``NN`` stays within two
+digits: at most 99 generations, and at most ``1 + 2 x 49`` polish batches. A set is stored once and
+never overwritten (storing equal points again writes nothing). Its provenance holds the region and
+posterior files with their SHA-256, the swarm's settings, the seed, the batch (its generation, or
+its start, polish batch, iteration and role) and its inert seed, never ``k`` or the caps.
+
+**Reuse.** A run is reused when its key is stored, a failed one included: a key whose latest attempt
+failed (``unverified``, or ``failed`` for the reducer set) is reused as a failure with its stored
+reason and never re-run (``reuse_failures``), so a rerun reproduces the searches, their sets and
+``benchmark.json`` exactly. Retrying failed runs is a new benchmark (new ``--seeds``): re-running a
+search's key outside the benchmark (``run --set`` on one of its sets) changes a stored outcome, so
+every later rerun of that benchmark would compute another next batch and stop. A run that fails, or
+has no reduction, scores ``+inf``, is listed with its key and reason (the store's record of its
+latest attempt), and its search continues.
+
+**Run keys.** Every round must plan its keys with the executable, the inputs and the reducer set
+the benchmark started with (``run_keys``), and under the run-time inputs read before the emulator
+check (``run_inputs``). ``run_round`` checks this right after hashing its inputs, before any set is
+stored or key run, so a rebuild, changed tree files, a changed reducer set or an edited run-time
+input between rounds stops the benchmark, naming what changed, without spending a round of runs or
+mixing builds.
+
+**Stops.** A round that cannot go on stops the benchmark (:class:`BenchmarkStopped`, naming the
+seed, the generation or the start and polish batch, and why; the sets and runs of earlier rounds
+remain and are reused): a refusal of the store or a reader (a store locked by another command
+between rounds; a stored set that differs from the one recomputed now, because the searches' inputs
+or an earlier batch's stored run outcomes changed since it was stored or, at the first generation,
+the design mapping or the stored file changed; the message says to use new ``--seeds``; the whole
+round is then refused, nothing of it stored), a fatal error of the run (an input changed during it,
+a commit or version mismatch), or a round whose run keys would be planned with another executable,
+inputs, reducer set or run-time input (refused before any of its runs). A stop that is not one
+set's names the round's first set. SIGINT at any step, and SIGTERM during a round, interrupt the
+benchmark (:class:`BenchmarkInterrupted`); SIGTERM outside a round is not handled.
+"""
 
 from __future__ import annotations
 
@@ -86,28 +148,21 @@ from mimic_bench.training import RunColumns, TrainingError, run_columns
 
 @dataclass(frozen=True)
 class SwarmPoint:
-    """One evaluation of a search, in its swarm phase or a polish: a stored run.
+    """One evaluation of a search, in its swarm phase or a polish (``phase``): a stored run, at the
+    unit coordinates ``unit`` (physical values ``physical``) of design row ``row_id`` of set
+    ``set_name``. ``start`` is a polish point's start ``j`` (from 1) and ``role``
+    :data:`mimic_bench.search.GENERATION` for a swarm point, else the polish batch's kind
+    (``start``, ``repair`` or ``ladder``).
 
     Attributes:
         generation: The swarm generation, 1 for the start batch; None for a polish point.
-        set_name: The proposed set it was stored in.
-        row_id: Its design row.
-        unit: The searched parameters' unit coordinates.
-        physical: Their physical values.
-        substeps: The SubSteps value it ran at.
-        key: Its run key.
-        score: Its score (``+inf`` when it failed or has no value).
-        reason: Why it has no score (a failed run, no reduction, a column without a value), or
-            None.
+        score: ``+inf`` when the run failed or has no value.
+        reason: Why it has no score (a failed run, no reduction, a column without a value); None
+            when it has one.
         outcome: What the round did with its key this time (``verified``, ``reused`` or
             ``failed``); printed, not written to ``benchmark.json``.
-        phase: :data:`SWARM` or :data:`POLISH`.
-        start: The polish start ``j`` (from 1) of a polish point; None for a swarm point.
-        batch: Its batch within its phase: the generation of a swarm point, the polish batch (from
-            1, the start's re-read) of a polish point.
-        role: :data:`mimic_bench.search.GENERATION` for a swarm point; the polish batch's kind
-            (``start``, ``repair`` or ``ladder``) for a
-            polish point.
+        batch: The generation of a swarm point; the polish batch, from 1 (the start's re-read), of
+            a polish point.
     """
 
     generation: int | None
@@ -170,16 +225,10 @@ def _by_name(values: Sequence[float] | None, names: Sequence[str]) -> dict[str, 
 @dataclass(frozen=True)
 class PolishRecord:
     """One start's polish, as ``benchmark.json`` records it
-    (:class:`mimic_bench.polish.TrustRegionPolish`).
-
-    Attributes:
-        start: The start ``j``, from 1.
-        sets: The proposed sets of its batches, ``-p01`` (the start's re-read) first.
-        inert_seeds: Their inert-coordinate seeds.
-        result: The polish's result.
-        names: The searched parameters (the polish's dimensions), which name the held parameters
-            and the projected gradient's components.
-    """
+    (:class:`mimic_bench.polish.TrustRegionPolish`): the start ``j`` from 1, the proposed sets of
+    its batches (``-p01``, the start's re-read, first) with their inert seeds, and the polish's
+    ``result``. ``names`` are the searched parameters, which name the held parameters and the
+    projected gradient's components."""
 
     start: int
     sets: tuple[str, ...]
@@ -247,25 +296,17 @@ class PolishRecord:
 @dataclass(frozen=True)
 class SwarmRun:
     """One search, as :func:`run_searches` returns it: its swarm phase, its polishes and its best.
+    ``hash`` is ``<g>`` and ``polish_hash`` ``<p>`` of its set names; ``sets`` and ``inert_seeds``
+    are the swarm phase's, one per generation; ``starts`` are the swarm's start points (unit
+    coordinates, clipped to the box); ``polish_starts`` pairs each start ``j`` with its swarm point;
+    ``best_from`` is ``swarm`` or ``start <j>``.
 
     Attributes:
-        seed, size, generations: The swarm's settings.
-        bounds: Its box in unit coordinates.
-        substeps: The SubSteps value every row ran at.
-        hash: :func:`swarm_hash` (``<g>`` of the generation sets' names).
-        polish_hash: :func:`polish_hash` (``<p>`` of the polish sets' names).
-        sets: The proposed sets of the swarm phase, one per generation.
-        starts: The swarm's start points (unit coordinates, clipped to the box).
-        inert_seeds: Each generation's inert-coordinate seed.
-        names: The searched parameters.
-        history: Every evaluation, in canonical order: the swarm phase by generation and row,
-            then each start by batch and row.
-        best: The evaluation with the lowest score over the swarm phase and every polish (the
-            earliest in canonical order on a tie, so a swarm point over a polish's re-read of it).
-        polish_starts: The polish starts, in start order: each start ``j`` with its swarm point.
+        history: Every evaluation in canonical order: the swarm phase by generation and row, then
+            each start by batch and row.
+        best: The evaluation with the lowest score, the earliest in canonical order on a tie, so a
+            swarm point over a polish's re-read of it.
         shortfall: The starts asked for less those the polish start rule found.
-        polishes: Each start's polish record, in start order.
-        best_from: Where the best came from: ``swarm`` or ``start <j>``.
     """
 
     seed: int
@@ -347,10 +388,10 @@ def faces_of(unit: Sequence[float], names: Sequence[str]) -> dict[str, str | Non
 
 def search_settings(starts: int, separation: float) -> dict[str, Any]:
     """The search's settings as ``benchmark.json`` records them under ``search``: the domain
-    searched (``unit_cube``: a search's box is the whole unit cube, not the region's bounding
-    box, so a benchmark of the same inputs from before the marker is never rewritten), the polish
+    searched (``unit_cube``, the whole unit cube and not the region's bounding box), the polish
     start rule's version, ``k``, separation, floors and metric version
-    (:data:`mimic_bench.search.GATE_METRIC_VERSION`, the version of the distances it judges by)."""
+    (:data:`mimic_bench.search.GATE_METRIC_VERSION`, the version of the distances it judges by).
+    The benchmark's settings hash covers them."""
     return {
         "domain": SEARCH_DOMAIN,
         "start_rule_version": POLISH_START_RULE_VERSION,
@@ -393,8 +434,10 @@ def swarm_hash(
     identity, the region and posterior files' SHA-256 and the swarm's own settings (size,
     generations, bounds and the particle start rule's version,
     :data:`mimic_bench.swarm.START_RULE_VERSION`), so swarms of other settings or another start
-    rule never reuse each other's sets by name. It leaves out every polish setting: a search's
-    swarm phase does not depend on its polishes."""
+    rule never reuse each other's sets by name. It leaves out every polish setting and the run keys
+    (the executable, inputs and reducer set), which the benchmark's own hash covers: after a rebuild
+    or changed trees the same seeds reuse the stored sets and stop where a batch diverges, so such
+    a benchmark needs new ``--seeds``."""
     document = {
         "fit_identity": fit_identity,
         "region_sha256": region_sha256,
@@ -416,10 +459,10 @@ def polish_hash(
     (:func:`swarm_hash`), the polish's method, version and constants, the polish start rule's
     version, separation and floors, the width threshold (which classifies the parameters the start
     rule judges) and the posterior's SHA-256 (whose widths it divides by), and nothing else. It
-    leaves out ``k`` and the polish's caps: start ``j``'s batches are the same for every ``k`` and
-    caps (see the module docstring), so benchmarks that differ only in them share their sets. The
-    distances the start rule judges by are covered by its version (a new metric version takes a
-    new start rule version, :data:`mimic_bench.search.GATE_METRIC_VERSION`)."""
+    leaves out ``k`` and the polish's caps, so benchmarks that differ only in them share their
+    sets (module docstring). The distances the start rule judges by are covered by its version: a
+    new metric version (:data:`mimic_bench.search.GATE_METRIC_VERSION`) takes a new start rule
+    version."""
     document = {
         "swarm_sha256_12": swarm_hash12,
         "posterior_sha256": posterior_sha256,
@@ -521,13 +564,12 @@ def drawn_substeps(spec: CalibrationSpec, substeps: int, mapping: int) -> list[f
 def _failure_reason(store: Path, key: str, fallback: str | None) -> str:
     """A failed key's reason from the store's record of its latest attempt (the same text on a
     rerun, where the key is skipped), else the run command's own. A record that cannot be read,
-    or whose attempts cannot be, gives the store's ``unreadable run record:
-    runs/<key>/record.json`` or ``malformed run record: runs/<key>/record.json`` reason
-    (:func:`mimic_bench.store.unreadable_record`, :func:`mimic_bench.store.malformed_record`),
-    the record named relative to the store, so the reason ``benchmark.json`` records is the same
-    however the store's path is spelled. A key the round itself failed as an unreadable record
-    (``fallback`` is the store's reason for it, the store spelled as here) keeps that diagnosis,
-    whatever this later reading of the record finds."""
+    or whose attempts cannot be, gives the store's ``unreadable run record`` or ``malformed run
+    record`` reason (:func:`mimic_bench.store.unreadable_record`,
+    :func:`mimic_bench.store.malformed_record`), the record named relative to the store, so the
+    reason ``benchmark.json`` records is the same however the store's path is spelled. A key the
+    round itself failed as an unreadable record (``fallback`` is the store's reason for it, the
+    store spelled as here) keeps that diagnosis, whatever this later reading of the record finds."""
     diagnosed = f"{key}: {UNREADABLE_RECORD}: {Path(store) / RUNS / key / RECORD} ("
     if fallback is not None and fallback.startswith(diagnosed):
         problem = fallback[len(diagnosed) :].split("); ", 1)[0]
@@ -556,8 +598,7 @@ def planned_keys(spec: CalibrationSpec) -> dict[str, str]:
 
     Raises:
         StoreError, RunFileError, CaptureError, StatisticError: As ``prepare_inputs``.
-        TreeLayoutError: If the run's ``tree_type`` is one whose tree files the bench cannot
-            name (a refused input, exit 1).
+        TreeLayoutError: If the run's ``tree_type`` is one whose tree files the bench cannot name.
     """
     inputs = prepare_inputs(spec, spec.store / INPUTS_HASH_CACHE)
     return {
@@ -569,14 +610,13 @@ def planned_keys(spec: CalibrationSpec) -> dict[str, str]:
 
 @dataclass(frozen=True)
 class SearchRuns:
-    """What :func:`run_searches` returns.
+    """What :func:`run_searches` returns: each search in seed order, the ``rounds`` run
+    (:func:`~mimic_bench.store.run_round` calls) and the ``outcomes`` over every round, the distinct
+    keys it ``verified`` (ran or reduced), ``reused`` or found ``failed``.
 
     Attributes:
-        searches: Each search, in seed order.
-        rounds: The rounds run (:func:`~mimic_bench.store.run_round` calls): printed, not
-            written to ``benchmark.json``, since it depends on the schedule.
-        outcomes: Over every round, the distinct keys it ``verified`` (ran or reduced),
-            ``reused`` or found ``failed``; printed, not written.
+        rounds, outcomes: Printed, not written to ``benchmark.json``, since they depend on the
+            schedule.
     """
 
     searches: tuple[SwarmRun, ...]
@@ -648,12 +688,8 @@ def run_searches(
     schedule: str = LOCKSTEP,
     report: Callable[[str], None] = print,
 ) -> SearchRuns:
-    """Run one search per seed on the real model, in rounds (see the module docstring).
-
-    Each round's batches are stored and run by one :func:`~mimic_bench.store.run_round` call,
-    with ``reuse_failures`` and every round's run keys checked against ``run_keys``; the runs'
-    columns are then read holding the store lock, and scored with it released. The caller must not
-    hold the lock (it is not re-entrant).
+    """Run one search per seed on the real model, in the rounds the module docstring describes.
+    The caller must not hold the store lock (it is not re-entrant).
 
     Args:
         spec: The loaded calibration spec (its store receives the sets and runs).
@@ -681,8 +717,7 @@ def run_searches(
             rounds stops them even when both binaries are members of the store's lineage.
         run_inputs: The run-time inputs the caller read
             (:func:`~mimic_bench.store_inputs.run_time_inputs`), or None; every round is checked
-            against them, so a file edited since stops the searches before it runs anything under
-            it.
+            against them.
         schedule: :data:`LOCKSTEP` (every unstopped search's next batches in one round) or
             :data:`ONE_AFTER_ANOTHER` (each search's rounds alone, one search after another). The
             searches' batches, sets, runs and records are the same either way; only the rounds
@@ -696,9 +731,9 @@ def run_searches(
         BenchmarkError: If a setting is refused, or ``fit`` is a check definition (never an
             objective).
         BenchmarkInterrupted: If SIGINT or SIGTERM halted a round's runs.
-        BenchmarkStopped: If a round cannot go on (see the module docstring): a store or reader
-            refusal (its cause chained, :attr:`BenchmarkStopped.stored` the sets of the rounds
-            stored before it) or a fatal error of the run.
+        BenchmarkStopped: If a round cannot go on (the module docstring's Stops): a store or
+            reader refusal (its cause chained, :attr:`BenchmarkStopped.stored` the sets of the
+            rounds stored before it) or a fatal error of the run.
         ValueError: If ``store`` is not the spec's store or ``schedule`` is unknown (a caller's
             fault).
     """

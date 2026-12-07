@@ -1,5 +1,6 @@
 """What the benchmark modules share: the errors, the file names and format versions, the defaults
-and the helpers more than one of them uses."""
+and the helpers more than one of them uses. The command modules are :mod:`mimic_bench.benchmark`,
+:mod:`mimic_bench.check` and :mod:`mimic_bench.confirm`."""
 
 from __future__ import annotations
 
@@ -25,19 +26,16 @@ FORMAT_VERSION = 1
 """The version of the layouts of ``check.json`` and a confirmation (``confirm-<h>.json``)."""
 
 BENCHMARK_FORMAT_VERSION = 3
-"""The version of the ``benchmark.json`` layout the benchmark writes: 2 added each search's polish
-record and each evaluation's ``phase``; 3 polishes several starts per search with the trust-region
-regression polish, so its settings record the search's and the polish's settings in place of the
-polish iterations, each search records its polish starts, its polishes and where its best came
-from, and each evaluation (the best included) its ``start``, ``batch`` and ``role``, a polish
-point's ``generation`` null."""
+"""The version of the ``benchmark.json`` layout the benchmark writes and its readers accept. Version
+3 records each search's polish starts, polishes and where its best came from, and each evaluation's
+``phase``, ``start``, ``batch`` and ``role``, with a polish point's ``generation`` null."""
 
 BENCHMARKS = "benchmarks"
 BENCHMARK_JSON = "benchmark.json"
 
 CONSISTENT = "consistent"
 OUTSIDE = "best attainable, outside the region"
-"""A run's consistency labels (:func:`consistency`)."""
+"""A run's consistency labels (:func:`mimic_bench.scoring.consistency`)."""
 
 DEFAULT_GENERATIONS = 12
 """Batches of a swarm, the start batch counted as the first."""
@@ -53,11 +51,11 @@ SEED_MAX = 9_999_999_999
 
 DEFAULT_SCORE_MARGIN = 2.0
 DEFAULT_SCORE_FRACTION = 0.05
-"""The best scores agree when their spread is at most ``margin + fraction x`` the lowest."""
+"""The score thresholds of the agreement (:mod:`mimic_bench.agreement`)."""
 
 DEFAULT_WIDTH_THRESHOLD = 0.70
 DEFAULT_R_THRESHOLD = 0.5
-"""The thresholds :func:`mimic_bench.posterior.classify` flags parameters with (D4 item 6(a))."""
+"""The thresholds :func:`mimic_bench.posterior.classify` flags parameters with."""
 
 AGREEMENT_LEVEL = 0.68
 """The posterior interval a constrained parameter's best values are compared with."""
@@ -81,9 +79,9 @@ SWARM, POLISH = "swarm", "polish"
 LOCKSTEP = "lockstep"
 ONE_AFTER_ANOTHER = "one after another"
 SCHEDULES = (LOCKSTEP, ONE_AFTER_ANOTHER)
-"""How :func:`run_searches` groups the searches' batches into rounds: every unstopped search's next
-batches in one round (the benchmark's), or each search's alone, one search after another. The
-records are the same either way."""
+"""How :func:`mimic_bench.searches.run_searches` groups the searches' batches into rounds: every
+unstopped search's next batches in one round (the benchmark's), or each search's alone, one search
+after another. The records are the same either way."""
 
 SCORE_NOTE = (
     "score = sum over the fit's masked columns of weight x (y - z)^2 / (sigma_obs^2 + "
@@ -97,8 +95,8 @@ CHECK_JSON = "check.json"
 
 DEFAULT_CHECK_CHI2_PER_POINT = 1.5
 DEFAULT_CHECK_SIGMA = 3.0
-"""D4's benchmark thresholds for a held-back check, which the ``check`` command passes to
-:func:`check`: chi^2 per point at most 1.5 and no point beyond 3 sigma."""
+"""The thresholds the ``check`` command passes to :func:`mimic_bench.check.check`: chi^2 per point
+at most 1.5 and no point beyond 3 sigma."""
 
 RUN_KEY_PATTERN = re.compile(r"[0-9a-f]{64}")
 """A run key: 64 lowercase hex digits."""
@@ -123,28 +121,18 @@ MANIFEST_NOTE = (
 
 
 class BenchmarkError(ValueError):
-    """A benchmark that cannot be made as asked: settings out of range, a region directory without
-    the posterior files, a region or posterior that is not of the fit definition, emulator or spec
-    given, or an altered posterior. A refused input (exit 1)."""
+    """A benchmark, check or confirmation that cannot be made as asked: a refused input."""
 
 
 class BenchmarkInterrupted(RuntimeError):
-    """SIGINT or SIGTERM halted a round's runs: the benchmark stops (exit 2) and
-    ``benchmark.json`` is not written; the sets stored and runs made so far remain in the store
-    and are reused by a rerun."""
+    """SIGINT or SIGTERM halted a round's runs."""
 
 
 class BenchmarkStopped(RuntimeError):
-    """A round stopped (exit 2 once a set is stored): a refusal of the store or a reader (a store
-    locked by another command between rounds, a stored set that differs from the one recomputed
-    now, a training refusal) or a fatal error of the run (an input changed, a commit or version
-    mismatch). ``benchmark.json`` is not written; the sets stored and runs made so far remain and
-    are reused.
-
-    Attributes:
-        stored: How many sets the benchmark had stored before the stop (0 when it stopped at its
-            first round, or after the searches).
-    """
+    """A round, or a step after the searches, stopped the benchmark: a refusal of the store or a
+    reader, a fatal error of the run, or a change of the run keys or run-time inputs. The sets
+    stored and runs made so far remain and are reused. ``stored`` is how many sets the benchmark
+    had stored before the stop: 0 when it stopped in its first round or after the searches."""
 
     def __init__(self, message: str, stored: int = 0) -> None:
         super().__init__(message)
