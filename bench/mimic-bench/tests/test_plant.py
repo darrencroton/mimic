@@ -18,6 +18,7 @@ import unittest
 from unittest import mock
 
 import numpy as np
+import scipy
 import yaml
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -253,11 +254,19 @@ class TestSelection(unittest.TestCase):
         self.assertAlmostEqual(chosen[1].distances["pair"]["P1"], 0.41)
 
     def test_the_fixed_coordinate_is_exempt_for_the_first_point_only(self):
-        rows = np.array([[0.5, 0.5, 0.9, 0.1], [0.95, 0.2, 0.2, 0.1], [0.8, 0.2, 0.2, 0.1]])
+        rows = np.array(
+            [
+                [0.5, 0.95, 0.9, 0.1],  # another coordinate outside the domain: rejected
+                [0.5, 0.5, 0.9, 0.1],
+                [0.95, 0.2, 0.2, 0.1],
+                [0.8, 0.2, 0.2, 0.1],
+            ]
+        )
         rule = hand_rule(count=2, numerics=(10, 10), pair=0.2, fixed=("a", 0.95))
         first, second = select_points(rows, NAMES, SHIPPED, rule)
-        self.assertEqual((first.index, first.unit[0]), (0, 0.95))
-        self.assertEqual((second.index, second.rejections["domain"]), (2, 1))
+        self.assertEqual((first.index, first.unit[0]), (1, 0.95))
+        self.assertEqual(first.rejections["domain"], 1)
+        self.assertEqual((second.index, second.rejections["domain"]), (3, 1))
 
     def test_candidates_that_run_out_name_the_points_found(self):
         rows = np.array([[0.9, 0.5, 0.9, 0.1], [0.9, 0.5, 0.7, 0.1]])
@@ -363,9 +372,15 @@ class TestRule(unittest.TestCase):
         with self.assertRaisesRegex(PlantError, "points.numerics"):
             parse_rule(valid_rule(self.spec), load_calibration_spec(path, REPO_ROOT))
 
-    def test_an_unreadable_file_is_a_plant_error(self):
-        with self.assertRaises(PlantError):
-            load_rule(tmp_path(self) / "missing.yaml", self.spec)
+    def test_an_unreadable_file_and_a_top_level_that_is_not_a_mapping_name_the_file(self):
+        base = tmp_path(self)
+        listed = base / "list.yaml"
+        listed.write_text("- a\n")
+        for path in (base / "missing.yaml", listed):
+            with self.subTest(path.name):
+                with self.assertRaises(PlantError) as caught:
+                    load_rule(path, self.spec)
+                self.assertIn(str(path), str(caught.exception))
 
 
 class TestCommand(unittest.TestCase):
@@ -400,7 +415,9 @@ class TestCommand(unittest.TestCase):
         self.assertEqual(document["rule"]["sha256"], hashlib.sha256(rule_bytes).hexdigest())
         self.assertEqual(document["seed"], 7)
         self.assertEqual(document["mapping"], design.MAPPING_VERSION)
-        self.assertEqual(set(document["libraries"]), {"numpy", "scipy"})
+        self.assertEqual(
+            document["libraries"], {"numpy": np.__version__, "scipy": scipy.__version__}
+        )
         self.assertEqual(document["sobol"], {"dimension": 14, "candidates": 1024})
         names = [p.name for p in self.spec.parameters.searched]
         for point in document["points"]:
@@ -418,6 +435,14 @@ class TestCommand(unittest.TestCase):
             self.assertEqual(left["unit"], right["unit"])
             self.assertNotEqual(left["u_numerics_drawn"], right["u_numerics_drawn"])
             self.assertEqual(left["physical"]["Yield"], right["physical"]["Yield"])  # linear
+        log_scaled = [p.name for p in self.spec.parameters.searched if p.scale == "log"]
+        self.assertTrue(
+            any(
+                left["physical"][name] != right["physical"][name]
+                for left, right in zip(one["points"], two["points"], strict=True)
+                for name in log_scaled
+            )
+        )
 
     def test_a_mapping_outside_the_known_ones_is_refused_naming_the_option(self):
         status, err, out = self.points("a.json", 7, "--mapping", "3")
@@ -455,6 +480,28 @@ class TestCommand(unittest.TestCase):
         self.assertEqual(status, 1)
         self.assertIn("points.numerics", err)
         self.assertFalse(out.exists())
+
+    def test_an_inert_name_that_collides_with_a_design_column_is_refused(self):
+        searched = self.spec.parameters.searched[0].name
+        for name in (f"u_{searched}", design.SUBSTEPS_COLUMN):
+            with self.subTest(name):
+                raw = yaml.safe_load(MINI_STORE_SPEC.read_text())
+                raw["inert_control"]["name"] = name
+                spec = self.base / "collide.yaml"
+                spec.write_text(yaml.safe_dump(raw, sort_keys=False))
+                out = self.base / "collide.json"
+                status, err = run(points_arguments(out, 7, rule=self.rule, spec=spec))
+                self.assertEqual(status, 1)
+                self.assertIn(name if name != design.SUBSTEPS_COLUMN else "SubSteps", err)
+                self.assertFalse(out.exists())
+
+    def test_the_output_is_created_exclusively(self):
+        out = self.base / "taken.json"
+        out.write_text("kept")
+        with self.assertRaises(PlantError) as caught:
+            plant.write_new(out, b"other")
+        self.assertIn("--out", str(caught.exception))
+        self.assertEqual(out.read_text(), "kept")
 
     def test_an_unexpected_exception_exits_2(self):
         with mock.patch.object(plant, "select_points", side_effect=RuntimeError("boom")):

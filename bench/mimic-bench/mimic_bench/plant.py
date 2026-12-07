@@ -26,7 +26,6 @@ import scipy
 import yaml
 from mimic_bench import design
 from mimic_bench.calibration_spec import CalibrationSpec, load_calibration_spec
-from mimic_bench.store_files import write_atomic
 from mimic_bench.yaml_loading import CoreSchemaLoader, SpecError
 
 FORMAT_VERSION = 1
@@ -193,6 +192,8 @@ def load_rule(path: Path, spec: CalibrationSpec) -> tuple[PlantRule, bytes]:
         raise PlantError(f"{path}: unreadable ({exc.strerror})") from exc
     except (UnicodeDecodeError, yaml.YAMLError, SpecError) as exc:
         raise PlantError(f"{path}: not readable as YAML ({exc})") from exc
+    if not isinstance(raw, dict):
+        raise PlantError(f"{path}: the rule must be a mapping, not {raw!r}")
     return parse_rule(raw, spec), data
 
 
@@ -239,19 +240,22 @@ def select_points(
         inside = (unit >= low) & (unit <= high)
         if exempt is not None:
             inside[exempt] = True
+        if not inside.all():
+            counts["domain"] += 1
+            continue
         from_shipped = float(np.linalg.norm(unit - reference))
+        if from_shipped < rule.shipped:
+            counts["shipped"] += 1
+            continue
         from_each = {names[i]: abs(float(unit[i] - reference[i])) for i in watched}
+        if any(value < rule.identifiable_distance for value in from_each.values()):
+            counts["identifiable"] += 1
+            continue
         pairs = {
             f"P{number + 1}": float(np.linalg.norm(unit - np.array(point.unit)))
             for number, point in enumerate(chosen)
         }
-        if not inside.all():
-            counts["domain"] += 1
-        elif from_shipped < rule.shipped:
-            counts["shipped"] += 1
-        elif any(value < rule.identifiable_distance for value in from_each.values()):
-            counts["identifiable"] += 1
-        elif any(value < rule.pair for value in pairs.values()):
+        if any(value < rule.pair for value in pairs.values()):
             counts["pair"] += 1
         else:
             distances = {"shipped": from_shipped, "identifiable": from_each, "pair": pairs}
@@ -275,6 +279,20 @@ def _candidates(dimension: int, log2: int, seed: int) -> np.ndarray:
 
 def _sha256(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
+
+
+def write_new(path: Path, data: bytes) -> None:
+    """Create ``path`` with ``data``, failing if it exists, so two runs never overwrite each other.
+
+    Raises:
+        PlantError: If ``path`` exists, naming ``--out``.
+    """
+    path.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        with open(path, "xb") as handle:
+            handle.write(data)
+    except FileExistsError as exc:
+        raise PlantError(f"--out: {path} exists") from exc
 
 
 def _mapping(mapping: int | None) -> int:
@@ -348,11 +366,13 @@ def points_command(
         PlantError: As :func:`points_document`, :func:`load_rule` and for an existing ``out`` or
             a mapping that is not one of :data:`mimic_bench.design.MAPPINGS`.
         CalibrationSpecError: If the spec cannot be loaded.
+        SobolDesignError: If the inert control's name collides with a design column.
     """
     mapping = _mapping(mapping)
     if out.exists():
         raise PlantError(f"--out: {out} exists")
     spec = load_calibration_spec(spec_path, repo_root)
+    design.sobol_columns(spec)  # refuses an inert name that collides with a design column
     rule, rule_bytes = load_rule(rule_path, spec)
     try:
         spec_bytes = spec_path.read_bytes()
@@ -364,6 +384,6 @@ def points_command(
         "rule": {"path": str(rule_path.resolve()), "sha256": _sha256(rule_bytes)},
         **points_document(spec, rule, seed, mapping),
     }
-    write_atomic(out, (json.dumps(document, indent=2, allow_nan=False) + "\n").encode("utf-8"))
+    write_new(out, (json.dumps(document, indent=2, allow_nan=False) + "\n").encode("utf-8"))
     print(f"plant points: {len(document['points'])} points written to {out}")
     return 0
