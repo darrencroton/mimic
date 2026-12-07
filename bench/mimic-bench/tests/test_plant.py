@@ -20,6 +20,7 @@ import hashlib
 import io
 import json
 import os
+import shlex
 import shutil
 import sys
 import unittest
@@ -615,9 +616,9 @@ class BuildCase(unittest.TestCase):
             assert built[0] == 0, built
 
     @classmethod
-    def build(cls, points, store, out, *, spec=None, fit=None, point="P1"):
+    def build(cls, points, store, out, *, spec=None, fit=None, point="P1", leading=()):
         return invoke(
-            cls.root, "plant", "build", "--spec", str(spec or cls.spec_path), "--fit",
+            cls.root, *leading, "plant", "build", "--spec", str(spec or cls.spec_path), "--fit",
             str(fit or cls.fit_path), "--points", str(points), "--point", point,
             "--planted-store", str(store), "--out", str(out),
         )  # fmt: skip
@@ -635,6 +636,15 @@ class BuildCase(unittest.TestCase):
     def run_columns(self, mapping=2):
         store = self.stores[mapping]
         return run_columns(self.spec, store, self.key(store), ["smf_z0", "sfrd"])
+
+    @staticmethod
+    def positions(spec, fit, index):
+        """The positions, among its statistic's columns, of the columns ``fit`` masks."""
+        name = fit.statistics[index].name
+        labels = [
+            c.label for c in target_columns(next(s for s in spec.statistics if s.name == name))
+        ]
+        return [labels.index(label) for label in fit.statistics[index].mask]
 
     def loaded(self, out):
         spec = load_calibration_spec(out / "spec.yaml", self.root)
@@ -701,23 +711,30 @@ class TestBuild(BuildCase):
         for name in FILES:
             self.assertEqual((again / name).read_bytes(), (self.outs[2] / name).read_bytes())
 
-    def test_each_form_of_mask_is_rewritten_in_its_own_form(self):
+    def test_each_form_of_mask_is_rewritten_in_its_own_form_at_the_same_positions(self):
         for form, statistic, mask in (
+            ("centres", 0, None),
             ("columns", 0, ["[9.5, 9.6)", "[10, 10.1)"]),
             ("snapshots", 1, [63]),
         ):
             with self.subTest(form):
-                raw = copy.deepcopy(FIT)
-                raw["statistics"][statistic]["mask"] = {form: mask}
-                fit_path = self.base / f"fit-{form}.yaml"
-                fit_path.write_text(yaml.safe_dump(raw, sort_keys=False))
-                out = self.base / f"out-{form}"
-                status, _, err = self.build(self.points[2], self.stores[2], out, fit=fit_path)
-                self.assertEqual(status, 0, err)
+                fit_path, out = self.fit_path, self.outs[2]
+                if mask is not None:
+                    raw = copy.deepcopy(FIT)
+                    raw["statistics"][statistic]["mask"] = {form: mask}
+                    fit_path = self.base / f"fit-{form}.yaml"
+                    fit_path.write_text(yaml.safe_dump(raw, sort_keys=False))
+                    out = self.base / f"out-{form}"
+                    status, _, err = self.build(self.points[2], self.stores[2], out, fit=fit_path)
+                    self.assertEqual(status, 0, err)
                 written = yaml.safe_load((out / "fit.yaml").read_text())
-                (planted,) = written["statistics"][statistic]["mask"].values()
-                self.assertEqual(len(planted), len(mask))
-                self.assertTrue(self.loaded(out)[1].statistics[statistic].mask)
+                self.assertEqual(list(written["statistics"][statistic]["mask"]), [form])
+                real = load_fit_definition(fit_path, self.spec)
+                planted_spec, planted = self.loaded(out)
+                self.assertEqual(
+                    self.positions(planted_spec, planted, statistic),
+                    self.positions(self.spec, real, statistic),
+                )
 
     def test_the_real_spec_and_fit_files_are_byte_identical_after_the_commands(self):
         self.assertEqual(
@@ -785,11 +802,16 @@ class TestRefusals(BuildCase):
         return err
 
     def test_without_a_run_it_prints_the_run_command_and_writes_nothing_else(self):
-        store, out = self.base / "fresh", self.base / "fresh-out"
+        store, out = self.base / "fresh store", self.base / "fresh-out"  # a path with a space
         for _ in range(2):  # storing the same point again is accepted
             status, printed, err = self.build(self.points[2], store, out)
             self.assertEqual(status, 0, err)
-        self.assertIn(f"--store {store} run --spec {self.spec_path} --set plant-p1", printed)
+        command = printed.strip().splitlines()[-1].split("build again: ", 1)[1]
+        self.assertEqual(
+            shlex.split(command),
+            ["mimic-bench.py", "--store", str(store), "run", "--spec", str(self.spec_path)]
+            + ["--set", "plant-p1"],
+        )
         self.assertFalse(out.exists())
         self.assertEqual(
             sorted(path.name for path in (store / "designs").iterdir()),
@@ -825,18 +847,57 @@ class TestRefusals(BuildCase):
         self.assertIn("sfrd", err)
         self.assertIn("snap063", err)
 
-    def test_a_planted_store_in_the_specs_store_and_an_out_in_it_are_refused_before_storing(self):
-        store = self.spec.store
+    def test_a_planted_store_or_out_in_either_calibration_store_is_refused_before_storing(self):
+        declared, other = self.spec.store, self.base / "other"
         elsewhere = self.base / "planted-3"
+        flag = ("--store", str(other))  # the effective store; the spec still declares `declared`
+        for label, planted, out, leading, option in (
+            ("equal", declared, None, (), "--planted-store"),
+            ("nested", declared / "nested", None, (), "--planted-store"),
+            ("out inside", elsewhere, declared / "out", (), "--out"),
+            ("declared, overridden", declared, None, flag, "--planted-store"),
+            ("effective, overridden", other, None, flag, "--planted-store"),
+            ("out is declared, overridden", elsewhere, declared, flag, "--out"),
+        ):
+            with self.subTest(label):
+                self.assertIn(option, self.refuse(planted, out=out, leading=leading))
+                for path in (declared, other, elsewhere):
+                    self.assertFalse(path.exists())
+
+    def test_the_same_directory_under_another_spelling_is_refused(self):
+        declared = self.spec.store
+        declared.mkdir()
+        self.addCleanup(shutil.rmtree, declared)
+        spelled = declared.with_name(declared.name.upper())
+        if not spelled.exists():
+            self.skipTest("the test volume is case-sensitive: no other spelling of the store")
         for planted, out, option in (
-            (store, None, "--planted-store"),
-            (store / "nested", None, "--planted-store"),
-            (elsewhere, store / "out", "--out"),
+            (spelled, None, "--planted-store"),
+            (spelled / "nested", None, "--planted-store"),
+            (self.base / "planted-3", spelled / "out", "--out"),
         ):
             with self.subTest(option, planted=planted):
                 self.assertIn(option, self.refuse(planted, out=out))
-                self.assertFalse(store.exists())
-                self.assertFalse(elsewhere.exists())
+                self.assertEqual(list(declared.iterdir()), [])
+                self.assertFalse((self.base / "planted-3").exists())
+
+    def test_a_planted_store_at_or_inside_out_is_refused_before_storing(self):
+        out = self.base / "out-with-store"
+        for planted in (out, out / "planted"):
+            with self.subTest(planted=planted):
+                self.assertIn("--planted-store", self.refuse(planted, out=out))
+                self.assertFalse(out.exists())
+
+    def test_a_malformed_points_file_is_refused_naming_the_field(self):
+        for field in ("unit", "physical"):
+            with self.subTest(field):
+                document = json.loads(self.points[2].read_text())
+                del document["points"][0]["inert"][field]
+                points = self.base / f"no-inert-{field}.json"
+                points.write_text(json.dumps(document))
+                err = self.refuse(self.base / "never", points=points)
+                self.assertIn(field, err)
+                self.assertFalse((self.base / "never").exists())
 
     def test_a_points_file_of_another_spec_is_refused_before_storing(self):
         other = self.base / "other-spec.yaml"
@@ -875,6 +936,17 @@ class TestRefusals(BuildCase):
             )
         self.assertIn("smf_z0", str(caught.exception))
         self.assertIn("bins.edges", str(caught.exception))
+
+    def test_a_bins_mapping_shared_with_a_held_back_statistic_is_not_rewritten(self):
+        point = read_point(self.points[2], self.spec_path, self.spec, "P1")
+        raw = yaml.safe_load(self.spec_path.read_text())
+        raw["statistics"].append({**raw["statistics"][0], "name": "held", "held_back": True})
+        documents = planted_documents(
+            self.spec, self.fit, raw, FIT, self.run_columns(), point, self.stores[2]
+        )
+        fitted, held = documents[0]["statistics"][0], documents[0]["statistics"][-1]
+        self.assertEqual(held["bins"], raw["statistics"][0]["bins"])
+        self.assertNotEqual(fitted["bins"]["edges"], held["bins"]["edges"])
 
 
 class TestControls(BuildCase):

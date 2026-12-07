@@ -26,7 +26,9 @@ import copy
 import hashlib
 import json
 import math
+import os
 import re
+import shlex
 import shutil
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -469,7 +471,8 @@ def read_point(
         point = next((p for p in document["points"] if p["label"] == label), None)
         if point is not None:
             units = [*(point["unit"][name] for name in names), point["u_numerics_drawn"]]
-            inert, physical, numerics = point["inert"], point["physical"], point["numerics"]
+            inert_unit, inert_physical = point["inert"]["unit"], point["inert"]["physical"]
+            physical, numerics = point["physical"], point["numerics"]
     except (UnicodeDecodeError, ValueError, KeyError, TypeError) as exc:
         raise PlantError(f"--points: {points_path}: not a points file ({exc!r})") from exc
     if recorded != spec_sha256:
@@ -478,12 +481,10 @@ def read_point(
         raise PlantError(f"--point: {label} is not a point of {points_path}")
     if mapping is None:  # resolve_mapping would take the current one
         raise PlantError(f"--points: {points_path}: mapping is null")
-    cells = design.proposed_cells(
-        spec, units, inert["unit"], mapping=design.resolve_mapping(mapping)
-    )
+    cells = design.proposed_cells(spec, units, inert_unit, mapping=design.resolve_mapping(mapping))
     values, inert_name = dict(cells), spec.inert_control.name
     truth = {name: values[name] for name in [*names, inert_name]}
-    if truth != {**physical, inert_name: inert["physical"]} or (
+    if truth != {**physical, inert_name: inert_physical} or (
         values[design.SUBSTEPS_COLUMN] != numerics
     ):
         raise PlantError(
@@ -533,7 +534,7 @@ def planted_documents(
             if not isinstance(bins, dict) or "edges" not in bins:
                 raise PlantError(f"statistic {name!r}: its edges are not under bins.edges")
             edges = model_edges(spec, statistic)
-            bins["edges"] = list(edges)
+            declared[name]["bins"] = {**bins, "edges": list(edges)}  # bins may be shared (anchor)
             planted = replace(statistic, edges=edges)
         labels = [column.label for column in target_columns(statistic)]
         positions = [labels.index(label) for label in fitted.mask]
@@ -609,8 +610,16 @@ def check_planted(
         raise PlantError(f"{truth_path}: reads back as {values}, not the point's {point.truth}")
 
 
-def _within(path: Path, directory: Path) -> bool:
-    return path == directory or directory in path.parents
+def _is_or_inside(path: Path, directory: Path) -> bool:
+    """Whether ``path``, or an existing ancestor of it, is ``directory``: by resolved path, and by
+    filesystem identity where ``directory`` exists (case variants, firmlinks)."""
+    resolved, wanted = path.resolve(), directory.resolve()
+    if resolved == wanted or wanted in resolved.parents:
+        return True
+    return directory.exists() and any(
+        candidate.exists() and os.path.samefile(candidate, directory)
+        for candidate in (path, *path.parents)
+    )
 
 
 def _write_build(
@@ -662,8 +671,10 @@ def build_command(
 
     Raises:
         PlantError: As :func:`read_point`, :func:`planted_documents` and :func:`check_planted`,
-            and for a planted store equal to the spec's store or inside it, an ``out`` inside it
-            or existing (before anything is stored).
+            and, before anything is stored, for a planted store or ``out`` that is, or has an
+            existing ancestor that is, the spec's declared store or the one a global ``--store``
+            names (the same directory, whatever its spelling), a planted store at or inside
+            ``out``, and an existing ``out``.
         CalibrationSpecError: If the spec cannot be loaded.
         FitDefinitionError: If the fit cannot be loaded.
         SobolDesignError: If a different proposed set is stored under the name.
@@ -674,17 +685,21 @@ def build_command(
     spec = load_calibration_spec(spec_path, repo_root)
     fit = load_fit_definition(fit_path, spec)
     point = read_point(points_path, spec_path, spec, label)
-    planted_store, out, store = planted_store.resolve(), out.resolve(), spec.store.resolve()
-    if _within(planted_store, store):
-        raise PlantError(f"--planted-store: {planted_store} is the spec's store or inside it")
-    if _within(out, store):
-        raise PlantError(f"--out: {out} is inside the spec's store")
-    if out.exists():
-        raise PlantError(f"--out: {out} exists")
     raw_spec, raw_fit = (
         yaml.load(path.read_text(encoding="utf-8"), Loader=CoreSchemaLoader)
         for path in (spec_path, fit_path)
     )
+    declared = Path(raw_spec["store"])  # the spec's own store, and spec.store after an override
+    stores = [spec.store, declared if declared.is_absolute() else spec_path.parent / declared]
+    if any(_is_or_inside(planted_store, store) for store in stores):
+        raise PlantError(f"--planted-store: {planted_store} is a calibration store or inside one")
+    if any(_is_or_inside(out, store) for store in stores):
+        raise PlantError(f"--out: {out} is a calibration store or inside one")
+    if _is_or_inside(planted_store, out):
+        raise PlantError(f"--planted-store: {planted_store} is --out or inside it")
+    planted_store, out = planted_store.resolve(), out.resolve()
+    if out.exists():
+        raise PlantError(f"--out: {out} exists")
     planted = replace(spec, store=planted_store)
     row = design.SobolRow(f"{point.set_name}-0000", point.cells, 0)
     columns = tuple(design.sobol_columns(spec))
@@ -697,10 +712,9 @@ def build_command(
         except TrainingError as exc:
             if NO_RUN not in str(exc):
                 raise
-            print(
-                f"plant build: run the point, then build again: mimic-bench.py --store "
-                f"{planted_store} run --spec {spec_path} --set {point.set_name}"
-            )
+            command = ["mimic-bench.py", "--store", str(planted_store), "run"]
+            command += ["--spec", str(spec_path), "--set", point.set_name]
+            print(f"plant build: run the point, then build again: {shlex.join(command)}")
             return 0
         names = [statistic.name for statistic in fit.statistics]
         run = run_columns(
