@@ -1,0 +1,21 @@
+# Plant rule for `plant points` on specs/sage16-calibration.yaml: an example holding the values one
+# planted-truth campaign fixed beforehand, not a default (every key is required).
+#
+# Read by mimic_bench.plant.load_rule. Unit coordinates run over [0, 1] along each searched
+# parameter's range, linear in its scale; distances are Euclidean over the searched ones.
+
+# Searched parameters whose coordinate must also differ from the shipped one (min_distance below).
+identifiable: [SfrEfficiency, ReIncorporationFactor]
+
+points:
+  count: 3
+  # Bounds the searched coordinates of a point; the inert coordinate is drawn over [0, 1].
+  domain: [0.1, 0.9]
+  min_distance:
+    shipped: 0.5        # from the shipped point
+    identifiable: 0.15  # from the shipped value, in each identifiable coordinate
+    pair: 0.6           # between two chosen points
+  numerics: [10, 10, 30]  # SubSteps of each point, inside the spec's range
+  candidates_log2: 16     # 2**16 scrambled Sobol candidates
+  # The first point's coordinate is set here, outside `domain`, before any test.
+  fixed: {parameter: ReIncorporationFactor, unit: 0.95}

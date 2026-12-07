@@ -1,8 +1,8 @@
 """The command line: the commands it offers and how a stage's refusal is reported.
 
-``--help`` lists exactly the twelve commands, an unknown command exits 2 as argparse's usage error,
-and ``run`` meeting a :class:`~mimic_bench.capture.CaptureError` prints ``error: <message>`` and
-exits 2 rather than raising a traceback.
+``--help`` lists exactly the thirteen commands, an unknown command exits 2 as argparse's usage
+error, and ``run`` meeting a :class:`~mimic_bench.capture.CaptureError` prints
+``error: <message>`` and exits 2 rather than raising a traceback.
 """
 
 import argparse
@@ -45,12 +45,13 @@ COMMANDS = (
     "report",
     "compare",
     "predict",
+    "plant",
 )
 """The command-line stages, in the order ``--help`` lists them."""
 
 
 class TestCommands(unittest.TestCase):
-    """The command line offers exactly the twelve commands."""
+    """The command line offers exactly the thirteen commands."""
 
     def test_help_lists_exactly_the_commands(self):
         result = subprocess.run(
@@ -77,24 +78,54 @@ class TestCommands(unittest.TestCase):
         self.assertIn("invalid choice: 'no-such-command'", stderr.getvalue())
 
 
+NESTED = {"plant": ("points",)}
+"""The commands that take a sub-stage, each with its sub-stages; their README usage blocks hold
+one ``<command> <sub-stage> ...`` entry per sub-stage."""
+
+
+def readme_block(text: str, command: str) -> str:
+    """The first usage block under ``### <command>`` ("" when there is none)."""
+    section = re.search(rf"^### {command}\n(.*?)(?=^#{{2,3}} |\Z)", text, re.M | re.S)
+    block = re.search(r"```[^\n]*\n(.*?)```", section.group(1), re.S) if section else None
+    return block.group(1) if block else ""
+
+
+def options_of(block: str) -> set[str]:
+    return set(re.findall(r"--[a-z][a-z0-9-]*", block))
+
+
 def readme_options(text: str) -> dict[str, set[str]]:
-    """The ``--option`` names in the first usage block under each ``### <command>`` heading."""
+    """The ``--option`` names in the first usage block under each ``### <command>`` heading; a
+    nested command's block is split into one entry per sub-stage, keyed ``<command> <sub-stage>``.
+    """
     found = {}
     for command in COMMANDS:
-        section = re.search(rf"^### {command}\n(.*?)(?=^#{{2,3}} |\Z)", text, re.M | re.S)
-        block = re.search(r"```[^\n]*\n(.*?)```", section.group(1), re.S) if section else None
-        found[command] = set(re.findall(r"--[a-z][a-z0-9-]*", block.group(1))) if block else set()
+        block = readme_block(text, command)
+        if command not in NESTED:
+            found[command] = options_of(block)
+            continue
+        for stage in NESTED[command]:
+            entry = re.search(rf"^{command} {stage} .*?(?=^{command} |\Z)", block, re.M | re.S)
+            found[f"{command} {stage}"] = options_of(entry.group(0)) if entry else set()
     return found
 
 
 def parser_options(command: str) -> set[str]:
-    """The option strings of ``command``'s sub-parser, ``--help`` excluded."""
+    """The option strings of ``command``'s sub-parser (``<command> <sub-stage>`` for a nested
+    one), ``--help`` excluded."""
     (stages,) = [
         action
         for action in cli.build_parser()._actions
         if isinstance(action, argparse._SubParsersAction)
     ]
-    options = {s for action in stages.choices[command]._actions for s in action.option_strings}
+    name, _, stage = command.partition(" ")
+    parser = stages.choices[name]
+    if stage:
+        (nested,) = [
+            action for action in parser._actions if isinstance(action, argparse._SubParsersAction)
+        ]
+        parser = nested.choices[stage]
+    options = {s for action in parser._actions for s in action.option_strings}
     return options - {"--help", "-h"}
 
 
@@ -113,12 +144,25 @@ class TestReadmeUsage(unittest.TestCase):
     def test_each_usage_block_names_the_parsers_options(self):
         self.assertEqual(self.disagreements(self.README), [])
 
+    def test_each_nested_stage_is_checked_against_its_own_sub_parser(self):
+        checked = readme_options(self.README)
+        for command, stages in NESTED.items():
+            for stage in stages:
+                self.assertTrue(checked[f"{command} {stage}"], f"{command} {stage}")
+
     def test_control_an_option_removed_from_a_usage_block_is_reported(self):
         option = "--workers"
         start = self.README.index("### run\n")
         end = self.README.index(option, start)
         text = self.README[:end] + self.README[end + len(option) :]
         self.assertEqual(self.disagreements(text), [f"run: {option}"])
+
+    def test_control_an_option_removed_from_a_nested_usage_line_is_reported(self):
+        option = "--mapping"
+        start = self.README.index("plant points --spec")
+        end = self.README.index(option, start)
+        text = self.README[:end] + self.README[end + len(option) :]
+        self.assertEqual(self.disagreements(text), [f"plant points: {option}"])
 
 
 def write_spec(directory: Path, store: Path) -> Path:

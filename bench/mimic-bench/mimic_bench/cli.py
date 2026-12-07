@@ -43,6 +43,7 @@ from mimic_bench.extensions import ExtensionError
 from mimic_bench.fit_definition import FitDefinitionError
 from mimic_bench.metadata import MetadataError
 from mimic_bench.multi_emulator import EmulatorError, emulate_command
+from mimic_bench.plant import PlantError, points_command
 from mimic_bench.posterior import (
     DEFAULT_ESS,
     DEFAULT_MAX_STEPS,
@@ -110,10 +111,11 @@ REFUSED_INPUT_ERRORS = (
     ReportError,
     CompareError,
     PredictError,
+    PlantError,
     TreeLayoutError,
 )
 """Errors the ``run``, ``adopt``, ``emulate``, ``sensitivity``, ``region``, ``benchmark``,
-``check``, ``confirm``, ``rescore``, ``report``, ``compare`` and ``predict`` stages
+``check``, ``confirm``, ``rescore``, ``report``, ``compare``, ``predict`` and ``plant`` stages
 report as ``error: <message>`` and exit status 1: an input the user can fix (only those stages
 raise them; an :class:`~mimic_bench.adopt.AdoptError` is a binary the store cannot adopt or an
 adoption that cannot be made as asked; an :class:`~mimic_bench.extensions.ExtensionError` is a
@@ -130,8 +132,9 @@ check or a confirmation that cannot be made as asked; a :class:`~mimic_bench.res
 is a rescore that cannot be made as asked; a :class:`~mimic_bench.report.ReportError` is a report
 that cannot be made as asked; a :class:`~mimic_bench.compare.CompareError` is a comparison that
 cannot be made as asked; a :class:`~mimic_bench.predict.PredictError` is a prediction that
-cannot be made as asked; a :class:`~mimic_bench.capture.TreeLayoutError` is a run's ``tree_type``
-whose tree files the bench cannot name)."""
+cannot be made as asked; a :class:`~mimic_bench.plant.PlantError` is a planting (a rule file, its
+points) that cannot be made as asked; a :class:`~mimic_bench.capture.TreeLayoutError` is a run's
+``tree_type`` whose tree files the bench cannot name)."""
 
 
 def _run_run(args: argparse.Namespace) -> int:
@@ -505,6 +508,17 @@ def _run_predict(args: argparse.Namespace) -> int:
     except KeyboardInterrupt:
         print("error: interrupted (the set and runs stored remain and are reused)", file=sys.stderr)
         return EXIT_ERROR
+
+
+def _run_plant(args: argparse.Namespace) -> int:
+    """Run a ``plant`` stage: ``points``, the parameter vectors truths will be planted at."""
+    try:
+        return points_command(
+            args.spec, REPO_ROOT, args.rule, args.seed, args.out, mapping=args.mapping
+        )
+    except REFUSED_INPUT_ERRORS as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return EXIT_FAIL
 
 
 def _box(text: str) -> tuple[int, int]:
@@ -1096,6 +1110,28 @@ def build_parser() -> argparse.ArgumentParser:
         help=f"seconds each run may take (default {RUN_TIMEOUT_S:g})",
     )
     predicted.set_defaults(handler=_run_predict)
+
+    planted = stages.add_parser(
+        "plant", help="the planted-truth control: choose, build and score planted truths"
+    )
+    plant_stages = planted.add_subparsers(dest="plant_stage", required=True, metavar="<stage>")
+    points = plant_stages.add_parser(
+        "points",
+        help="choose by a rule and a seed the parameter vectors truths will be planted at, "
+        "running nothing",
+    )
+    points.add_argument("--spec", type=Path, required=True, help="calibration spec (YAML)")
+    points.add_argument("--rule", type=Path, required=True, help="plant rule file (YAML)")
+    points.add_argument(
+        "--seed", type=_count(0), required=True, help="the seed of the Sobol candidates"
+    )
+    points.add_argument(
+        "--mapping",
+        type=int,
+        help="the design mapping version the points are made under (default: the current one)",
+    )
+    points.add_argument("--out", type=Path, required=True, help="points.json (must not exist)")
+    points.set_defaults(handler=_run_plant)
     return parser
 
 

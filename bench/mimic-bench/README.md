@@ -511,6 +511,33 @@ Writes `predict-<h>.json` (`h` hashes the statistics, draws, seed, K, the region
 - **1**: a `--confirm` above `--draws`, more `--draws` than stored rows, a statistic that is not the spec's, a `--confirm` with no supported column to test, a `--region` that is not a directory of the store's `regions/`, a region or posterior that is not the spec's and fit's (another spec file, fit, reducer set, searched parameters or region), an emulator that is stale or whose free inputs are not the posterior's coordinates, a proposed set `pr-<h>` already stored with other rows, a `predict-<h>.json` of other bytes, a locked store.
 - **2**: a usage mistake; with `--confirm`, a missing executable, an input or the executable changed after it was read, a run that failed or was interrupted (the runs made stay stored and are reused), an internal error.
 
+### plant
+
+```text
+plant points --spec S --rule RULE --seed N [--mapping M] --out FILE
+```
+
+`plant points` is the first stage of the planted-truth control: it chooses, by a declared rule and a seed, the parameter vectors at which truths will be planted, and runs nothing. The candidates are the rows of `scipy.stats.qmc.Sobol(d=n_searched + 1, scramble=True, rng=N).random_base2(candidates_log2)`, the searched parameters' unit coordinates in spec order and then the inert control's, drawn as a design set draws them. The shipped point is each searched parameter's default as its unit coordinate. In order, a candidate is accepted when every searched coordinate lies inside `domain` (the inert coordinate is not tested against it), its Euclidean distance from the shipped point over the searched coordinates is at least `shipped`, each `identifiable` coordinate is at least `identifiable` from the shipped value, and it is at least `pair` from every point already accepted; a candidate that would be the first point has the `fixed` coordinate set first, and that coordinate is exempt from `domain` for that point. The search stops at `count` points and is refused, naming how many it found, when the `2 ** candidates_log2` candidates run out. `--seed` is any non-negative integer (derive it from a commit hash to blind the points; the tool does not). `--mapping` is the design mapping version (default: the current one, see `design.py`); the physical values and each point's numerics cell come from the mapping the proposed sets use, and the file records the mapping so a later stage rebuilds the point under it. A point whose numerics cell is not its requested value is refused. `--out` must not exist.
+
+The rule file is YAML read by the strict loader, with no defaults: a missing or unknown key is refused, naming it. `bench/mimic-bench/specs/sage16-plant-rule.yaml` is an example (the values one campaign fixed beforehand), not a default.
+
+| Key | Meaning |
+|---|---|
+| `identifiable` | A list of searched-parameter names. |
+| `points.count` | The number of points, an integer of at least 1. |
+| `points.domain` | `[low, high]`, `0 <= low < high <= 1`: bounds the searched coordinates only. |
+| `points.min_distance` | `shipped`, `identifiable` and `pair`, non-negative numbers. |
+| `points.numerics` | One SubSteps value per point, each inside the spec's SubSteps range (a spec with none is refused). |
+| `points.candidates_log2` | An integer from 1 to 24: the number of candidates is its power of 2. |
+| `points.fixed` | Optional `{parameter, unit}`: a searched parameter set to `unit` in `[0, 1]` on the first point. |
+| `gates` | Optional: ignored by `plant points`. |
+
+Writes `points.json` (`format_version` 1, no timestamps, so one seed gives the same bytes): the spec's and the rule's path and SHA-256, the seed, the `mapping`, the Sobol dimension and number of candidates, the numpy and scipy versions (the scramble depends on them), and per point `P1`, `P2`, ... its `candidate_index`, `unit` and `physical` values of every searched parameter, `numerics`, `u_numerics_drawn`, `inert` and `distances`, then the number of candidates rejected while seeking each point by the first reason that failed (`domain`, `shipped`, `identifiable`, `pair`).
+
+- **0**: `points.json` is written.
+- **1**: a `--mapping` that is not a design mapping, an existing `--out`, a spec that cannot be loaded, an unreadable rule file, a missing, unknown or invalid rule key, a rule the candidates cannot meet, a numerics cell that is not its requested value.
+- **2**: a usage mistake, an internal error.
+
 ## Extension files
 
 Statistic kinds, target kinds, error models, target functions and column transforms are components, registered by name in a registry built for each spec load: first the built-in modules (`statistic_kinds.py`, `target_kinds.py`, `error_models.py`, `statistic_columns.py`, in the order of `builtin_components.py`), then each file the spec's `extensions` list names, in order. A spec can use only what is built in or what its own extension files register. The core decides everything from a component's declared attributes, never from its name.
@@ -550,7 +577,7 @@ It runs the unittest suite under `bench/mimic-bench/tests/` through `tests/frame
 
 Most tests run no Mimic: they drive the commands with a fake Mimic (a stand-in repository root whose `./mimic` is a test script), synthetic stores and the test spec `tests/specs/mini-store-test.yaml`, and read the checkout's own templates, metadata and tables. **Three classes run the real `./mimic`**: `TestVerificationWithMimic` (`tests/test_capture.py`), `TestStoreWithMimic` (`tests/test_store.py`) and `TestBenchmarkWithMimic` (`tests/test_benchmark.py`, a `benchmark` with a one-iteration polish). They skip, with their reason, unless `./mimic` is an executable built for `sage16` on `mini-millennium` and the test spec's mini-Millennium tree files exist. A skip is not a pass for those paths: build `make MODEL=sage16 SIMULATION=mini-millennium` first to exercise them.
 
-The tests pair known-good with known-bad controls: for example, a refused input exits 1 beside a correct one that is accepted, a stored run is reused beside a changed input that re-keys it, and a held-back statistic is refused by a fit definition beside its acceptance by a check definition. `tests/test_package.py` checks that no file under `mimic_bench/` names a model, parameter, property or paper, and `tests/test_cli.py` that `--help` lists exactly the twelve commands.
+The tests pair known-good with known-bad controls: for example, a refused input exits 1 beside a correct one that is accepted, a stored run is reused beside a changed input that re-keys it, and a held-back statistic is refused by a fit definition beside its acceptance by a check definition. `tests/test_package.py` checks that no file under `mimic_bench/` names a model, parameter, property or paper, and `tests/test_cli.py` that `--help` lists exactly the thirteen commands.
 
 ## Limits
 
@@ -614,6 +641,7 @@ All modules are in `bench/mimic-bench/mimic_bench/`; `mimic-bench.py` is a thin 
 | `report.py` | The report, its figures and its sources (`report`). |
 | `compare.py` | Two calibrations' stored outputs set side by side, with noise references and no verdict (`compare`). |
 | `predict.py` | The emulator's band over a region's posterior and its test against runs at posterior draws (`predict`). |
+| `plant.py` | The rule file and the choice of the points truths will be planted at (`plant points`). |
 
 ## Documentation Directory
 

@@ -82,8 +82,8 @@ tests/               Unit, integration, scientific tests
 plot/mimic-plot/     Plotting system (registry is model-local)
 convert/mimic-convert/  Merger-tree converters and the horizontal HDF5 format specification
 bench/mimic-bench/   Offline calibration bench: run, adopt, emulate, sensitivity, region,
-                     benchmark, check, confirm, rescore, report, compare, predict (run store,
-                     emulator, specs)
+                     benchmark, check, confirm, rescore, report, compare, predict, plant (run
+                     store, emulator, specs)
 bench/calibrations/  Benchmark parameter sets: the values a calibration found, with their receipts
 ```
 
