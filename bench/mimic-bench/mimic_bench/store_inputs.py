@@ -1,85 +1,46 @@
-"""The inputs a store command hashes before and after it runs.
+"""The inputs a store command hashes before and after it runs: the trees, the executable, the
+template, the helpers, the run-time inputs and the lineage of binaries.
 
-The trees, the executable, the template and the helpers; this module imports only ``store_files``.
+This module imports only ``store_files``. The user-facing statement of each rule is in the README's
+run store section.
 
-``inputs_sha256`` (:func:`inputs_digest`) is the SHA-256 of the canonical JSON of the SHA-256 of
-each tree file the runs read, by file name, and of the scale-factor list they read, so a tree file
-or scale-factor list replaced between commands changes every key. The tree files are those
-:func:`mimic_bench.capture.tree_files` names for the ``tree_type`` the run's ``input`` block
-resolves to (``simulation_info.yaml``'s, with the template's over it): for ``lhalo_binary``, files
-``first_file`` to ``last_file`` of the box; for ``horizontal_hdf5``, one ``snapshot_NNN.h5`` per
-scale factor of the list (not the dataset's ``forests.h5``, which the reader never opens). Every
-other tree type is refused (:class:`~mimic_bench.capture.TreeLayoutError`, exit 1) before any
-run. It is computed once per command, in :func:`prepare_inputs`.
+``inputs_sha256`` (:func:`inputs_digest`) covers the tree files the runs read
+(:func:`mimic_bench.capture.tree_files` names them, and refuses a tree type it cannot name before
+any run) and the scale-factor list, so a replaced tree file changes every run key.
+:func:`prepare_inputs` hashes them once per command, through an optional cache,
+``<store>/inputs-hash-cache.json``, keyed by resolved path, size and ``st_mtime_ns``. A file
+replaced by one of the same size and modification time (a copy that preserves times, or a clock set
+back) is not detected and keeps its old hash: the trade for not rereading gigabytes. The cache is
+used only under the store lock, written atomically, ignored and rebuilt when corrupt, never fatal
+when it cannot be written, and not in the manifest.
 
-Hashing every tree file is costly for a large box (the whole-box confirmation hashes 512 files; a
-``horizontal_hdf5`` dataset's snapshot files can hold gigabytes), so :func:`prepare_inputs` may
-use a cache, ``<store>/inputs-hash-cache.json``: per tree file, by its resolved path, the size,
-``st_mtime_ns`` and SHA-256 last hashed. A file whose size and modification time equal the cached
-ones takes the cached SHA-256 without being read. The trade-off:
-a file replaced by one of the same size and the same modification time (a copy that preserves
-times, or a clock set back) is not detected, and keeps its old key. The cache is read and written
-only under the store lock, written atomically (a temporary file, then a rename), and ignored and
-rebuilt when it is corrupt or unreadable; a write that fails is not fatal (its temporary file is
-removed and the hashes just computed are used). It is not in the manifest.
+Run-time inputs are what a run reads that its key does not hash: ``simulation_info.yaml`` and the
+model package's data files (:func:`run_time_inputs`). Everything else a run reads is in the key.
+They stay out of the key so that stored runs keep theirs; each new attempt records them under
+``run_inputs`` (:data:`RUN_INPUTS`), and :func:`changed_run_inputs`, the one comparison, lets a key
+whose latest attempt records other ones be refused when any of its attempts passed (the readers of a
+stored run apply it too). A latest attempt that records none is unrecorded: reused as before, never
+stamped, since nothing shows its inputs were the current ones. ``simulation_info.yaml`` is hashed
+from its content read with YAML's base loader, which keeps every scalar as its text (so ``8`` and
+``0o10`` stay distinct, as Mimic's reader treats them) and refuses a repeated key (a base loader
+keeps the last of two, where Mimic reads the first); the path-valued keys in
+:data:`PATH_VALUED_INPUT_KEYS` are left out, because the files they name are already in
+``inputs_sha256``. Mimic reads another simulation config when the run file sets
+``simulation.config``; the bench reads only the package's own, so a template that sets it is refused
+(:func:`~mimic_bench.runfile.check_calibration_template`).
 
-Run-time inputs. Besides what the key hashes, a run reads two kinds of file at run time, which
-:func:`run_time_inputs` hashes into a mapping from a role to a SHA-256:
+After each run and after the command, every hashed input is checked again
+(:func:`changed_store_inputs`), so an executable swapped mid-command cannot mislabel runs.
 
-* ``simulation_info``: ``simulations/<simulation.name>/simulation_info.yaml`` (cosmology, box and
-  input metadata), hashed as the SHA-256 of the canonical JSON (sorted keys, no spaces) of its
-  content read with YAML's base loader, which keeps every scalar as its text (so ``8`` and
-  ``0o10`` stay distinct, as Mimic's reader treats them), and with a repeated key refused
-  (:class:`StoreError`, naming the key), as the bench's own loader refuses one (a base loader keeps
-  the last of two repeated keys, where Mimic reads the first). The two path-valued keys
-  ``input.simulation_dir`` and ``input.snapshot_list_file`` are left out of the content: the
-  files they name are already hashed (the tree files and the scale-factor list, in
-  ``inputs_sha256``), so moving the data names nothing new, and a relocation edit refuses nothing
-  (the mid-command check, on the file's bytes, still reports one made while a command runs). An
-  edit to a comment or the layout changes nothing.
-* ``data:<path relative to the repository>``: every regular file below
-  ``models/<model.name>/modules/`` with no path component (below ``modules/``) beginning with
-  ``.``, not under a ``_tests`` or ``__pycache__`` directory, and whose suffix is not one of
-  :data:`NOT_DATA_SUFFIXES` (``.c``, ``.h``, ``.md``, ``.txt``, ``.py``, ``.yaml``, and an
-  editor's or a patch's leftovers: ``.orig``, ``.bak``, ``.rej``, ``.swp``, ``.tmp``) and does not
-  end in ``~``, hashed by its bytes: the package's data files (tables a module reads when it
-  starts, such as cooling-function tables). Directory links below ``modules/`` are followed (a
-  file is named by its path through the link; a loop is not followed again). A link whose target
-  is missing is no data file (a recorded role is then reported ``absent``); a directory that
-  cannot be listed or a candidate file that cannot be inspected for another reason is a
-  :class:`StoreError`. A package with none records only ``simulation_info``.
-
-Everything else a run reads is in the key: the compiled-in sources (the executable's hash), the
-run file, the tree files and the scale-factor list. Mimic reads another simulation config when the
-run file sets ``simulation.config``; the bench reads only the package's own, so a template that
-sets it is refused (:func:`~mimic_bench.runfile.check_calibration_template`). The run-time inputs
-are not in the key, so the stored runs keep their keys: each new attempt records them in
-``record.json`` under ``run_inputs`` (:data:`RUN_INPUTS`), and a key whose latest attempt records
-other ones is refused when any of its attempts passed (a key none of whose attempts passed follows
-the status rules) (below; :func:`changed_run_inputs`, the one comparison, which the readers of
-a stored run, :func:`mimic_bench.training.training_data`,
-:func:`mimic_bench.rescore.incompatibility` and ``confirm`` in :mod:`mimic_bench.confirm`, apply
-too). A latest attempt that records none
-(every attempt written before they were recorded) is unrecorded: reused as before, never stamped,
-since nothing shows its inputs were the current ones. The record's layout version is unchanged: the
-field is additive.
-
-Before a command the tree files the runs read are checked (as :func:`mimic_bench.capture.tree_files`
-and :func:`~mimic_bench.capture.tree_state` do) and hashed, and the executable, the template,
-``simulation_info.yaml`` (its bytes), the model package's data files, the scale-factor list and
-Mimic's two helpers are hashed; after each run and after the command they are checked again, and any
-change stops the command (exit 2), so an executable swapped mid-command cannot mislabel runs.
-
-The lineage. ``<store>/lineage.json`` (:data:`LINEAGE`) lists the binaries whose runs the store
+The lineage, ``<store>/lineage.json`` (:data:`LINEAGE`), lists the binaries whose runs the store
 treats as one executable: ``{"format_version": 1, "members": [...]}``, the first member the origin
-(``sha256``, ``role: origin``, ``utc``), each later one a binary admitted by ``adopt`` (``sha256``,
-``role: adopted``, ``utc``, ``git_commit``, ``version`` and the ``adoption`` evidence). The origin's
-SHA-256 is the store's canonical executable: every run key and record carries it, whichever member
-made the run, so a rebuilt binary that ``adopt`` admitted reuses every stored run.
-:attr:`StoreInputs.executable_sha256` gives the canonical hash and refuses a binary that is not a
-member; :attr:`StoreInputs.binary_sha256` is the binary's own. The file is written only under the
-store lock, atomically, by the first writing command of a store without one
-(:func:`mimic_bench.store.ensure_lineage`) and by ``adopt``; it is in no manifest and no hash.
+(``sha256``, ``role: origin``, ``utc``), each later one a binary admitted by ``adopt`` (those fields
+with ``role: adopted``, ``git_commit``, ``version`` and ``adoption``). The origin's SHA-256 is the
+store's canonical executable (:attr:`StoreInputs.executable_sha256`): every run key and record
+carries it, whichever member made the run. :attr:`StoreInputs.binary_sha256` is the binary's own.
+The file is written only under the store lock, atomically, by the first writing command of a store
+without one (:func:`mimic_bench.store.ensure_lineage`) and by ``adopt``; it is in no manifest and no
+hash.
 """
 
 from __future__ import annotations
@@ -111,7 +72,7 @@ from mimic_bench.statistics import MimicHelpers, load_mimic_helpers
 from mimic_bench.store_files import StoreError, _canonical, write_atomic
 
 INPUTS_HASH_CACHE = "inputs-hash-cache.json"
-"""The tree files' hash cache, in the store's top directory (see the module docstring)."""
+"""The tree files' hash cache, in the store's top directory."""
 INPUTS_HASH_CACHE_VERSION = 1
 """The hash cache's layout version; a cache of any other version is ignored."""
 HASH_CHUNK_BYTES = 1 << 20
@@ -121,21 +82,19 @@ RUN_INPUTS = "run_inputs"
 SIMULATION_INFO_ROLE = "simulation_info"
 """The run-time input role of the simulation package's ``simulation_info.yaml``."""
 DATA_ROLE_PREFIX = "data:"
-"""The prefix of a model package data file's role, followed by its path relative to the
-repository."""
+"""The prefix of a model data file's role, followed by its path relative to the repository."""
 NOT_DATA_SUFFIXES = frozenset(
     {".c", ".h", ".md", ".txt", ".py", ".yaml", ".orig", ".bak", ".rej", ".swp", ".tmp"}
 )
 """The suffixes of the files below a package's ``modules/`` that are not run-time data: sources
-(compiled into the executable), documentation and metadata, and the leftovers of an editor or a
-patch (a name ending ``~`` is one too)."""
+(compiled into the executable), documentation and metadata, and an editor's or a patch's leftovers
+(a name ending ``~`` is one too)."""
 PATH_VALUED_INPUT_KEYS = ("simulation_dir", "snapshot_list_file")
-"""The ``input`` keys of ``simulation_info.yaml`` that hold a path and are left out of the
-``simulation_info`` hash (see the module docstring)."""
+"""The ``input`` keys of ``simulation_info.yaml`` that hold a path and are left out of its hash."""
 NOT_DATA_DIRECTORIES = frozenset({"_tests", "__pycache__"})
 """The directories below a package's ``modules/`` whose files are not run-time data."""
 LINEAGE = "lineage.json"
-"""The store's lineage of binaries, in its top directory (see the module docstring)."""
+"""The lineage file's name, in the store's top directory."""
 LINEAGE_FORMAT_VERSION = 1
 """The lineage file's layout version; any other is refused."""
 ORIGIN = "origin"
@@ -143,7 +102,7 @@ ADOPTED = "adopted"
 """A lineage member's ``role``: the first member is the ``origin``, every later one ``adopted``."""
 RUN_INPUTS_CHANGED = "run-time inputs changed"
 """The reason a key whose latest attempt recorded other run-time inputs, and of which any attempt
-passed, is a failed key (a key none of whose attempts passed follows the status rules)."""
+passed, is a failed key."""
 
 
 # The lineage of binaries.
@@ -151,11 +110,7 @@ passed, is a failed key (a key none of whose attempts passed follows the status 
 
 @dataclass(frozen=True)
 class Lineage:
-    """A store's lineage (:func:`read_lineage`).
-
-    Attributes:
-        members: Each member as the file holds it, the origin first.
-    """
+    """A store's lineage (:func:`read_lineage`): its members as the file holds them."""
 
     members: tuple[Mapping[str, Any], ...]
 
@@ -215,8 +170,8 @@ def read_lineage(store: Path) -> Lineage | None:
 
 
 def lineage_bytes(lineage: Lineage) -> bytes:
-    """The bytes ``lineage.json`` holds for a lineage (indented JSON, NaN refused), so a caller
-    can serialize it before the one atomic write.
+    """The bytes ``lineage.json`` holds for a lineage (indented JSON, NaN refused), so a caller can
+    serialize it before the one atomic write.
 
     Raises:
         ValueError: If a member holds a value JSON cannot write.
@@ -241,18 +196,7 @@ class StoreInputs:
     """What a command checks before its first run and re-checks after each run and at the end.
 
     Attributes:
-        mimic_root: The Mimic checkout (the spec's ``repo_root``), absolute.
-        template: The run-file template as read with ``BaseLoader``.
-        helpers: Mimic's reader and unit conversion.
-        files: Per role (``executable``, ``template``, ``simulation_info``, ``scale_factors``,
-            ``helper:<name>``), the path read and its SHA-256.
-        tree_directory: The directory the runs read their tree files from.
-        trees: The tree directory and files as :func:`mimic_bench.capture.tree_state` found them.
-        tree_sha256: Each tree file's SHA-256, by file name.
         inputs_sha256: :func:`inputs_digest` of the tree files and the scale-factor list.
-        run_inputs: The run-time inputs (:func:`run_time_inputs`), as each new attempt records
-            them; each data file is also in ``files``, as ``data:<path>``.
-        lineage: The store's lineage (:func:`read_lineage`), or None when it has none.
     """
 
     mimic_root: Path
@@ -268,18 +212,16 @@ class StoreInputs:
 
     @property
     def binary_sha256(self) -> str:
-        """The binary's own SHA-256, as hashed before the first run (and re-hashed by
-        :func:`changed_store_inputs`)."""
+        """The binary's own SHA-256, as hashed before the first run."""
         return self.files["executable"]["sha256"]
 
     @property
     def executable_sha256(self) -> str:
-        """The store's canonical executable SHA-256, which run keys and records carry: the
-        binary's own when the store has no lineage, the origin's when the binary is a member.
+        """The store's canonical executable SHA-256, which run keys and records carry: the binary's
+        own when the store has no lineage, the origin's when the binary is a member.
 
         Raises:
-            StoreError: If the store has a lineage and the binary is not a member, naming the
-                binary's and the origin's first 12 digits and ``adopt``.
+            StoreError: If the store has a lineage and the binary is not a member.
         """
         binary = self.binary_sha256
         if self.lineage is None:
@@ -303,7 +245,7 @@ def _read(path: Path, what: str) -> bytes:
 
 def inputs_digest(tree_sha256: Mapping[str, str], scale_factors_sha256: str) -> str:
     """``inputs_sha256``: the SHA-256 of the canonical JSON ``{"scale_factors": <SHA-256 of the
-    scale-factor list>, "tree_files": {<file name>: <its SHA-256>, ...}}``."""
+    list>, "tree_files": {<file name>: <its SHA-256>, ...}}``."""
     document = {"scale_factors": scale_factors_sha256, "tree_files": dict(tree_sha256)}
     return sha256_bytes(_canonical(document).encode("utf-8"))
 
@@ -318,8 +260,8 @@ def _sha256_file(path: Path) -> str:
 
 
 def _read_hash_cache(path: Path) -> dict[str, dict[str, Any]]:
-    """The hash cache's entries by resolved path; empty when the file is absent, unreadable,
-    corrupt or of another version. A malformed entry is dropped, never trusted."""
+    """The hash cache's entries by resolved path; empty when the file is absent, unreadable, corrupt
+    or of another version. A malformed entry is dropped, never trusted."""
     try:
         document = json.loads(Path(path).read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -350,13 +292,12 @@ def _hash_tree_files(
     """Each tree file's SHA-256, by file name, through the hash cache when one is given.
 
     A file is hashed only when the cache has no entry with its resolved path, size and
-    ``st_mtime_ns``; the cache is rewritten (:func:`_write_hash_cache`) when an entry was added or
-    changed. A cache that cannot be written does not stop the command: the hashes just computed
-    are returned all the same, and the next command hashes those files again.
+    ``st_mtime_ns``; the cache is rewritten when an entry was added or changed, and a cache that
+    cannot be written does not stop the command.
 
     Raises:
-        StoreError: If a tree file cannot be read, or its size or modification time differs
-            from what :func:`mimic_bench.capture.tree_state` found (it changed as the command
+        StoreError: If a tree file cannot be read, or its size or modification time differs from
+            what :func:`mimic_bench.capture.tree_state` found (it changed as the command
             started).
     """
     cache = _read_hash_cache(cache_path) if cache_path is not None else {}
@@ -386,10 +327,9 @@ def _hash_tree_files(
 
 
 def _write_hash_cache(path: Path, document: Mapping[str, Any]) -> bool:
-    """Write the hash cache atomically (a hidden temporary file, then a rename); return whether
-    it was written. An ``OSError`` (an unwritable store, or a directory where the cache should
-    be) is not fatal: the temporary file is removed and False returned, since the cache only
-    saves rereading tree files."""
+    """Write the hash cache atomically; return whether it was written. An ``OSError`` is not fatal:
+    the temporary file is removed and False returned, since the cache only saves rereading tree
+    files."""
     temporary = path.parent / f".{path.name}.{os.getpid()}.{threading.get_ident()}.tmp"
     try:
         temporary.write_text(json.dumps(document, indent=2, allow_nan=False) + "\n")
@@ -455,20 +395,17 @@ def _is_dangling_link(path: Path) -> bool:
 
 
 def _model_data_files(mimic_root: Path, model: str) -> dict[str, Path]:
-    """The model package's data files below ``models/<model>/modules/`` (see the module
-    docstring), by role ``data:<path relative to the Mimic root>``, sorted; empty when the package
-    has no ``modules/`` directory.
+    """The model package's data files below ``models/<model>/modules/``, by role ``data:<path
+    relative to the Mimic root>``, sorted; empty when the package has no ``modules/``.
 
-    Directory links are followed, as Mimic follows them when it opens a file through one, and a
-    file is named by its path through the link; a link back to a directory already on the path
-    being walked (a loop) is not followed again. A link whose target is confirmed missing (the
-    link itself is found, its target is not) is no data file, so a role recorded for it compares
-    as absent.
+    Directory links are followed, as Mimic follows them, and a file is named by its path through the
+    link; a link back to a directory already on the path being walked (a loop) is not followed
+    again. A link whose target is confirmed missing is no data file, so a role recorded for it
+    compares as absent.
 
     Raises:
         StoreError: Naming the path, if a directory below ``modules/`` cannot be listed, or a
-            candidate file in it cannot be inspected for any other reason (an unsearchable
-            directory, a link loop).
+            candidate file in it cannot be inspected for any other reason.
     """
     root = Path(mimic_root)
     modules = root / "models" / model / "modules"
@@ -522,7 +459,7 @@ def _run_time_digests(
     mimic_root: Path, model: str, info_document: Mapping[str, Any]
 ) -> tuple[dict[str, str], dict[str, Path]]:
     """The run-time inputs from ``simulation_info.yaml``'s parsed content and the package's data
-    files, read here: the mapping :func:`run_time_inputs` returns, and each data file's path.
+    files, and each data file's path.
 
     Raises:
         StoreError: If a data file cannot be read.
@@ -540,14 +477,13 @@ def _run_time_digests(
 
 
 def run_time_inputs(spec: CalibrationSpec) -> dict[str, str]:
-    """The run-time inputs of a spec's runs (see the module docstring): per role,
-    ``simulation_info`` and ``data:<path relative to the repository>`` for each data file of the
-    model package, its SHA-256, sorted by role. Reads only those files (no executable, no tree
-    files), so any reader of a stored run can call it.
+    """The run-time inputs of a spec's runs: per role, ``simulation_info`` and ``data:<path>`` for
+    each data file of the model package, its SHA-256, sorted by role. Reads only those files, so any
+    reader of a stored run can call it.
 
     Raises:
-        StoreError: If ``simulation_info.yaml`` cannot be read or parsed, a key repeats in one of
-            its mappings (naming the key), or a data file cannot be read.
+        StoreError: If ``simulation_info.yaml`` cannot be read or parsed, a key repeats in one
+            of its mappings, or a data file cannot be read.
     """
     mimic_root = Path(spec.repo_root).resolve()
     info_path = _simulation_info_path(mimic_root, spec.simulation)
@@ -571,14 +507,12 @@ def changed_run_inputs(
 ) -> list[tuple[str, Any, str | None]]:
     """The run-time inputs in which a stored run's latest attempt differs from ``current``: each
     role, sorted, with its recorded and current SHA-256 (None where one side has no such role).
-    The one comparison of run-time inputs: the ``run`` command, training, rescoring and
-    ``confirm`` all use it.
 
-    Empty when the latest attempt records no ``run_inputs`` (an unrecorded run, reused as before),
-    when there is no record, or when its attempts cannot be read (:func:`attempts_problem`; the
-    callers that act on a record report that first). A recorded ``run_inputs`` that is not a
-    mapping differs in every current role. ``current`` may be a callable, called only when the
-    latest attempt records ``run_inputs``, so an unrecorded store costs no hashing.
+    Empty when the latest attempt records no ``run_inputs``, when there is no record, or when its
+    attempts cannot be read (:func:`attempts_problem`; the callers that act on a record report that
+    first). A recorded ``run_inputs`` that is not a mapping differs in every current role.
+    ``current`` may be a callable, called only when the latest attempt records ``run_inputs``, so an
+    unrecorded store costs no hashing.
     """
     if not record or attempts_problem(record) is not None:
         return []
@@ -591,10 +525,9 @@ def changed_run_inputs(
 def compare_run_inputs(
     recorded: Any, current: Mapping[str, str]
 ) -> list[tuple[str, Any, str | None]]:
-    """The roles in which two run-time input mappings differ, sorted, each with its recorded and
-    current SHA-256 (None where one side has no such role); a ``recorded`` that is not a mapping
-    differs in every current role. The comparison :func:`changed_run_inputs` makes of a stored
-    run, for a caller that holds two mappings (``confirm``'s two runs)."""
+    """The roles in which two run-time input mappings differ, as :func:`changed_run_inputs` returns
+    them, for a caller that holds two mappings; a ``recorded`` that is not a mapping differs in
+    every current role."""
     recorded = recorded if isinstance(recorded, Mapping) else {}
     return [
         (role, recorded.get(role), current.get(role))
@@ -627,16 +560,10 @@ def _tree_files_read(merged_input: Mapping[str, Any], spec: CalibrationSpec) -> 
 def prepare_inputs(spec: CalibrationSpec, hash_cache: Path | None = None) -> StoreInputs:
     """Read, hash and check every Mimic input of a command, before any run.
 
-    Every tree file the runs read (:func:`mimic_bench.capture.tree_files`) and the scale-factor list
-    are hashed into ``inputs_sha256`` (:func:`inputs_digest`), and the run-time inputs into
-    ``run_inputs`` (as :func:`run_time_inputs` hashes them, ``simulation_info.yaml`` read once for
-    both); each data file also joins ``files``, so the mid-command check covers it. With
-    ``hash_cache`` (the store's :data:`INPUTS_HASH_CACHE`, which the caller passes only while it
-    holds the store lock), a tree file whose resolved path, size and modification time the cache
-    holds is not read again, and the cache is rewritten atomically when a file had to be hashed; it
-    is the only file this writes, and a failure to write it is not fatal (the computed hashes are
-    used). Without it, nothing is written and every tree file is read. The store's lineage is read
-    (:func:`read_lineage`), never written.
+    The tree files and the scale-factor list are hashed into ``inputs_sha256``, and the run-time
+    inputs into ``run_inputs``; each data file also joins ``files``, so the mid-command check covers
+    it. With ``hash_cache`` (passed only while the caller holds the store lock), the cache is the
+    only file this writes. The store's lineage is read, never written.
 
     Args:
         spec: The loaded calibration spec.
@@ -644,12 +571,12 @@ def prepare_inputs(spec: CalibrationSpec, hash_cache: Path | None = None) -> Sto
 
     Raises:
         StoreError: If the executable is missing, a file cannot be read, the store's lineage is
-            refused, ``simulation_info.yaml`` cannot be parsed or repeats a key, the simulation's
-            ``input`` block is unreadable or names no scale-factor list, a tree file the runs read
-            is absent, or a tree file changed while it was hashed.
+            refused, ``simulation_info.yaml`` cannot be parsed or repeats a key, the
+            simulation's ``input`` block is unreadable or names no scale-factor list, a tree
+            file the runs read is absent, or a tree file changed while it was hashed.
         RunFileError: If the template cannot carry the spec's runs.
-        TreeLayoutError: If the run's ``tree_type`` is one whose tree files the bench cannot name
-            (:func:`mimic_bench.capture.tree_files`).
+        TreeLayoutError: If the run's ``tree_type`` is one whose tree files the bench cannot
+            name.
         CaptureError: If an ``input`` key the tree files are named from is missing or unusable.
         StatisticError: If Mimic's helpers cannot be imported.
     """
@@ -720,10 +647,9 @@ def prepare_inputs(spec: CalibrationSpec, hash_cache: Path | None = None) -> Sto
 
 
 def changed_store_inputs(inputs: StoreInputs) -> list[str]:
-    """The inputs that differ from what :func:`prepare_inputs` found: each hashed file whose
-    SHA-256 differs or that cannot be read (the executable at the launched path, through a
-    symlink), and the tree directory or each tree file whose resolved directory, size or
-    modification time differs (:func:`mimic_bench.capture.tree_state`)."""
+    """The inputs that differ from what :func:`prepare_inputs` found: each hashed file whose SHA-256
+    differs or that cannot be read, and the tree directory or each tree file whose resolved
+    directory, size or modification time differs."""
     changed = []
     for recorded in inputs.files.values():
         path = Path(recorded["path"])
@@ -745,10 +671,9 @@ def changed_store_inputs(inputs: StoreInputs) -> list[str]:
 
 
 def attempts_problem(record: Mapping[str, Any]) -> str | None:
-    """Why a readable record's ``attempts`` cannot be read, or None when they can: missing, not
-    a list, empty, or holding an entry that is not a mapping, has no string ``status`` or has
-    ``failures`` that are not a list of strings (the fields every reader of an attempt reads).
-    Every attempt is checked, not only the latest: the run executor reads them all."""
+    """Why a readable record's ``attempts`` cannot be read, or None when they can: missing, not a
+    list, empty, or holding an entry that is not a mapping, has no string ``status`` or has
+    ``failures`` that are not a list of strings. Every attempt is checked, not only the latest."""
     if "attempts" not in record:
         return "it has no attempts"
     attempts = record["attempts"]

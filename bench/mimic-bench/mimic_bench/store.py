@@ -1,161 +1,27 @@
 """The run store: one verified, reduced Mimic run per physical run key, reused across commands.
 
-The store lives at a calibration spec's ``store`` path. The ``run`` command
-(:func:`run_command`) builds a design set (:func:`mimic_bench.design.sobol_design`), or resolves
-a stored proposed set (:func:`stored_design`), turns each row into a run file, groups the rows by
-run key and makes sure each key has a verified run reduced under the spec's reducer set, running
-Mimic only where the store does not already hold one.
+This module holds the run keys, the records and the per-key rules. The lock, the manifest and the
+errors are in ``store_files``, the hashed inputs and the lineage in ``store_inputs``, the designs in
+``store_designs``. :func:`run_round` is the one run path: ``run`` (:func:`run_command`),
+``confirm``, ``adopt`` and the benchmark's rounds all call it. The README's run store section states
+the rules for the user; this docstring holds what the code cannot show.
 
-Run key. A physical run's key (:func:`run_key`) is the SHA-256 of a canonical JSON of the model,
-simulation, first and last tree file, ``SubSteps`` (the design row's, or the template's when the
-spec has no ``substeps``), the run file's parameter vector (every ``modules.parameters`` value as
-the run file writes it, a searched one as ``repr`` of its float), the SHA-256 of the whole run
-file's bytes with ``output.output_directory`` set to :data:`OUTPUT_PLACEHOLDER` (so the module
-pipeline, the snapshot list and every other key are covered), the executable's SHA-256 and
-``inputs_sha256``. The inert control is not in it (it reaches no run file). Adding a snapshot to
-any statistic changes ``output.snapshot_list`` and so re-keys every run: new output is needed for
-it. The executable's SHA-256 is the store's canonical one
-(:attr:`~mimic_bench.store_inputs.StoreInputs.executable_sha256`): the lineage's origin, whichever
-member binary runs (see :mod:`mimic_bench.store_inputs`). The first writing command of a store with
-no ``lineage.json`` writes it (:func:`ensure_lineage`); each new attempt records the binary that
-made it under ``executable_sha256``.
+A record, ``runs/<key>/record.json`` (:data:`RECORD_VERSION`), holds the key's fields, every
+attempt, the ``(set, row)`` pairs mapped to it, the reductions present and ``reduction_failures``.
+Its ``status`` is the latest attempt's, and the other top-level run fields (``verified``,
+``wall_time_s``, ``exit_status``, ``failures``, ``git_commit``, ``version``, ``hubble_h``,
+``box_size``) are copied from that attempt. ``verified`` means only that the checks of
+:func:`verify_stored_run` passed: a run can pass them and still be ``failed``, because its reduction
+failed, its executable's commit or version differed, or an input changed during it.
 
-Layout::
-
-    <store>/.lock                        held by one command at a time (host, PID, start time)
-    <store>/inputs-hash-cache.json       the tree files' SHA-256 by path, size and mtime (above)
-    <store>/lineage.json                 the binaries whose runs are one executable's
-                                         (mimic_bench.store_inputs); not in the manifest
-    <store>/adoptions/<trial>/           adopt's evidence runs, one trial store each
-                                         (mimic_bench.adopt); not in the manifest
-    <store>/manifest.sha256              every file under runs/ and designs/ (``shasum`` format)
-    <store>/designs/<set>.csv            the design rows (mimic_bench.design's columns)
-    <store>/designs/<set>.json           its provenance: seed, set index, size, scipy and numpy
-                                         (a proposed set's: kind, CSV SHA-256, the caller's
-                                         provenance; see store_proposed_design)
-    <store>/runs/<key>/run.yaml          the run file of the latest attempt
-    <store>/runs/<key>/mimic.log         its stdout and stderr
-    <store>/runs/<key>/record.json       the key's fields, every attempt (a new one with its
-                                         run_inputs and its binary's executable_sha256), the rows
-                                         mapped to it, the reductions present (see RECORD_VERSION)
-    <store>/runs/<key>/reductions/<reducer-set id>.json   NaN written as null; ``environment``
-                                         last (below)
-    <store>/output/<key>/                raw output while it is reduced; deleted after each run
-                                         or reduction unless a row of that command for the key
-                                         says keep
-
-A stored reduction is :func:`mimic_bench.reduction.reduction_json`'s text re-dumped with its own
-arguments and one key appended last, ``environment``: the record
-(:func:`mimic_bench.environment.environment`) of the process that reduced it (the bench's version,
-commit and local changes, the libraries', BLAS and LAPACK versions and the interpreter), so every
-other key's text is unchanged. It is provenance only: no command reads it, and neither the
-reducer-set identity (definitions and code) nor training (the ``statistics`` entries) depends on
-it. It is written each time the key is reduced; a reused reduction keeps its record. Because it
-describes the machine, two stores holding the same runs reduced on different machines (or under
-other library versions or bench states) have different ``manifest.sha256`` files: such a
-difference is not a difference of content.
-
-In ``record.json``, ``status`` is the latest attempt's. A reduction listed in ``reductions`` (with
-its file) is usable when the latest attempt's run passed: its status is ``verified``, or
-``failed`` only by a reduction (``failed_reduction`` set). A reduction is only ever written after
-Mimic's checks passed, so a later reducer set's failure on the same run does not undo it. The
-top-level ``verified``
-(copied from the latest attempt, as are ``wall_time_s``, ``exit_status``, ``failures``,
-``git_commit``, ``version``, ``hubble_h`` and ``box_size``) means only that the checks of
-:func:`verify_stored_run` passed; a run can pass them and still be ``failed`` (its reduction
-failed, its executable's commit or version differed, or an input changed during it). An attempt
-``failed`` only by its reduction names in ``failed_reduction`` the latest reducer-set identity
-whose reduction failed on it (a reduction of its kept output that fails later is recorded on it
-too, its failure appended); one later reduced from kept output under another identity is recorded
-``verified``, its earlier failures appended to the list ``recovered`` (``utc``, ``identity``,
-``failures``). ``failed_reduction`` stays on an attempt after it recovers (the recovering identity
-is in ``recovered[-1]``), so a reader checks ``status`` first. ``reduction_failures`` holds, per
-reducer-set identity, that identity's last reduction failure not since followed by a success under
-it (an entry is removed when that identity's reduction succeeds); it is not a complete history,
-and it decides nothing. ``output_kept`` says whether ``output/<key>/`` was kept.
-
-Rules, for each key a command needs:
-
-* a readable record whose latest attempt records ``run_inputs`` other than the current ones, and
-  of which any attempt passed (``verified``, or ``failed`` only by a reduction), is a failed key,
-  reported as ``run-time inputs changed:`` with each changed role and its recorded and
-  current SHA-256 (shortened), saying the stored run was made under other run-time inputs, so the
-  file must be restored or a new store used (its reductions were made under the superseded
-  inputs, and a reduction is not bound to the attempt that made it); the reason is also a command
-  error (one ``error: ...`` for the command, naming the first refused key and how many others
-  were refused, in :attr:`SetRun.errors`). The command looks for such keys among all it needs
-  before any run starts, so when there is one it runs nothing: no key is run or reduced (each
-  needing it is reported ``not run``, naming the first refused key), while stored keys are
-  still judged and reported (a design, its keep marks and a key's rows may still be written).
-  The command exits 2, and nothing is re-run, reduced or rewritten for the key, with or without
-  ``--retry-failed``. A key whose attempts all failed, were ``unverified`` or were ``interrupted``
-  holds no reduction, so changed inputs refuse it nothing: it follows the rules below (the
-  retry it needs after the broken input is fixed), and each re-run records the current inputs.
-  Every rule below applies to the other records;
-* a record whose latest attempt's run passed (``verified``, or ``failed`` only by a reduction,
-  under whatever identity) and that holds a reduction under the requested reducer set, with its
-  file, is reused, never re-run: a reduction failure under another identity does not undo it;
-* a key that failed for the command (:meth:`StoreCommand.failed_here`, judged from the latest
-  attempt only: it is ``failed``, and either by its run or with ``failed_reduction`` the
-  command's own reducer-set identity) is reported with that attempt's failures and skipped,
-  counted in the summary, and the command exits 2; a skipped key's record is left unchanged
-  (the command's rows are not added to it); only the ``--retry-failed`` flag (``retry_failed``)
-  re-runs it, as a new attempt under the same key;
-* a run whose latest attempt passed Mimic's checks (``verified``, or ``failed`` only because its
-  reduction under another reducer-set identity failed) and whose raw output was kept is verified
-  again (:func:`verify_stored_run`, with the stored exit status and the run file rebuilt as
-  :meth:`StoreCommand._run` builds it) and then reduced from the kept output under the command's
-  identity, with no new run; a kept output that fails that verification is re-run as a new
-  attempt. A reduction that fails is recorded on the latest attempt (``failed``,
-  ``failed_reduction`` the command's identity); a ``failed`` attempt whose reduction now succeeds
-  is recorded ``verified``, with what it failed on appended to ``recovered``;
-* a verified record without the requested reducer set and with no kept output is re-run as a new
-  attempt under the same key (``record.json`` keeps every attempt);
-* a record whose latest attempt is ``unverified`` or ``interrupted`` (or ``failed`` only by a
-  reduction under another identity, with no kept output) is reported and re-run, and a failing
-  re-run exits 2. A re-run that fails its checks is recorded by the previous attempt's status:
-  ``failed`` after an ``unverified`` or a run-failed attempt (``failed`` with no
-  ``failed_reduction``), ``unverified`` after an ``interrupted``, ``verified`` or
-  reduction-only ``failed`` attempt (a first failure of the run). A ``verified`` latest attempt
-  is never skipped, whatever ``reduction_failures`` holds from earlier attempts;
-* a readable record whose attempts cannot be read (``attempts`` missing, empty or not a list, or
-  an entry that is not a mapping, has no string ``status`` or has ``failures`` that are not a list
-  of strings; :func:`malformed_record`) is a failed key, reported as ``malformed run record:
-  <path>`` with the remedy (archive the record by hand), and the command exits 2; it is never
-  re-run, even with ``--retry-failed``, and its record is left byte-unchanged, since a new attempt
-  would append to, or overwrite, a history that cannot be read;
-* a ``record.json`` that exists but cannot be read (truncated, not JSON, not an object, another
-  key's, a directory, a dangling link, or an operating-system refusal: permission denied, a link
-  loop, a link below a regular file; decided by :func:`load_record`, the one lookup of each key a
-  command needs, made before any run starts) is a failed key, reported as
-  ``unreadable run record: <path>`` with the same remedy (archive the key's directory by hand),
-  and the command exits 2; it is never re-run, even with ``--retry-failed``, and nothing under the
-  key's directory is deleted or rewritten: records are written by temporary file and rename, so
-  a present record that cannot be read is corruption or a transient read error;
-* a key with no record is run; a leftover ``output/<key>/`` or a ``runs/<key>/`` without a
-  ``record.json`` (found absent by the command's one lookup of the key), from an interrupted run,
-  is removed before the key runs, never trusted.
-
-Each key is run at most once per command, by one worker, so two workers never write the same
-``output/<key>/``. A finished run is verified by :func:`verify_stored_run` (every check
-:func:`mimic_bench.capture.verify_run` makes, plus every declared snapshot's group), then reduced
-(:func:`mimic_bench.reduction.reduce_run`); a :class:`~mimic_bench.reducers.ReductionError` makes
-it a failed run. The git commit and version a run records in ``metadata/version_info.json`` must
-equal those of every other run of the same binary in the store (an attempt's ``executable_sha256``,
-or for an attempt without one, its key's, the origin's); a difference stops the command (exit 2).
-
-In-process entries. :func:`store_proposed_set` takes the lock, stores a proposed set, updates
-the manifest and releases the lock, for a caller that does not hold it. :func:`run_round` is the
-one way to run sets, on an already loaded spec (one built in memory with another box, say), under
-one lock: either one set resolved from the store (a spec set or a stored proposed set; the ``run``
-command, which :func:`run_command` calls after loading the spec, and ``confirm``), or several
-proposed sets given with their designs (the benchmark's rounds), which it checks before writing
-any and stores. It runs each distinct key once, by :class:`StoreCommand`'s per-key rules, and
-returns one :class:`SetRun` per set (:class:`RoundRun`): each design row's run key and each key's
-outcome (verified, reused, or failed with its reason) beside the exit status.
-
-Usage:
-    status = run_command(spec_path, repo_root, "design", workers=8, timeout_s=900.0, keep=None)
+A reduction listed in ``reductions`` is usable when the latest attempt passed (``verified``, or
+``failed`` only by a reduction). It is written only after Mimic's checks passed, so another reducer
+set's failure on the same run does not undo it. An attempt ``failed`` only by its reduction names in
+``failed_reduction`` the latest reducer-set identity whose reduction failed on it; the field stays
+after the attempt recovers, so a reader checks ``status`` first. An attempt later reduced from kept
+output under another identity is recorded ``verified``, its earlier failures appended to
+``recovered`` (``utc``, ``identity``, ``failures``). ``reduction_failures`` holds, per identity, its
+last failure not since followed by a success under it: not a history, and it decides nothing.
 """
 
 from __future__ import annotations
@@ -249,17 +115,16 @@ RECORD = "record.json"
 REDUCTIONS = "reductions"
 RECORD_VERSION = 2
 """The ``record.json`` layout version: 2 adds ``inputs_sha256`` to the key fields, and
-``failed_reduction`` and the ``recovered`` list to an attempt. An attempt's ``run_inputs``
-(:data:`RUN_INPUTS`) and ``executable_sha256`` (the binary that made it) are additive and leave the
-version unchanged."""
+``failed_reduction`` and ``recovered`` to an attempt. An attempt's ``run_inputs`` and
+``executable_sha256`` are additive and leave the version unchanged."""
 
 VERIFIED = "verified"
 UNVERIFIED = "unverified"
 FAILED = "failed"
 INTERRUPTED = "interrupted"
-"""An attempt's ``status``: ``verified`` (and reduced), ``unverified`` (a first failure),
-``failed`` (a failing re-run after an ``unverified`` or a run-failed attempt, a reduction error, a
-commit or version mismatch, or inputs changed during the run) or ``interrupted``."""
+"""An attempt's ``status``: ``verified`` (and reduced), ``unverified`` (a first failure), ``failed``
+(a failing re-run after an ``unverified`` or a run-failed attempt, a reduction error, a commit or
+version mismatch, or inputs changed during the run) or ``interrupted``."""
 
 EXIT_OK = 0
 EXIT_ERROR = 2
@@ -269,16 +134,13 @@ ACTIONS = ("reused", "reduced", "run", "failed", "skipped")
 
 
 class RunInputsChanged(PlannedKeysChanged):
-    """:func:`run_round` would read other run-time inputs than its caller requires
-    (``expected_run_inputs``): the run keys are unchanged, so the caller tells this stop from a
-    changed key by the class. Nothing was stored or run. Exit status 2."""
+    """:func:`run_round` would read other run-time inputs than its caller read; the keys are
+    unchanged."""
 
 
 class BinaryChanged(PlannedKeysChanged):
-    """:func:`run_round` would run another binary than its caller requires (its
-    ``expected_planned_with`` names ``binary_sha256``) while the run keys are unchanged: another
-    member of the store's lineage replaced the binary the caller started with. Nothing was stored
-    or run. Exit status 2."""
+    """:func:`run_round` would run another binary than its caller started with; the keys are
+    unchanged."""
 
 
 # Keys and run files.
@@ -286,15 +148,8 @@ class BinaryChanged(PlannedKeysChanged):
 
 @dataclass(frozen=True)
 class PlannedRun:
-    """One physical run a command needs: a key and the design rows that map to it.
-
-    Attributes:
-        key: The run key (:func:`run_key`).
-        fields: The fields the key hashes.
-        document: The run file with ``output.output_directory`` set to :data:`OUTPUT_PLACEHOLDER`.
-        rows: ``(set, row id)`` of every row of this command that maps to the key.
-        keep: True when any of those rows has ``keep`` 1.
-    """
+    """One physical run a command needs: its key, key fields, run file and the ``(set, row id)``
+    rows mapped to it; ``keep`` is true when any of those rows says keep."""
 
     key: str
     fields: dict[str, Any]
@@ -308,8 +163,9 @@ def key_fields(
 ) -> dict[str, Any]:
     """The fields a run key hashes, from a run file whose output directory is the placeholder.
 
-    ``substeps`` is the run file's ``SubSteps``: the design row's, or the template's when the spec
-    has no ``substeps``. ``inputs_sha256`` is :attr:`StoreInputs.inputs_sha256`.
+    The inert control is not among them, because it reaches no run file; a changed snapshot list
+    changes the run file and so re-keys every run. ``substeps`` is the run file's ``SubSteps``: the
+    design row's, or the template's when the spec has no ``substeps``.
 
     Raises:
         StoreError: If ``output.output_directory`` is not :data:`OUTPUT_PLACEHOLDER`.
@@ -344,12 +200,12 @@ RUN_FILE_FIELDS = (
     "parameters",
     "run_file_sha256",
 )
-"""The key fields a run file gives (:func:`key_fields` without the executable's and the inputs'
-hashes)."""
+"""The key fields a run file gives: :func:`key_fields` without the executable's and the inputs'
+hashes."""
 
 KEY_DIFFERS = "key"
-"""What :func:`differing_key_fields` names when every field agrees but the record's key is not
-the run key of its fields."""
+"""What :func:`differing_key_fields` names when every field agrees but the record's key is not the
+run key of its fields."""
 
 
 def differing_key_fields(
@@ -363,19 +219,17 @@ def differing_key_fields(
     executable_sha256: str | None = None,
     inputs_sha256: str | None = None,
 ) -> list[str]:
-    """The names of the key fields in which a stored run differs from the run the spec and
-    template plan for a design row, sorted; empty when the run is that one.
+    """The sorted names of the key fields in which a stored run differs from the run the spec and
+    template plan for a design row; empty when it is that run.
 
-    The run file is rebuilt as :func:`plan_runs` builds it (``parameter_values`` and ``substeps``
-    as :func:`row_parameters` and the design row give them) and its key fields compared with
+    The run file is rebuilt as :func:`plan_runs` builds it and its key fields compared with
     ``fields``, the record's. ``executable_sha256`` and ``inputs_sha256`` are what the run is
-    compared against; each left None is taken from ``fields``, so the run is not bound to it.
-    When every field agrees but ``key`` is not the run key of the rebuilt fields, the answer is
+    compared against; each left None is taken from ``fields``, so the run is not bound to it. When
+    every field agrees but ``key`` is not the run key of the rebuilt fields, the answer is
     :data:`KEY_DIFFERS`.
 
     Raises:
-        RunFileError: If the template cannot build the run file (see
-            :func:`~mimic_bench.runfile.build_calibration_run_file`).
+        RunFileError: If the template cannot build the run file.
     """
     document = build_calibration_run_file(
         template, spec, parameter_values, substeps, OUTPUT_PLACEHOLDER
@@ -407,10 +261,7 @@ def plan_runs(
     executable_sha256: str,
     inputs_sha256: str,
 ) -> list[PlannedRun]:
-    """Group a design's rows by run key, in the order each key first appears.
-
-    A spec without ``substeps`` has no SubSteps column; its run files keep the template's.
-    """
+    """Group a design's rows by run key, in the order each key first appears."""
     grouped: dict[str, PlannedRun] = {}
     for row in design.rows:
         substeps = None if spec.substeps is None else int(row.value(SUBSTEPS_COLUMN))
@@ -440,19 +291,11 @@ def verify_stored_run(
     run_bytes: bytes,
     template: Mapping[str, Any],
 ) -> Verification:
-    """Verify a finished run with every check :func:`mimic_bench.capture.verify_run` makes, and
-    every declared snapshot.
-
-    ``capture.verify_run`` checks the exit status, the parameter MD5 Mimic recorded against the
-    run file's bytes, ``RunProperties/Parameters`` (the template's names in order, each value the
-    run file's), ``ModelName`` and ``SimulationName`` against the run file's ``model.name`` and
-    ``simulation.name`` (so an executable built for another model or simulation fails),
-    ``FirstFile``, ``LastFile`` and ``SubSteps`` against the run file's, and the first declared
-    snapshot's group; each other snapshot of ``output.snapshot_list`` must have its group too.
+    """Verify a finished run: every check of :func:`mimic_bench.capture.verify_run`, and that each
+    other snapshot of ``output.snapshot_list`` has its group.
 
     Args:
-        output_directory: The run's output directory.
-        exit_status: Its exit status, or None when it did not finish.
+        exit_status: The run's exit status, or None when it did not finish.
         document: The run file as written.
         run_bytes: The run file's bytes.
         template: The template, whose ``modules.parameters`` names (in order) Mimic must record.
@@ -494,11 +337,10 @@ def verify_stored_run(
 
 
 def load_record(store: Path, key: str) -> tuple[dict | None, str | None]:
-    """A key's record and the reason it is unreadable: ``(record, None)`` for a readable one,
-    ``(None, None)`` only when looking up ``record.json`` itself, without following a link, reports
-    that it does not exist, and ``(None, reason)`` for anything else (a directory, a dangling
-    link, a file that cannot be read, is not JSON, is not an object or is another key's, or a
-    lookup that failed for another reason)."""
+    """A key's record and the reason it is unreadable: ``(record, None)``, ``(None, None)`` only
+    when looking up ``record.json`` itself, without following a link, reports that it does not
+    exist, and ``(None, reason)`` for anything else (a directory, a dangling link, a file that
+    cannot be read, is not JSON, is not an object or is another key's, or a lookup that failed)."""
     path = Path(store) / RUNS / key / RECORD
     try:
         path.lstat()
@@ -520,29 +362,26 @@ def load_record(store: Path, key: str) -> tuple[dict | None, str | None]:
 
 
 def read_record(store: Path, key: str) -> dict | None:
-    """A key's ``record.json``, or None when it is absent or cannot be read at all (not a file,
-    not JSON, not an object, or another key's). Callers that only want the record treat both as no
-    record; the ``run`` command tells them apart (:func:`load_record`): only an absent record
-    is a partial run, which it clears and runs (:meth:`StoreCommand._run`). A record it returns may
-    still hold attempts that cannot be read (:func:`malformed_record`), which is another case:
-    never cleared, never re-run."""
+    """A key's ``record.json``, or None when it is absent or cannot be read at all.
+
+    For a caller that treats both as no record; a record it returns may still hold attempts that
+    cannot be read (:func:`malformed_record`).
+    """
     return load_record(store, key)[0]
 
 
 UNREADABLE_RECORD = "unreadable run record"
-"""The reason a present ``record.json`` that cannot be read is a failed key
-(:func:`unreadable_record`)."""
+"""The reason a present ``record.json`` that cannot be read is a failed key."""
 
 
 def unreadable_record(store: Path, key: str, problem: str, *, relative: bool = False) -> str:
     """The failure reason of a key whose ``record.json`` exists but cannot be read, for the
-    ``problem`` :func:`load_record` gave. It starts ``unreadable run record: <path>`` and states
-    the remedy: records are written by temporary file and rename, so a present record that cannot
-    be read is corruption or a transient read error, and the key is never re-run (a new attempt
-    would overwrite it), even with ``--retry-failed``; the directory is archived by hand. A
-    problem that is an operating-system error adds that, if it was temporary, the command can be
-    run again, which judges the key by the usual rules. With ``relative`` the record is named
-    relative to the store, as :func:`malformed_record` names it."""
+    ``problem`` :func:`load_record` gave.
+
+    The key is never re-run (a new attempt would overwrite a record that may only be unreadable for
+    now), even with ``--retry-failed``; the reason states the remedy, archiving the directory by
+    hand. With ``relative`` the record is named relative to the store.
+    """
     path = (Path() if relative else Path(store)) / RUNS / key / RECORD
     temporary = (
         "; if the error was temporary, run the command again (the key is then judged by the "
@@ -558,20 +397,19 @@ def unreadable_record(store: Path, key: str, problem: str, *, relative: bool = F
 
 
 MALFORMED_RECORD = "malformed run record"
-"""The reason a readable record whose attempts cannot be read is a failed key
-(:func:`malformed_record`)."""
+"""The reason a readable record whose attempts cannot be read is a failed key."""
 
 
 def malformed_record(
     store: Path, key: str, record: Mapping[str, Any], *, relative: bool = False
 ) -> str | None:
     """The failure reason of a readable record whose attempts cannot be read
-    (:func:`attempts_problem`), or None when they can. The reason starts ``malformed run record:
-    <path>`` and states the remedy: such a key is a failed key wherever a record's attempts are
-    read, and never re-run, even with ``--retry-failed``, since a new attempt would append to (or
-    overwrite) a history that cannot be read; the record is archived by hand. With ``relative``
-    the record is named relative to the store (``runs/<key>/record.json``), so the reason is the
-    same however the store's path is spelled (for a hashed output: ``benchmark.json``)."""
+    (:func:`attempts_problem`), or None when they can.
+
+    The key is never re-run, even with ``--retry-failed``, since a new attempt would append to a
+    history that cannot be read; the reason states the remedy. With ``relative`` the record is named
+    relative to the store, so the reason is the same however the store's path is spelled.
+    """
     problem = attempts_problem(record)
     if problem is None:
         return None
@@ -583,8 +421,8 @@ def malformed_record(
 
 
 def latest_status(record: Mapping[str, Any] | None) -> str | None:
-    """The status of a record's latest attempt, or None when it has none or its attempts cannot
-    be read (:func:`attempts_problem`; the callers that act on a record check that first)."""
+    """The status of a record's latest attempt, or None when it has none or its attempts cannot be
+    read."""
     if not record or attempts_problem(record) is not None:
         return None
     return record["attempts"][-1]["status"]
@@ -640,19 +478,16 @@ def write_record(store: Path, record: dict[str, Any]) -> None:
 
 def recorded_executables(store: Path) -> dict[str, int]:
     """Each executable SHA-256 the store's readable records carry
-    (``key_fields.executable_sha256``), with its count of runs. A store with no ``runs/`` has
-    none. An entry of ``runs/`` positively known to be no run is skipped: one whose name is
-    hidden (``.DS_Store``, say), or one whose type, found with ``stat``, is not a directory; a
-    run directory without ``record.json`` (:func:`load_record` finds it absent), or a record that
-    gives no executable, counts for nothing. Every other unreadable state refuses, so a store is
-    never read as empty because it could not be read.
+    (``key_fields.executable_sha256``), with its count of runs.
+
+    A store with no ``runs/`` has none. An entry of ``runs/`` positively known to be no run is
+    skipped: a hidden name, or one that ``stat`` finds not a directory; a run directory without
+    ``record.json``, or a record that gives no executable, counts for nothing. Every other
+    unreadable state refuses, so a store is never read as empty because it could not be read.
 
     Raises:
-        StoreError: Naming ``runs/``, if it exists but cannot be listed (a dangling link, a file,
-            a refused read); naming the entry, if its type cannot be established (a refused or
-            failed ``stat``, a dangling link); or naming the record, if one exists but cannot be
-            read (:func:`unreadable_record`): what the store's runs were made by cannot then be
-            established.
+        StoreError: Naming ``runs/``, an entry whose type cannot be established, or a record
+            that exists but cannot be read.
     """
     counts: dict[str, int] = {}
     runs = Path(store) / RUNS
@@ -697,17 +532,16 @@ def inferred_origin(
     adopting: bool = False,
     counts: Mapping[str, int] | None = None,
 ) -> str:
-    """The origin a store without a lineage takes (:func:`recorded_executables`, or ``counts``
-    when the caller has already read them); writes nothing.
+    """The origin a store without a lineage takes; writes nothing. ``counts`` are
+    :func:`recorded_executables`', when the caller has read them.
 
-    No recorded executable (no record) gives the binary. Exactly one gives that executable when it
-    is the binary, or with ``adopting`` (``adopt`` admitting the binary to its runs) whatever the
-    binary is.
+    No recorded executable gives the binary. Exactly one gives that executable when it is the
+    binary, or, with ``adopting`` (``adopt`` admitting the binary to its runs), whatever the binary
+    is.
 
     Raises:
-        StoreError: If a record cannot be read (naming it), if the records carry more than one
-            executable (naming each with its count of runs), or if the one they carry is not the
-            binary and ``adopting`` is False (naming both and ``adopt``).
+        StoreError: If a record cannot be read, the records carry more than one executable, or
+            the one they carry is not the binary and ``adopting`` is False.
     """
     counts = recorded_executables(store) if counts is None else counts
     if not counts:
@@ -729,12 +563,10 @@ def inferred_origin(
 
 def ensure_lineage(store: Path, binary_sha256: str, *, report: Callable[[str], None]) -> Lineage:
     """The store's lineage, written first when it has none: its one member the origin
-    :func:`inferred_origin` gives (reported as ``store lineage: origin <12 digits>``). The caller
-    holds the store lock and has written no design or run.
+    :func:`inferred_origin` gives. The caller holds the store lock and has written no design or run.
 
     Raises:
-        StoreError: If the lineage is refused (:func:`~mimic_bench.store_inputs.read_lineage`)
-            or no origin can be inferred; nothing is written.
+        StoreError: If the lineage is refused or no origin can be inferred; nothing is written.
     """
     lineage = read_lineage(store)
     if lineage is not None:
@@ -751,14 +583,7 @@ def ensure_lineage(store: Path, binary_sha256: str, *, report: Callable[[str], N
 
 @dataclass
 class Outcome:
-    """What a command did with one key.
-
-    Attributes:
-        key: The run key.
-        action: One of :data:`ACTIONS`: ``reused``, ``reduced`` (from kept output), ``run``,
-            ``failed`` or ``skipped`` (it failed before and ``--retry-failed`` was not given).
-        messages: What to report.
-    """
+    """What a command did with one key: an action from :data:`ACTIONS` and its messages."""
 
     key: str
     action: str
@@ -766,7 +591,8 @@ class Outcome:
 
 
 class StoreCommand:
-    """One ``run`` command over a locked store: plan, run, verify, reduce and record each key."""
+    """One ``run`` command over a locked store: classify, then run, verify, reduce and record each
+    key."""
 
     def __init__(
         self,
@@ -826,19 +652,13 @@ class StoreCommand:
 
     def classify(self, planned: Sequence[PlannedRun]) -> None:
         """Before any key is dispatched, read each distinct planned key's record once
-        (:func:`load_record`): absent, unreadable with its reason, or readable (its attempts
-        readable or not, :func:`malformed_record`). :meth:`process` acts on what this read and
-        reads no record itself; the store lock is held, so no other command writes one, and each
-        key is processed by one worker.
+        (:func:`load_record`).
 
-        A readable record whose latest attempt records other run-time inputs than the command's
-        and of which any attempt passed (:meth:`_refused_run_inputs`) refuses its key and halts
-        the runner (:meth:`_halt`), so that no key is run or reduced when the command will exit 2
-        on such a key, whatever order the keys are processed in. The refusal is one command error:
-        the first refused key's reason, naming that key and how many others were refused. The
-        keys are then processed as usual: each refused key is reported with its own changed roles,
-        each key that needs a run or a reduction is reported ``not run``, and stored keys are
-        judged and reported.
+        :meth:`process` acts on what this read and reads no record itself; the store lock is held,
+        so no other command writes one. A key refused for changed run-time inputs
+        (:meth:`_refused_run_inputs`) halts the runner, so that no key is run or reduced whatever
+        order the keys are processed in; the refusal is one command error naming the first refused
+        key and how many others.
         """
         for key in dict.fromkeys(entry.key for entry in planned):
             record, problem = load_record(self.store, key)
@@ -854,13 +674,10 @@ class StoreCommand:
             self._halt(f"{self._refused[first]}; refused: run key {first}{more}")
 
     def failed_here(self, record: Mapping[str, Any]) -> bool:
-        """Whether a key failed for this command, judged from its latest attempt only: that
-        attempt is ``failed`` and either failed by its run (``failed_reduction`` is None) or its
-        ``failed_reduction`` is the command's reducer-set identity. An ``unverified``,
-        ``interrupted`` or ``verified`` latest attempt, and one ``failed`` only by a reduction
-        under another identity, are not failures here; the record-wide ``reduction_failures``
-        map is never consulted. A record whose attempts cannot be read (:func:`malformed_record`)
-        is a failure here."""
+        """Whether a key failed for this command, judged from its latest attempt only: that attempt
+        is ``failed`` and either by its run (``failed_reduction`` is None) or by a reduction under
+        the command's reducer-set identity. A record whose attempts cannot be read is a failure
+        here."""
         if attempts_problem(record) is not None:
             return True
         attempt = record["attempts"][-1]
@@ -871,8 +688,8 @@ class StoreCommand:
 
     @staticmethod
     def _attempt_passed(attempt: Mapping[str, Any]) -> bool:
-        """Whether an attempt passed Mimic's checks and every other check of the run:
-        ``verified``, or ``failed`` only because its reduction failed."""
+        """Whether an attempt passed Mimic's checks: ``verified``, or ``failed`` only because its
+        reduction failed."""
         status = attempt.get("status")
         return status == VERIFIED or (
             status == FAILED and attempt.get("failed_reduction") is not None
@@ -880,37 +697,29 @@ class StoreCommand:
 
     @staticmethod
     def _run_passed(record: Mapping[str, Any]) -> bool:
-        """Whether the latest attempt passed (:meth:`_attempt_passed`). A record whose attempts
-        cannot be read (:func:`malformed_record`) did not pass."""
+        """Whether the latest attempt passed; a record whose attempts cannot be read did not."""
         if attempts_problem(record) is not None:
             return False
         return StoreCommand._attempt_passed(record["attempts"][-1])
 
     def _refused_run_inputs(self, record: Mapping[str, Any]) -> list[tuple[str, Any, str | None]]:
-        """The changed run-time inputs (:func:`changed_run_inputs`) that refuse a key: those of a
-        record with any attempt that passed, whose reductions were made under the superseded
-        inputs. A key whose attempts all failed, were unverified or were interrupted holds no
-        reduction: it is judged by the status rules, and its re-run records the current inputs."""
+        """The changed run-time inputs that refuse a key: those of a record with any attempt that
+        passed, whose reductions were made under the superseded inputs. A key none of whose attempts
+        passed holds no reduction and is judged by the status rules."""
         changes = changed_run_inputs(record, self.inputs.run_inputs)
         if changes and any(self._attempt_passed(attempt) for attempt in record["attempts"]):
             return changes
         return []
 
     def process(self, planned: PlannedRun) -> Outcome:
-        """Bring one key to a verified run reduced under the command's reducer set, acting on
-        the key's record as :meth:`classify` read it (called first, for every planned key).
+        """Bring one key to a verified run reduced under the command's reducer set, acting on the
+        record :meth:`classify` read.
 
-        A key whose ``record.json`` is absent is a partial run, cleared and run (:meth:`_run`). A
-        ``record.json`` that exists but cannot be read (:func:`unreadable_record`) is a failed key,
-        reported with its reason, never re-run (with ``--retry-failed`` too) and left, with the
-        rest of the key's directory, unchanged. A readable record whose attempts cannot be read
-        (:func:`malformed_record`) is a failed key, reported with its reason, never re-run (with
-        ``--retry-failed`` too) and left byte-unchanged: a new attempt would append to, or
-        overwrite, a history that cannot be read. A key :meth:`classify` refused for changed
-        run-time inputs is a failed key, naming each changed role, never re-run, reduced or
-        rewritten (with ``--retry-failed`` too); its reason is already one of the command's errors
-        (``fatal``, so :attr:`SetRun.errors` names it). Every other record is judged by the rules
-        that follow."""
+        The rules are the README's *Reuse*. A key whose record is unreadable or malformed, or that
+        :meth:`classify` refused for changed run-time inputs, is a failed key: reported with its
+        reason, never re-run or reduced (with ``--retry-failed`` too) and left unchanged. A record
+        absent is a partial run, cleared and run.
+        """
         record, problem = self._found.pop(planned.key)
         if problem is not None:
             self.manifest.touch_run(planned.key)  # its listed files are inspected again
@@ -977,7 +786,12 @@ class StoreCommand:
         return self.store / RUNS / key / REDUCTIONS / f"{self.identity}.json"
 
     def _reduce(self, planned: PlannedRun, output: Path, record: dict) -> str | None:
-        """Reduce a run's output under the command's reducer set; return an error or None."""
+        """Reduce a run's output under the command's reducer set; return an error or None.
+
+        The reduction file is :func:`~mimic_bench.reduction.reduction_json`'s text re-dumped with
+        one key appended last, ``environment``, so every other key's text is unchanged. It is
+        provenance only: nothing reads it back and no identity depends on it.
+        """
         try:
             master = output / f"{get_path(planned.document, OUTPUT_FILENAME_PATH)}.hdf5"
             reduction = reduce_run(self.spec, output, read_run_info(master))
@@ -1002,25 +816,19 @@ class StoreCommand:
         return None
 
     def _stored_run_file(self, planned: PlannedRun, output: Path) -> tuple[dict, bytes]:
-        """The key's run file as :meth:`_run` writes it: the planned document with only the
-        output directory changed, dumped by the alias-free dumper."""
+        """The key's run file as :meth:`_run` writes it: the planned document with only the output
+        directory changed."""
         document = copy.deepcopy(planned.document)
         document["output"]["output_directory"] = str(output.resolve())
         return document, dump_calibration_run_file(document).encode("utf-8")
 
     def _reduce_kept(self, planned: PlannedRun, record: dict) -> Outcome:
         """Verify a kept output again and reduce it under the command's reducer set, with no new
-        run; then keep the output only when a row of this command marks the key keep.
+        run; keep the output only when a row of this command marks the key keep.
 
-        The kept output is verified (:func:`verify_stored_run`) with the latest attempt's exit
-        status and the run file rebuilt as :meth:`_run` writes it; one that fails is re-run as a
-        new attempt. A reduction that fails is recorded on the latest attempt (``failed``,
-        ``failed_reduction`` the command's identity, the failure appended to ``failures``). A
-        latest attempt ``failed`` only by a reduction under another identity whose reduction now
-        succeeds is recorded ``verified``, its earlier failures appended to ``recovered``. A
-        halted runner (a signal or a fatal check) leaves the kept output and its
-        record untouched, as is a record whose attempts cannot be read (:func:`malformed_record`;
-        the key failed)."""
+        A kept output that fails verification is re-run as a new attempt. A halted runner leaves the
+        output and the record untouched.
+        """
         malformed = malformed_record(self.store, planned.key, record)
         if malformed is not None:
             return Outcome(planned.key, "failed", [f"{planned.key}: {malformed}"])
@@ -1066,15 +874,11 @@ class StoreCommand:
         return Outcome(planned.key, "reduced")
 
     def _run(self, planned: PlannedRun, record: dict | None, reason: str | None) -> Outcome:
-        """Run Mimic for a key as a new attempt, then verify, check, reduce and record it. The
-        attempt records the binary's SHA-256 under ``executable_sha256`` and the command's run-time
-        inputs under ``run_inputs``.
+        """Run Mimic for a key as a new attempt, then verify, check, reduce and record it.
 
-        ``record`` None is a key whose ``record.json`` the command's one lookup
-        (:meth:`classify`, under the store lock) found absent: a leftover run directory is cleared
-        first. A record given here has readable attempts: :meth:`process` has already reported a
-        record whose attempts cannot be read (:func:`malformed_record`) failed, and every record
-        that reaches this function comes through it."""
+        ``record`` None is a key whose ``record.json`` :meth:`classify` found absent: a leftover run
+        directory is cleared first. A record given here has readable attempts.
+        """
         key = planned.key
         messages = [f"{key}: {reason}"] if reason else []
         if self.runner.reason is not None:
@@ -1179,8 +983,12 @@ class StoreCommand:
         return self._finish(record, planned, attempt, output, keep_output, messages)
 
     def _check_build(self, planned: PlannedRun, verification: Verification) -> str | None:
-        """Compare a run's commit and version with the store's other runs of its binary (two
-        member binaries of the lineage may report different commits)."""
+        """Compare a run's commit and version with the store's other runs of its binary; a
+        difference halts the command (exit 2).
+
+        Two member binaries of the lineage may report different commits, so the comparison is per
+        binary.
+        """
         executable = self.inputs.binary_sha256
         reported = (verification.commit, verification.version)
         with self._lock:
@@ -1207,9 +1015,8 @@ class StoreCommand:
         keep_output: bool,
         messages: list[str],
     ) -> Outcome:
-        """Record an attempt and delete or keep the raw output. A record
-        whose attempts cannot be read (:func:`malformed_record`) is left unchanged, the key
-        failed."""
+        """Record an attempt and delete or keep the raw output; a record whose attempts cannot be
+        read is left unchanged, the key failed."""
         if record.get("attempts") != [] and attempts_problem(record) is not None:
             malformed = malformed_record(self.store, planned.key, record)
             return Outcome(planned.key, "failed", [*messages, f"{planned.key}: {malformed}"])
@@ -1229,15 +1036,15 @@ class StoreCommand:
 
 
 def report_held_fixed(spec: CalibrationSpec, report: Callable[[str], None]) -> None:
-    """Report every run-file key the spec holds at the template's value (``held_fixed``)."""
+    """Report every run-file key the spec holds at the template's value."""
     report(f"held fixed at the template's values: {len(spec.held_fixed)} key(s)")
     for held in spec.held_fixed:
         report(f"  {held.key} = {held.value!r} ({held.reason})")
 
 
 def check_run_arguments(workers: int, timeout_s: float, keep: int | None) -> None:
-    """Refuse an unusable worker count, timeout or keep count (exit 2, a usage mistake); a caller
-    that runs a set later (``confirm``) checks its arguments with it before storing anything.
+    """Refuse an unusable worker count, timeout or keep count; a caller that runs a set later checks
+    its arguments with it before storing anything.
 
     Raises:
         StoreError: Naming the option and the value.
@@ -1263,42 +1070,23 @@ def run_command(
 ) -> int:
     """Run the ``run`` command: make every row of a design set a verified, reduced stored run.
 
-    The spec's ``held_fixed`` keys (held at the template's values) are reported first.
-
-    SIGINT and SIGTERM, handled while this runs in the main thread (installed before the store
-    lock is taken, and the previous handlers restored after it is released), halt the runner and
-    kill the running Mimic process groups; the command then records what it has and exits 2.
+    The spec's ``held_fixed`` keys are reported first. The rest is :func:`run_round` for the one
+    set, whose docstring holds the signal handling and the refusals.
 
     Args:
-        spec_path: The calibration spec.
-        repo_root: The Mimic checkout the spec is loaded against and whose ``./mimic`` runs.
         set_name: The design set to run: one of the spec's, or a stored proposed set.
-        workers: Runs at once.
-        timeout_s: Seconds one run may take.
-        keep: Mark the first ``keep`` rows of the set ``keep`` (raw output kept after reduction);
-            None leaves the stored marks.
-        retry_failed: Re-run, as a new attempt, each key that failed for the command
-            (:meth:`StoreCommand.failed_here`) instead of reporting and skipping it.
-        report: Where progress lines and the final counts go.
+        keep: Mark the first ``keep`` rows of the set ``keep`` (raw output kept after
+            reduction); None leaves the stored marks.
 
     Returns:
-        0 when every row of the set has a verified run reduced under the spec's reducer set; 2
-        otherwise (a failed run or reduction, a failed key skipped without ``retry_failed``, an
-        input changed during the command, a commit or version mismatch, an interruption).
+        :data:`EXIT_OK` when every row has a verified run reduced under the spec's reducer set,
+            else :data:`EXIT_ERROR`.
 
     Raises:
-        CalibrationSpecError, MetadataError: If the spec or its metadata is refused.
-        ExtensionError: If an extension file the spec names, or a component it registers, is
-            refused while the spec is loaded.
-        SobolDesignError: If the set's name does not match :data:`SET_NAME_PATTERN` (refused
-            before any file is written), the set is neither the spec's nor a stored proposed set,
-            the stored design differs from the rebuilt one, or a proposed set is refused by
-            :func:`stored_design`.
-        StoreLockedError: If the store is locked.
-        TreeLayoutError: If the run's ``tree_type`` is one whose tree files the bench cannot
-            name.
-        StoreError, RunFileError, CaptureError, StatisticError: If a check before the first run
-            fails or an argument is unusable.
+        CalibrationSpecError, MetadataError, ExtensionError: If the spec, its metadata or an
+            extension it names is refused.
+        SobolDesignError, StoreLockedError, TreeLayoutError, StoreError, RunFileError,
+            CaptureError, StatisticError: As :func:`run_round`.
     """
     check_run_arguments(workers, timeout_s, keep)
     spec = load_calibration_spec(Path(spec_path), Path(repo_root))
@@ -1316,18 +1104,14 @@ def run_command(
 KEY_VERIFIED = "verified"
 KEY_REUSED = "reused"
 KEY_FAILED = "failed"
-"""A key's outcome in a :class:`SetRun`: run (or reduced from kept output) and verified now,
-reused from the store, or failed (failed now, or skipped as failed before)."""
+"""A key's outcome in a :class:`SetRun`: run (or reduced from kept output) and verified now, reused
+from the store, or failed (failed now, or skipped as failed before)."""
 
 
 @dataclass(frozen=True)
 class KeyOutcome:
-    """What :func:`run_round` did with one run key.
-
-    Attributes:
-        outcome: :data:`KEY_VERIFIED`, :data:`KEY_REUSED` or :data:`KEY_FAILED`.
-        reason: Why it failed (the command's messages for the key), or None.
-    """
+    """What :func:`run_round` did with one run key: :data:`KEY_VERIFIED`, :data:`KEY_REUSED` or
+    :data:`KEY_FAILED`, and the failure's reason (the command's messages for the key), or None."""
 
     outcome: str
     reason: str | None = None
@@ -1335,19 +1119,10 @@ class KeyOutcome:
 
 @dataclass(frozen=True)
 class SetRun:
-    """What :func:`run_round` did with one of its sets (:attr:`RoundRun.sets`).
-
-    Attributes:
-        status: The ``run`` command's exit status (:data:`EXIT_OK` or :data:`EXIT_ERROR`).
-        rows: Each design row's id with its run key, in the design's order.
-        keys: Each key's :class:`KeyOutcome`.
-        interrupted: Whether SIGINT or SIGTERM halted the command.
-        errors: The command's fatal errors (an input changed during it, a commit or version
-            mismatch, a stored run made under other run-time inputs), each reported as
-            ``error: ...``.
-        planned_with: What the command planned its run keys with: ``executable_sha256``,
-            ``inputs_sha256`` and ``reducer_set_identity``.
-    """
+    """What :func:`run_round` did with one of its sets (:attr:`RoundRun.sets`): its exit status,
+    each design row's id with its run key, each key's :class:`KeyOutcome`, whether a signal
+    interrupted the command, the command's fatal errors (each reported as ``error: ...``) and what
+    it planned its run keys with."""
 
     status: int
     rows: tuple[tuple[str, str], ...]
@@ -1371,14 +1146,8 @@ _KEY_OUTCOMES = {
 
 
 class RoundSetError(SobolDesignError):
-    """A set of a round that :func:`run_round` refuses before writing anything: the refusal
-    :func:`check_proposed_set` raised for it (its message unchanged, the original exception as
-    ``__cause__``), a name the round already holds, exactly or but for case, or a set given
-    without a design in a round of several sets.
-
-    Attributes:
-        set_name: The refused set's name, as the caller gave it.
-    """
+    """A set of a round that :func:`run_round` refuses before writing anything; ``set_name`` is the
+    refused set's name."""
 
     def __init__(self, set_name: Any, message: str) -> None:
         """A refusal of the round's set ``set_name``."""
@@ -1388,19 +1157,13 @@ class RoundSetError(SobolDesignError):
 
 @dataclass(frozen=True)
 class RoundSet:
-    """One set of a round (:func:`run_round`).
+    """One set of a round (:func:`run_round`): its name, its design, the provenance of the design's
+    points and ``keep``.
 
-    Attributes:
-        name: The set's name (:func:`check_set_name`; with a design, the rules of
-            :func:`check_proposed_set` too).
-        design: Its design (:func:`~mimic_bench.design.proposed_design`), stored as a proposed
-            set before it is run; None runs the set as the store resolves it
-            (:func:`store_design`: a spec set, rebuilt and compared, or a stored proposed set),
-            which only a round of this one set may do.
-        provenance: Where a design's points came from, as a JSON-writable mapping
-            (:func:`store_proposed_design`); None without a design.
-        keep: Mark the first ``keep`` rows of the set ``keep`` (raw output kept after reduction),
-            as ``run --keep`` does; None leaves the stored marks.
+    A set with a ``design`` is stored as a proposed set before it runs. One without is run as the
+    store resolves it (:func:`store_design`: a spec set, or a stored proposed set), which only a
+    round of that one set may do. ``keep`` marks the first ``keep`` rows keep, as ``run --keep``
+    does; None leaves the stored marks.
     """
 
     name: str
@@ -1414,20 +1177,13 @@ class RoundRun:
     """What :func:`run_round` returns.
 
     Attributes:
-        status: The round's aggregate status: :data:`EXIT_ERROR` when any key of the round failed
-            (failed now, or skipped as failed before), a fatal error stopped it or a signal
-            interrupted it; :data:`EXIT_OK` otherwise.
-        sets: Per set, by name in the caller's order, what the round did with it
-            (:class:`SetRun`), with the shared-key rule of :func:`run_round`.
-        keys: Each distinct key of the round, in canonical order (the order of first appearance
-            over the sets, then the rows), with its outcome in the first set that maps to it; for
-            printing.
-        interrupted: Whether SIGINT or SIGTERM halted the round.
-        errors: The round's fatal errors (as :attr:`SetRun.errors`).
-        planned_with: What the round planned its run keys with (as :attr:`SetRun.planned_with`).
+        status: :data:`EXIT_ERROR` when any key of the round failed (failed now, or skipped as
+            failed before), a fatal error stopped it or a signal interrupted it; :data:`EXIT_OK`
+            otherwise.
+        keys: Each distinct key of the round, in canonical order, with its outcome in the first
+            set that maps to it.
         started: The keys whose run the round started and that passed, in canonical order: the
-            keys the final ``run N`` line counts (a reused key, one reduced from kept output and a
-            failed one are not among them).
+            keys the final ``run N`` line counts.
     """
 
     status: int
@@ -1451,117 +1207,73 @@ def run_round(
     expected_run_inputs: Mapping[str, str] | None = None,
     report: Callable[[str], None] = print,
 ) -> RoundRun:
-    """Run sets under one store lock: one set resolved from the store (the ``run`` command and
-    ``confirm``), or the proposed sets of one round, stored first (the benchmark's rounds).
+    """Run sets under one store lock: one set resolved from the store (``run``, ``confirm``), or the
+    proposed sets of one round, stored first (the benchmark's rounds).
 
-    ``sets`` are in the caller's canonical order. A set without a design is resolved from the
-    store and may only be run alone: in a round of several sets it is refused, as
-    :class:`RoundSetError` naming it, and its name is checked (:func:`check_set_name`); both
-    before anything is written, the store directory included. Then, with the lock held (taken
-    here and released before returning; the caller must not hold it; SIGINT and SIGTERM are
-    handled as :func:`run_command` describes, the handlers installed before the lock is taken and
-    restored after it is released):
+    ``sets`` are in the caller's canonical order. The lock is taken here and released before
+    returning, so the caller must not hold it. SIGINT and SIGTERM halt the runner and kill the
+    running Mimic process groups (the handlers are installed before the lock is taken and restored
+    after it is released, in the main thread only); the round then records what it has and its
+    status is :data:`EXIT_ERROR`. Before anything is written, a set without a design given in a
+    round of several sets, or whose name does not match the pattern, is refused. With the lock held:
 
     0. **Guard.** The inputs are prepared and hashed, and a store without a lineage gets one
-       (:func:`ensure_lineage`). With ``expected_planned_with`` (the ``executable_sha256``,
-       ``inputs_sha256`` and ``reducer_set_identity`` a caller requires, as
-       :attr:`SetRun.planned_with` reports them, and optionally ``binary_sha256``, the binary's
-       own SHA-256, which :attr:`SetRun.planned_with` does not hold), any that differs raises
-       :class:`PlannedKeysChanged` (:class:`BinaryChanged` when only the binary differs); with
-       ``expected_run_inputs`` (the run-time inputs a caller read, :attr:`StoreInputs.run_inputs`),
-       run-time inputs that differ (:func:`compare_run_inputs`) raise :class:`RunInputsChanged`,
-       naming each changed role, so no run is made under inputs the caller did not read. Either
-       is raised before any set is stored or any key run; None checks nothing.
+       (:func:`ensure_lineage`). ``expected_planned_with`` (``executable_sha256``, ``inputs_sha256``
+       and ``reducer_set_identity``, as :attr:`SetRun.planned_with` reports them, and optionally
+       ``binary_sha256``, the binary's own) must equal what the round plans with, else
+       :class:`PlannedKeysChanged` (:class:`BinaryChanged` when only the binary differs).
+       ``expected_run_inputs`` must equal the current run-time inputs, else
+       :class:`RunInputsChanged` names each changed role. Either is raised before any set is stored
+       or any key run; None checks nothing.
     1. **Check.** Every set given with a design is checked by :func:`check_proposed_set`, writing
-       nothing. A refusal of any set (a different set already stored under its name, say)
-       refuses the whole round before anything is written, as :class:`RoundSetError` (a
-       :class:`~mimic_bench.design.SobolDesignError`) naming the set in ``set_name``. So is a
-       name given twice in the round, or twice but for case (one file on a case-insensitive
-       filesystem).
-    2. **Store.** Each set given with a design is stored by :func:`store_proposed_design` (every
-       rule its own; a set already stored identically writes nothing).
-    3. **Run.** Each set is resolved (:func:`store_design`, which marks a set's first ``keep``
-       rows) and its rows planned (:func:`plan_runs`). Each distinct key's record is read once
-       (:meth:`StoreCommand.classify`), and a key refused for changed run-time inputs halts the
-       runner before any run starts. Each distinct key of the round is then processed once, by
-       :class:`StoreCommand`'s per-key rules, in one pool of ``workers`` threads, submitted in
-       canonical order (the order of first appearance over the sets, then the rows). A key's
-       record gets every ``(set, row)`` of the round that maps to it; its raw output is kept
-       when a row of the first set mapping to it says keep, as a run of the sets one after
-       another keeps it.
-    4. **Manifest.** Once the sets are checked, the manifest is updated once
-       (:meth:`StoreManifest.update`), when the round ends, however it ends: every key the round
-       wrote is listed, with the design files.
+       nothing. A refusal of any set refuses the whole round as :class:`RoundSetError`, as does a
+       name given twice, exactly or but for case.
+    2. **Store.** Each set given with a design is stored by :func:`store_proposed_design`.
+    3. **Run.** Each set is resolved (:func:`store_design`) and its rows planned
+       (:func:`plan_runs`). Each distinct key's record is read once (:meth:`StoreCommand.classify`),
+       and each distinct key is then processed once, by :class:`StoreCommand`'s per-key rules, in
+       one pool of ``workers`` threads, submitted in canonical order (the order of first appearance
+       over the sets, then the rows). A key's record gets every ``(set, row)`` of the round that
+       maps to it; its raw output is kept when a row of the first set that maps to it says keep.
+    4. **Manifest.** The manifest is updated once (:meth:`StoreManifest.update`), when the round
+       ends, however it ends.
 
-    With ``retry_failed`` each key that failed for the command (:meth:`StoreCommand.failed_here`)
-    is re-run as a new attempt instead of skipped. With ``reuse_failures`` every key whose latest
-    attempt failed (``unverified``, or ``failed`` for this command) is reused as a failure with
-    its stored reason and never re-run, so a caller that reruns sees the same outcome (the default
-    is the ``run`` command's behaviour: an ``unverified`` key is re-run).
+    With ``retry_failed`` each key that failed for the command (:meth:`StoreCommand.failed_here`) is
+    re-run as a new attempt instead of skipped. With ``reuse_failures`` every key whose latest
+    attempt failed is reused as a failure with its stored reason and never re-run, so a caller that
+    reruns sees the same outcome.
 
-    So, for every key that does not fail, the records written and each set's :class:`SetRun`
-    equal those of rounds of one set each, called set by set in the same order (with the same
-    ``reuse_failures``). A key shared by several sets is reported, in the first set that maps to
-    it, as it was processed, and in each later set as reused (or failed).
+    For every key that does not fail, the records written and each set's :class:`SetRun` equal those
+    of rounds of one set each, called set by set in the same order. A key shared by several sets is
+    reported, in the first set that maps to it, as it was processed, and in each later set as reused
+    (or failed). The difference is a shared key that fails in the round: it is processed once, and
+    each later set reports it failed with the first set's reason, where set by set a later set might
+    re-run it (without ``reuse_failures``) or add its own rows.
 
-    The differences are confined to a shared key that fails in the round. In every case it is
-    processed once here, and each later set reports it failed with the first set's reason. How the
-    set-by-set calls differ depends on how it failed:
-
-    * Its run failed (Mimic's exit status, a failed check, a timeout), recorded ``unverified``.
-      Here its record's ``rows`` are every ``(set, row)`` of the round that maps to it. Set by
-      set, a later set with ``reuse_failures`` (the benchmark's setting) reuses the failure without
-      running it or adding its rows, so the record lists the first set's rows only and the reason
-      ends ``reused as a failure, not re-run``; without ``reuse_failures`` it re-runs the key as a
-      further attempt, adding its own rows and reporting that re-run's failure (a failing re-run is
-      recorded ``failed``, and is then skipped as below by any set after it).
-    * It is recorded ``failed`` (:meth:`StoreCommand.failed_here`): its reduction under the round's
-      reducer set failed (``failed_reduction``), or its run failed again after an earlier run
-      failure, or its commit or version differed, or an input changed during it (the last two
-      also stop the round). Here, too, its record's ``rows`` are the round's every
-      ``(set, row)``. Set by set, a later set skips it as failed under either
-      ``reuse_failures``, adding no rows (the record lists the first set's rows only), its reason
-      ending ``skipped, --retry-failed re-runs it``.
-    * A Python exception was raised while it was processed. Whatever its processing wrote stands,
-      usually no record, so no rows. Set by set, a later set would process it again.
-
-    A key that had failed before the round and is skipped, or reused as a failure, is processed
-    without a new attempt and adds no rows, here as set by set.
-
-    A key that fails (or a Python exception raised while processing it) fails only its rows: it
-    is :data:`KEY_FAILED` in each set mapping to it, not in ``errors``, and the round goes on;
-    the exception is a key refused because its stored run was made under other run-time inputs,
-    which is also a fatal error, found among the round's keys before any run starts, so the
-    round runs or reduces no key. A set's ``status`` is :data:`EXIT_OK` unless one of its keys
-    failed, or the round has a fatal error or was interrupted; the round's own ``status`` is
-    :data:`EXIT_ERROR` when any key failed. A fatal error (an input changed during the round, a
-    commit or version mismatch, a stored run made under other run-time inputs) is in every set's
-    ``errors``.
+    A key that fails, or whose processing raises a Python exception, fails only its rows: it is
+    :data:`KEY_FAILED` in each set that maps to it, not in ``errors``, and the round goes on. The
+    exception is a key refused because its stored run was made under other run-time inputs, which is
+    also a fatal error, found before any run starts, so the round runs or reduces no key. A fatal
+    error (an input changed during the round, a commit or version mismatch, such a refused key) is
+    in every set's ``errors``. A set's ``status`` is :data:`EXIT_OK` unless one of its keys failed
+    or the round has a fatal error or was interrupted.
 
     Args:
-        spec: The loaded calibration spec, whose ``store`` is used (one built in memory with
-            another box, say).
-        sets: The round's sets, in canonical order.
-        workers: Runs at once.
-        timeout_s: Seconds one run may take.
-        retry_failed: Re-run each key that failed for the command (above).
-        reuse_failures: Reuse each key whose latest attempt failed as a failure (above).
-        expected_planned_with: What the caller requires the run keys to be planned with, or None.
+        spec: The loaded calibration spec, whose ``store`` is used.
+        expected_planned_with: What the caller requires the run keys to be planned with, or
+            None.
         expected_run_inputs: The run-time inputs the caller read, or None.
-        report: Where progress lines and the final counts go.
 
     Returns:
         The round's results (:class:`RoundRun`).
 
     Raises:
-        RoundSetError: If a set is refused (above); nothing is written.
-        SobolDesignError: If a set without a design has a name that does not match
-            :data:`SET_NAME_PATTERN` (nothing is written), is neither the spec's nor a stored
-            proposed set, or its stored design differs from the rebuilt one or is refused by
-            :func:`stored_design`.
-        PlannedKeysChanged: If ``expected_planned_with`` differs (:class:`BinaryChanged` when
-            only ``binary_sha256`` does); nothing is stored or run.
-        RunInputsChanged: If ``expected_run_inputs`` differs; nothing is stored or run.
+        RoundSetError: If a set is refused; nothing is written.
+        SobolDesignError: If a set without a design has a name outside
+            :data:`~mimic_bench.store_designs.SET_NAME_PATTERN` (nothing is written), is neither
+            the spec's nor a stored proposed set, or its stored design differs from the rebuilt
+            one.
+        PlannedKeysChanged, RunInputsChanged: As step 0; nothing is stored or run.
         StoreLockedError: If the store is locked.
         StoreError, TreeLayoutError, RunFileError, CaptureError, StatisticError: If a check
             before the first run fails or an argument is unusable, no lineage origin can be
@@ -1662,12 +1374,12 @@ def _check_round(spec: CalibrationSpec, sets: Sequence[RoundSet]) -> None:
 def _plan_round(
     spec: CalibrationSpec, inputs: StoreInputs, designs: Sequence[SobolDesign]
 ) -> tuple[list[tuple[SobolDesign, list[PlannedRun]]], list[PlannedRun], dict[str, str]]:
-    """Plan a round's rows (:func:`plan_runs`, set by set): each set with its own plan, the
-    round's distinct keys in canonical order, and the first set that maps to each key.
+    """Plan a round's rows set by set: each set with its own plan, the round's distinct keys in
+    canonical order, and the first set that maps to each key.
 
-    A round key's rows are every ``(set, row)`` of the round that maps to it, in canonical order;
-    its ``keep`` is the first such set's, since a set-by-set run keeps or deletes a key's raw
-    output when that set processes it, and a later set only reuses the reduction.
+    A round key's rows are every ``(set, row)`` of the round that maps to it; its ``keep`` is the
+    first such set's, as a set-by-set run keeps or deletes a key's raw output when that set
+    processes it.
     """
     per_set = []
     merged: dict[str, PlannedRun] = {}
@@ -1706,9 +1418,9 @@ def _round_locked(
     tuple[str, ...],
     dict[str, str],
 ]:
-    """The body of :func:`run_round`, with the store locked: each set's design and plan, the
-    round's distinct keys, each key's first set, each key's outcome, the fatal errors and what
-    the keys were planned with."""
+    """The body of :func:`run_round`, with the store locked: each set's design and plan, the round's
+    distinct keys, each key's first set and outcome, the fatal errors and what the keys were planned
+    with."""
     report_held_fixed(spec, report)
     inputs = prepare_inputs(spec, spec.store / INPUTS_HASH_CACHE)
     inputs = replace(

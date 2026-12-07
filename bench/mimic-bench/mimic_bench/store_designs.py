@@ -1,24 +1,15 @@
 """The designs the store holds: provenance, set names, proposed sets and their checks.
 
-A design set's name must match :data:`SET_NAME_PATTERN` in full (one path component of ASCII
-letters, digits, ``.``, ``_`` and ``-``, starting with a letter or digit, at most 64 characters);
-any other name is refused before any file is written.
+Besides the spec's own Sobol sets, the store holds *proposed* sets: rows at points an analysis chose
+(:func:`mimic_bench.design.proposed_design`), stored once by :func:`store_proposed_design` and never
+overwritten. Every reader of a stored set goes through :func:`stored_design`.
 
-Proposed sets. Besides the spec's own Sobol sets, the store holds *proposed* sets: rows at points
-an analysis chose (:func:`mimic_bench.design.proposed_design`), stored once by
-:func:`store_proposed_design` and never overwritten. Every reader of a stored set (the ``run``
-command, :func:`mimic_bench.training.training_data`, ``emulate --validate``) goes through one
-resolver, :func:`stored_design`: a spec set is rebuilt and compared with its stored CSV; any other
-name must be a stored proposed set whose CSV still hashes as recorded and whose every row the
-current spec maps from its unit coordinates to the stored values, bit for bit.
-
-Design mappings. A set's ``<set>.json`` records its design mapping
-(:data:`mimic_bench.design.MAPPINGS`) as ``mapping`` when it is not 1, so a mapping-1 file is
-byte for byte what the store wrote before mappings were versioned; :func:`recorded_mapping` reads
-it, and every reader rebuilds or recomputes a stored set under its own mapping, so a stored set
-keeps its run keys. A new set takes :data:`mimic_bench.design.MAPPING_VERSION`, and its JSON is
-written before its CSV, so an interrupted store never leaves a mapping-2 CSV without its JSON (a
-CSV alone is read as mapping 1); the next store call writes the CSV a JSON left alone records.
+A set's ``<set>.json`` records its design mapping (:data:`mimic_bench.design.MAPPINGS`) as
+``mapping`` only when it is not 1, so a mapping-1 file is byte for byte what the store wrote before
+mappings were versioned (:func:`recorded_mapping` reads it). Every reader rebuilds a stored set
+under its own mapping, so it keeps its run keys. A new set takes
+:data:`mimic_bench.design.MAPPING_VERSION` and its JSON is written before its CSV, so an interrupted
+store never leaves a mapping-2 CSV without its JSON (a CSV alone reads as mapping 1).
 """
 
 from __future__ import annotations
@@ -62,17 +53,16 @@ from mimic_bench.store_files import (
 )
 
 SET_NAME_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
-"""What a design set's name must match in full (``re.fullmatch``): it names files in
-``designs/``. The ASCII-only class excludes newlines, control characters and Unicode
-normalization variants."""
+"""What a design set's name must match in full (``re.fullmatch``): it names files in ``designs/``.
+The ASCII-only class excludes newlines, control characters and Unicode normalization variants."""
 
 
 # The design in the store.
 
 
 def design_provenance(spec: CalibrationSpec, set_name: str, mapping: int = 1) -> dict[str, Any]:
-    """A design set's provenance: seed, set index, size, the scipy and numpy that built it, and
-    its design mapping when it is not 1."""
+    """A spec set's ``<set>.json``: seed, set index, size, the scipy and numpy that built it, and
+    its mapping when not 1."""
     index = [entry.name for entry in spec.design.sets].index(set_name)
     provenance = {
         "set": set_name,
@@ -89,13 +79,13 @@ def design_provenance(spec: CalibrationSpec, set_name: str, mapping: int = 1) ->
 
 
 def recorded_mapping(store: Path, set_name: str) -> int | None:
-    """The design mapping a stored set records: the ``mapping`` of ``designs/<set>.json`` (1 when
-    it has none, or cannot be read: each reader refuses an unreadable file itself), 1 when only
-    the CSV is stored, and None when neither is.
+    """The design mapping a stored set records: the ``mapping`` of ``designs/<set>.json``; 1 when it
+    has none, cannot be read (each reader refuses an unreadable file itself) or only the CSV is
+    stored; None when neither is stored.
 
     Raises:
-        SobolDesignError: If the JSON records a mapping that is not one of
-            :data:`~mimic_bench.design.MAPPINGS` as an ``int``, naming ``mapping``.
+        SobolDesignError: Naming ``mapping``, if the JSON records one that is not an ``int`` in
+            :data:`~mimic_bench.design.MAPPINGS`.
     """
     directory = Path(store) / DESIGNS
     json_path = directory / f"{set_name}.json"
@@ -116,8 +106,8 @@ def recorded_mapping(store: Path, set_name: str) -> int | None:
 
 
 def _provenance_problem(json_path: Path) -> str:
-    """For a refusal of a stored spec set: when its ``<set>.json`` is absent or unreadable, the
-    clause saying so (the set was then read as design mapping 1), else ``""``."""
+    """For a refusal of a stored spec set: the clause saying its ``<set>.json`` is absent or
+    unreadable (so the set was read as mapping 1), else ``""``."""
     try:
         record = json.loads(json_path.read_text())
     except FileNotFoundError:
@@ -161,13 +151,12 @@ PROPOSED = "proposed"
 
 
 class SpecSetNotStoredError(SobolDesignError):
-    """A spec set whose design the store does not hold, or holds different from the one the spec
-    builds (:func:`stored_design`); a reader may report it as its own refusal."""
+    """A spec set whose design the store does not hold, or holds different from the spec's."""
 
 
 def _refuse_case_variant(store: Path, set_name: str) -> None:
     """Refuse a set name that differs only in case from a set stored in ``store``: a
-    case-insensitive filesystem (macOS's default) would give both one file."""
+    case-insensitive filesystem would give both one file."""
     directory = Path(store) / DESIGNS
     if not directory.is_dir():
         return
@@ -192,12 +181,10 @@ def _keep_zero_bytes(design: SobolDesign) -> bytes:
 def _check_proposed_rows(spec: CalibrationSpec, design: SobolDesign, where: str) -> None:
     """Refuse a proposed design the current spec does not map to, bit for bit.
 
-    The columns must be :func:`~mimic_bench.design.sobol_columns`'s, the rows at least one, the
-    row ids ``<set>-NNNN`` in order, every unit coordinate in [0, 1], and every row's cells equal,
-    written as the CSV writes them (so bit for bit), to those
-    :func:`~mimic_bench.design.proposed_cells` computes under the spec and the design's own mapping
-    from the row's searched ``u_*`` columns, its ``u_SubSteps_drawn`` and its inert unit
-    coordinate.
+    The columns must be :func:`~mimic_bench.design.sobol_columns`'s, the rows at least one, the row
+    ids ``<set>-NNNN`` in order, every unit coordinate in [0, 1], and every row's cells equal,
+    written as the CSV writes them, to those :func:`~mimic_bench.design.proposed_cells` computes
+    under the design's own mapping.
 
     Raises:
         SobolDesignError: Naming ``where``, the row and the first column that differs.
@@ -238,8 +225,8 @@ def _check_proposed_rows(spec: CalibrationSpec, design: SobolDesign, where: str)
 
 
 def _refuse_non_string_keys(document: Any, where: str) -> None:
-    """Refuse a mapping key that is not a string, at any depth of ``document``: ``json.dumps``
-    would write an integer, float, bool or ``None`` key silently as a string.
+    """Refuse a mapping key that is not a string, at any depth: ``json.dumps`` would write one
+    silently as a string.
 
     Raises:
         SobolDesignError: Naming ``where`` and the key.
@@ -259,13 +246,13 @@ def _refuse_non_string_keys(document: Any, where: str) -> None:
 def _proposed_record(
     spec: CalibrationSpec, design: SobolDesign, provenance: Mapping[str, Any]
 ) -> dict[str, Any]:
-    """A proposed set's ``<set>.json``: kind, set, size, the keep-0 CSV's SHA-256, the spec's
-    source and design seed, the caller's provenance (canonical JSON), the numpy and scipy
-    versions, and the design's mapping when it is not 1.
+    """A proposed set's ``<set>.json``: kind, set, size, the keep-0 CSV's SHA-256, the spec's source
+    and design seed, the caller's provenance (as canonical JSON), the numpy and scipy versions, and
+    the mapping when not 1.
 
     Raises:
-        SobolDesignError: If ``provenance`` is not a mapping that canonical JSON can write (string
-            keys at every depth, no NaN or infinity, only JSON types).
+        SobolDesignError: If ``provenance`` is not a mapping that canonical JSON can write
+            (string keys at every depth, no NaN or infinity, only JSON types).
     """
     if not isinstance(provenance, Mapping):
         raise SobolDesignError(
@@ -297,21 +284,15 @@ def _proposed_record(
 
 
 def stored_design(spec: CalibrationSpec, store: Path, set_name: str) -> SobolDesign:
-    """Resolve a stored design set: the one reader of ``<store>/designs/<set>.csv``.
+    """Resolve a stored design set: the one reader of ``<store>/designs/<set>.csv``. Read only; the
+    caller holds the store lock.
 
-    A spec set is rebuilt (:func:`~mimic_bench.design.sobol_design`) under its recorded mapping
-    (:func:`recorded_mapping`) and its stored CSV must equal it in every column but ``keep``. Any
-    other name must be a stored proposed set: its ``<set>.json`` says ``kind: proposed``; its CSV
-    is in the form the store writes, and with every ``keep`` 0 has the recorded SHA-256 (so
-    ``run --keep`` may change ``keep`` and nothing else); and the current spec maps every row's
-    unit coordinates to its stored values bit for bit (:func:`_check_proposed_rows`, under the
-    set's recorded mapping), so a spec whose ranges or scales changed after the set was stored is
-    refused, as a changed spec set is. Read only; the caller holds the store lock.
-
-    Args:
-        spec: The loaded calibration spec.
-        store: The run store (normally ``spec.store``).
-        set_name: A spec set's or a stored proposed set's name.
+    A spec set is rebuilt under its recorded mapping and its stored CSV must equal it in every
+    column but ``keep``. Any other name must be a stored proposed set: its ``<set>.json`` says
+    ``kind: proposed``; its CSV is in the form the store writes and, with every ``keep`` 0, has the
+    recorded SHA-256 (so ``run --keep`` may change ``keep`` and nothing else); and the current spec
+    maps every row's unit coordinates to its stored values bit for bit, so a spec whose ranges or
+    scales changed after the set was stored is refused, as a changed spec set is.
 
     Returns:
         The stored design, with its stored ``keep`` marks and its recorded mapping.
@@ -320,9 +301,8 @@ def stored_design(spec: CalibrationSpec, store: Path, set_name: str) -> SobolDes
         SpecSetNotStoredError: If a spec set's design is not stored or differs from the rebuilt
             one.
         SobolDesignError: If the name does not match :data:`SET_NAME_PATTERN`, a spec set's CSV
-            cannot be parsed or its columns collide, the set records an unknown mapping, or the
-            name is neither a spec set nor a stored proposed set that passes every check above;
-            the message names the reason.
+            cannot be parsed, the set records an unknown mapping, or the name is neither a spec
+            set nor a stored proposed set that passes every check above.
     """
     check_set_name(spec, set_name)
     directory = Path(store) / DESIGNS
@@ -380,11 +360,9 @@ def stored_design(spec: CalibrationSpec, store: Path, set_name: str) -> SobolDes
 
 def check_proposed_name(spec: CalibrationSpec, set_name: str) -> None:
     """Refuse a name a proposed set cannot be stored under, writing nothing: one outside
-    :data:`SET_NAME_PATTERN` (:func:`check_set_name`), a spec set's name or one differing from a
-    spec set's only in case (:func:`~mimic_bench.design.refuse_spec_set_name`), or one differing
-    only in case from a set stored in the spec's store (a case-insensitive filesystem would give
-    both one file). The name refusals of :func:`check_proposed_set`, for a caller that has no
-    design yet (a wave's names, checked before its region is computed).
+    :data:`SET_NAME_PATTERN`, a spec set's or one differing from it only in case, or one differing
+    only in case from a stored set. For a caller that has no design yet (a wave's names, checked
+    before its region is computed).
 
     Raises:
         SobolDesignError: Naming the rule.
@@ -396,15 +374,10 @@ def check_proposed_name(spec: CalibrationSpec, set_name: str) -> None:
 
 @dataclass(frozen=True)
 class ProposedSetCheck:
-    """What :func:`check_proposed_set` found for a proposed set it accepts.
-
-    Attributes:
-        record: The ``<set>.json`` the set is stored with (:func:`_proposed_record`).
-        stored: The set already stored under the name with its JSON, equal to the new one but for
-            ``keep`` (nothing is to be written), or None.
-        left: A CSV left without its JSON (an interrupted store), in the form the store writes and
-            equal to the new set but for ``keep`` (only the JSON is to be written), or None.
-    """
+    """What :func:`check_proposed_set` found for an accepted proposed set: the record to write,
+    ``stored`` (the set already stored under the name, equal to the new one but for ``keep``, so
+    nothing is to be written) or ``left`` (a CSV left without its JSON, so only the JSON is to be
+    written), each None when it does not apply."""
 
     record: dict[str, Any]
     stored: SobolDesign | None
@@ -417,17 +390,16 @@ def check_proposed_set(
     design: SobolDesign,
     provenance: Mapping[str, Any],
 ) -> ProposedSetCheck:
-    """Every refusal :func:`store_proposed_design` applies to a proposed set, writing nothing (the
-    caller holds the store lock): the name (:func:`check_proposed_name`, and the design's own
-    name), the rows (:func:`_check_proposed_rows`: the ones the spec maps their unit coordinates
-    to, bit for bit), the provenance (:func:`_proposed_record`: a mapping canonical JSON can
-    write), and a set already stored under the name: accepted only when its CSV equals the new
-    one but for ``keep``; a CSV left without its JSON (read as mapping 1) only when it is also in
-    the form the store writes and the new set is mapping 1 too; a JSON left without its CSV only
-    when it records the new set's kind, mapping and keep-0 SHA-256 (the CSV is then to be
-    written). The one home of these rules: the store and a wave's
-    check before either of its sets is stored (:func:`mimic_bench.region.check_storable`) both call
-    it.
+    """Every refusal :func:`store_proposed_design` applies to a proposed set, writing nothing; the
+    caller holds the store lock. The one home of these rules: the store and a wave's pre-check
+    (:func:`mimic_bench.region.check_storable`) both call it.
+
+    The name (:func:`check_proposed_name`, and the design's own), the rows
+    (:func:`_check_proposed_rows`) and the provenance (:func:`_proposed_record`) must pass. A set
+    already stored under the name is accepted only when its CSV equals the new one but for ``keep``.
+    A CSV left without its JSON (read as mapping 1) is accepted only when it is also in the form the
+    store writes and the new set is mapping 1 too; a JSON left without its CSV only when it records
+    the new set's kind, mapping and keep-0 SHA-256.
 
     Returns:
         The record to write, and the set already stored or the CSV left without its JSON.
@@ -503,37 +475,18 @@ def store_proposed_design(
     provenance: Mapping[str, Any],
     report: Callable[[str], None],
 ) -> SobolDesign:
-    """Store a proposed design set in ``<store>/designs/`` (the caller holds the store lock).
+    """Store a proposed design set in ``<store>/designs/``: ``<set>.json`` first, then
+    ``<set>.csv``. The caller holds the store lock and writes the manifest.
 
-    Writes ``<set>.json`` (:func:`_proposed_record`: ``kind: proposed``, the SHA-256 of the CSV
-    with every ``keep`` 0, the spec's source and design seed, ``provenance`` as canonical JSON (the
-    caller records there the file and SHA-256 the points were drawn from, the seed given to
-    :func:`~mimic_bench.design.proposed_design` and the settings), the numpy and scipy versions,
-    and the design's mapping when it is not 1), then ``<set>.csv``
-    (:func:`~mimic_bench.design.sobol_design_text`'s bytes). Every refusal is
-    :func:`check_proposed_set`'s, made before anything is written: the design must be the one the
-    spec maps its unit coordinates to (:func:`_check_proposed_rows`); a set already stored under
-    the name is accepted only when its CSV bytes equal the new ones but for ``keep``, and nothing
-    is written; otherwise it is refused: a proposed set is never overwritten.
-    A CSV left without its JSON (an interrupted store before mappings were versioned, read as
-    mapping 1) is completed only when it is in the form the store writes, the new set is mapping 1
-    and equals it but for ``keep``; a JSON left without its CSV only when it records the new set's
-    kind, mapping and keep-0 SHA-256; otherwise it is refused and nothing is written. The store's
-    manifest is the caller's to write.
-
-    Args:
-        spec: The loaded calibration spec, whose ``store`` receives the set.
-        set_name: The set's name: :data:`SET_NAME_PATTERN`, not a spec set's, not differing only
-            in case from a spec set's or a stored set's, and the design's own.
-        design: The proposed design (:func:`~mimic_bench.design.proposed_design`).
-        provenance: Where the points came from, as a JSON-writable mapping.
-        report: Where the line saying what was done goes.
+    Every refusal is :func:`check_proposed_set`'s, made before anything is written; a set already
+    stored identically writes nothing, and a proposed set is never overwritten. ``provenance`` is
+    where the caller records the file, SHA-256, seed and settings the points came from.
 
     Returns:
         The stored design (the one already stored, with its ``keep`` marks, when it was).
 
     Raises:
-        SobolDesignError: If any rule above refuses the set or its provenance.
+        SobolDesignError: If :func:`check_proposed_set` refuses the set or its provenance.
     """
     checked = check_proposed_set(spec, set_name, design, provenance)
     if checked.stored is not None:
@@ -561,11 +514,9 @@ def store_proposed_set(
     provenance: Mapping[str, Any],
     report: Callable[[str], None],
 ) -> SobolDesign:
-    """Take the store lock, store a proposed set (:func:`store_proposed_design`, every rule and
-    refusal its own), update the store's manifest, and release the lock.
-
-    For a caller that does not hold the lock (``confirm``, which then runs the set through
-    :func:`run_round`, taking the lock again). The store directory is created when absent.
+    """Take the store lock, store a proposed set (:func:`store_proposed_design`), update the
+    manifest, and release the lock; for a caller that does not hold the lock (``confirm``). The
+    store directory is created when absent.
 
     Raises:
         StoreLockedError: If the store is locked.
@@ -576,7 +527,7 @@ def store_proposed_set(
         manifest = StoreManifest(spec.store)
         try:
             stored = store_proposed_design(spec, set_name, design, provenance, report)
-        except BaseException:  # its files may be written: listed, as the run bodies list theirs
+        except BaseException:  # its files may be written: listed
             manifest.update_after_error(report)
             raise
         manifest.update(designs=True, report=report)
@@ -584,14 +535,13 @@ def store_proposed_set(
 
 
 DESIGN_IDENTITY_SKIPS = ("scipy", "numpy", "rebuilt_with")
-"""The fields of a spec set's ``<set>.json`` that do not identify its design (the libraries that
-built and rebuilt it)."""
+"""The fields of a spec set's ``<set>.json`` that do not identify its design: the libraries that
+built and rebuilt it."""
 
 
 def _refuse_other_pending_provenance(json_path: Path, provenance: Mapping[str, Any]) -> None:
-    """Refuse a spec set's ``<set>.json`` left without its CSV (an interrupted store) that does not
-    describe the design being stored: every field but :data:`DESIGN_IDENTITY_SKIPS` (set, seed,
-    design seed, set index, size and mapping) must be the new provenance's.
+    """Refuse a spec set's ``<set>.json`` left without its CSV that does not describe the design
+    being stored: every field but :data:`DESIGN_IDENTITY_SKIPS` must be the new provenance's.
 
     Raises:
         SobolDesignError: Naming the file and the fields that differ, or an unreadable file.
@@ -615,26 +565,22 @@ def store_design(
 ) -> SobolDesign:
     """Build a set's design and bring ``<store>/designs/<set>.csv`` and ``.json`` up to date.
 
-    A spec set is rebuilt under its recorded mapping (:func:`recorded_mapping`; a set not yet
-    stored takes :data:`~mimic_bench.design.MAPPING_VERSION`). A stored design must equal the
-    rebuilt one exactly in every column but ``keep``; then ``keep`` is the stored one, or, with
-    ``keep`` given, 1 on the first ``keep`` rows only, and the CSV is rewritten when that changes
-    it. The provenance file records the seed, set index, size, the scipy and numpy versions that
-    built the stored design and its mapping when it is not 1, and is written before a new CSV; a
-    JSON left without its CSV is completed only when it describes the design being stored
-    (:func:`_refuse_other_pending_provenance`). A later command run with other versions, whose
-    rebuilt design is still equal, is recorded in it and not refused.
+    A spec set is rebuilt under its recorded mapping (a set not yet stored takes
+    :data:`~mimic_bench.design.MAPPING_VERSION`); a stored design must equal the rebuilt one in
+    every column but ``keep``. Then ``keep`` is the stored one or, when given, 1 on the first
+    ``keep`` rows only, and the CSV is rewritten when that changes it. The JSON is written before a
+    new CSV; a JSON left without its CSV is completed only when it describes the design being
+    stored. A later command run with other library versions, whose rebuilt design is still equal,
+    records them in the JSON and is not refused.
 
-    A name that is not one of the spec's sets must be a stored proposed set, which is resolved
-    (:func:`stored_design`) rather than rebuilt; with ``keep`` given only its ``keep`` column is
-    rewritten, and its ``.json`` is left as stored.
+    A name that is not one of the spec's sets must be a stored proposed set, resolved by
+    :func:`stored_design`; with ``keep`` given only its ``keep`` column is rewritten.
 
     Raises:
-        SobolDesignError: If the set's name does not match :data:`SET_NAME_PATTERN`
-            (:func:`check_set_name`), differs only in case from a stored set's (a
-            case-insensitive filesystem, such as macOS's default, would give both one file), the
-            set is unknown, the stored design differs from the rebuilt one, or a proposed set is
-            refused by :func:`stored_design`, or the set records an unknown mapping.
+        SobolDesignError: If the name does not match :data:`SET_NAME_PATTERN`, differs only in
+            case from a stored set's, is unknown, the stored design differs from the rebuilt
+            one, a proposed set is refused by :func:`stored_design`, or the set records an
+            unknown mapping.
     """
     check_set_name(spec, set_name)
     directory = spec.store / DESIGNS

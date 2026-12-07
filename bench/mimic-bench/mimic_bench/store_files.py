@@ -1,24 +1,7 @@
 """Store filesystem primitives: the lock, the manifest, atomic writes and the errors.
 
-The lowest module of the store: it imports no other store module (``store_inputs``,
-``store_designs`` and ``store`` import it). Every module reads the clock as
-``store_files._utc_now()``, by attribute, so a test patches it in one place.
-
-The manifest (:class:`StoreManifest`) is updated once per storing step, when the step ends,
-however it ends (temp file and rename): once per command for ``run``, once per round for the
-benchmark, and once for each proposed set or region wave stored on its own (so ``confirm``, which
-stores its set and then runs it, updates it twice). The lines under each key the step wrote, and
-under ``designs/``, are recomputed, and every other line is kept as it was. A file present that
-cannot be read is left out, counted and reported in one line, and never fails the command. When
-``manifest.sha256`` is absent, unreadable or malformed, the step rebuilds it from every file under
-``runs/`` and ``designs/``. It is not verified when a command starts: a key's directory edited or
-archived by hand keeps its old lines until a command writes under that key, and a command killed,
-or whose manifest write failed, leaves it behind; removing ``manifest.sha256`` makes the next
-command that writes to the store rebuild it in full.
-
-A command holds ``<store>/.lock``, created with ``O_EXCL``, and removes it when it ends, interrupted
-or not. An existing lock refuses the command (:class:`StoreLockedError`); a stale lock, left only
-by a crash or SIGKILL, is never removed by the instrument.
+The lowest module of the store: it imports no other store module. Every store module reads the clock
+as ``store_files._utc_now()``, by attribute, so a test patches it in one place.
 """
 
 from __future__ import annotations
@@ -40,7 +23,7 @@ LOCK_NAME = ".lock"
 RUNS = "runs"
 DESIGNS = "designs"
 MANIFEST = "manifest.sha256"
-"""The store manifest's name: the format ``shasum -a 256 -c`` reads from inside the store."""
+"""The manifest's name: the format ``shasum -a 256 -c`` reads from inside the store."""
 
 
 class StoreLockedError(ValueError):
@@ -48,14 +31,12 @@ class StoreLockedError(ValueError):
 
 
 class StoreError(RuntimeError):
-    """A command that cannot start or must stop: a failed check of the trees, executable,
-    template, simulation metadata or helpers, or an unusable argument. Exit status 2."""
+    """A store command that cannot start or must stop on a failed check or an unusable argument;
+    exit status 2."""
 
 
 class PlannedKeysChanged(StoreError):
-    """:func:`run_round` would plan its run keys with another executable, inputs or reducer set
-    than its caller requires (``expected_planned_with``); nothing was stored or run. Exit status
-    2."""
+    """The run keys would be planned with another executable, inputs or reducer set than asked."""
 
 
 def _utc_now() -> str:
@@ -78,8 +59,7 @@ def write_atomic(path: Path, data: bytes) -> None:
 
 
 _write_atomic = write_atomic
-"""The name this module's own writes, and the other modules that import it, use for
-:func:`write_atomic`."""
+"""The name this module and its importers use for :func:`write_atomic`."""
 
 
 def _write_json(path: Path, document: Any) -> None:
@@ -91,10 +71,12 @@ def _write_json(path: Path, document: Any) -> None:
 
 
 class StoreLock:
-    """``<store>/.lock``, created with ``O_EXCL``; a context manager that removes it on exit.
+    """``<store>/.lock``, created with ``O_EXCL``; a context manager that removes it on exit,
+    interrupted or not.
 
-    The file holds the host, PID and start time. An existing file refuses the lock: it is either
-    another command's or a stale one left by a crash or SIGKILL, which only a person may remove.
+    The file holds the host, PID and start time. An existing file refuses the lock
+    (:class:`StoreLockedError`): it is another command's, or a stale one left by a crash or SIGKILL,
+    which only a person may remove.
     """
 
     def __init__(self, store: Path) -> None:
@@ -154,27 +136,31 @@ class StoreLock:
 
 
 MANIFEST_LINE = re.compile(r"([0-9a-f]{64})  (.+)")
-"""One line of ``manifest.sha256`` (without its newline): the SHA-256, two spaces, the path."""
+"""One line of ``manifest.sha256`` without its newline: the SHA-256, two spaces, the path."""
 
 
 class StoreManifest:
     """The store's one flat manifest of every file under ``runs/`` and ``designs/``.
 
-    Lines are ``<sha256>  <path relative to the store>``, sorted by path, as the format
-    ``shasum -a 256 -c`` reads. The file is written through a temporary file and a rename. Hidden
-    names (the temporary files of atomic writes) are not listed. ``runs/`` and ``designs/`` are
+    Lines are ``<sha256>  <path relative to the store>``, sorted by path, written through a
+    temporary file and a rename. Hidden names are not listed. ``runs/`` and ``designs/`` are
     followed when they are links; no link below them is (a linked directory is neither listed nor
-    entered, a linked file is listed by its target's bytes). An entry gone while it is listed (its
-    ``lstat`` finds nothing) is left out; one present that cannot be inspected, read or (a
-    directory) scanned, any other ``OSError`` such as permission denied, a link loop, a link below
-    a regular file or a dangling link, is left out and counted, and the count is reported in one
-    line after the manifest is written; neither raises. A failure writing the manifest itself
-    raises.
+    entered, a linked file is listed by its target's bytes).
 
-    Each storing step (a ``run`` command, a benchmark round, a stored proposed set, a region wave)
-    updates the manifest once, when it ends (:meth:`update`): only the lines under the keys it
-    wrote (:meth:`touch_run`) and, when asked, under ``designs/`` are recomputed, by the same walk
-    as :meth:`write`; every other line is kept as the existing manifest has it.
+    The manifest is updated once per storing step, when the step ends, however it ends: once per
+    ``run`` command, once per benchmark round, and once for each proposed set or region wave stored
+    on its own (so ``confirm``, which stores its set and then runs it, updates it twice).
+    :meth:`update` recomputes the lines under the keys the step wrote (:meth:`touch_run`) and, when
+    asked, under ``designs/``, and keeps every other line. When ``manifest.sha256`` is absent,
+    unreadable or malformed, the update rebuilds it from every file, as :meth:`write` does. The
+    manifest is not verified when a command starts: a key's directory edited by hand keeps its old
+    lines until a command writes under that key, and removing the file makes the next writing
+    command rebuild it in full.
+
+    An entry gone while it is listed is left out. One present that cannot be inspected, read or
+    scanned (permission denied, a link loop, a link below a regular file, a dangling link) is left
+    out, counted and reported in one line; neither raises. A failure writing the manifest itself
+    raises.
     """
 
     def __init__(self, store: Path) -> None:
@@ -184,23 +170,21 @@ class StoreManifest:
         self._touched: set[str] = set()
 
     def touch_run(self, key: str) -> None:
-        """Record that this command writes, or may have written, under ``runs/<key>/``; safe to
-        call from any thread."""
+        """Record that this step writes, or may have written, under ``runs/<key>/``; safe to call
+        from any thread."""
         with self._lock:
             self._touched.add(key)
 
     def write(self, report: Callable[[str], None] = print) -> Path:
         """Write ``<store>/manifest.sha256`` from every file under ``runs/`` and ``designs/``;
-        return its path. The count of entries that could not be read goes to ``report``."""
+        return its path."""
         with self._lock:
             return self._list({}, [self.store / RUNS, self.store / DESIGNS], report)
 
     def update(self, *, designs: bool = False, report: Callable[[str], None] = print) -> Path:
-        """Rewrite ``<store>/manifest.sha256`` with the lines under each touched key, and with
-        ``designs`` under ``designs/``, recomputed (the lines of files gone are dropped) and every
-        other existing line kept; return its path. An absent, unreadable or malformed manifest
-        (:meth:`_read`) is rebuilt in full, as :meth:`write` does. The count of entries that could
-        not be read goes to ``report``."""
+        """Rewrite the manifest with the lines under each touched key (and, with ``designs``, under
+        ``designs/``) recomputed, lines of files gone dropped and every other line kept; return its
+        path."""
         with self._lock:
             lines = self._read()
             if lines is None:
@@ -220,9 +204,8 @@ class StoreManifest:
 
     def _read(self) -> dict[str, str] | None:
         """The existing manifest's SHA-256 by path, or None when it is absent, unreadable or
-        malformed: empty, without a final newline, a line not ``<64 hex digits>  <path>``, a path
-        given twice, or a path not relative below ``runs/`` or ``designs/`` with no empty or
-        hidden component and no NUL (so not absolute, and with no ``..``)."""
+        malformed (empty, no final newline, a bad line, a repeated path, or a path not relative
+        below ``runs/`` or ``designs/`` with no empty or hidden component)."""
         try:
             text = (self.store / MANIFEST).read_bytes().decode("utf-8")
         except (OSError, UnicodeDecodeError):
@@ -245,9 +228,8 @@ class StoreManifest:
     def _list(
         self, lines: dict[str, str], entries: list[Path], report: Callable[[str], None]
     ) -> Path:
-        """Add to ``lines`` every listed file at or below ``entries`` (``runs/``, ``designs/``
-        or a key's directory), write the manifest, then report the entries that could not be
-        read."""
+        """Add to ``lines`` every listed file at or below ``entries``, write the manifest, then
+        report the entries that could not be read."""
         unreadable = 0
         pending = list(entries)
         while pending:
@@ -274,10 +256,11 @@ class StoreManifest:
         return path
 
     def update_after_error(self, report: Callable[[str], None]) -> None:
-        """Update the manifest, with the designs, while another exception propagates, which the
-        caller then re-raises: nothing here replaces it. The count line goes to ``report`` and a
-        failed update is reported on stderr, each as far as it can be (a report that fails after
-        the manifest is written is not a failed update)."""
+        """Update the manifest, with the designs, while another exception propagates; nothing here
+        replaces that exception.
+
+        The count line goes to ``report`` and a failed update to stderr, each as far as it can be.
+        """
 
         def count(line: str) -> None:
             try:

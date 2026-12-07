@@ -1,55 +1,21 @@
 """The ``adopt`` command: admit a rebuilt ``./mimic`` to a store by re-running a few stored runs.
 
-A run key carries the store's canonical executable SHA-256 (its lineage's origin, see
-:mod:`mimic_bench.store_inputs`), so a binary the lineage lists reuses every stored run, record,
-region, benchmark and rescore. ``adopt`` lists a new binary (the candidate, the ``./mimic`` on
-disk) only after it reproduces stored runs exactly:
+The README's *adopt* section states the command for the user. A binary the lineage lists
+(:mod:`mimic_bench.store_inputs`) reuses every stored run, so the candidate (the ``./mimic`` on
+disk) is listed only after it reproduces stored runs exactly. The evidence rows
+(:func:`evidence_rows`) of the spec's first design set whose runs ``run`` would reuse are rebuilt as
+a proposed set and re-run under the candidate in a fresh trial store, each rebuilt run file equal to
+the stored row's. Each row's stored and scratch reductions must then hold the same ``run`` block and
+``statistics``, value for value as JSON text (bit for bit, NaN as null). Only then is
+``lineage.json`` written.
 
-1. **Inputs.** The inputs are prepared and hashed, holding the store lock for the whole command.
-   SIGINT and SIGTERM are deferred, never raised inside the lock's acquisition: the command
-   stops at its next checkpoint, releasing the lock, and writes nothing to ``lineage.json``; once
-   the lineage is written the adoption is committed, and only that state decides the outcome. A
-   store with no ``lineage.json`` takes, in memory only, the origin its records carry
-   (:func:`~mimic_bench.store.inferred_origin`); a store with no recorded run is refused.
-2. **Evidence.** From the spec's first design set
-   (:func:`~mimic_bench.store_designs.stored_design`), the rows whose run (planned with the
-   canonical hash) the ``run`` command would reuse under the current reducer set: a passed latest
-   attempt and the reduction with its file. A row whose record holds other run-time inputs is
-   refused, naming the role. Of those rows,
-   :func:`evidence_rows` takes the lowest and highest on each axis (each searched parameter's
-   ``u_<name>`` and, when SubSteps is a range, ``u_SubSteps``) and the row nearest the centre:
-   at most ``2 d + 1`` rows.
-3. **Runs.** The rows are rebuilt as the proposed set ``adopt-<12 digits>`` under the stored
-   design's mapping, and each rebuilt run file must equal the stored row's. They run in a fresh
-   trial store, ``<store>/adoptions/<12 digits>-<UTC time>/`` (a numeric suffix when that exists),
-   with its own lineage (the candidate its origin), manifest and a copy of the store's tree-file
-   hash cache. Every invocation makes a new one and runs its evidence afresh; none is reused or
-   deleted. The round requires the candidate hash captured in step 1, so a binary replaced since
-   stops it (:class:`~mimic_bench.store_files.PlannedKeysChanged`), and each scratch attempt must
-   record that hash.
-4. **Comparison.** Each row's stored reduction and its scratch reduction must hold the same
-   ``run`` block and ``statistics``, value for value as JSON text (bit for bit, NaN as null); the
-   ``run`` block is compared apart from the statistics, whatever they are named. Per statistic
-   the number of values compared (every number of its document, the spec's constants such as
-   bin edges included), the number of finite values the runs produced (its column transform's
-   values, which the emulator trains on; for a kind without a column transform, the finite
-   numbers of its stored documents) and the largest absolute difference are printed, whatever
-   the outcome, before any refusal. A difference is refused, naming the statistic (or the run
-   block), the field and the index, both values and the largest absolute and relative
-   differences; a statistic whose runs produced no finite value is refused as showing nothing.
-5. **Lineage.** Only then is ``lineage.json`` written: the candidate appended as an ``adopted``
-   member with its evidence (on a store with no lineage, the inferred origin and the member in one
-   write). A candidate already a member is re-verified and nothing is recorded.
+The command holds the store lock throughout. SIGINT and SIGTERM are deferred to the next checkpoint,
+never raised inside the lock's acquisition or the lineage write: before the lineage is written a
+signal stops the command with the lineage unchanged; once it is written the adoption is committed,
+and only that state decides the outcome.
 
 The evidence shows that the candidate reproduces what the spec's statistics retain at the rows
 re-run, not that its whole output is the same.
-
-Exit status: 0 adopted, or already a member and verified; 1 refused (:class:`AdoptError`, or
-another refused input); 2 a failed or interrupted evidence run, or a binary replaced during the
-command (:class:`~mimic_bench.store_files.StoreError`).
-
-Usage:
-    status = adopt_command(spec_path, repo_root, workers=8)
 """
 
 from __future__ import annotations
@@ -107,17 +73,14 @@ ADOPTIONS = "adoptions"
 
 
 class AdoptError(ValueError):
-    """An adoption refused: the candidate's output differs, the evidence cannot be chosen or
-    rebuilt, a statistic's column transform cannot read its stored reduction, or a statistic's
-    runs produced no finite value (no finite column value, or for a kind without a column
-    transform no finite number in its stored documents). Nothing is written to
-    ``lineage.json``. Exit status 1."""
+    """An adoption refused: the evidence cannot be chosen, rebuilt or read, or the candidate's
+    output differs; exit status 1."""
 
 
 def evidence_rows(table: Sequence[tuple[str, Sequence[float]]]) -> list[str]:
     """The evidence rows of a table of ``(row id, coordinates)``: on each axis the row with the
-    lowest and the row with the highest value, and the row nearest ``0.5`` on every axis
-    (Euclidean distance), each tie going to the lowest row id; without repeats, in table order."""
+    lowest and the row with the highest value, and the row nearest ``0.5`` on every axis (Euclidean
+    distance), each tie going to the lowest row id; without repeats, in table order."""
     if not table:
         return []
     chosen = set()
@@ -131,20 +94,9 @@ def evidence_rows(table: Sequence[tuple[str, Sequence[float]]]) -> list[str]:
 
 @dataclass
 class _Compared:
-    """One statistic's comparison over the evidence.
-
-    Attributes:
-        count: Values compared: every number and null of the document, constants included.
-        finite: Of those, values finite in the stored document.
-        produced: Finite column values of the stored runs (the statistic's column transform's
-            values): what the runs produced, not what the spec fixes; for a kind without a
-            column transform, ``finite``.
-        columns: Whether the statistic's kind has a column transform.
-        transform_error: Why its column transform could not read a stored reduction, or None.
-        max_abs, max_rel: The largest absolute and relative differences of the finite values.
-        first: The first difference found, described, or None.
-        first_key: The stored run key of the first difference, or None.
-    """
+    """One statistic's comparison over the evidence: the values compared and the finite ones, the
+    finite column values the runs produced (for a kind without a column transform, the finite stored
+    values), the largest absolute and relative differences, and the first difference found."""
 
     count: int = 0
     finite: int = 0
@@ -158,8 +110,8 @@ class _Compared:
 
 
 def _leaves(stored: Any, scratch: Any, path: tuple = ()) -> Any:
-    """Each pair of values at the same path of two JSON documents; where their shapes differ (other
-    keys, lengths or types), the two values there."""
+    """Each pair of values at the same path of two JSON documents; where their shapes differ, the
+    two values there."""
     if isinstance(stored, dict) and isinstance(scratch, dict) and set(stored) == set(scratch):
         for key in stored:
             yield from _leaves(stored[key], scratch[key], (*path, key))
@@ -176,8 +128,8 @@ def _is_number(value: Any) -> bool:
 
 
 def _compare(compared: _Compared, stored: Any, scratch: Any, row_id: str, key: str) -> None:
-    """Compare one evidence row's stored and scratch values of one statistic, as JSON text,
-    value by value, into ``compared``."""
+    """Compare one evidence row's stored and scratch values of one statistic, as JSON text, value by
+    value, into ``compared``."""
     for path, old, new in _leaves(stored, scratch):
         if _is_number(old) and _is_number(new):
             compared.count += 1
@@ -223,28 +175,23 @@ def adopt_command(
     """Run the ``adopt`` command (see the module docstring) for the ``./mimic`` of ``repo_root``.
 
     Args:
-        spec_path: The calibration spec.
-        repo_root: The Mimic checkout the spec is loaded against and whose ``./mimic`` is the
-            candidate.
         workers: Evidence runs at once.
         timeout_s: Seconds one evidence run may take.
         report: Where progress lines and the per-statistic comparison go.
 
     Returns:
-        0 when the candidate is adopted, or is already a member and reproduces the stored runs.
+        :data:`~mimic_bench.store.EXIT_OK` when the candidate is adopted, or is already a member
+            and reproduces the stored runs.
 
     Raises:
-        AdoptError: If the store holds no run, no row of the first design set is eligible, a
-            row's record holds other run-time inputs, a rebuilt run file differs from the stored
-            row's, the output differs, a statistic's column transform cannot read its stored
-            reduction, or a statistic's runs produced no finite value (see :class:`AdoptError`).
+        AdoptError: As its docstring.
         CalibrationSpecError, MetadataError, ExtensionError, SobolDesignError, StoreLockedError,
             TreeLayoutError: As the ``run`` command refuses them (exit 1).
         StoreError: If a check before the evidence fails, an evidence run fails or is
-            interrupted, the binary changes during the command (:class:`PlannedKeysChanged` among
-            them), or a scratch record does not carry the candidate's hash (exit 2).
-        KeyboardInterrupt: If SIGINT or SIGTERM arrived before the lineage was written (raised at
-            the next checkpoint, with the store lock released; nothing was published).
+            interrupted, the binary changes during the command, or a scratch record does not
+            carry the candidate's hash (exit 2).
+        KeyboardInterrupt: If a signal arrived before the lineage was written; the store lock is
+            released and nothing was published.
     """
     check_run_arguments(workers, timeout_s, None)
     spec = load_calibration_spec(Path(spec_path), Path(repo_root))
@@ -253,8 +200,7 @@ def adopt_command(
     signals: list[int] = []
 
     def checkpoint() -> None:
-        """Stop here if a signal arrived: the handler only records it, so no signal unwinds
-        the lock's acquisition or the lineage's write."""
+        """Stop here if a signal arrived: the handler only records it."""
         if signals:
             raise KeyboardInterrupt
 
@@ -277,9 +223,8 @@ def _adopt_locked(
     report: Callable[[str], None],
     checkpoint: Callable[[], None],
 ) -> int:
-    """The body of :func:`adopt_command`, with the store locked; ``checkpoint`` raises
-    ``KeyboardInterrupt`` once a signal has arrived, and is called before the lineage is written,
-    never after."""
+    """The body of :func:`adopt_command`, with the store locked; ``checkpoint`` is called before the
+    lineage is written, never after."""
     checkpoint()
     store = spec.store
     inputs = prepare_inputs(spec, store / INPUTS_HASH_CACHE)
@@ -439,7 +384,7 @@ def _adopt_locked(
 
 def _trial_directory(store: Path, candidate: str) -> Path:
     """A new trial store ``<store>/adoptions/<candidate 12 digits>-<UTC time>``, created
-    exclusively; a numeric suffix is added when that exists (the time has second precision)."""
+    exclusively; a numeric suffix is added when that exists."""
     adoptions = store / ADOPTIONS
     adoptions.mkdir(exist_ok=True)
     utc = datetime.datetime.fromisoformat(store_files._utc_now())
@@ -464,13 +409,12 @@ def _compare_evidence(
     scratch_keys: Sequence[str],
     report: Callable[[str], None],
 ) -> tuple[_Compared, dict[str, _Compared]]:
-    """Compare each evidence row's stored and scratch reductions: the ``run`` block apart, then
-    each statistic, counting the finite column values each stored statistic gives through its
-    column transform; print each statistic's counts and largest absolute difference, and return
-    the run block's comparison and the statistics' by name.
+    """Compare each evidence row's stored and scratch reductions (the ``run`` block apart, then each
+    statistic), print each statistic's counts and largest absolute difference, and return the run
+    block's comparison and the statistics' by name.
 
-    A column transform that cannot read a stored reduction is recorded on its statistic
-    (refused by :func:`_refuse_differences`, after the read-out).
+    A column transform that cannot read a stored reduction is recorded on its statistic, and refused
+    by :func:`_refuse_differences` after the read-out.
     """
     run_block = _Compared()
     compared: dict[str, _Compared] = {}
@@ -522,9 +466,8 @@ def _refuse_differences(
     transform could not read a stored reduction, then one whose runs produced no finite value.
 
     Raises:
-        AdoptError: Naming the statistic, the field and the index, both values and the largest
-            differences, and the libraries when the stored reduction's differ from this
-            process's; or naming the statistic whose transform failed, or the vacuous one.
+        AdoptError: Naming the statistic (or the run block) and, for a difference, the field,
+            the index, both values and the largest differences.
     """
     for what, entry in [("the run block", run_block)] + [
         (f"statistic {label}", entry) for label, entry in compared.items()
