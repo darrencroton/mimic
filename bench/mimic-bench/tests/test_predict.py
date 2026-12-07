@@ -19,6 +19,7 @@ import re
 import shutil
 import sys
 import unittest
+from pathlib import Path
 from unittest import mock
 
 import numpy as np
@@ -49,6 +50,7 @@ from mimic_bench.predict import (  # noqa: E402
 )
 from mimic_bench.provenance import sha256_bytes  # noqa: E402
 from mimic_bench.store_inputs import Lineage, read_lineage, write_lineage  # noqa: E402
+from mimic_bench.training import Unsupported  # noqa: E402
 from test_report import ReportCase  # noqa: E402
 
 LEVELS = (0.68, 0.9, 0.9974)
@@ -224,7 +226,7 @@ class PredictCase(ReportCase):
         """A seed whose first CONFIRM of DRAWS draws include two that plan one run key (equal
         searched coordinates: the chain repeats a point where a walker's move is rejected)."""
         chain = np.load(self.directory / "posterior-draws.npz")["chain"]
-        rows = chain.reshape(-1, chain.shape[-1])[:, :13]
+        rows = chain.reshape(-1, chain.shape[-1])[:, : len(self.spec.parameters.searched)]
         for seed in range(500):
             chosen = np.random.default_rng(seed).choice(len(rows), size=DRAWS, replace=False)
             if len({tuple(row) for row in rows[chosen[:CONFIRM]]}) == CONFIRM - 1:
@@ -274,6 +276,36 @@ class TestBand(PredictCase):
         self.assertEqual(status, 0, err)
         self.assertEqual(self.document()["statistics"], ["smf_z0"])
         self.assertEqual({c["statistic"] for c in self.document()["columns"]}, {"smf_z0"})
+
+    def test_a_statistic_without_a_supported_column_is_listed_and_hashed_apart(self):
+        """sfrd's columns are made unsupported: a default run, ``--statistic smf_z0`` and
+        ``--statistic sfrd`` write three files; sfrd's has no bands and lists its columns with
+        the emulator's reason; confirming it is refused."""
+        real = load_emulator(self.mine, self.emulator)
+        kept = tuple(m for m in real.models if m.column.statistic != "sfrd")
+        dropped = tuple(
+            Unsupported(m.column, "sparse", 0.0)
+            for m in real.models
+            if m.column.statistic == "sfrd"
+        )
+        emulator = dataclasses.replace(real, models=kept, unsupported=(*real.unsupported, *dropped))
+        with mock.patch.object(predict_module, "load_emulator", return_value=emulator):
+            for options in ([], ["--statistic", "smf_z0"], ["--statistic", "sfrd"]):
+                self.assertEqual(self.predict("--draws", str(DRAWS), *options)[0], 0)
+            status, _, err = self.predict("--statistic", "sfrd", "--confirm", "2")
+            self.assertEqual(status, 1, err)
+            self.assertIn("--confirm", err)
+        documents = {
+            tuple(d["statistics"]): d for d in map(json.loads, map(Path.read_text, self.written()))
+        }
+        self.assertEqual(len(self.written()), 3)
+        only = documents[("sfrd",)]
+        self.assertEqual(only["columns"], [])
+        self.assertEqual({u["statistic"] for u in only["unsupported"]}, {"sfrd"})
+        self.assertEqual({u["reason"] for u in only["unsupported"]}, {"sparse"})
+        self.assertEqual(
+            {c["statistic"] for c in documents[("smf_z0", "sfrd")]["columns"]}, {"smf_z0"}
+        )
 
     def test_one_seed_gives_the_same_bytes_and_another_gives_another_file(self):
         self.assertEqual(self.predict("--draws", str(DRAWS))[0], 0)

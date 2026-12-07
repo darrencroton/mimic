@@ -211,23 +211,22 @@ def _conditioned(emulator: MultiEmulator, posterior: PosteriorRecord) -> dict[st
 def _columns(
     spec: CalibrationSpec, emulator: MultiEmulator, requested: Sequence[str]
 ) -> tuple[list[tuple[str, str]], list[str], list[dict[str, Any]]]:
-    """The supported columns to predict, their statistics (the spec's order) and the emulator's
-    unsupported columns of the requested statistics (every spec statistic when none is named);
-    PredictError names ``--statistic`` for an unknown name or no supported column."""
+    """The supported columns of the requested statistics, the requested statistics (the spec's
+    order; every spec statistic when none is named) and the emulator's unsupported columns of
+    them. A requested statistic with no supported column is listed, not refused; PredictError
+    names ``--statistic`` for an unknown name."""
     names = [statistic.name for statistic in spec.statistics]
     unknown = [name for name in requested if name not in names]
     if unknown:
         raise PredictError(f"--statistic {unknown}: not statistics of the spec {names}")
     chosen = set(requested) or set(names)
     columns = [column for column in emulator.supported if column[0] in chosen]
-    if not columns:
-        raise PredictError(f"--statistic: no supported column of {sorted(chosen)} to predict")
     unsupported = [
         {"statistic": u.column.statistic, "label": u.column.label, "reason": u.reason}
         for u in emulator.unsupported
         if u.column.statistic in chosen
     ]
-    return columns, [n for n in names if any(c[0] == n for c in columns)], unsupported
+    return columns, [n for n in names if n in chosen], unsupported
 
 
 def _confirmation(
@@ -360,6 +359,9 @@ def predict_command(
         emulator_training(spec, store, emulator)
     conditioned = _conditioned(emulator, posterior)
     columns, names, unsupported = _columns(spec, emulator, statistics)
+    predicted = [n for n in names if any(c[0] == n for c in columns)]
+    if confirm is not None and not columns:
+        raise PredictError(f"--confirm: no supported column of {names} to test")
     rows = posterior.full.reshape(-1, posterior.full.shape[-1])
     if draws > len(rows):
         raise PredictError(
@@ -413,7 +415,7 @@ def predict_command(
             rows[chosen[:confirm], : len(region.names)],
             set_name,
             identity,
-            names,
+            predicted,
             workers,
             timeout_s,
             report,
@@ -428,7 +430,7 @@ def predict_command(
             "runs": [{"draw": int(chosen[j]), "run": key} for j, key in enumerate(keys)],
             "pairs": pairs,
             "missing": missing,
-            "statistics": statistic_rates(pairs, names),
+            "statistics": statistic_rates(pairs, predicted),
         }
     data = (json.dumps(document, indent=2, allow_nan=False) + "\n").encode("utf-8")
     path = directory / f"{PREDICT_JSON_PREFIX}{digest}.json"
