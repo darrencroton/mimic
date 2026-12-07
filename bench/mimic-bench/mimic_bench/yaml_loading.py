@@ -7,9 +7,6 @@ the YAML 1.2 core schema, not PyYAML's YAML 1.1 default: ``063`` is the integer 
 ``TRUE``) are booleans, and ``yes``, ``on`` or a date stay strings. A repeated key in one mapping,
 or a key that is not a scalar, raises :class:`SpecError` naming the key and its line, rather than
 being a silent override. Each reader catches it and refuses the file with its own error.
-
-Usage:
-    raw = yaml.load(text, Loader=CoreSchemaLoader)  # a SafeLoader subclass
 """
 
 from __future__ import annotations

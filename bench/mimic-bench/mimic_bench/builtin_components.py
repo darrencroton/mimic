@@ -3,13 +3,8 @@
 Every spec load builds its registry (:class:`mimic_bench.extensions.Registry`) by calling, in the
 order of :data:`MODULES`, each module's ``register(registry)``, then each extension file the spec
 names. Each module records its name as the source of what it registers, and keeps the file-split
-rule of :mod:`mimic_bench.extensions`. A module that adds built-in components is added to
-:data:`MODULES`. This file is not hashed into the reducer-set identity (the modules it lists that
-decide a reduction are hashed themselves).
-
-Usage:
-    registry = Registry()
-    register_builtins(registry)
+rule of :mod:`mimic_bench.extensions`. This file is not hashed into the reducer-set identity (the
+modules it lists that decide a reduction are hashed themselves).
 """
 
 from __future__ import annotations

@@ -1,27 +1,24 @@
-"""The ``plant`` command's stages: ``plant points``, the parameter vectors at which truths will be
-planted, chosen by a declared rule and a seed, running nothing, and ``plant build``, the planted
-spec, fit and truth for one of them (the README's ``plant`` section states the rule file, the
-outputs and the order a person runs the stages in).
+"""The ``plant`` command's stages: ``plant points`` chooses, by a declared rule and a seed, the
+parameter vectors at which truths will be planted and runs nothing; ``plant build`` makes the
+planted spec, fit and truth for one of them; ``plant score`` states whether the instrument recovered
+the planted truth. Usage, the rule file, the outputs and exit statuses: ``README.md``, *Commands*.
 
 The candidates are the rows of ``scipy.stats.qmc.Sobol(d=n_searched + 1, scramble=True,
 rng=seed).random_base2(candidates_log2)``: the searched parameters' unit coordinates in spec order,
-then the inert control's. :func:`select_points` walks them in order and accepts one when its
-searched coordinates are inside the rule's domain, far enough from the shipped point, far enough
-from it in each identifiable coordinate and far enough from every point already accepted; the
-first rule that fails names a rejected candidate's reason. A candidate's numerics cell and physical
-values come from :func:`mimic_bench.design.proposed_cells`, the mapping the confirmation design
-uses, under the design mapping the file records.
+then the inert control's. :func:`select_points` walks them in order and accepts one that passes the
+rule's tests; the first test that fails names a rejected candidate's reason. A candidate's numerics
+cell and physical values come from :func:`mimic_bench.design.proposed_cells`, under the design
+mapping the points file records.
 
 :func:`build_command` stores the chosen point as a one-row proposed set in a planted store (so the
 ordinary ``run`` runs it) and, once that run is stored, writes the planted spec, fit and truth
-(:func:`planted_documents`): each fitted statistic's target is the planted run (``model_run``),
-each masked column carries the real fit's sigma (``column_sigmas``, ``sigma_disc`` 0), and the
-planted spec keeps the real spec's reducer-set identity, so the calibration's emulators train on
-the same reduction the planted run has. :func:`check_planted` proves that of what was written.
+(:func:`planted_documents`). The planted spec keeps the real spec's reducer-set identity, so the
+calibration's emulators train on the same reduction the planted run has; :func:`check_planted`
+proves that, and that each masked column carries the run's value and the real fit's sigma, of what
+was written.
 
-:func:`score_command` (``plant score``) reads the stored outputs of a planted calibration once,
-through :func:`mimic_bench.report.load_inputs`, and states from the rule's ``gates`` whether the
-instrument recovered the planted truth. The gates (:func:`recovery_gate`, :func:`inert_gate`,
+:func:`score_command` reads the stored outputs of a planted calibration once, through
+:func:`mimic_bench.report.load_inputs`. The gates (:func:`recovery_gate`, :func:`inert_gate`,
 :func:`agreement_gate`, joined by :func:`score_gates`) are pure functions of the loaded records, so
 they run on stored JSON with no spec or fit loaded; the one value they take from outside the
 records is the planted vector's second-largest implausibility, which the command computes from
@@ -86,20 +83,12 @@ class PlantError(ValueError):
 
 @dataclass(frozen=True)
 class PlantRule:
-    """A read rule file (``gates`` is kept as read and validated by :func:`parse_gates`, which
-    ``plant score`` calls).
+    """A read rule file (``gates`` is kept as read and validated by :func:`parse_gates`).
 
     Attributes:
-        identifiable: Searched-parameter names whose coordinate must differ from the shipped one.
-        count: Points to choose.
-        domain: ``(low, high)`` bounding the searched unit coordinates.
         shipped: Least Euclidean distance from the shipped point over the searched coordinates.
         identifiable_distance: Least distance from the shipped value in each identifiable one.
-        pair: Least Euclidean distance between two chosen points.
-        numerics: The numerics value of each point, in order.
-        candidates_log2: The candidates are ``2 ** candidates_log2`` Sobol rows.
         fixed: ``(parameter, unit)`` set on the first point, exempt from ``domain``, or None.
-        gates: The ``gates`` mapping as read, or None when the file has none.
     """
 
     identifiable: tuple[str, ...]
@@ -119,11 +108,7 @@ class Chosen:
     """One accepted candidate.
 
     Attributes:
-        index: Its row in the candidate matrix.
-        unit: The searched unit coordinates as tested (the fixed one applied on the first point).
-        inert: The inert coordinate.
         distances: ``shipped``, ``identifiable`` ``{name: d}`` and ``pair`` ``{label: d}``.
-        rejections: Candidates rejected while seeking it, by reason.
     """
 
     index: int
@@ -162,10 +147,7 @@ def parse_rule(raw: Any, spec: CalibrationSpec) -> PlantRule:
     """The rule from its loaded YAML, checked against the spec.
 
     Raises:
-        PlantError: On a missing or unknown key, a value of the wrong kind or outside its range, an
-            ``identifiable`` or ``fixed`` name that is not a searched parameter, or ``numerics``
-            of the wrong length or outside the spec's SubSteps range (none: refused), naming the
-            key.
+        PlantError: Naming the key, for any key or value the rule file's checks refuse.
     """
     _keys(raw, TOP_KEYS, OPTIONAL_TOP_KEYS, "")
     names = [parameter.name for parameter in spec.parameters.searched]
@@ -403,11 +385,11 @@ def points_command(
     out: Path,
     mapping: int | None = None,
 ) -> int:
-    """Write ``points.json`` for a spec, rule and seed; the ``plant points`` command.
+    """``plant points``: write ``points.json`` (no timestamps, so one seed gives the same bytes).
 
     Raises:
-        PlantError: As :func:`points_document`, :func:`load_rule` and for an existing ``out`` or
-            a mapping that is not one of :data:`mimic_bench.design.MAPPINGS`.
+        PlantError: As :func:`points_document` and :func:`load_rule`, and for an existing ``out``
+            or a ``mapping`` not in :data:`mimic_bench.design.MAPPINGS`.
         CalibrationSpecError: If the spec cannot be loaded.
         SobolDesignError: If the inert control's name collides with a design column.
     """
@@ -445,10 +427,6 @@ class PlantedPoint:
 
     Attributes:
         number: The point label's number ``N``; the point is stored as set ``plant-p<N>``.
-        mapping: The design mapping the file records.
-        cells: The row's cells (:func:`mimic_bench.design.proposed_cells`).
-        truth: Each searched parameter's physical value, then the inert control's.
-        source_sha256: The SHA-256 of the points file.
     """
 
     number: int
@@ -468,10 +446,9 @@ def read_point(
     """The point ``label`` of a points file, rebuilt under the design mapping the file records.
 
     Raises:
-        PlantError: If ``label`` is not ``P<N>`` or not a point of the file, a file is unreadable
-            or not a points file, the file was written for another spec (its spec SHA-256), or the
-            recorded mapping does not give the point's physical values, inert value and numerics
-            bit for bit; the message names the option or key.
+        PlantError: If ``label`` is not a point of the file, the file is unreadable, not a points
+            file or written for another spec, or the recorded mapping does not give the point's
+            physical values, inert value and numerics bit for bit.
     """
     match = POINT_LABEL.fullmatch(label)
     if match is None:
@@ -533,11 +510,10 @@ def planted_documents(
     their files' mappings) and the planted run's columns.
 
     Each fitted statistic of the spec gets the planted run as its target (``model_run``) and, with
-    bins, its model-space edges under ``bins.edges``; ``store`` is the calibration store in effect
-    (the spec's, or a top-level ``--store`` or ``MIMIC_BENCH_STORE``). The fit's name
-    gains ``-planted-p<N>``; each statistic gets ``sigma_disc`` 0, the real fit's sigma of each
-    masked column (``column_sigmas``, by the planted column's label) and a mask naming the same
-    columns by position, in the form the real mask has.
+    bins, its model-space edges under ``bins.edges``; ``store`` is the calibration store in effect.
+    The fit's name gains ``-planted-p<N>``; each statistic gets ``sigma_disc`` 0, the real fit's
+    sigma of each masked column (``column_sigmas``, by the planted column's label) and a mask
+    naming the same columns by position, in the form the real mask has.
 
     Raises:
         PlantError: If a statistic with bins does not declare its edges under ``bins.edges``, or a
@@ -699,20 +675,16 @@ def build_command(
     planted_store: Path,
     out: Path,
 ) -> int:
-    """Store a point as a proposed set in a planted store and, once its run is stored, write the
-    planted spec, fit and truth into ``out``; the ``plant build`` command.
+    """``plant build``: store a point as proposed set ``plant-p<N>`` in a planted store and, once
+    its run is stored, write the planted spec, fit and truth into ``out``.
 
-    Step one stores the point as set ``plant-p<N>`` (one row marked ``keep``, the point's own
-    inert value) in ``planted_store`` only; storing it again is accepted. Step two needs the row's
-    run stored, verified and reduced under the spec's reducer set; without a run it prints the
-    ``run`` command and writes nothing else.
+    Without that run it prints the ``run`` command and writes nothing more.
 
     Raises:
         PlantError: As :func:`read_point`, :func:`planted_documents` and :func:`check_planted`,
-            and, before anything is stored, for a planted store or ``out`` that is, or has an
-            existing ancestor that is, the spec's declared store or the one a global ``--store``
-            names (the same directory, whatever its spelling), a planted store at or inside
-            ``out``, and an existing ``out``.
+            and, before anything is stored, for a planted store or ``out`` that is or lies inside a
+            calibration store (compared as directories), a planted store at or inside ``out`` or an
+            existing ``out``.
         CalibrationSpecError: If the spec cannot be loaded.
         FitDefinitionError: If the fit cannot be loaded.
         SobolDesignError: If a different proposed set is stored under the name.
@@ -785,12 +757,8 @@ class Gates:
     """The rule's ``gates``: the tolerances ``plant score`` judges by (none is built in).
 
     Attributes:
-        width_bound: The largest 90% width, as a fraction of its searched range, of an
-            identifiable parameter.
-        chi2_per_bin: The largest best-run score per masked column.
-        sigma: The largest magnitude of a masked column's standardised residual.
-        total_index: The inert coordinate's total index must be below it in every column.
-        unconstrained_width: The inert coordinate's 90% width must exceed it.
+        width_bound: The largest 90% width of an identifiable parameter, as a fraction of its
+            searched range.
         score_margin, score_fraction: The best scores' spread may be at most
             ``score_margin + score_fraction x`` the lowest.
     """
@@ -1217,19 +1185,14 @@ def score_command(
     rule_path: Path,
     out: Path,
 ) -> int:
-    """Judge a planted calibration's stored outputs against its truth; the ``plant score``
-    command. Exits 0 whatever the verdict.
+    """``plant score``: judge a planted calibration's stored outputs against its truth.
+
+    Returns 0 whatever the verdict, and writes ``plant-score.json`` only when nothing is refused.
 
     Raises:
-        PlantError: For an input :func:`mimic_bench.report.load_inputs` refuses (an existing
-            ``out`` or one inside the store, and a region, benchmark or sensitivity analysis of
-            another spec, fit, region or emulator than the others), an ``out`` that is or lies
-            inside the calibration store or the planted run's store (as directories), a benchmark
-            number the gates read that is not finite or no scored best run, a posterior with no
-            truth or another truth's SHA-256, a planted fit that is not one run's ``model_run``
-            targets with ``sigma_disc`` 0, a planted run whose parameters are not the truth's, a
-            target run, region and sensitivity analysis that disagree on SubSteps, or an invalid
-            rule file, naming the input. Nothing is written.
+        PlantError: For an input :func:`mimic_bench.report.load_inputs` refuses, an ``out`` that is
+            or lies inside the calibration or the planted run's store (as directories), or an input
+            that disagrees with another, naming it.
         CalibrationSpecError, FitDefinitionError, EmulatorError, RegionError, TrainingError,
             StoreLockedError: As the spec, fit, emulator and its training data are loaded.
     """

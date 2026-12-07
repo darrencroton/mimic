@@ -1,38 +1,36 @@
 """Rescoring the stored runs under another fit definition, with no new Mimic run.
 
-``mimic-bench.py rescore --spec S --fit F2 --emulator ID [--n N] [--seed N] [--substeps N]``
-(:func:`rescore_command`) answers the benchmark's question again for a second fit definition F2
-without running the model: it recomputes the non-implausible region of F2 on the emulator
-(:func:`mimic_bench.region.region`, in memory: nothing is written under ``regions/``, where a
-written region is never replaced), then scores every stored run compatible with F2 by F2's score
-(:func:`mimic_bench.scoring.score`, under the zero-count rule), chooses the best real candidate
-and labels it by F2's consistency rule (:func:`mimic_bench.scoring.consistency`).
+:func:`rescore_command` answers the benchmark's question again for a second fit definition F2: it
+recomputes F2's non-implausible region on the emulator (:func:`mimic_bench.region.region`, in
+memory: nothing is written under ``regions/``, where a written region is never replaced), scores
+every stored run compatible with F2 (:func:`mimic_bench.scoring.score`, under the zero-count
+rule), chooses the best real candidate and labels it by F2's consistency rule
+(:func:`mimic_bench.scoring.consistency`).
 
-Compatibility (:func:`incompatibility`). A stored run is a candidate when every field of its run key
-but the searched parameters' values is what the spec gives now, read from the run's record
+Compatibility (:func:`incompatibility`). A stored run is a candidate when every field of its run
+key but the searched parameters' values is what the spec gives now, read from the run's record
 (``key_fields``) and checked in this order, the first difference naming the run's reason:
 
 * the model and simulation (:data:`OTHER_MODEL`);
 * the box, its first and last tree file (:data:`OTHER_BOX`);
 * the SubSteps value, the one ``--substeps`` gives, resolved as the region resolves it
-  (:func:`mimic_bench.sensitivity.resolve_substeps`: the template's value by default)
-  (:data:`OTHER_SUBSTEPS`);
-* the executable's SHA-256 and ``inputs_sha256`` (the tree files and scale factors), as the run
-  command would hash them now (:func:`mimic_bench.store_inputs.prepare_inputs`)
-  (:data:`OTHER_EXECUTABLE`, :data:`OTHER_INPUTS`);
-* the run-time inputs its latest attempt records, when it records them, as the run command reads
-  them now (:func:`mimic_bench.store_inputs.changed_run_inputs`; the changed roles in the detail; a
-  run that records none is not checked) (:data:`OTHER_RUN_INPUTS`);
-* every run-file parameter that is not searched (the switches among them) equal, as text, to the
-  template's (:data:`OTHER_HELD_FIXED`, the parameters named in the detail);
+  (:func:`mimic_bench.sensitivity.resolve_substeps`) (:data:`OTHER_SUBSTEPS`);
+* the executable's SHA-256 and ``inputs_sha256``, as the run command would hash them now
+  (:func:`mimic_bench.store_inputs.prepare_inputs`) (:data:`OTHER_EXECUTABLE`,
+  :data:`OTHER_INPUTS`);
+* the run-time inputs its latest attempt records, as the run command reads them now
+  (:func:`mimic_bench.store_inputs.changed_run_inputs`; the changed roles in the detail; a run
+  that records none is not checked) (:data:`OTHER_RUN_INPUTS`);
+* every run-file parameter that is not searched equal, as text, to the template's
+  (:data:`OTHER_HELD_FIXED`, the parameters named in the detail);
 * the searched parameters written as the store writes them (``repr`` of a float), and the whole
   run file the spec builds for those values (its SHA-256: the module pipeline, the snapshot list
   and every other key) and the run key it gives equal to the run's (:data:`OTHER_SEARCHED_TEXT`,
   :data:`OTHER_RUN_FILE`, :data:`OTHER_KEY`);
-* then, for a run whose key fields all agree, its columns of F2's statistics are read through
-  :func:`mimic_bench.training.run_columns` under the spec's reducer-set identity: a run it refuses
-  (its latest attempt did not pass Mimic's checks, it has no reduction under the identity, or a
-  column transform cannot read its stored reduction) is caught on its own and counted under the
+* then, for a run whose key fields all agree, its columns of F2's statistics read through
+  :func:`mimic_bench.training.run_columns` under the spec's reducer-set identity: a run it
+  refuses (its latest attempt did not pass Mimic's checks, it has no reduction under the
+  identity, or a column transform cannot read its stored reduction) is counted under the
   refusal's text, the run key replaced by ``<key>``, so one bad stored run never stops the scan.
 
 A run directory without a readable record is counted under :data:`NO_RECORD` and one whose record
@@ -41,37 +39,25 @@ first reason.
 
 The best candidate is the lowest score among the candidates (the first in key order on a tie); a
 candidate with a masked column without a value scores ``+inf`` and is never chosen when another
-has a finite score; with no finite score there is no best. It is labelled by F2's consistency rule
-on its real values. Rescoring starts no Mimic run: the number of stored runs (run directories
-holding ``record.json``) is counted when the command starts and again when it has scanned them,
-and both are recorded; if they differ (another command stored a run in between) nothing is written
-and the command stops (:class:`RescoreStopped`, exit 2).
+has a finite score; with no finite score there is no best. Rescoring starts no Mimic run: the
+number of stored runs (run directories holding ``record.json``) is counted when the command
+starts and again when it has scanned them, and both are recorded; if they differ (another command
+stored a run in between) nothing is written and the command stops (:class:`RescoreStopped`).
 
 Lock sequence: the store lock is held while the emulator, its training data and the inputs are
 read and the runs counted; it is released while the region is computed; it is taken again to scan
-the runs, count them, and write the file.
+the runs, count them, and write the file. The emulator's validation is gated before any region is
+computed or run scanned (:func:`mimic_bench.validation.emulator_gate`).
 
 The output, ``<store>/rescores/<F2 id>/rescore.json`` (:func:`rescore_path`), records everything
-it rests on: the spec file's SHA-256, F2's file, SHA-256 and identity, the emulator and its
-training identity, the region's settings (``n``, ``seed``, SubSteps, the inert coordinate), what
-the runs were judged compatible with (the executable's SHA-256, ``inputs_sha256``, the box, the
-reducer-set identity) and the scoring code's SHA-256, the store's run count before and after, the
-region's volume, columns, ranges and best attainable point, every candidate with its score, the
-incompatible runs by reason, and the best candidate with its score breakdown and label. Its path
-is fixed by F2's identity and its content legitimately changes as the store gains runs, so a
-rerun replaces it. ``rescores/`` is outside the store's manifest (which covers ``runs/`` and
-``designs/``); the file records the SHA-256 of the spec and fit-definition files.
-
-The emulator's validation is stated and gated, holding the store lock, before any region is
-computed or run scanned (:func:`mimic_bench.validation.emulator_gate`): a fit that declares a
-validation criterion refuses an emulator with no passing record under it or any failed one unless
-``--allow-unvalidated``, and ``rescore.json`` records the result under ``validation``.
-
-Exit status: 0 when ``rescore.json`` is written (no candidate and an empty region included); 1 for
-a refused input (an invalid spec or fit definition, a store that does not exist, an unknown or
-altered emulator, training data whose identity is not the emulator's, ``--substeps`` refused, the
-region's settings out of range, a locked store); 2 for an error (a missing executable or unreadable
-inputs, the run count changed during the rescore).
+it rests on: the spec file's SHA-256, F2's file, SHA-256 and identity, the emulator, its training
+identity and the validation gate's result, the region's settings, volume, columns, ranges and
+best attainable point, what the runs were judged compatible with (the executable's SHA-256,
+``inputs_sha256``, the box, the reducer-set identity), the scoring code's SHA-256, the store's run
+count before and after, every candidate with its score, the incompatible runs by reason, and the
+best candidate with its score breakdown and label. Its path is fixed by F2's identity and its
+content legitimately changes as the store gains runs, so a rerun replaces it. ``rescores/`` is
+outside the store's manifest (which covers ``runs/`` and ``designs/``).
 
 Usage:
     status = rescore_command(spec_path, repo_root, fit2_path, emulator_id, n=4096, seed=0)
@@ -151,24 +137,18 @@ MANIFEST_NOTE = (
 
 
 class RescoreError(ValueError):
-    """A rescore that cannot be made as asked: a store that does not exist. A refused input
-    (exit 1)."""
+    """A rescore that cannot be made as asked: a store that does not exist (a refused input)."""
 
 
 class RescoreStopped(RuntimeError):
-    """The store's run count changed while the rescore scanned it (another command stored a run):
-    nothing is written (exit 2)."""
+    """The store's run count changed during the scan (another command stored a run); nothing is
+    written."""
 
 
 @dataclass(frozen=True)
 class Candidate:
-    """A stored run compatible with the fit definition, scored.
-
-    Attributes:
-        key: The run key.
-        parameters: Its searched parameters' values, as its record holds them.
-        score: Its score under the fit definition.
-    """
+    """A stored run compatible with the fit definition, scored (``parameters``: its searched values
+    as its record holds them)."""
 
     key: str
     parameters: Mapping[str, float]
@@ -185,13 +165,8 @@ class Candidate:
 
 @dataclass(frozen=True)
 class Incompatible:
-    """A stored run that is not a candidate.
-
-    Attributes:
-        key: The run's directory name.
-        reason: Its reason (one of the module's constants, or a reader's refusal).
-        detail: What differed, or None.
-    """
+    """A stored run that is not a candidate: ``reason`` is one of the module's constants or a
+    reader's refusal, ``detail`` what differed or None."""
 
     key: str
     reason: str
@@ -203,13 +178,8 @@ class Incompatible:
 
 @dataclass(frozen=True)
 class Scan:
-    """What :func:`scan_runs` returns.
-
-    Attributes:
-        candidates: The compatible runs, scored, in key order.
-        incompatible: The others, in key order.
-        runs: How many stored runs were scanned.
-    """
+    """What :func:`scan_runs` returns: the candidates and the incompatible runs, each in key order,
+    and ``runs``, how many stored runs were scanned."""
 
     candidates: tuple[Candidate, ...]
     incompatible: tuple[Incompatible, ...]
@@ -247,18 +217,10 @@ def stored_run_keys(store: Path) -> list[str]:
 class Expected:
     """What a compatible run's key fields hold but for the searched parameters.
 
-    Attributes:
-        model, simulation: The spec's.
-        first_file, last_file: The spec's box.
-        substeps: The SubSteps value (resolved).
-        executable_sha256, inputs_sha256: As the run command would hash them now.
-        run_inputs: The run-time inputs, as the run command would hash them now
-            (:attr:`~mimic_bench.store_inputs.StoreInputs.run_inputs`).
-        held: Every run-file parameter that is not searched, with the template's text.
-        searched: The searched parameters' names.
-        template: The template, as the run command reads it.
-        substeps_argument: What the run file is built with (None for a spec without
-            ``substeps``, whose run files keep the template's).
+    The hashes and ``run_inputs`` are as the run command would hash them now; ``held`` maps every
+    run-file parameter that is not searched to the template's text; ``substeps_argument`` is what
+    the run file is built with (None for a spec without ``substeps``, whose run files keep the
+    template's).
     """
 
     model: str
@@ -539,11 +501,8 @@ def rescore_command(
     allow_unvalidated: bool = False,
     report: Callable[[str], None] = print,
 ) -> int:
-    """Run ``rescore`` (see the module docstring) and write ``rescore.json``, replacing an earlier
-    one of the same fit definition.
-
-    Returns:
-        0 when ``rescore.json`` is written.
+    """Run ``rescore`` (see the module docstring), writing ``rescore.json`` and replacing an
+    earlier one of the same fit definition; returns 0.
 
     Raises:
         CalibrationSpecError, MetadataError, ExtensionError: If the spec is refused.

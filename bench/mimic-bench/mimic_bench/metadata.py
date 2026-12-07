@@ -34,11 +34,6 @@ the offending entry and key (for example ``parameters[2] (Name).range``). The re
 :func:`read_parameter_modules` reads which modules declare each parameter, from the package's
 ``modules/*/module_info.yaml`` (``module.name`` and ``module.dependencies.parameters``); the report
 groups the sensitivity matrix by it.
-
-Usage:
-    records = read_parameter_ranges(Path("models/<model>"), Path("models/<model>/input/x.yaml"))
-    searched = [record.name for record in records if record.searched]
-    modules = read_parameter_modules(Path("models/<model>"))  # {parameter: (module names)}
 """
 
 from __future__ import annotations
@@ -70,13 +65,9 @@ class ParameterRange:
     """One declared parameter: its range and scale, and the template's default.
 
     Attributes:
-        name: The key under the template's ``modules.parameters``.
-        description: One line saying what the parameter does.
         default: The template's value, inside ``range``.
         range: ``(low, high)``, with ``low < high`` (and ``low > 0`` on a log scale).
         scale: ``"log"`` (sampled uniformly in log10 of the value) or ``"linear"``.
-        searched: True when the bench varies the parameter; False when it is held at ``default``.
-        reason: Why the parameter is searched, or why it is held.
     """
 
     name: str
@@ -222,14 +213,9 @@ def _parse_entry(
 
 
 def read_parameter_ranges(package_dir: Path, template_path: Path) -> list[ParameterRange]:
-    """Read a package's parameter ranges and check them against a run-file template.
+    """Read ``<package_dir>/parameter_ranges.yaml`` against the template's parameter defaults.
 
-    Args:
-        package_dir: The model package's directory, which holds :data:`RANGES_FILENAME`.
-        template_path: The run-file template whose ``modules.parameters`` give the defaults.
-
-    Returns:
-        One record per entry, in file order.
+    Returns one record per entry, in file order.
 
     Raises:
         MetadataError: On any refusal listed in the module docstring; the message starts with
@@ -273,13 +259,8 @@ def read_parameter_modules(package_dir: Path) -> dict[str, tuple[str, ...]]:
     """Which modules declare each parameter, from ``<package_dir>/modules/*/module_info.yaml``.
 
     A module with no ``module.dependencies.parameters`` list contributes nothing; a package with
-    no ``modules/`` directory gives ``{}``.
-
-    Args:
-        package_dir: The model package's directory.
-
-    Returns:
-        Each declared parameter's name and the sorted names of the modules declaring it.
+    no ``modules/`` directory gives ``{}``. Each parameter maps to the sorted names of the modules
+    declaring it.
 
     Raises:
         MetadataError: If a ``module_info.yaml`` is not YAML or has no ``module.name``; the message

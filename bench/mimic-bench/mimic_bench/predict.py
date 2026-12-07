@@ -1,15 +1,21 @@
-"""The ``predict`` command: the band an emulator predicts for the statistics over a region's
-posterior and, with ``--confirm K``, that band tested against K real runs, judging nothing (the
-README's ``predict`` section states the rules).
+"""``predict``: the band an emulator predicts for the statistics over a region's posterior and,
+with ``--confirm K``, that band tested against K real runs, judging nothing. Usage and exit
+statuses: ``README.md``, *Commands*.
 
 The draws are ``--draws`` distinct rows of the stored chain chosen by ``default_rng(--seed)``; the
 region's own emulator, checked current, is evaluated at them. Per supported column and posterior
 level the parameter band is the quantiles of the emulator mean over the draws and the predictive
 band those of the equal-weight mixture of ``N(mu_i, var_emu_i + nugget)``, found by bisection on its
-CDF. The first K draws become the proposed set ``pr-<h>``, run through
-:func:`mimic_bench.store.run_round`; each (run, column) pair is judged by its probability integral
+CDF. With ``--confirm K`` the first K draws become the proposed set ``pr-<h>``, run through
+:func:`mimic_bench.store.run_round`. Each (run, column) pair is judged by its probability integral
 transform (PIT) in the mixture and by ``z``, with run-clustered ratio intervals
-(:func:`mimic_bench.validation.clustered_ratio_interval`). ``predict-<h>.json`` is never replaced.
+(:func:`mimic_bench.validation.clustered_ratio_interval`).
+
+``predict-<h>.json`` (``format_version`` 1) is written once into the region directory, under the
+store lock, and never replaced: the same bytes are left unchanged, other bytes are refused. ``h``
+hashes the statistics as requested, the draws, seed, K, the region's and posterior's SHA-256 and the
+emulator identity. It records the posterior's ``stored_thinning`` and the region's ``validation``
+block as found and never refuses on either.
 """
 
 from __future__ import annotations
@@ -328,11 +334,8 @@ def predict_command(
     """Run ``predict``. Returns 0 when ``predict-<h>.json`` is written or already holds this output.
 
     Raises:
-        PredictError: For a ``--confirm`` above ``--draws``, ``--draws`` above the stored rows, a
-            region not under the store's ``regions/`` or not the spec's and fit's, an emulator
-            whose free inputs are not the posterior's coordinates, an unknown statistic or a
-            ``predict-<h>.json`` of other bytes (exit 1; the readers' errors, a stale emulator's
-            among them, are exit 1 too).
+        PredictError: For a refused input or option (exit 1), a stale emulator and the other reader
+            errors included.
         StoreError: With ``--confirm``, for an unusable run argument, a missing executable, an input
             changed after it was read, or a run that failed or was interrupted (exit 2).
     """

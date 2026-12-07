@@ -1,51 +1,40 @@
 """``compare``: two calibrations' stored outputs set side by side, the differences reported with
-their noise references and never judged. The command's usage, options and exit statuses are in the
-*Commands* section of ``bench/mimic-bench/README.md``.
+their noise references and never judged. Usage and exit statuses: ``README.md``, *Commands*.
 
-Each side, A and B, is a spec and fit definition (B's default to A's) and the stored outputs of one
-calibration: a region directory written by ``region --posterior`` and, for both sides or neither, a
-``benchmark.json``, a ``check.json`` and a confirmation. :func:`mimic_bench.report.load_inputs`
-reads and checks each side against its own spec and fit, holding that side's store lock; nothing is
-written to either store and nothing is recomputed.
+Each side is a spec and fit definition (B's default to A's) and the stored outputs of one
+calibration: a region directory and, for both sides or neither, a ``benchmark.json``, a
+``check.json`` and a confirmation. :func:`mimic_bench.report.load_inputs` reads and checks each side
+against its own spec and fit, holding that side's store lock; nothing is written to either store and
+nothing is recomputed.
 
 Two sides are refused (:class:`CompareError`, naming both files) when their fit definitions,
-searched parameters (name, scale, declared range: the two specs', so an empty region's null
+searched parameters (name, scale and the two specs' declared range, so an empty region's null
 ``ranges`` does not matter), posterior coordinates or levels, benchmark score rules or pair grids
 differ (:func:`check_comparable`). Their spec files, reducer sets, emulators, settings, conditioned
 inputs and ``stored_thinning`` are reported, never refused.
 
 Every difference is B minus A and every ratio B over A; a value with no meaning (a ratio of a zero
-volume, the Jaccard index of two empty sets, an aggregate over no pair) is null.
+volume, the Jaccard index of two empty sets, an aggregate over no pair) is null. The measures whose
+definition the code does not show:
 
-* Regions: the volume fraction, count and 95% interval of each (the interval is sampling error on
-  one emulator only, :data:`mimic_bench.region.VOLUME_INTERVAL_SCOPE`), their difference, ratio and
-  interval overlap (the shared length over the union's); the projected-shape total variation
-  ``TV = 0.5 * sum |a/sum(a) - b/sum(b)|`` of the non-implausible counts on each pair of searched
-  parameters against the TV of two samples drawn from the pooled cell probabilities
-  (:data:`TV_NULL_DRAWS` draws, a generator seeded :data:`TV_NULL_SEED` per pair; a pair with no
-  counts on a side is not judged); and, for regions of one sample size, seed and number of searched
-  parameters (the same Sobol points), the Jaccard index and the exact conditional 95% interval of
-  the volume difference: with ``b`` and ``c`` the points non-implausible only in A and only in B and
-  ``m = b + c``, the Clopper-Pearson interval of ``c / m`` mapped by ``(2 p - 1) m / n``.
-* Posteriors, per sampled coordinate: the recorded intervals, widths and overlap; the shift of the
-  stored draws' median in A's 68% widths; and the Wasserstein-1 distance
-  ``mean |q_A(p) - q_B(p)|`` over ``p = (k + 0.5) / QUANTILE_POINTS`` of the pooled unit-coordinate
-  draws, beside each side's split-half distance (first against second half of the stored steps),
-  the noise reference. The check that the draws reproduce the recorded intervals is informational
-  when the chain is thinned.
-* Benchmarks, checks and confirmations when both sides give them: best scores, the distance between
-  the best points in unit coordinates, each parameter's shift, ratio, position against the other
-  side's 90% interval and face of the search box, the agreement blocks, each statistic's check
-  chi-squared per point and confirmation difference; and each side's ``validation`` blocks.
+* Interval overlap: the length two intervals share over the length of their union.
+* Projected-shape total variation ``TV = 0.5 * sum |a/sum(a) - b/sum(b)|`` of the non-implausible
+  counts on a pair of searched parameters, against the TV of two samples drawn from the pooled cell
+  probabilities (:data:`TV_NULL_DRAWS` draws, a generator seeded :data:`TV_NULL_SEED` per pair); a
+  pair with no counts on a side is not judged.
+* Paired volume, only for regions of one sample size, seed and number of searched parameters (the
+  same Sobol points): with ``b`` and ``c`` the points non-implausible only in A and only in B and
+  ``m = b + c``, the Clopper-Pearson interval of ``c / m`` mapped by ``(2 p - 1) m / n`` is the
+  exact conditional interval of the volume difference.
+* Wasserstein-1 distance ``mean |q_A(p) - q_B(p)|`` over ``p = (k + 0.5) / QUANTILE_POINTS`` of the
+  pooled unit-coordinate draws, beside each side's split-half distance (first against second half
+  of the stored steps), its noise reference. A thinned chain cannot reproduce its recorded
+  intervals, so that check is marked informational.
 
 ``compare.json`` (``format_version`` 1) holds every number as ``{"value": v, "from": [tags]}``, each
-tag naming a file of its ``files`` table by path and SHA-256 (``a.region``, ``b.draws``); the
+tag naming a file of its ``files`` table by path and SHA-256 (``a.region``, ``b.draws``). The
 Markdown is written from the JSON's values to six significant digits, so it holds no number the JSON
 lacks, and text that is not a cited number is in code spans.
-
-Usage:
-    compare_command(spec_path, repo_root, fit_path, a_region=Path("regions/..."),
-                    b_region=Path("regions/..."), out=Path("compare"))
 """
 
 from __future__ import annotations
@@ -956,11 +945,10 @@ def compare_command(
     b_confirm: Path | None = None,
     report: Callable[[str], None] = print,
 ) -> int:
-    """Run ``compare``: read and check each side, compare them and write ``compare.json`` and
-    ``compare.md`` to ``out`` (see the module docstring). Returns 0.
+    """Run ``compare``: write ``compare.json`` and ``compare.md`` to a new ``out``. Returns 0.
 
     Raises:
-        CompareError: For every refusal of the module docstring (exit 1).
+        CompareError: For a refused option combination, comparison or ``out`` (exit 1).
         ReportError, CalibrationSpecError, FitDefinitionError, ExtensionError, MetadataError,
         StoreLockedError: As :func:`mimic_bench.report.load_inputs` (exit 1).
     """

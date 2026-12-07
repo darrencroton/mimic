@@ -18,109 +18,75 @@ parameters' unit coordinates only (SubSteps and the inert coordinate left out), 
 ``implausibility_cut``, the largest reported beside it; with one usable column, that column's
 ``I`` is both (:func:`implausibility`).
 
-Columns. A masked column of the fit definition (every one with a finite target, which
+Columns. A masked column of the fit definition (every one has a finite target, which
 :func:`mimic_bench.fit_definition.load_fit_definition` requires) is *usable* when the emulator
 supports it and at least one training run has a finite noise variance there; the others are
-listed with their reasons (:data:`NOT_EMULATED`, :data:`NOT_SUPPORTED` with the emulator's reason,
-:data:`NO_TRAINING_NOISE`). Every report states the three denominators: *declared* (the masked
-columns), *emulated* (those the emulator supports) and *usable*. No usable column is a refused
-input (:class:`RegionError`).
+listed with their reasons (:data:`NOT_EMULATED`, :data:`NOT_SUPPORTED`, :data:`NO_TRAINING_NOISE`).
+Every report states the three denominators: *declared* (the masked columns), *emulated* (those the
+emulator supports) and *usable*. No usable column is a refused input (:class:`RegionError`).
 
-The region (:func:`region`). A scrambled Sobol sample of ``n = 2**m`` points (default
-:data:`DEFAULT_N`) over the unit cube of the searched parameters, seeded by ``seed``, with
-``u_SubSteps`` (when the emulator has it) conditioned at the unit value of one SubSteps value
-(:func:`mimic_bench.sensitivity.resolve_substeps`: the template's value by default) and the inert
-coordinate at ``inert`` (default :data:`DEFAULT_INERT`). Each point is predicted once, in chunks of
-:data:`CHUNK` points, and that one prediction serves every use of it. Reported:
-
-* the non-implausible set and its volume fraction (the fraction of the sample), with its
-  Clopper-Pearson (exact binomial) 95% interval;
-* each searched parameter's non-implausible minimum and maximum, in its unit coordinate, its scale
-  coordinate (log10 of the value for a ``log`` parameter, the value for a ``linear`` one) and
-  physical units; together they are the non-implausible set's bounding box;
-* for every pair of searched parameters, the non-implausible fraction on a :data:`GRID` x
-  :data:`GRID` grid of their unit square (the sample points in a cell that are non-implausible,
-  over the sample points in it; NaN for a cell with none);
-* the shipped point (each searched parameter at the template's value, the same SubSteps and inert
-  coordinate) with its ``I`` per column, its largest and second-largest ``I`` and its verdict;
-* when no sampled point is non-implausible, the best attainable point (the sample point with the
-  smallest second-largest ``I``), labelled :data:`BEST_ATTAINABLE`, with the rule-of-three upper
-  bound ``3 / n`` on the volume fraction beside the label, since "empty" is a Monte Carlo verdict.
+The region (:func:`region`). A scrambled Sobol sample of ``n = 2**m`` points over the unit cube of
+the searched parameters, seeded by ``seed``, with ``u_SubSteps`` (when the emulator has it)
+conditioned at the unit value of one SubSteps value (the template's by default, see
+:func:`mimic_bench.sensitivity.resolve_substeps`) and the inert coordinate at ``inert``. Each
+sample point is predicted once, in chunks of :data:`CHUNK`, and that one prediction serves every
+use of it. The result holds the non-implausible set and its volume fraction (the fraction of the
+sample) with its Clopper-Pearson (exact binomial) 95% interval; each searched parameter's
+non-implausible minimum and maximum (together the set's bounding box); for every pair of searched
+parameters the non-implausible fraction on a :data:`GRID` x :data:`GRID` grid of their unit square
+(NaN for a cell with no sample point); and the shipped point (each searched parameter at the
+template's value, the same SubSteps and inert coordinate) with its verdict. When no sampled point
+is non-implausible it also holds the best attainable point (the sample point with the smallest
+second-largest ``I``), labelled :data:`BEST_ATTAINABLE`, and the rule-of-three upper bound ``3 / n``
+on the volume fraction, since "empty" is a Monte Carlo verdict.
 
 Waves (:func:`propose_wave`). ``n_runs + n_holdout`` points are drawn without replacement from the
-non-implausible sample points; each row's drawn SubSteps coordinate (``u_SubSteps_drawn``, when
-SubSteps is a range) is drawn uniformly on [0, 1) as the spec's own Sobol sets draw it, so the
-training data keeps the design's SubSteps mix (the region itself was judged at one SubSteps value,
-recorded in the sets' provenance). The first ``n_runs`` points become the proposed set ``<name>``
-(training) and the rest ``<name>-holdout`` (for ``emulate --validate``), stored through
-:func:`mimic_bench.store_designs.store_proposed_design` with the written region file and its SHA-256
-as their provenance. Both sets are built and checked against every refusal of the store's before
-either is stored, so a refused wave stores neither (never half a wave). An empty region, or one
-with fewer non-implausible points than requested, is a refused input. Each wave's region should be
-computed with a new ``--seed``: the same seed draws the same Sobol sample and the same choice of
-points, so a later wave would repeat earlier waves' points (and so their run keys, which exclude
-the inert coordinate) wherever its region still holds them. :func:`region_change` gives the
-relative change of the volume fraction between two regions of the same fit definition and SubSteps
-beside both fractions' intervals, for the wave stopping rule (reported, never acted on); it is
-undefined, and reported as such, when the previous fraction is zero.
+non-implausible sample points; when SubSteps is a range each row also gets a SubSteps coordinate
+drawn uniformly on [0, 1), so the training data keeps the design's SubSteps mix (the region itself
+was judged at one SubSteps value, recorded in the sets' provenance). The first ``n_runs`` points
+become the proposed set ``<name>`` (training) and the rest ``<name>-holdout`` (for
+``emulate --validate``), stored through :func:`mimic_bench.store_designs.store_proposed_design`
+with the written region file and its SHA-256 as their provenance. Both sets are built and checked
+against every refusal of the store's before either is stored, so a refused wave stores neither.
+A wave's region should be computed with a new ``--seed``: the same seed draws the same Sobol sample
+and the same choice of points, so a later wave would repeat earlier waves' points (and so their
+run keys, which exclude the inert coordinate) wherever its region still holds them.
+:func:`region_change` gives the relative change of the volume fraction between two regions of the
+same fit definition and SubSteps beside both fractions' intervals, for the wave stopping rule
+(reported, never acted on); it is undefined when the previous fraction is zero.
 
-The command (:func:`region_command`, ``mimic-bench.py region --spec S --fit F --emulator ID [--n
-N] [--seed N] [--substeps N] [--inert U] [--previous FILE] [--propose-wave NAME --runs N
---holdout N]``) loads the spec and the fit definition; holding the store lock, it loads and
-verifies the emulator and re-reads its training data (:func:`emulator_training`); it computes the
-region with the lock released; then, holding the lock again, it writes
+Files. :func:`region_command` writes
 ``<store>/regions/<fit id>-<emulator id>-ss<SubSteps>-<settings hash>/region.json`` and
-``region.npz`` (each sample point's second-largest ``I``, its largest, the columns that gave both,
-the non-implausible mask, and the pair grids), stores the wave's two sets when asked and rewrites
-the store's manifest, and prints the volume fraction, the denominators, the ranges, the shipped
-point's verdict and, with ``--previous``, the change (the previous region is read and checked first,
-every field finite and in range, so a malformed one is refused before anything is written).
-``regions/`` is outside the store's manifest (which covers ``runs/`` and ``designs/``):
-``region.json`` records ``region.npz``'s SHA-256 and the SHA-256 of the spec and fit-definition
-files, and the wave's sets record ``region.json``'s. The settings hash is the first 12 hex digits of
-the SHA-256 of the canonical JSON of ``n``, ``seed``, ``substeps`` and ``inert``
-(:func:`settings_hash`).
+``region.npz`` (:func:`region_npz_bytes`). The settings hash is the first 12 hex digits of the
+SHA-256 of the canonical JSON of ``n``, ``seed``, ``substeps`` and ``inert``
+(:func:`settings_hash`). ``regions/`` is outside the store's manifest (which covers ``runs/`` and
+``designs/``): ``region.json`` records ``region.npz``'s SHA-256 and the SHA-256 of the spec and
+fit-definition files, and the wave's sets record ``region.json``'s. The command holds the store
+lock to read and verify the emulator and its training data and again to write, and computes the
+region with the lock released.
 
-With ``--posterior`` (``[--walkers N] [--ess N] [--min-draws N] [--max-steps N]
-[--posterior-seed N] [--truth FILE]``) the command also samples the posterior of the fit definition
-inside the region (:mod:`mimic_bench.posterior`, which samples the inert coordinate the region
-conditions), in the same call: its settings and truth file are refused before the sample is
-computed, too few distinct starts for the walkers, or too few keeping a drawn inert coordinate,
-after it but before anything is written, and the posterior is computed with the lock released and
-written, holding it,
-as ``posterior.json`` and ``posterior-draws.npz`` beside ``region.json`` (whose SHA-256
-``posterior.json`` records), after the region and before a wave. A posterior that has not
-converged (a coordinate short of its ESS target, of a retained chain of 50 autocorrelation times
-or of a split R-hat of at most 1.1, or the draws short of their minimum) within ``--max-steps``
-(default 300,000) is still written, its shortfall printed and recorded.
-
-A written region is never replaced (the plan's decision D1): a wave's sets hold ``region.json``'s
-SHA-256, and a rewritten file (its wall time and change block differ on every run) would leave
-that provenance stale. So the command refuses, before the sample is computed (the emulator is
-loaded and its training data re-read first) and again before writing, when ``<dir>/region.json``
-already exists, naming it: read that region, or choose another ``--seed``. ``--propose-wave`` is
-therefore given in the call that writes the region; a wave from a region already written needs a
-new ``--seed``. Since a refused wave leaves its region written, and so spends its seed, the wave's
-refusals that do not depend on the region are made before the sample is computed
-(:func:`check_wave_names`, holding the store lock): either name outside the set-name pattern, a
-spec set's name or one differing from a spec set's or a stored set's only in case, or a set
-already stored under either name (under D1 one can only come from another region). The refusals
-that need the region (empty, too few points) come after it is written. Whether or not the wave is
-stored, the store's manifest is updated after the attempt; when the wave was refused, a failure
+A written region is never replaced: a wave's sets hold ``region.json``'s SHA-256, and a rewritten
+file (its wall time and change block differ on every run) would leave that provenance stale. So
+the command refuses, before the sample is computed and again before writing, when ``region.json``
+already exists; ``--propose-wave`` is therefore given in the call that writes the region. A
+refused wave leaves its region written and so spends its seed, so the refusals that do not depend
+on the region are made before the sample is computed (:func:`check_wave_names`); those that need
+the region (empty, too few points) come after it is written. A ``--previous`` region is read and
+checked first, so a malformed one is refused before anything is written. Whether or not the wave
+is stored, the store's manifest is updated after the attempt; when the wave was refused, a failure
 to update it is reported on stderr and the refusal stands.
 
-The emulator's validation is stated and gated before the sample is computed
-(:func:`mimic_bench.validation.emulator_gate`, holding the store lock, once for ``--posterior``
-too): a fit that declares a validation criterion refuses an emulator with no passing record under
-it or any failed one unless ``--allow-unvalidated``, and ``region.json`` records the result under
-``validation``.
+With ``--posterior`` the command also samples the posterior of the fit definition inside the
+region (:mod:`mimic_bench.posterior`, which samples the inert coordinate the region conditions)
+and writes ``posterior.json`` and ``posterior-draws.npz`` beside ``region.json`` (whose SHA-256
+``posterior.json`` records), after the region and before a wave. Its settings and truth file are
+refused before the sample is computed; too few distinct starts for the walkers, or too few keeping
+a drawn inert coordinate, after it but before anything is written. A posterior that has not
+converged within ``--max-steps`` is still written, its shortfall printed and recorded.
 
-Usage:
-    with StoreLock(spec.store):
-        emulator = load_emulator(spec.store, identity)
-        training = emulator_training(spec, spec.store, emulator)
-    result = region(emulator, training, fit, 2**17, 0, None, 0.5)
-    result.fraction, result.interval, result.shipped.non_implausible
+The emulator's validation is gated before the sample is computed
+(:func:`mimic_bench.validation.emulator_gate`, once for ``--posterior`` too), and ``region.json``
+records the result under ``validation``.
 """
 
 from __future__ import annotations
@@ -227,22 +193,19 @@ NEAREST_RUN_NOTE = (
 
 
 class RegionError(ValueError):
-    """A region or wave that cannot be made as asked: a check definition where a fit definition is
-    needed, an emulator whose training data no longer has its recorded identity, no usable column,
-    settings out of range, a previous region of another fit definition or SubSteps or holding a
-    field that is not finite or out of range, or a wave from an empty or too small region. A
-    refused input (exit 1)."""
+    """A region or wave that cannot be made as asked (a refused input, exit 1)."""
 
 
 def refuse_check_definition(fit: Any, what: str, error: type[ValueError] = RegionError) -> None:
-    """Refuse a check definition passed where a fit definition is needed (a region, an
-    implausibility, a likelihood or a prior): its held-back statistics are never an objective, and
-    it has no weights and no implausibility cut. Through the Python API as through the command
-    line, whose ``--fit`` loader refuses a check definition's file.
+    """Refuse a check definition passed where a fit definition is needed.
+
+    A check definition's held-back statistics are never an objective, and it has no weights and
+    no implausibility cut. The command line's ``--fit`` loader already refuses its file; this is
+    the same refusal for the Python API.
 
     Raises:
-        error: :class:`RegionError` by default (:class:`~mimic_bench.posterior.PosteriorError` from
-            the posterior), naming ``what``, the type found and the definition.
+        error: Naming ``what``, the type found and the definition. The posterior passes its own
+            :class:`~mimic_bench.posterior.PosteriorError`; the default is :class:`RegionError`.
     """
     if isinstance(fit, CheckDefinition):
         raise error(
@@ -257,16 +220,7 @@ def refuse_check_definition(fit: Any, what: str, error: type[ValueError] = Regio
 
 @dataclass(frozen=True)
 class UsableColumn:
-    """One usable masked column.
-
-    Attributes:
-        column: The column.
-        target: The target value ``z`` (the fit definition's observed value).
-        sigma_obs: The target's sigma.
-        sigma_disc: The fit definition's discrepancy sigma of its statistic.
-        index: Its index among the training data's columns (``V``'s column).
-        sense: Its statistic's sense (:func:`mimic_bench.fit_definition.sided`).
-    """
+    """One usable masked column; ``index`` is its column in the training data (and ``V``)."""
 
     column: TargetColumn
     target: float
@@ -283,14 +237,8 @@ class UsableColumn:
 
 @dataclass(frozen=True)
 class UsableColumns:
-    """What :func:`usable_columns` returns.
-
-    Attributes:
-        columns: The usable columns, in the fit definition's order.
-        dropped: The masked columns left out, with their reasons.
-        declared: The masked columns.
-        emulated: The masked columns the emulator supports.
-    """
+    """What :func:`usable_columns` returns: the usable columns in the fit definition's order, the
+    dropped ones with their reasons, and the declared and emulated counts."""
 
     columns: tuple[UsableColumn, ...]
     dropped: tuple[DroppedColumn, ...]
@@ -326,8 +274,7 @@ class UsableColumns:
 
 
 def column_warnings(columns: UsableColumns) -> list[str]:
-    """The warnings a region states about its usable columns (none from
-    :data:`MIN_USABLE_COLUMNS` on)."""
+    """The warnings about the usable columns (none from :data:`MIN_USABLE_COLUMNS` on)."""
     if columns.usable >= MIN_USABLE_COLUMNS:
         return []
     return [
@@ -338,9 +285,8 @@ def column_warnings(columns: UsableColumns) -> list[str]:
 
 
 def usable_columns(fit: FitDefinition, emulator: Any, training: TrainingData) -> UsableColumns:
-    """The fit definition's masked columns that the emulator supports and that have at least one
-    training run with a finite noise variance, the others with their reasons, and the
-    denominators (see the module docstring).
+    """The usable and dropped masked columns of ``fit`` and the denominators (see the module
+    docstring).
 
     Raises:
         RegionError: If ``fit`` is a check definition, or no masked column is usable.
@@ -392,14 +338,13 @@ def usable_columns(fit: FitDefinition, emulator: Any, training: TrainingData) ->
 
 
 def searched_inputs(inputs: Sequence[str]) -> tuple[int, ...]:
-    """The indices of the searched parameters among an emulator's inputs: every input but
-    ``u_SubSteps`` and the inert coordinate (the last, :func:`mimic_bench.training.input_names`)."""
+    """The indices of the searched parameters among an emulator's inputs: all but ``u_SubSteps``
+    and the inert coordinate (the last, :func:`mimic_bench.training.input_names`)."""
     return tuple(i for i, name in enumerate(inputs[:-1]) if name != SUBSTEPS_UNIT_COLUMN)
 
 
 class NoiseLookup:
-    """``V_k(x)`` of every usable column: the noise variance of the nearest training run with a
-    finite ``V`` for the column, nearest in the searched parameters' unit coordinates."""
+    """``V_k(x)`` of every usable column (see the module docstring)."""
 
     def __init__(self, training: TrainingData, columns: Sequence[UsableColumn]) -> None:
         self.searched = list(searched_inputs(training.inputs))
@@ -416,8 +361,8 @@ class NoiseLookup:
             self._keys.append(key)
 
     def nearest(self, X: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-        """For points in the emulator's input space, each usable column's nearest training row and
-        its ``V``, each of shape (points, columns)."""
+        """Each usable column's nearest training row and its ``V`` at points ``X`` of the emulator's
+        input space, each of shape (points, columns)."""
         coordinates = np.asarray(X, dtype=np.float64)[:, self.searched]
         found: dict[bytes, np.ndarray] = {}
         rows = np.empty((coordinates.shape[0], len(self.columns)), dtype=np.int64)
@@ -437,14 +382,8 @@ class Implausibility:
     """What :func:`implausibility` returns.
 
     Attributes:
-        columns: The usable columns (with the dropped ones and the denominators).
         I: ``I_k`` per point and usable column, shape (points, columns).
-        largest: Each point's largest ``I``.
         second: Each point's second-largest ``I`` (the largest with one usable column).
-        largest_column: The column index that gave the largest.
-        second_column: The column index that gave the second-largest.
-        nearest: Each point's nearest training row per column (whose ``V`` was used).
-        note: :data:`NEAREST_RUN_NOTE`.
     """
 
     columns: UsableColumns
@@ -486,7 +425,7 @@ def implausibility(
     emulator: Any, training: TrainingData, fit: FitDefinition, X: Any
 ) -> Implausibility:
     """``I_k`` at points ``X`` of the emulator's input space (with ``u_SubSteps`` when it is an
-    input, and the inert coordinate), over the usable columns (see the module docstring).
+    input, and the inert coordinate), over the usable columns.
 
     Raises:
         RegionError: If ``fit`` is a check definition, or no masked column is usable.
@@ -504,16 +443,8 @@ def implausibility(
 
 @dataclass(frozen=True)
 class ParameterRange:
-    """A searched parameter's non-implausible minimum and maximum.
-
-    Attributes:
-        name: The parameter.
-        scale: Its scale, ``log`` or ``linear``.
-        unit: ``(min, max)`` in its unit coordinate.
-        scale_coordinate: ``(min, max)`` in its scale coordinate (log10 of the value for ``log``).
-        physical: ``(min, max)`` in its physical units.
-        bounds: Its searched range in physical units.
-    """
+    """A searched parameter's non-implausible ``(min, max)``, in its unit coordinate, its scale
+    coordinate (log10 of the value for a ``log`` parameter) and its physical units."""
 
     name: str
     scale: str
@@ -535,17 +466,8 @@ class ParameterRange:
 
 @dataclass(frozen=True)
 class PointResult:
-    """One point's implausibility.
-
-    Attributes:
-        unit: Its searched parameters' unit coordinates.
-        physical: Their physical values.
-        I: ``I`` per usable column, or None when not kept (the best attainable point).
-        largest, second: Its largest and second-largest ``I``.
-        largest_column, second_column: The ``(statistic, label)`` that gave each.
-        non_implausible: Whether its second-largest ``I`` is below the cut.
-        label: :data:`BEST_ATTAINABLE` for the best attainable point, else None.
-    """
+    """One point's implausibility; ``I`` is None for the best attainable point (not kept) and
+    ``label`` is :data:`BEST_ATTAINABLE` for it, else None."""
 
     unit: tuple[float, ...]
     physical: tuple[float, ...]
@@ -582,26 +504,11 @@ class Region:
     """What :func:`region` returns (see the module docstring).
 
     Attributes:
-        n, seed: The sample size and seed.
-        substeps: The SubSteps value it is conditioned at.
-        inert: The inert coordinate's unit value.
-        conditioned: The conditioned inputs with their unit values.
-        names: The searched parameters, in the sample's column order.
-        columns: The usable columns, dropped columns and denominators.
-        cut: The fit definition's implausibility cut.
-        points: The sample, shape (n, searched parameters), unit coordinates.
-        largest, second: Each sample point's largest and second-largest ``I``.
-        largest_column, second_column: The column indices that gave each.
+        points: The sample in unit coordinates, shape (n, searched parameters).
         non_implausible: Each sample point's verdict (``second < cut``).
-        count: The non-implausible points.
-        interval: The volume fraction's Clopper-Pearson 95% interval.
-        ranges: Each searched parameter's non-implausible range (None when the region is empty).
         pairs: The parameter pairs ``(i, j)``, ``i < j``, of the grids.
         grid_points, grid_inside: The sample points and non-implausible points per cell, shape
             (pairs, GRID, GRID), the first index the pair's first parameter.
-        shipped: The shipped point.
-        best: The best attainable point when the region is empty, else None.
-        path, sha256: The written ``region.json`` and its SHA-256 (:func:`write_region`), or None.
     """
 
     n: int
@@ -646,17 +553,16 @@ class Region:
             return np.where(self.grid_points > 0, self.grid_inside / self.grid_points, np.nan)
 
     def settings(self) -> dict[str, Any]:
-        """The declared settings (what the settings hash covers)."""
+        """The settings the settings hash covers."""
         return {"n": self.n, "seed": self.seed, "substeps": self.substeps, "inert": self.inert}
 
     def settings_hash(self) -> str:
-        """:func:`settings_hash` of the region's settings."""
+        """:func:`settings_hash` of this region's settings."""
         return settings_hash(self.n, self.seed, self.substeps, self.inert)
 
 
 def settings_hash(n: int, seed: int, substeps: int, inert: float) -> str:
-    """The first 12 hex digits of the SHA-256 of the canonical JSON of the settings ``n``,
-    ``seed``, ``substeps`` and ``inert`` (a float)."""
+    """The first 12 hex digits of the SHA-256 of the canonical JSON of the settings."""
     settings = {"n": n, "seed": seed, "substeps": substeps, "inert": float(inert)}
     text = json.dumps(settings, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(text.encode()).hexdigest()[:12]
@@ -664,11 +570,7 @@ def settings_hash(n: int, seed: int, substeps: int, inert: float) -> str:
 
 def check_settings(n: Any, seed: Any, inert: Any) -> None:
     """Refuse settings out of range: ``n`` a power of two of at least 2, ``seed`` in [0, 2**32 -
-    1], ``inert`` a finite number in [0, 1].
-
-    Raises:
-        RegionError: As described.
-    """
+    1], ``inert`` a finite number in [0, 1]."""
     if isinstance(n, bool) or not isinstance(n, int) or n < 2 or n & (n - 1):
         raise RegionError(f"n must be a power of two of at least 2 (a Sobol sample), found {n!r}")
     if isinstance(seed, bool) or not isinstance(seed, int) or not 0 <= seed <= SEED_MAX:
@@ -709,16 +611,13 @@ def region(
     """The non-implausible region of ``fit`` on ``emulator`` (see the module docstring).
 
     Args:
-        emulator: A :class:`~mimic_bench.multi_emulator.MultiEmulator` (or an object with its
+        emulator: A :class:`~mimic_bench.multi_emulator.MultiEmulator`, or an object with its
             ``inputs``, ``columns``, ``supported``, ``unsupported``, ``identity``,
-            ``full_inputs`` and ``predict``).
+            ``full_inputs`` and ``predict``.
         training: Its training data (:func:`emulator_training`).
-        fit: The fit definition (its ``spec`` gives the searched parameters, the template's
-            values and SubSteps).
+        fit: The fit definition; its ``spec`` gives the searched parameters and the shipped point.
         n: The sample size, a power of two.
-        seed: The sample's seed.
-        substeps: The SubSteps value to condition on (the template's when None), resolved by
-            :func:`mimic_bench.sensitivity.resolve_substeps`.
+        substeps: The SubSteps value to condition on (the template's when None).
         inert: The inert coordinate's unit value.
 
     Raises:
@@ -848,9 +747,10 @@ def region(
 
 
 def emulator_training(spec: CalibrationSpec, store: Path, emulator: Any) -> TrainingData:
-    """Re-read an emulator's training data from its recorded sets (the caller holds the store
-    lock) with the options it recorded (the defaults when it records none), refusing it unless its
-    training identity equals the emulator's recorded one.
+    """Re-read an emulator's training data from its recorded sets and options (the defaults when
+    it records none), refusing it unless its identity equals the recorded one.
+
+    The caller holds the store lock.
 
     Raises:
         SensitivityError: If the emulator was fitted under another reducer set, or its inputs are
@@ -899,11 +799,7 @@ class RegionChange:
     """The change in volume fraction between two regions (:func:`region_change`).
 
     Attributes:
-        previous, current: The two volume fractions.
-        previous_interval, current_interval: Their 95% intervals.
         relative: ``(current - previous) / previous``, or None when the previous is zero.
-        note: Why it is undefined, or None.
-        stop_below: The fit's declared stopping rule (``wave_stop_change``), or None.
         stop_met: Whether ``abs(relative) < stop_below``; False when ``relative`` is undefined;
             None with no rule.
     """
@@ -931,8 +827,7 @@ class RegionChange:
 
 
 def _count(value: Any, name: str) -> int:
-    """A region record's count field: an integer, not a bool, at least 0 (compared as an
-    integer, so any JSON integer is judged without conversion)."""
+    """A region record's count field: an integer, not a bool, at least 0."""
     if isinstance(value, bool) or not isinstance(value, int):
         raise RegionError(f"{name} {value!r} is not an integer")
     if value < 0:
@@ -941,10 +836,12 @@ def _count(value: Any, name: str) -> int:
 
 
 def _fraction(value: Any, name: str) -> float:
-    """A region record's fraction field: a finite number in [0, 1]. The range is checked by
-    comparison, never by converting first: NaN compares false, and a JSON integer too large for a
-    float (``10**400``) compares exactly, so every such value is refused here, never an
-    ``OverflowError``."""
+    """A region record's fraction field: a finite number in [0, 1].
+
+    The range is checked by comparison, never by converting first: NaN compares false, and a JSON
+    integer too large for a float (``10**400``) compares exactly, so such values are refused here
+    and never raise ``OverflowError``.
+    """
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         raise RegionError(f"{name} {value!r} is not a number")
     if not 0.0 <= value <= 1.0:
@@ -958,9 +855,7 @@ def _region_fields(
     """A region document's fit identity, SubSteps, fraction and interval, checked: its format
     version :data:`FORMAT_VERSION`, the fraction and both interval ends finite and in [0, 1], the
     interval ordered, the non-implausible count and the sample size integers at least 0, SubSteps
-    an integer at least 1. So a ``--previous`` region holding NaN, a fraction outside [0, 1], a
-    negative count or a reversed interval is refused when it is read, before anything is computed
-    or written.
+    an integer at least 1.
 
     Raises:
         error: Naming ``where`` and the field.
@@ -993,11 +888,7 @@ def _region_fields(
 
 
 def check_comparable(fit_a: str, substeps_a: int, fit_b: str, substeps_b: int) -> None:
-    """Refuse comparing the volumes of regions of two fit definitions or two SubSteps values.
-
-    Raises:
-        RegionError: As described.
-    """
+    """Refuse comparing the volumes of regions of two fit definitions or two SubSteps values."""
     if fit_a != fit_b:
         raise RegionError(
             f"the previous region is of fit definition {fit_a}, this one of {fit_b}: a volume "
@@ -1015,8 +906,7 @@ def region_change(
 ) -> RegionChange:
     """The relative change in volume fraction from ``previous`` to ``current`` (two
     ``region.json`` documents), beside both fractions' intervals; undefined when the previous
-    fraction is zero. With ``stop_below`` (the fit's ``wave_stop_change``) it also states whether
-    the change is strictly below it. Reported, never acted on.
+    fraction is zero. With ``stop_below`` it also states whether the change is strictly below it.
 
     Raises:
         RegionError: If either is not a region record, or they differ in fit-definition identity
@@ -1070,18 +960,11 @@ def read_region(path: Path, error: type[ValueError] = RegionError) -> tuple[dict
 
 @dataclass(frozen=True)
 class RegionRecord:
-    """A written region (``region.json``) as the benchmark and the report read it
-    (:func:`read_region_directory`).
+    """A written region (``region.json``) as :func:`read_region_directory` returns it.
 
     Attributes:
-        path, sha256: The file and its SHA-256.
-        document: Its content.
-        names: The searched parameters, in its order (the spec's).
-        substeps: The SubSteps value it was judged at.
-        bounds: Its bounding box in unit coordinates, one ``(low, high)`` per parameter (the
-            whole box when it is empty).
-        empty: Whether no sampled point is non-implausible.
-        data: The file's bytes, as read and checked.
+        bounds: The bounding box in unit coordinates, one ``(low, high)`` per parameter (the
+            whole box when the region is empty).
     """
 
     path: Path
@@ -1146,10 +1029,11 @@ def read_region_directory(
 ) -> RegionRecord:
     """The ``region.json`` of a region directory, read once (:func:`read_region`) and checked
     against the spec and the fit definition: its encoding (UTF-8, no byte-order mark), its format
-    and fields (:func:`_region_fields`), the spec file's SHA-256, the fit identity, the
-    reducer-set identity and the emulator (each of the last two when given), the searched
-    parameters (a list, the spec's, in its order) and its ``ranges`` (each searched parameter's
-    ordered unit range, or none for an empty region), which become :attr:`RegionRecord.bounds`.
+    and fields, the spec file's SHA-256, the fit identity, the reducer-set identity and the
+    emulator (each of the last two when given), the searched parameters (the spec's, in its
+    order) and its ``ranges`` (each searched parameter's ordered unit range, or none for an empty
+    region), which become :attr:`RegionRecord.bounds`.
+
     The spec file's SHA-256 is ``spec_sha256`` when given (the digest of the bytes a caller read
     and cites), else that of the file read here. The caller holds the store lock.
 
@@ -1207,12 +1091,8 @@ def region_directory(
 
 
 def refuse_written(directory: Path) -> None:
-    """Refuse a region directory whose ``region.json`` is already written (a written region is
-    never replaced; see the module docstring).
-
-    Raises:
-        RegionError: Naming the file.
-    """
+    """Refuse a region directory whose ``region.json`` is already written (see the module
+    docstring)."""
     path = Path(directory) / REGION_JSON
     if path.exists():
         raise RegionError(
@@ -1224,7 +1104,7 @@ def refuse_written(directory: Path) -> None:
 
 def region_npz_bytes(result: Region) -> bytes:
     """``region.npz``: each sample point's second-largest and largest ``I``, the column indices
-    that gave them and its verdict, and the pair grids."""
+    that gave them and its verdict, and the pair grids (:attr:`Region.grid_fraction` included)."""
     buffer = io.BytesIO()
     np.savez(
         buffer,
@@ -1258,8 +1138,10 @@ def region_document(
     npz_sha256: str,
     wall_seconds: float,
 ) -> dict[str, Any]:
-    """``region.json``'s content (without a change, which the caller adds); ``validation`` is the
-    emulator gate's result (:func:`mimic_bench.validation.emulator_gate`)."""
+    """``region.json``'s content, without a ``change`` block (the caller adds it).
+
+    ``validation`` is the emulator gate's result (:func:`mimic_bench.validation.emulator_gate`).
+    """
     names = result.names
     columns = result.columns
     labels = [list(column.name) for column in columns.columns]
@@ -1326,8 +1208,8 @@ def region_document(
 
 
 def write_region(directory: Path, document: Mapping[str, Any], npz: bytes) -> tuple[Path, str]:
-    """Write ``region.npz`` then ``region.json`` atomically (the caller holds the store lock);
-    return ``region.json``'s path and SHA-256.
+    """Write ``region.npz`` then ``region.json``, each atomically; return ``region.json``'s path
+    and SHA-256. The caller holds the store lock.
 
     Raises:
         RegionError: If ``region.json`` is already written (:func:`refuse_written`).
@@ -1354,13 +1236,12 @@ def propose_wave(
     report: Callable[[str], None] = print,
 ) -> tuple[SobolDesign, SobolDesign]:
     """Draw and store the next wave's training set ``name`` and hold-out set ``name-holdout`` from
-    a written region's non-implausible sample (see the module docstring; the caller holds the
-    store lock and updates the manifest afterwards). Both sets are built and checked against every
-    refusal of :func:`~mimic_bench.store_designs.store_proposed_design` (:func:`check_storable`)
-    before either is stored, so a refusal stores neither.
+    a written region's non-implausible sample (see the module docstring).
 
-    The seed's :class:`numpy.random.SeedSequence` spawns four streams: the choice of points, the
-    drawn SubSteps coordinates, and the two sets' inert draws (each set's seed for
+    The caller holds the store lock and updates the manifest afterwards. Both sets pass
+    :func:`check_storable` before either is stored, so a refusal stores neither. The seed's
+    :class:`numpy.random.SeedSequence` spawns four streams: the choice of points, the drawn
+    SubSteps coordinates, and the two sets' inert draws (each set's seed for
     :func:`~mimic_bench.design.proposed_design` is its stream's first 32-bit state word).
 
     Raises:
@@ -1441,10 +1322,12 @@ def propose_wave(
 
 def check_wave_names(spec: CalibrationSpec, name: str) -> None:
     """Refuse, before a region is computed, a wave whose set names ``name`` and ``name-holdout``
-    cannot be stored (the caller holds the store lock): a name outside the set-name pattern, a
-    spec set's name or one differing from a spec set's or a stored set's only in case, or a set
-    already stored under either name (its JSON, or a CSV without it). Under D1 a set already
-    stored under a wave's name can only come from another region, so it is refused outright.
+    cannot be stored: a name outside the set-name pattern, a spec set's name or one differing from
+    a spec set's or a stored set's only in case, or a set already stored under either name (its
+    JSON, or a CSV without it).
+
+    A written region is never replaced, so a set already stored under a wave's name can only come
+    from another region and is refused outright. The caller holds the store lock.
 
     Raises:
         SobolDesignError: For the pattern, a spec set's name and the case rule.
@@ -1466,12 +1349,9 @@ def check_storable(
     spec: CalibrationSpec, design: SobolDesign, provenance: Mapping[str, Any]
 ) -> None:
     """Refuse, writing nothing, a proposed set that
-    :func:`~mimic_bench.store_designs.store_proposed_design` would refuse: every refusal is the
-    store's own (:func:`~mimic_bench.store_designs.check_proposed_set`, the one function both call):
-    a name outside the pattern, a spec set's name or one differing from a spec set's or a stored
-    set's only in case, rows the spec does not map to, provenance that is not canonical JSON, or
-    another set already stored under the name (with its JSON, or as a CSV left without it). The
-    caller holds the store lock.
+    :func:`~mimic_bench.store_designs.store_proposed_design` would refuse, by the one function
+    both call (:func:`~mimic_bench.store_designs.check_proposed_set`). The caller holds the store
+    lock.
 
     Raises:
         SobolDesignError: As :func:`~mimic_bench.store_designs.check_proposed_set` raises it.
@@ -1494,8 +1374,7 @@ def _format_range(entry: ParameterRange) -> str:
 def report_region(
     result: Region, path: Path, change: RegionChange | None, report: Callable
 ) -> None:
-    """Print a region: the volume fraction, the denominators, the ranges, the shipped point's
-    verdict, the best attainable point of an empty region and the change."""
+    """Print a region and, when given, its change from the previous one."""
     columns = result.columns
     low, high = result.interval
     report(
@@ -1571,10 +1450,9 @@ def region_command(
     report: Callable[[str], None] = print,
 ) -> int:
     """Run ``region``: compute, write and print the region; with ``posterior`` (a
-    :class:`mimic_bench.posterior.SamplerSettings`), compute its posterior in the same call and
-    write it beside the region (``truth``, a truth file, adds each parameter's ``q``); with
-    ``wave``, store the next wave's two proposed sets (see the module docstring). Returns 0, a
-    posterior that has not converged included (the shortfall is printed and recorded).
+    :class:`mimic_bench.posterior.SamplerSettings`), also its posterior (``truth``, a truth file,
+    adds each parameter's ``q``); with ``wave``, store the next wave's two proposed sets (see the
+    module docstring). Returns 0, a posterior that has not converged included.
 
     Raises:
         CalibrationSpecError, MetadataError, ExtensionError: If the spec is refused.
@@ -1711,11 +1589,13 @@ def region_command(
 
 
 def _sample_posterior(posterior_module, emulator, training, fit, result, settings, truth):
-    """The posterior of a computed region (the store lock released): its prior, the walkers'
-    starts, the chain, the summary, ``posterior-draws.npz``'s bytes and the wall time. The chain
-    samples the searched parameters and, last, the inert coordinate; the walkers are
-    ``settings.walkers_for`` the sampled coordinates. The starts are refused (too few distinct
-    points, or too few keeping a drawn inert coordinate) before the sampler runs."""
+    """The posterior of a computed region, with the store lock released: its prior, the walkers'
+    starts, the chain, the summary, ``posterior-draws.npz``'s bytes and the wall time.
+
+    The chain samples the searched parameters and, last, the inert coordinate. The starts are
+    refused (too few distinct points, or too few keeping a drawn inert coordinate) before the
+    sampler runs.
+    """
     started = time.monotonic()
     prior = posterior_module.prior_region(emulator, training, fit, result)
     walkers = settings.walkers_for(prior.dimension)

@@ -1,90 +1,80 @@
 """The multi-output emulator: one Gaussian process per supported training column, and ``emulate``.
 
-Model. For each supported column of a :class:`~mimic_bench.training.TrainingData` (fitted on the
-rows where that column is finite), a scikit-learn ``GaussianProcessRegressor`` with the kernel
+Model. For each supported column of a :class:`~mimic_bench.training.TrainingData`, fitted on the
+rows where that column is finite, a scikit-learn ``GaussianProcessRegressor`` with the kernel
 ``ConstantKernel x Matern(nu=2.5, one length scale per input) + WhiteKernel``: the first term is
-the latent function (its signal), the white-noise term the fitted nugget, which absorbs scatter the
-declared noise does not describe. ``y`` is standardised (its training mean and population standard
+the latent function, the white-noise term the fitted nugget, which absorbs scatter the declared
+noise does not describe. ``y`` is standardised (its training mean and population standard
 deviation ``sd_y``); the declared noise enters as ``alpha = V / sd_y^2`` per training point; the
-hyperparameters are fitted by maximum marginal likelihood (ML-II: L-BFGS-B from the declared
-initial values, then from ``restarts`` points drawn log-uniformly within the declared bounds with
-the declared seed). :class:`FitSettings` holds every declared value. The inputs are the unit-cube
-coordinates of :func:`mimic_bench.training.input_names`, used as given.
+hyperparameters are fitted by maximum marginal likelihood (L-BFGS-B from the declared initial
+values, then from ``restarts`` points drawn log-uniformly within the declared bounds with the
+declared seed; :class:`FitSettings`). The inputs are the unit-cube coordinates of
+:func:`mimic_bench.training.input_names`, used as given.
 
-Prediction. :meth:`MultiEmulator.predict` returns, in output units, for every supported column, the
-mean, the latent variance ``var_emu`` (the posterior variance of the latent function alone, without
-the white-noise term, as the n03 probe separated its signal from its nugget, multiplied by the
-column's variance scale ``lambda_k``) and the nugget variance (the fitted nugget times
-``lambda_k``), separately. The predictive variance of a new run's value at a point is ``var_emu +
+Prediction. :meth:`MultiEmulator.predict` returns, in output units and for every supported
+column, the mean, the latent variance ``var_emu`` (the posterior variance of the latent function
+alone, times the column's variance scale ``lambda_k``) and the nugget variance (the fitted nugget
+times ``lambda_k``). The predictive variance of a new run's value at a point is ``var_emu +
 nugget + V``, V that run's own noise variance, unscaled; each later command states which terms it
-uses. :meth:`MultiEmulator.latent_covariance` returns the joint posterior covariance of the latent
-function at given points for one column (no white-noise term), times ``lambda_k``, whose diagonal
-is ``var_emu``.
-Conditioned inputs (for example ``u_SubSteps``) are fixed at a given unit-cube value and left out
-of the points passed.
+uses. :meth:`MultiEmulator.latent_covariance` returns the joint posterior covariance of the
+latent function at given points for one column (no white-noise term, times ``lambda_k``), whose
+diagonal is ``var_emu``. Conditioned inputs (for example ``u_SubSteps``) are fixed at a given
+unit-cube value and left out of the points passed.
 
-Variance calibration. Maximum marginal likelihood sizes the latent and nugget variances for the
-training data as a whole; nothing guarantees that they describe the emulator's actual error. So
-after the fits, each column's latent and nugget variances are multiplied by one scale
-``lambda_k`` (:class:`VarianceCalibration`), fitted on the *calibration set*: by default the
-newest training set (the last one named), or the set ``emulate --calibrate-set`` names. For each
-calibration run the closed-form leave-one-run-out (LORO) residual ``e_i`` and its latent-plus-nugget
-variance ``s_i^2`` are read off the fitted model (:func:`leave_one_run_out`: rows that share a run
-key, which differ only in the inert coordinate, are left out together, so a run is never predicted
-from its own copies), and ``lambda_k`` solves ``mean_i e_i^2 / (lambda s_i^2 + V_i) = 1``
-(:func:`fit_variance_scale`), ``V_i`` the run's own counting variance, never scaled. The scale
-may be below 1 (an overcautious fit) or above it (an overconfident one), within
-[:data:`LAMBDA_MIN`, :data:`LAMBDA_MAX`]; a column with fewer than
-:data:`CALIBRATION_MIN_ROWS` calibration runs with a value in it (counted before any row is
-dropped for want of a usable variance) keeps 1. It multiplies :meth:`ColumnModel.latent`'s
-variance or covariance and :attr:`ColumnModel.nugget`, so every later use of the predictive
-variance (validation, region, posterior, sensitivity, benchmark) carries it; the mean and V are
-unchanged. It is one number per column, applied over the whole input space although it is fitted
-on the calibration set's runs: where that set is a focused wave in a small region, the variance is
-calibrated for that region and may be too small far from it.
+Variance calibration. Maximum marginal likelihood sizes the variances for the training data as a
+whole, which does not make them the emulator's actual error. So each column's latent and nugget
+variances are multiplied by one scale ``lambda_k`` (:class:`VarianceCalibration`), fitted on the
+*calibration set*: the newest training set (the last one named) unless ``emulate
+--calibrate-set`` names another. For each calibration run the closed-form leave-one-run-out
+(LORO) residual ``e_i`` and latent-plus-nugget variance ``s_i^2`` come from the fitted model
+(:func:`leave_one_run_out`; rows that share a run key, which differ only in the inert
+coordinate, are left out together), and ``lambda_k`` solves ``mean_i e_i^2 / (lambda s_i^2 +
+V_i) = 1`` (:func:`fit_variance_scale`), ``V_i`` the run's own counting variance, never scaled.
+The scale lies in [:data:`LAMBDA_MIN`, :data:`LAMBDA_MAX`], below 1 for an overcautious fit and
+above it for an overconfident one; a column with fewer than :data:`CALIBRATION_MIN_ROWS`
+calibration runs with a value in it (counted before any row is dropped for want of a usable
+variance) keeps 1. The scale multiplies :meth:`ColumnModel.latent`'s variance or covariance and
+:attr:`ColumnModel.nugget`, so every later use of the predictive variance carries it; the mean
+and V are unchanged. It is one number per column, applied over the whole input space although it
+is fitted on the calibration set's runs: where that set is a focused wave in a small region, the
+variance is calibrated for that region and may be too small far from it.
 
 Storage. :func:`save_emulator` writes ``<store>/emulators/<id>/``: one ``model-NNNN.joblib`` per
 fitted column (``joblib.dump`` of the fitted regressor) and ``emulator.json``, which records the
-inputs, the columns, the supported list, the unsupported columns with their reasons, the variances
-floored, each model's file, SHA-256, hyperparameters, its fitted (unscaled) ``nugget``, its
-``calibrated_nugget`` (``lambda_k`` times it, what :attr:`ColumnModel.nugget` returns) and its
-``calibration`` record (:meth:`VarianceCalibration.as_json`), the settings with the worker
-count, the record's format version (:data:`FORMAT_VERSION`), the scikit-learn and
-joblib versions, the training identity, sets, run keys and exclusions, and the reducer-set
-identity. Beside them, ``environment.json`` holds the fitting process's environment record
-(:func:`mimic_bench.environment.environment`: the bench's commit and local changes, the
-libraries', BLAS and LAPACK versions and the interpreter); it is unverified provenance, outside
-the id, the store's manifest and the model files' SHA-256 checks, and :func:`load_emulator`
-neither reads nor requires it (an emulator saved without it loads as before). The emulator id is
-the SHA-256 of ``emulator.json``'s bytes, so it changes whenever a training value, a transform's
-code (through the training identity) or a fitted model changes, and not with the environment
-record. It is exact to the bytes of the fit: refitting the same data gives the same id in one
-process, but a fit in another process (``workers`` above 1, another run) may round its linear
-algebra differently and so give another id for an emulator whose predictions agree to rounding.
-:func:`load_emulator`, before unpickling anything, recomputes the id from ``emulator.json`` and
-requires it to equal both the requested id and the directory's name, then requires the installed
-scikit-learn and joblib versions to equal the recorded ones and every model file's SHA-256 to equal
-the recorded one (hashed in chunks), refusing any mismatch (:class:`EmulatorError`); only then does
-it unpickle the models, one file at a time, each from bytes it hashes again as it reads them (a file
-changed after the first check is refused), releasing each file's bytes once its model is built, so
-its memory holds the models and one file, not every file as well.
-joblib, scikit-learn's own dependency, is not pinned by the bench, so the version check is its only
+inputs, the columns, the supported and unsupported columns (with reasons), the variances floored,
+per model its file, SHA-256, hyperparameters, fitted (unscaled) ``nugget``, ``calibrated_nugget``
+(``lambda_k`` times it, what :attr:`ColumnModel.nugget` returns) and ``calibration``
+(:meth:`VarianceCalibration.as_json`), the settings with the worker count,
+:data:`FORMAT_VERSION`, the scikit-learn and joblib versions, the training identity, sets, run
+keys and exclusions, and the reducer-set identity. Beside it, ``environment.json`` holds the
+fitting process's environment record (:func:`mimic_bench.environment.environment`): unverified
+provenance, outside the id, the store's manifest and the model files' SHA-256 checks, which
+:func:`load_emulator` neither reads nor requires. The emulator id is the SHA-256 of
+``emulator.json``'s bytes, so it changes with any training value, transform code (through the
+training identity) or fitted model, and not with the environment record. It is exact to the bytes
+of the fit: refitting the same data gives the same id in one process, but a fit in another
+process (``workers`` above 1, another run) may round its linear algebra differently and so give
+another id for an emulator whose predictions agree to rounding.
+
+:func:`load_emulator` unpickles nothing until it has recomputed the id from ``emulator.json`` and
+required it to equal both the requested id and the directory's name, the installed scikit-learn
+and joblib versions to equal the recorded ones, and every model file's SHA-256 to equal the
+recorded one, refusing any mismatch (:class:`EmulatorError`). It then unpickles one file at a
+time, hashing its bytes again as it reads them (a file changed after the first check is refused)
+and releasing them once the model is built, so its memory holds the models and one file. joblib,
+scikit-learn's own dependency, is not pinned by the bench, so the version check is its only
 control. Unpickling runs code: load only emulators this instrument wrote into a store you trust.
 
-The ``emulate`` command (:func:`emulate_command`) loads a spec, reads the training data while
-holding the store lock (a locked store is refused then), fits with the lock released (so a long fit
-does not block ``run``), columns in parallel over ``workers`` processes (each given plain arrays
-only, its BLAS and OpenMP threads limited to ``cpu_count // workers``, at least 1), then saves
-while holding the lock again, and prints the id, the supported and unsupported columns and, per
-statistic, the median and range of ``lambda_k`` and the count of each calibration flag. A
-``calibrate_set`` that is not one of the training sets is refused after the training data is read
-and before any column is fitted. A
-lock another command takes during the fit does not discard the finished fit: the command waits for
-it, polling every :data:`LOCK_POLL_S` seconds and reporting on stdout that it is waiting,
-and for which holder, every :data:`LOCK_REPORT_S` seconds, and saves once it is free. SIGINT or
-SIGTERM while it waits ends the command (exit 2) with a message that the fitted emulator was not
-saved; one arriving while it holds the lock and saves lets the save finish, and then the command
-reports it and exits 2, saying the emulator was saved.
+Locking and interruption in ``emulate`` (:func:`emulate_command`). The training data is read
+holding the store lock and the fit runs with it released (so a long fit does not block ``run``);
+the save takes it again. Columns are fitted in parallel over ``workers`` processes, each given
+plain arrays only, its BLAS and OpenMP threads limited to ``cpu_count // workers`` (at least 1). A
+lock another command takes during the fit does not discard the finished fit: the command polls
+every :data:`LOCK_POLL_S` seconds, reports on stdout every :data:`LOCK_REPORT_S` seconds that it is
+waiting and for which holder, and saves once the lock is free. SIGINT or SIGTERM while it waits
+ends the command (exit 2) with a message that the fitted emulator was not saved; one arriving
+during the save lets the save finish, and then the command reports it, says the emulator was
+saved and exits 2.
 
 Usage:
     emulator = fit_emulator(data, FitSettings(restarts=1, seed=0), workers=4)
@@ -148,45 +138,40 @@ ENVIRONMENT_JSON = "environment.json"
 (:func:`mimic_bench.environment.environment`): unverified provenance, outside the id."""
 
 FORMAT_VERSION = 3
-"""The version of ``emulator.json``'s layout: 3 records each model's variance calibration
-(``calibration``, ``calibrated_nugget``); 2 recorded the worker count in ``settings`` (1 did
-not). A record of another version is refused, naming both versions."""
+"""The version of ``emulator.json``'s layout; another version is refused, naming both."""
 
 LAMBDA_MIN = 1e-3
 LAMBDA_MAX = 1e3
-"""The range of a column's variance scale. A scale outside it would say the fitted variance is
-off by more than a factor of about 30 in sd either way, which is no longer a calibration of the
-GP's variance but a sign that it does not describe the emulator's error at all; the scale is then
-held at the bound and flagged (:data:`LOWER`, :data:`UPPER`) rather than extrapolated."""
+"""The range of a column's variance scale. A scale outside it (an sd off by more than a factor of
+about 30) would show that the GP's variance does not describe the emulator's error at all, so the
+scale is held at the bound and flagged (:data:`LOWER`, :data:`UPPER`) rather than extrapolated."""
 
 CALIBRATION_MIN_ROWS = 30
-"""The fewest calibration runs that fit a scale, counting the runs with a value in the column (one
-row each), before any row is dropped for want of a usable variance (:data:`S2_FLOOR`). The scale
-rests on a mean of ``e^2 / variance`` terms; for Gaussian residuals that mean has a relative
-standard deviation of ``sqrt(2 / n)``, 0.26 at 30 runs, so fewer runs would give a scale that is
-mostly noise. A column with fewer keeps 1 (:data:`TOO_FEW_ROWS`)."""
+"""The fewest calibration runs that fit a scale, counted before any row is dropped for want of a
+usable variance (:data:`S2_FLOOR`). The scale rests on a mean of ``e^2 / variance`` terms, which
+for Gaussian residuals has a relative standard deviation of ``sqrt(2 / n)``, 0.26 at 30 runs; with
+fewer the scale is mostly noise, so the column keeps 1 (:data:`TOO_FEW_ROWS`)."""
 
 S2_FLOOR = 1e-12
-"""A calibration row's latent-plus-nugget variance ``s^2`` at or below this fraction of the
-column's latent prior variance (the fitted constant, in output units) is treated as none. ``s^2``
-is a difference of floating-point numbers (the LORO predictive variance minus the row's noise),
-and at the default bounds a true one is never this small (the nugget is at least 1e-8 and the
-constant at most 1e3, standardised, a ratio of 1e-11), so anything at or below it is rounding."""
+"""A calibration row's ``s^2`` at or below this fraction of the column's latent prior variance (the
+fitted constant, in output units) is treated as none. ``s^2`` is the LORO predictive variance minus
+the row's noise, a difference of floating-point numbers, and at the default bounds a true one is
+never this small (nugget at least 1e-8, constant at most 1e3, standardised: a ratio of 1e-11)."""
 
 FLOORED_V_MULTIPLE = 10.0
-"""A row's counting variance V at most this multiple of :data:`~mimic_bench.training.VARIANCE_FLOOR`
-is a floored (noise-free) value. A calibration row with such a V and ``s^2`` at or below
-:data:`S2_FLOOR` has no usable variance: its ``e^2 / V`` would be enormous and force the scale to
-:data:`UPPER`, so it is dropped from the mean and counted. Ten times the floor separates the floor
-and its rounding from any counting variance a real statistic carries."""
+"""A counting variance V at most this multiple of :data:`~mimic_bench.training.VARIANCE_FLOOR` is a
+floored (noise-free) value, which the floor's rounding does not exceed and a real statistic's
+counting variance does. A calibration row with such a V and ``s^2`` at or below
+:data:`S2_FLOOR` has no usable variance (its ``e^2 / V`` would force the scale to :data:`UPPER`),
+so it is dropped from the mean and counted."""
 
 SOLVED = "solved"
 LOWER = "lower"
 UPPER = "upper"
 TOO_FEW_ROWS = "too_few_rows"
 """A column's calibration flag: its scale solved inside the range, held at :data:`LAMBDA_MIN`
-(the emulator is still overcautious there), held at :data:`LAMBDA_MAX` (still overconfident
-there), or left at 1 for want of calibration runs."""
+(still overcautious there), held at :data:`LAMBDA_MAX` (still overconfident), or left at 1 for
+want of calibration runs."""
 
 CALIBRATION_FLAGS = (SOLVED, LOWER, UPPER, TOO_FEW_ROWS)
 """Every calibration flag, in the order ``emulate`` reports their counts."""
@@ -220,23 +205,16 @@ _sleep = time.sleep
 
 
 class EmulatorError(ValueError):
-    """An emulator that cannot be fitted, saved, loaded or evaluated as asked: no supported column,
-    an unknown or tampered emulator, a library-version mismatch, or inputs of the wrong shape. A
-    refused input (exit 1)."""
+    """An emulator that cannot be fitted, saved, loaded or evaluated as asked (a refused input)."""
 
 
 @dataclass(frozen=True)
 class FitSettings:
     """The declared settings of every column's fit.
 
-    Attributes:
-        restarts: Optimiser restarts beyond the first run from the initial values.
-        seed: The seed of the restarts' starting points (the same for every column).
-        constant_initial, constant_bounds: The signal variance's start and bounds (standardised).
-        length_scale_initial, length_scale_bounds: Each input's length scale's start and bounds
-            (unit-cube units).
-        nugget_initial, nugget_bounds: The white-noise variance's start and bounds
-            (standardised).
+    ``restarts`` counts optimiser runs beyond the first, from the initial values; ``seed`` seeds
+    the restarts' starting points, the same for every column. The constant's and nugget's starts
+    and bounds are in standardised-y units, the length scales' in unit-cube units.
     """
 
     restarts: int = 1
@@ -287,15 +265,10 @@ def make_kernel(dimensions: int, settings: FitSettings) -> Any:
 class ColumnFit:
     """What fitting one column gives (plain values, so a worker process can return it).
 
-    Attributes:
-        model: The fitted regressor (on standardised y).
-        y_mean: The training mean of the column's finite values.
-        y_sd: Their population standard deviation.
-        n_fit: The training rows it was fitted on.
-        convergence_warnings: scikit-learn's ``ConvergenceWarning``s during the fit: an
-            optimiser run that did not converge, or a fitted hyperparameter close to a bound (a
-            length scale at its upper bound, an inert input, is benign; reported, not judged).
-        seconds: The fit's wall time.
+    ``model`` is fitted on standardised y. ``convergence_warnings`` counts scikit-learn's
+    ``ConvergenceWarning``s: an optimiser run that did not converge, or a fitted hyperparameter
+    close to a bound (a length scale at its upper bound, an inert input, is benign); reported, not
+    judged.
     """
 
     model: Any = field(repr=False)
@@ -313,7 +286,6 @@ def fit_column(X: np.ndarray, y: np.ndarray, v: np.ndarray, settings: FitSetting
         X: The inputs of the rows where the column is finite.
         y: The column's values there.
         v: Their noise variances (output units squared).
-        settings: The declared settings.
 
     Raises:
         EmulatorError: If the values do not vary (the caller screens such a column first).
@@ -348,8 +320,8 @@ _THREAD_LIMITS: Any = None
 
 
 def _limit_threads(threads: int) -> None:
-    """A Pool initializer: limit this worker's BLAS and OpenMP threads to ``threads``, so
-    ``workers`` processes do not each start a thread per core."""
+    """A Pool initializer: limit this worker's BLAS and OpenMP threads, so ``workers`` processes do
+    not each start a thread per core."""
     global _THREAD_LIMITS
     _THREAD_LIMITS = threadpool_limits(limits=threads)
 
@@ -361,20 +333,11 @@ def _fit_task(task: tuple[np.ndarray, np.ndarray, np.ndarray, FitSettings]) -> C
 
 @dataclass(frozen=True)
 class VarianceCalibration:
-    """One column's variance scale and how it was fitted (see the module docstring).
+    """One column's variance scale ``lambda_k`` and how it was fitted (see the module docstring).
 
     Attributes:
-        scale: ``lambda_k``, the factor on the latent and nugget variances.
-        flag: :data:`SOLVED`, :data:`LOWER`, :data:`UPPER` or :data:`TOO_FEW_ROWS`.
-        set: The calibration set's name.
-        finite_rows: The calibration runs finite in the column (one row each).
-        rows: The training rows (indices into the training record's ``runs``) whose LORO terms
-            entered the mean, one per calibration run.
-        dropped: The calibration rows left out of the mean for want of a usable variance (``s^2``
-            at or below :data:`S2_FLOOR` of the prior and V a floored value).
         f_at_1: ``mean e^2 / (s^2 + V)``, the uncalibrated ratio (1 for a calibrated GP), or None
             when no row entered the mean.
-        reason: Why the scale was not fitted (:data:`TOO_FEW_ROWS`), else None.
     """
 
     scale: float
@@ -462,10 +425,9 @@ def fit_variance_scale(
     A row with ``s2 <= S2_FLOOR x prior_variance`` and ``V <= FLOORED_V_MULTIPLE x
     VARIANCE_FLOOR`` is dropped; every other row's ``s2`` is floored at 0. With fewer than
     :data:`CALIBRATION_MIN_ROWS` rows given, or none left, the scale is 1 (:data:`TOO_FEW_ROWS`).
-    Otherwise ``f(lambda) = mean e^2 / (lambda s2 + V)``, decreasing in ``lambda``: the scale is
+    Otherwise ``f(lambda) = mean e^2 / (lambda s2 + V)`` decreases in ``lambda``: the scale is
     :data:`LAMBDA_MIN` (:data:`LOWER`) when ``f(LAMBDA_MIN) <= 1``, :data:`LAMBDA_MAX`
-    (:data:`UPPER`) when ``f(LAMBDA_MAX) >= 1``, else the root of ``f = 1`` (:data:`SOLVED`,
-    bracketed in ``log lambda``).
+    (:data:`UPPER`) when ``f(LAMBDA_MAX) >= 1``, else the root of ``f = 1`` (:data:`SOLVED`).
 
     Args:
         e: The LORO residuals, output units, one per calibration run.
@@ -501,8 +463,8 @@ def fit_variance_scale(
 
 
 def _calibration_rows(data: TrainingData, calibrate_set: str) -> list[int]:
-    """The calibration set's rows, one per run: each run's first row by row id in the set (row ids
-    of one set share their prefix and differ in a zero-padded index, so a longer id is later)."""
+    """The calibration set's rows, one per run: each run's first row by row id (ids of one set
+    share a prefix and differ in a zero-padded index, so a longer id is later)."""
     first: dict[str, int] = {}
     for index, run in enumerate(data.runs):
         if run.set != calibrate_set:
@@ -526,10 +488,7 @@ def calibrate_column(
 
     Args:
         model: The column's fitted regressor (trained on the column's finite rows, in order).
-        data: The training data.
-        index: The column's index in ``data``.
         y_sd: The column's standardisation.
-        calibrate_set: The calibration set's name.
         rows: The calibration rows (:func:`_calibration_rows`).
     """
     finite = np.flatnonzero(np.isfinite(data.Y[:, index]))
@@ -585,19 +544,11 @@ def calibrate_column(
 
 @dataclass(frozen=True)
 class ColumnModel:
-    """One supported column's fitted Gaussian process.
+    """One supported column's fitted Gaussian process (``model`` on standardised y).
 
-    Attributes:
-        column: The column.
-        model: The fitted regressor (on standardised y).
-        y_mean: The training mean subtracted.
-        y_sd: The training standard deviation divided by.
-        n_fit: The training rows it was fitted on.
-        convergence_warnings: scikit-learn's ``ConvergenceWarning``s during the fit: an
-            optimiser run that did not converge, or a fitted hyperparameter close to a bound (a
-            length scale at its upper bound, an inert input, is benign; reported, not judged).
-        calibration: The variance calibration, whose scale multiplies :meth:`latent`'s variance
-            and :attr:`nugget`.
+    ``y_mean`` is subtracted and ``y_sd`` divided by in standardising; ``convergence_warnings`` is
+    as for :class:`ColumnFit`; the ``calibration``'s scale multiplies :meth:`latent`'s variance and
+    :attr:`nugget`.
     """
 
     column: TargetColumn
@@ -664,13 +615,8 @@ class ColumnModel:
 class Prediction:
     """What :meth:`MultiEmulator.predict` returns, in output units.
 
-    Attributes:
-        columns: The columns predicted, in order.
-        mean: The posterior mean, shape (points, columns).
-        var_emu: The latent variance (without the nugget) times the column's variance scale, the
-            same shape.
-        nugget: The nugget variance per column, the fitted nugget times the column's variance
-            scale, shape (columns,).
+    ``mean`` and ``var_emu`` (the latent variance, without the nugget) have shape (points,
+    columns), ``nugget`` shape (columns,); the variances carry each column's variance scale.
     """
 
     columns: tuple[TargetColumn, ...]
@@ -683,19 +629,10 @@ class Prediction:
 class MultiEmulator:
     """A fitted multi-output emulator (see the module docstring).
 
-    Attributes:
-        inputs: The input names, in ``X``'s column order.
-        columns: Every column of the training data.
-        models: The supported columns' fitted models, in column order.
-        unsupported: The unsupported columns with their reasons.
-        floored: The variances floored per column (of :attr:`columns`).
-        settings: The fit settings.
-        training: The training identity, sets, run keys and exclusions (JSON-able).
-        reducer_set_identity: The reducer-set identity of the training runs.
-        workers: The processes it was fitted in (recorded beside the settings: a fit in several
-            processes may round differently from one in one process, so two fits of the same data
-            can have two ids).
-        identity: The emulator id once saved or loaded, else None.
+    ``floored`` counts the floored variances per column of ``columns``. ``workers`` is the number
+    of processes it was fitted in, recorded beside the settings because a fit in several processes
+    may round differently, so two fits of the same data can have two ids. ``identity`` is None
+    until the emulator is saved or loaded.
     """
 
     inputs: tuple[str, ...]
@@ -765,9 +702,8 @@ class MultiEmulator:
         conditioned: Mapping[str, float] | None = None,
         columns: Sequence[tuple[str, str]] | None = None,
     ) -> Prediction:
-        """The mean, the latent variance ``var_emu`` and the nugget of each supported column (or
-        of ``columns``) at ``points``, in output units, the variances multiplied by each column's
-        variance scale (see the module docstring)."""
+        """The mean, latent variance and nugget of each supported column (or of ``columns``) at
+        ``points``, in output units (see the module docstring)."""
         full = self.full_inputs(points, conditioned)
         models = self.models if columns is None else tuple(self.model(c) for c in columns)
         mean = np.empty((full.shape[0], len(models)))
@@ -787,9 +723,8 @@ class MultiEmulator:
         column: tuple[str, str],
         conditioned: Mapping[str, float] | None = None,
     ) -> np.ndarray:
-        """The joint posterior covariance of one column's latent function at ``points``, in
-        output units squared (no white-noise term), symmetrised and multiplied by the column's
-        variance scale; its diagonal is ``var_emu``."""
+        """The joint posterior covariance of one column's latent function at ``points``, in output
+        units squared, symmetrised; its diagonal is ``var_emu`` (see the module docstring)."""
         model = self.model(column)
         _, covariance = model.latent(self.full_inputs(points, conditioned), covariance=True)
         return model.y_sd**2 * covariance
@@ -797,9 +732,8 @@ class MultiEmulator:
 
 def _training_record(data: TrainingData) -> dict[str, Any]:
     """What an emulator records of its training data (JSON-able): ``options`` (the non-default
-    :class:`~mimic_bench.training.TrainingOptions`) only when one is not default, and
-    ``count_floored`` (each column whose values ``floor_empty`` floored, with how many) only when
-    one was."""
+    :class:`~mimic_bench.training.TrainingOptions`) and ``count_floored`` (each column
+    ``floor_empty`` floored, with how many) only when there are any."""
     record = {
         "identity": data.identity,
         "sets": list(data.sets),
@@ -851,12 +785,9 @@ def fit_emulator(
     scale on the calibration set (see the module docstring).
 
     Args:
-        data: The training data (:func:`mimic_bench.training.training_data`).
-        settings: The fit settings.
         workers: Processes to fit columns in at once; 1 fits in this process.
         report: Where each column's fit time goes, or None.
-        calibrate_set: The training set whose runs fit the variance scales; None for the newest
-            (``data.sets[-1]``).
+        calibrate_set: The training set whose runs fit the variance scales; None for the newest.
 
     Raises:
         EmulatorError: If ``workers`` is not a positive integer, ``calibrate_set`` is not one of
@@ -990,14 +921,13 @@ def save_emulator(
     """Write ``emulator`` to ``<store>/emulators/<id>/`` and return its id (the caller holds the
     store lock).
 
-    The files are written to a hidden temporary directory (``.tmp-<pid>-<random>``), which is then
-    renamed to the id, so a visible emulator directory always holds its :data:`ENVIRONMENT_JSON`
-    sidecar. An emulator already stored under the same id (the same fit, byte for byte) is kept,
-    after :func:`load_emulator` verifies it, and the new copy (its sidecar too) discarded, so the
-    first fit's environment record stands. A save killed before its rename (SIGKILL, a crash)
-    leaves its temporary directory behind; since the caller holds the store lock, no other save is
-    running, so each leftover ``.tmp-*`` directory found is reported through ``report`` (the path,
-    and that it may be removed by hand) and never deleted by the instrument.
+    The files are written to a hidden ``.tmp-<pid>-<random>`` directory and then renamed to the id,
+    so a visible emulator directory always holds its :data:`ENVIRONMENT_JSON` sidecar. An emulator
+    already stored under the same id (the same fit, byte for byte) is kept, after
+    :func:`load_emulator` verifies it, and the new copy discarded, so the first fit's environment
+    record stands. A save killed before its rename leaves its temporary directory behind; each
+    leftover ``.tmp-*`` directory found is reported through ``report`` and never deleted by the
+    instrument (the store lock means no other save is running, so it may be removed by hand).
 
     Raises:
         EmulatorError: If an emulator stored under the same id fails verification.
@@ -1114,8 +1044,7 @@ def load_emulator(store: Path, identity: str) -> MultiEmulator:
 
 
 def _unpickle(model_path: Path, sha256: str) -> Any:
-    """Read one verified model file, check its bytes' SHA-256 again and unpickle them; the bytes
-    are released when this returns."""
+    """Read one verified model file, check its bytes' SHA-256 again and unpickle them."""
     try:
         data = model_path.read_bytes()
     except OSError as exc:
@@ -1183,7 +1112,7 @@ class _Interrupted(Exception):
 
 
 def _lock_holder(store: Path) -> str:
-    """The text of the store's lock file on one line (host, PID, start time), or why not."""
+    """The store's lock file's text on one line (host, PID, start time), or why it is unread."""
     try:
         return Path(store, LOCK_NAME).read_text().strip().replace("\n", ", ")
     except OSError as exc:
@@ -1193,12 +1122,12 @@ def _lock_holder(store: Path) -> str:
 def save_when_unlocked(
     emulator: MultiEmulator, store: Path, report: Callable[[str], None]
 ) -> tuple[str, str | None]:
-    """Save ``emulator`` while holding the store lock, waiting for the lock while another command
-    holds it (see the module docstring).
+    """Save ``emulator`` while holding the store lock, waiting while another command holds it (see
+    the module docstring).
 
     Returns:
-        The emulator id, and the name of a SIGINT or SIGTERM that arrived while it held the lock
-        and saved (the save finished; the caller reports it), or None.
+        The emulator id, and the name of a SIGINT or SIGTERM that arrived during the save (which
+        finished; the caller reports it), or None.
 
     Raises:
         _Interrupted: If SIGINT or SIGTERM arrives while waiting (the emulator is not saved).
@@ -1260,23 +1189,14 @@ def emulate_command(
     floor_empty: bool = False,
     report: Callable[[str], None] = print,
 ) -> int:
-    """Run ``emulate``: read the training data under the store lock, fit with it released, save
-    under the lock (waiting for it if another command took it during the fit), and print the id,
-    the supported and unsupported columns and, per statistic, the variance scales' median, range
-    and flag counts. ``calibrate_set`` names the training set the scales are fitted on (None: the
-    last of ``sets``); one that is not among ``sets`` is refused once the training data is read,
-    before any column is fitted. ``min_finite_fraction`` is the fraction of the training rows in
-    which a column must be finite to be supported (:class:`~mimic_bench.training.TrainingOptions`);
-    a value other than the default is part of the training identity and is recorded, as is
-    ``floor_empty`` set (empty bins trained as count-floored upper bounds). It prints, for each
-    column finite in fewer than all the training rows, its finite fraction before flooring and the
-    minimum and median count of objects behind it over the rows, and with ``floor_empty`` the rule
-    and each column it floored.
+    """Run ``emulate`` (locking and interruption: see the module docstring), reporting through
+    ``report``. ``calibrate_set`` defaults to the last of ``sets``; ``min_finite_fraction`` and
+    ``floor_empty`` are :class:`~mimic_bench.training.TrainingOptions`, recorded in the training
+    identity when not default.
 
     Returns:
         0 when the emulator is fitted and saved; 2 when SIGINT or SIGTERM ends the wait for the
-        lock (the fitted emulator is not saved) or arrives during the save (which finishes; the
-        emulator is saved).
+        lock or arrives during the save.
 
     Raises:
         CalibrationSpecError, MetadataError, ExtensionError: If the spec is refused.
@@ -1372,8 +1292,8 @@ def emulate_command(
 def report_variance_scales(
     emulator: MultiEmulator, calibrate_set: str, report: Callable[[str], None]
 ) -> None:
-    """Report, per statistic, the median and range of its columns' variance scales and the count
-    of each calibration flag."""
+    """Report, per statistic, the median and range of its columns' variance scales and the count of
+    each calibration flag."""
     report(
         f"variance scales (fitted on set {calibrate_set!r}; they multiply the latent and nugget "
         "variances):"

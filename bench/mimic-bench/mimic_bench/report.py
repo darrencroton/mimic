@@ -1,87 +1,57 @@
 """The report: ``report.md``, its figures and ``report.json``, from a calibration's stored outputs.
 
-What it reads. The calibration spec and a fit definition (loaded as every command loads them), and
-any of the stored outputs the earlier commands wrote: n07's sensitivity analysis
-(``<store>/emulators/<id>/sensitivity-ss<N>-<hash>.json``), a region directory written by ``region
---posterior`` (``region.json``, ``region.npz``, ``posterior.json``, ``posterior-draws.npz``), a
-``benchmark.json``, a ``check.json`` and a confirmation (``confirm-<h>.json``). It fits no
-emulator, runs no Mimic and recomputes no region, posterior, score or check: every number it
-writes is a value one of those files holds, or one computed from a stored file by a stated rule
+It reads the calibration spec, a fit definition and any stored outputs the earlier commands wrote (a
+sensitivity analysis, a region directory with its posterior, a benchmark, a check, a confirmation).
+It fits no emulator, runs no Mimic and recomputes no region, posterior, score or check: every number
+it writes is a value one of those files holds, or one computed from a stored file by a stated rule
 (each parameter's two flags by :func:`mimic_bench.posterior.classify` on the summary
-``posterior.json`` records, and the posterior CDF at the shipped value from the stored draws,
-which may be thinned). The region and posterior files are read and checked by
+``posterior.json`` records, and the posterior CDF at the shipped value from the stored draws, which
+may be thinned). The region and posterior files are read and checked by
 :func:`mimic_bench.region.read_region_directory` and :func:`mimic_bench.posterior.read_posterior`.
 
-What it refuses (:class:`ReportError`, exit 1), before writing anything: an input whose
-identities do not match the spec and the fit definition (the spec file's SHA-256, the fit
-definition's identity, the spec's current reducer-set identity and searched parameters, as each
-file records them); a region directory without its four files, or whose ``region.npz`` or
-``posterior-draws.npz`` is not the file its JSON records by SHA-256, or whose posterior is of
-another format version than :data:`mimic_bench.posterior.FORMAT_VERSION` (checked before any
-other of its fields; refit the emulator and compute a new region with ``--posterior``), records
-another ``region.json`` or another inert coordinate, or whose summary's rows are not the searched
-parameters in their order then the inert coordinate; a benchmark of a layout other than
-:data:`mimic_bench.benchmark_base.BENCHMARK_FORMAT_VERSION` (a best made by a polish is placed by
-its start, batch and role, having no generation), or of another region, posterior or emulator than
-the region given; a sensitivity analysis that is not under the store's directory of the emulator it
-records (``<store>/emulators/<id>/``), or is of another emulator than the region's or the
-benchmark's, or of other inputs; a check of another run than the benchmark's best; a confirmation
-without ``--benchmark`` or of another benchmark file or best run; a file that is unreadable or not
-of the layout its command writes (a missing field, or a value that is not a number or a flag where
-the report reads one: every field of an input is read through :class:`Record`, so only those are
-refused, and a fault in the report's own code or in rendering is an error, exit 2); an ``--out``
-that exists or lies inside the store (the store's files are written holding its lock, the report
-without it); a width threshold outside (0, 1]; a store that does not exist or is locked.
+Refusals (:class:`ReportError`, exit 1) come before anything is written. Every field of an input is
+read through :class:`Record`, so a missing field or a value that is not a number or a flag where the
+report reads one is a refusal, and a fault in the report's own code or in rendering is an error
+(exit 2). Inputs are refused when their identities do not match the spec and the fit definition
+(the spec file's SHA-256, the fit definition's identity, the spec's current reducer-set identity
+and searched parameters, as each file records them) and when they do not belong together: a
+benchmark of another region, posterior or emulator than the region given; a sensitivity analysis
+that is not under ``<store>/emulators/<id>/`` of the emulator it records, or is of another emulator
+than the region's or the benchmark's, or of other inputs; a check of another run than the
+benchmark's best; a confirmation without ``--benchmark`` or of another benchmark file or best run.
+An ``--out`` that exists or lies inside the store is refused because the store's files are written
+holding its lock and the report is written without it, and a report is never written over another
+(another file may cite it).
 
-The report (``report.md``), in order: the inputs; the parameter table (every searched parameter
-with its description and reason from the package's ``parameter_ranges.yaml``, its searched range
-and scale, and, from the posterior, its 68% and 90% intervals, its non-implausible minimum and
-maximum, its 90% width as a fraction of its searched range in its scale coordinate and its two
-flags, *constrained* (that fraction at most ``--width-threshold``) and *degenerate* (``|r|`` above
-the ``r_threshold``, 0.5, with another searched parameter; a parameter may be both); then, last
-and marked, the inert coordinate the posterior samples (no run file carries it), judged against
-the searched parameters, its region cell stating the region's conditioned value, since the region's
-ranges are judged there; then every run-file key
-held at the template's value, switches included); where the shipped parameter values sit (their
-``I`` per column and second-largest ``I`` as ``region`` recorded them, and each parameter's
-posterior CDF at its shipped value, the fraction of stored draws below it); the sensitivity tables
-per statistic, led by a matrix of statistic by parameter (the parameters grouped by the modules that
-declare them); the region (its volume fraction and interval, the denominators, the dropped
-columns, the best attainable point of an empty region, and a corner figure of the 2-D
-non-implausible fractions); the benchmark (its label, score breakdown, consistency, agreement
-values and one figure per fitted statistic, the best run against the target with error bars);
-the held-back check (its residuals and chi^2 per point with the sigmas and noise variance they
-rest on, and one figure per held-back statistic, every matched table row its own point, marked
-held back); and the confirmation's comparison. The benchmark's agreement verdict rests on its own
+The parameter table gives every searched parameter two flags: *constrained* (its 90% width as a
+fraction of its searched range, in its scale coordinate, at most ``--width-threshold``) and
+*degenerate* (``|r|`` above the ``r_threshold``, 0.5, with another searched parameter); a parameter
+may be both. The inert coordinate the posterior samples (no run file carries it) is the last row,
+marked, judged against the searched parameters, with the region's conditioned value in its region
+cell, since the region's ranges are judged there. The benchmark's agreement verdict rests on its own
 classification, made with the thresholds ``benchmark.json`` records: the report prints them, cited
-``[benchmark]``, beside the verdict, names the parameters the benchmark judged constrained (or
-says it judged none), and says so when those thresholds differ from the report's own, which the
-parameter table uses. It prints rather than refuses: the report takes no ``--r-threshold``, so a
+``[benchmark]``, beside the verdict, names the parameters the benchmark judged constrained (or says
+it judged none), and says so when those thresholds differ from the report's own, which the parameter
+table uses. It prints rather than refuses because the report takes no ``--r-threshold``, so a
 benchmark judged with another one could otherwise never be reported.
 
-Tracing (the Campaign Manager's ruling on the citation form). Every number in ``report.md`` is
-written as ``<value> [<tag>]``, the tag naming the one file it comes from; the *Sources* table at
-the top resolves each tag to that file's path, relative to the spec's store (every stored output
-lives under it; the spec, the run-file template, ``parameter_ranges.yaml`` and the fit definition
-are repository files, reached by ``../`` paths), and its SHA-256. Tags are unique, each names one
-file, and the table lists only the files some number cites (:class:`Sources`). The thresholds the
-command was given are written to ``report.json`` beside ``report.md`` (with every input's path and
-SHA-256 and the identities they rest on), which the tag ``[settings]`` names. Text that is not a
-number (names, labels such as ``[9.5, 9.6)``, keys and hashes) is written in code spans, so the
-numbers outside them are exactly the cited values. A figure is not a number: its caption names the
-file it is drawn from without a tag (``region.npz``, which holds no number of the text, is then
-not listed; ``report.json`` lists every input read).
+Tracing. Every number in ``report.md`` is written as ``<value> [<tag>]``, the tag naming the one
+file it comes from; the *Sources* table at the top resolves each tag to that file's path, relative
+to the spec's store (every stored output lives under it; the spec, the run-file template,
+``parameter_ranges.yaml`` and the fit definition are repository files, reached by ``../`` paths),
+and its SHA-256. Tags are unique, each names one file, and the table lists only the files some
+number cites (:class:`Sources`). The thresholds the command was given are written to
+``report.json`` beside ``report.md`` (with every input's path and SHA-256 and the identities they
+rest on), which the tag ``[settings]`` names. Text that is not a number (names, labels such as
+``[9.5, 9.6)``, keys and hashes) is written in code spans, so the numbers outside them are exactly
+the cited values. A figure is not a number: its caption says what it is drawn from, without a tag
+(``region.npz``, which holds no number of the text, is then not listed; ``report.json`` lists every
+input read).
 
-The output directory. ``--out`` must not exist: a report is never written over another (another
-file may cite it). Everything is computed and every figure rendered in memory first, holding the
-store lock while the inputs are read and with it released afterwards; then the directory is
-created and ``figures/*.png``, ``report.json`` and ``report.md`` are written.
-
-Figures are drawn with matplotlib's Agg canvas (``matplotlib.figure.Figure`` and
-``FigureCanvasAgg``; no pyplot state, no interactive backend), imported when a figure is drawn.
-
-Usage:
-    report_command(spec_path, repo_root, fit_path, out=Path("report"), region=Path("regions/..."))
+Everything is computed and every figure rendered in memory first, holding the store lock while the
+inputs are read and with it released afterwards; then the output directory is created and
+``figures/*.png``, ``report.json`` and ``report.md`` are written. Figures are drawn on matplotlib's
+Agg canvas (no pyplot state, no interactive backend), imported when a figure is drawn.
 """
 
 from __future__ import annotations
@@ -134,7 +104,7 @@ REPORT_JSON = "report.json"
 FIGURES = "figures"
 
 DEFAULT_WIDTH_THRESHOLD = 0.70
-"""D4 item 6(a): a parameter is constrained when its 90% width is at most this fraction."""
+"""A parameter is constrained when its 90% width, as a fraction of its range, is at most this."""
 
 DEFAULT_R_THRESHOLD = 0.5
 """A parameter is degenerate when ``|r|`` with another parameter exceeds this."""
@@ -165,10 +135,11 @@ def _wrap(value: Any, path: Path, trail: tuple[str, ...]) -> Any:
 
 
 class Record(dict):
-    """A JSON object read from an input file. A missing field is a refused input
-    (:class:`ReportError`) naming the file and the field; nested objects and arrays come back as
-    :class:`Record` and :class:`RecordList`, so every field access on an input is checked and
-    nothing else (a fault in the report's own code or in rendering stays an error, exit 2)."""
+    """A JSON object read from an input file, whose missing field raises :class:`ReportError`.
+
+    Nested objects and arrays come back as :class:`Record` and :class:`RecordList`, so every field
+    access on an input is checked and nothing else.
+    """
 
     def __init__(self, data: Mapping[str, Any], path: Path, trail: tuple[str, ...] = ()) -> None:
         super().__init__(data)
@@ -252,14 +223,7 @@ def _records(value: Any, where: str) -> RecordList:
 
 @dataclass(frozen=True)
 class Source:
-    """One file numbers are cited from.
-
-    Attributes:
-        tag: Its tag, unique within the report.
-        path: The file.
-        sha256: Its SHA-256, of the bytes read.
-        what: What it is, for the Sources table.
-    """
+    """One file numbers are cited from; ``sha256`` is that of the bytes read."""
 
     tag: str
     path: Path
@@ -437,7 +401,7 @@ def _expect(path: Path, what: str, recorded: Any, expected: Any, against: str) -
 
 @dataclass
 class Inputs:
-    """The loaded and checked inputs (see the module docstring)."""
+    """The loaded and checked inputs."""
 
     spec: CalibrationSpec
     fit: FitDefinition

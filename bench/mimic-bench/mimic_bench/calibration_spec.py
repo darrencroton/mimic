@@ -1,102 +1,45 @@
 """Load and validate a calibration spec.
 
-A calibration spec declares what one calibration of a model against observations holds fixed and
-what it varies: the model package and simulation, the run-file template, the box of tree files run,
-the SubSteps choice, the searched parameters (read from the package's parameter ranges, with
-optional overrides), an inert control coordinate, the run-file switches held fixed, the extension
-files whose components it uses, the statistics each run is reduced to and the target each is
-compared with, the design sets and the run store. Nothing in this module names a model, a
-parameter, a property, a paper, a statistic kind or a target kind; the spec is the only place they
-appear.
+The spec's format and keys are in the README's *The calibration spec*; this module is the loader.
+Nothing here names a model, a parameter, a property, a paper, a statistic kind or a target kind: the
+spec is the only place they appear.
 
-The spec is a YAML mapping with these top-level keys, all required but ``substeps``, ``switches``
-and ``extensions``::
+Everything the loader computes comes from the repository's own metadata, never from constants
+here: the volume (``BoxSize^3 x n_files / total_files``, in (Mpc/h)^3) from
+``simulations/<sim>/simulation_info.yaml``, each snapshot's redshift (``1/a - 1``) from the
+scale-factor list that file names, the searched and held parameters from
+``models/<model>/parameter_ranges.yaml`` (:func:`mimic_bench.metadata.read_parameter_ranges`), and
+each table from ``observations/``. The loader is strict where the format leaves room, so nothing is
+accepted silently; YAML scalars resolve by the YAML 1.2 core schema and a repeated or non-scalar key
+is refused (:class:`mimic_bench.yaml_loading.CoreSchemaLoader`).
 
-    model: <package name under models/>
-    simulation: <package name under simulations/>
-    template: <run-file template, relative to the repository root>
-    box: {first_file: <int>, last_file: <int>}
-    substeps: {fixed: <int >= 1>}  |  {range: [<low>, <high>], scale: log}
-    parameters: {from_metadata: true, overrides: [{name, range?, scale?}, ...]}
-    inert_control: {name, range: [<low>, <high>], scale}
-    switches: {<modules.parameters key>: <the template's value>, ...}
-    extensions: [<extension file, relative to the repository root>, ...]
-    statistics: [{name, kind, target?, held_back?, select?, <the kind's own keys>}, ...]
-    design: {seed: <int >= 0>, sets: [{name, size}, ...]}
-    store: <path, absolute or relative to the spec file>
-
-``substeps`` and ``switches`` are optional, for packages without them:
-
-* without ``substeps``, ``SubSteps`` is held at the template's value: the template must carry it
-  as a positive integer written in ASCII digits, as the run file keeps its text
-  (:func:`is_held_substeps_text` on the template read with ``BaseLoader``, the rule
-  :mod:`mimic_bench.runfile` applies too; otherwise the spec is refused under ``substeps``), every
-  run file keeps it and the design has no SubSteps column;
-* with ``switches``, every template ``modules.parameters`` key must be a parameter-ranges entry or
-  a switch (a key that is neither is refused); without it, every template key the parameter
-  ranges do not list is held at the template's value.
-
-Either way :attr:`CalibrationSpec.held_fixed` lists every run-file key held at the template's value
-(``SubSteps`` when it is, then each ``modules.parameters`` key that is not searched, in template
-order), with the value and why it is held, so nothing is held silently.
+Nothing is held silently either: :attr:`CalibrationSpec.held_fixed` lists every run-file key held at
+the template's value (``SubSteps`` when the spec has no ``substeps``, then each
+``modules.parameters`` key that is not searched, in template order), with the value and why it is
+held. A held ``SubSteps`` must pass :func:`is_held_substeps_text`, the rule
+:mod:`mimic_bench.runfile` applies too.
 
 Statistics and targets are components. Each load builds its own registry
 (:class:`mimic_bench.extensions.Registry`): the built-in components
-(:mod:`mimic_bench.builtin_components`), then each file ``extensions`` lists, in order
-(:func:`mimic_bench.extensions.load_extension_file`; a refused file raises
-:class:`~mimic_bench.extensions.ExtensionError` naming the spec, ``extensions[i]`` and the file).
-The loader reads a statistic's common keys (:data:`COMMON_STATISTIC_KEYS`:
-``name``, unique; ``kind``, a registered statistic kind; ``target``, optional; ``held_back``,
-optional, ``true`` or ``false``, false by default; ``select``, optional, the galaxies the statistic
-is reduced over, parsed by :func:`_parse_selection`) and hands every other key to the kind's
-``parse``, which validates them through a context whose refusals name the spec file and dotted
-key; the kind's answers are checked against its contract
-(:class:`~mimic_bench.extensions.StatisticKind`). The ``target`` block's ``kind`` names a
-registered target kind (the registry's default kind when omitted), which parses the rest of the
-block, driven by the statistic's :class:`~mimic_bench.extensions.TargetNeeds`. A statistic without
-a target is reduced with its edges declared in model coordinates. A statistic's columns must have
-distinct labels (:func:`mimic_bench.component_contracts.target_columns`). A ``held_back`` statistic
-is reduced, emulated and analysed like any other, but kept out of every fit: a fit definition
+(:mod:`mimic_bench.builtin_components`), then each file ``extensions`` lists, in order. The loader
+reads a statistic's common keys (:data:`COMMON_STATISTIC_KEYS`) and hands every other key to the
+kind's ``parse``, which validates them through a context whose refusals name the spec file and
+dotted key; the kind's answers are checked against its contract
+(:class:`~mimic_bench.extensions.StatisticKind`), and a target kind's ``parse`` is driven by the
+statistic's :class:`~mimic_bench.extensions.TargetNeeds`. A statistic's columns must have distinct
+labels (:func:`mimic_bench.component_contracts.target_columns`). A ``held_back`` statistic is
+reduced, emulated and analysed like any other, but a fit definition
 (:mod:`mimic_bench.fit_definition`) refuses it, so it stays an independent check of a calibration.
-A target kind's ``parse`` resolves a target function the spec's registry holds through its
-context's ``target_function`` (:class:`~mimic_bench.component_contracts.TargetParseContext`).
 
-Everything the loader computes comes from the repository's own metadata, never from constants
-here: the volume from ``simulations/<sim>/simulation_info.yaml`` (``BoxSize^3 x n_files /
-total_files`` in (Mpc/h)^3), each snapshot's redshift (``1/a - 1``) from the scale-factor list
-that file names, the searched and held parameters from ``models/<model>/parameter_ranges.yaml``
-(:func:`mimic_bench.metadata.read_parameter_ranges`), and each table from ``observations/``.
-
-The loader is strict where the format leaves room, so nothing is accepted silently: an override
-replaces a searched parameter's range, scale or both (never neither) and must leave the template
-default inside a valid range; a switch may not also have a declared range; the simulation's box
-size must be in Mpc/h; each kind and target kind refuses what its own documentation lists.
-
-The box must lie within the simulation's file range (``simulation_info.yaml``'s
-``input.first_file`` to ``input.last_file``). When the runs' tree type (``input.tree_type`` of the
-template's ``input`` block merged over ``simulation_info.yaml``'s, the block the run files resolve
-to; compared case-insensitively) is :data:`~mimic_bench.capture.HORIZONTAL_TREE_TYPE`, whose reader
-derives its file set from the scale-factor list and ignores the file range, the box must be the
-simulation's whole file range: a partial box would compute a volume that is a fraction of what the
-runs read.
-
-YAML scalars resolve by the YAML 1.2 core schema, and a repeated or non-scalar key is refused, by
-the bench's strict loader (:class:`mimic_bench.yaml_loading.CoreSchemaLoader`).
-
-A loaded spec's box can be replaced in memory (:func:`with_box`), validated (the whole-range rule
-above included) and its volume computed as the spec's own box is; the ``confirm`` command runs a
-benchmark's best point so on another box.
+The box must lie within the simulation's file range. When the runs' tree type is
+:data:`~mimic_bench.capture.HORIZONTAL_TREE_TYPE`, whose reader derives its file set from the
+scale-factor list and ignores the file range, the box must be the whole file range: a partial box
+would compute a volume that is a fraction of what the runs read. A loaded spec's box can be
+replaced in memory under the same rules (:func:`with_box`).
 
 Every problem raises :class:`CalibrationSpecError`, a ``ValueError`` whose message starts with the
-spec file and names the dotted key at fault (for example ``statistics[0].target.conversion.x
-.h_power``), or, for an extension file or a component breaking its contract,
-:class:`~mimic_bench.extensions.ExtensionError`, which also starts with the spec file.
-
-Usage:
-    spec = load_calibration_spec(Path("specs/x.yaml"), repo_root=Path("."))
-    spec.box.volume, [statistic.snapshots for statistic in spec.statistics]
-    spec.registry.statistic_kind(spec.statistics[0].kind)
-    whole = with_box(spec, 0, 511)  # the same spec on another box (a confirmation run)
+spec file and names the dotted key at fault, or, for an extension file or a component breaking its
+contract, :class:`~mimic_bench.extensions.ExtensionError`, which also starts with the spec file.
 """
 
 from __future__ import annotations
@@ -149,12 +92,11 @@ TOP_LEVEL_KEYS = (
 """The spec's top-level keys, all required but :data:`OPTIONAL_TOP_LEVEL_KEYS`."""
 
 OPTIONAL_TOP_LEVEL_KEYS = ("substeps", "switches", "extensions")
-"""The top-level keys a spec may leave out: ``substeps`` and ``switches``, each of which holds its
-keys at the template's values when left out (listed in :attr:`CalibrationSpec.held_fixed`), and
-``extensions``."""
+"""The top-level keys a spec may leave out; ``substeps`` and ``switches`` then leave their keys
+held at the template's values."""
 
 SUBSTEPS_KEY = "SubSteps"
-"""The run-file key holding the substep count, held at the template's value without ``substeps``."""
+"""The run-file key holding the substep count."""
 
 HELD_NO_SUBSTEPS = "the spec has no substeps"
 HELD_SWITCH = "a switch"
@@ -163,12 +105,14 @@ HELD_NOT_RANGED = "not in the parameter ranges (the spec has no switches)"
 """Why a :class:`HeldValue` is held."""
 
 COMMON_STATISTIC_KEYS = ("name", "kind", "target", "held_back", "select")
-"""The keys of a ``statistics`` entry the loader reads itself; a statistic kind's ``parse`` sees
-every other key. The loader owns this list (it is not hashed into the reducer-set identity), so a
-common key added later never re-keys a stored reduction."""
+"""The keys of a ``statistics`` entry the loader reads itself; a kind's ``parse`` sees the rest.
+
+The list is not hashed into the reducer-set identity, so a common key added later never re-keys a
+stored reduction.
+"""
 
 VOLUME_UNITS = "Mpc/h"
-"""The box-size units the volume is computed in; the volume is in this unit cubed."""
+"""The box-size units the volume is computed in (the volume is in this unit cubed)."""
 
 
 class CalibrationSpecError(ValueError):
@@ -184,12 +128,7 @@ class Box:
     """The run's tree files and the comoving volume they cover.
 
     Attributes:
-        first_file: The first tree file run.
-        last_file: The last tree file run.
-        n_files: ``last_file - first_file + 1``.
-        total_files: The number of tree files of the whole simulation box.
-        box_size: The simulation's box side, in Mpc/h.
-        volume: ``box_size^3 x n_files / total_files``, in (Mpc/h)^3.
+        volume: ``box_size^3 x n_files / total_files``, in (Mpc/h)^3, with ``box_size`` in Mpc/h.
     """
 
     first_file: int
@@ -202,12 +141,9 @@ class Box:
 
 @dataclass(frozen=True)
 class Substeps:
-    """The SubSteps choice: one fixed value, or a range sampled on a log scale.
+    """The SubSteps choice: one fixed value, or an integer range ``1 <= low < high`` on a log scale.
 
-    Attributes:
-        fixed: The value every run uses, or None when it is a range.
-        range: ``(low, high)``, integers with ``1 <= low < high``, or None when it is fixed.
-        scale: ``"log"`` for a range, None when it is fixed.
+    ``range`` and ``scale`` are None when it is fixed, ``fixed`` is None when it is a range.
     """
 
     fixed: int | None
@@ -217,13 +153,7 @@ class Substeps:
 
 @dataclass(frozen=True)
 class Override:
-    """A spec's change to one searched parameter's declared range or scale.
-
-    Attributes:
-        name: The parameter.
-        range: The replacement ``(low, high)``, or None when the range is kept.
-        scale: The replacement scale, or None when the scale is kept.
-    """
+    """A spec's change to one searched parameter's range or scale (None keeps the declared one)."""
 
     name: str
     range: tuple[float, float] | None
@@ -232,12 +162,9 @@ class Override:
 
 @dataclass(frozen=True)
 class Parameters:
-    """The searched and held parameters, from the package metadata with the spec's overrides.
+    """The searched and held parameters, both in metadata order, with the spec's overrides.
 
-    Attributes:
-        searched: The searched parameters in metadata order, each with its overrides applied.
-        held: The parameters held at the template's default, in metadata order.
-        overrides: The overrides as the spec declares them, in spec order.
+    ``searched`` carries each override applied; ``overrides`` keeps them as the spec declares them.
     """
 
     searched: tuple[ParameterRange, ...]
@@ -249,10 +176,7 @@ class Parameters:
 class InertControl:
     """A design coordinate that reaches no run file, so the emulator can be checked against it.
 
-    Attributes:
-        name: Its name, which is not a parameter of the template.
-        range: ``(low, high)``.
-        scale: ``"log"`` or ``"linear"``.
+    Its ``name`` is not a parameter of the template.
     """
 
     name: str
@@ -262,12 +186,7 @@ class InertControl:
 
 @dataclass(frozen=True)
 class Switch:
-    """A run-file parameter held fixed at the template's value.
-
-    Attributes:
-        name: The key under the template's ``modules.parameters``.
-        value: The value as the spec writes it (equal to the template's).
-    """
+    """A ``modules.parameters`` key held at the template's value, written as the spec writes it."""
 
     name: str
     value: Any
@@ -275,16 +194,7 @@ class Switch:
 
 @dataclass(frozen=True)
 class HeldValue:
-    """A run-file key every run of the spec holds at the template's value.
-
-    Attributes:
-        key: The dotted run-file key: ``SubSteps`` or ``modules.parameters.<name>``.
-        value: The template's value: for ``SubSteps``, the integer of its written text (as
-            ``BaseLoader`` reads it, the text every run file keeps); for a
-            ``modules.parameters`` key, the value as the spec's YAML loader reads it.
-        reason: Why it is held: :data:`HELD_NO_SUBSTEPS`, :data:`HELD_SWITCH`,
-            :data:`HELD_BY_RANGES` or :data:`HELD_NOT_RANGED`.
-    """
+    """A run-file key every run of the spec holds at the template's value."""
 
     key: str
     value: Any
@@ -299,21 +209,7 @@ class Statistic:
     through the kind (``spec.registry.statistic_kind(statistic.kind)``).
 
     Attributes:
-        name: Unique within the spec.
-        kind: The registered statistic kind's name.
-        definition: The kind's parsed definition of the entry (its ``parse``).
-        snapshots: The snapshots it is computed at (the kind's ``snapshots``), in spec order.
         redshifts: Each snapshot's redshift, ``1/a - 1`` from the simulation's scale factors.
-        edges: The bin edges as declared (the kind's ``declared_edges``): in the target's own
-            coordinates, or in model coordinates for a statistic without a target; None for an
-            unbinned statistic.
-        needs: The kind's :class:`~mimic_bench.extensions.TargetNeeds`.
-        target_kind: The registered target kind's name, or None for a statistic without a target.
-        target: The target kind's parsed target, or None.
-        held_back: True when the statistic is kept out of every fit (the spec's ``held_back``).
-        selection: The clauses a galaxy must all satisfy to enter the reduction (the spec's
-            ``select``, in canonical form: see :func:`_parse_selection`), or None to reduce every
-            galaxy of the snapshot.
     """
 
     name: str
@@ -350,29 +246,10 @@ class CalibrationSpec:
     """A validated calibration spec.
 
     Attributes:
-        source: The spec file.
-        repo_root: The Mimic repository root it was loaded against.
-        model: The model package's name.
-        simulation: The simulation package's name.
-        template: The run-file template, resolved against ``repo_root``.
-        hubble_h: The simulation's ``hubble_h``, at which every witness was checked.
-        box: The tree files run and the volume they cover.
-        substeps: The SubSteps choice, or None when the spec has no ``substeps`` (``SubSteps`` is
-            then held at the template's value).
-        parameters: The searched and held parameters.
-        inert_control: The inert design coordinate.
-        switches: The run-file parameters the spec declares held fixed, in spec order (empty
-            when the spec has no ``switches``).
-        held_fixed: Every run-file key held at the template's value (see the module docstring).
-        statistics: The statistics, in spec order.
-        design: The design seed and sets.
-        store: The run store's directory (resolved).
         snapshot_redshifts: ``(snapshot, redshift)`` for every snapshot any statistic uses,
             sorted by snapshot.
-        extensions: The extension files the spec loaded, in spec order, each as its path
-            relative to the resolved repository root.
-        extension_hashes: ``(path, sha256)`` for each extension file, in spec order: the SHA-256
-            of the bytes it executed.
+        extension_hashes: ``(path, sha256)`` per extension file: the SHA-256 of the bytes it
+            executed.
         registry: The components this load may use: the built-ins, then the extension files'.
             Every later step resolves a statistic's kind and target kind through it.
     """
@@ -402,9 +279,7 @@ class CalibrationSpec:
 class _SimulationInfo:
     """What the loader reads from a simulation package's metadata.
 
-    ``tree_type`` is ``input.tree_type`` as ``simulation_info.yaml`` gives it (None when absent);
-    the runs' tree type is the template's, when its ``input`` block gives one, over it
-    (:func:`_tree_type`).
+    ``tree_type`` is ``input.tree_type`` as ``simulation_info.yaml`` gives it, None when absent.
     """
 
     first_file: int
@@ -418,30 +293,23 @@ class _SimulationInfo:
 
 
 STORE_ENV = "MIMIC_BENCH_STORE"
-"""The environment variable that names the run store in place of the spec's ``store`` (ignored
-when empty); the top-level ``--store`` flag of ``mimic-bench.py`` sets it for the command."""
+"""The environment variable naming the run store in place of the spec's ``store`` (empty is
+ignored); the ``--store`` flag sets it for the command."""
 
 
 def load_calibration_spec(path: Path, repo_root: Path) -> CalibrationSpec:
-    """Read and validate a calibration spec against a Mimic repository.
-
-    Args:
-        path: The spec file.
-        repo_root: The Mimic repository root; the template, the model and simulation packages and
-            the observation tables (``<repo_root>/observations``) are read from it.
+    """Read and validate a calibration spec against the Mimic repository at ``repo_root``.
 
     Returns:
-        The validated spec. When the environment variable :data:`STORE_ENV` is set and not empty,
-        its ``store`` is that path (relative to the working directory, not the spec file); the
-        spec file and so its bytes are untouched.
+        The validated spec. When :data:`STORE_ENV` is set and not empty, its ``store`` is that
+        path (relative to the working directory, not the spec file); the spec file's bytes are
+        untouched.
 
     Raises:
-        CalibrationSpecError: On any refusal described in the module docstring; the message
-            starts with ``path`` and names the dotted key at fault.
-        ExtensionError: If an extension file is refused (naming ``extensions[i]`` and the file),
-            or a component's code raises or breaks its contract while the spec is loaded (naming
-            the statistic and the file that registered the component); the message starts with
-            ``path``.
+        CalibrationSpecError: On any refusal; the message starts with ``path`` and names the
+            dotted key at fault.
+        ExtensionError: If an extension file is refused, or a component's code raises or breaks
+            its contract while the spec is loaded; the message starts with ``path``.
     """
     path = Path(path)
     repo_root = Path(repo_root)
@@ -470,21 +338,13 @@ def load_calibration_spec(path: Path, repo_root: Path) -> CalibrationSpec:
 def with_box(spec: CalibrationSpec, first_file: Any, last_file: Any) -> CalibrationSpec:
     """A loaded spec with its box replaced by tree files ``first_file`` to ``last_file``.
 
-    Everything else is the spec's own. The new box is validated against the simulation's file
-    range and the runs' tree type, and its volume computed from the simulation's metadata, exactly
-    as a spec's ``box`` is (re-read from ``<repo_root>/simulations/<sim>/simulation_info.yaml``
-    and the template), so the run file's
-    ``input`` block, the run key (which hashes the first and last file) and the reducer-set
-    identity (whose definition records the volume) all follow the new box. The spec's
-    ``source`` is unchanged: the result is a spec built in memory, not a file.
+    The new box is validated and its volume computed exactly as a spec's ``box`` is, from the
+    simulation's metadata and the template re-read, so the run file's ``input`` block, the run key
+    (which hashes the first and last file) and the reducer-set identity (whose definition records
+    the volume) all follow it. ``source`` is unchanged: the result is built in memory, not a file.
 
     Raises:
-        CalibrationSpecError: If either file is not a non-negative integer, the box is not
-            within the simulation's files (``first_file <= last_file`` inside its
-            ``input.first_file`` to ``input.last_file``), or the runs' tree type is
-            :data:`~mimic_bench.capture.HORIZONTAL_TREE_TYPE` and the box is not the whole file
-            range (the template and the simulation's metadata re-read for its tree type), naming
-            the spec and the simulation's metadata.
+        CalibrationSpecError: If the box is refused as a spec's ``box`` would be, naming the spec.
     """
     try:
         simulation = _read_simulation(Path(spec.repo_root), spec.simulation)
@@ -636,8 +496,7 @@ def _observations() -> ModuleType:
 def _read_template(
     raw: Any, repo_root: Path, model: str, simulation: str
 ) -> tuple[Path, dict, dict]:
-    """Resolve the template, check its model and simulation, and return it with its parameters
-    and its whole content (as the strict loader reads it)."""
+    """The template, its ``modules.parameters`` and its content, once its names are checked."""
     text = _text(raw, "template")
     if Path(text).is_absolute():
         raise _Refusal(f"template: must be relative to the repository root, found {text!r}")
@@ -657,9 +516,7 @@ def _read_template(
 
 
 def _tree_type(template_content: Any, simulation: _SimulationInfo) -> Any:
-    """The runs' ``input.tree_type``: the template's ``input`` block merged over the simulation's
-    (the template's value when it gives one, else ``simulation_info.yaml``'s; None when neither
-    does), as the run files resolve it."""
+    """The runs' ``input.tree_type``: the template's when it gives one, else the simulation's."""
     template_input = _dig(template_content, ("input",))
     if isinstance(template_input, dict) and "tree_type" in template_input:
         return template_input["tree_type"]
@@ -738,10 +595,8 @@ def _read_simulation(repo_root: Path, simulation: str) -> _SimulationInfo:
 def _parse_box(raw: Any, simulation: _SimulationInfo, tree_type: Any) -> Box:
     """Validate ``box`` against the simulation's file range and compute its volume.
 
-    ``tree_type`` is the runs' tree type (:func:`_tree_type`): for
-    :data:`~mimic_bench.capture.HORIZONTAL_TREE_TYPE` (compared case-insensitively), whose reader
-    reads every snapshot file of the scale-factor list whatever the file range, the box must be
-    the simulation's whole file range.
+    ``tree_type`` is :func:`_tree_type`'s; :data:`~mimic_bench.capture.HORIZONTAL_TREE_TYPE`
+    (compared case-insensitively) needs the whole file range.
     """
     raw = _mapping(raw, "box")
     _check_keys(raw, "box", ("first_file", "last_file"))
@@ -877,19 +732,18 @@ def _as_text(value: Any) -> str:
 
 
 def is_held_substeps_text(value: Any) -> bool:
-    """Whether a template's ``SubSteps``, as ``BaseLoader`` reads it (its written text), can be
-    held: a positive integer written in ASCII digits. The one rule the loader and
-    :mod:`mimic_bench.runfile` both apply, so a template refused by one is refused by the other
-    (``+10`` or ``0x0A``, which the core schema would read as 10, are refused; a quoted ``"10"``
-    is accepted, its text being ``10``)."""
+    """Whether a template's ``SubSteps``, as ``BaseLoader`` reads it (its text), can be held.
+
+    It can when it is a positive integer written in ASCII digits: ``+10`` and ``0x0A``, which the
+    core schema would read as 10, are refused, and a quoted ``"10"`` is accepted. The loader and
+    :mod:`mimic_bench.runfile` both apply this rule, so a template refused by one is refused by the
+    other.
+    """
     return isinstance(value, str) and value.isascii() and value.isdigit() and int(value) >= 1
 
 
 def _held_substeps(template: Path) -> HeldValue:
-    """``SubSteps`` held at the template's value, for a spec without ``substeps``.
-
-    The template is read again with ``BaseLoader``, as the run-file builder reads it, and its
-    ``SubSteps`` text must pass :func:`is_held_substeps_text`; the value listed is its integer.
+    """``SubSteps`` held at the template's value, read with ``BaseLoader`` as the run files are.
 
     Raises:
         _Refusal: Under ``substeps``, when the template has no ``SubSteps`` or its text does not
@@ -919,9 +773,7 @@ def _held_substeps(template: Path) -> HeldValue:
 def _held_parameters(
     template_parameters: dict, parameters: Parameters, switches: tuple[Switch, ...] | None
 ) -> tuple[HeldValue, ...]:
-    """Each template ``modules.parameters`` key that is not searched, in template order, at the
-    template's value: a switch, held by the parameter ranges, or (with no ``switches`` in the
-    spec) not in the parameter ranges."""
+    """Each template ``modules.parameters`` key that is not searched, in template order."""
     searched = {record.name for record in parameters.searched}
     held = {record.name for record in parameters.held}
     switched = {switch.name for switch in switches or ()}
@@ -1083,7 +935,7 @@ class _EntryContext:
 
 class _TargetContext(_EntryContext):
     """The :class:`~mimic_bench.component_contracts.TargetParseContext` a target kind's ``parse``
-    receives: keys relative to the ``target`` block."""
+    receives: keys are relative to the ``target`` block."""
 
     shown_keys = ("kind",)
 
@@ -1168,10 +1020,9 @@ def _component(where: str, method: str, call: Callable[[], Any]) -> Any:
     """Call a component's method while the spec is loaded.
 
     A :class:`CalibrationSpecError` (a refusal through the context), ``KeyboardInterrupt`` and
-    ``MemoryError`` pass through unchanged; any other exception (``SystemExit`` included, as the
-    extension loader treats it) is refused as an :class:`~mimic_bench.extensions.ExtensionError`
-    naming ``where`` (the spec, the statistic and the component with the file that registered
-    it), the method and the exception's type.
+    ``MemoryError`` pass through; any other exception (``SystemExit`` included, as the extension
+    loader treats it) is refused as an :class:`~mimic_bench.extensions.ExtensionError` naming
+    ``where``, the method and the exception's type.
     """
     try:
         return call()
@@ -1184,7 +1035,7 @@ def _component(where: str, method: str, call: Callable[[], Any]) -> Any:
 def _kind_answers(
     kind: Any, definition: Any, simulation: _SimulationInfo, where: str
 ) -> tuple[tuple[int, ...], tuple[float, ...] | None, TargetNeeds]:
-    """The kind's snapshots, declared edges and needs, each checked against the contract.
+    """The kind's snapshots, declared edges and needs, each checked against its contract.
 
     Args:
         where: The spec file, the statistic's dotted key and the kind with its source.
@@ -1244,9 +1095,11 @@ def _parse_target(
     definition: Any,
     target_context: _TargetContext,
 ) -> tuple[str, Any]:
-    """Resolve a statistic's ``target`` block's kind, parse the block through it, and, for a
-    binned statistic, convert its declared edges once through the kind's ``model_coordinate``, so
-    a faulty or contract-breaking target kind is refused before anything is run or hashed.
+    """Parse a statistic's ``target`` block through its target kind.
+
+    For a binned statistic the declared edges are converted once through the kind's
+    ``model_coordinate``, so a contract-breaking target kind is refused before anything is run or
+    hashed.
 
     Raises:
         ExtensionError: Naming the spec, the statistic and the target kind's source, if its
@@ -1297,13 +1150,10 @@ SELECTION_COMPARATORS = ("in", "above", "below")
 
 
 def _parse_selection(raw: Any, path: str) -> tuple[dict[str, Any], ...]:
-    """A statistic's ``select``: a non-empty list of clauses, all of which a galaxy must satisfy.
+    """A statistic's ``select`` (grammar in the README) in canonical form.
 
-    A clause is ``{property: P, in: [v, ...]}`` (distinct finite numbers), ``{property: P, above:
-    x}`` or ``{property: P, below: x}`` (strict, finite ``x``), or ``{ratio: [P, Q], above: x}`` or
-    ``{ratio: [P, Q], below: x}`` (two distinct names: P over Q in converted units). The canonical
-    form holds every number as a float and the ``in`` values sorted, so a reordered list is the
-    same selection.
+    The canonical form holds every number as a float and the ``in`` values sorted, so a reordered
+    list is the same selection.
 
     Raises:
         _Refusal: Naming ``<path>[j].<key>`` for a clause outside the grammar, or ``path`` for an
@@ -1406,12 +1256,11 @@ def _load_extensions(
     """Load the spec's extension files into ``registry``, in spec order.
 
     Returns:
-        Each file's path relative to the resolved repository root, and ``(path, sha256)`` for
-        each, in spec order.
+        Each file's path relative to the resolved repository root, then ``(path, sha256)`` each.
 
     Raises:
-        ExtensionError: Naming the spec file, ``extensions[i]`` and the extension file, if a file
-            is refused (see :func:`mimic_bench.extensions.load_extension_file`) or listed twice.
+        ExtensionError: Naming the spec file, ``extensions[i]`` and the file, if a file is refused
+            (:func:`mimic_bench.extensions.load_extension_file`) or listed twice.
     """
     root = Path(repo_root).resolve()
     hashes: dict[str, str] = {}
@@ -1431,8 +1280,8 @@ def _load_extensions(
 def _parse(
     raw: Any, source: Path, repo_root: Path, register_builtins: Callable[[Registry], None]
 ) -> CalibrationSpec:
-    """Validate a parsed spec against the repository, with a registry of the built-in components
-    (``register_builtins``) and the spec's extension files."""
+    """Validate a parsed spec against the repository, with a registry of the built-ins and the
+    spec's extension files."""
     raw = _mapping(raw, "the spec")
     required = tuple(key for key in TOP_LEVEL_KEYS if key not in OPTIONAL_TOP_LEVEL_KEYS)
     _check_keys(raw, "", required, OPTIONAL_TOP_LEVEL_KEYS)

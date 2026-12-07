@@ -1,8 +1,8 @@
 """Command-line entry point of the bench: ``mimic-bench.py <stage>``.
 
-Exit status: 0 on success, 1 for a refused input (an input the user can fix), 2 for anything else.
 Each command's usage, options and exit statuses are in the *Commands* section of
-``bench/mimic-bench/README.md``.
+``bench/mimic-bench/README.md``. Status 1 means only a refused input: a handler catches
+:data:`REFUSED_INPUT_ERRORS` for it, and :func:`main` gives every other failure status 2.
 """
 
 from __future__ import annotations
@@ -70,8 +70,7 @@ from mimic_bench.training import MIN_FINITE_FRACTION, TrainingError
 from mimic_bench.validation import ValidationError, check_validation_request, validate_command
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
-"""The Mimic repository this package lives in (``bench/mimic-bench/mimic_bench/cli.py`` is three
-levels down); never the working directory."""
+"""The Mimic repository this package lives in, never the working directory."""
 
 EXIT_OK = 0
 EXIT_FAIL = 1
@@ -83,13 +82,10 @@ STAGE_ERRORS = (
     StatisticError,
     CaptureError,
 )
-"""Errors a stage reports as ``error: <message>`` and exit status 2 rather than a traceback: a
-run-file template that cannot carry the spec's runs, Mimic's helpers or a run's output schema that
-cannot be read, or a run's tree files that cannot be named from its inputs
-(:class:`~mimic_bench.capture.CaptureError`: an ``input`` key missing, a file range that is not two
-integers, a scale-factor list that cannot be read or lists none). A ``tree_type`` whose tree files
-the bench cannot name at all is a refused input instead
-(:class:`~mimic_bench.capture.TreeLayoutError`, in :data:`REFUSED_INPUT_ERRORS`, exit 1)."""
+"""Errors :func:`main` reports as ``error: <message>`` with exit status 2 rather than a traceback.
+
+A :class:`~mimic_bench.capture.TreeLayoutError` (a ``tree_type`` whose tree files the bench cannot
+name at all) is a refused input instead."""
 
 
 REFUSED_INPUT_ERRORS = (
@@ -114,31 +110,12 @@ REFUSED_INPUT_ERRORS = (
     PlantError,
     TreeLayoutError,
 )
-"""Errors the ``run``, ``adopt``, ``emulate``, ``sensitivity``, ``region``, ``benchmark``,
-``check``, ``confirm``, ``rescore``, ``report``, ``compare``, ``predict`` and ``plant`` stages
-report as ``error: <message>`` and exit status 1: an input the user can fix (only those stages
-raise them; an :class:`~mimic_bench.adopt.AdoptError` is a binary the store cannot adopt or an
-adoption that cannot be made as asked; an :class:`~mimic_bench.extensions.ExtensionError` is a
-refused extension file or a component breaking its contract, raised as a spec is loaded or a
-column transform is called; a :class:`~mimic_bench.training.TrainingError` or
-:class:`~mimic_bench.multi_emulator.EmulatorError` is training data or an emulator that cannot be
-made as asked; a :class:`~mimic_bench.fit_definition.FitDefinitionError` or
-:class:`~mimic_bench.validation.ValidationError` is a fit definition or a validation that cannot
-be made as asked; a :class:`~mimic_bench.sensitivity.SensitivityError` is a sensitivity analysis
-that cannot be made as asked; a :class:`~mimic_bench.region.RegionError` is a region or wave that
-cannot be made as asked; a :class:`~mimic_bench.posterior.PosteriorError` is a posterior that
-cannot be made as asked; a :class:`~mimic_bench.benchmark_base.BenchmarkError` is a benchmark, a
-check or a confirmation that cannot be made as asked; a :class:`~mimic_bench.rescore.RescoreError`
-is a rescore that cannot be made as asked; a :class:`~mimic_bench.report.ReportError` is a report
-that cannot be made as asked; a :class:`~mimic_bench.compare.CompareError` is a comparison that
-cannot be made as asked; a :class:`~mimic_bench.predict.PredictError` is a prediction that
-cannot be made as asked; a :class:`~mimic_bench.plant.PlantError` is a planting (a rule file, its
-points) that cannot be made as asked; a :class:`~mimic_bench.capture.TreeLayoutError` is a run's
-``tree_type`` whose tree files the bench cannot name)."""
+"""Errors a stage handler reports as ``error: <message>`` with exit status 1: an input the user
+can fix."""
 
 
 def _run_run(args: argparse.Namespace) -> int:
-    """Run the ``run`` stage: fill the calibration store for one design set."""
+    """Run the ``run`` stage."""
     try:
         return run_command(
             args.spec,
@@ -165,16 +142,18 @@ EMULATE_DEFAULTS = {
     "min_finite_fraction": MIN_FINITE_FRACTION,
     "floor_empty": False,
 }
-"""The fitting options' defaults (given only with ``--train``; ``calibrate_set`` None is the last
-training set)."""
+"""The fitting options' defaults, which go only with ``--train``.
+
+The options are None in the parsed arguments when not given, which :func:`emulate_form_error`
+needs to refuse them with ``--emulator``. ``calibrate_set`` None is the last training set.
+"""
 
 SAVED_EMULATOR = re.compile(r"emulator ([0-9a-f]{64}) \(")
-"""The line ``emulate_command`` reports once an emulator is saved, holding its id."""
+"""The line ``emulate_command`` reports once an emulator is saved, capturing its id."""
 
 
 def _run_adopt(args: argparse.Namespace) -> int:
-    """Run the ``adopt`` stage: admit the rebuilt ``./mimic`` to the store's lineage once it
-    reproduces stored runs exactly."""
+    """Run the ``adopt`` stage."""
     try:
         return adopt_command(args.spec, REPO_ROOT, workers=args.workers, timeout_s=args.timeout_s)
     except REFUSED_INPUT_ERRORS as exc:
@@ -194,9 +173,8 @@ def _run_adopt(args: argparse.Namespace) -> int:
 def emulate_form_error(args: argparse.Namespace) -> str | None:
     """Why the ``emulate`` options are outside its two forms (a refused input), or None.
 
-    The forms are ``--train SET[,SET] [--restarts N] [--seed N] [--workers N] [--calibrate-set
-    SET] [--min-finite-fraction F] [--validate SET --fit F]`` and ``--emulator ID --validate SET
-    --fit F``.
+    The forms are ``--train`` (with the fitting options, and ``--validate`` with ``--fit``) and
+    ``--emulator`` (with ``--validate`` and ``--fit``).
     """
     if (args.train is None) == (args.emulator is None):
         return (
@@ -221,8 +199,7 @@ def emulate_form_error(args: argparse.Namespace) -> str | None:
 
 
 def _run_emulate(args: argparse.Namespace) -> int:
-    """Run the ``emulate`` stage: fit and save the emulator of the named design sets and, with
-    ``--validate``, validate it; or validate a stored emulator (``--emulator``)."""
+    """Run the ``emulate`` stage: train (and optionally validate) or validate a stored emulator."""
     problem = emulate_form_error(args)
     if problem is not None:
         print(f"error: emulate: {problem}", file=sys.stderr)
@@ -265,7 +242,7 @@ def _run_emulate(args: argparse.Namespace) -> int:
 
 
 def _run_sensitivity(args: argparse.Namespace) -> int:
-    """Run the ``sensitivity`` stage: analyse a stored emulator and write the result."""
+    """Run the ``sensitivity`` stage."""
     try:
         return sensitivity_command(
             args.spec,
@@ -286,9 +263,11 @@ POSTERIOR_OPTIONS = ("walkers", "ess", "min_draws", "max_steps", "posterior_seed
 
 
 def region_form_error(args: argparse.Namespace) -> str | None:
-    """Why the ``region`` options are outside their form (a refused input), or None: none of
-    ``--propose-wave``, ``--runs`` and ``--holdout``, or all three; the posterior's options only
-    with ``--posterior``."""
+    """Why the ``region`` options are outside their form (a refused input), or None.
+
+    ``--propose-wave``, ``--runs`` and ``--holdout`` go all together or not at all, and the
+    posterior's options only with ``--posterior``.
+    """
     given = [args.propose_wave is not None, args.runs is not None, args.holdout is not None]
     if any(given) and not all(given):
         return "--propose-wave NAME, --runs N and --holdout N go together (all three or none)"
@@ -315,7 +294,7 @@ def posterior_settings(args: argparse.Namespace) -> SamplerSettings | None:
 
 
 def _run_region(args: argparse.Namespace) -> int:
-    """Run the ``region`` stage: compute and write the region, and propose a wave when asked."""
+    """Run the ``region`` stage."""
     problem = region_form_error(args)
     if problem is not None:
         print(f"error: region: {problem}", file=sys.stderr)
@@ -344,8 +323,7 @@ def _run_region(args: argparse.Namespace) -> int:
 
 
 def _run_benchmark(args: argparse.Namespace) -> int:
-    """Run the ``benchmark`` stage: three searches in lockstep rounds through the store, the best
-    point and its agreement, written to ``benchmark.json``."""
+    """Run the ``benchmark`` stage."""
     try:
         return benchmark_command(
             args.spec,
@@ -384,8 +362,7 @@ def _run_benchmark(args: argparse.Namespace) -> int:
 
 
 def _run_check(args: argparse.Namespace) -> int:
-    """Run the ``check`` stage: one stored run against a check definition, written to
-    ``check.json``."""
+    """Run the ``check`` stage."""
     try:
         return check_command(
             args.spec, REPO_ROOT, args.check, run_key=args.run, benchmark_file=args.benchmark
@@ -399,8 +376,7 @@ def _run_check(args: argparse.Namespace) -> int:
 
 
 def _run_confirm(args: argparse.Namespace) -> int:
-    """Run the ``confirm`` stage: the benchmark's best point on another box, compared with its
-    run on the spec's box and written to ``confirm-<h>.json``."""
+    """Run the ``confirm`` stage."""
     first, last = args.box
     try:
         return confirm_command(
@@ -418,8 +394,7 @@ def _run_confirm(args: argparse.Namespace) -> int:
 
 
 def _run_rescore(args: argparse.Namespace) -> int:
-    """Run the ``rescore`` stage: the stored runs compatible with a second fit definition, scored
-    by it, with no new Mimic run."""
+    """Run the ``rescore`` stage."""
     try:
         return rescore_command(
             args.spec,
@@ -440,7 +415,7 @@ def _run_rescore(args: argparse.Namespace) -> int:
 
 
 def _run_report(args: argparse.Namespace) -> int:
-    """Run the ``report`` stage: the stored outputs written up as ``report.md`` and figures."""
+    """Run the ``report`` stage."""
     try:
         return report_command(
             args.spec,
@@ -460,7 +435,7 @@ def _run_report(args: argparse.Namespace) -> int:
 
 
 def _run_compare(args: argparse.Namespace) -> int:
-    """Run the ``compare`` stage: two calibrations' stored outputs set side by side."""
+    """Run the ``compare`` stage."""
     try:
         return compare_command(
             args.spec,
@@ -484,8 +459,7 @@ def _run_compare(args: argparse.Namespace) -> int:
 
 
 def _run_predict(args: argparse.Namespace) -> int:
-    """Run the ``predict`` stage: the emulator's band over a region's posterior, tested against
-    real runs with ``--confirm``."""
+    """Run the ``predict`` stage."""
     try:
         return predict_command(
             args.spec,
@@ -511,9 +485,7 @@ def _run_predict(args: argparse.Namespace) -> int:
 
 
 def _run_plant(args: argparse.Namespace) -> int:
-    """Run a ``plant`` stage: ``points`` (the parameter vectors truths will be planted at),
-    ``build`` (the planted spec, fit and truth of one of them) or ``score`` (whether a planted
-    calibration recovered its truth)."""
+    """Run one of the ``plant`` stages: ``points``, ``build`` or ``score``."""
     try:
         if args.plant_stage == "score":
             return score_command(
@@ -592,8 +564,7 @@ def _store_path(text: str) -> str:
 
 
 def _add_allow_unvalidated(parser: argparse.ArgumentParser) -> None:
-    """Add ``--allow-unvalidated`` to a stage that refuses an emulator without a passing
-    validation under its fit definition."""
+    """Add ``--allow-unvalidated`` to a stage that needs a validated emulator."""
     parser.add_argument(
         "--allow-unvalidated",
         action="store_true",
