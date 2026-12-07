@@ -4,8 +4,10 @@ Each is a statistic kind (:class:`mimic_bench.extensions.StatisticKind`) registe
 :func:`register`, which :mod:`mimic_bench.builtin_components` calls for every spec load. Each
 validates its own keys of a ``statistics`` entry (the core reads the common keys, the loader's
 :data:`mimic_bench.calibration_spec.COMMON_STATISTIC_KEYS`) and reduces through the pure reducers
-of :mod:`mimic_bench.reducers`, whose units it records beside its values. This file is hashed into
-the reducer-set identity: any edit to it, docstrings included, re-keys every stored reduction.
+of :mod:`mimic_bench.reducers`, whose units it records beside its values. This file is code of the
+reducer-set identity through its frozen digest in :mod:`mimic_bench.code_versions`: an edit to it
+changes no identity unless the reducer-set version is bumped, which the bump rule there asks for
+when the edit changes what a reduction computes.
 
 The kinds and their keys, all required:
 
@@ -29,9 +31,6 @@ The kinds and their keys, all required:
 
 Every kind reads its properties converted by the core (masses in Msun, rates in Msun/yr) and lists
 no raw unit label, so a property with any other label is refused before it reaches the kind.
-
-Usage:
-    register(registry)  # through mimic_bench.builtin_components
 """
 
 from __future__ import annotations
@@ -66,7 +65,6 @@ class MassFunctionDefinition:
     """A mass function's keys.
 
     Attributes:
-        property: The mass field counted.
         snapshots: Its one snapshot.
         edges: The bin edges as declared (log10 of the declared mass coordinate).
     """
@@ -81,8 +79,6 @@ class BinnedMedianDefinition:
     """A binned median's keys.
 
     Attributes:
-        x_property: The field binned.
-        y_property: The field whose median is taken.
         snapshots: Its one snapshot.
         edges: The bin edges as declared (log10 of the declared x coordinate).
         min_count: The fewest galaxies a bin needs for a median.
@@ -100,7 +96,6 @@ class DensityDefinition:
     """A density's keys.
 
     Attributes:
-        property: The field summed.
         snapshots: Its snapshots, in spec order.
     """
 

@@ -1,103 +1,44 @@
 """Load and validate a fit definition: which statistics a calibration fits, and how.
 
 A fit definition names, for one calibration spec, the statistics a fit compares with their targets,
-the columns of each it uses, how each column's observational error is made and how much each
-statistic counts. It is a YAML mapping with three required keys and two optional ones::
-
-    name: <a name>
-    statistics:
-      - name: <a spec statistic with a target, not held back>
-        weight: <a number > 0>
-        sigma_disc: <a number >= 0, in the statistic's output space>
-        error_model: {kind: <a registered error model>, <its keys>}
-        mask: {columns: [<label>, ...]} | {centres: [<centre>, ...]} | {snapshots: [<snap>, ...]}
-        sense: upper | lower            # optional; absent for a two-sided target
-    implausibility_cut: <a number > 0>
-    validation:                         # optional; every key required when it is present
-      coverage_min: <a number in (0, 1]>
-      false_exclusion_max: <a number in [0, 1]>
-      sharpness_max: <a number > 0>
-      min_runs: <an integer >= 1>
-    wave_stop_change: <a number > 0>    # optional
-
-``validation`` is the criterion an emulator's validation on held-out runs must meet
-(:mod:`mimic_bench.validation` judges it; :class:`ValidationBlock`). ``wave_stop_change`` is the
-region's wave stopping rule: the relative change of the non-implausible fraction below which a
-further wave is not needed.
-
-``mask`` names the columns used (:func:`mimic_bench.component_contracts.target_columns`): by
-label (a bin's ``"[lo, hi)"`` of its declared edges, a snapshot's ``"snapNNN"``), by declared bin
-centre (matched to :data:`CENTRE_TOLERANCE`, which must match exactly one bin; bins only) or by
-snapshot (snapshot columns only). Every named column must exist, and none may be named twice.
-
-``sense`` makes the statistic's target a limit (:func:`sided`): ``upper``, the model must not exceed
-it; ``lower``, the model must not fall below it. A column on the satisfied side (or exactly at the
-target) has residual 0; on the wrong side it has the two-sided residual. It enters the identity
-only when declared, so a definition without it has the identity it had before it existed.
+the columns of each it uses (``mask``), how each column's observational error is made
+(``error_model``) and how much each statistic counts. Its format, and that of a check definition,
+is the manual's (``bench/mimic-bench/README.md``, *Fit and check definitions*). A masked column is
+named by label, by declared bin centre (matched to :data:`CENTRE_TOLERANCE`, exactly one bin) or by
+snapshot; every named column must exist, and none may be named twice. ``sense`` makes a target a
+limit (:func:`sided`).
 
 The loader resolves the error model through the spec's registry and decides compatibility from
 the components' attributes alone: the statistic's target must ``provide`` every capability the
-model ``requires``, and the table scale (the one scale of the table columns the model resolved by
-name through its context's ``column``, which must equal its parsed ``table_scale``) with the
-statistic's output scale must be one of its ``scales``; each refusal names both. The parsed
-target's ``table_columns``, ``files`` and ``components``, the error model's ``requires`` and
-``scales``, and every observed value and sigma (real numbers) are checked against their contracts
-before use; a breach is an ExtensionError naming the component and its file. It then calls the
-target kind's ``observed`` for every column of the statistic, and refuses a masked column whose
-target value is NaN (a non-positive linear table value in a log10 output space, say) or whose
-sigma is not finite or is negative (a sparse bootstrap bin, a missing table error), naming the
-column and why.
+model ``requires``, and the table scale (the one scale of the table columns the model resolved
+through its context's ``column``, which must equal its parsed ``table_scale``) with the statistic's
+output scale must be one of its ``scales``; each refusal names both. Every component answer is
+checked against its contract before use (a breach is an ExtensionError naming the component and its
+file). A masked column whose target value is NaN or whose sigma is not finite or is negative is
+refused, naming the column and why.
 
 The identity (:attr:`FitDefinition.identity`) is the SHA-256 of the canonical JSON of the loaded
-definition (``validation`` and ``wave_stop_change`` only when declared, so a definition without them
-has the identity it had before they existed), each masked column's observed value, sigma and
-provenance (which holds the target block as parsed), the SHA-256 of each table CSV and sidecar the
-targets read, and the code it depends on: the frozen SHA-256 of ``fit_definition.py``,
-``target_kinds.py``, ``error_models.py`` and ``component_contracts.py`` from the table of
-:mod:`mimic_bench.code_versions` (never read from the files), with the fit code version when that is
+definition (``validation``, ``wave_stop_change`` and ``sense`` only when declared, so a definition
+without them keeps its identity), each masked column's observed value, sigma and provenance, the
+SHA-256 of each table CSV and sidecar the targets read, and the code: the frozen digests of the fit
+rows of :mod:`mimic_bench.code_versions` (never read from the files), with the fit code version
 above 1, and the SHA-256 of each extension file that registered a target kind, target function or
-error model it uses, hashed as the spec was loaded. So an edit to a table, its sidecar, the spec's
-target block or such an extension file changes it, and so does any edit that changes an observed
-value or sigma. An edit to one of the four files enters the code mapping only through a bump of the
-fit code version, which the bump rule asks for when the edit changes an observed value or sigma; a
-check definition's identity holds the same code mapping, so the bump moves it too.
+error model it uses. An edit to one of the four fit code files enters the code mapping only through
+a bump of the fit code version; a check definition's identity holds the same code mapping, so the
+bump moves it too.
 
 A check definition (:func:`load_check_definition`) is the same format for held-back statistics
-only, judged against a run and never an objective (nothing that scores or searches accepts one)::
+only, judged against a run and never an objective (nothing that scores or searches accepts one).
+A statistic whose target kind has the optional ``observed_rows`` capability
+(:data:`~mimic_bench.component_contracts.OBSERVED_ROWS`) gives one point per table row matched to a
+masked column, every one kept (a masked point whose value or sigma is not finite is refused); one
+whose kind lacks it is observed through ``observed``, where a masked column without a value is kept
+and reported as having none. Its identity (:attr:`CheckDefinition.identity`) is made as a fit
+definition's, over the points (each naming its row) and the columns without a value.
 
-    name: <a name>
-    statistics:
-      - name: <a spec statistic with a target, held back>
-        sigma_disc: <a number >= 0>
-        error_model: {kind: <a registered error model>, <its keys>}
-        mask: <as above>
-        sense: upper | lower            # optional, as above
-
-``weight`` and ``implausibility_cut`` are refused by name (``validation`` and ``wave_stop_change``
-as unknown keys), and so is a statistic that is not held
-back (the converse of the fit definition's rule). A statistic whose target kind has the optional
-``observed_rows`` capability (:data:`~mimic_bench.component_contracts.OBSERVED_ROWS`, found through
-the registry by attribute) gives one point per table row matched to a masked column, each computed
-as for a column matched to that row alone and every one kept (a masked point whose value or sigma
-is not finite is refused); one whose kind lacks it is observed through ``observed``, where a masked
-column without a value (a column matched to several rows) is kept and reported as having no
-observed value. Its identity (:attr:`CheckDefinition.identity`) is made as a fit definition's,
-over the same fields: the definition, every point's value, sigma and provenance (naming its row),
-the columns without a value, the targets' files and the code.
-
-The YAML is read by the bench's strict loader (YAML 1.2 core-schema scalars; a repeated or
-non-scalar key refused). Every refusal raises :class:`FitDefinitionError`, a ``ValueError`` whose
-message starts with the fit-definition file and names the dotted key at fault; a component that
-raises or breaks its contract raises :class:`~mimic_bench.extensions.ExtensionError`, also
-starting with the file.
-
-Usage:
-    fit = load_fit_definition(Path("specs/x-fit.yaml"), spec)
-    for column in fit.observed("some_statistic"):
-        column.column.label, column.value, column.sigma
-    check = load_check_definition(Path("specs/x-check.yaml"), spec)
-    for point in check.statistic("some_held_back_statistic").points:
-        point.column.label, point.provenance["rows"], point.value, point.sigma
+Every refusal raises :class:`FitDefinitionError`, a ``ValueError`` whose message starts with the
+fit-definition file and names the dotted key at fault; a component that raises or breaks its
+contract raises :class:`~mimic_bench.extensions.ExtensionError`, also starting with the file.
 """
 
 from __future__ import annotations
@@ -193,13 +134,10 @@ class FitStatistic:
     """One statistic of a fit definition.
 
     Attributes:
-        name: The spec statistic.
         weight: How much it counts (> 0).
         sigma_disc: The model-discrepancy sigma, in the statistic's output space (>= 0).
-        error_model: The error model parsed for it.
         mask: The labels of the columns used, in the statistic's column order.
         observed: Each masked column's target value, sigma and provenance, in that order.
-        notes: The target's statistic-level reports (non-positive values counted, say).
         all_observed: Every column's target value, sigma and provenance as read when the fit was
             loaded, masked or not, in the statistic's column order; not part of the identity.
         sense: :data:`TWO_SIDED`, or ``upper`` or ``lower`` for a limit (:func:`sided`).
@@ -247,14 +185,10 @@ class FitDefinition:
     """A loaded fit definition.
 
     Attributes:
-        source: The fit-definition file.
-        name: Its name.
         statistics: Its statistics, in file order.
         implausibility_cut: The implausibility above which a point is ruled out (> 0).
         identity: The SHA-256 described in the module docstring.
         identity_document: The canonical JSON-able document :attr:`identity` hashes.
-        spec: The calibration spec it was read against.
-        validation: The declared validation criterion, or None.
         wave_stop_change: The declared wave stopping rule (> 0), or None.
     """
 
@@ -937,9 +871,7 @@ class CheckStatistic:
     """One held-back statistic of a check definition.
 
     Attributes:
-        name: The spec statistic (held back).
         sigma_disc: The model-discrepancy sigma, in the statistic's output space (>= 0).
-        error_model: The error model parsed for it.
         mask: The labels of the columns used, in the statistic's column order.
         points: Every observed point of the masked columns, in column order and, within a column,
             in its matched rows' order: one per matched table row when the target kind has
@@ -948,9 +880,6 @@ class CheckStatistic:
         without_value: The masked columns without an observed value, as the target kind's
             ``observed`` gives them (NaN, with its note): only for a target kind without
             ``observed_rows`` (a column matched to several rows, say). Reported, never compared.
-        by_rows: Whether the points came from the target kind's ``observed_rows``.
-        notes: The target's statistic-level reports.
-        sense: As :attr:`FitStatistic.sense`.
     """
 
     name: str
@@ -970,12 +899,8 @@ class CheckDefinition:
     objective (nothing that scores or searches accepts one).
 
     Attributes:
-        source: The check-definition file.
-        name: Its name.
         statistics: Its statistics, in file order.
         identity: The SHA-256 of :attr:`identity_document`, made as a fit definition's.
-        identity_document: The canonical JSON-able document :attr:`identity` hashes.
-        spec: The calibration spec it was read against.
     """
 
     source: Path
@@ -1007,20 +932,9 @@ CHECK_STATISTIC_KEYS = ("name", "sigma_disc", "error_model", "mask")
 def load_check_definition(path: Path, spec: CalibrationSpec) -> CheckDefinition:
     """Read and validate a check definition against a loaded calibration spec.
 
-    The fit-definition format for held-back statistics only: ``name`` and ``statistics``, each
-    statistic ``{name, sigma_disc, error_model, mask}`` read as a fit definition's (the error
-    model's compatibility, the mask's forms and the parsed target's contract alike), with no
-    ``weight`` and no ``implausibility_cut`` (each refused by name if present: a check is never an
-    objective) and every statistic held back (one that is not is refused: the converse of the fit
-    definition's rule). A statistic whose target kind has the optional ``observed_rows``
-    capability (:data:`mimic_bench.component_contracts.OBSERVED_ROWS`, found through the spec's
-    registry by attribute, never by the kind's name) gives one point per matched table row, every
-    point kept and each refused unless its value is finite and its sigma finite and non-negative;
-    one whose kind lacks it is observed through ``observed``, a masked column without a value then
-    kept and reported as having no observed value (a column it observes with a value is refused
-    for a sigma that is not finite and non-negative, as in a fit). The identity is made as a fit
-    definition's (:func:`load_fit_definition`) over the same fields: the definition, every point's
-    value, sigma and provenance, the columns without a value, the targets' files and the code.
+    Each statistic is read as a fit definition's, with no ``weight`` and no
+    ``implausibility_cut`` (each refused by name: a check is never an objective) and every
+    statistic held back. Points and identity are as the module docstring states.
 
     Args:
         path: The check-definition file.

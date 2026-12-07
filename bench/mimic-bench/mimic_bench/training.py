@@ -1,124 +1,69 @@
 """Training data for the emulator: a store's verified, reduced runs as inputs, outputs and noise.
 
 :func:`training_data` reads, for the named design sets of a calibration spec, every run the store
-holds reduced under the spec's reducer-set identity and returns:
+holds reduced under the spec's reducer-set identity and returns a :class:`TrainingData`: the inputs
+``X``, one row per design row (:func:`input_names`); the outputs ``Y`` and noise variances ``V``,
+one column per :class:`Column` each statistic's column transform returns, in spec order; what was
+excluded, unsupported or floored; and the training identity. This module reads the store and
+changes nothing in it; the caller holds the store lock.
 
-* the inputs ``X``, one row per design row: the unit-cube coordinates of the searched parameters
-  (the design's ``u_<name>`` columns, in metadata order), ``u_SubSteps`` when the spec varies
-  SubSteps, and the inert coordinate, in that order (:func:`input_names`);
-* the outputs ``Y`` and noise variances ``V``, one column per :class:`Column` that each
-  statistic's column transform returns (resolved through ``spec.registry``; this module never
-  names a statistic kind), in spec order and the transform's column order;
-* each column's metadata (a :class:`~mimic_bench.component_contracts.TargetColumn`: label,
-  statistic, group, centre, snapshot), each row's run key, set and row id, the runs excluded with
-  their reasons, the columns supported and unsupported with their reasons, the variances floored
-  per column, and the training identity.
+Rows and runs. The design rows are read through the store's resolver
+(:func:`mimic_bench.store_designs.stored_design`) and mapped to runs through each run record's
+``(set, row id)`` list. A run key excludes the inert coordinate, so several design rows may share
+one run, each with its own X row. A run is usable for a row when:
 
-Rows and runs. The design rows are read from ``<store>/designs/<set>.csv`` through the store's
-resolver (:func:`mimic_bench.store_designs.stored_design`): a spec set's must equal the design the
-spec builds, and a proposed set's must pass the resolver's checks. They are mapped to runs through
-each ``<store>/runs/<key>/record.json``'s ``(set, row id)`` list
-(:func:`mimic_bench.store.read_record`). A run key excludes the inert coordinate, so several design
-rows may share one run: each gives its own X row (its own inert coordinate) with the run's outputs.
-A run is usable for a row only when it is the run the current spec and template plan for it: its
-record's ``key_fields`` are those :func:`mimic_bench.store.differing_key_fields` rebuilds from the
-spec, the run-file template (read once per call) and the design row, apart from the executable's
-and the inputs' SHA-256, which are taken from the record. A run that differs is stale: it neither
-trains nor counts among the usable runs of its rows, and a row whose runs are all stale is excluded
-with :data:`STALE_RUN`, naming the key fields that differ. A record whose ``key_fields`` give none
-of the run file's fields (only a hand-written record has none) is not checked. A run whose latest
-attempt records run-time inputs other than the current ones
-(:func:`mimic_bench.store_inputs.changed_run_inputs` against
-:func:`mimic_bench.store_inputs.run_time_inputs`, read only when a record holds them) is stale too,
-the reason naming each changed role as ``run-time input <role>``; a run that records none is not
-checked. When several usable runs still list a row, it is excluded, the reason naming the key fields
-in which they differ; when they differ in ``executable_sha256`` or ``inputs_sha256`` (the two hashes
-training does not bind) the refusal says runs of two executables or inputs are not combined and the
-remedy is a new store, not new runs, since a re-run in the same store reuses the existing key
-(``adopt`` joins a rebuilt binary to a store, but not runs already keyed under another
-executable). A
-template that cannot be read or cannot carry the spec's runs, when a record is checked, is a
-:class:`TrainingError`. A run is usable for training when its latest attempt passed Mimic's checks
-(the store's reuse rule: ``verified``, or ``failed`` only by a reduction) and it holds a reduction
-under the spec's reducer-set identity (a run reduced under another reducer set is never mixed in). A
-row is trained on when exactly one usable run lists it; other runs listing it that are not usable (a
-failed, unverified or unreduced record of an earlier attempt or executable) do not stand in its way.
-A row is excluded, with its reason, when no stored run lists it, when two or more usable runs do
-(two executables' runs of one row: which to train on is not the instrument's to guess), or when none
-of the runs listing it is usable: the store's ``malformed run record: <path>`` reason when a record
-listing it holds attempts that cannot be read (:func:`mimic_bench.store.malformed_record`: such a
-run is a failed run, named, never a crash), else ``unverified`` when none passed Mimic's checks,
-otherwise no reduction under the reducer-set identity. When no row is usable, the refusal counts the
-exclusions by reason and says what the operator can do. The rows trained on must all be the runs of
-one executable and one set of tree files: when their runs' records (``key_fields.executable_sha256``
-or ``key_fields.inputs_sha256``) name more than one, the request is refused
-(:class:`TrainingError`), naming the field and each value with its count of runs, since an emulator
-fitted across executables or inputs would mix two models. The executable is the store's canonical
-one (its lineage's origin), whichever member binary made a run; the one executable is
-:attr:`TrainingData.executable_sha256`. This module reads the store and changes nothing in it; the
-caller holds the store lock (:mod:`mimic_bench.multi_emulator`).
+* it is the run the current spec and template plan for the row: its record's ``key_fields`` are
+  those :func:`mimic_bench.store.differing_key_fields` rebuilds, apart from the executable's and
+  the inputs' SHA-256 (a record giving none of the run file's fields is not checked), and its
+  latest attempt records no run-time inputs other than the current ones
+  (:func:`mimic_bench.store_inputs.changed_run_inputs`). A run that is not is stale: it neither
+  trains nor counts among the row's usable runs;
+* its latest attempt passed Mimic's checks (the store's reuse rule: ``verified``, or ``failed``
+  only by a reduction); a record whose attempts cannot be read is a failed run, never a crash;
+* it holds a reduction under the spec's reducer-set identity.
+
+A row is trained on when exactly one usable run lists it, and is otherwise excluded with its
+reason (:class:`ExcludedRun`); two usable runs of one row are never chosen between. When the
+usable runs listing a row differ in ``executable_sha256`` or ``inputs_sha256``, the remedy is a new
+store, not new runs: the older run stays in the store and still lists the row, so a re-run there
+cannot clear the ambiguity (``adopt`` joins a rebuilt binary to a store, but not runs already keyed
+under another executable). The rows trained on must share one executable and one inputs hash, or
+the request is refused (:class:`TrainingError`), since an emulator fitted across them would mix two
+models; that executable, the store's canonical one, is :attr:`TrainingData.executable_sha256`.
 
 Columns. A column transform returns, for one run, one column per target column of its statistic
-(:func:`mimic_bench.component_contracts.target_columns`), in the same order with the same labels:
-the core refuses any other answer, or a value that is neither finite nor NaN (an infinity), as a
-broken component (:class:`~mimic_bench.extensions.ExtensionError`, naming the transform and the
-column), and refuses a statistic whose kind has no transform (:class:`TrainingError`, naming it).
-Where a value is NaN its
-variance is set to NaN (it is not used); where a value is finite its variance must be finite and
-non-negative, and is floored at :data:`VARIANCE_FLOOR` (output units squared), the number floored
-counted per column.
+(:func:`mimic_bench.component_contracts.target_columns`), in the same order with the same labels;
+any other answer, or an infinite value, is a broken component
+(:class:`~mimic_bench.extensions.ExtensionError`). Where a value is NaN its variance is NaN; where
+it is finite its variance must be finite and non-negative, and is floored at
+:data:`VARIANCE_FLOOR`.
 
-Support. A column is supported when it is finite in at least ``options.min_finite_fraction``
-(:class:`TrainingOptions`, default :data:`MIN_FINITE_FRACTION`) of the training rows and its
-finite values have a standard deviation (population, ddof 0) of at least
-:data:`MIN_STANDARD_DEVIATION`; otherwise it is listed as unsupported with the reason ``sparse``
-(checked first) or ``constant``, never silently dropped. With ``columns=`` a fixed list (a held-out
-set read for a stored emulator's columns), exactly those columns are read, the variance floor
-applied, and no support screening done.
+Support. A column is supported when it is finite in at least ``options.min_finite_fraction`` of the
+training rows and its finite values have a population standard deviation of at least
+:data:`MIN_STANDARD_DEVIATION`; otherwise it is listed as ``sparse`` (checked first) or
+``constant``, never silently dropped. With a fixed ``columns=`` list exactly those columns are
+read, and none is screened.
 
-One run. :func:`run_columns` reads any stored run's columns (whether or not a row of a named set
-lists it), refusing a run that did not pass Mimic's checks or has no reduction under the spec's
-reducer set; beside each statistic's columns it gives, when the column transform has the optional
-``floored_columns`` capability (:data:`~mimic_bench.component_contracts.FLOORED_COLUMNS`), the
-columns with each empty one floored, passing the volume the reduction document records for the
-statistic under its top-level ``definition``. Scores and consistency labels read runs through it
-(:mod:`mimic_bench.scoring`).
+One run. :func:`run_columns` reads any stored run's columns, whether or not a row of a named set
+lists it, with each statistic's floored columns where its transform has the optional
+``floored_columns`` capability (:data:`~mimic_bench.component_contracts.FLOORED_COLUMNS`).
 
-Floored training. By default training never uses the floored columns: an empty bin is NaN in
-``Y``. With ``options.floor_empty`` (``emulate --floor-empty``), a statistic whose transform has
-the ``floored_columns`` capability and whose volume the reduction records takes each value its
-``columns`` leave NaN from ``floored_columns``: an empty mass-function bin trains on ``log10(1 /
-(volume x width))`` with the variance of one object, ``LOG10E^2``, an upper bound rather than a
-measurement. Any other statistic is read as by default. :attr:`TrainingData.count_floored` counts
-the values so floored per column.
+Floored training. By default an empty bin is NaN in ``Y``. With ``options.floor_empty``
+(``emulate --floor-empty``), a statistic whose transform has ``floored_columns`` and whose volume
+the reduction records takes each value ``columns`` leaves NaN from ``floored_columns``: an empty
+mass-function bin trains on ``log10(1 / (volume x width))`` with the variance of one object, an
+upper bound rather than a measurement.
 
-Counts. With ``read_counts`` and no fixed column list, :attr:`TrainingData.counts` gives per column
-the fraction of the training rows in which it is finite before flooring and the minimum and median
-over the rows of the count of objects behind it, read through the transform's optional ``counts``
-capability (:data:`~mimic_bench.component_contracts.COUNTS`) and checked as ``columns`` is (one
-non-negative number or NaN per target column; otherwise an
-:class:`~mimic_bench.extensions.ExtensionError` naming the transform); NaN where the transform has
-none or every row's count is NaN.
+Counts. With ``read_counts`` and no fixed column list, :attr:`TrainingData.counts` is read through
+the transform's optional ``counts`` capability (:data:`~mimic_bench.component_contracts.COUNTS`),
+checked as ``columns`` is.
 
-Identity. The training identity is the SHA-256 of the canonical JSON of the reducer-set identity;
-the code mapping (:func:`code_sha256`): the frozen SHA-256 of ``statistic_columns.py``,
-``training.py`` and ``component_contracts.py`` from the table of :mod:`mimic_bench.code_versions`
-(never read from the files), with the training code version when that is above 1, and the SHA-256
-of each extension file that registered a column transform the spec's statistics use, hashed as the
-spec was loaded; and the SHA-256 of ``X``, ``Y`` and ``V`` as little-endian float64 bytes with the
-column labels (:func:`data_sha256`). So a changed column (through ``Y`` and ``V``, whatever code
-changed it), a changed transform extension file, a bump of the training code version or a changed
-stored value changes it, while none of them changes the reducer-set identity. The version governs
-only the code mapping's part: an edit to one of the three files enters the mapping only through a
-bump, which the bump rule asks for when the edit changes a column. The options that differ from
-the defaults (:meth:`TrainingOptions.non_default`) enter the identity document as one ``options``
-mapping and an emulator records them; with every option default the document has no such key, so a
-default fit's identity is what it always was.
-
-Usage:
-    with StoreLock(spec.store):
-        data = training_data(spec, spec.store, ["train"])
-    data.X, data.Y, data.V, data.columns, data.supported, data.identity
+Identity. The training identity is the SHA-256 of the canonical JSON of the reducer-set identity,
+the code mapping (:func:`code_sha256`) and :func:`data_sha256` of ``X``, ``Y`` and ``V``. A changed
+column changes it through the data, whatever code changed it; an edit to a code file of the frozen
+table of :mod:`mimic_bench.code_versions` enters the mapping only through a bump of the training
+version. The options that differ from the defaults (:meth:`TrainingOptions.non_default`) enter as
+one ``options`` mapping, absent when every option is default.
 """
 
 from __future__ import annotations
@@ -252,13 +197,7 @@ DEFAULT_OPTIONS = TrainingOptions()
 
 @dataclass(frozen=True)
 class TrainingRun:
-    """One row of ``X``: the design row and the run whose outputs it carries.
-
-    Attributes:
-        key: The run key.
-        set: The design set.
-        row_id: The design row's id.
-    """
+    """One row of ``X``: the design row and the run whose outputs it carries."""
 
     key: str
     set: str
@@ -270,8 +209,6 @@ class ExcludedRun:
     """A design row left out of the training data.
 
     Attributes:
-        set: The design set.
-        row_id: The design row's id.
         keys: The run keys behind the reason: the usable runs for :data:`SEVERAL_RUNS`, else
             every run that lists the row (none for :data:`NO_RUN`).
         reason: :data:`NO_RUN`; :data:`SEVERAL_RUNS`, with ``(differ in <fields>)`` naming the key
@@ -294,9 +231,7 @@ class Unsupported:
     """A column the emulator does not fit.
 
     Attributes:
-        column: The column.
         reason: :data:`SPARSE` or :data:`CONSTANT`.
-        finite_fraction: The fraction of training rows in which it is finite.
     """
 
     column: TargetColumn
@@ -316,19 +251,12 @@ class TrainingData:
         V: The noise variances, the same shape, NaN where ``Y`` is, floored elsewhere.
         columns: Each column's metadata, in ``Y``'s column order.
         runs: Each row's run key, set and row id, in ``X``'s row order.
-        excluded: The design rows excluded, with their reasons.
         supported: Whether each column is supported (all True for a fixed column list).
-        unsupported: The unsupported columns with their reasons.
         floored: How many variances were raised to :data:`VARIANCE_FLOOR`, per column.
-        reducer_set_identity: The spec's reducer-set identity, under which the runs were reduced.
-        code: The training identity's code mapping (:func:`code_sha256`): each code file's frozen
-            SHA-256 from :mod:`mimic_bench.code_versions` and each transform extension file's, by
-            name.
-        identity: The training identity.
+        code: The training identity's code mapping (:func:`code_sha256`).
         executable_sha256: The one executable SHA-256 the rows' runs were made by, as their
             records' ``key_fields`` give it; None when they give none (a record written by hand,
             or data not read from a store).
-        options: The :class:`TrainingOptions` the data was read with.
         count_floored: Per column, the rows whose value ``options.floor_empty`` floored (empty
             for data not read by :func:`training_data`).
         counts: Per column, ``(finite fraction before flooring, minimum count, median count)``
@@ -380,8 +308,8 @@ def _stored_design(spec: CalibrationSpec, store: Path, set_name: str) -> SobolDe
     """A set's stored design through the store's resolver
     (:func:`mimic_bench.store_designs.stored_design`): a spec set's must equal the one the spec
     builds, a proposed set's must pass the resolver's checks. A spec set's design that is not
-    stored or differs is a :class:`TrainingError`, as it always was; every other refusal stays the
-    resolver's :class:`~mimic_bench.design.SobolDesignError`."""
+    stored or differs is a :class:`TrainingError`; every other refusal stays the resolver's
+    :class:`~mimic_bench.design.SobolDesignError`."""
     check_set_name(spec, set_name)
     try:
         return stored_design(spec, store, set_name)
@@ -1135,8 +1063,6 @@ class RunColumns:
     """One stored run's columns (:func:`run_columns`).
 
     Attributes:
-        key: The run key.
-        reducer_set_identity: The reducer-set identity its reduction was read under.
         statistics: Per statistic name, its columns (``columns()``), in the target columns'
             order: the run's values (NaN where it has none) and noise variances as the transform
             gives them (not yet floored at :data:`VARIANCE_FLOOR`).

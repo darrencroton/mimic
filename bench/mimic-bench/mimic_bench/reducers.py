@@ -30,13 +30,6 @@ when it is not. A negative or non-finite value is refused by every kind
 
 Bins are ``[e_i, e_{i+1})``, the last closed on the right, as ``mimic_observations.binned_median``
 bins; a value outside ``[e_0, e_n]`` is in no bin.
-
-Usage:
-    volume = physical_volume(spec_volume_h, hubble_h)
-    counts, phi, n_zero = mass_function(masses_msun, model_edges, volume)
-    result = binned_median(log10_or_nan(x), log10_or_nan(y), model_edges, min_count=5)
-    rho = density(rates_msun_per_yr, volume)
-    total, total_sq = sums(rates_msun_per_yr)
 """
 
 from __future__ import annotations
@@ -195,17 +188,13 @@ def binned_median(
     """The median of log y in bins of log x, through ``mimic_observations.binned_median``, with
     the 16th and 84th percentiles of log y.
 
-    The arrays are :func:`log10_or_nan` of h-free values, so NaN marks a zero. The observations
-    reader drops each pair with a NaN; this function counts what it drops: per bin of x when x is
-    valid (y zero), and in one total when x is NaN (x zero). A drop whose x is outside the edges
-    is in no bin, as a kept galaxy there would be. The reader is called with its minimum
-    ``n_boot`` of :data:`MEDIAN_N_BOOT` and the fixed :data:`MEDIAN_SEED`; its scatter is ignored.
+    The arrays are :func:`log10_or_nan` of h-free values, so NaN marks a zero. The reader drops
+    each pair with a NaN; this function counts the drops per bin of x when x is valid (y zero) and
+    in one total when x is NaN (x zero); a drop with x outside the edges is in no bin.
 
-    The reader gives no percentiles, so they are computed here (``numpy.percentile``, its default
-    linear interpolation, at :data:`PERCENTILES`) on exactly the per-bin set the median uses: the
-    pairs with neither value NaN, binned as the reader bins (``[e_i, e_{i+1})``, the last closed),
-    and NaN where the bin's count is below ``min_count``. Each bin's set is checked to hold the
-    reader's count, so the two can never describe different galaxies.
+    The percentiles (``numpy.percentile``, linear interpolation) are computed here on exactly the
+    per-bin set the median uses, NaN below ``min_count``; each bin's set is checked to hold the
+    reader's count, so the two never describe different galaxies.
 
     Args:
         log_x: log10 of the binned property per galaxy (NaN where it is zero).

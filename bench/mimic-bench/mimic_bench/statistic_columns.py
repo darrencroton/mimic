@@ -2,9 +2,9 @@
 
 Each is a column transform (:class:`mimic_bench.component_contracts.ColumnTransform`) registered by
 :func:`register` under the name of the built-in statistic kind it serves
-(:mod:`mimic_bench.statistic_kinds`), which :mod:`mimic_bench.builtin_components` calls for every
-spec load. This file is not hashed into the reducer-set identity, so a change to a variance formula
-never forces a new Mimic run; it is hashed into the training identity (:mod:`mimic_bench.training`).
+(:mod:`mimic_bench.statistic_kinds`). This file is code of the training identity, not of the
+reducer-set identity (:mod:`mimic_bench.code_versions`), so a change to a variance formula never
+forces a new Mimic run.
 
 The transforms, per column (``LOG10E`` is log10(e) = 0.4342944819032518):
 
@@ -26,9 +26,6 @@ The transforms, per column (``LOG10E`` is log10(e) = 0.4342944819032518):
   log10 (the ratio is free of the volume), NaN where ``y`` is; it has no counts.
 
 The core (:mod:`mimic_bench.training`) floors every variance and counts what it floored.
-
-Usage:
-    register(registry)  # through mimic_bench.builtin_components
 """
 
 from __future__ import annotations
@@ -45,7 +42,7 @@ LOG10E = math.log10(math.e)
 
 MEDIAN_EFFICIENCY = 1.2533
 """sqrt(pi / 2) to four places: the standard error of a median is this times the scatter over
-sqrt(count) for a normal distribution (as the n03 probe used it)."""
+sqrt(count) for a normal distribution."""
 
 
 def _columns(

@@ -39,33 +39,17 @@ with the spec: its ``Hubble_h`` and ``BoxSize`` to a relative :data:`RUN_TOLERAN
 attribute may be a float32 round trip) and its first and last tree file exactly, since the volume
 assumes them.
 
-Identity. The reducer set is named by :func:`reducer_set_identity`: the SHA-256 of a canonical
-JSON holding the model-side definition (:func:`reducer_set_definition`) and the code mapping
-(:func:`code_sha256`): the SHA-256 of each code file the reduction runs, as the frozen table of
-:mod:`mimic_bench.code_versions` records it (never read from the file), with the reducer-set code
-version when that is above 1, and the SHA-256 of each extension file that registered a statistic
-kind the spec uses, as ``extension:<path>``, hashed at spec load. The definition holds, per
-statistic, what the core adds whatever the kind (its name, the kind's name, its snapshots in spec
-order, the kind's declared ``raw_units``, the model-space edges, and the volume with the box size,
-``hubble_h``, ``n_files`` and ``total_files`` it came from) beside the kind's own ``identity``, so
-a kind whose ``identity`` leaves its snapshots out still cannot reduce other snapshots under the
-same identity; its ``selection``, only when it has one; and the volume once more at its top level.
-Observation-side fields (the target's value and error conversions, windows, matches, witnesses,
-notes) are not in it, so changing them never invalidates a stored reduction. An edit to a file of
-the table enters the code mapping only through a bump of the reducer-set version, which the bump
-rule of :mod:`mimic_bench.code_versions` asks for when the edit changes what a reduction computes
-(no reduced value is in the identity, so the bump is the only route for that); an edit that changes
-the definition itself (a kind's ``identity``, the model-space edges) or such an extension file
-changes it directly; and a change to a target kind's ``model_coordinate`` shows in the edges
-although target-kind code is not in the mapping.
+Identity. :func:`reducer_set_identity` is the SHA-256 of a canonical JSON of the model-side
+definition (:func:`reducer_set_definition`) and the code mapping (:func:`code_sha256`). The code
+files enter by the frozen digests of :mod:`mimic_bench.code_versions`, never read from the file, so
+an edit to one enters only through a bump of the reducer-set version (no reduced value is in the
+identity, so the bump is the only route for a change to what a reduction computes).
+Observation-side fields are not in the definition, so changing them never invalidates a stored
+reduction; a target kind's ``model_coordinate`` shows in the model-space edges although target-kind
+code is not in the mapping.
 
 Every problem raises :class:`mimic_bench.reducers.ReductionError`, naming the output and the
 statistic or key at fault.
-
-Usage:
-    run = read_run_info(output_dir / "model.hdf5")
-    reduction = reduce_run(spec, output_dir, run)
-    (store / f"{reduction.identity}.json").write_text(reduction_json(reduction))
 """
 
 from __future__ import annotations
@@ -115,11 +99,7 @@ class RunInfo:
     """What a finished run recorded about itself, as its master file's ``RunProperties`` hold it.
 
     Attributes:
-        master_name: The master HDF5 file's name inside the output directory.
-        hubble_h: ``RunProperties`` ``Hubble_h``.
         box_size: ``RunProperties`` ``BoxSize``, in Mpc/h.
-        first_file: ``RunProperties`` ``FirstFile``.
-        last_file: ``RunProperties`` ``LastFile``.
         snapshots: The snapshots the run wrote (the master file's ``SnapNNN`` groups), sorted.
     """
 
@@ -136,12 +116,9 @@ class Reduction:
     """One run reduced to a reducer set.
 
     Attributes:
-        identity: The reducer set's identity (:func:`reducer_set_identity`).
         definition: The model-side definition the identity hashes.
-        code: The identity's code mapping (:func:`code_sha256`): each code file's frozen SHA-256
-            from :mod:`mimic_bench.code_versions` and each statistic-kind extension file's, by name.
-        run: The run's ``Hubble_h``, ``BoxSize``, first and last file.
-        statistics: Per statistic name, in spec order, its arrays, counts and units.
+        code: The identity's code mapping (:func:`code_sha256`).
+        statistics: Per statistic name, in spec order, its kind's ``reduce`` result.
     """
 
     identity: str

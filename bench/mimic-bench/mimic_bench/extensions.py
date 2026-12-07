@@ -1,28 +1,26 @@
 """The bench's extension points: the component registry, the extension loader and the reduction-side
 contracts.
 
-A calibration spec is read and reduced by a core (the spec loader, the reduction driver, the run
-store) that never names a statistic kind, a target kind or an error model: each is a component
-registered under a unique name, resolved through the spec's own :class:`Registry`, and written
-against a contract in these docstrings. This module holds the reduction side (what decides the
-numbers a run is reduced to, so its bytes are hashed into the reducer-set identity):
-:class:`StatisticKind`, :class:`TargetNeeds`, :class:`ParseContext`, :class:`Field` and
-:class:`ReduceContext`. :mod:`mimic_bench.component_contracts` holds the observation and training
-side (target kinds, target columns, error models, target functions, column transforms), which is
-not hashed, so a change there never invalidates a stored reduction.
+The core (the spec loader, the reduction driver, the run store) never names a statistic kind, a
+target kind or an error model: each is a component registered under a unique name, resolved
+through the spec's own :class:`Registry`, and written against a contract stated here. This module
+holds the reduction side, what decides the numbers a run is reduced to (:class:`StatisticKind`,
+:class:`TargetNeeds`, :class:`ParseContext`, :class:`Field` and :class:`ReduceContext`);
+:mod:`mimic_bench.component_contracts` holds the observation and training side, which is not code
+of the reducer-set identity, so a change there never invalidates a stored reduction.
 
-Any edit to this file or to :mod:`mimic_bench.statistic_kinds`, docstrings included, changes the
-reducer-set identity and so re-keys every stored reduction; once a store is populated, such an edit
-forces new Mimic runs.
+This file and :mod:`mimic_bench.statistic_kinds` are code of the reducer-set identity through their
+frozen digests in :mod:`mimic_bench.code_versions`: an edit to either changes no identity unless
+the reducer-set version is bumped, which the bump rule there asks for when the edit changes what a
+reduction computes.
 
 The registry
 ------------
 
 One :class:`Registry` is built per spec load, never process-global: the built-in component modules
 (:mod:`mimic_bench.builtin_components`, in their fixed order) register first, then each extension
-file the spec's ``extensions`` list names, in spec order. A spec can therefore use only what is
-built in or what its own extension files register, and two loads of one spec hold two independent
-registries. It holds five types of component, each by unique name:
+file the spec's ``extensions`` list names, in spec order. It holds five types of component, each by
+unique name:
 
 * statistic kinds (:meth:`Registry.register_statistic_kind`), checked for the attributes
   :data:`STATISTIC_KIND_ATTRIBUTES`;
@@ -36,59 +34,47 @@ registries. It holds five types of component, each by unique name:
   :data:`COLUMN_TRANSFORM_ATTRIBUTES`, registered under the name of the statistic kind they serve,
   so a kind has at most one.
 
-The checks are structural (by attribute) and the behavioural contracts are documented, not
-enforced. Each entry records the file that registered it (:attr:`Entry.source`: a built-in module's
-name or an extension file's path relative to the repository root). A repeated name within one type
-is refused (:class:`ExtensionError`, naming both sources).
+The checks are structural (by attribute); the behavioural contracts are documented, not enforced.
+Each entry records the file that registered it (:attr:`Entry.source`). A repeated name within one
+type is refused (:class:`ExtensionError`, naming both sources).
 
 Extension files
 ---------------
 
-An extension file is a Python file inside the repository, named by the spec's top-level
-``extensions: [path, ...]`` relative to the repository root, that defines ``register(registry)``.
+An extension file is a Python file inside the repository, named relative to the repository root
+by the spec's top-level ``extensions: [path, ...]``, that defines ``register(registry)``.
 :func:`load_extension_file` refuses a path unless it resolves (symlinks followed) to a ``.py`` file
-inside the resolved repository root, and refuses one whose resolved components differ from the
-names on disk (in case or Unicode normalisation), so the recorded source, and with it the identity
-key, never depends on how the spec spells the path. It reads the file's bytes once and takes their
-SHA-256; compiles and executes those same bytes into a fresh module object (never through the
-import system or its file cache); and calls ``register(registry)``. An exception while executing
-the file or ``register``, a missing ``register``, or a file that registers nothing, is refused,
-naming the file (a ``SystemExit`` included; only ``KeyboardInterrupt`` and ``MemoryError`` pass
-through). While the file executes, its module object is entered in ``sys.modules`` under a unique
-private name and removed afterwards, whether or not loading succeeded, so a frozen dataclass
-declared in the file under ``from __future__ import annotations`` works.
+inside the resolved repository root with the same names as on disk (case and Unicode
+normalisation), so the recorded source, and with it the identity key, never depends on how the spec
+spells the path. The SHA-256 is of the very bytes it executes, into a fresh module object (never
+through the import system). An exception while executing the file or ``register`` (``SystemExit``
+included; only ``KeyboardInterrupt`` and ``MemoryError`` pass through), a missing ``register``, or
+a file that registers nothing, is refused, naming the file. While the file executes its module is
+in ``sys.modules`` under a unique private name, so a frozen dataclass declared under ``from
+__future__ import annotations`` works.
 
-An extension file is self-contained: it may import the standard library, numpy, scipy and
-``mimic_bench``, and nothing else. The loader does not police imports, and the SHA-256 covers only
-the file's own bytes, so a file that imports anything else is outside the contract and its
-identity would not follow what it imports.
+An extension file may import the standard library, numpy, scipy and ``mimic_bench``, and nothing
+else: the loader does not police imports, and the SHA-256 covers only the file's own bytes, so the
+identity would not follow anything else it imports.
 
-The file-split rule: extension files are split by side. A file that registers a statistic kind may
-register nothing else (refused otherwise), so the reducer-set identity hashes only reduction-side
-files, and a change to a target kind, error model, target function or column transform, which
-lives in another file, never re-keys a stored reduction. The rule applies to the built-in modules
-too.
+The file-split rule: a file that registers a statistic kind may register nothing else (refused
+otherwise), so the reducer-set identity hashes only reduction-side files and a change to any other
+component never re-keys a stored reduction. The rule applies to the built-in modules too.
 
 The statistic-kind contract
 ---------------------------
 
-A statistic kind (:class:`StatisticKind`) turns one ``statistics`` entry of a spec into a parsed
-definition (``parse``), says what the core must read for it (``snapshots``, ``properties``,
-``raw_units``), what its columns are (``declared_edges``, ``target_needs``), what of it the
-reducer-set identity hashes (``identity``), and reduces a run's galaxies to its result
-(``reduce``). It is one object with these attributes (:data:`STATISTIC_KIND_ATTRIBUTES`):
+A statistic kind (:class:`StatisticKind`) is one object with these attributes
+(:data:`STATISTIC_KIND_ATTRIBUTES`):
 
 * ``name``: the kind's name, the value of a statistic's ``kind`` key;
 * ``parse(entry, ctx) -> definition``: validate the statistic's mapping and return its
-  definition, a frozen value (a frozen dataclass, say). ``entry`` holds every key of the
-  ``statistics`` entry except the spec loader's common keys, which the core reads: today
-  ``name``, ``kind`` and ``target``; any common key added later is the loader's too
-  (:data:`mimic_bench.calibration_spec.COMMON_STATISTIC_KEYS` lists them), so a kind never sees
-  one. A refusal goes through ``ctx.refuse(key, message)``
-  (:class:`ParseContext`), which raises the spec loader's ``CalibrationSpecError`` naming the spec
-  file and the dotted key. Any other exception a kind's methods raise while the spec is loaded is
-  refused as an :class:`ExtensionError` naming the spec, the statistic and the file that
-  registered the kind;
+  definition, a frozen value. ``entry`` holds every key except the loader's common keys
+  (:data:`mimic_bench.calibration_spec.COMMON_STATISTIC_KEYS`), so a kind never sees one. A
+  refusal goes through ``ctx.refuse(key, message)`` (:class:`ParseContext`), which raises the spec
+  loader's ``CalibrationSpecError`` naming the spec file and the dotted key; any other exception a
+  kind's methods raise while the spec is loaded is refused as an :class:`ExtensionError` naming the
+  spec, the statistic and the file that registered the kind;
 * ``snapshots(definition)``: the snapshots it is computed at, a non-empty tuple of distinct
   integers, in the spec's order;
 * ``properties(definition)``: the output fields it reads, a non-empty tuple of names;
@@ -104,47 +90,35 @@ reducer-set identity hashes (``identity``), and reduces a run's galaxies to its 
   edges and the volume with the box fields it came from, so a kind cannot leave them out (one that
   omits its snapshots from ``identity`` still cannot reduce other snapshots under one identity);
 * ``reduce(definition, fields, ctx)``: the statistic's result for one run, a JSON-able mapping
-  (numpy arrays and scalars allowed; NaN is written as null) stored as that statistic's entry in
-  the reduction file. ``fields`` maps each of :meth:`snapshots` to a mapping from each of
-  :meth:`properties` to a :class:`Field`, whose array is read-only (a kind copies before it
-  changes values, so no statistic alters another's input); ``ctx`` is a :class:`ReduceContext`. A
-  value that cannot be reduced is refused by raising ``mimic_bench.reducers.ReductionError`` (a
-  ``ValueError``); the core turns any other exception from ``reduce`` into a ``ReductionError``
-  naming the statistic, the kind and the exception's type, and refuses a result that is not a
-  mapping or does not serialise as JSON with NaN written as null (an infinity, say);
+  (numpy arrays and scalars allowed; NaN is written as null) stored in the reduction file.
+  ``fields`` maps each of :meth:`snapshots` to a mapping from each of :meth:`properties` to a
+  read-only :class:`Field`; ``ctx`` is a :class:`ReduceContext`. A value that cannot be reduced is
+  refused by raising ``mimic_bench.reducers.ReductionError``; the core turns any other exception
+  into a ``ReductionError`` naming the statistic, the kind and the exception's type, and refuses a
+  result that is not a mapping or does not serialise as JSON with NaN as null;
 * ``output_space(definition)``: one line naming the units of its training values, for reports.
 
-Every method of a kind, ``reduce`` above all, must be a pure function of its arguments: it keeps no
-state between calls and changes neither the kind nor its definition. One kind instance serves
-every statistic of its kind in a spec load, and the core calls ``reduce`` from several threads at
-once (the run store reduces runs in parallel), on that one shared instance.
+Every method of a kind must be a pure function of its arguments: one shared instance serves every
+statistic of its kind, and the core calls ``reduce`` from several threads at once.
 
 The core checks a kind's answers when the spec is loaded: ``snapshots`` valid for the simulation,
 ``properties`` and ``raw_units`` tuples of non-empty strings, ``declared_edges`` None or strictly
 increasing, ``target_needs`` a :class:`TargetNeeds` whose ``layout`` is ``bins`` exactly when
 ``declared_edges`` is not None; a kind that breaks one is refused (:class:`ExtensionError`).
 
-The units boundary. The core reads every field and hands it to ``reduce`` as a float64 array of
-every galaxy of the snapshot (central, satellite and orphan alike, whatever its type) with its unit
-label from the run's ``metadata/output_schema.json``:
+The units boundary. The core hands ``reduce`` every field as a float64 array of every galaxy of
+the snapshot (central, satellite and orphan alike) with its unit label from the run's
+``metadata/output_schema.json``:
 
-* a label the core knows is converted to h-free units at the run's own ``Hubble_h``: the mass
-  labels (``Msun``, ``Msun/h``, ``1e10 Msun``, ``1e10 Msun/h``, through Mimic's ``mass_to_msun``)
-  arrive in ``Msun``, and ``Msun/yr`` arrives as it is (already h-free);
-* any other label (a position, velocity, metallicity, age or dimensionless property) arrives
-  unconverted, with its label, only when the kind lists that label in ``raw_units``; the kind then
+* the mass labels (``Msun``, ``Msun/h``, ``1e10 Msun``, ``1e10 Msun/h``) are converted through
+  Mimic's ``mass_to_msun`` at the run's own ``Hubble_h`` and arrive in ``Msun``; ``Msun/yr``
+  arrives as it is (already h-free);
+* any other label arrives unconverted only when the kind lists it in ``raw_units``; the kind then
   does any conversion itself (``ctx.hubble_h`` is there for it);
 * a label neither known nor listed is refused, naming the property and the label.
 
-So a kind that reads positions (clustering, say) is registered with no edit to the core. Whether
-the tree files read form a periodic volume is not known to the core: a kind that needs it declares
-its assumption in its own documentation.
-
-Usage:
-    registry = Registry()
-    registry.register_from("my_module", my_module.register)
-    source, digest = load_extension_file(registry, repo_root, "path/inside/the/repository.py")
-    kind = registry.statistic_kind("some_kind")
+Whether the tree files read form a periodic volume is not known to the core: a kind that needs it
+declares its assumption in its own documentation.
 """
 
 from __future__ import annotations
@@ -221,14 +195,10 @@ class TargetNeeds:
             or ``snapshots``, one column per snapshot (``declared_edges`` is None).
         value_scale: ``log10`` or ``linear``: the scale of the statistic's training values, its
             output space.
-        rows: ``one_per_column``: a table target holds one row per column; a bin's row is the
-            row whose coordinate lies in the bin, ``[low, high)`` (the last bin closed), in the
-            table's own coordinates (bin membership: the loader has checked that each declared
-            edge is the midpoint of adjacent table centres, or the outer mirror, to the table
-            target's bin tolerance, 1e-9, and that each bin holds exactly one centre), and a
-            snapshot's rows are those the target's per-snapshot ``matches`` names; or
-            ``objects``: a table target holds one row per object, which the target bins
-            itself.
+        rows: ``one_per_column``: a table target holds one row per column (a bin's row is the
+            one whose coordinate lies in ``[low, high)``, the last bin closed, each bin holding
+            exactly one centre; a snapshot's rows are those its ``matches`` names); or
+            ``objects``: one row per object, which the target bins itself.
 
     Raises:
         ExtensionError: If a field is not one of :data:`LAYOUTS`, :data:`VALUE_SCALES` or
@@ -280,8 +250,6 @@ class ReduceContext:
         hubble_h: The simulation's ``hubble_h`` (the run's agrees with it to a relative 1e-6).
         box_size: The simulation's box side as given, in Mpc/h.
         box_size_h_free: The box side in Mpc: ``box_size / hubble_h``.
-        first_file: The box's first tree file.
-        last_file: The box's last tree file.
         total_files: The number of tree files of the whole simulation box.
         redshifts: Each of the statistic's snapshots to its redshift (``1/a - 1``).
         edges: The model-space bin edges (the declared edges through the target kind's
@@ -309,7 +277,6 @@ class ParseContext(Protocol):
 
     Attributes:
         path: The dotted key of the statistic's entry, for example ``statistics[2]``.
-        kind: The statistic's kind name.
     """
 
     path: str
@@ -404,7 +371,6 @@ class Entry:
     Attributes:
         type: One of :data:`COMPONENT_TYPES`.
         name: Its unique name within the type (a column transform's is the statistic kind's).
-        component: The component itself.
         source: What registered it: a built-in module's name, or an extension file's path relative
             to the repository root.
     """
@@ -420,13 +386,7 @@ DIRECT_SOURCE = "<direct registration>"
 
 
 class Registry:
-    """The components one spec load may use, by type and unique name (see the module docstring).
-
-    Usage:
-        registry = Registry()
-        registry.register_from("module or file", register)
-        registry.statistic_kind("name"), registry.entry(STATISTIC_KIND, "name").source
-    """
+    """The components one spec load may use, by type and unique name (see the module docstring)."""
 
     def __init__(self) -> None:
         self._entries: dict[str, dict[str, Entry]] = {kind: {} for kind in COMPONENT_TYPES}
@@ -676,14 +636,10 @@ def resolve_extension_path(repo_root: Path, relative: Any) -> Path:
 def _check_spelling(root: Path, path: Path, relative: str) -> None:
     """Refuse a path whose resolved components differ from the names on disk.
 
-    On a case-insensitive filesystem ``EXT/Kind.py`` resolves to ``ext/kind.py`` keeping the
-    spelling it was given (and a filesystem that normalises Unicode accepts another normalisation
-    of a name), so the recorded source, and with it the identity key ``extension:<source>``,
-    would depend on how the spec spells the path. Each resolved component below the root is
-    compared with the names ``os.listdir`` gives for its parent; a component not among them is
-    looked up among them by its canonical caseless form (:func:`listed_spelling`), so the message
-    names the name on disk whether the mismatch is in case, in Unicode normalisation (NFC against
-    NFD) or both.
+    A case-insensitive or normalising filesystem resolves ``EXT/Kind.py`` keeping the spelling it
+    was given, so the identity key ``extension:<source>`` would depend on the spec's spelling. Each
+    resolved component below the root must be among the names ``os.listdir`` gives for its parent;
+    the message names the spelling on disk (:func:`listed_spelling`).
 
     Raises:
         ExtensionError: Naming the path as given, the resolved spelling it was compared with, and

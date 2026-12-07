@@ -1203,8 +1203,8 @@ class TestStaleRuns(PlannedStore):
     def test_known_bad_the_refusal_for_two_executables_or_inputs_names_a_new_store(self):
         """Rows run twice, by two executables or on two inputs hashes: nothing trains, and the
         refusal names the differing field, says the runs are not combined and that the remedy is a
-        new store, not new runs. When only some rows are of that kind it says which rows each
-        remedy applies to."""
+        new store, not new runs. When only some rows are of that kind it gives that one remedy for
+        the whole request."""
         for field, other in (
             ("executable_sha256", {"executable": self.EXE_B}),
             ("inputs_sha256", {"inputs": "d" * 64}),

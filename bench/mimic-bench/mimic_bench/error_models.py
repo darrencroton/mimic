@@ -1,13 +1,8 @@
 """The built-in error models: how a statistic's target columns get their sigma.
 
 Each is an error model (:class:`mimic_bench.component_contracts.ErrorModel`) registered by
-:func:`register`, which :mod:`mimic_bench.builtin_components` calls for every spec load. A fit
-definition names one per statistic (``error_model: {kind, ...}``); the core checks that the
-statistic's target provides every capability the model ``requires`` and that the scale of the
-table cells it reads, paired with the statistic's output scale, is one of its ``scales``. Nothing
-outside this module decides compatibility by a model's name.
-
-The models and their keys, all required:
+:func:`register`; the core decides compatibility from its ``requires`` and ``scales``, never by its
+name. The models and their keys, all required:
 
 * ``table_linear`` ``{column}``: requires ``table_rows``; a linear table error (its declared
   conversion's scale ``linear``), converted as the column's conversion declares. To a ``log10``
@@ -46,9 +41,6 @@ A column a model names must be one the target declares, through an error role (`
 y as its objects, as it must); the columns one model reads share one scale. A table error column
 matched to several rows, or an empty cell, gives a NaN sigma, which a fit definition refuses for a
 masked column.
-
-Usage:
-    register(registry)  # through mimic_bench.builtin_components
 """
 
 from __future__ import annotations
@@ -83,8 +75,6 @@ class TableErrorModel:
     Attributes:
         columns: The table columns it reads, in the order its keys name them.
         table_scale: Their common scale.
-        output_scale: The statistic's output scale.
-        provenance: How its sigma is made (see the module docstring).
     """
 
     columns: tuple[str, ...]
@@ -100,8 +90,6 @@ class BootstrapModel:
     Attributes:
         n_boot: The bootstrap medians per bin (at least 2).
         seed: The seed of the one generator drawn from in bin order.
-        table_scale: The scale of the table's y.
-        provenance: Its parameters.
     """
 
     n_boot: int
@@ -116,9 +104,7 @@ class AssumedModel:
 
     Attributes:
         sigma: The assumed error, in the statistic's output space.
-        label: What it is.
         table_scale: None: it reads no table.
-        provenance: ``assumed: true``, its sigma and label.
     """
 
     sigma: float
@@ -450,9 +436,7 @@ class ColumnSigmasModel:
     Attributes:
         sigmas: Each named column's label and sigma, in the statistic's output space, in spec
             order.
-        label: Where they come from.
         table_scale: None: it reads no table.
-        provenance: ``column_sigmas: true``, the sigmas and the label.
     """
 
     sigmas: tuple[tuple[str, float], ...]
