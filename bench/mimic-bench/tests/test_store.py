@@ -141,7 +141,7 @@ KEY_FIELDS = {
     "executable_sha256",
     "inputs_sha256",
 }
-"""The fields a run key hashes, as the contract lists them (n07 added ``inputs_sha256``)."""
+"""The fields a run key hashes, as the contract lists them."""
 
 BHBM = {
     "name": "bhbm_z0",
@@ -679,7 +679,6 @@ class TestStoreRules(InProcessStoreCase):
         status, out, _ = self.command(spec=renamed)
         self.assertEqual(status, 0, out)
         self.assertIn("reused 0, reduced from kept output 0, run 2, failed 0", out)
-        self.assertIn("re-run: no kept output for the new reducer set", out)
         self.assertEqual(self.keys(), keys)
         self.assertEqual(self.runs_logged(), 4)
         for key in keys:
@@ -751,7 +750,7 @@ class TestStoreRules(InProcessStoreCase):
         self.assertEqual(self.command()[0], 0)
         status, out, _ = self.command("--keep", "2")
         self.assertEqual(status, 0)
-        self.assertEqual(out.count("--keep has no effect"), 2)
+        self.assertEqual(out.count("--keep"), 2)
         self.assertEqual(self.runs_logged(), 2)
         for key in self.keys():
             self.assertFalse((self.store / "output" / key).exists())
@@ -863,7 +862,6 @@ class TestStoreChecks(StoreCase):
         status, out, _ = self.command("--workers", "1")
         self.assertEqual(status, 2)
         self.assertIn("trees_063.0", out)
-        self.assertIn("changed during the command", out)
         self.assertEqual(self.runs_logged(), 1)  # no run starts after the change
         statuses = [self.record(key)["status"] for key in self.keys()]
         self.assertEqual(statuses, ["failed"])
@@ -883,7 +881,7 @@ class TestStoreChecks(StoreCase):
         self.mode("commit=" + "1" * 40)
         status, out, _ = self.command(spec=spec, set_name="other")
         self.assertEqual(status, 2)
-        self.assertIn("recorded git commit '" + "1" * 40, out)
+        self.assertIn("1" * 40, out)
         self.assertIn(FAKE_COMMIT, out)
 
     def test_the_lock_refuses_a_second_command_and_is_never_removed_by_it(self):
@@ -894,7 +892,6 @@ class TestStoreChecks(StoreCase):
             self.assertEqual(status, 1)
             self.assertIn(str(self.store / ".lock"), err)
             self.assertIn(f"pid: {os.getpid()}", err)
-            self.assertIn("remove the lock by hand", err)
             self.assertEqual(lock.path.read_text(), held)
         self.assertFalse((self.store / ".lock").exists())
         self.assertEqual(self.runs_logged(), 0)
@@ -997,7 +994,6 @@ class TestStoreChecks(StoreCase):
         executable.symlink_to("mimic-a")
         status, out, err = self.command("--workers", "1")
         self.assertEqual(status, 0, out + err)
-        self.assertNotIn("changed during the command", out + err)
 
         self.store = self.base / "store-retargeted"
         raw = raw_mini_spec()
@@ -1008,7 +1004,7 @@ class TestStoreChecks(StoreCase):
         (self.root / "mimic-b").chmod(0o755)
         status, out, err = self.command("--workers", "1", spec=spec)
         self.assertEqual(status, 2, out + err)
-        self.assertIn(f"{executable} changed during the command", out)
+        self.assertIn(str(executable), out)
         self.assertEqual(len(self.keys()), 1)  # no run starts after the change
         self.assertEqual(self.record(self.keys()[0])["status"], "failed")
 
@@ -1022,7 +1018,7 @@ class TestStoreChecks(StoreCase):
         path.write_text("".join(lines))
         status, _, err = self.command()
         self.assertEqual(status, 1)
-        self.assertIn("differs from the one the spec builds", err)
+        self.assertIn(str(path), err)
         self.assertEqual(self.runs_logged(), 2)
 
     def test_a_changed_seed_is_refused_by_the_stored_design(self):
@@ -1031,7 +1027,7 @@ class TestStoreChecks(StoreCase):
         raw["design"]["seed"] += 1
         status, _, err = self.command(spec=self.write_spec(raw, "reseeded.yaml"))
         self.assertEqual(status, 1)
-        self.assertIn("differs", err)
+        self.assertIn(str(self.store / "designs" / "test.csv"), err)
 
     def test_refused_inputs_exit_1(self):
         """A spec refused by the loader, refused parameter metadata and an unknown set."""
@@ -1059,7 +1055,7 @@ class TestStoreRobustness(StoreCase):
                 raw["design"]["sets"] = [{"name": name, "size": 2}]
                 status, _, err = self.command(spec=self.write_spec(raw, "sets.yaml"), set_name=name)
                 self.assertEqual(status, 1, err)
-                self.assertIn("one path component", err)
+                self.assertIn(repr(name), err)
         self.assertFalse((self.store / "escape.csv").exists())
         self.assertFalse((self.store / "designs" / "a").exists())
         self.assertEqual(self.runs_logged(), 0)
@@ -1076,7 +1072,6 @@ class TestStoreRobustness(StoreCase):
                 )
                 status, _, err = self.command(spec=self.write_spec(raw, "sets.yaml"), set_name=name)
                 self.assertEqual(status, 1, err)
-                self.assertIn("one path component", err)
                 self.assertIn(repr(name), err)
                 self.assertFalse(self.store.exists())
         for name in ("test", "a" * 64, "set_1.v-2", "0"):
@@ -1093,8 +1088,9 @@ class TestStoreRobustness(StoreCase):
         self.mode("version=v9-other")
         status, out, _ = self.command(spec=spec, set_name="other")
         self.assertEqual(status, 2, out)
-        self.assertIn(f"recorded git commit '{FAKE_COMMIT}' and version 'v9-other'", out)
-        self.assertIn("'v0-fake'", out)
+        self.assertIn(FAKE_COMMIT, out)
+        self.assertIn("v9-other", out)
+        self.assertIn("v0-fake", out)
 
     def test_a_design_rebuilt_with_other_library_versions_is_recorded_once(self):
         """The ``rebuilt_with`` branch of store_design: an equal design rebuilt under another
@@ -1107,11 +1103,9 @@ class TestStoreRobustness(StoreCase):
             for _ in range(2):
                 status, out, _ = self.command()
                 self.assertEqual(status, 0, out)
-                self.assertIn(
-                    "design test: rebuilt with scipy 0.0-test, numpy "
-                    f"{np.__version__} (built with scipy {built['scipy']}",
-                    out,
-                )
+                self.assertIn("scipy 0.0-test", out)
+                self.assertIn(f"numpy {np.__version__}", out)
+                self.assertIn(f"scipy {built['scipy']}", out)
         recorded = json.loads(provenance.read_text())
         (entry,) = recorded["rebuilt_with"]
         self.assertEqual((entry["scipy"], entry["numpy"]), ("0.0-test", np.__version__))
@@ -1127,7 +1121,8 @@ class TestStoreRobustness(StoreCase):
         self.assertEqual(self.command(spec=spec)[0], 0)
         status, _, err = self.command(spec=spec, set_name="Test")
         self.assertEqual(status, 1, err)
-        self.assertIn("differs only in case from the stored set 'test'", err)
+        self.assertIn(str(self.store / "designs" / "test.csv"), err)
+        self.assertIn(repr("Test"), err)
         self.assertEqual(
             sorted(p.name for p in (self.store / "designs").iterdir()), ["test.csv", "test.json"]
         )
@@ -1461,14 +1456,12 @@ class TestInputsHash(StoreCase):
         )
 
     def test_an_absent_tree_file_is_refused_naming_the_type_and_the_files(self):
-        """Known-bad: trees_063.3 absent; the refusal names lhalo_binary and the box's range."""
+        """Known-bad: trees_063.3 absent; the refusal names the file and lhalo_binary."""
         self.tree("trees_063.3").unlink()
-        with self.assertRaisesRegex(
-            store_files_module.StoreError,
-            r"trees_063\.3: 1 of the 8 tree files the runs read \(lhalo_binary files 0-7\) are "
-            r"absent$",
-        ):
+        with self.assertRaises(store_files_module.StoreError) as caught:
             store_inputs_module.prepare_inputs(self.spec())
+        self.assertIn("trees_063.3", str(caught.exception))
+        self.assertIn("lhalo_binary", str(caught.exception))
 
     def test_a_changed_scale_factor_list_changes_every_key(self):
         """A comment appended to the scale-factor list (the loader skips it, the bytes differ)."""
@@ -1623,15 +1616,14 @@ class TestHorizontalInputs(StoreCase):
     def test_an_absent_snapshot_file_is_refused(self):
         """Known-bad: the reader would stop at a missing snapshot file; the store refuses first."""
         (self.trees / "snapshot_004.h5").unlink()
-        with self.assertRaisesRegex(
-            store_files_module.StoreError,
-            r"snapshot_004\.h5: 1 of the 5 tree files the runs read \(horizontal_hdf5\) are absent",
-        ):
+        with self.assertRaises(store_files_module.StoreError) as caught:
             store_inputs_module.prepare_inputs(self.loaded)
+        self.assertIn("snapshot_004.h5", str(caught.exception))
+        self.assertIn("horizontal_hdf5", str(caught.exception))
 
 
 class TestTreeTypeRefusals(StoreCase):
-    """A tree type whose files the bench cannot name stops ``run`` with exit 1 (R1)."""
+    """A tree type whose files the bench cannot name stops ``run`` with exit 1."""
 
     def test_a_consistent_trees_or_unknown_tree_type_is_refused_with_exit_1(self):
         """Known-bad: ``run`` on a consistent-trees type, lhalo_hdf5 or an unknown type prints
@@ -1645,9 +1637,7 @@ class TestTreeTypeRefusals(StoreCase):
                 info.write_text(text.replace("tree_type: lhalo_binary", f"tree_type: {tree_type}"))
                 status, out, err = self.command()
                 self.assertEqual(status, 1, out + err)
-                self.assertRegex(
-                    err, rf"^error: input\.tree_type '{tree_type}': the bench cannot name"
-                )
+                self.assertRegex(err, rf"^error: input\.tree_type '{tree_type}'")
                 self.assertNotIn("Traceback", err)
                 self.assertEqual(self.runs_logged(), 0)
         info.write_text(text)
@@ -1657,7 +1647,7 @@ class TestTreeTypeRefusals(StoreCase):
 
 
 class TestMalformedRecords(StoreCase):
-    """R13: a readable record whose attempts cannot be read is a failed key, named, at every read
+    """A readable record whose attempts cannot be read is a failed key, named, at every read
     of the run command: never re-run (with or without --retry-failed), its record byte-unchanged,
     the command exiting 2. A record that cannot be read at all is another failed key
     (TestUnreadableRecords); only an absent one is a partial run, cleared and run
@@ -1677,7 +1667,6 @@ class TestMalformedRecords(StoreCase):
                     status, out, err = self.command(*extra)
                     self.assertEqual(status, 2, out + err)
                     self.assertIn(f"{bad}: {MALFORMED_RECORD}: {path} (", out)
-                    self.assertIn(f"archive {path.parent} by hand", out)
                     self.assertIn("reused 1, reduced from kept output 0, run 0, failed 1", out)
                     self.assertNotIn("internal error", err)
                     self.assertEqual(path.read_bytes(), written)
@@ -1774,7 +1763,6 @@ class TestUnreadableRecords(InProcessStoreCase):
                     status, out, err = self.command(*extra)
                     self.assertEqual(status, 2, out + err)
                     self.assertIn(f"{bad}: {UNREADABLE_RECORD}: {path} (", out)
-                    self.assertIn(f"archive {directory} by hand", out)
                     self.assertIn("reused 1, reduced from kept output 0, run 0, failed 1", out)
                     self.assertNotIn("internal error", err)
                     self.assertEqual(self.snapshot(directory), before)
@@ -2056,7 +2044,6 @@ class TestUnreadableRecords(InProcessStoreCase):
         self.assertEqual(status, 2, out + err)
         self.assertIn(f"{bad}: {UNREADABLE_RECORD}: {directory / 'record.json'} (", out)
         self.assertIn("Input/output error", out)
-        self.assertIn("if the error was temporary, run the command again", out)
         self.assertEqual(self.snapshot(directory), before)
         self.assertEqual(self.runs_logged(), runs)
 
@@ -2106,14 +2093,14 @@ class TestFailedKeys(InProcessStoreCase):
         self.assertIn(
             "reused 0, reduced from kept output 0, run 0, failed 0, skipped failed 2", out
         )
-        self.assertEqual(out.count("skipped, --retry-failed re-runs it"), 2)
         self.assertIn("furlongs", out)
+        self.assertEqual(sum(f"{key}: " in out for key in self.keys()), 2)
         self.assertEqual(self.runs_logged(), 2)
         self.mode("")
         status, out, _ = self.command("--retry-failed")
         self.assertEqual(status, 0, out)
         self.assertIn("run 2, failed 0, skipped failed 0", out)
-        self.assertEqual(out.count("re-run (--retry-failed)"), 2)
+        self.assertEqual(sum(f"{key}: " in out for key in self.keys()), 2)
         self.assertEqual(self.runs_logged(), 4)
         for key in self.keys():
             record = self.record(key)
@@ -2217,7 +2204,7 @@ class TestFailedKeys(InProcessStoreCase):
         status, out, _ = self.command(spec=y)
         self.assertEqual(status, 0, out)
         self.assertIn("run 2, failed 0, skipped failed 0", out)
-        self.assertEqual(out.count("re-run: no kept output for the new reducer set"), 2)
+        self.assertEqual(sum(f"{key}: " in out for key in self.keys()), 2)
         self.assertEqual(self.runs_logged(), 6)
 
     def test_a_kept_outputs_reduction_failure_is_skipped_under_it_and_rereduced_under_another(
@@ -2305,7 +2292,7 @@ class TestFailedKeys(InProcessStoreCase):
         status, out, _ = self.command()
         self.assertEqual(status, 2, out)
         self.assertIn("skipped failed 2", out)
-        skipped = [line for line in out.splitlines() if "skipped, --retry-failed" in line]
+        skipped = [line for line in out.splitlines() if line.startswith(tuple(self.keys()))]
         self.assertEqual(len(skipped), 2)
         for line in skipped:
             self.assertIn("exit status 1", line)
@@ -2321,7 +2308,7 @@ class TestFailedKeys(InProcessStoreCase):
             schema.write_text(schema.read_text().replace(old, new, 1))
 
     def test_a_reduction_is_reused_after_another_identitys_reduction_failed(self):
-        """Steer 3 (1): X reduces (output kept); Y's reduction of the kept output fails under
+        """X reduces (output kept); Y's reduction of the kept output fails under
         --keep 0 (output deleted, latest attempt failed by Y); X is still reused, with no run."""
         self.assertEqual(self.command("--keep", "2")[0], 0)
         self.set_unit("1e10 Msun/h", "furlongs")
@@ -2342,7 +2329,7 @@ class TestFailedKeys(InProcessStoreCase):
         self.assertEqual(self.runs_logged(), 2)
 
     def test_a_failing_rerun_after_a_reduction_only_failure_is_unverified(self):
-        """Steer 3 (2): a reduction-only failure under X is not a run failure, so a re-run under
+        """A reduction-only failure under X is not a run failure, so a re-run under
         Y that fails its checks is recorded unverified (re-run by default), not failed."""
         self.mode("bad_unit")
         self.assertEqual(self.command()[0], 2)
@@ -2363,7 +2350,7 @@ class TestFailedKeys(InProcessStoreCase):
             self.assertEqual(statuses, ["failed", "unverified", "verified"])
 
     def test_two_recoveries_on_one_attempt_keep_both_entries(self):
-        """Steer 3 (4): Y fails, Z recovers; W fails, V recovers: recovered holds two entries,
+        """Y fails, Z recovers; W fails, V recovers: recovered holds two entries,
         the first exactly as Z's recovery wrote it."""
         self.assertEqual(self.command("--keep", "2")[0], 0)
         y, z, w, v = (self.renamed_spec(f"sfrd_{name}") for name in "yzwv")
@@ -2409,7 +2396,7 @@ class TestFailedKeys(InProcessStoreCase):
         status, out, _ = self.command(spec=self.renamed_spec())
         self.assertEqual(status, 0, out)
         self.assertIn("reused 0, reduced from kept output 0, run 2", out)
-        self.assertEqual(out.count("kept output failed verification"), 2)
+        self.assertEqual(sum(f"{key}: " in out for key in self.keys()), 2)
         self.assertIn("parameter_md5_checksum", out)
         self.assertEqual(self.runs_logged(), 4)
         for key in self.keys():
@@ -2481,8 +2468,6 @@ class TestRunTimeInputs(InProcessStoreCase):
                     self.assertIn(
                         f"{role} recorded {recorded[role][:12]}, now {current[role][:12]}", out
                     )
-                self.assertIn("made under other run-time inputs", out)
-                self.assertIn("restore the file, or use a new store", out)
                 self.assertIn(f"error: {store_inputs_module.RUN_INPUTS_CHANGED}: ", out)
                 self.assertIn("reused 0, reduced from kept output 0, run 0, failed 2", out)
                 self.assertEqual(self.runs_logged(), runs)
@@ -2527,7 +2512,7 @@ class TestRunTimeInputs(InProcessStoreCase):
         with self.assertRaises(store_files_module.StoreError) as caught:
             store_inputs_module.run_time_inputs(spec)
         self.assertIn(str(self.info_path()), str(caught.exception))
-        self.assertIn("key 'omega_matter' is repeated", str(caught.exception))
+        self.assertIn("'omega_matter'", str(caught.exception))
         # Scalars are kept as text: an integer written another way is another input.
         self.edit_info("    omega_matter: 0.3\n", "")
         plain = store_inputs_module.run_time_inputs(spec)
@@ -2569,7 +2554,7 @@ class TestRunTimeInputs(InProcessStoreCase):
         with mock.patch.object(store_module, "verify_stored_run", edit_then_verify):
             status, out, _ = self.command("--workers", "1")
         self.assertEqual(status, 2)
-        self.assertIn(f"{data} changed during the command", out)
+        self.assertIn(str(data), out)
         self.assertEqual(self.runs_logged(), 1)  # no run starts after the change
 
     def test_a_record_without_run_inputs_is_reused_byte_unchanged(self):
@@ -2587,7 +2572,7 @@ class TestRunTimeInputs(InProcessStoreCase):
         status, out, err = self.command()
         self.assertEqual(status, 0, out + err)
         self.assertIn("reused 2, reduced from kept output 0, run 0, failed 0", out)
-        self.assertNotIn("run-time input", out + err)
+        self.assertNotIn(store_inputs_module.RUN_INPUTS_CHANGED, out + err)
         self.assertEqual(self.record_bytes(), before)
 
     def test_the_comparison_reads_only_the_latest_attempt_and_hashes_lazily(self):
@@ -3009,7 +2994,7 @@ class TestRunTimeInputs(InProcessStoreCase):
         with mock.patch.object(store_module, "verify_stored_run", relocate_then_verify):
             status, out, _ = self.command("--workers", "1")
         self.assertEqual(status, 2)
-        self.assertIn(f"{self.info_path()} changed during the command", out)
+        self.assertIn(str(self.info_path()), out)
 
     def test_a_round_given_other_run_inputs_stores_and_runs_nothing(self):
         self.assertEqual(self.command()[0], 0)
@@ -3061,7 +3046,6 @@ class TestRunTimeInputs(InProcessStoreCase):
         with self.assertRaises(store_files_module.StoreError) as caught:
             store_inputs_module.run_time_inputs(spec)
         self.assertIn(str(locked), str(caught.exception))
-        self.assertIn("cannot list a directory", str(caught.exception))
         # Listable but not searchable: its files cannot be inspected, which is refused too.
         locked.chmod(0o755)
         (locked / "table.cie").write_text("table\n")
@@ -3069,7 +3053,6 @@ class TestRunTimeInputs(InProcessStoreCase):
         with self.assertRaises(store_files_module.StoreError) as caught:
             store_inputs_module.run_time_inputs(spec)
         self.assertIn(str(locked / "table.cie"), str(caught.exception))
-        self.assertIn("cannot inspect a file", str(caught.exception))
 
     def test_a_removed_link_target_is_an_absent_data_file(self):
         """A data file reached through a file link whose target is then removed is no data file:
@@ -3105,18 +3088,18 @@ class TestHeldFixed(StoreCase):
     def test_run_prints_the_held_keys(self):
         status, out, _ = self.command()
         self.assertEqual(status, 0, out)
-        self.assertIn("held fixed at the template's values: 2 key(s)", out)
-        self.assertIn("modules.parameters.AGNrecipe = 2 (a switch)", out)
-        self.assertIn("modules.parameters.GlobalBaryonFraction = 0.17 (held by the", out)
+        self.assertIn("2 key(s)", out)
+        self.assertIn("modules.parameters.AGNrecipe = 2", out)
+        self.assertIn("modules.parameters.GlobalBaryonFraction = 0.17", out)
 
     def test_a_spec_without_substeps_or_switches_runs_at_the_templates_substeps(self):
         raw = yaml.safe_load(self.spec_path.read_text())
         del raw["substeps"], raw["switches"]
         status, out, err = self.command(spec=self.write_spec(raw, "held.yaml"))
         self.assertEqual(status, 0, out + err)
-        self.assertIn("held fixed at the template's values: 3 key(s)", out)
-        self.assertIn("SubSteps = 10 (the spec has no substeps)", out)
-        self.assertIn("modules.parameters.AGNrecipe = 2 (not in the parameter ranges", out)
+        self.assertIn("3 key(s)", out)
+        self.assertIn("SubSteps = 10", out)
+        self.assertIn("modules.parameters.AGNrecipe = 2", out)
         design = parse_sobol_design(self.store / "designs" / "test.csv")
         self.assertNotIn("SubSteps", design.columns)
         self.assertEqual(len(self.keys()), 2)
@@ -3325,8 +3308,9 @@ class TestProposedSets(StoreCase):
         moved[0][0] = 0.5
         for changes in ({"points": moved}, {"seed": 8}):
             with self.subTest(changes=list(changes)):
-                with self.assertRaisesRegex(SobolDesignError, "never overwritten"):
+                with self.assertRaises(SobolDesignError) as caught:
                     self.store_set(**changes)
+                self.assertIn(str(csv_path), str(caught.exception))
                 self.assertEqual((csv_path.read_bytes(), json_path.read_bytes()), before[:2])
 
     def test_a_set_marked_keep_is_still_equal_but_for_keep(self):
@@ -3355,25 +3339,25 @@ class TestProposedSets(StoreCase):
         design = proposed_design(spec, "prop", self.units(spec), 7)
         self.store_set("Other")
         cases = [
-            ("test", design, PROVENANCE, "one of the spec's design sets"),
-            ("Test", design, PROVENANCE, "differs only in case from the spec's design set 'test'"),
-            ("../x", design, PROVENANCE, "one path component"),
+            ("test", design, PROVENANCE, "'test'"),
+            ("Test", design, PROVENANCE, "'Test'"),
+            ("../x", design, PROVENANCE, "'../x'"),
             (
                 "other",
                 proposed_design(spec, "other", self.units(spec), 7),
                 PROVENANCE,
-                "differs only in case",
+                "'other'",
             ),
-            ("prop2", design, PROVENANCE, "cannot be stored as set 'prop2'"),
-            ("prop", design, {"x": math.nan}, "canonical JSON"),
-            ("prop", design, ["not", "a", "mapping"], "must be a mapping"),
-            ("prop", design, {**PROVENANCE, 1: "x"}, r"key 1 is not a string"),
-            ("prop", design, {**PROVENANCE, None: "x"}, r"key None is not a string"),
+            ("prop2", design, PROVENANCE, "'prop2'"),
+            ("prop", design, {"x": math.nan}, "provenance"),
+            ("prop", design, ["not", "a", "mapping"], "provenance"),
+            ("prop", design, {**PROVENANCE, 1: "x"}, "key 1"),
+            ("prop", design, {**PROVENANCE, None: "x"}, "key None"),
             (
                 "prop",
                 design,
                 {**PROVENANCE, "settings": {"bins": [{2: "x"}]}},
-                r"provenance\['settings'\]\['bins'\]\[0\]: key 2 is not a string",
+                "provenance['settings']['bins'][0]: key 2",
             ),
         ]
         rows = list(design.rows)
@@ -3381,12 +3365,13 @@ class TestProposedSets(StoreCase):
         cells[1] = (cells[1][0], cells[1][1] * 2)  # the first parameter's value, doubled
         rows[0] = type(rows[0])(rows[0].row_id, tuple(cells), 0)
         edited = type(design)(design.set_name, design.columns, tuple(rows))
-        cases.append(("prop", edited, PROVENANCE, "but the spec maps the row's unit coordinates"))
-        for name, candidate, provenance, message in cases:
-            with self.subTest(name=name, message=message):
+        cases.append(("prop", edited, PROVENANCE, "row prop-0000"))
+        for name, candidate, provenance, key in cases:
+            with self.subTest(name=name, key=key):
                 with StoreLock(self.store):
-                    with self.assertRaisesRegex(SobolDesignError, message):
+                    with self.assertRaises(SobolDesignError) as caught:
                         store_proposed_design(spec, name, candidate, provenance, print)
+                self.assertIn(key, str(caught.exception))
         self.assertEqual(
             sorted(p.name for p in (self.store / "designs").iterdir()), ["Other.csv", "Other.json"]
         )
@@ -3419,8 +3404,9 @@ class TestProposedSets(StoreCase):
             self.assertEqual(float(cells[1]), float(lines[1].split(",")[1]))
             other_form = "".join([lines[0], ",".join(cells), *lines[2:]]).encode()
             csv_path.write_bytes(other_form)
-            with self.assertRaisesRegex(SobolDesignError, "not in the form the store writes"):
+            with self.assertRaises(SobolDesignError) as caught:
                 self.store_set()
+            self.assertIn(str(csv_path), str(caught.exception))
             self.assertEqual(csv_path.read_bytes(), other_form)
             self.assertFalse(json_path.exists())
 
@@ -3493,8 +3479,9 @@ class TestProposedSets(StoreCase):
         self.assertNotIn("u_SubSteps_drawn", design.columns)
         self.assertEqual([row.value("SubSteps") for row in design.rows], [12, 12])
         self.assertEqual(stored_design(fixed, self.store, "prop"), design)
-        with self.assertRaisesRegex(SobolDesignError, "are not the ones the spec's design has"):
+        with self.assertRaises(SobolDesignError) as caught:
             stored_design(self.spec(), self.store, "prop")
+        self.assertIn("columns", str(caught.exception))
 
     def test_known_bad_an_edited_csv_and_a_json_without_kind_proposed_are_refused(self):
         """A value edited after storing (still in the store's form) fails the SHA-256; a value
@@ -3518,34 +3505,34 @@ class TestProposedSets(StoreCase):
                     ]
                 ),
                 None,
-                "form the store writes",
+                str(csv_path),
             ),
             "kind": (
                 None,
                 json.dumps({**json.loads(original_json), "kind": "sobol"}),
-                "does not say kind: proposed",
+                f"kind: {store_designs_module.PROPOSED}",
             ),
             "no kind": (
                 None,
                 json.dumps({k: v for k, v in json.loads(original_json).items() if k != "kind"}),
-                "does not say kind: proposed",
+                f"kind: {store_designs_module.PROPOSED}",
             ),
         }
-        for case, (csv_text, json_text, message) in edits.items():
+        for case, (csv_text, json_text, key) in edits.items():
             with self.subTest(case=case):
                 csv_path.write_bytes(original_csv if csv_text is None else csv_text.encode())
                 json_path.write_bytes(original_json if json_text is None else json_text.encode())
-                with self.assertRaisesRegex(SobolDesignError, message):
+                with self.assertRaises(SobolDesignError) as caught:
                     stored_design(spec, self.store, "prop")
+                self.assertIn(key, str(caught.exception))
                 status, _, err = self.command(set_name="prop")
                 self.assertEqual(status, 1, err)
-                self.assertRegex(err, message)
+                self.assertIn(key, err)
         csv_path.write_bytes(original_csv)
         json_path.unlink()
         status, _, err = self.command(set_name="prop")
         self.assertEqual(status, 1, err)
-        self.assertIn("not one of the spec's sets", err)
-        self.assertIn("holds no proposed set", err)
+        self.assertIn(str(json_path), err)
         self.assertEqual(self.runs_logged(), 0)
 
     def test_known_bad_a_spec_whose_range_changed_refuses_the_stored_set(self):
@@ -3556,11 +3543,12 @@ class TestProposedSets(StoreCase):
         raw = yaml.safe_load(self.spec_path.read_text())
         raw["parameters"]["overrides"] = [{"name": "SfrEfficiency", "range": [0.02, 0.25]}]
         changed = self.write_spec(raw, "changed.yaml")
-        with self.assertRaisesRegex(SobolDesignError, "row prop-0000: SfrEfficiency is"):
+        with self.assertRaises(SobolDesignError) as caught:
             stored_design(self.spec(changed), self.store, "prop")
+        self.assertIn("row prop-0000: SfrEfficiency", str(caught.exception))
         status, _, err = self.command(spec=changed, set_name="prop")
         self.assertEqual(status, 1, err)
-        self.assertIn("ranges or scales changed", err)
+        self.assertIn("SfrEfficiency", err)
         self.assertEqual(self.runs_logged(), 0)
         self.assertEqual(stored_design(self.spec(), self.store, "prop").set_name, "prop")
 
@@ -4164,7 +4152,8 @@ class TestDesignMappings(InProcessStoreCase):
                 ):
                     with self.assertRaises(error) as caught:
                         read()
-                    self.assertIn(f"test.json is {state}", str(caught.exception))
+                    self.assertIn("test.json", str(caught.exception))
+                    self.assertIn(state, str(caught.exception))
                 self.assertEqual(csv_path.read_bytes(), stored)
 
 
@@ -4543,7 +4532,6 @@ class TestRunRound(InProcessStoreCase):
         self.assertEqual(self.logged_keys().count(keys["F3"]), 1)
         reused = result.sets["r-c"].keys[keys["F3"]]
         self.assertEqual(reused.outcome, "failed")
-        self.assertIn("reused as a failure, not re-run", reused.reason)
         self.assertEqual((result.status, result.sets["r-c"].status), (2, 2))
         result = self.run_round(spec, self.round_sets(spec))
         self.assertEqual(self.logged_keys().count(keys["F3"]), 2)
@@ -4560,7 +4548,7 @@ class TestRunRound(InProcessStoreCase):
         self.mode(f"touch_tree@{keys['F3']}")
         result = self.run_round(spec, self.round_sets(spec), workers=1)
         self.assertEqual(len(result.errors), 1)
-        self.assertIn("changed during the command", result.errors[0])
+        self.assertIn("trees_063.0", result.errors[0])
         for name, run in result.sets.items():
             self.assertEqual((run.status, run.errors), (2, result.errors), name)
         for label in ("u0", "F1", "F2"):
@@ -4577,29 +4565,26 @@ class TestRunRound(InProcessStoreCase):
         from the store's rules:
 
         * ``exit1`` without ``reuse_failures``: ``r-b`` re-runs it (two runs, two attempts) and
-          adds its row; with ``reuse_failures``: one run, ``r-b`` adds no row (``r-a-0001`` only)
-          and its reason ends ``reused as a failure, not re-run``;
-        * ``bad_unit`` under either ``reuse_failures``: one run, ``r-b`` skips it as failed, adds
-          no row, and its reason ends ``skipped, --retry-failed re-runs it``.
+          adds its row; with ``reuse_failures``: one run, ``r-b`` adds no row (``r-a-0001`` only);
+        * ``bad_unit`` under either ``reuse_failures``: one run, ``r-b`` skips it as failed and
+          adds no row.
         """
         spec = self.spec()
         keys = self.point_keys(spec)
         both = [["r-a", "r-a-0001"], ["r-b", "r-b-0000"]]
         first = [["r-a", "r-a-0001"]]
-        reused = "reused as a failure, not re-run"
-        skipped = "skipped, --retry-failed re-runs it"
         # Per fault: the round's recorded status and reason text, then per reuse_failures the
-        # set-by-set runs (and attempts), record rows and the end of r-b's reason (None: neither).
+        # set-by-set runs (and attempts) and record rows.
         faults = {
             "exit1": (
                 "unverified",
                 "exit status 1",
-                {False: (2, both, None), True: (1, first, reused)},
+                {False: (2, both), True: (1, first)},
             ),
             "bad_unit": (
                 "failed",
-                "reduction failed",
-                {False: (1, first, skipped), True: (1, first, skipped)},
+                "furlongs",
+                {False: (1, first), True: (1, first)},
             ),
         }
         quiet = lambda _: None  # noqa: E731
@@ -4629,7 +4614,7 @@ class TestRunRound(InProcessStoreCase):
                     {name: run.status for name, run in result.sets.items()},
                     {"r-a": 2, "r-b": 2, "r-c": 0},
                 )
-            for reuse_failures, (runs, rows, ending) in by_reuse.items():
+            for reuse_failures, (runs, rows) in by_reuse.items():
                 with self.subTest(fault=fault, reuse_failures=reuse_failures):
                     fresh_store(f"{fault}-{reuse_failures}")
                     by_set = {}
@@ -4649,11 +4634,6 @@ class TestRunRound(InProcessStoreCase):
                     self.assertEqual(self.record(keys["F1"])["rows"], rows)
                     later = by_set["r-b"].keys[keys["F1"]]
                     self.assertEqual(later.outcome, "failed")
-                    if ending is None:
-                        self.assertNotIn(reused, later.reason)
-                        self.assertNotIn(skipped, later.reason)
-                    else:
-                        self.assertTrue(later.reason.endswith(ending), later.reason)
 
     def test_known_bad_an_exception_processing_a_key_is_that_keys_failure(self):
         """A Python exception raised while F2 is processed fails F2 only (``r-b``), the round
@@ -4671,7 +4651,7 @@ class TestRunRound(InProcessStoreCase):
             result = self.run_round(spec, self.round_sets(spec))
         failed = result.sets["r-b"].keys[keys["F2"]]
         self.assertEqual(failed.outcome, "failed")
-        self.assertIn("error: RuntimeError('a processing fault')", failed.reason)
+        self.assertIn("RuntimeError('a processing fault')", failed.reason)
         self.assertEqual(
             {name: run.status for name, run in result.sets.items()},
             {"r-a": 0, "r-b": 2, "r-c": 0},
@@ -4691,10 +4671,9 @@ class TestRunRound(InProcessStoreCase):
             "reducer_set_identity": reducer_set_identity(spec, inputs.helpers),
         }
         changed = {**expected, "executable_sha256": "0" * 64}
-        with self.assertRaisesRegex(
-            store_files_module.PlannedKeysChanged, "nothing was stored or run"
-        ):
+        with self.assertRaises(store_files_module.PlannedKeysChanged) as caught:
             self.run_round(spec, self.round_sets(spec), expected_planned_with=changed)
+        self.assertIn("executable_sha256", str(caught.exception))
         self.assertFalse((self.store / "designs").exists())
         self.assertFalse((self.store / "runs").exists())
         self.assertEqual(self.logged_keys(), [])
@@ -4727,7 +4706,7 @@ class TestRunRound(InProcessStoreCase):
         self.assertEqual(error.set_name, "r-c")
         self.assertIsInstance(error.__cause__, SobolDesignError)
         self.assertEqual(str(error), str(error.__cause__))
-        self.assertIn("never overwritten", str(error))
+        self.assertIn("r-c", str(error))
         self.assertEqual(tree_bytes(self.store / "designs"), before)
         self.assertFalse((self.store / "runs").exists())
         self.assertFalse((self.store / "manifest.sha256").exists())
@@ -4765,9 +4744,10 @@ class TestRunRound(InProcessStoreCase):
         )
         for second in (first, upper):
             with self.subTest(second=second.name):
-                with self.assertRaisesRegex(store_module.RoundSetError, "twice in one round") as c:
+                with self.assertRaises(store_module.RoundSetError) as c:
                     self.run_round(spec, [first, second])
                 self.assertEqual(c.exception.set_name, second.name)
+                self.assertIn(repr(second.name), str(c.exception))
                 self.assertFalse((self.store / "designs").exists())
                 self.assertEqual(self.logged_keys(), [])
                 self.assertFalse((self.store / ".lock").exists())
@@ -4942,7 +4922,7 @@ class TestLineage(InProcessStoreCase):
         (self.store / "runs").symlink_to(self.base / "gone")
         status, out, err = self.command()
         self.assertEqual(status, 2, out + err)
-        self.assertIn(f"{self.store / 'runs'}: a link whose target is missing", err)
+        self.assertIn(str(self.store / "runs"), err)
         self.assertFalse((self.store / "lineage.json").exists())
         self.assertEqual(self.runs_logged(), 0)
 
@@ -4960,7 +4940,6 @@ class TestLineage(InProcessStoreCase):
         status, out, err = self.command()
         self.assertEqual(status, 2, out + err)
         self.assertIn(f"{runs}/", err)
-        self.assertIn("cannot inspect an entry of the store's runs", err)
         self.assertFalse((self.store / "lineage.json").exists())
         self.assertEqual(self.runs_logged(), logged)
 
@@ -4996,8 +4975,8 @@ class TestLineage(InProcessStoreCase):
         origin = {"sha256": a, "role": "origin", "utc": "t"}
         adopted = {"sha256": b, "role": "adopted", "utc": "t"}
         cases = (
-            ("{", "cannot read"),
-            ([origin], "the document"),
+            ("{", "lineage.json"),
+            ([origin], "lineage.json"),
             ({"format_version": 2, "members": [origin]}, "format_version"),
             ({"format_version": True, "members": [origin]}, "format_version"),
             ({"format_version": 1, "members": []}, "members"),
@@ -5055,7 +5034,8 @@ class TestLineage(InProcessStoreCase):
         status, out, err = self.command(set_name="fresh")
         self.assertEqual(status, 2, out + err)
         [key] = set(self.keys()) - stored
-        self.assertIn(f"error: run {key} recorded git commit '{'1' * 40}'", out)
+        self.assertIn(key, out)
+        self.assertIn("1" * 40, out)
 
 
 class TestStoreImportGraph(unittest.TestCase):

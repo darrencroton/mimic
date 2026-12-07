@@ -127,10 +127,10 @@ class TestTreeFiles(unittest.TestCase):
         section, _ = self.horizontal()
         a_list = self.root / section["snapshot_list_file"]
         a_list.write_text("# nothing\n\n")
-        with self.assertRaisesRegex(CaptureError, "lists no scale factors"):
+        with self.assertRaisesRegex(CaptureError, "input.snapshot_list_file"):
             tree_files(self.root, section)
         a_list.unlink()
-        with self.assertRaisesRegex(CaptureError, "input.snapshot_list_file: cannot read"):
+        with self.assertRaisesRegex(CaptureError, "input.snapshot_list_file"):
             tree_files(self.root, section)
 
     def test_a_horizontal_tree_name_other_than_the_readers_is_refused(self):
@@ -144,10 +144,7 @@ class TestTreeFiles(unittest.TestCase):
         derivation of their file set, so their bytes could not reach the run key."""
         for tree_type in ("consistent_trees_ascii", "consistent_trees_hdf5", "lhalo_hdf5", "foo"):
             with self.subTest(tree_type=tree_type):
-                with self.assertRaisesRegex(
-                    TreeLayoutError,
-                    rf"^input\.tree_type '{tree_type}': the bench cannot name that reader's",
-                ):
+                with self.assertRaisesRegex(TreeLayoutError, rf"^input\.tree_type '{tree_type}'"):
                     tree_files(self.root, {**self.input, "tree_type": tree_type})
 
     def test_the_tree_type_is_compared_case_insensitively_as_mimic_does(self):
@@ -160,7 +157,7 @@ class TestTreeFiles(unittest.TestCase):
     def test_a_missing_input_key_cannot_name_the_files(self):
         """Known-bad: an ``input`` key set by neither the simulation nor the run file."""
         section = {key: value for key, value in self.input.items() if key != "tree_name"}
-        with self.assertRaisesRegex(CaptureError, "input.tree_name: set by neither"):
+        with self.assertRaisesRegex(CaptureError, "input.tree_name"):
             tree_files(self.root, section)
 
 

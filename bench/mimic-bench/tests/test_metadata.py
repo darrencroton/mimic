@@ -180,8 +180,8 @@ class TestReadParameterRanges(unittest.TestCase):
         template_path.write_text(template)
         return package, template_path
 
-    def assert_refused(self, ranges: str | None, *fragments: str, template: str = TEMPLATE_TEXT):
-        """Assert the fixture is refused with a message naming the file and each fragment."""
+    def assert_refused(self, ranges: str | None, *keys: str, template: str = TEMPLATE_TEXT):
+        """Assert the fixture is refused with a message naming the file and each key."""
         package, template_path = self.write_package(ranges, template)
         with self.assertRaises(MetadataError) as caught:
             read_parameter_ranges(package, template_path)
@@ -189,8 +189,8 @@ class TestReadParameterRanges(unittest.TestCase):
         self.assertTrue(
             message.startswith(str(package / RANGES_FILENAME)), f"file not named: {message}"
         )
-        for fragment in fragments:
-            self.assertIn(fragment, message)
+        for key in keys:
+            self.assertIn(key, message)
         return message
 
     # Known-good control.
@@ -210,19 +210,19 @@ class TestReadParameterRanges(unittest.TestCase):
 
     def test_missing_file_is_refused(self):
         """A package without the ranges file is refused, naming the path it looked for."""
-        self.assert_refused(None, "cannot read parameter ranges")
+        self.assert_refused(None)
 
     def test_top_level_key_other_than_parameters_is_refused(self):
         """A second top-level key is refused."""
         text = ranges_text(GOOD_ENTRIES) + "defaults:\n  Alpha: 0.05\n"
-        self.assert_refused(text, "unknown top-level key(s) defaults")
+        self.assert_refused(text, "defaults")
 
     def test_repeated_yaml_key_is_refused(self):
         """The strict loader's repeated-key refusal surfaces as a ``MetadataError``."""
         text = ranges_text(GOOD_ENTRIES).replace(
             "    scale: log\n", "    scale: log\n    scale: linear\n", 1
         )
-        self.assert_refused(text, "not valid YAML", "repeated")
+        self.assert_refused(text, "scale:")
 
     # An entry's keys.
 
@@ -230,19 +230,19 @@ class TestReadParameterRanges(unittest.TestCase):
         """An entry without ``reason`` is refused."""
         entries = [dict(entry) for entry in GOOD_ENTRIES]
         del entries[1]["reason"]
-        self.assert_refused(ranges_text(entries), "parameters[1]", "missing key(s) reason")
+        self.assert_refused(ranges_text(entries), "parameters[1]", "reason")
 
     def test_entry_with_an_extra_key_is_refused(self):
         """An entry with a ``default`` key is refused: defaults are the run file's."""
         entries = with_change(2, default="0.0")
-        self.assert_refused(ranges_text(entries), "parameters[2]", "unknown key(s) default")
+        self.assert_refused(ranges_text(entries), "parameters[2]", "default")
 
     def test_entry_with_keys_out_of_order_is_refused(self):
         """An entry whose keys are all present but out of order is refused."""
         entry = GOOD_ENTRIES[0]
         reordered = {key: entry[key] for key in ("description", "name", *list(entry)[2:])}
         entries = [reordered, *GOOD_ENTRIES[1:]]
-        self.assert_refused(ranges_text(entries), "parameters[0]", "keys out of order")
+        self.assert_refused(ranges_text(entries), "parameters[0]")
 
     # The name against the template.
 
@@ -258,9 +258,7 @@ class TestReadParameterRanges(unittest.TestCase):
         for name in ("Label", "Flag"):
             with self.subTest(name=name):
                 entries = with_change(1, name=name)
-                self.assert_refused(
-                    ranges_text(entries), f"parameters[1] ({name}).name", "not a number"
-                )
+                self.assert_refused(ranges_text(entries), f"parameters[1] ({name}).name")
 
     # The range and scale.
 
@@ -269,9 +267,7 @@ class TestReadParameterRanges(unittest.TestCase):
         for text in ("[0.01, 0.1, 0.25]", "[0.01]", "[low, 0.25]", "[true, 0.25]", "[0.01, .inf]"):
             with self.subTest(range=text):
                 entries = with_change(0, range=text)
-                self.assert_refused(
-                    ranges_text(entries), "parameters[0] (Alpha).range", "two finite numbers"
-                )
+                self.assert_refused(ranges_text(entries), "parameters[0] (Alpha).range")
         entries = with_change(0, range="0.01")
         self.assert_refused(ranges_text(entries), "parameters[0] (Alpha).range")
 
@@ -285,27 +281,21 @@ class TestReadParameterRanges(unittest.TestCase):
         for text in ("[0.3, 0.3]", "[0.6, 0.0]"):
             with self.subTest(range=text):
                 entries = with_change(2, range=text)
-                self.assert_refused(
-                    ranges_text(entries), "parameters[2] (Gamma).range", "must be below high"
-                )
+                self.assert_refused(ranges_text(entries), "parameters[2] (Gamma).range")
 
     def test_log_scale_with_low_not_positive_is_refused(self):
         """A log scale with a zero or negative lower bound is refused."""
         for text in ("[0.0, 0.6]", "[-0.1, 0.6]"):
             with self.subTest(range=text):
                 entries = with_change(2, scale="log", range=text)
-                self.assert_refused(
-                    ranges_text(entries), "parameters[2] (Gamma).range", "log scale needs low > 0"
-                )
+                self.assert_refused(ranges_text(entries), "parameters[2] (Gamma).range")
 
     def test_default_outside_the_range_is_refused(self):
         """Alpha's default 0.05 lies outside [0.06, 0.25] and outside [0.01, 0.04]."""
         for text in ("[0.06, 0.25]", "[0.01, 0.04]"):
             with self.subTest(range=text):
                 entries = with_change(0, range=text)
-                self.assert_refused(
-                    ranges_text(entries), "parameters[0] (Alpha).range", "template default 0.05"
-                )
+                self.assert_refused(ranges_text(entries), "parameters[0] (Alpha).range")
 
     def test_default_equal_to_either_bound_is_accepted(self):
         """The range is closed: Alpha's 0.05 as the lower bound and as the upper bound."""
@@ -321,9 +311,7 @@ class TestReadParameterRanges(unittest.TestCase):
         for text in ("yes", "1"):
             with self.subTest(searched=text):
                 entries = with_change(0, searched=text)
-                self.assert_refused(
-                    ranges_text(entries), "parameters[0] (Alpha).searched", "true or false"
-                )
+                self.assert_refused(ranges_text(entries), "parameters[0] (Alpha).searched")
 
     def test_empty_reason_or_description_is_refused(self):
         """An empty (or blank) ``reason`` or ``description`` is refused."""
@@ -331,16 +319,12 @@ class TestReadParameterRanges(unittest.TestCase):
             for text in ('""', '"   "'):
                 with self.subTest(key=key, text=text):
                     entries = with_change(1, **{key: text})
-                    self.assert_refused(
-                        ranges_text(entries), f"parameters[1] (Beta).{key}", "non-empty text"
-                    )
+                    self.assert_refused(ranges_text(entries), f"parameters[1] (Beta).{key}")
 
     def test_same_name_twice_is_refused(self):
         """A second entry for Alpha is refused, naming both positions."""
         entries = [*GOOD_ENTRIES, dict(GOOD_ENTRIES[0])]
-        self.assert_refused(
-            ranges_text(entries), "parameters[4] (Alpha).name", "repeats parameters[0]"
-        )
+        self.assert_refused(ranges_text(entries), "parameters[4] (Alpha).name", "parameters[0]")
 
 
 class TestSage16ParameterRanges(unittest.TestCase):

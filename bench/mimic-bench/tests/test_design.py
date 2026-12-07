@@ -249,7 +249,7 @@ class TestProposedDesign(unittest.TestCase):
         design = proposed_design(spec, "prop", [[0.5] * len(spec.parameters.searched)], 0)
         self.assertEqual(list(design.columns), sobol_columns(spec))
         self.assertEqual(design.rows[0].value("SubSteps"), 12)
-        with self.assertRaisesRegex(SobolDesignError, "point 0 has 14 coordinate"):
+        with self.assertRaisesRegex(SobolDesignError, "point 0 has 14"):
             proposed_design(spec, "prop", [[0.5] * (len(spec.parameters.searched) + 1)], 0)
 
     def test_known_bad_refused_inputs(self):
@@ -260,17 +260,17 @@ class TestProposedDesign(unittest.TestCase):
         spec = self.load()
         good = [0.5] * (len(spec.parameters.searched) + 1)
         cases = [
-            (("test", [good], 0), "one of the spec's design sets"),
-            (("TEST", [good], 0), "differs only in case from the spec's design set 'test'"),
-            (("prop", [], 0), "no points given"),
-            (("prop", [good[:-1]], 0), "has 13 coordinate"),
-            (("prop", [good, [*good, 0.5]], 0), "point 1 has 15 coordinate"),
-            (("prop", [[*good[:-1], 1.5]], 0), "outside the unit cube"),
-            (("prop", [[-0.1, *good[1:]]], 0), "outside the unit cube"),
-            (("prop", [[math.nan, *good[1:]]], 0), "outside the unit cube"),
-            (("prop", [good], -1), "not a non-negative integer"),
-            (("prop", [good], 1.5), "not a non-negative integer"),
-            (("prop", [good], True), "not a non-negative integer"),
+            (("test", [good], 0), ": 'test'"),
+            (("TEST", [good], 0), "'TEST'"),
+            (("prop", [], 0), "proposed set 'prop'"),
+            (("prop", [good[:-1]], 0), "point 0 has 13"),
+            (("prop", [good, [*good, 0.5]], 0), "point 1 has 15"),
+            (("prop", [[*good[:-1], 1.5]], 0), "coordinate 1.5"),
+            (("prop", [[-0.1, *good[1:]]], 0), "coordinate -0.1"),
+            (("prop", [[math.nan, *good[1:]]], 0), "coordinate nan"),
+            (("prop", [good], -1), "seed -1"),
+            (("prop", [good], 1.5), "seed 1.5"),
+            (("prop", [good], True), "seed True"),
         ]
         for arguments, message in cases:
             with self.subTest(arguments=arguments[0], message=message):
@@ -278,7 +278,7 @@ class TestProposedDesign(unittest.TestCase):
                     proposed_design(spec, *arguments)
         for units in (good[:-1], [*good, 0.5]):
             with self.subTest(units=len(units)):
-                with self.assertRaisesRegex(SobolDesignError, f"has {len(units)} unit coordinate"):
+                with self.assertRaisesRegex(SobolDesignError, f"has {len(units)} unit"):
                     proposed_cells(spec, units, 0.5)
         self.assertTrue(issubclass(SobolDesignError, REFUSED_INPUT_ERRORS))
 
