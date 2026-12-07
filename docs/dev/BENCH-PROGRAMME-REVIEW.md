@@ -6,6 +6,8 @@
 
 **Revised twice** the same day. First, after the owner asked whether the plans had intended a light, generic bench that a Campaign Manager extends: they had (see *The Lean Stance*), so F3 was re-rated from P1 to P2, F28 and F29 were added and *Contract Defects* was corrected. Second, after the owner asked for an honest view on building the deferred capabilities now: six are recommended now and the rest left (see *Build now, or leave it to the Campaign Manager?*).
 
+**After the review** (2026-12-08): the branch was pushed and draft pull request #19 opened; Linux CI is green at `90952d2a` after two test fixes (section 1); `adopt` was run on a clone of the campaign store and admits a freshly built binary (section 9).
+
 **How it was done**: eleven independent area reviewers (read-only, each probing its own area by execution), one agent that used the bench cold from the manual alone on real `sage16` runs, one gate run, and the lead's verification of every P1 and every headline P2 against the code. The premise, as instructed, is that the finished result outranks the plan: a slice that met its contract is still a finding if the result is wrong, heavy or of little value. Findings marked *executed* were reproduced by a probe; *read* means traced through the code. The reviewers' full reports (`reports/`), their probe scripts and the gate logs (`scratch/`) are in the git-ignored `archive/2026-12-08-bench-programme-review/`.
 
 ---
@@ -26,9 +28,9 @@
 
 **Does it realise the vision, far enough to empower a Campaign Manager?** In design, yes: the seven principles are followed and nothing contradicts them. In effect, part way. Of the vision's five answers, attribution and the benchmark are delivered; consistency, consequence and comparison are each delivered with a hole (section 3). A Campaign Manager is empowered mechanically today: every command ran from the manual, cheaply, and every refusal was fixable from its message. It is not yet empowered scientifically or unattended: it cannot size or cost the work beforehand, cannot finish a posterior, finds the tool's limits only by hitting them, and the outputs do not carry their caveats to where the claims sit. Scripting the planted-truth control across points is the Campaign Manager's own work by design; the tool should hand it the commands (F6). A Project Manager extending the bench is slowed by an 11-minute suite and a manual with no route through it.
 
-**The owner's decisions were sound** (section 7). Two need a follow-through: Plan 2 has never run on Linux CI because it was never pushed, and the kept T4 emulators are now needed once more, for the sampler trial.
+**The owner's decisions were sound** (section 7). Two need a follow-through: Plan 2 had never run on Linux CI because it was never pushed (done since: section 1), and the kept T4 emulators are needed once more, for the sampler trial.
 
-**Recommendation.** A third plan in four batches (correct, posterior, lighten, build out: section 9), with a net reduction in package, test and manual size. The fourth batch builds six things a campaign is bound to need, about 600 lines, and is affordable only because the third removes about three times as much. Then phases G and H as programmed. Six decisions are the owner's (section 9).
+**Recommendation.** A third plan in four batches (correct, posterior, lighten, build out: section 9), with a net reduction in package, test and manual size. The fourth batch builds six things a campaign is bound to need, about 600 lines, and is affordable only because the third removes about three times as much. Then phases G and H as programmed. Seven decisions are the owner's (section 9).
 
 ---
 
@@ -83,7 +85,10 @@ The owner asked for an honest view. **Mine is a split: build six things now and 
 
 - **Authorization**: every elevated slice had a drift audit and a two-reviewer panel under the PM; standard slices had the PM's own checks. This review did not re-audit authorization. One drift item surfaced: `t/lm_polish_base.py` (381 lines) is still tracked although Slice 5's commit says it was deleted; the acceptance grep searched for a name the file does not contain.
 - **Gates at `3c722174`** (executed): `make tests-bench` 1,563 passed, 0 failed, 0 skipped, 653 s, with-Mimic classes ran; `make check-format` 0; `make check-docs` 0; `test_code_versions` 16 of 16, `CODE_VERSIONS` all 1; ruff clean; tree clean afterwards.
-- **Not evidenced**: Linux. `origin/bench/programme` is still at `70f7f0fe`, so no commit of Plan 2 has run in CI. A reviewer ran the one exact-float control that worried the PM in three Linux containers and it passes; that is not a substitute for the suite.
+- **Linux CI** (draft pull request #19, opened by this review): green at `90952d2a`, 1,555 passed, 0 failed, 7 skipped (the three with-Mimic classes, for want of tree files on the runner, and four case-sensitivity tests). It took two fixes, both in tests:
+  - `t/test_store.py` (`4db81f53`): a manifest test's own oracle raised under CI's Python 3.12, where `Path.is_file()` raises on a file in a directory that can be listed but not entered; later versions return False. The store code was not at fault. See F30.
+  - `t/test_polish.py` (`90952d2a`, approved by the owner): a campaign-era known-bad control asserted a score of at most 3.25 for a polish variant that stops at its runs cap before converging. Its eight scores run from 3.2400 to 3.2473 on the reference machine; one kind of CI runner gives 3.2551, identically on a re-run, another passes. The bound is now 3.30. The same control asserts "at least 200 runs in at least 7 of 8 starts" with one start at 199, which is as close to its edge.
+  - The exact-float control on design mapping 1 that the PM flagged passes on Linux.
 
 ## 2. Findings
 
@@ -134,11 +139,11 @@ The scopes of F14, F15 and F17 were chosen on purpose (see *The Lean Stance*). E
 
 | ID | Where | Defect | Fix |
 |---|---|---|---|
-| F18 | `mb/store.py:625-645, 985` | Every command parses every record, about 50 s at 20,000 keys (executed; 0.2 s with the scan stubbed), to feed a check that a binary's commit and version agree with earlier runs of the same SHA-256. They are compile-time constants, so the check cannot fire outside a test fake. A benchmark pays the scan every round. | Delete the scan and the check: about 45 package and 110 test lines out. |
+| F18 | `mb/store.py:625-645, 985` | Every command parses every record, about 50 s at 20,000 keys (executed; 0.2 s with the scan stubbed), On a clone of the campaign store (22,272 records, a USB volume, partly cold) `run --set design` with nothing to run took 10 minutes and `adopt` spent 21 of its 25 minutes before its first run, both printing nothing meanwhile. The scan feeds a check that a binary's commit and version agree with earlier runs of the same SHA-256. They are compile-time constants, so the check cannot fire outside a test fake. A benchmark pays the scan every round. | Delete the scan and the check: about 45 package and 110 test lines out. |
 | F19 | `mb/store.py:1302` | Only SIGINT and SIGTERM are handled. SIGHUP or a kill leaves the lock and live `./mimic` children in their own sessions (executed); once the lock is removed a new run starts at the same output path while the orphan writes. | Handle SIGHUP (one line); name surviving processes in the lock message. |
 | F20 | `mb/report.py:737` | `report`, `compare` and `plant score` take the exclusive lock, so none can be made during a run, a read-only store cannot be reported, and a report that gets the lock between two benchmark rounds stops the benchmark. Older code, newly consequential. Dropping it is safe: it reads only write-once files already cross-checked by SHA-256. | About 5 lines. |
 | F21 | `mb/store.py:818-845` | A store moved or mounted under another path loses its kept raw outputs: the run file is rebuilt with the new path, its MD5 no longer matches, the outputs are deleted and the runs made again (executed). | Verify against the stored run file's bytes. About 10 lines. |
-| F22 | `mb/rescore.py:537`, `mb/store.py:549` | On a store with no `lineage.json`, which is the campaign store, `rescore` with a rebuilt binary exits 0 and replaces `rescore.json` with a zero-candidate file (read). A pre-lineage store whose records name two executables can never be written or adopted (executed). `adopt` has never been run on the campaign store; it can be, since all 22,272 of its records name one executable, the kept campaign binary `82ef2c8c…` (lead's read-only count). | Read-only commands infer the origin and refuse, naming `adopt`. About 15 lines. `adopt --origin` waits for a store that needs it. Run `adopt` on a clone of the campaign store before phase G. |
+| F22 | `mb/rescore.py:537`, `mb/store.py:549` | On a store with no `lineage.json`, which is the campaign store, `rescore` with a rebuilt binary exits 0 and replaces `rescore.json` with a zero-candidate file (read). A pre-lineage store whose records name two executables can never be written or adopted (executed). All 22,272 records of the campaign store name one executable, the kept campaign binary `82ef2c8c…`, and `adopt` run on a clone of it admits a binary built from `3c722174` (section 9). | Read-only commands infer the origin and refuse, naming `adopt`. About 15 lines. `adopt --origin` waits for a store that needs it. Adopt the campaign store itself before phase G, with the binary phase G will use. |
 | F23 | `mb/benchmark.py:724` | A written `benchmark.json` is compared byte for byte, paths and library versions included, so a rerun after a numpy upgrade, from another checkout, or after a comment is added to the fit exits 2 after replaying every round (executed). `check` and `confirm` strip path fields, and `check` exits 1 where the others exit 2. | Compare without provenance-only fields; one exit class for all three. About 30 lines. |
 
 ### P2: weight, tests and documents
@@ -149,6 +154,7 @@ The scopes of F14, F15 and F17 were chosen on purpose (see *The Lean Stance*). E
 | F25 | The suite takes 653 s; three documents say "about 5 min". One fixture choice costs about 190 s. | Section 5. |
 | F26 | The manual doubled and has no route for a first reader; it gives three answers where the vision gives five. | Section 6. |
 | F27 | The identity goldens reach none of what Plan 2 added to the hashed files: replacing the selection mask, the floor, the counts, `sided`, `model_run` or `column_sigmas` with a function that raises moves no golden (executed). It matters for the reducer-set identity, which holds no computed value. | One selected statistic in the reducer-set golden fixture. About 15 lines. |
+| F30 | Plan 2 was developed and tested under Python 3.14.6, the local environment's version; CI runs 3.12, which is also the documented floor. Every local "suite green" of the run was a 3.14 result, and the first 3.12 run found a test that 3.14 hides. Nothing in the repository says which version the reference environment should be. | Make the local environment 3.12, or state the reference version and run CI on both. An owner decision; small. |
 
 ### P3 worth recording
 
@@ -188,7 +194,7 @@ The scopes of F14, F15 and F17 were chosen on purpose (see *The Lean Stance*). E
 | WD6 sparse columns | Partly | F12, F16; no count-aware treatment. |
 | WD7, WE1, WE3 mapping and `--store` | Met | Mapping 2 verified across platforms. |
 | WD8 report | Partly | F17. |
-| WE2 adoption | Met on its done-when | F22; each rebuild after a commit needs its own adoption. |
+| WE2 adoption | Met, and shown on a clone of the campaign store | F22; each rebuild after a commit needs its own adoption. |
 | WF1 `compare` | Partly | F14. |
 | WF2 `plant` | Partly | F3, F5, F6. |
 | WF3 `model_run` | Met | Identity probed and sound. |
@@ -340,7 +346,7 @@ The record is accurate and the PM's judgement was good. Where the PM overrode th
 **Closed by this review**
 
 - Slice 10 observation (the fixture benchmark is not reproducible): not nondeterminism. Two runs give the same emulator, best key and score; only a temporary path inside the spec bytes differs.
-- Owner's attention, Slice 31 (exact mapping-1 floats on Linux CI): all 27 control values are bit-identical on Ubuntu 24.04 and two glibc versions. Expected to pass; confirm on the first push.
+- Owner's attention, Slice 31 (exact mapping-1 floats on Linux CI): the control passes in CI on Linux, as three Linux containers had predicted.
 - Slice 23 (a broken `module_info.yaml` exits 2): not reproducible; it exits 1.
 - Slice 2 and Slice 22 text residuals: fixed by the docstring slices, verified.
 - Slice 32 scientific gap (planted run's executable unchecked): recording is enough; a mismatch biases toward FAIL. Add a comparison at build time when `plant` is next touched.
@@ -357,7 +363,11 @@ The record is accurate and the PM's judgement was good. Where the PM overrode th
 
 ## 9. Recommendations, in Order
 
-**Now, no code.** Push `bench/programme` and open the pull request, so Plan 2 runs on Linux (done 2026-12-08: draft pull request #19). Keep the T4 emulators and clones. Run `adopt` on an APFS clone of the campaign store to prove the one step of store sharing nothing has yet exercised (started 2026-12-08, under `/Volumes/Scratch/calibration-campaign/workspace/adopt-check/`).
+**Now, no code (done 2026-12-08).**
+
+- **Pushed, and draft pull request #19 opened.** Linux CI is green at `90952d2a` after two test fixes (section 1). The pull request is left as a draft and unmerged: merging is the owner's call, and this review's verdict stands until batch 1.
+- **`adopt` on a clone of the campaign store: it admits a freshly built binary.** A copy-on-write clone of the store, a binary built from `3c722174` for `sage16` on `millennium` (`7905c305…`, against the campaign's `82ef2c8c…`): 29 evidence rows of the 1,280 in `design` re-run, 12,035 reduced values compared over the six statistics, largest difference 0.0, exit 0; then `run --set design` reused all 1,280 rows and ran nothing. The real store was verified untouched. The clone, the build and the logs are under `/Volumes/Scratch/calibration-campaign/workspace/adopt-check/`. What it also showed is under F18.
+- **The T4 emulators and clones are kept** for the sampler trial.
 
 **Batch 1, correct (before the work is called done).** F1, F2; F3; F5; F11; F12; F13; F18 to F23; the P3 guards; the "fix now" list of section 8; the limit statements and seams of F6, F9, F14, F15, F28 and F29. About 400 lines changed, much of it text, with the four tests named in section 5.
 
@@ -379,6 +389,7 @@ The record is accurate and the PM's judgement was good. Where the PM overrode th
 4. The agreement gate's relative rule (F7): what margin, relative to what. It needs a short study on the stored benchmarks before it is declared, and it should be declared before phase G.
 5. Cost before it is paid: a run-count line before `run`, `benchmark` and `plant` launch anything, and a projected step count from `region --posterior`. Recommended; small, and the unmet half of principle 5.
 6. Splitting the manual into a manual and a reference file (section 6).
+7. The reference Python version: the local environment at 3.12 to match CI, or CI on both (F30).
 
 
 
