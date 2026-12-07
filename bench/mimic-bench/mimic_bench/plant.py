@@ -55,7 +55,7 @@ from mimic_bench.reduction import model_edges, reducer_set_identity
 from mimic_bench.region import emulator_training, implausibility
 from mimic_bench.report import ReportError, load_inputs
 from mimic_bench.statistics import load_mimic_helpers
-from mimic_bench.store import RECORD
+from mimic_bench.store import RECORD, VERIFIED, read_record
 from mimic_bench.store_designs import store_proposed_set
 from mimic_bench.store_files import RUNS, StoreLock
 from mimic_bench.training import (
@@ -828,13 +828,19 @@ def _clause(value: Any, threshold: Any, passed: bool, **information: Any) -> dic
     return {"value": value, "threshold": threshold, "pass": bool(passed), **information}
 
 
-def _gate(clauses: Mapping[str, Any]) -> dict[str, Any]:
-    """A gate of named clauses (a clause, or a mapping of clauses by parameter); it passes when
-    every clause does."""
+PER_PARAMETER = {"recovery": ("width", "containment"), "agreement": ("parameters",)}
+"""Each gate's clauses that are a mapping of clauses by parameter name; every other clause of a
+gate is one clause."""
+
+
+def _gate(name: str, clauses: Mapping[str, Any]) -> dict[str, Any]:
+    """Gate ``name`` of named clauses (:data:`PER_PARAMETER` says which are by parameter); it
+    passes when every clause does."""
+    grouped = PER_PARAMETER.get(name, ())
     flags = [
         clause["pass"]
-        for entry in clauses.values()
-        for clause in (entry.values() if "pass" not in entry else [entry])
+        for key, entry in clauses.items()
+        for clause in (entry.values() if key in grouped else [entry])
     ]
     return {"pass": all(flags), "clauses": dict(clauses)}
 
@@ -910,8 +916,11 @@ def recovery_gate(
                 level=level,
             )
     best = benchmark["best"]
+    score = _finite(best["score"], "best.score")
+    if best["score_breakdown"] is None:
+        raise PlantError("--benchmark: best.score_breakdown: null (no scored best run)")
     columns = best["score_breakdown"]["columns"]
-    per_bin = _finite(best["score"], "best.score") / len(columns)
+    per_bin = score / len(columns)
     magnitude, column = max(
         (
             abs(_finite(c["residual"], f"best.score_breakdown.columns.{i}.residual")),
@@ -921,6 +930,7 @@ def recovery_gate(
     )
     residual = _clause(magnitude, gates.sigma, magnitude <= gates.sigma, column=column)
     return _gate(
+        "recovery",
         {
             "implausibility": _clause(second_largest, cut, second_largest < cut),
             "width": widths,
@@ -930,7 +940,7 @@ def recovery_gate(
                 per_bin, gates.chi2_per_bin, per_bin <= gates.chi2_per_bin, columns=len(columns)
             ),
             "residual": residual,
-        }
+        },
     )
 
 
@@ -958,10 +968,11 @@ def inert_gate(
     index = _clause(largest, gates.total_index, passed, column=column, columns=len(totals))
     width = _width_90(_rows(posterior)[inert["name"]])
     return _gate(
+        "inert",
         {
             "total_index": index,
             "width": _clause(width, gates.unconstrained_width, width > gates.unconstrained_width),
-        }
+        },
     )
 
 
@@ -990,10 +1001,11 @@ def agreement_gate(benchmark: Mapping[str, Any], gates: Gates) -> dict[str, Any]
         value, width = float(entry["spread"]), float(entry["interval_68_width"])
         parameters[name] = _clause(value, width, value <= width)
     return _gate(
+        "agreement",
         {
             "scores": _clause(spread, allowed, spread <= allowed, lowest=lowest),
             "parameters": parameters,
-        }
+        },
     )
 
 
@@ -1045,6 +1057,22 @@ def _same_value(stored: Any, value: float) -> bool:
         return repr(float(stored)) == repr(float(value))
     except (TypeError, ValueError):
         return False
+
+
+def _executables(record: Any) -> tuple[str | None, str | None]:
+    """A run record's executable SHA-256s: its latest verified attempt's (the binary that made
+    the run) and its ``key_fields``' (the store lineage's origin after an ``adopt``), each None
+    where the record gives none."""
+    record = record if isinstance(record, dict) else {}
+    attempts = record.get("attempts") if isinstance(record.get("attempts"), list) else []
+    verified = [a for a in attempts if isinstance(a, dict) and a.get("status") == VERIFIED]
+    fields = record.get("key_fields") if isinstance(record.get("key_fields"), dict) else {}
+    made = verified[-1].get("executable_sha256") if verified else None
+    return made, fields.get("executable_sha256")
+
+
+def _distinct(values: Sequence[str | None]) -> list[str | None]:
+    return sorted(set(values), key=lambda value: (value is None, value or ""))
 
 
 def _score_document(
@@ -1114,6 +1142,8 @@ def _score_document(
     with StoreLock(spec.store):
         emulator = load_emulator(spec.store, region_document["emulator"])
         training = emulator_training(spec, spec.store, emulator)
+        trained = [_executables(read_record(spec.store, run.key)) for run in training.runs]
+    made, lineage = _executables(record)
     units = check_truth(values, searched, spec.inert_control)
     conditioned = dict(region_document["conditioned"])
     if units[-1] is not None:
@@ -1152,8 +1182,11 @@ def _score_document(
         "planted_run": {"key": key, "store": str(run_store)},
         "emulator": str(emulator.identity),
         "executables": {
-            "planted_run": fields.get("executable_sha256"),
-            "emulator_training": training.executable_sha256,
+            "planted_run": {"attempt": made, "lineage": lineage},
+            "emulator_training": {
+                "attempts": _distinct([attempt for attempt, _ in trained]),
+                "lineage": _distinct([origin for _, origin in trained]),
+            },
         },
         "estimator": result["gates"]["recovery"]["clauses"]["convergence"]["estimator"],
         "validation": validation,
@@ -1192,11 +1225,11 @@ def score_command(
             ``out`` or one inside the store, and a region, benchmark or sensitivity analysis of
             another spec, fit, region or emulator than the others), an ``out`` that is or lies
             inside the calibration store or the planted run's store (as directories), a benchmark
-            number the gates read that is not finite, a posterior with no truth or another
-            truth's SHA-256, a planted fit that is not one run's ``model_run`` targets with
-            ``sigma_disc`` 0, a planted run whose parameters are not the truth's, a target run,
-            region and sensitivity analysis that disagree on SubSteps, or an invalid rule file,
-            naming the input. Nothing is written.
+            number the gates read that is not finite or no scored best run, a posterior with no
+            truth or another truth's SHA-256, a planted fit that is not one run's ``model_run``
+            targets with ``sigma_disc`` 0, a planted run whose parameters are not the truth's, a
+            target run, region and sensitivity analysis that disagree on SubSteps, or an invalid
+            rule file, naming the input. Nothing is written.
         CalibrationSpecError, FitDefinitionError, EmulatorError, RegionError, TrainingError,
             StoreLockedError: As the spec, fit, emulator and its training data are loaded.
     """

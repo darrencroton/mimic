@@ -52,6 +52,7 @@ from mimic_bench import design  # noqa: E402
 from mimic_bench.calibration_spec import load_calibration_spec  # noqa: E402
 from mimic_bench.component_contracts import target_columns  # noqa: E402
 from mimic_bench.fit_definition import load_fit_definition  # noqa: E402
+from mimic_bench.multi_emulator import load_emulator  # noqa: E402
 from mimic_bench.plant import (  # noqa: E402
     PlantError,
     PlantRule,
@@ -64,11 +65,13 @@ from mimic_bench.plant import (  # noqa: E402
 )
 from mimic_bench.posterior import read_truth  # noqa: E402
 from mimic_bench.reduction import reducer_set_identity  # noqa: E402
+from mimic_bench.region import emulator_training, implausibility  # noqa: E402
 from mimic_bench.runfile import parse_template  # noqa: E402
 from mimic_bench.scoring import score  # noqa: E402
 from mimic_bench.statistics import load_mimic_helpers  # noqa: E402
 from mimic_bench.store import plan_runs  # noqa: E402
 from mimic_bench.store_designs import stored_design  # noqa: E402
+from mimic_bench.store_files import StoreLock  # noqa: E402
 from mimic_bench.training import NO_REDUCTION, UNVERIFIED, run_columns  # noqa: E402
 
 SAGE16_SPEC = BENCH_DIR / "specs" / "sage16-calibration.yaml"
@@ -1106,6 +1109,11 @@ ALLOWED = 1.0 + (GATES.score_margin + GATES.score_fraction * 1.0)
 allowed spread)."""
 
 
+def no_scored_best(records):
+    """The benchmark writer's shape of a best run with no score: score and breakdown null."""
+    records["benchmark"]["best"].update(score=None, score_breakdown=None)
+
+
 def residual(value):
     return put("benchmark", "best", "score_breakdown", "columns", 0, "residual", value)
 
@@ -1151,10 +1159,10 @@ def clause_flags(result):
     """Every clause's ``(gate, name[, parameter])`` and pass flag."""
     for gate, judged_gate in result["gates"].items():
         for name, entry in judged_gate["clauses"].items():
-            if "pass" in entry:
-                yield (gate, name), entry["pass"]
-            else:
+            if name in plant.PER_PARAMETER.get(gate, ()):
                 yield from (((gate, name, key), c["pass"]) for key, c in entry.items())
+            else:
+                yield (gate, name), entry["pass"]
 
 
 class TestGates(unittest.TestCase):
@@ -1192,9 +1200,21 @@ class TestGates(unittest.TestCase):
     def test_the_spread_boundary_is_exact(self):
         self.assertEqual(ALLOWED - 1.0, GATES.score_margin + GATES.score_fraction * 1.0)
 
+    def test_a_parameter_named_pass_whose_width_fails_fails_its_gate(self):
+        records = fragments()
+        rows = records["posterior"]["summary"]["parameters"]
+        rows.insert(0, {**copy.deepcopy(rows[0]), "name": "pass"})
+        summary_row("pass", "width", 0.81)(records)
+        result = plant.score_gates(
+            records["posterior"], records["benchmark"], records["sensitivity"], GATES,
+            ["pass"], 3.0, 1.0,
+        )  # fmt: skip
+        self.assertFalse(result["gates"]["recovery"]["clauses"]["width"]["pass"]["pass"])
+        self.assertEqual((result["gates"]["recovery"]["pass"], result["verdict"]), (False, "FAIL"))
+
     def test_a_null_benchmark_number_is_refused_naming_the_field(self):
         for change, field in (
-            (put("benchmark", "best", "score", None), "best.score"),
+            (no_scored_best, "best.score"),
             (put("benchmark", "agreement", "best_scores", 1, None), "agreement.best_scores.1"),
             (residual(None), "best.score_breakdown.columns.0.residual"),
         ):
@@ -1218,6 +1238,20 @@ class TestGates(unittest.TestCase):
                     self.assertEqual(
                         clause["estimator"], "recorded" if estimator else plant.PRE_CORRECTION
                     )
+
+
+class TestExecutables(unittest.TestCase):
+    def test_the_latest_verified_attempts_binary_is_told_from_the_lineage_value(self):
+        record = {
+            "key_fields": {"executable_sha256": "origin"},
+            "attempts": [
+                {"status": "verified", "executable_sha256": "earlier"},
+                {"status": "verified", "executable_sha256": "rebuilt"},
+                {"status": "failed", "executable_sha256": "later"},
+            ],
+        }
+        self.assertEqual(plant._executables(record), ("rebuilt", "origin"))
+        self.assertEqual(plant._executables({"attempts": []}), (None, None))
 
 
 class TestGateRule(unittest.TestCase):
@@ -1443,7 +1477,10 @@ class TestScore(ScoreCase):
         executable = record["key_fields"]["executable_sha256"]
         self.assertEqual(
             self.document["executables"],
-            {"planted_run": executable, "emulator_training": executable},
+            {
+                "planted_run": {"attempt": executable, "lineage": executable},
+                "emulator_training": {"attempts": [executable], "lineage": [executable]},
+            },
         )
         region = json.loads((self.region / "region.json").read_text())
         benchmark = json.loads(self.benchmark.read_text())
@@ -1462,6 +1499,66 @@ class TestScore(ScoreCase):
             recorded = (clause["bounds"], clause["level"])
             self.assertEqual(recorded, (rows[name]["truth"]["bounds"], max(posterior["levels"])))
         self.assertEqual((convergence["pass"], convergence["claimed"]), (converged, converged))
+
+    def implausibility_at(self, posterior, inert):
+        """``region.implausibility`` at the posterior's recorded truth units, the region's
+        conditioned inputs and the inert unit ``inert`` (the region's when None)."""
+        spec = load_calibration_spec(self.spec, self.root)
+        fit = load_fit_definition(self.fit, spec)
+        region = json.loads((self.region / "region.json").read_text())
+        rows = posterior["summary"]["parameters"]
+        conditioned = dict(region["conditioned"])
+        if inert is not None:
+            conditioned[posterior["inert"]["input"]] = inert
+        with StoreLock(spec.store):
+            emulator = load_emulator(spec.store, region["emulator"])
+            training = emulator_training(spec, spec.store, emulator)
+        units = [[row["truth"]["unit"] for row in rows if not row["inert"]]]
+        judged = implausibility(emulator, training, fit, emulator.full_inputs(units, conditioned))
+        return float(judged.second[0]), float(judged.largest[0])
+
+    def test_the_implausibility_is_the_regions_at_the_recorded_truth(self):
+        posterior = json.loads((self.region / "posterior.json").read_text())
+        inert = next(row for row in posterior["summary"]["parameters"] if row["inert"])
+        clause = self.document["gates"]["recovery"]["clauses"]["implausibility"]
+        expected = self.implausibility_at(posterior, inert["truth"]["unit"])
+        self.assertEqual((clause["value"], clause["largest"]), expected)
+
+    def test_a_truth_without_the_inert_value_is_judged_at_the_regions_inert(self):
+        values = yaml.safe_load(self.truth.read_text())
+        del values["InertControl"]
+        other = tmp_path(self) / "truth.yaml"
+        other.write_text(yaml.safe_dump(values))
+
+        def recorded_as_other(inputs):
+            raw_field(inputs.posterior, "truth")["sha256"] = sha256_of(other)
+
+        out = tmp_path(self) / "score.json"
+        with altered_inputs(recorded_as_other):
+            status, _, err = self.score(out, truth=other)
+        self.assertEqual(status, 0, err)
+        clause = json.loads(out.read_text())["gates"]["recovery"]["clauses"]["implausibility"]
+        posterior = json.loads((self.region / "posterior.json").read_text())
+        self.assertEqual(
+            (clause["value"], clause["largest"]), self.implausibility_at(posterior, None)
+        )
+
+    def test_the_planted_runs_binary_is_recorded_beside_its_lineage_value(self):
+        run = self.document["planted_run"]
+        path = Path(run["store"]) / "runs" / run["key"] / "record.json"
+        original = path.read_bytes()
+        self.addCleanup(path.write_bytes, original)
+        record = json.loads(original)
+        record["attempts"][-1]["executable_sha256"] = "b" * 64
+        path.write_text(json.dumps(record))
+        out = tmp_path(self) / "score.json"
+        status, _, err = self.score(out)
+        self.assertEqual(status, 0, err)
+        lineage = record["key_fields"]["executable_sha256"]
+        self.assertEqual(
+            json.loads(out.read_text())["executables"]["planted_run"],
+            {"attempt": "b" * 64, "lineage": lineage},
+        )
 
     def test_a_pre_correction_posterior_is_scored_and_never_claims_convergence(self):
         def strip(inputs):
@@ -1493,7 +1590,7 @@ class TestScoreRefusals(ScoreCase):
 
     def test_a_posterior_without_a_truth_is_refused(self):
         def drop(inputs):
-            del inputs.posterior["truth"]
+            dict.__setitem__(inputs.posterior, "truth", None)  # as region without --truth writes
 
         self.refused("--region", drop)
 
