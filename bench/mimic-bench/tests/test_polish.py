@@ -724,14 +724,17 @@ class TestTrrFaces(unittest.TestCase):
 
     def test_known_bad_without_face_holding_the_corner_costs_200_runs(self):
         """Without face holding at least 200 runs in at least 7 of 8. The fault is cost only:
-        every start still ends on all three faces with ``S <= 3.25``."""
+        every start still ends on all three faces with ``S <= 3.30``. The bound is looser than the
+        known-good's 3.25 because this variant stops at the runs cap before it converges, so its
+        last score depends on the path, and the path on the linear-algebra library's last bits
+        (3.2400 to 3.2473 on one machine, 3.2551 on another)."""
         results = [
             drive(NoFaceHolding(UNIT_BOX, start), corner_residuals) for start in corner_starts()
         ]
         self.assertGreaterEqual(sum(result.runs >= 200 for result in results), 7)
         for result in results:
             self.assertTrue(np.array_equal(np.array(result.best.point)[6:9], [0.0, 1.0, 0.0]))
-            self.assertLessEqual(result.best.score, 3.25)
+            self.assertLessEqual(result.best.score, 3.30)
 
 
 def no_value_region(U):
