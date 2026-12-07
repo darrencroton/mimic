@@ -360,13 +360,13 @@ class TestRowsAndRuns(StoreCase):
     def test_known_bad_refused_requests(self):
         """No set, a repeated set, an unknown set, a set the store holds no design for, a stored
         design that differs from the spec's, and no usable run are each refused."""
-        with self.assertRaises(TrainingError):
+        with self.assertRaisesRegex(TrainingError, re.escape(str(self.spec.source))):
             self.data(sets=())
-        with self.assertRaises(TrainingError):
+        with self.assertRaisesRegex(TrainingError, re.escape("['a']")):
             self.data(sets=("a", "a"))
-        with self.assertRaises(SobolDesignError):
+        with self.assertRaisesRegex(SobolDesignError, "'zz'"):
             self.data(sets=("zz",))
-        with self.assertRaises(SobolDesignError):
+        with self.assertRaisesRegex(SobolDesignError, re.escape("'../a'")):
             self.data(sets=("../a",))
         (self.store / "designs" / "b.csv").unlink()
         with self.assertRaises(TrainingError) as caught:
@@ -686,7 +686,7 @@ class TestColumns(StoreCase):
         assert_approx(data.Y[0, 2], -0.15490195998574316)
         with self.assertRaisesRegex(TrainingError, re.escape("[9, 9.2)")):
             self.data(columns=[("mf", "[9, 9.2)")])
-        with self.assertRaises(TrainingError):
+        with self.assertRaisesRegex(TrainingError, re.escape(str(self.spec.source))):
             self.data(columns=[("mf", "[9, 9.1)"), ("mf", "[9, 9.1)")])
 
 

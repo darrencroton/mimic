@@ -46,6 +46,7 @@ import io
 import json
 import math
 import os
+import re
 import sys
 import unittest
 from fractions import Fraction
@@ -195,7 +196,9 @@ class TestDesign(unittest.TestCase):
 
     def test_known_bad_capped_base_without_room(self):
         for dimensions in (0, 2047):
-            with self.subTest(dimensions=dimensions), self.assertRaises(SensitivityError):
+            with self.subTest(dimensions=dimensions), self.assertRaisesRegex(
+                SensitivityError, rf"\b{dimensions}\b"
+            ):
                 capped_base(dimensions)
 
     def test_the_design_is_A_B_then_each_AB(self):
@@ -234,7 +237,10 @@ class TestDesign(unittest.TestCase):
             {"grid": 1},
             {"jitter": -1.0},
         ):
-            with self.subTest(changes=changes), self.assertRaises(SensitivityError):
+            [(name, value)] = changes.items()
+            with self.subTest(changes=changes), self.assertRaisesRegex(
+                SensitivityError, f"{name}.*{re.escape(str(value))}"
+            ):
                 SensitivitySettings(**changes)
 
     def test_the_settings_identity_covers_every_setting(self):

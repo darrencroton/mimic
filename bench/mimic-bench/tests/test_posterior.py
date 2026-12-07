@@ -45,6 +45,7 @@ import io
 import json
 import math
 import os
+import re
 import shutil
 import sys
 import tempfile
@@ -1047,7 +1048,7 @@ class TestSummarise(unittest.TestCase):
             with self.assertRaisesRegex(PosteriorError, fragment):
                 summarise(self.draws(), truth=truth)
         for levels in ((0.5, 1.0), (0.5, 0.5), ()):
-            with self.assertRaises(PosteriorError):
+            with self.assertRaisesRegex(PosteriorError, re.escape(str(list(levels)))):
                 summarise(self.draws(), levels)
 
 

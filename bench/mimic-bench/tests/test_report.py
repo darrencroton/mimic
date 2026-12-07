@@ -1613,10 +1613,9 @@ class TestHelpers(unittest.TestCase):
         self.assertEqual(_format(0.123456789), "0.123457")
         self.assertEqual(_format(None), NOT_FINITE)
         self.assertEqual(_format(math.inf), NOT_FINITE)
-        with self.assertRaises(TypeError):
-            _format("3")
-        with self.assertRaises(TypeError):
-            _format(True)
+        for value in ("3", True):
+            with self.assertRaisesRegex(TypeError, re.escape(repr(value))):
+                _format(value)
 
 
 def posterior_record(r_ab: float, r_az: float = 0.9) -> report_module.Record:

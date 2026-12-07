@@ -33,6 +33,7 @@ import io
 import json
 import math
 import os
+import re
 import signal
 import sys
 import threading
@@ -211,13 +212,14 @@ class TestPrediction(AnalyticCase):
     def test_known_bad_inputs_are_refused(self):
         """An unknown conditioned input, points of the wrong width, a non-finite value, and an
         unsupported column are refused."""
-        with self.assertRaises(EmulatorError):
+        with self.assertRaisesRegex(EmulatorError, "x9"):
             self.emulator.predict(self.held, {"x9": 0.5})
-        with self.assertRaises(EmulatorError):
+        with self.assertRaisesRegex(EmulatorError, re.escape("(n, 2)")):
             self.emulator.predict(self.held, {"x2": 0.5})
-        with self.assertRaises(EmulatorError):
+        self.emulator.predict(np.full((1, 3), 0.5))  # the width is right: only the NaN refuses
+        with self.assertRaisesRegex(EmulatorError, "finite"):
             self.emulator.predict(np.full((1, 3), np.nan))
-        with self.assertRaises(EmulatorError):
+        with self.assertRaisesRegex(EmulatorError, "f9"):
             self.emulator.predict(self.held, columns=[("analytic", "f9")])
 
 
@@ -374,7 +376,9 @@ class TestSaveLoad(AnalyticCase):
     def test_known_bad_ids_and_names(self):
         """A malformed id, an unknown id, an upper-case spelling and a disallowed file name."""
         for identity in ("nothex", "0" * 64, self.identity.upper()):
-            with self.subTest(identity=identity), self.assertRaises(EmulatorError):
+            with self.subTest(identity=identity), self.assertRaisesRegex(
+                EmulatorError, re.escape(identity)
+            ):
                 load_emulator(self.store, identity)
 
     def test_saving_the_same_fit_again_keeps_one_copy(self):
@@ -487,7 +491,7 @@ class TestSettingsAndWarnings(AnalyticCase):
         FitSettings(seed=0)
         FitSettings(seed=2**32 - 1)
         for seed in (-1, 2**32, True):
-            with self.subTest(seed=seed), self.assertRaises(EmulatorError):
+            with self.subTest(seed=seed), self.assertRaisesRegex(EmulatorError, f"seed.*{seed}"):
                 FitSettings(seed=seed)
 
     def test_workers_are_recorded_beside_the_settings(self):

@@ -39,6 +39,7 @@ import io
 import json
 import math
 import os
+import re
 import sys
 import unittest
 from unittest import mock
@@ -794,7 +795,10 @@ class TestRefusedArguments(unittest.TestCase):
             {"sharpness": math.inf},
             {"coverage": True},
         ):
-            with self.subTest(changes=changes), self.assertRaises(ValidationError):
+            [(name, value)] = changes.items()
+            with self.subTest(changes=changes), self.assertRaisesRegex(
+                ValidationError, f"{name}.*{re.escape(repr(value))}"
+            ):
                 Thresholds(**changes)
         self.assertEqual(Thresholds(coverage=1.0, false_exclusion=0.0).coverage, 1.0)
 
@@ -809,17 +813,18 @@ class TestRefusedArguments(unittest.TestCase):
             sigma_obs=[0.1],
             sigma_disc=[0.0],
         )
-        for changes in (
-            {"V": [[0.1, 0.1]]},
-            {"nugget": [0.1, 0.1]},
-            {"mean": [[math.nan]]},
-            {"var_emu": [[-1.0]]},
-            {"sigma_obs": [-0.1]},
-            {"V": [[0.0]], "var_emu": [[0.0]], "nugget": [0.0]},
+        compute_measures(columns, **good, cut=3.0)  # only the change below makes a case refuse
+        for changes, key in (
+            ({"V": [[0.1, 0.1]]}, "V of shape"),
+            ({"nugget": [0.1, 0.1]}, "nugget of shape"),
+            ({"mean": [[math.nan]]}, "mean"),
+            ({"var_emu": [[-1.0]]}, "variance"),
+            ({"sigma_obs": [-0.1]}, "sigma_obs"),
+            ({"V": [[0.0]], "var_emu": [[0.0]], "nugget": [0.0]}, "variance"),
         ):
-            with self.subTest(changes=changes), self.assertRaises(ValueError):
+            with self.subTest(changes=changes), self.assertRaisesRegex(ValueError, key):
                 compute_measures(columns, **dict(good, **changes), cut=3.0)
-        with self.assertRaises(ValueError):
+        with self.assertRaisesRegex(ValueError, r"cut 0\.0"):
             compute_measures(columns, **good, cut=0.0)
 
 
@@ -1619,9 +1624,9 @@ class TestEmulatorGate(CommandCase):
             "--emulator", identity, "--validate", "b", "--fit", str(self.judged.source)
         )
         self.assertEqual(status, 0, err)
-        with self.assertRaises(ValidationError):
-            emulator_gate(self.store, identity, self.judged, report=self.lines.append)
         path = self.record_path(identity, fit_path=self.judged.source)
+        with self.assertRaisesRegex(ValidationError, re.escape(path.name)):
+            emulator_gate(self.store, identity, self.judged, report=self.lines.append)
         document = json.loads(path.read_text())
         document["verdict"]["status"] = "pass"
         path.write_text(json.dumps(document))

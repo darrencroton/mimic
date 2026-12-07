@@ -339,7 +339,7 @@ class TestHandWorked(AnalyticCase):
     def test_known_bad_no_usable_column_is_refused(self):
         with self.assertRaisesRegex(RegionError, "3 masked"):
             usable_columns(self.fit_of(C3, C4, C5), self.emulator, self.training)
-        with self.assertRaises(RegionError):
+        with self.assertRaisesRegex(RegionError, "3 masked"):
             implausibility(self.emulator, self.training, self.fit_of(C3, C4, C5), [POINT])
 
 

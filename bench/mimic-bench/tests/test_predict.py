@@ -381,7 +381,7 @@ class TestRefusals(PredictCase):
                 ]
                 self.assertIn(named, self.refused(*options, region=region, fit=fit))
                 with mock.patch.dict(os.environ, {STORE_ENV: str(self.mine)}):
-                    with self.assertRaises(PredictError):
+                    with self.assertRaisesRegex(PredictError, re.escape(named)):
                         predict_module.predict_command(
                             self.spec_path,
                             self.root,
