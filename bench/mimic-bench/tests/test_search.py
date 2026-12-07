@@ -420,7 +420,7 @@ class TestStartRule(unittest.TestCase):
         for name, values in cases.items():
             for value in values:
                 with self.subTest(name=name, value=value):
-                    with self.assertRaises(SearchError):
+                    with self.assertRaisesRegex(SearchError, name):
                         choose_polish_starts(**{**good, name: value})
 
 
@@ -494,9 +494,9 @@ class TestSeedStreams(unittest.TestCase):
         self.assertEqual(
             inert_seed(streams.polish[1], 5), int(start_two.generate_state(81, dtype=np.uint32)[4])
         )
-        with self.assertRaises(SearchError):
+        with self.assertRaisesRegex(SearchError, "batch.*found 0"):
             inert_seed(streams.inert, 0)
-        with self.assertRaises(SearchError):
+        with self.assertRaisesRegex(SearchError, "seed.*found -1"):
             seed_streams(-1, 3)
 
 
@@ -744,29 +744,30 @@ class TestSearch(unittest.TestCase):
         (batch,) = search.ask()
         batch.points[:] = 0.0  # a copy
         self.assertFalse(np.all(search.ask()[0].points == 0.0))
-        with self.assertRaises(RuntimeError):
+        with self.assertRaisesRegex(RuntimeError, "not done"):
             search.result()
         scores, residuals = row_wise(valley)(search.ask()[0].points)
-        for bad_scores, bad_residuals in (
-            ([], []),
-            ([scores[:2]], [residuals]),
-            ([scores], [residuals[:, :2].T]),
-            ([scores], [residuals[0]]),
-            ([scores], [np.zeros((3, 0))]),
-            ([["a"] * 3], [residuals]),
-            ([scores], [[["a"] * 5] * 3]),
+        for bad_scores, bad_residuals, named in (
+            ([], [], "0 score lists"),
+            ([scores[:2]], [residuals], "scores"),
+            ([scores], [residuals[:, :2].T], "residuals"),
+            ([scores], [residuals[0]], "residuals"),
+            ([scores], [np.zeros((3, 0))], "residuals"),
+            ([["a"] * 3], [residuals], "scores"),
+            ([scores], [[["a"] * 5] * 3], "residuals"),
         ):
             with self.subTest(scores=bad_scores, residuals=bad_residuals):
-                with self.assertRaises(SearchError):
+                with self.assertRaisesRegex(SearchError, named):
                     search.tell(bad_scores, bad_residuals)
         search.tell([scores], [residuals])
         self.assertEqual(search.ask()[0].phase, POLISH)
-        with self.assertRaises(SearchError):  # another residual count than the swarm's batch
+        # another residual count than the swarm's batch
+        with self.assertRaisesRegex(SearchError, "residuals"):
             search.tell([np.zeros(1)], [np.zeros((1, 4))])
         while batches := search.ask():
             told = [row_wise(valley)(b.points) for b in batches]
             search.tell([s for s, _ in told], [r for _, r in told])
-        with self.assertRaises(RuntimeError):
+        with self.assertRaisesRegex(RuntimeError, "search is done"):
             search.tell([scores], [residuals])
         result = search.result()
         self.assertEqual(result.polishes[0].stop.reason, "iterations cap")
@@ -783,7 +784,7 @@ class TestSearch(unittest.TestCase):
             "generations": 1,
         }
         cases = {
-            "bounds": ([(1.0, 0.0)] * 4, [(0.0, 1.0)] * 3, "x"),
+            "bounds": ([(1.0, 0.0)] * 4, "x"),
             "draws": (SMALL_DRAWS[:, :3], [], [[math.nan] * 4]),
             "widths": (SMALL_WIDTHS[:3], [math.nan] * 4),
             "constrained": (SMALL_CONSTRAINED[:3], [1, 0, 1, 0]),
@@ -800,8 +801,11 @@ class TestSearch(unittest.TestCase):
         for name, values in cases.items():
             for value in values:
                 with self.subTest(name=name, value=value):
-                    with self.assertRaises(SearchError):
+                    with self.assertRaisesRegex(SearchError, name):
                         Search(**{**good, name: value})
+        # a box of three dimensions: the draws' four coordinates are what no longer fit it
+        with self.assertRaisesRegex(SearchError, "draws.*3 coordinates"):
+            Search(**{**good, "bounds": [(0.0, 1.0)] * 3})
 
 
 if __name__ == "__main__":

@@ -1395,26 +1395,27 @@ class TestTrrInterface(unittest.TestCase):
             dict(max_runs=0),
         ):
             with self.subTest(**kwargs):
-                with self.assertRaises(PolishError):
+                [named] = kwargs
+                with self.assertRaisesRegex(PolishError, named):
                     TrustRegionPolish([(0.0, 1.0)] * 2, [0.5, 0.5], **kwargs)
-        for bounds, start in (
-            ([(1.0, 0.0)], [0.5]),
-            ([(0.0, 1.0)] * 2, [0.5]),
-            ([(0, 1)], [math.nan]),
+        for bounds, start, named in (
+            ([(1.0, 0.0)], [0.5], "bounds"),
+            ([(0.0, 1.0)] * 2, [0.5], "start"),
+            ([(0, 1)], [math.nan], "start"),
         ):
-            with self.assertRaises(PolishError):
+            with self.assertRaisesRegex(PolishError, named):
                 TrustRegionPolish(bounds, start)
         polish_object = TrustRegionPolish([(0.0, 1.0)] * 2, [0.5, 0.5])
-        with self.assertRaises(RuntimeError):
+        with self.assertRaisesRegex(RuntimeError, "not stopped"):
             polish_object.result()
-        with self.assertRaises(PolishError):
+        with self.assertRaisesRegex(PolishError, "residuals"):
             polish_object.tell(np.zeros((2, 3)))
-        with self.assertRaises(PolishError):
+        with self.assertRaisesRegex(PolishError, "reused"):
             polish_object.tell(np.zeros((1, 3)), reused=[True, False])
         polish_object.tell(np.full((1, 3), np.nan))
         self.assertTrue(polish_object.done)
         self.assertIsNone(polish_object.ask())
-        with self.assertRaises(RuntimeError):
+        with self.assertRaisesRegex(RuntimeError, "no batch"):
             polish_object.tell(np.zeros((1, 3)))
 
     def test_a_zero_width_dimension_is_held(self):

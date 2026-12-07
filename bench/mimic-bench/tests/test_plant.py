@@ -1022,8 +1022,9 @@ class TestControls(BuildCase):
         truth["Yield"] *= 1.5
         path = self.base / "truth.yaml"
         path.write_text(yaml.safe_dump(truth, sort_keys=False))
-        with self.assertRaises(PlantError):
+        with self.assertRaises(PlantError) as caught:
             self.checked(truth=path)
+        self.assertIn("Yield", str(caught.exception))
 
 
 GATES = plant.parse_gates(yaml.safe_load(EXAMPLE_RULE.read_text())["gates"])

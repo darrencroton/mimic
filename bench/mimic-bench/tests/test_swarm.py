@@ -378,18 +378,18 @@ class TestAskTell(unittest.TestCase):
         first = swarm.ask()
         first[:] = 9.0  # a copy: the swarm's points are unchanged
         np.testing.assert_array_equal(swarm.ask(), starts(0, 3, 2))
-        with self.assertRaises(RuntimeError):
+        with self.assertRaisesRegex(RuntimeError, "not yet told"):
             swarm.result()
-        with self.assertRaisesRegex(SwarmError, "2 scores were told for a batch of 3"):
+        with self.assertRaisesRegex(SwarmError, "2 scores.*3"):
             swarm.tell([0.0, 1.0])
-        with self.assertRaises(SwarmError):
+        with self.assertRaisesRegex(SwarmError, "scores"):
             swarm.tell(["a", "b", "c"])
         swarm.tell([np.nan, 0.5, 0.25])
         self.assertEqual(swarm.generation, 1)
         swarm.tell([1.0, 1.0, 1.0])
         self.assertTrue(swarm.done)
         self.assertIsNone(swarm.ask())
-        with self.assertRaises(RuntimeError):
+        with self.assertRaisesRegex(RuntimeError, "no batch"):
             swarm.tell([1.0, 1.0, 1.0])
         result = swarm.result()
         self.assertEqual(result.history[0].score, math.inf)
@@ -412,7 +412,8 @@ class TestAskTell(unittest.TestCase):
                 **kwargs,
             }
             with self.subTest(**{name: repr(value) for name, value in kwargs.items()}):
-                with self.assertRaises(SwarmError):
+                [named] = kwargs
+                with self.assertRaisesRegex(SwarmError, named):
                     Swarm(**arguments)
 
 
@@ -435,11 +436,11 @@ class TestRefusals(unittest.TestCase):
         for name, values in cases.items():
             for value in values:
                 with self.subTest(name=name, value=value):
-                    with self.assertRaises(SwarmError):
+                    with self.assertRaisesRegex(SwarmError, name):
                         minimise(sphere, **{**good, name: value})
 
     def test_known_bad_an_objective_with_the_wrong_number_of_scores(self):
-        with self.assertRaisesRegex(SwarmError, "gave 1 scores for a batch of 2"):
+        with self.assertRaisesRegex(SwarmError, "gave 1 scores.*2"):
             minimise(lambda X: [0.0], [(0, 1)], 2, 0, [[0.1], [0.2]], 0)
 
 
