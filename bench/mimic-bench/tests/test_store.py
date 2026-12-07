@@ -638,7 +638,9 @@ class TestStoreRules(InProcessStoreCase):
                         path.relative_to(self.store).as_posix()
                         for top in ("runs", "designs")
                         for path in (self.store / top).rglob("*")
-                        if path != bad and path.is_file()
+                        # A file below the unreadable entry is left out by name: Python 3.12's
+                        # is_file() raises on it where later versions return False.
+                        if bad not in (path, *path.parents) and path.is_file()
                     )
                     expected = "".join(
                         f"{sha256((self.store / p).read_bytes())}  {p}\n" for p in paths
