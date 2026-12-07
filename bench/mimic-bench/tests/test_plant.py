@@ -888,15 +888,45 @@ class TestRefusals(BuildCase):
                 self.assertIn("--planted-store", self.refuse(planted, out=out))
                 self.assertFalse(out.exists())
 
+    def test_a_case_variant_of_an_absent_calibration_store_is_refused_before_storing(self):
+        spelled = self.spec.store.with_name(self.spec.store.name.upper())
+        self.assertFalse(self.spec.store.exists())
+        for label, planted, out, option in (
+            ("planted store", spelled, None, "--planted-store"),
+            ("planted store beneath it", spelled / "nested", None, "--planted-store"),
+            ("out beneath it", self.base / "planted-3", spelled / "out", "--out"),
+        ):
+            with self.subTest(label):
+                with mock.patch.object(plant, "store_proposed_set") as stored:
+                    self.assertIn(option, self.refuse(planted, out=out))
+                stored.assert_not_called()
+                self.assertFalse(spelled.exists())
+
     def test_a_malformed_points_file_is_refused_naming_the_field(self):
-        for field in ("unit", "physical"):
+        def drop(*path):
+            def change(point):
+                for key in path[:-1]:
+                    point = point[key]
+                del point[path[-1]]
+
+            return change
+
+        def put(key, value):
+            return lambda point: point.update({key: value})
+
+        for field, change in (
+            ("inert.unit", drop("inert", "unit")),
+            ("inert.physical", drop("inert", "physical")),
+            ("physical", put("physical", [])),
+            ("u_numerics_drawn", put("u_numerics_drawn", None)),
+            ("unit", put("unit", {"Yield": "high"})),
+        ):
             with self.subTest(field):
                 document = json.loads(self.points[2].read_text())
-                del document["points"][0]["inert"][field]
-                points = self.base / f"no-inert-{field}.json"
+                change(document["points"][0])
+                points = self.base / "malformed.json"
                 points.write_text(json.dumps(document))
-                err = self.refuse(self.base / "never", points=points)
-                self.assertIn(field, err)
+                self.assertIn(field, self.refuse(self.base / "never", points=points))
                 self.assertFalse((self.base / "never").exists())
 
     def test_a_points_file_of_another_spec_is_refused_before_storing(self):

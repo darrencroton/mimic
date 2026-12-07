@@ -470,9 +470,8 @@ def read_point(
         recorded, mapping = document["spec"]["sha256"], document["mapping"]
         point = next((p for p in document["points"] if p["label"] == label), None)
         if point is not None:
-            units = [*(point["unit"][name] for name in names), point["u_numerics_drawn"]]
-            inert_unit, inert_physical = point["inert"]["unit"], point["inert"]["physical"]
-            physical, numerics = point["physical"], point["numerics"]
+            unit, inert, physical = point["unit"], point["inert"], point["physical"]
+            numerics, drawn = point["numerics"], point["u_numerics_drawn"]
     except (UnicodeDecodeError, ValueError, KeyError, TypeError) as exc:
         raise PlantError(f"--points: {points_path}: not a points file ({exc!r})") from exc
     if recorded != spec_sha256:
@@ -481,10 +480,21 @@ def read_point(
         raise PlantError(f"--point: {label} is not a point of {points_path}")
     if mapping is None:  # resolve_mapping would take the current one
         raise PlantError(f"--points: {points_path}: mapping is null")
+    where = f"--points: {label}"
+    for field, value in (("unit", unit), ("inert", inert), ("physical", physical)):
+        if not isinstance(value, dict):
+            raise PlantError(f"{where}.{field}: must be a mapping, not {value!r}")
+    missing = [f"unit.{name}" for name in names if name not in unit]
+    missing += [f"inert.{key}" for key in ("unit", "physical") if key not in inert]
+    if missing:
+        raise PlantError(f"{where}.{missing[0]}: missing")
+    units = [_number(unit[name], f"{where}.unit.{name}") for name in names]
+    units.append(_number(drawn, f"{where}.u_numerics_drawn"))
+    inert_unit = _number(inert["unit"], f"{where}.inert.unit")
     cells = design.proposed_cells(spec, units, inert_unit, mapping=design.resolve_mapping(mapping))
     values, inert_name = dict(cells), spec.inert_control.name
     truth = {name: values[name] for name in [*names, inert_name]}
-    if truth != {**physical, inert_name: inert_physical} or (
+    if truth != {**physical, inert_name: inert["physical"]} or (
         values[design.SUBSTEPS_COLUMN] != numerics
     ):
         raise PlantError(
@@ -507,7 +517,8 @@ def planted_documents(
     their files' mappings) and the planted run's columns.
 
     Each fitted statistic of the spec gets the planted run as its target (``model_run``) and, with
-    bins, its model-space edges under ``bins.edges``; ``store`` is the real spec's. The fit's name
+    bins, its model-space edges under ``bins.edges``; ``store`` is the calibration store in effect
+    (the spec's, or a top-level ``--store`` or ``MIMIC_BENCH_STORE``). The fit's name
     gains ``-planted-p<N>``; each statistic gets ``sigma_disc`` 0, the real fit's sigma of each
     masked column (``column_sigmas``, by the planted column's label) and a mask naming the same
     columns by position, in the form the real mask has.
@@ -610,16 +621,27 @@ def check_planted(
         raise PlantError(f"{truth_path}: reads back as {values}, not the point's {point.truth}")
 
 
+def _split_existing(path: Path) -> tuple[Path, list[str]]:
+    """The deepest existing ancestor of ``path`` (or itself) and the names below it."""
+    names: list[str] = []
+    while not path.exists():
+        names.insert(0, path.name)
+        path = path.parent
+    return path, names
+
+
 def _is_or_inside(path: Path, directory: Path) -> bool:
-    """Whether ``path``, or an existing ancestor of it, is ``directory``: by resolved path, and by
-    filesystem identity where ``directory`` exists (case variants, firmlinks)."""
-    resolved, wanted = path.resolve(), directory.resolve()
-    if resolved == wanted or wanted in resolved.parents:
-        return True
-    return directory.exists() and any(
-        candidate.exists() and os.path.samefile(candidate, directory)
-        for candidate in (path, *path.parents)
-    )
+    """Whether ``path`` is ``directory`` or inside it, as directories: the deepest existing
+    ancestor of each is compared by filesystem identity (case variants, firmlinks) and, when
+    ``directory`` does not exist yet, the names below its ancestor are compared case-insensitively,
+    so a spelling that may later be the same directory is refused."""
+    anchor, rest = _split_existing(directory.resolve())
+    base, tail = _split_existing(path.resolve())
+    for candidate in (base, *base.parents):
+        if os.path.samefile(candidate, anchor):
+            names = [*base.relative_to(candidate).parts, *tail]
+            return [n.casefold() for n in names[: len(rest)]] == [n.casefold() for n in rest]
+    return False
 
 
 def _write_build(
