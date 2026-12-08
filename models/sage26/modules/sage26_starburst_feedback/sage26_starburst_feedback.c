@@ -129,7 +129,7 @@ static int CGM_RECIPE_ON;
 static int AGN_RECIPE_ON;
 
 // ============================================================================
-// MODULE-LOCAL CONSTANTS (converted from physical constants)
+// MODULE-LOCAL CONSTANTS (derived from the EnergySN and EtaSN parameters)
 // ============================================================================
 
 static double energy_sn_erg;

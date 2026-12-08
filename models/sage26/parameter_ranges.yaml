@@ -37,8 +37,9 @@ parameters:
       the run file's value
 
   # README domain: finite, above -1 and above Reionization_zr (7.0). The lower end, the run file's
-  # Reionization_zr, is the domain's own and open; the open upper end is cut to 80.0, one decade
-  # above 8.0.
+  # Reionization_zr, is the order constraint's bound at that value, which the module refuses at
+  # equality; the open upper end is cut to 80.0, one decade above 8.0. Held, so the bench never
+  # samples it.
   - name: Reionization_z0
     description: Redshift at which the reionization filtering mass peaks
     range: [7.0, 80.0]
@@ -47,8 +48,9 @@ parameters:
     reason: "second-package check: no range is claimed"
 
   # README domain: finite, above -1 and below Reionization_z0 (8.0). The upper end, the run file's
-  # Reionization_z0, is the domain's own and open; the open lower end is cut to 0.7, one decade
-  # below 7.0.
+  # Reionization_z0, is the order constraint's bound at that value, which the module refuses at
+  # equality; the open lower end is cut to 0.7, one decade below 7.0. Held, so the bench never
+  # samples it.
   - name: Reionization_zr
     description: Redshift at which reionization completes
     range: [0.7, 8.0]

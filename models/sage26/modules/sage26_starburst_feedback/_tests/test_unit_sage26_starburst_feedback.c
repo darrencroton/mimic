@@ -638,10 +638,11 @@ int test_disk_instability_starburst(void) {
  *          test_disk_instability_starburst ejects the amount SAGE26's formula gives from them
  *
  * Stars 2.5 and FeedbackEjectionEfficiency 0.5 give ejected = (0.5 * EtaSNcode * EnergySNcode /
- * Vvir^2 - 3) * 2.5 with the codes formed as SAGE26 forms them. Known-good: EnergySN 1.0e51 and
- * EtaSN 5.0e-3 give the ejected mass the former constants gave. Known-bad: with EnergySN or
- * EtaSN doubled the ejected mass differs from it and equals the formula's with the doubled code,
- * so a parameter the module ignored would be caught.
+ * Vvir^2 - 3) * 2.5 with the codes formed as SAGE26 forms them, in the module's operand order
+ * (the float Vvir squared in float) and narrowed to the float EjectedGas. Known-good: EnergySN
+ * 1.0e51 and EtaSN 5.0e-3 give, bit for bit, the codes formed from those values. Known-bad: with
+ * EnergySN or EtaSN doubled the ejected mass differs from it and equals, bit for bit, the formula
+ * with the doubled code, so a parameter the module ignored would be caught.
  */
 int test_energy_and_eta_are_parameters(void) {
   static const double sets[3][2] = {
@@ -670,10 +671,12 @@ int test_energy_and_eta_are_parameters(void) {
     const double energy_code = sets[i][0] / MimicConfig.UnitEnergy_in_cgs * MimicConfig.Hubble_h;
     const double eta_code =
         sets[i][1] * (MimicConfig.UnitMass_in_g / SOLAR_MASS) / MimicConfig.Hubble_h;
-    const double expected = (0.5 * (eta_code * energy_code) / (100.0 * 100.0) - 3.0) * 2.5;
-    TEST_ASSERT(expected > 0.0, "the row ejects, so the codes matter");
-    TEST_ASSERT(fabs(ejected[i] - expected) <= 1e-6 * expected,
-                "The ejected mass follows SAGE26's formula from EnergySN and EtaSN");
+    const float vvir = 100.0f;
+    const double expected_double = (0.5 * (eta_code * energy_code) / (vvir * vvir) - 3.0) * 2.5;
+    const float expected = (float)expected_double;
+    TEST_ASSERT(expected > 0.0f, "the row ejects, so the codes matter");
+    TEST_ASSERT(memcmp(&ejected[i], &expected, sizeof(float)) == 0,
+                "The ejected mass is SAGE26's formula from EnergySN and EtaSN, bit for bit");
   }
   TEST_ASSERT(ejected[1] != ejected[0], "A different EnergySN must change the ejection");
   TEST_ASSERT(ejected[2] != ejected[0], "A different EtaSN must change the ejection");

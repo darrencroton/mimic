@@ -9,7 +9,7 @@
  * 1.0e51 and 5.0e-3 as literals, compared bit for bit.
  *
  * - test_codes_bit_identical: at SAGE26's values, in two unit systems, both codes equal the
- *   expressions written out with the former constants' literals, bit for bit;
+ *   expressions written out with 1.0e51 and 5.0e-3 as SAGE26 forms them, bit for bit;
  * - test_codes_follow_parameters: other values give other codes, equal to the expressions
  *   written out with those values (a derivation that ignored a parameter would fail);
  * - test_refusals_name_parameter_and_value: a value that is zero, negative, NaN or infinite is
@@ -48,7 +48,8 @@ static int same_bits(const double a, const double b) { return memcmp(&a, &b, siz
 
 /**
  * @test    test_codes_bit_identical
- * @brief   At SAGE26's EnergySN and EtaSN both codes are bit for bit the former constants' values
+ * @brief   At SAGE26's EnergySN and EtaSN both codes are bit for bit the expressions formed from
+ * those values
  */
 int test_codes_bit_identical(void) {
   for (size_t u = 0; u < sizeof(UNITS) / sizeof(UNITS[0]); u++) {

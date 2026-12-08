@@ -921,7 +921,7 @@ int test_burst_feedback_order(void) {
 /**
  * @test    test_energy_and_eta_are_parameters
  * @brief   EnergySN and EtaSN set the module's supernova codes: at SAGE26's values the end state
- *          is bit for bit the written-out one formed from the former constants, and another
+ *          is bit for bit the written-out one formed from 1.0e51 and 5.0e-3, and another
  *          value moves it to the written-out end state of that value
  *
  * The burst row of test_burst_feedback_order ejects gas, so its end state depends on both codes.

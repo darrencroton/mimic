@@ -416,7 +416,8 @@ static double standard_ejection_with(const char *name, const double value) {
 /**
  * @test    test_energy_and_eta_are_parameters
  * @brief   EnergySN and EtaSN set EnergySNcode and EtaSNcode: at SAGE26's values the ejection is
- *          bit for bit the one the former constants gave, and another value changes it
+ *          bit for bit the one the codes formed from 1.0e51 and 5.0e-3 give, and another value
+ * changes it
  *
  * Known-good: with EnergySN 1.0e51 and EtaSN 5.0e-3 the ejection equals, bit for bit, the formula
  * with the codes formed from those literals as SAGE26 forms them. Known-bad: with EnergySN or
