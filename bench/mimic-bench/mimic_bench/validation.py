@@ -7,12 +7,12 @@ columns; no support screening). Only the columns a fit definition masks are judg
 (:mod:`mimic_bench.fit_definition`), each pooled into its statistic group (``Column.group``). Use is
 described in ``README.md``, *Commands* (``emulate --validate``).
 
-A held-out *run* is one run key: the first row of a key is kept and a later row of the same run
-(one that differs only in the inert coordinate, or a repeated posterior draw of a proposed set) is
-excluded (:data:`REPEATS_RUN`), so the floors count distinct runs. A *pair* is a (run, column) pair of a usable
-column; a pair whose held-out value is NaN is missing: excluded from every measure and counted. A
-group is *usable* with at least :data:`MIN_GROUP_PAIRS` pairs; a smaller one is reported, never
-judged against a threshold.
+A held-out *run* is one run key: the first row of a key is kept and a later row of the same run (one
+that differs only in the inert coordinate, or a repeated posterior draw of a proposed set) is
+excluded (:data:`REPEATS_RUN`), so the floors count distinct runs. A *pair* is a (run, column) pair
+of a usable column; a pair whose held-out value is NaN is missing: excluded from every measure and
+counted. A group is *usable* with at least :data:`MIN_GROUP_PAIRS` pairs; a smaller one is reported,
+never judged against a threshold.
 
 A masked column validation cannot use is listed with its reason (:class:`DroppedColumn`). The
 denominators are *declared* (every masked column), *emulated* (supported by the emulator) and

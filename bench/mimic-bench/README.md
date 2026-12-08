@@ -190,7 +190,7 @@ bench report --spec "$SPEC" --fit "$FIT" --sensitivity <file> --region <dir> \
 
 ### The validation verdict
 
-`emulate --validate` measures the emulator on a held-out set, over the fit definition's masked columns. A pair is one held-out run's value of one column. The measures are:
+`emulate --validate` measures the emulator on a held-out set, over the fit definition's masked columns. A pair is one held-out run's value of one column. A run counts once: a held-out row that repeats an earlier row's run (rows that differ only in the inert coordinate, or repeated posterior draws in a `predict --confirm` set) is listed as excluded. The measures are:
 
 - **coverage**, per statistic group: the fraction of pairs with `|z| < 2`, where `z` is the residual over the predictive standard deviation. An exact emulator gives 0.9545.
 - **sharpness**, per masked column: the RMS predictive standard deviation over the RMS residual. Above 1 the emulator is over-cautious, below 1 over-confident.
