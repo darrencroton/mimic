@@ -2,11 +2,12 @@
  * @file    test_unit_sage26_determine_regime.c
  * @brief   Behavioural tests of sage26_determine_regime
  *
- * Each runs the module's process() through its test seam (sage26_determine_regime.h): the seam
- * supplies the deviates and reports which rows requested one and each row's values. Every
- * expectation is derived independently of the module: literal inputs, or SAGE26's own expressions
- * written here with their operand order (the shock mass, the mass ratio, the sigmoid and the
- * comparison), never by calling the module's helpers.
+ * Most run the module's process() through its test seam (sage26_determine_regime.h): the seam
+ * replaces the stored draw at the comparison and reports which rows requested a deviate and each
+ * row's values. Every expectation is derived independently of the module: literal inputs, or
+ * SAGE26's own expressions written here with their operand order (the shock mass, the mass
+ * ratio, the sigmoid and the comparison), never by calling the module's helpers; the draws'
+ * reference values are literals from SAGE26's own halo_uniform.
  *
  * Software quality:
  * - test_module_lifecycle: module_system_init accepts the module in pre_timestep, cleanup, no leaks
@@ -15,18 +16,27 @@
  * refusals in test_unit_sage_dependency_contracts.c.
  *
  * Behaviour:
- * - test_cgm_recipe_off_writes_nothing: CGMrecipeOn 0 writes nothing and requests no deviate
+ * - test_cgm_recipe_off_writes_nothing: CGMrecipeOn 0 writes nothing, sets no draw and requests no
+ *   deviate
  * - test_mvir_zero_and_negative_no_deviate: Mvir +0, -0 and negative give Regime 0, no deviate
  * - test_mvir_nan_requests_deviate: a NaN Mvir requests a deviate and gives Regime 0
  * - test_ratio_above_at_below: mass ratios 2, ~1 and 1/2, the exact ratio 1 (Hubble_h 0.5: the
  *   tie) and a row in the initial-boundary state (stored SnapNum -1, dT 0), each against the
  *   deviates one step below, equal to and one step above SAGE26's sigmoid value (expected Regime
  *   1, 0, 0)
- * - test_every_type_and_skipped_rows: Types 0, 1 and 2 are classified in row order; Type 3 and
- *   galaxy-less rows are skipped, keeping their Regime; no previous regime is reused
- * - test_production_keyed_draw: without a seam, the production keyed draw of the row's
- *   UniqueGalaxyID and ctx->snapshot_number decides, checked against reference deviates written
- *   here as literals
+ * - test_only_centrals_classified: Type 0 rows are classified; satellites, orphans, merged and
+ *   galaxy-less rows are skipped and keep their Regime
+ * - test_satellite_and_orphan_keep_regime: a satellite and an orphan whose mass would flip their
+ *   Regime if reclassified keep it across two snapshots, while a central of the same mass flips
+ * - test_stored_draw_decides: without a seam, the row's stored RegimeDraw decides, either side of
+ *   the sigmoid value
+ * - test_first_sighting_sets_once: an unset draw takes halo_uniform of MostBoundID, the snapshot
+ *   and stream 2 (a reference literal); a later call with another MostBoundID and snapshot leaves
+ *   it unchanged
+ * - test_process_sets_draw_of_centrals_only: process() sets the draw of Type 0 rows that have
+ *   none, never one of another Type, and the classification then uses it
+ * - test_unset_draw_refused: the classification refuses an unset draw, also on the no-draw
+ *   branch, naming the row and leaving the trace and Regime untouched
  */
 
 #include "../../../../tests/framework/test_framework.h"
@@ -47,6 +57,7 @@
 
 #include "modules/_tests/sage_test_fixtures.h"
 #include "modules/sage26_determine_regime/sage26_determine_regime.h"
+#include "shared/sage_regime_draws.h"
 
 extern int sage26_determine_regime_init(void);
 extern int sage26_determine_regime_process(struct ModuleContext *ctx, struct Halo *halos, int ngal);
@@ -131,6 +142,7 @@ static void make_row(struct Halo *halo, struct GalaxyData *gal, const int type, 
   halo->SnapNum = 62;
   halo->dT = 100.0;
   gal->Regime = regime;
+  gal->RegimeDraw = 0.5; /* a set draw: the first-sighting step leaves it alone */
 }
 
 /** @brief Run process() on the rows with the recording seam installed; returns its status */
@@ -230,6 +242,7 @@ int test_cgm_recipe_off_writes_nothing(void) {
   make_row(&halos[1], &gals[1], 1, 10.0, 12, 0);
   make_row(&halos[2], &gals[2], 2, 0.0, 13, 1);
   make_row(&halos[3], &gals[3], 0, NAN, 14, -1);
+  gals[0].RegimeDraw = MIMIC_SAGE_DRAW_UNSET; /* an unset draw stays unset */
   struct Halo halos_before[4];
   struct GalaxyData gals_before[4];
   memcpy(halos_before, halos, sizeof(halos));
@@ -259,7 +272,7 @@ int test_mvir_zero_and_negative_no_deviate(void) {
   struct GalaxyData gals[3];
   make_row(&halos[0], &gals[0], 0, 0.0, 21, 1);
   make_row(&halos[1], &gals[1], 0, -0.0, 22, 1);
-  make_row(&halos[2], &gals[2], 1, -5.0, 23, -1);
+  make_row(&halos[2], &gals[2], 0, -5.0, 23, -1);
 
   struct recording_seam s;
   memset(&s, 0, sizeof(s));
@@ -375,20 +388,19 @@ int test_ratio_above_at_below(void) {
 }
 
 /**
- * @test    test_every_type_and_skipped_rows
- * @brief   Types 0, 1 and 2 are classified in row order with no Type restriction; Type 3 rows
- *          (SAGE26's mergeType > 0) and rows without a galaxy are skipped and keep their Regime;
- *          the input Regime is overwritten, never reused
+ * @test    test_only_centrals_classified
+ * @brief   Type 0 rows are classified in row order; Types 1, 2 and 3 and rows without a galaxy
+ *          are skipped and keep their Regime; the input Regime of a central is overwritten
  */
-int test_every_type_and_skipped_rows(void) {
+int test_only_centrals_classified(void) {
   TEST_ASSERT(init_ok("1", TEST_HUBBLE_H) == 0, "init must succeed");
   struct Halo halos[6];
   struct GalaxyData gals[6];
   make_row(&halos[0], &gals[0], 0, 87.6, 71, 0); /* central: deviate below -> 1 */
   make_row(&halos[1], &gals[1], 3, 87.6, 72, 7); /* merged: skipped, keeps 7 */
-  make_row(&halos[2], &gals[2], 1, 21.9, 73, 1); /* satellite: deviate above -> 0 */
-  make_row(&halos[3], &gals[3], 2, 0.0, 74, 1);  /* orphan, Mvir 0: no draw -> 0 */
-  make_row(&halos[4], &gals[4], 2, 87.6, 75, 0); /* Type 2 with a mass: deviate below -> 1 */
+  make_row(&halos[2], &gals[2], 1, 87.6, 73, 0); /* satellite: skipped, keeps 0 */
+  make_row(&halos[3], &gals[3], 2, 87.6, 74, 0); /* orphan: skipped, keeps 0 */
+  make_row(&halos[4], &gals[4], 0, 21.9, 75, 1); /* central: deviate above -> 0 */
   make_row(&halos[5], &gals[5], 0, 87.6, 76, 5); /* no galaxy: skipped */
   halos[5].galaxy = NULL;
 
@@ -396,64 +408,194 @@ int test_every_type_and_skipped_rows(void) {
   const double p_below = sage26_hot_fraction(21.9f, TEST_MSHOCK_MSUN, TEST_HUBBLE_H, NULL);
   struct recording_seam s;
   memset(&s, 0, sizeof(s));
+  for (int i = 0; i < 4; i++) {
+    s.deviate_for_row[i] = 0x1.0p-53; /* would give Regime 1 for any mass above the floor */
+  }
   s.deviate_for_row[0] = nextafter(p_above, 0.0);
-  s.deviate_for_row[1] = 0x1.0p-53;
-  s.deviate_for_row[2] = nextafter(p_below, 1.0);
-  s.deviate_for_row[4] = nextafter(p_above, 0.0);
+  s.deviate_for_row[4] = nextafter(p_below, 1.0);
   TEST_ASSERT(run_with_seam(halos, 6, &s, 63) == 0, "process must succeed");
-  printf("\n  Regime %d %d %d %d %d; deviates requested %d (rows %d %d %d)", gals[0].Regime,
+  printf("\n  Regime %d %d %d %d %d; deviates requested %d (rows %d %d)", gals[0].Regime,
          gals[1].Regime, gals[2].Regime, gals[3].Regime, gals[4].Regime, s.requests,
-         s.request_row[0], s.request_row[1], s.request_row[2]);
-  TEST_ASSERT(s.requests == 3, "rows 0, 2 and 4 must each request one deviate");
-  TEST_ASSERT(s.request_row[0] == 0 && s.request_row[1] == 2 && s.request_row[2] == 4,
+         s.request_row[0], s.request_row[1]);
+  TEST_ASSERT(s.requests == 2, "only rows 0 and 4 must request a deviate");
+  TEST_ASSERT(s.request_row[0] == 0 && s.request_row[1] == 4,
               "deviates must be requested in row order");
-  TEST_ASSERT(s.observed == 4 && !s.observed_row[1] && !s.observed_row[5],
-              "the Type 3 and galaxy-less rows must not be classified");
-  TEST_ASSERT(gals[0].Regime == 1 && gals[2].Regime == 0 && gals[3].Regime == 0 &&
-                  gals[4].Regime == 1,
-              "Types 0, 1 and 2 must be classified by their own deviate");
-  TEST_ASSERT(gals[1].Regime == 7 && gals[5].Regime == 5, "skipped rows must keep their Regime");
+  TEST_ASSERT(s.observed == 2 && s.observed_row[0] && s.observed_row[4],
+              "only the two centrals must be classified");
+  TEST_ASSERT(gals[0].Regime == 1 && gals[4].Regime == 0,
+              "a central must be classified by its own deviate");
+  TEST_ASSERT(gals[1].Regime == 7 && gals[2].Regime == 0 && gals[3].Regime == 0 &&
+                  gals[5].Regime == 5,
+              "skipped rows must keep their Regime");
   return TEST_PASS;
 }
 
 /**
- * @test    test_production_keyed_draw
- * @brief   Without a seam, the row's UniqueGalaxyID and ctx->snapshot_number key the deviate: with
- *          the reference deviates, one row flips between snapshots 37 and 38 and two IDs at
- *          snapshot 37 fall either side of the same hot_fraction
+ * @test    test_satellite_and_orphan_keep_regime
+ * @brief   A satellite and an orphan whose Mvir is far above the shock mass and whose draw is
+ *          low, so that classifying them would give Regime 1, keep Regime 0 across two
+ *          snapshots; a central with the same mass and draw becomes 1
  */
-int test_production_keyed_draw(void) {
-  /* The reference vectors of the keyed draw: (ID, snapshot, ordinal 0) -> deviate */
-  const double u_123_37 = 0x1.83e63f3b1c8a0p-6; /* (1000000000123, 37) ~0.0237 */
-  const double u_123_38 = 0x1.90c26ed59643ap-2; /* (1000000000123, 38) ~0.391 */
-  const double u_124_37 = 0x1.7c036bcbd4edap-2; /* (1000000000124, 37) ~0.371 */
-  const float mvir = 31.8f;                     /* hot_fraction ~0.2 against Mshock 43.8 */
-  const double p = sage26_hot_fraction(mvir, TEST_MSHOCK_MSUN, TEST_HUBBLE_H, NULL);
-  printf("\n  hot_fraction %.17g; deviates %.17g %.17g %.17g", p, u_123_37, u_123_38, u_124_37);
-  TEST_ASSERT(u_123_37 < p && !(u_123_38 < p) && !(u_124_37 < p),
-              "the chosen mass must separate the reference deviates");
-
-  const int snapshots[2] = {37, 38};
-  const int expected_123[2] = {1, 0};
+int test_satellite_and_orphan_keep_regime(void) {
+  const int snapshots[2] = {63, 64};
+  TEST_ASSERT(init_ok("1", TEST_HUBBLE_H) == 0, "init must succeed");
+  struct Halo halos[3];
+  struct GalaxyData gals[3];
+  make_row(&halos[0], &gals[0], 1, 4380.0, 81, 0); /* satellite, ratio 100 */
+  make_row(&halos[1], &gals[1], 2, 4380.0, 82, 0); /* orphan, ratio 100 */
+  make_row(&halos[2], &gals[2], 0, 4380.0, 83, 0); /* central, ratio 100 */
+  for (int i = 0; i < 3; i++) {
+    gals[i].RegimeDraw = 0.25; /* below hot_fraction ~1 */
+  }
   for (int k = 0; k < 2; k++) {
-    TEST_ASSERT(init_ok("1", TEST_HUBBLE_H) == 0, "init must succeed");
-    struct Halo halos[2];
-    struct GalaxyData gals[2];
-    make_row(&halos[0], &gals[0], 0, (double)mvir, 1000000000123LL, -1);
-    make_row(&halos[1], &gals[1], 1, (double)mvir, 1000000000124LL, -1);
     struct ModuleContext ctx;
     memset(&ctx, 0, sizeof(ctx));
     ctx.params = &MimicConfig;
     ctx.snapshot_number = snapshots[k];
     ctx.num_substeps = 1;
+    ctx.central_galaxy = &halos[2];
+    TEST_ASSERT(sage26_determine_regime_process(&ctx, halos, 3) == 0, "process must succeed");
+    printf("\n  snapshot %d: Regime satellite %d, orphan %d, central %d", snapshots[k],
+           gals[0].Regime, gals[1].Regime, gals[2].Regime);
+    TEST_ASSERT(gals[0].Regime == 0, "a satellite must keep its Regime");
+    TEST_ASSERT(gals[1].Regime == 0, "an orphan must keep its Regime");
+    TEST_ASSERT(gals[2].Regime == 1, "a central of the same mass and draw must be hot");
+  }
+  return TEST_PASS;
+}
+
+/**
+ * @test    test_stored_draw_decides
+ * @brief   Without a seam the row's stored RegimeDraw is the compared deviate: a mass whose
+ *          hot_fraction is ~0.2 is hot for a draw of 0.1 and CGM for a draw of 0.3
+ */
+int test_stored_draw_decides(void) {
+  const float mvir = 31.8f; /* hot_fraction ~0.2 against Mshock 43.8 */
+  const double p = sage26_hot_fraction(mvir, TEST_MSHOCK_MSUN, TEST_HUBBLE_H, NULL);
+  printf("\n  hot_fraction %.17g", p);
+  TEST_ASSERT(p > 0.1 && p < 0.3, "the chosen mass must separate the two draws");
+
+  const double draws[2] = {0.1, 0.3};
+  const int expected[2] = {1, 0};
+  for (int k = 0; k < 2; k++) {
+    TEST_ASSERT(init_ok("1", TEST_HUBBLE_H) == 0, "init must succeed");
+    struct Halo halos[1];
+    struct GalaxyData gals[1];
+    make_row(&halos[0], &gals[0], 0, (double)mvir, 91, -1);
+    gals[0].RegimeDraw = draws[k];
+    struct ModuleContext ctx;
+    memset(&ctx, 0, sizeof(ctx));
+    ctx.params = &MimicConfig;
+    ctx.snapshot_number = 63;
+    ctx.num_substeps = 1;
     ctx.central_galaxy = &halos[0];
     sage26_determine_regime_set_test_seam(NULL);
-    TEST_ASSERT(sage26_determine_regime_process(&ctx, halos, 2) == 0, "process must succeed");
-    printf("\n  snapshot %d: Regime %d (ID ...123), %d (ID ...124)", snapshots[k], gals[0].Regime,
-           gals[1].Regime);
-    TEST_ASSERT(gals[0].Regime == expected_123[k],
-                "ID 1000000000123 must be hot at snapshot 37 and CGM at 38");
-    TEST_ASSERT(gals[1].Regime == 0, "ID 1000000000124 at snapshot 37 must be CGM");
+    TEST_ASSERT(sage26_determine_regime_process(&ctx, halos, 1) == 0, "process must succeed");
+    printf("\n  draw %.2f: Regime %d", draws[k], gals[0].Regime);
+    TEST_ASSERT(gals[0].Regime == expected[k], "the stored draw must decide the Regime");
+    TEST_ASSERT(gals[0].RegimeDraw == draws[k], "a set draw must not be rewritten");
+  }
+  return TEST_PASS;
+}
+
+/**
+ * @test    test_first_sighting_sets_once
+ * @brief   An unset draw takes SAGE26's halo_uniform of (MostBoundID, snapshot, stream 2), the
+ *          reference literal for (1, 63, 2); a later call at another snapshot for a row whose
+ *          MostBoundID has changed leaves it unchanged and reports 0
+ */
+int test_first_sighting_sets_once(void) {
+  /* halo_uniform(1, 63, 2), from SAGE26's own routine */
+  const uint64_t expected_bits = 0x3fe0e88b5086ccacULL;
+  struct Halo halo;
+  struct GalaxyData gal;
+  make_row(&halo, &gal, 0, 87.6, 101, -1);
+  gal.RegimeDraw = MIMIC_SAGE_DRAW_UNSET;
+  halo.MostBoundID = 1;
+
+  TEST_ASSERT(sage26_determine_regime_first_sighting(&halo, 63) == 1,
+              "the first sighting must set the draw");
+  printf("\n  first sighting: RegimeDraw bits 0x%016llx",
+         (unsigned long long)double_bits(gal.RegimeDraw));
+  TEST_ASSERT(double_bits(gal.RegimeDraw) == expected_bits,
+              "the draw must be halo_uniform of the halo, snapshot and stream 2");
+
+  halo.MostBoundID = 123456789012LL; /* the host's halo has changed */
+  TEST_ASSERT(sage26_determine_regime_first_sighting(&halo, 37) == 0,
+              "a later sighting must not set the draw");
+  TEST_ASSERT(double_bits(gal.RegimeDraw) == expected_bits,
+              "the draw must be unchanged when the MostBoundID and snapshot differ");
+  return TEST_PASS;
+}
+
+/**
+ * @test    test_process_sets_draw_of_centrals_only
+ * @brief   process() sets the unset draw of a Type 0 row (halo_uniform of its MostBoundID and
+ *          ctx->snapshot_number, stream 2) and classifies it with that draw, and sets the draw
+ *          of no other Type; a second call at another snapshot leaves the draw unchanged
+ */
+int test_process_sets_draw_of_centrals_only(void) {
+  TEST_ASSERT(init_ok("1", TEST_HUBBLE_H) == 0, "init must succeed");
+  struct Halo halos[2];
+  struct GalaxyData gals[2];
+  make_row(&halos[0], &gals[0], 0, 4380.0, 111, -1); /* central, ratio 100: hot for any draw < 1 */
+  make_row(&halos[1], &gals[1], 1, 4380.0, 112, 0);  /* satellite */
+  gals[0].RegimeDraw = MIMIC_SAGE_DRAW_UNSET;
+  gals[1].RegimeDraw = MIMIC_SAGE_DRAW_UNSET;
+  halos[0].MostBoundID = 1;
+  halos[1].MostBoundID = 1;
+
+  struct ModuleContext ctx;
+  memset(&ctx, 0, sizeof(ctx));
+  ctx.params = &MimicConfig;
+  ctx.snapshot_number = 63;
+  ctx.num_substeps = 1;
+  ctx.central_galaxy = &halos[0];
+  sage26_determine_regime_set_test_seam(NULL);
+  TEST_ASSERT(sage26_determine_regime_process(&ctx, halos, 2) == 0, "process must succeed");
+  TEST_ASSERT(double_bits(gals[0].RegimeDraw) == 0x3fe0e88b5086ccacULL,
+              "a central's draw must be halo_uniform(1, 63, 2)");
+  TEST_ASSERT(gals[0].Regime == 1, "the central must be classified with its new draw");
+  TEST_ASSERT(gals[1].RegimeDraw == MIMIC_SAGE_DRAW_UNSET && gals[1].Regime == 0,
+              "a satellite's draw must stay unset and its Regime unchanged");
+
+  halos[0].MostBoundID = 123456789012LL;
+  ctx.snapshot_number = 62;
+  TEST_ASSERT(sage26_determine_regime_process(&ctx, halos, 2) == 0, "process must succeed");
+  TEST_ASSERT(double_bits(gals[0].RegimeDraw) == 0x3fe0e88b5086ccacULL,
+              "the draw must be unchanged at a later snapshot with another MostBoundID");
+  return TEST_PASS;
+}
+
+/**
+ * @test    test_unset_draw_refused
+ * @brief   Classifying with an unset draw is refused, naming the row, also for a mass that would
+ *          take the no-draw branch; it leaves the trace's values untouched
+ */
+int test_unset_draw_refused(void) {
+  const double masses[2] = {87.6, 0.0}; /* the draw branch, and the no-draw branch */
+  for (int k = 0; k < 2; k++) {
+    struct Sage26RegimeRowTrace t;
+    memset(&t, 0, sizeof(t));
+    t.row = 3;
+    t.unique_galaxy_id = 4242;
+    t.most_bound_id = 777;
+    t.snapshot = 63;
+    t.regime = -99;
+    t.drew = -99;
+    FILE *capture = tmpfile();
+    TEST_ASSERT(capture != NULL, "the log capture must open");
+    FILE *old_out = set_log_output(capture);
+    const int status = sage26_determine_regime_classify(masses[k], 43.8, MIMIC_SAGE_DRAW_UNSET, &t);
+    set_log_output(old_out);
+    const char *log = read_captured_log(capture);
+    printf("\n  Mvir %.1f: status %d", masses[k], status);
+    TEST_ASSERT(status == -1, "an unset draw must be refused");
+    TEST_ASSERT(t.regime == -99 && t.drew == -99, "a refused row must not be classified");
+    TEST_ASSERT(strstr(log, "row 3") != NULL && strstr(log, "4242") != NULL &&
+                    strstr(log, "777") != NULL,
+                "the error must name the row, its UniqueGalaxyID and its MostBoundID");
+    fclose(capture);
   }
   return TEST_PASS;
 }
@@ -479,8 +621,14 @@ int main(void) {
   TEST_RUN(test_mvir_zero_and_negative_no_deviate);
   TEST_RUN(test_mvir_nan_requests_deviate);
   TEST_RUN(test_ratio_above_at_below);
-  TEST_RUN(test_every_type_and_skipped_rows);
-  TEST_RUN(test_production_keyed_draw);
+  TEST_RUN(test_only_centrals_classified);
+  TEST_RUN(test_satellite_and_orphan_keep_regime);
+
+  printf("\n%s--- Draw Tests ---%s\n", BLUE, NC);
+  TEST_RUN(test_stored_draw_decides);
+  TEST_RUN(test_first_sighting_sets_once);
+  TEST_RUN(test_process_sets_draw_of_centrals_only);
+  TEST_RUN(test_unset_draw_refused);
 
   TEST_SUMMARY();
   return TEST_RESULT();

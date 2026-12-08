@@ -34,7 +34,8 @@ On writes its domain (the observable list):
   - FFBRegime: in {0, 1} on every output row of both snapshots (range [0, 1], creation value 0;
     README.md, "Properties": "Writes: FFBRegime").
   - Witness: at least one row with FFBRegime 1 at snapshot S = 16.
-  - Exceptions: none. FFBRegime is the only property the module writes.
+  - Exceptions: none. FFBRegime is the only output property the module writes (it also sets the
+    internal FFBDraw, which is not output).
 
 Runs: the file launches three, one per distinct configuration (Off with the module, Off without
 it, On).

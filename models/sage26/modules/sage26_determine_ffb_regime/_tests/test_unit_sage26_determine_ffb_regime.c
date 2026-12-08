@@ -2,12 +2,13 @@
  * @file    test_unit_sage26_determine_ffb_regime.c
  * @brief   Behavioural tests of sage26_determine_ffb_regime
  *
- * Each runs the module's process(), through its test seam (sage26_determine_ffb_regime.h) where a
- * test must place the compared deviate exactly or see which rows were classified. Every
- * expectation is derived independently of the module: literal inputs and the halo_uniform deviates
- * of SAGE26's routine (the expected values were produced by executing it), or SAGE26's own
- * expressions written here with their operand order (the threshold, the fraction and the
- * comparison), never by calling the module or its shared helpers.
+ * Each runs the module's process() or one of its two steps, through its test seam
+ * (sage26_determine_ffb_regime.h) where a test must place the compared deviate exactly or see
+ * which rows were classified. Every expectation is derived independently of the module: literal
+ * inputs and the halo_uniform deviates of SAGE26's routine (the expected values were produced by
+ * executing it), or SAGE26's own expressions written here with their operand order (the
+ * threshold, the fraction and the comparison), never by calling the module or its shared
+ * helpers.
  *
  * Software quality:
  * - test_module_lifecycle: registration, module_system_init with the module in pre_timestep,
@@ -26,7 +27,8 @@
  * substep phase, as the cross-module guard requires at EnhancedStarFormationOn 1.
  *
  * Behaviour:
- * - test_off_writes_nothing: EnhancedStarFormationOn 0 writes nothing and classifies no row
+ * - test_off_writes_nothing: EnhancedStarFormationOn 0 writes nothing, sets no draw and
+ *   classifies no row
  * - test_empty_input_ignored: a NULL row array, no rows and a negative row count return 0 and
  *   write nothing
  * - test_types_classified_type3_kept: Types 0, 1 and 2 are classified (no Type restriction) with
@@ -35,8 +37,16 @@
  * - test_reads_narrowed_mvir: the fraction is SAGE26's of the float Mvir, not the core's double
  * - test_reads_current_redshift: the fraction uses ctx->redshift, not the redshift of the row's
  *   stored snapshot
- * - test_draw_keys: the production draw is keyed on MostBoundID and ctx->snapshot_number, not on
- *   UniqueGalaxyID or the row's stored SnapNum
+ * - test_first_sighting_keys: an unset draw takes halo_uniform of MostBoundID,
+ *   ctx->snapshot_number and stream 3 (reference literals), not of UniqueGalaxyID or the row's
+ *   stored SnapNum, and the draw is the one compared
+ * - test_threshold_stays_across_snapshots: a galaxy's draw, and so its FFB outcome, is the same
+ *   at a later snapshot where the host's MostBoundID differs; a per-snapshot hash of the host
+ *   would give the other outcome
+ * - test_first_sighting_sets_once: the first-sighting step sets an unset draw once and reports
+ *   whether it did
+ * - test_unset_draw_refused: the classification refuses an unset draw, naming the row, and never
+ *   classifies against it
  * - test_seam_tie: a deviate equal to the fraction gives 0, one ulp below gives 1 (the strict
  *   comparison)
  */
@@ -59,6 +69,7 @@
 
 #include "modules/_tests/sage_test_fixtures.h"
 #include "modules/sage26_determine_ffb_regime/sage26_determine_ffb_regime.h"
+#include "shared/sage_regime_draws.h"
 
 extern int sage26_determine_ffb_regime_init(void);
 extern int sage26_determine_ffb_regime_process(struct ModuleContext *ctx, struct Halo *halos,
@@ -70,11 +81,10 @@ extern int sage26_determine_ffb_regime_cleanup(void);
 /* The mini-Millennium Hubble_h */
 #define TEST_HUBBLE_H 0.73
 
-/* halo_uniform deviates as f64 bit patterns, produced by executing SAGE26's routine */
-#define DEVIATE_ID0_SNAP0 0x3fec4415072f63baULL      /* (0, 0): ~0.8833 */
-#define DEVIATE_ID1_SNAP0 0x3fe22145bd91204cULL      /* (1, 0): ~0.5666 */
-#define DEVIATE_4896973_SNAP12 0x3fdc862dc2b4faddULL /* ~0.4457 */
-#define DEVIATE_4896973_SNAP11 0x3fe93c46ec358b7eULL /* ~0.7886 */
+/* halo_uniform deviates of stream 3 as f64 bit patterns, produced by executing SAGE26's routine */
+#define DEVIATE_ID0_SNAP0 0x3fb8330d235a798cULL    /* (0, 0, 3): ~0.0945 */
+#define DEVIATE_IDM1_SNAP63 0x3fe588242da6467aULL  /* (-1, 63, 3): ~0.6729 */
+#define DEVIATE_ID123_SNAP16 0x3fd61ce84452c0a7ULL /* (123456789012, 16, 3): ~0.3455 */
 
 // ============================================================================
 // FIXTURES
@@ -152,7 +162,7 @@ static int init_ok(const char *value) {
   return init_captured(value, NULL, &log);
 }
 
-/** What the seam saw, and the deviates it hands out per row (NAN: keep SAGE26's draw) */
+/** What the seam saw, and the deviates it hands out per row (NAN: keep the stored draw) */
 struct recording_seam {
   double deviate_for_row[MAX_ROWS];
   int observed;
@@ -177,7 +187,7 @@ static void recording_observe(void *user, const struct Sage26FfbRowTrace *row) {
   s->observed++;
 }
 
-/** @brief A seam that keeps every production draw and only observes */
+/** @brief A seam that keeps every stored draw and only observes */
 static void observe_only(struct recording_seam *s) {
   memset(s, 0, sizeof(*s));
   for (int i = 0; i < MAX_ROWS; i++) {
@@ -199,6 +209,7 @@ static void make_row(struct Halo *halo, struct GalaxyData *gal, const int type, 
   halo->dT = 100.0;
   gal->FFBRegime = ffb_regime;
   gal->Regime = 1;
+  gal->FFBDraw = 0.5; /* a set draw: the first-sighting step leaves it alone */
 }
 
 /** @brief Run process() at (snapshot, redshift) with the seam installed (or NULL for none) */
@@ -422,6 +433,7 @@ int test_off_writes_nothing(void) {
   make_row(&halos[1], &gals[1], 1, (double)mvir_at_offset(z, 1.0), 1, 1);
   make_row(&halos[2], &gals[2], 2, 0.0, 2, 1);
   make_row(&halos[3], &gals[3], 0, INFINITY, 3, 0);
+  gals[0].FFBDraw = MIMIC_SAGE_DRAW_UNSET; /* an unset draw stays unset */
   struct Halo halos_before[4];
   struct GalaxyData gals_before[4];
   memcpy(halos_before, halos, sizeof(halos));
@@ -593,52 +605,139 @@ int test_reads_current_redshift(void) {
 }
 
 /**
- * @test    test_draw_keys
- * @brief   The production draw is halo_uniform(MostBoundID, ctx->snapshot_number), not keyed on
- *          UniqueGalaxyID or the row's stored SnapNum: each pair of keys is placed either side of
- *          the row's fraction
+ * @test    test_first_sighting_keys
+ * @brief   An unset draw takes halo_uniform of (MostBoundID, ctx->snapshot_number, stream 3), the
+ *          reference literals, and not of UniqueGalaxyID or the row's stored SnapNum; the draw
+ *          is the deviate compared, shown with the fraction placed between two reference draws
  */
-int test_draw_keys(void) {
+int test_first_sighting_keys(void) {
   TEST_ASSERT(init_ok("1") == 0, "init must succeed");
-
-  /* MostBoundID against UniqueGalaxyID: at snapshot 0, MostBoundID 0 draws ~0.8833 and
-   * UniqueGalaxyID 1 would draw ~0.5666; a fraction ~0.68 (0.05 dex above the threshold) lies
-   * between them, so the row must be 0 */
+  const struct {
+    long long most_bound_id;
+    int snapshot;
+    uint64_t draw_bits;
+  } keys[] = {
+      {0LL, 0, DEVIATE_ID0_SNAP0},
+      {-1LL, 63, DEVIATE_IDM1_SNAP63},
+      {123456789012LL, 16, DEVIATE_ID123_SNAP16},
+  };
   const double z = 7.0;
-  const float m = mvir_at_offset(z, 0.05);
+  const float m = mvir_at_offset(z, 0.0); /* the fraction is ~0.5 at the threshold mass */
   const double f = sage26_ffb_fraction(m, z, TEST_HUBBLE_H);
-  const double draw_mbid = from_bits(DEVIATE_ID0_SNAP0);
-  const double draw_ugid = from_bits(DEVIATE_ID1_SNAP0);
-  TEST_ASSERT(draw_ugid < f && !(draw_mbid < f), "the fraction must separate the two keys");
+  for (size_t k = 0; k < sizeof(keys) / sizeof(keys[0]); k++) {
+    struct Halo halos[1];
+    struct GalaxyData gals[1];
+    make_row(&halos[0], &gals[0], 0, (double)m, keys[k].most_bound_id, 0);
+    gals[0].FFBDraw = MIMIC_SAGE_DRAW_UNSET;
+    halos[0].UniqueGalaxyID = 1; /* neither of these keys the draw */
+    halos[0].SnapNum = 11;
+    struct recording_seam s;
+    observe_only(&s);
+    TEST_ASSERT(run_process(halos, 1, &s, keys[k].snapshot, z) == 0, "process must succeed");
+    const double draw = from_bits(keys[k].draw_bits);
+    printf("\n  MostBoundID %lld at snapshot %d: FFBDraw %a, FFBRegime %d", keys[k].most_bound_id,
+           keys[k].snapshot, gals[0].FFBDraw, gals[0].FFBRegime);
+    TEST_ASSERT(double_bits(gals[0].FFBDraw) == keys[k].draw_bits,
+                "the draw must be halo_uniform of MostBoundID, the snapshot and stream 3");
+    TEST_ASSERT(double_bits(s.trace[0].deviate) == keys[k].draw_bits,
+                "the stored draw must be the deviate compared");
+    TEST_ASSERT(gals[0].FFBRegime == (draw < f ? 1 : 0),
+                "FFBRegime must be 1 exactly when the draw is below the fraction");
+  }
+  return TEST_PASS;
+}
+
+/**
+ * @test    test_threshold_stays_across_snapshots
+ * @brief   A galaxy's FFB threshold stays the same across snapshots while its host's MostBoundID
+ *          changes: with the fraction ~0.5 between the draws of (-1, 63) ~0.67 and
+ *          (123456789012, 16) ~0.35, the galaxy created at the first stays non-FFB at the second,
+ *          where a hash of the current host would give FFB
+ */
+int test_threshold_stays_across_snapshots(void) {
+  TEST_ASSERT(init_ok("1") == 0, "init must succeed");
+  const double z = 7.0;
+  const float m = mvir_at_offset(z, 0.0);
+  const double f = sage26_ffb_fraction(m, z, TEST_HUBBLE_H);
+  const double first_draw = from_bits(DEVIATE_IDM1_SNAP63);
+  const double host_draw = from_bits(DEVIATE_ID123_SNAP16);
+  TEST_ASSERT(host_draw < f && !(first_draw < f), "the fraction must separate the two draws");
+
   struct Halo halos[1];
   struct GalaxyData gals[1];
-  make_row(&halos[0], &gals[0], 0, (double)m, 0, 1);
-  halos[0].UniqueGalaxyID = 1;
-  halos[0].SnapNum = 0;
+  make_row(&halos[0], &gals[0], 0, (double)m, -1, 0);
+  gals[0].FFBDraw = MIMIC_SAGE_DRAW_UNSET;
   struct recording_seam s;
   observe_only(&s);
-  TEST_ASSERT(run_process(halos, 1, &s, 0, z) == 0, "process must succeed");
-  printf("\n  MostBoundID 0 / UniqueGalaxyID 1 at snapshot 0: draw %a, FFBRegime %d",
-         s.trace[0].draw, gals[0].FFBRegime);
-  TEST_ASSERT(double_bits(s.trace[0].draw) == DEVIATE_ID0_SNAP0,
-              "the draw must be halo_uniform of MostBoundID 0 at snapshot 0");
-  TEST_ASSERT(gals[0].FFBRegime == 0, "MostBoundID's draw above the fraction must give 0");
+  TEST_ASSERT(run_process(halos, 1, &s, 63, z) == 0, "process must succeed");
+  TEST_ASSERT(double_bits(gals[0].FFBDraw) == DEVIATE_IDM1_SNAP63 && gals[0].FFBRegime == 0,
+              "the creation snapshot must set the draw and give FFBRegime 0");
 
-  /* The current snapshot against the stored SnapNum: MostBoundID 4896973 draws ~0.4457 at
-   * snapshot 12 and would draw ~0.7886 at the stored 11; the same fraction ~0.68 lies between */
-  const double draw_current = from_bits(DEVIATE_4896973_SNAP12);
-  const double draw_stored = from_bits(DEVIATE_4896973_SNAP11);
-  TEST_ASSERT(draw_current < f && !(draw_stored < f), "the fraction must separate the snapshots");
-  make_row(&halos[0], &gals[0], 0, (double)m, 4896973, 0);
-  halos[0].SnapNum = 11;
-  halos[0].UniqueGalaxyID = 4896973;
+  /* The host's MostBoundID is now another halo's, at another snapshot */
+  halos[0].MostBoundID = 123456789012LL;
   observe_only(&s);
-  TEST_ASSERT(run_process(halos, 1, &s, 12, z) == 0, "process must succeed");
-  printf("\n  MostBoundID 4896973 at snapshot 12 (stored 11): draw %a, FFBRegime %d",
-         s.trace[0].draw, gals[0].FFBRegime);
-  TEST_ASSERT(double_bits(s.trace[0].draw) == DEVIATE_4896973_SNAP12,
-              "the draw must be halo_uniform at the current snapshot");
-  TEST_ASSERT(gals[0].FFBRegime == 1, "the current snapshot's draw below the fraction must give 1");
+  TEST_ASSERT(run_process(halos, 1, &s, 16, z) == 0, "process must succeed");
+  printf("\n  later snapshot, host MostBoundID changed: FFBDraw %a, FFBRegime %d", gals[0].FFBDraw,
+         gals[0].FFBRegime);
+  TEST_ASSERT(double_bits(gals[0].FFBDraw) == DEVIATE_IDM1_SNAP63,
+              "the draw must be unchanged at the later snapshot");
+  TEST_ASSERT(double_bits(s.trace[0].deviate) == DEVIATE_IDM1_SNAP63,
+              "the later snapshot must compare the creation draw");
+  TEST_ASSERT(gals[0].FFBRegime == 0, "the FFB outcome must not follow the host's hash");
+  return TEST_PASS;
+}
+
+/**
+ * @test    test_first_sighting_sets_once
+ * @brief   The first-sighting step sets an unset draw (reporting 1) and then leaves it, whatever
+ *          MostBoundID and snapshot it is later given (reporting 0)
+ */
+int test_first_sighting_sets_once(void) {
+  struct Halo halo;
+  struct GalaxyData gal;
+  make_row(&halo, &gal, 0, 1.0, -1, 0);
+  gal.FFBDraw = MIMIC_SAGE_DRAW_UNSET;
+  TEST_ASSERT(sage26_determine_ffb_regime_first_sighting(&halo, 63) == 1,
+              "the first sighting must set the draw");
+  TEST_ASSERT(double_bits(gal.FFBDraw) == DEVIATE_IDM1_SNAP63,
+              "the draw must be halo_uniform(-1, 63, 3)");
+  halo.MostBoundID = 0;
+  TEST_ASSERT(sage26_determine_ffb_regime_first_sighting(&halo, 0) == 0,
+              "a later sighting must not set the draw");
+  TEST_ASSERT(double_bits(gal.FFBDraw) == DEVIATE_IDM1_SNAP63,
+              "the draw must be unchanged when the MostBoundID and snapshot differ");
+  return TEST_PASS;
+}
+
+/**
+ * @test    test_unset_draw_refused
+ * @brief   Classifying with an unset draw is refused, naming the row, and leaves the trace's
+ *          classification untouched, whatever the mass
+ */
+int test_unset_draw_refused(void) {
+  const float masses[2] = {mvir_at_offset(7.0, 1.0), 0.0f};
+  for (int k = 0; k < 2; k++) {
+    struct Sage26FfbRowTrace t;
+    memset(&t, 0, sizeof(t));
+    t.row = 3;
+    t.most_bound_id = 777;
+    t.snapshot = 63;
+    t.redshift = 7.0;
+    t.ffb_regime = -99;
+    FILE *capture = tmpfile();
+    TEST_ASSERT(capture != NULL, "the log capture must open");
+    FILE *old_out = set_log_output(capture);
+    const int status = sage26_determine_ffb_regime_classify((double)masses[k], TEST_HUBBLE_H,
+                                                            MIMIC_SAGE_DRAW_UNSET, &t);
+    set_log_output(old_out);
+    const char *log = read_captured_log(capture);
+    printf("\n  Mvir %g: status %d", (double)masses[k], status);
+    TEST_ASSERT(status == -1, "an unset draw must be refused");
+    TEST_ASSERT(t.ffb_regime == -99, "a refused row must not be classified");
+    TEST_ASSERT(strstr(log, "row 3") != NULL && strstr(log, "777") != NULL,
+                "the error must name the row and its MostBoundID");
+    fclose(capture);
+  }
   return TEST_PASS;
 }
 
@@ -695,7 +794,10 @@ int main(void) {
   TEST_RUN(test_types_classified_type3_kept);
   TEST_RUN(test_reads_narrowed_mvir);
   TEST_RUN(test_reads_current_redshift);
-  TEST_RUN(test_draw_keys);
+  TEST_RUN(test_first_sighting_keys);
+  TEST_RUN(test_threshold_stays_across_snapshots);
+  TEST_RUN(test_first_sighting_sets_once);
+  TEST_RUN(test_unset_draw_refused);
   TEST_RUN(test_seam_tie);
 
   TEST_SUMMARY();
