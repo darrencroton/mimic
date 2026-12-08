@@ -8,9 +8,10 @@ Everything the loader computes comes from the repository's own metadata, never f
 here: the volume (``BoxSize^3 x n_files / total_files``, in (Mpc/h)^3) from
 ``simulations/<sim>/simulation_info.yaml``, each snapshot's redshift (``1/a - 1``) from the
 scale-factor list that file names, the searched and held parameters from
-``models/<model>/parameter_ranges.yaml`` (:func:`mimic_bench.metadata.read_parameter_ranges`), and
-each table from ``observations/``. The loader is strict where the format leaves room, so nothing is
-accepted silently; YAML scalars resolve by the YAML 1.2 core schema and a repeated or non-scalar key
+``models/<model>/parameter_ranges.yaml`` (:func:`mimic_bench.metadata.read_parameter_ranges`; the
+spec's overrides may only narrow the searched set or change a range or scale), and each table
+from ``observations/``. The loader is strict where the format leaves room, so nothing is accepted
+silently; YAML scalars resolve by the YAML 1.2 core schema and a repeated or non-scalar key
 is refused (:class:`mimic_bench.yaml_loading.CoreSchemaLoader`).
 
 Nothing is held silently either: :attr:`CalibrationSpec.held_fixed` lists every run-file key held at
@@ -101,6 +102,7 @@ SUBSTEPS_KEY = "SubSteps"
 HELD_NO_SUBSTEPS = "the spec has no substeps"
 HELD_SWITCH = "a switch"
 HELD_BY_RANGES = "held by the parameter ranges"
+HELD_BY_SPEC = "held by the spec's parameters.overrides"
 HELD_NOT_RANGED = "not in the parameter ranges (the spec has no switches)"
 """Why a :class:`HeldValue` is held."""
 
@@ -153,11 +155,13 @@ class Substeps:
 
 @dataclass(frozen=True)
 class Override:
-    """A spec's change to one searched parameter's range or scale (None keeps the declared one)."""
+    """A spec's change to one searched parameter: its range or scale (None keeps the declared
+    one), or, with ``searched`` False, a hold at the template's value (range and scale None)."""
 
     name: str
     range: tuple[float, float] | None
     scale: str | None
+    searched: bool = True
 
 
 @dataclass(frozen=True)
@@ -648,7 +652,12 @@ def _parse_substeps(raw: Any) -> Substeps:
 
 
 def _parse_parameters(raw: Any, repo_root: Path, model: str, template: Path) -> Parameters:
-    """Read the package's parameter ranges and apply the spec's overrides to searched ones."""
+    """Read the package's parameter ranges and apply the spec's overrides to searched ones.
+
+    An override ``{name, searched: false}`` holds a searched parameter at the template's value for
+    this spec: it moves to ``held``, exactly as one the ranges file holds, so it leaves the design
+    and every searched list, and the run files keep its template text.
+    """
     raw = _mapping(raw, "parameters")
     _check_keys(raw, "parameters", ("from_metadata", "overrides"))
     if raw["from_metadata"] is not True:
@@ -664,7 +673,7 @@ def _parse_parameters(raw: Any, repo_root: Path, model: str, template: Path) -> 
     for index, entry in enumerate(_list(raw["overrides"], "parameters.overrides", non_empty=False)):
         path = f"parameters.overrides[{index}]"
         entry = _mapping(entry, path)
-        _check_keys(entry, path, ("name",), ("range", "scale"))
+        _check_keys(entry, path, ("name",), ("range", "scale", "searched"))
         name = _text(entry["name"], f"{path}.name")
         record = by_name.get(name)
         if record is None:
@@ -675,6 +684,16 @@ def _parse_parameters(raw: Any, repo_root: Path, model: str, template: Path) -> 
             )
         if name in replaced:
             raise _Refusal(f"{path}.name: {name!r} is overridden twice")
+        if "searched" in entry:
+            if entry["searched"] is not False:
+                raise _Refusal(
+                    f"{path}.searched: only false (hold it) is allowed, found {entry['searched']!r}"
+                )
+            if "range" in entry or "scale" in entry:
+                raise _Refusal(f"{path}.searched: a held parameter takes no range or scale")
+            replaced[name] = dataclasses.replace(record, searched=False)
+            overrides.append(Override(name, None, None, searched=False))
+            continue
         if "range" not in entry and "scale" not in entry:
             raise _Refusal(f"{path}: an override must replace the range, the scale or both")
         bounds = _pair(entry["range"], f"{path}.range") if "range" in entry else None
@@ -690,8 +709,9 @@ def _parse_parameters(raw: Any, repo_root: Path, model: str, template: Path) -> 
         replaced[name] = dataclasses.replace(record, range=new_range, scale=new_scale)
         overrides.append(Override(name, bounds, scale))
 
-    searched = tuple(replaced.get(r.name, r) for r in records if r.searched)
-    held = tuple(record for record in records if not record.searched)
+    current = [replaced.get(record.name, record) for record in records]
+    searched = tuple(record for record in current if record.searched)
+    held = tuple(record for record in current if not record.searched)
     return Parameters(searched, held, tuple(overrides))
 
 
@@ -776,13 +796,14 @@ def _held_parameters(
     """Each template ``modules.parameters`` key that is not searched, in template order."""
     searched = {record.name for record in parameters.searched}
     held = {record.name for record in parameters.held}
+    held_by_spec = {override.name for override in parameters.overrides if not override.searched}
     switched = {switch.name for switch in switches or ()}
     found = []
     for name, value in template_parameters.items():
         if name in searched:
             continue
         if name in held:
-            reason = HELD_BY_RANGES
+            reason = HELD_BY_SPEC if name in held_by_spec else HELD_BY_RANGES
         elif name in switched:
             reason = HELD_SWITCH
         else:  # only reachable without switches: _parse_switches refuses it otherwise
@@ -931,6 +952,9 @@ class _EntryContext:
         edges = self._call(_parse_edges, value, path)
         self.edges_key = f"{path}.edges"
         return edges
+
+    def selection(self, value: Any, key: str) -> tuple[dict[str, Any], ...]:
+        return self._call(_parse_selection, value, _sub(self.path, key))
 
 
 class _TargetContext(_EntryContext):

@@ -882,7 +882,7 @@ class TestModelRunFit(HandStoreCase):
         moved = {**self.SIGMAS, "sigmas": {"snap004": 0.06, "snap003": 0.1}}
         self.assertNotEqual(self.fit_of(sigmas=moved).identity, identity)
         changed = stored_k0()
-        changed["frac"]["above"] = [4, 0]
+        changed["frac"]["satisfying"] = [4, 0]
         self.write_runs(k0=changed)
         self.assertNotEqual(self.fit_of().identity, identity)
 
@@ -922,7 +922,7 @@ class TestModelRunFit(HandStoreCase):
         """A run with no galaxy (N = 0) at snapshot 4 has no fraction there: NaN, refused when
         masked, naming the mask; unmasked, the fit loads."""
         empty = stored_k0()
-        empty["frac"] = {"n": [0, 4], "above": [0, 0]}
+        empty["frac"] = {"n": [0, 4], "satisfying": [0, 0]}
         write_store_run(self.store, K4, [], empty, self.identity)
         self.assertIn("statistics[0].mask", self.refused(K4))
         self.assertEqual(self.fit_of(K4, mask=(3,)).observed("frac")[0].value, 0.0)
@@ -936,7 +936,7 @@ class TestModelRunFit(HandStoreCase):
         with mock.patch("mimic_bench.training.run_columns", side_effect=AssertionError) as read:
             before = score(fit, run)
             changed = stored_k0()
-            changed["frac"]["above"] = [4, 2]  # moves both the masked and the unmasked target
+            changed["frac"]["satisfying"] = [4, 2]  # moves both the masked and the unmasked target
             self.write_runs(k0=changed)
             after = score(fit, run)
         read.assert_not_called()

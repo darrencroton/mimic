@@ -27,6 +27,7 @@ from fixtures import (  # noqa: E402
     ASSUMED,
     BOOTSTRAP,
     COLUMNS_FILE,
+    CONSTANT_FILE,
     FRACTION_FILE,
     TABLE_LINEAR,
     FitCase,
@@ -69,7 +70,7 @@ EDGES = [9.0, 9.1, 9.2, 9.3]
 def spec_raw() -> dict:
     """test_fit_definition's fit spec with the outside kind and ``frac`` (analytic 0.25)."""
     raw = fit_spec_raw()
-    raw["extensions"] = [FRACTION_FILE, COLUMNS_FILE]
+    raw["extensions"] = [FRACTION_FILE, COLUMNS_FILE, CONSTANT_FILE]
     raw["statistics"].append(fraction_statistic(target=analytic_target()))
     return raw
 
@@ -97,7 +98,7 @@ def stored(mf_counts=(778, 5, 5), median=(6.3, 5), frac=((25, 12.5), (4, 0))) ->
             "p84": [value + 0.2 if count >= 3 else None, None],
             "count": [count, 0],
         },
-        "frac": {"n": [frac[0][0], frac[1][0]], "above": [frac[0][1], frac[1][1]]},
+        "frac": {"n": [frac[0][0], frac[1][0]], "satisfying": [frac[0][1], frac[1][1]]},
     }
 
 

@@ -445,8 +445,8 @@ class TestSparseStatistic(AdoptCase):
 
 
 class TestKindWithoutColumnTransform(AdoptCase):
-    """A statistic of the outside ``fraction_above`` kind, its columns file not listed: no column
-    transform, so its stored documents' finite numbers are what its runs produced."""
+    """A statistic of the outside ``selection_fraction`` kind, its columns file not listed: no
+    column transform, so its stored documents' finite numbers are what its runs produced."""
 
     EXTENSIONS = [FRACTION_FILE]
     EXTRA_STATISTICS = [fraction_statistic(snapshots=[63])]

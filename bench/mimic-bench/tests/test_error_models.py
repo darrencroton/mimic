@@ -21,6 +21,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from common import assert_approx  # noqa: E402
 from fixtures import (  # noqa: E402
     COLUMNS_FILE,
+    CONSTANT_FILE,
     FRACTION_FILE,
     MF_NOT_STATED,
     TargetCase,
@@ -125,7 +126,7 @@ def median_on(table: str, min_count: int = 3) -> dict:
 
 
 def frac_on_table() -> dict:
-    """fraction_above (linear output) compared with fixfrac's linear frac and err_frac."""
+    """selection_fraction (linear output) compared with fixfrac's linear frac and err_frac."""
     raw = fixture_spec_raw()
     raw["extensions"] = [FRACTION_FILE, COLUMNS_FILE]
     raw["statistics"].append(
@@ -181,7 +182,7 @@ class TestTableLinear(ErrorModelCase):
         assert_approx(sigma, [0.1 / LN10] * 3)
 
     def test_known_good_linear_output_takes_sigma_as_converted(self):
-        """fraction_above is linear: err_frac 0.02 and 0.03 as they are."""
+        """selection_fraction is linear: err_frac 0.02 and 0.03 as they are."""
         sigma = self.sigmas(
             frac_on_table(),
             "frac",
@@ -507,7 +508,7 @@ class TestOutsideErrorModel(ErrorModelCase):
         assert_approx([e.sigma for e in fit.observed("frac")], [0.04, 0.03])
         code = fit.identity_document["code"]
         self.assertIn("ext/scaled.py", code)
-        self.assertIn(COLUMNS_FILE, code)
+        self.assertIn(CONSTANT_FILE, code)
         self.assertNotIn(FRACTION_FILE, code)  # a reduction-side file: no component it uses
 
     def test_known_bad_its_scales_decide_compatibility(self):

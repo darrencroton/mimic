@@ -84,17 +84,17 @@ from mimic_bench.training import (  # noqa: E402
 TABLE_LINEAR = {"kind": "table_linear", "column": "sigma_phi"}
 
 
-FRACTION_FILE = "bench/mimic-bench/tests/extensions/fraction_above.py"
+FRACTION_FILE = "bench/mimic-bench/specs/extensions/selection_fraction.py"
 """The outside kind's file, relative to the repository root (and to every fixture root)."""
 
 
 def fraction_statistic(**changes) -> dict:
-    """A ``fraction_above`` statistic of the galaxies' Type (schema label ``none``) above 0.5."""
+    """A ``selection_fraction`` statistic, per snapshot, of the galaxies whose Type (schema label
+    ``none``) is above 0.5."""
     entry = {
         "name": "frac",
-        "kind": "fraction_above",
-        "property": "Type",
-        "threshold": 0.5,
+        "kind": "selection_fraction",
+        "satisfy": [{"property": "Type", "above": 0.5}],
         "snapshots": [4, 3],
     }
     entry.update(changes)
@@ -474,8 +474,12 @@ def write_fixture_root(root: Path) -> None:
         shutil.copyfile(REPO_ROOT / relative, root / relative)
 
 
-COLUMNS_FILE = "bench/mimic-bench/tests/extensions/fraction_above_columns.py"
-"""The outside kind's observation-side file, relative to the repository root."""
+COLUMNS_FILE = "bench/mimic-bench/specs/extensions/selection_fraction_columns.py"
+"""The outside kind's training-side file, relative to the repository root."""
+
+CONSTANT_FILE = "bench/mimic-bench/tests/extensions/constant_fraction.py"
+"""The file registering the target function ``constant_fraction``, relative to the repository
+root."""
 
 NUMBER_0 = [("z_min", "number", 0, "false"), ("z_max", "number", 0, "false")]
 """The redshift interval columns of a snapshot-matched table (h power 0)."""
@@ -586,10 +590,11 @@ def analytic_target(**changes) -> dict:
 
 
 def analytic_spec_raw(**changes) -> dict:
-    """The fixture spec with both ``fraction_above`` files and a ``frac`` statistic (snapshots 4
-    and 3, z = 0 and 0.25) whose target is analytic (statistics[5])."""
+    """The fixture spec with both ``selection_fraction`` files, ``constant_fraction``'s, and a
+    ``frac`` statistic (snapshots 4 and 3, z = 0 and 0.25) whose target is analytic
+    (statistics[5])."""
     raw = fixture_spec_raw()
-    raw["extensions"] = [FRACTION_FILE, COLUMNS_FILE]
+    raw["extensions"] = [FRACTION_FILE, COLUMNS_FILE, CONSTANT_FILE]
     raw["statistics"].append(fraction_statistic(target=analytic_target(**changes)))
     return raw
 
@@ -686,13 +691,14 @@ def fit_statistic(name: str, error_model: dict, mask: dict, **changes) -> dict:
 
 
 class TargetCase(unittest.TestCase):
-    """The :func:`write_fixture_root` repository with both ``fraction_above`` files and
-    :data:`EXTRA_TABLES`; loaders of specs and fit definitions, and refusal assertions."""
+    """The :func:`write_fixture_root` repository with both ``selection_fraction`` files,
+    ``constant_fraction``'s and :data:`EXTRA_TABLES`; loaders of specs and fit definitions, and
+    refusal assertions."""
 
     def setUp(self):
         self.root = tmp_path(self)
         write_fixture_root(self.root)
-        for relative in (FRACTION_FILE, COLUMNS_FILE):
+        for relative in (FRACTION_FILE, COLUMNS_FILE, CONSTANT_FILE):
             destination = self.root / relative
             destination.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(REPO_ROOT / relative, destination)
@@ -766,7 +772,7 @@ def stored_k0() -> dict:
         "dens": {"density": [0.7, 0.4, 0.0], "sum": [7.0, 4.0, 0.0], "sum_sq": [14.5, 16.0, 0.0]},
         "mdens": {"density": [2.0], "sum": [20.0], "sum_sq": [200.0]},
         # 3 of 10 above at snapshot 4, none of 4 at snapshot 3.
-        "frac": {"n": [10, 4], "above": [3, 0]},
+        "frac": {"n": [10, 4], "satisfying": [3, 0]},
     }
 
 
@@ -780,7 +786,7 @@ def stored_k1() -> dict:
         "dens": {"density": [0.5, 0.1, 0.3], "sum": [5.0, 1.0, 3.0], "sum_sq": [9.0, 1.0, 5.0]},
         "mdens": {"density": [4.0], "sum": [40.0], "sum_sq": [400.0]},
         # 5 of 10, and every one of 4.
-        "frac": {"n": [10, 4], "above": [5, 4]},
+        "frac": {"n": [10, 4], "satisfying": [5, 4]},
     }
 
 
@@ -920,7 +926,7 @@ def stored_k5() -> dict:
     galaxy at the fraction's snapshot 3 (so that column has no held-out value)."""
     statistics = stored_k1()
     statistics["mf"] = {"counts": [3, 0, 1], "phi": [3e-3, 0.0, 1e-3]}
-    statistics["frac"] = {"n": [10, 0], "above": [4, 0]}
+    statistics["frac"] = {"n": [10, 0], "satisfying": [4, 0]}
     return statistics
 
 

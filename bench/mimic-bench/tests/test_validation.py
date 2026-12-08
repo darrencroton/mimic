@@ -1050,7 +1050,7 @@ class TestValidateCommand(CommandCase):
 
         statistics = stored_k5()
         statistics["mf"] = {"counts": [0, 0, 0], "phi": [0.0, 0.0, 0.0]}
-        statistics["frac"] = {"n": [0, 0], "above": [0, 0]}
+        statistics["frac"] = {"n": [0, 0], "satisfying": [0, 0]}
         write_store_run(self.store, K5, [("b", "b-0001")], statistics, self.identity)
         fit_path = self.write({**cli_fit(), "validation": CRITERION}, "judged.yaml")
         status, out, err = self.main(
@@ -1098,8 +1098,8 @@ class TestValidateRefusals(CommandCase):
         self.assertNotIn("emulator ", out)
 
     def test_known_bad_a_changed_reducer_set(self):
-        """The hashed extension file fraction_above.py changes after the fit: the reloaded spec's
-        reducer set differs from the emulator's, which is refused."""
+        """The hashed extension file selection_fraction.py changes after the fit: the reloaded
+        spec's reducer set differs from the emulator's, which is refused."""
         identity = self.fitted()
         path = self.root / FRACTION_FILE
         path.write_text(path.read_text() + "\n# an edit after the fit\n")
@@ -1115,7 +1115,7 @@ class TestValidateRefusals(CommandCase):
         after the fit; the new emulator is saved and named."""
         statistics = stored_k5()
         statistics["mf"] = {"counts": [0, 0, 0], "phi": [0.0, 0.0, 0.0]}
-        statistics["frac"] = {"n": [0, 0], "above": [0, 0]}
+        statistics["frac"] = {"n": [0, 0], "satisfying": [0, 0]}
         write_store_run(self.store, K5, [("b", "b-0001")], statistics, self.identity)
         status, out, err = self.main(
             "--train", "a", "--restarts", "0", "--validate", "b", "--fit", str(self.fit_path)

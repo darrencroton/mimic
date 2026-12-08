@@ -1089,7 +1089,7 @@ class TestRegionRefusals(RegionCommandCase):
         """K0's stored statistics are rewritten after the fit: the training identity read now is
         not the recorded one."""
         changed = stored_k0()
-        changed["frac"] = {"n": [10, 4], "above": [6, 1]}
+        changed["frac"] = {"n": [10, 4], "satisfying": [6, 1]}
         write_store_run(self.store, K0, [("a", "a-0000"), ("a", "a-0001")], changed, self.identity)
         status, _, err = self.region()
         self.assertEqual(status, 1, err)
@@ -1126,7 +1126,7 @@ class TestRegionRefusals(RegionCommandCase):
         """A new run key lists a-0002 with other statistics: the identity changes and the row is
         named (a key-only replacement with the same statistics keeps the identity)."""
         changed = stored_k1()
-        changed["frac"] = {"n": [10, 4], "above": [1, 1]}
+        changed["frac"] = {"n": [10, 4], "satisfying": [1, 1]}
 
         def replace_row():
             (self.store / "runs" / K1 / "record.json").unlink()

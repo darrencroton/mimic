@@ -108,7 +108,7 @@ CODE_TABLE = (
         "reduction.py",
         (REDUCER_SET,),
         "2964f9c111e7b15f2ed0e82a7518c0a1ff2819553983bc9164a230c39ae8e388",
-        "04b26a5a537ee064ef4d2541a9d4613563dc956e68eabef20f0a40b054670b3b",
+        "3442d0bb83a24b25ce61c958410be672917df9b08a1ce6e971e8f1eb69ced3a3",
     ),
     CodeFile(
         f"{_BENCH}/statistics.py",
@@ -136,7 +136,7 @@ CODE_TABLE = (
         "extensions.py",
         (REDUCER_SET,),
         "ac22585be1bcbe87bdc556fb27cdf75895041d0e6217de40487835f659778e34",
-        "6aa4738481786c75fe302d91470ebe442377087f02d429cad3b0badee19f108d",
+        "e32c92bf348140d548d428d6d0259d39efc6f51eb90e0fd4b9c34eddafb75cda",
     ),
     CodeFile(
         "plot/mimic-plot/hdf5_reader.py",

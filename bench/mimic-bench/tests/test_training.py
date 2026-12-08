@@ -2,7 +2,7 @@
 variance floor, support screening, run identities and exclusions, and the training identity.
 
 The fixture is ``test_target_kinds``' repository (every built-in statistic kind, and the outside
-kind ``fraction_above`` with its two extension files) and a store written here
+kind ``selection_fraction`` with its two extension files) and a store written here
 (:func:`common.write_store_design`, :func:`common.write_store_run`) for design sets ``a`` (4 rows)
 and ``b`` (2 rows):
 
@@ -511,7 +511,7 @@ class TestColumns(HandStoreCase):
         _, v = self.value("dens", "snap004")
         self.assertNotAlmostEqual(v, LOG10E2 * 14.5 / 0.7**2)
 
-    def test_fraction_above_from_its_extension_file(self):
+    def test_selection_fraction_from_its_extension_file(self):
         """K0 snapshot 4: 3 / 10 = 0.3 with 0.3 x 0.7 / 10 = 0.021; snapshot 3: 0 / 4 = 0 with a
         zero variance, floored to 1e-10. K1: 5 / 10 = 0.5 with 0.025; 4 / 4 = 1, floored."""
         assert_approx(self.value("frac", "snap004"), [0.3, 0.021])
@@ -519,13 +519,13 @@ class TestColumns(HandStoreCase):
         assert_approx(self.value("frac", "snap004", row=2), [0.5, 0.025])
         assert_approx(self.value("frac", "snap003", row=2), [1.0, VARIANCE_FLOOR])
         self.assertEqual(
-            self.spec.registry.entry("column transform", "fraction_above").source, COLUMNS_FILE
+            self.spec.registry.entry("column transform", "selection_fraction").source, COLUMNS_FILE
         )
 
-    def test_fraction_above_with_no_galaxies_has_no_value(self):
-        """N = 0: no fraction (NaN); the binomial variance's N is floored at 1."""
+    def test_selection_fraction_with_no_galaxies_has_no_value(self):
+        """n = 0: no fraction (NaN); 2 of 4: 0.5 with 0.5 x 0.5 / 4 = 0.0625."""
         statistic = self.spec.statistics[-1]
-        columns = statistic_columns_of(self.spec, statistic, {"n": [0, 4], "above": [0, 2]})
+        columns = statistic_columns_of(self.spec, statistic, {"n": [0, 4], "satisfying": [0, 2]})
         self.assertTrue(math.isnan(columns[0].y))
         assert_approx([columns[1].y, columns[1].variance], [0.5, 0.0625])
 
@@ -583,7 +583,7 @@ class TestTransformContract(TargetCase):
     """The core's checks of a column transform's answer."""
 
     def bad_transform_spec(self, body: str, counts: str | None = None):
-        """The fixture spec with ``fraction_above`` and a test transform file answering
+        """The fixture spec with ``selection_fraction`` and a test transform file answering
         ``body`` (a return expression over ``target_columns``), with a ``counts`` method answering
         ``counts`` when given."""
         method = (
@@ -602,7 +602,7 @@ class TestTransformContract(TargetCase):
             f"        return {body}\n"
             f"{method}"
             "def register(registry):\n"
-            "    registry.register_column_transform('fraction_above', Bad())\n"
+            "    registry.register_column_transform('selection_fraction', Bad())\n"
         )
         relative = self.write_extension("ext/bad_columns.py", text)
         raw = fixture_spec_raw()
@@ -613,7 +613,7 @@ class TestTransformContract(TargetCase):
     def answer(self, body: str):
         spec = self.bad_transform_spec(body)
         statistic = spec.statistics[-1]
-        return statistic_columns_of(spec, statistic, {"n": [10, 4], "above": [3, 0]})
+        return statistic_columns_of(spec, statistic, {"n": [10, 4], "satisfying": [3, 0]})
 
     def test_known_good_the_target_columns_with_values_pass(self):
         columns = self.answer("[column_of(c, 0.5, 0.01) for c in target_columns]")
@@ -648,7 +648,7 @@ class TestTransformContract(TargetCase):
         """A transform's counts are checked as its columns are: one non-negative number or NaN
         per target column; a transform without ``counts`` has none."""
         good = "[column_of(c, 0.5, 0.01) for c in target_columns]"
-        stored = {"n": [10, 4], "above": [3, 0]}
+        stored = {"n": [10, 4], "satisfying": [3, 0]}
         for counts in ("[10, float('nan')]", "[np.int64(10), float('nan')]"):
             spec = self.bad_transform_spec(good, counts)
             with self.subTest(counts=counts):
@@ -665,11 +665,11 @@ class TestTransformContract(TargetCase):
         ):
             spec = self.bad_transform_spec(good, counts)
             with self.subTest(counts=counts):
-                with self.assertRaisesRegex(ExtensionError, f"fraction_above.*{fragment}"):
+                with self.assertRaisesRegex(ExtensionError, f"selection_fraction.*{fragment}"):
                     training._statistic_counts(spec, spec.statistics[-1], stored)
 
     def test_known_bad_a_kind_without_a_transform_is_refused_naming_the_statistic(self):
-        """fraction_above without its columns file has no transform: training refuses it."""
+        """selection_fraction without its columns file has no transform: training refuses it."""
         raw = fixture_spec_raw()
         raw["extensions"] = [FRACTION_FILE]
         raw["statistics"].append(fraction_statistic())
@@ -689,7 +689,9 @@ class TestTransformContract(TargetCase):
 
         fit = load_fit_definition(path, spec)
         observed = [o.column.label for o in fit.observed("frac")]
-        columns = statistic_columns_of(spec, spec.statistics[-1], {"n": [1, 1], "above": [0, 1]})
+        columns = statistic_columns_of(
+            spec, spec.statistics[-1], {"n": [1, 1], "satisfying": [0, 1]}
+        )
         self.assertEqual(observed, [c.label for c in columns])
 
 
@@ -716,7 +718,7 @@ class TestIdentity(HandStoreCase):
         self.assertNotEqual(self.data().identity, before)
 
     def test_a_transform_extension_file_changes_the_training_identity_only(self):
-        """Editing fraction_above_columns.py's bytes changes the training identity, not the
+        """Editing selection_fraction_columns.py's bytes changes the training identity, not the
         reducer-set identity (the file registers no statistic kind)."""
         before = self.data().identity
         path = self.root / COLUMNS_FILE
@@ -981,8 +983,10 @@ UNCHANGED_RUNS = [
 """The runs of :class:`TestStaleRuns`' unchanged store, recorded from the code before the
 stale-run rule: the planned key of each row of set ``a``."""
 
-UNCHANGED_IDENTITY = "bcfaf158b9c849b0070c2c0ff1028a543cbebca95e69c717dd8e1e4dc454f60a"
-"""The training identity the code before the stale-run rule gave on that store."""
+UNCHANGED_IDENTITY = "e9ea172fbc204573cd6a6da3a402ce3709f877825b6d6d2aa67a4674302fb2fa"
+"""The training identity the code before the stale-run rule gave on that store, re-recorded when
+the fraction statistic's two extension files were replaced: the reducer-set identity hashes the
+kind's file and the training identity the columns file, so an edit to either moves it."""
 
 UNCHANGED_X_FIRST_ROW = [
     0.6504268515855074,

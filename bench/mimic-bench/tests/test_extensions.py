@@ -1,6 +1,6 @@
 """The extension points: the registry, the extension loader, the units boundary, an outside kind.
 
-The outside-kind control is ``tests/extensions/fraction_above.py``, a statistic kind defined
+The outside-kind control is ``specs/extensions/selection_fraction.py``, a statistic kind defined
 outside ``mimic_bench`` (its definition a frozen dataclass under ``from __future__ import
 annotations``). A spec listing it in ``extensions`` is loaded against the fixture repository of
 ``test_reduction`` (the file copied in at its repository path) and reduced on that module's
@@ -15,6 +15,7 @@ import contextlib
 import hashlib
 import io
 import json
+import math
 import os
 import shutil
 import sys
@@ -43,6 +44,7 @@ from common import (  # noqa: E402
     write_synthetic_output,
 )
 from fixtures import (  # noqa: E402
+    COLUMNS_FILE,
     FRACTION_FILE,
     RUN,
     SNAP2,
@@ -262,14 +264,14 @@ class TestLoader(FixtureCase):
     """A spec's ``extensions``: the outside kind loads; each bad file is refused."""
 
     def test_the_outside_kind_loads_with_its_keys_validated_by_the_kind(self):
-        """Known-good: fraction_above parsed by its own frozen dataclass; module unloaded."""
+        """Known-good: selection_fraction parsed by its own frozen dataclass; module unloaded."""
         before = {name for name in sys.modules if name.startswith("_mimic_bench_extension_")}
         spec = self.load(with_fraction(fixture_spec_raw()))
         statistic = spec.statistics[-1]
-        self.assertEqual((statistic.kind, statistic.snapshots), ("fraction_above", (4, 3)))
+        self.assertEqual((statistic.kind, statistic.snapshots), ("selection_fraction", (4, 3)))
         self.assertEqual(statistic.redshifts, (0.0, 0.25))
-        self.assertEqual(statistic.definition.threshold, 0.5)
-        self.assertEqual(type(statistic.definition).__name__, "FractionAboveDefinition")
+        self.assertEqual(statistic.definition.satisfy, ({"property": "Type", "above": 0.5},))
+        self.assertEqual(type(statistic.definition).__name__, "SelectionFractionDefinition")
         self.assertEqual(statistic.needs, TargetNeeds("snapshots", "linear", "one_per_column"))
         self.assertIsNone(statistic.target)
         self.assertEqual(spec.extensions, (FRACTION_FILE,))
@@ -277,28 +279,33 @@ class TestLoader(FixtureCase):
         self.assertEqual(spec.extension_hashes, ((FRACTION_FILE, digest),))
         hash(spec.extension_hashes)  # a tuple of pairs: the frozen spec holds no mutable map
         self.assertEqual(
-            spec.registry.entry(STATISTIC_KIND, "fraction_above").source, FRACTION_FILE
+            spec.registry.entry(STATISTIC_KIND, "selection_fraction").source, FRACTION_FILE
         )
         after = {name for name in sys.modules if name.startswith("_mimic_bench_extension_")}
         self.assertEqual(after, before)
         with self.assertRaises(dataclass_errors()):
-            statistic.definition.threshold = 1.0
+            statistic.definition.satisfy = ()
 
     def test_the_kinds_own_refusals(self):
-        """Known-bad: an unknown key, a missing threshold and a non-number threshold."""
-        raw = with_fraction(fixture_spec_raw(), bins={"edges": [0, 1]})
-        self.assert_spec_refused(raw, "statistics[5].bins:")
-        raw = with_fraction(fixture_spec_raw())
-        del raw["statistics"][-1]["threshold"]
-        self.assert_spec_refused(raw, "statistics[5].threshold:")
-        raw = with_fraction(fixture_spec_raw(), threshold="high")
-        self.assert_spec_refused(raw, "statistics[5].threshold", "'high'")
+        """Known-bad, each naming the dotted key: an unknown key, an empty satisfy, a clause
+        outside the select grammar (refused through the context's selection), bins without a
+        property, and a binned fraction at two snapshots."""
+        cases = [
+            ({"threshold": 0.5}, "statistics[5].threshold:"),
+            ({"satisfy": []}, "statistics[5].satisfy:"),
+            ({"satisfy": [{"property": "Type"}]}, "statistics[5].satisfy[0].in:"),
+            ({"bins": {"edges": [0, 1]}}, "statistics[5].property:"),
+            ({"property": "MassField", "bins": {"edges": [9, 10]}}, "statistics[5].snapshots"),
+        ]
+        for changes, key in cases:
+            with self.subTest(changes=changes):
+                self.assert_spec_refused(with_fraction(fixture_spec_raw(), **changes), key)
 
     def test_an_unknown_kind_is_refused_naming_the_registered_ones(self):
-        """Known-bad: without the extension file, fraction_above is not a kind of this spec."""
+        """Known-bad: without the extension file, selection_fraction is not a kind of this spec."""
         raw = with_fraction(fixture_spec_raw())
         del raw["extensions"]
-        self.assert_spec_refused(raw, "statistics[5].kind", "'fraction_above'")
+        self.assert_spec_refused(raw, "statistics[5].kind", "'selection_fraction'")
 
     def test_a_path_spelled_in_another_case_is_refused(self):
         """Known-bad: ``EXT/Fraction.py`` for ``ext/fraction.py``. The recorded source, and so the
@@ -359,7 +366,7 @@ class TestLoader(FixtureCase):
             "ext/memory_parse.py",
             FRACTION_SOURCE.read_text()
             + "def _full(self, entry, ctx):\n    raise MemoryError('full')\n"
-            + "FractionAbove.parse = _full\n",
+            + "SelectionFraction.parse = _full\n",
         )
         raw = with_fraction(fixture_spec_raw())
         raw["extensions"] = [relative]
@@ -463,7 +470,7 @@ class TestLoader(FixtureCase):
     def test_a_file_registering_a_builtin_name_or_listed_twice(self):
         """A duplicate of a built-in's name, and one file listed twice, are refused."""
         text = FRACTION_SOURCE.read_text().replace(
-            'KIND_NAME = "fraction_above"', 'KIND_NAME = "density"'
+            'KIND_NAME = "selection_fraction"', 'KIND_NAME = "density"'
         )
         self.write_extension("ext/density.py", text)
         raw = with_fraction(fixture_spec_raw())
@@ -475,7 +482,7 @@ class TestLoader(FixtureCase):
         self.assert_extension_refused(raw, "extensions[1]", FRACTION_FILE)
 
     def broken_kind(self, name: str, patch: str) -> dict:
-        """A spec using a test-local copy of fraction_above with ``patch`` appended (a method
+        """A spec using a test-local copy of selection_fraction with ``patch`` appended (a method
         replaced on its class before ``register`` runs)."""
         relative = self.write_extension(f"ext/{name}.py", FRACTION_SOURCE.read_text() + patch)
         raw = with_fraction(fixture_spec_raw())
@@ -487,50 +494,50 @@ class TestLoader(FixtureCase):
         statistic, the kind and the file that registered it."""
         cases = {
             "snapshots empty": (
-                "FractionAbove.snapshots = lambda self, d: ()\n",
+                "SelectionFraction.snapshots = lambda self, d: ()\n",
                 "snapshots()",
             ),
             "snapshots repeated": (
-                "FractionAbove.snapshots = lambda self, d: (4, 4)\n",
+                "SelectionFraction.snapshots = lambda self, d: (4, 4)\n",
                 "snapshots()",
                 "(4, 4)",
             ),
             "snapshot out of range": (
-                "FractionAbove.snapshots = lambda self, d: (5,)\n",
+                "SelectionFraction.snapshots = lambda self, d: (5,)\n",
                 "snapshots()",
                 "(5,)",
             ),
             "properties empty": (
-                "FractionAbove.properties = lambda self, d: ()\n",
+                "SelectionFraction.properties = lambda self, d: ()\n",
                 "properties()",
             ),
             "raw_units not strings": (
-                "FractionAbove.raw_units = lambda self, d: (1,)\n",
+                "SelectionFraction.raw_units = lambda self, d: (1,)\n",
                 "raw_units()",
                 "(1,)",
             ),
             "edges not increasing": (
-                "FractionAbove.declared_edges = lambda self, d: (1.0, 0.0)\n",
+                "SelectionFraction.declared_edges = lambda self, d: (1.0, 0.0)\n",
                 "declared_edges()",
                 "(1.0, 0.0)",
             ),
             "needs not TargetNeeds": (
-                "FractionAbove.target_needs = lambda self, d: 'snapshots'\n",
+                "SelectionFraction.target_needs = lambda self, d: 'snapshots'\n",
                 "target_needs()",
                 "'snapshots'",
             ),
             "bins without edges": (
-                "FractionAbove.target_needs = lambda self, d: TargetNeeds('bins', 'linear', "
+                "SelectionFraction.target_needs = lambda self, d: TargetNeeds('bins', 'linear', "
                 "'one_per_column')\n",
                 "target_needs()",
                 "declared_edges()",
             ),
             "identity not JSON-able": (
-                "FractionAbove.identity = lambda self, d: {'x': object()}\n",
+                "SelectionFraction.identity = lambda self, d: {'x': object()}\n",
                 "identity()",
             ),
             "identity not finite": (
-                "FractionAbove.identity = lambda self, d: {'x': float('nan')}\n",
+                "SelectionFraction.identity = lambda self, d: {'x': float('nan')}\n",
                 "identity()",
             ),
         }
@@ -539,7 +546,7 @@ class TestLoader(FixtureCase):
                 raw = self.broken_kind(f"broken{index}", patch)
                 self.assert_extension_refused(
                     raw,
-                    "statistics[5]: statistic kind 'fraction_above'",
+                    "statistics[5]: statistic kind 'selection_fraction'",
                     f"(ext/broken{index}.py)",
                     *keys,
                 )
@@ -550,22 +557,22 @@ class TestLoader(FixtureCase):
         passes unchanged (a CalibrationSpecError)."""
         cases = {
             "parse": (
-                "FractionAbove.parse = lambda self, e, c: {}['missing']\n",
+                "SelectionFraction.parse = lambda self, e, c: {}['missing']\n",
                 "parse()",
                 "KeyError",
             ),
             "properties": (
-                "FractionAbove.properties = lambda self, d: 1 / 0\n",
+                "SelectionFraction.properties = lambda self, d: 1 / 0\n",
                 "properties()",
                 "ZeroDivisionError",
             ),
             "parse exits": (
-                "import sys\nFractionAbove.parse = lambda self, e, c: sys.exit(0)\n",
+                "import sys\nSelectionFraction.parse = lambda self, e, c: sys.exit(0)\n",
                 "parse()",
                 "SystemExit",
             ),
             "needs": (
-                "FractionAbove.target_needs = lambda self, d: TargetNeeds('snapshots', 'ln', "
+                "SelectionFraction.target_needs = lambda self, d: TargetNeeds('snapshots', 'ln', "
                 "'one_per_column')\n",
                 "target_needs()",
                 "TargetNeeds.value_scale",
@@ -577,14 +584,14 @@ class TestLoader(FixtureCase):
                 raw = self.broken_kind(name, patch)
                 self.assert_extension_refused(
                     raw,
-                    "statistics[5]: statistic kind 'fraction_above'",
+                    "statistics[5]: statistic kind 'selection_fraction'",
                     f"ext/{name}.py",
                     *keys,
                 )
         raw = self.broken_kind(
-            "refusing", "FractionAbove.parse = lambda self, e, c: c.refuse('threshold', 'no')\n"
+            "refusing", "SelectionFraction.parse = lambda self, e, c: c.refuse('satisfy', 'no')\n"
         )
-        self.assert_spec_refused(raw, "statistics[5].threshold: no")
+        self.assert_spec_refused(raw, "statistics[5].satisfy: no")
 
     def test_an_exception_in_a_target_kinds_parse_is_an_extension_error(self):
         """Known-bad: a test-local target kind whose parse raises, naming its file."""
@@ -641,7 +648,7 @@ class TestLoader(FixtureCase):
         source, digest = load_extension_file(registry, self.root, FRACTION_FILE)
         self.assertEqual(source, FRACTION_FILE)
         self.assertEqual(digest, hashlib.sha256(FRACTION_SOURCE.read_bytes()).hexdigest())
-        self.assertEqual(registry.names(STATISTIC_KIND), ("fraction_above",))
+        self.assertEqual(registry.names(STATISTIC_KIND), ("selection_fraction",))
 
 
 def dataclass_errors():
@@ -658,8 +665,8 @@ class TestPerLoadRegistry(FixtureCase):
         raw = with_fraction(fixture_spec_raw())
         first, second = self.load(raw), self.load(raw)
         self.assertIsNot(first.registry, second.registry)
-        kind_one = first.registry.statistic_kind("fraction_above")
-        kind_two = second.registry.statistic_kind("fraction_above")
+        kind_one = first.registry.statistic_kind("selection_fraction")
+        kind_two = second.registry.statistic_kind("selection_fraction")
         self.assertIsNot(kind_one, kind_two)
         self.assertIsNot(type(kind_one), type(kind_two))
         # A registration into one is not seen by the other.
@@ -674,14 +681,14 @@ class TestPerLoadRegistry(FixtureCase):
     def test_a_spec_not_listing_the_file_cannot_use_the_kind_after_another_loaded_it(self):
         self.load(with_fraction(fixture_spec_raw()))
         plain = self.load(fixture_spec_raw())
-        self.assertFalse(plain.registry.has(STATISTIC_KIND, "fraction_above"))
+        self.assertFalse(plain.registry.has(STATISTIC_KIND, "selection_fraction"))
         raw = with_fraction(fixture_spec_raw())
         del raw["extensions"]
-        self.assert_spec_refused(raw, "statistics[5].kind", "'fraction_above'")
+        self.assert_spec_refused(raw, "statistics[5].kind", "'selection_fraction'")
 
 
 class TestOutsideKindReduction(FixtureCase):
-    """fraction_above reduced on test_reduction's synthetic output, through the registry."""
+    """selection_fraction reduced on test_reduction's synthetic output, through the registry."""
 
     def test_counts_of_a_dimensionless_property_passed_unconverted(self):
         """Known-good: Type above 0.5. Snapshot 4's types 0, 1, 2, 0, 0, 1: 3 of 6 above;
@@ -691,23 +698,45 @@ class TestOutsideKindReduction(FixtureCase):
         output, info = self.output()
         result = reduce_run(spec, output, info).statistics["frac"]
         self.assertEqual(result["n"].tolist(), [6, 2])
-        self.assertEqual(result["above"].tolist(), [3, 1])
-        self.assertEqual((result["unit_label"], result["units"]), ("none", "none"))
+        self.assertEqual(result["satisfying"].tolist(), [3, 1])
+        self.assertEqual((result["unit_labels"], result["units"]), ({"Type": "none"},) * 2)
         self.assertEqual(result["snapshots"], [4, 3])
         # The other statistics are unchanged by the extension (the mass function counts).
         self.assertEqual(
             reduce_run(spec, output, info).statistics["mf"]["counts"].tolist(), [2, 1, 1]
         )
 
-    def test_a_galaxy_at_the_threshold_is_excluded(self):
-        """Known-good, pinning the strict >: Type above 1.0. Snapshot 4's types 0, 1, 2, 0, 0, 1
-        hold two galaxies equal to 1, excluded: 1 above of 6 (2 equal would make 3 with >=);
-        snapshot 3's types 0, 1: 0 above of 2 (1 with >=)."""
-        spec = self.load(with_fraction(fixture_spec_raw(), threshold=1.0))
+    def test_a_binned_fraction_after_select_with_its_binomial_columns(self):
+        """Known-good: at snapshot 4, centrals and satellites (``select`` drops the Type 2 galaxy
+        at log M 9.15) in bins [9.0, 9.2), [9.2, 9.3), [9.3, 9.4] of log10 MassField (h-free
+        Msun), satisfying RateField / MassField below 1e-9 /yr. Bin 0 holds log M 9.05 (rate 1,
+        sSFR 8.9e-10: satisfies) and 9.105 (rate 2, sSFR 1.6e-9: does not): 1 of 2, variance
+        0.5 x 0.5 / 2 = 0.125. Bin 1 holds 9.25 (rate 3, 1.7e-9): 0 of 1, variance 0. Bin 2 is
+        empty: no value. Unconverted (1e10 Msun/h) no sSFR would be below 1e-9."""
+        destination = self.root / COLUMNS_FILE
+        shutil.copyfile(REPO_ROOT / COLUMNS_FILE, destination)
+        quiescent = {"ratio": ["RateField", "MassField"], "below": 1e-9}
+        raw = with_fraction(
+            fixture_spec_raw(),
+            satisfy=[quiescent],
+            property="MassField",
+            bins={"edges": [9.0, 9.2, 9.3, 9.4]},
+            snapshots=[4],
+            select=[{"property": "Type", "in": [0, 1]}],
+        )
+        raw["extensions"].append(COLUMNS_FILE)
+        spec = self.load(raw)
         output, info = self.output()
         result = reduce_run(spec, output, info).statistics["frac"]
-        self.assertEqual((result["n"].tolist(), result["above"].tolist()), ([6, 2], [1, 0]))
-        self.assertNotEqual(result["above"].tolist(), [3, 1])
+        self.assertEqual(
+            (result["n"].tolist(), result["satisfying"].tolist()), ([2, 1, 0], [1, 0, 0])
+        )
+        statistic = spec.statistics[-1]
+        transform = spec.registry.entry(COLUMN_TRANSFORM, "selection_fraction").component
+        columns = transform.columns(statistic.definition, result, target_columns(statistic))
+        values = [(column.y, column.variance) for column in columns]
+        self.assertEqual(values[:2], [(0.5, 0.125), (0.0, 0.0)])
+        self.assertTrue(math.isnan(values[2][0]))
 
     def test_mimics_dimensionless_label_is_passed_unconverted(self):
         """Known-good: Type labelled ``dimensionless``, as Mimic labels it, gives the same counts
@@ -715,26 +744,26 @@ class TestOutsideKindReduction(FixtureCase):
         spec = self.load(with_fraction(fixture_spec_raw()))
         output, info = self.output(units={**UNITS, "Type": "dimensionless"})
         result = reduce_run(spec, output, info).statistics["frac"]
-        self.assertEqual((result["n"].tolist(), result["above"].tolist()), ([6, 2], [3, 1]))
-        self.assertEqual(result["units"], "dimensionless")
+        self.assertEqual((result["n"].tolist(), result["satisfying"].tolist()), ([6, 2], [3, 1]))
+        self.assertEqual(result["units"], {"Type": "dimensionless"})
 
     def test_counts_of_a_mass_converted_to_h_free_msun(self):
         """Known-good: MassField (1e10 Msun/h, converted to Msun) above 10^9.1 Msun at snapshot 4:
         log10 masses 9.05, 9.105, 9.15, 9.25, zero and 8.5 give 3 above of 6. Unconverted (in
         1e10 Msun/h) every value would be below 10^9.1, giving 0."""
-        threshold = 10**9.1
-        spec = self.load(
-            with_fraction(
-                fixture_spec_raw(), property="MassField", threshold=threshold, snapshots=[4]
-            )
-        )
+        satisfy = [{"property": "MassField", "above": 10**9.1}]
+        spec = self.load(with_fraction(fixture_spec_raw(), satisfy=satisfy, snapshots=[4]))
         output, info = self.output()
         result = reduce_run(spec, output, info).statistics["frac"]
-        self.assertEqual((result["n"].tolist(), result["above"].tolist()), ([6], [3]))
-        self.assertEqual((result["unit_label"], result["units"]), ("1e10 Msun/h", "Msun"))
+        self.assertEqual((result["n"].tolist(), result["satisfying"].tolist()), ([6], [3]))
+        self.assertEqual(
+            (result["unit_labels"], result["units"]),
+            ({"MassField": "1e10 Msun/h"}, {"MassField": "Msun"}),
+        )
 
     def test_a_label_neither_converted_nor_listed_is_refused(self):
-        """Known-bad: Type labelled as a position (Mpc/h), which fraction_above does not list."""
+        """Known-bad: Type labelled as a position (Mpc/h), which selection_fraction does not
+        list."""
         spec = self.load(with_fraction(fixture_spec_raw(), snapshots=[4]))
         output, info = self.output(units={**UNITS, "Type": "Mpc/h"})
         with self.assertRaises(ReductionError) as caught:
@@ -788,9 +817,9 @@ class TestKindFaultsAtReduction(FixtureCase):
 
     def test_an_exception_from_reduce(self):
         message = self.reduce_with(
-            "divides", "FractionAbove.reduce = lambda self, d, f, c: 1 / 0\n"
+            "divides", "SelectionFraction.reduce = lambda self, d, f, c: 1 / 0\n"
         )
-        for fragment in ("'frac'", "statistic kind 'fraction_above'", "ZeroDivisionError"):
+        for fragment in ("'frac'", "statistic kind 'selection_fraction'", "ZeroDivisionError"):
             self.assertIn(fragment, message)
 
     def test_an_in_place_change_of_a_field(self):
@@ -799,20 +828,20 @@ class TestKindFaultsAtReduction(FixtureCase):
             "def _bump(self, d, fields, ctx):\n"
             "    fields[4]['Type'].values[:] += 1\n"
             "    return {}\n"
-            "FractionAbove.reduce = _bump\n"
+            "SelectionFraction.reduce = _bump\n"
         )
         message = self.reduce_with("bumps", patch)
         self.assertIn("ValueError", message)
 
     def test_a_result_that_is_not_a_mapping_or_not_json(self):
         cases = {
-            "list": ("FractionAbove.reduce = lambda self, d, f, c: [1]\n", "mapping"),
+            "list": ("SelectionFraction.reduce = lambda self, d, f, c: [1]\n", "mapping"),
             "infinity": (
-                "FractionAbove.reduce = lambda self, d, f, c: {'x': float('inf')}\n",
+                "SelectionFraction.reduce = lambda self, d, f, c: {'x': float('inf')}\n",
                 "JSON",
             ),
             "object": (
-                "FractionAbove.reduce = lambda self, d, f, c: {'x': object()}\n",
+                "SelectionFraction.reduce = lambda self, d, f, c: {'x': object()}\n",
                 "JSON",
             ),
         }
@@ -827,7 +856,7 @@ class TestKindFaultsAtReduction(FixtureCase):
         relative = self.write_extension(
             "ext/nan.py",
             FRACTION_SOURCE.read_text()
-            + "FractionAbove.reduce = lambda self, d, f, c: {'x': float('nan')}\n",
+            + "SelectionFraction.reduce = lambda self, d, f, c: {'x': float('nan')}\n",
         )
         raw = with_fraction(fixture_spec_raw())
         raw["extensions"] = [relative]
@@ -839,9 +868,9 @@ class TestKindFaultsAtReduction(FixtureCase):
         """Known-bad: sys.exit(0) in reduce is the kind's fault, a failed reduction."""
         message = self.reduce_with(
             "exits_in_reduce",
-            "import sys\nFractionAbove.reduce = lambda self, d, f, c: sys.exit(0)\n",
+            "import sys\nSelectionFraction.reduce = lambda self, d, f, c: sys.exit(0)\n",
         )
-        self.assertIn("'fraction_above'", message)
+        self.assertIn("'selection_fraction'", message)
         self.assertIn("SystemExit", message)
 
     def test_a_memory_error_from_reduce_propagates(self):
@@ -850,7 +879,7 @@ class TestKindFaultsAtReduction(FixtureCase):
             "ext/memory.py",
             FRACTION_SOURCE.read_text()
             + "def _full(self, d, f, c):\n    raise MemoryError('full')\n"
-            + "FractionAbove.reduce = _full\n",
+            + "SelectionFraction.reduce = _full\n",
         )
         raw = with_fraction(fixture_spec_raw())
         raw["extensions"] = [relative]
@@ -999,11 +1028,14 @@ class TestIdentity(FixtureCase):
                 self.assertEqual(set(entry), core)
                 self.assertEqual(entry["volume"], volume)
         by_name = {entry["name"]: entry for entry in definition["statistics"]}
-        self.assertEqual(by_name["frac"]["raw_units"], ["dimensionless", "none"])
-        self.assertEqual(by_name["frac"]["kind"], "fraction_above")
+        self.assertEqual(
+            by_name["frac"]["raw_units"], ["dimensionless", "none", "km/s", "particles"]
+        )
+        self.assertEqual(by_name["frac"]["kind"], "selection_fraction")
         self.assertIsNone(by_name["frac"]["edges"])
         self.assertEqual(
-            by_name["frac"]["identity"], {"property": "Type", "threshold": 0.5, "snapshots": [4, 3]}
+            by_name["frac"]["identity"],
+            {"satisfy": [{"property": "Type", "above": 0.5}], "property": None},
         )
         self.assertEqual(by_name["mf_model"]["edges"], [9.0, 9.1, 9.2, 9.3])
         self.assertEqual(by_name["mf"]["raw_units"], [])
@@ -1011,27 +1043,17 @@ class TestIdentity(FixtureCase):
         self.assertEqual(by_name["mf_model"]["snapshots"], [4])
 
     def test_a_kind_whose_identity_omits_its_snapshots_is_still_keyed_by_them(self):
-        """The fraction kind with ``snapshots`` left out of its own ``identity()``: two specs
+        """The fraction kind leaves ``snapshots`` out of its own ``identity()``: two specs
         differing only in the statistic's snapshots give the same kind identity (the known-bad
         the core guards against: alone, it would reduce other snapshots under one identity), but
         the core's ``snapshots`` field differs, and so does the reducer-set identity (known-good).
         """
-        source = FRACTION_SOURCE.read_text()
-        keyed = (
-            '"threshold": definition.threshold,\n'
-            '            "snapshots": list(definition.snapshots),\n'
-        )
-        self.assertEqual(source.count(keyed), 1)
-        unkeyed = source.replace(keyed, '"threshold": definition.threshold,\n')
-        relative = self.write_extension("ext/fraction_unkeyed.py", unkeyed)
         entries, identities = [], []
         for snapshots in ([4, 3], [4]):
-            raw = with_fraction(fixture_spec_raw(), snapshots=snapshots)
-            raw["extensions"] = [relative]
-            spec = self.load(raw)
+            spec = self.load(with_fraction(fixture_spec_raw(), snapshots=snapshots))
             entries.append(reducer_set_definition(spec)["statistics"][-1])
             identities.append(self.identity(spec))
-        self.assertEqual(entries[0]["identity"], {"property": "Type", "threshold": 0.5})
+        self.assertNotIn("snapshots", entries[0]["identity"])
         self.assertEqual(entries[0]["identity"], entries[1]["identity"])
         self.assertEqual([entry["snapshots"] for entry in entries], [[4, 3], [4]])
         self.assertNotEqual(identities[0], identities[1])
@@ -1151,9 +1173,9 @@ class TestTargets(FixtureCase):
 
     def test_a_table_target_refuses_object_rows_for_snapshot_columns(self):
         """The table target is driven by the needs: snapshots with objects cannot be served."""
-        text = FRACTION_SOURCE.read_text().replace(
-            'TargetNeeds("snapshots", "linear", "one_per_column")',
-            'TargetNeeds("snapshots", "linear", "objects")',
+        text = FRACTION_SOURCE.read_text() + (
+            "SelectionFraction.target_needs = "
+            "lambda self, d: TargetNeeds('snapshots', 'linear', 'objects')\n"
         )
         relative = self.write_extension("ext/objects.py", text)
         raw = with_fraction(fixture_spec_raw())
@@ -1317,7 +1339,8 @@ class TestRunCommand(unittest.TestCase):
         return status, out.getvalue(), err.getvalue(), root
 
     def test_the_outside_kind_is_reduced_into_the_store(self):
-        """Known-good: the fake run's Type at snapshot 63, its fraction above 0.5 stored."""
+        """Known-good: the fake run's Type at snapshot 63, its fraction with Type above 0.5
+        stored."""
         raw = raw_mini_spec()
         raw["extensions"] = [FRACTION_FILE]
         raw["statistics"].append(fraction_statistic(snapshots=[63]))
@@ -1329,11 +1352,11 @@ class TestRunCommand(unittest.TestCase):
             document = json.loads(path.read_text())
             frac = document["statistics"]["frac"]
             self.assertEqual(frac["n"], [400])
-            self.assertTrue(0 < frac["above"][0] < 400)
+            self.assertTrue(0 < frac["satisfying"][0] < 400)
             self.assertIn(f"extension:{FRACTION_FILE}", document["code"])
 
     def test_a_kind_that_raises_is_a_failed_reduction_then_skipped(self):
-        """Known-bad: a test-local fraction_above whose reduce raises. The run verifies, its
+        """Known-bad: a test-local selection_fraction whose reduce raises. The run verifies, its
         reduction fails (exit 2, the attempt failed with failed_reduction the identity); a second
         command skips the failed key (exit 2)."""
         raw = raw_mini_spec()
@@ -1342,7 +1365,7 @@ class TestRunCommand(unittest.TestCase):
         relative = "ext/raising_reduce.py"
         (root / "ext").mkdir()
         (root / relative).write_text(
-            FRACTION_SOURCE.read_text() + "FractionAbove.reduce = lambda self, d, f, c: 1 / 0\n"
+            FRACTION_SOURCE.read_text() + "SelectionFraction.reduce = lambda self, d, f, c: 1 / 0\n"
         )
         raw["extensions"] = [relative]
         raw["statistics"].append(fraction_statistic(snapshots=[63]))
@@ -1360,7 +1383,7 @@ class TestRunCommand(unittest.TestCase):
             self.assertEqual(attempt["status"], "failed")
             self.assertEqual(attempt["failed_reduction"], identity)
             failure = record["reduction_failures"][identity]
-            self.assertIn("'fraction_above'", failure)
+            self.assertIn("'selection_fraction'", failure)
             self.assertIn("ZeroDivisionError", failure)
         status, out, err, _ = self.command(raw, root)
         self.assertEqual(status, 2, out + err)

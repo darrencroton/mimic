@@ -39,6 +39,7 @@ from fixtures import (  # noqa: E402
 )
 from mimic_bench.calibration_spec import (  # noqa: E402
     HELD_BY_RANGES,
+    HELD_BY_SPEC,
     HELD_NO_SUBSTEPS,
     HELD_NOT_RANGED,
     HELD_SWITCH,
@@ -138,6 +139,25 @@ class TestKnownGood(LoaderCase):
         self.assertEqual((gamma.range, gamma.scale, gamma.default), ((0.0, 0.6), "linear", 0.0))
         self.assertEqual([(p.name, p.default) for p in parameters.held], [("Beta", 3.0)])
         self.assertEqual(parameters.overrides, (Override("Alpha", (0.02, 0.2), None),))
+
+    def test_an_override_can_hold_a_searched_parameter(self):
+        """Gamma held by the spec leaves the searched list and the design and is held at its
+        template value, in template order between Beta (held by the ranges) and the switches."""
+        raw = good_spec()
+        raw["parameters"]["overrides"].append({"name": "Gamma", "searched": False})
+        spec = self.load(raw)
+        self.assertEqual([p.name for p in spec.parameters.searched], ["Alpha"])
+        self.assertEqual([p.name for p in spec.parameters.held], ["Beta", "Gamma"])
+        self.assertEqual(
+            spec.held_fixed,
+            (
+                HeldValue("modules.parameters.Beta", 3.0, HELD_BY_RANGES),
+                HeldValue("modules.parameters.Gamma", 0.0, HELD_BY_SPEC),
+                HeldValue("modules.parameters.Mode", 2, HELD_SWITCH),
+                HeldValue("modules.parameters.Label", "some text", HELD_SWITCH),
+            ),
+        )
+        self.assertFalse(any("Gamma" in column for column in sobol_columns(spec)))
 
     def test_mass_function_with_conversions_and_witnesses(self):
         """The converted mass function: columns, conversions (table_h defaulted), witnesses."""
@@ -312,12 +332,16 @@ class TestRefusals(LoaderCase):
         self.assert_refused(raw, "parameters.overrides[0].name", "'Nope'")
 
     def test_override_validated_as_in_metadata(self):
-        """An override must leave a valid range: low < high, log above 0, default inside."""
+        """An override must leave a valid range: low < high, log above 0, default inside; a hold
+        is ``searched: false`` alone."""
         cases = [
             ({"name": "Alpha", "range": [0.2, 0.02]}, "parameters.overrides[0].range"),
             ({"name": "Gamma", "scale": "log"}, "parameters.overrides[0].scale"),
             ({"name": "Alpha", "range": [0.1, 0.2]}, "parameters.overrides[0].range"),
             ({"name": "Alpha"}, "parameters.overrides[0]:"),
+            ({"name": "Gamma", "searched": True}, "parameters.overrides[0].searched"),
+            ({"name": "Gamma", "searched": "no"}, "parameters.overrides[0].searched"),
+            ({"name": "Gamma", "searched": False, "scale": "linear"}, "overrides[0].searched"),
         ]
         for override, key in cases:
             with self.subTest(override=override):

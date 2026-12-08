@@ -1,13 +1,13 @@
 """The target kinds' observed values: the ``analytic`` kind, and the ``table`` kind's output scales.
 
-The ``analytic`` control is the outside kind ``fraction_above`` (``tests/extensions/
-fraction_above.py``) compared with the target function ``constant_fraction``, which its
-observation-side file ``tests/extensions/fraction_above_columns.py`` registers; nothing under
-``mimic_bench/`` names either. Its observed values are worked out here, as are those of a binned
-statistic whose analytic target reads its model-space centres and of a snapshot statistic whose
-function reads its redshifts. The known-bad controls: an analytic target with a table error model
-is refused through the capability check, an unregistered function is refused, and a function
-giving the wrong number of values is refused as a broken component.
+The ``analytic`` control is the shipped extension kind ``selection_fraction``
+(``specs/extensions/selection_fraction.py``) compared with the target function
+``constant_fraction``, which the test file ``tests/extensions/constant_fraction.py`` registers;
+nothing under ``mimic_bench/`` names either. Its observed values are worked out here, as are
+those of a binned statistic whose analytic target reads its model-space centres and of a
+snapshot statistic whose function reads its redshifts. The known-bad controls: an analytic target
+with a table error model is refused through the capability check, an unregistered function is
+refused, and a function giving the wrong number of values is refused as a broken component.
 
 The ``table`` kind's mapping to the output space is shown on fixture tables: a linear value goes to
 log10 (a non-positive one to NaN, counted and reported), a log10 value stays, and a log10 value
@@ -19,8 +19,8 @@ kind without it (``rowless``, the table kind's ``observed`` only) giving that co
 which a check definition keeps and reports.
 
 This module also holds the fixture the error-model and fit-definition tests share:
-:class:`TargetCase`, the fixture repository of ``test_reduction`` with both ``fraction_above``
-files and the further tables :data:`EXTRA_TABLES`.
+:class:`TargetCase`, the fixture repository of ``test_reduction`` with both ``selection_fraction``
+files, ``constant_fraction``'s and the further tables :data:`EXTRA_TABLES`.
 """
 
 import math
@@ -245,7 +245,7 @@ class TestAnalyticTarget(TargetCase):
         package = REPO_ROOT / "bench" / "mimic-bench" / "mimic_bench"
         for path in sorted(package.rglob("*.py")):
             text = path.read_text()
-            for name in ("fraction_above", "constant_fraction"):
+            for name in ("selection_fraction", "constant_fraction"):
                 self.assertNotIn(name, text, f"{path.name} names {name}")
 
 
@@ -464,7 +464,8 @@ class TestTableOutputSpace(TargetCase):
         self.assertEqual([e.value for e in fit.observed("mf")], [-2.0, -2.2, -2.5])
 
     def test_known_bad_a_log10_value_with_a_linear_output_space_is_refused(self):
-        """fraction_above's output space is linear; a log10 table value is refused, not mapped."""
+        """selection_fraction's output space is linear; a log10 table value is refused, not
+        mapped."""
         raw = fixture_spec_raw()
         raw["extensions"] = [FRACTION_FILE, COLUMNS_FILE]
         raw["statistics"].append(

@@ -59,7 +59,7 @@ import math
 import re
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any, Callable, Mapping, Sequence
 
 import h5py
 import numpy as np
@@ -394,6 +394,40 @@ def _field(
     )
 
 
+def selection_mask(
+    clauses: Sequence[Mapping[str, Any]], count: int, values: Callable[[str], np.ndarray]
+) -> np.ndarray:
+    """One boolean per galaxy: True when it satisfies every clause.
+
+    Args:
+        clauses: Canonical ``select`` clauses (:attr:`mimic_bench.calibration_spec.Statistic.
+            selection`, or a kind's own clauses parsed by its context's ``selection``).
+        count: The number of galaxies.
+        values: A property's ``count`` values by name, in the units its thresholds are in (the
+            core's conversion: a mass in Msun, ``Msun/yr`` as it is, any other label as written).
+
+    A comparison with NaN is false; a ratio is NaN, so false, where its denominator is not positive
+    or either value is not finite. No clause keeps every galaxy.
+    """
+    mask = np.ones(count, dtype=bool)
+    for clause in clauses:
+        if "ratio" in clause:
+            numerator, denominator = (values(name) for name in clause["ratio"])
+            usable = np.isfinite(numerator) & np.isfinite(denominator) & (denominator > 0)
+            subject = np.full(count, np.nan)
+            np.divide(numerator, denominator, out=subject, where=usable)
+        else:
+            subject = values(clause["property"])
+        with np.errstate(invalid="ignore"):
+            if "in" in clause:
+                mask &= np.isin(subject, clause["in"])
+            elif "above" in clause:
+                mask &= subject > clause["above"]
+            else:
+                mask &= subject < clause["below"]
+    return mask
+
+
 def _selection_mask(
     statistic: Statistic,
     galaxies: np.ndarray,
@@ -403,10 +437,7 @@ def _selection_mask(
     helpers: MimicHelpers,
 ) -> np.ndarray:
     """One boolean per galaxy of a snapshot: True when it satisfies every clause of the
-    statistic's selection, each property in converted units.
-
-    A comparison with NaN is false; a ratio is NaN, so false, where its denominator is not positive
-    or either value is not finite.
+    statistic's selection (:func:`selection_mask`), each property in converted units.
 
     Raises:
         ReductionError: Naming the property and the label, for a label that is not a mass label,
@@ -434,24 +465,7 @@ def _selection_mask(
                 )
         return _field(raw, label, SELECTION_RAW_UNITS, run, helpers, at).values
 
-    count = len(galaxies)
-    mask = np.ones(count, dtype=bool)
-    for clause in statistic.selection or ():
-        if "ratio" in clause:
-            numerator, denominator = (converted(name) for name in clause["ratio"])
-            usable = np.isfinite(numerator) & np.isfinite(denominator) & (denominator > 0)
-            subject = np.full(count, np.nan)
-            np.divide(numerator, denominator, out=subject, where=usable)
-        else:
-            subject = converted(clause["property"])
-        with np.errstate(invalid="ignore"):
-            if "in" in clause:
-                mask &= np.isin(subject, clause["in"])
-            elif "above" in clause:
-                mask &= subject > clause["above"]
-            else:
-                mask &= subject < clause["below"]
-    return mask
+    return selection_mask(statistic.selection or (), len(galaxies), converted)
 
 
 def _kind_result(result: Any) -> dict[str, Any]:

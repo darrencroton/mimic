@@ -325,6 +325,10 @@ class ParseContext(Protocol):
         """``{edges: [...]}``, at least two strictly increasing finite numbers, as a tuple. A
         table target's check of the edges against its bin centres names the key read here."""
 
+    def selection(self, value: Any, key: str) -> tuple[dict[str, Any], ...]:
+        """A non-empty list of clauses in the grammar of a statistic's ``select``, in the
+        canonical form :func:`mimic_bench.reduction.selection_mask` evaluates."""
+
 
 class StatisticKind(Protocol):
     """A statistic kind: the contract in the module docstring, attribute by attribute."""
