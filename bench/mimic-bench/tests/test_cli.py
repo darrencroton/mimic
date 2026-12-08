@@ -198,6 +198,26 @@ class TestStageErrors(unittest.TestCase):
         self.assertNotIn("Traceback", err.getvalue())
         self.assertFalse((root / "fake_mimic_runs.log").exists())
 
+    def test_an_interruption_exits_2_with_a_message_for_every_command(self):
+        """Ctrl-C ends a command with ``error: <message>`` and exit 2, never a traceback: the
+        message is the command's own (``adopt``) or the default (``region``, which sets none)."""
+        cases = (
+            (
+                "_run_region",
+                ["region", "--spec", "s.yaml", "--fit", "f.yaml", "--emulator", "e"],
+                "interrupted",
+            ),
+            ("_run_adopt", ["adopt", "--spec", "s.yaml"], "interrupted; the binary is adopted"),
+        )
+        for handler, argv, message in cases:
+            with self.subTest(command=argv[0]):
+                err = io.StringIO()
+                with mock.patch.object(cli, handler, side_effect=KeyboardInterrupt):
+                    with contextlib.redirect_stderr(err):
+                        status = cli.main(argv)
+                self.assertEqual(status, 2)
+                self.assertTrue(err.getvalue().startswith(f"error: {message}"), err.getvalue())
+
 
 class TestStoreOverride(unittest.TestCase):
     """The top-level ``--store`` names the store, over the variable and the spec's own."""

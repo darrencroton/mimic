@@ -495,13 +495,13 @@ def _stage(
     *,
     spec: str = "calibration spec (YAML)",
     fit: str | None = None,
-    interrupted: str | None = None,
+    interrupted: str = "interrupted",
 ) -> argparse.ArgumentParser:
     """Add the sub-parser of a stage, with its ``--spec`` and, when ``fit`` gives its help, a
     required ``--fit``.
 
     ``interrupted`` is the message :func:`main` prints, with exit status 2, when the stage is
-    interrupted (Ctrl-C); None lets the interruption raise.
+    interrupted (Ctrl-C).
     """
     parser = stages.add_parser(name, help=summary)
     parser.add_argument("--spec", type=Path, required=True, help=spec)
@@ -1183,8 +1183,7 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     Returns:
         The stage's status: 0 on success, 1 for a refused input, 2 on any other error, an
-        unexpected exception or an interruption with a message included. A usage mistake exits 2
-        through argparse.
+        unexpected exception or an interruption. A usage mistake exits 2 through argparse.
     """
     args = build_parser().parse_args(argv)
     previous = os.environ.get(STORE_ENV)
@@ -1200,8 +1199,6 @@ def main(argv: Sequence[str] | None = None) -> int:
     except OSError as exc:
         print(f"error: {exc.filename or ''}: {exc.strerror}", file=sys.stderr)
     except KeyboardInterrupt:
-        if args.interrupted is None:
-            raise
         print(f"error: {args.interrupted}", file=sys.stderr)
     except Exception:  # never 1, which means a refused input
         print(f"error: internal error:\n{traceback.format_exc()}", file=sys.stderr, end="")
