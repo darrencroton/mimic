@@ -78,15 +78,12 @@ class CodeFile:
         label: The key its digest has in each identity's code mapping.
         identities: The identities whose code mapping holds it.
         sha256: The SHA-256 of its bytes at commit ``df0177cd``: a constant, never recomputed.
-        fingerprint: The SHA-256 of its source with docstrings, comments and layout removed, as it
-            stands now (see the module docstring; checked by the test suite, never at run time).
     """
 
     path: str
     label: str
     identities: tuple[str, ...]
     sha256: str
-    fingerprint: str
 
 
 _BENCH = "bench/mimic-bench/mimic_bench"
@@ -97,98 +94,84 @@ CODE_TABLE = (
         "reducers.py",
         (REDUCER_SET,),
         "2546df5816ad400b84df5c3bdc065fb093d3e04c7ecb3365df8bb983152d616f",
-        "8ea1a221dd037e53e0cb1248c50e2db0574c1daadf9d9fef3cb3d66d21256ba3",
     ),
     CodeFile(
         f"{_BENCH}/reduction.py",
         "reduction.py",
         (REDUCER_SET,),
         "2964f9c111e7b15f2ed0e82a7518c0a1ff2819553983bc9164a230c39ae8e388",
-        "b225f96ef8e30656bc88f2fba80f51bd22abd8ac184a6b21ad757f4c6a7b03b9",
     ),
     CodeFile(
         f"{_BENCH}/statistics.py",
         "statistics.py",
         (REDUCER_SET,),
         "e6eaf588bfd3a8962cba65a85e82fe8a086b74652effd5ad65d9c8b43b6f8949",
-        "047270ca9c9ccc72d0b934a486140373a1cb364ceeebf28910ddc235af5711aa",
     ),
     CodeFile(
         "observations/mimic_observations.py",
         "mimic_observations.py",
         (REDUCER_SET,),
         "8a3e9946270c913d98d0ca2dd0844f5abf7d90089c139806f1b99d9bb58f65b2",
-        "0b3bd917dd5577eb540e793d303436c6799a674bfbee393f5dcfc6428856f577",
     ),
     CodeFile(
         f"{_BENCH}/statistic_kinds.py",
         "statistic_kinds.py",
         (REDUCER_SET,),
         "63b63b3601a4d3b2a905f3a5d25d429d7740da1e0f7bef47817acdeb6f3929e9",
-        "2c2e38d649fe06e651d6fd487c094dde9356ea2c61b917d7c2959b3e0be8b642",
     ),
     CodeFile(
         f"{_BENCH}/extensions.py",
         "extensions.py",
         (REDUCER_SET,),
         "ac22585be1bcbe87bdc556fb27cdf75895041d0e6217de40487835f659778e34",
-        "e32c92bf348140d548d428d6d0259d39efc6f51eb90e0fd4b9c34eddafb75cda",
     ),
     CodeFile(
         "plot/mimic-plot/hdf5_reader.py",
         "mimic:hdf5_reader.py",
         (REDUCER_SET,),
         "6615ddb38a2aeca6ad35d5a1979b93d74c269b8e92cea9000538fb33499a0d51",
-        "9cbfa784242e2873f385100b3703a9679db3d1fa7688a7f787c07bf76cef7560",
     ),
     CodeFile(
         "plot/mimic-plot/output_schema.py",
         "mimic:output_schema.py",
         (REDUCER_SET,),
         "a17dbb1015c0948c7ba227d57ebf3b716e45410e80d47dacab10ed83e0de308b",
-        "4f7b6683c34fd6eecba75cbc57e2f3fca01bfd869118a0be7fffc386da675b1b",
     ),
     CodeFile(
         f"{_BENCH}/statistic_columns.py",
         "statistic_columns.py",
         (TRAINING,),
         "3f6634d600470822d2313bd257e18a57bafbf1ca2e6d50153e22ebb9974ba356",
-        "748d2ab6ac9921cace5253be960f4dd8f22d6d8e865f8e852181f3bda13077ef",
     ),
     CodeFile(
         f"{_BENCH}/training.py",
         "training.py",
         (TRAINING,),
         "1f7994d11e45a58eff359f9489ff79a26f2257e67e6d0050e2a0587ee173b04e",
-        "4c9f81f20490d17df5c53fb36709711971f5bc0a58b2a092039dd271e5af02a4",
     ),
     CodeFile(
         f"{_BENCH}/component_contracts.py",
         "component_contracts.py",
         (TRAINING, FIT),
         "74b040b19b9e03416e1dc2d37efb790f51a92e44fe8afd3ca620eba47053e072",
-        "e07555d5ba38a1e14b5c343cdfbb2086a5a9aa9ad616f4c654dc77ad03ad25af",
     ),
     CodeFile(
         f"{_BENCH}/fit_definition.py",
         "fit_definition.py",
         (FIT,),
         "7b23d20fbc9a4b230facbf0ee202d6e9647c9906f4e55a6e3e85b57d95770492",
-        "795e8c26b68328e7462dfff808c4f366b509042f595600416761c6e822e617e4",
     ),
     CodeFile(
         f"{_BENCH}/target_kinds.py",
         "target_kinds.py",
         (FIT,),
         "650e34665bc16060e2680a14b0ccdbc5574a8fa4af4f4a0db50c60a7396f0b31",
-        "d3896379d48d1a501203b21876d8d56a2dfd8b0cedb95f4afac84522f873664c",
     ),
     CodeFile(
         f"{_BENCH}/error_models.py",
         "error_models.py",
         (FIT,),
         "a107bac0ce509f809676694dc734005f1b8dc3bb71755ad505f792be65bb25c6",
-        "dd5164328276eb89644725bc1c6264fc36efaa21cd99f79e210e70ed9d0b6c2b",
     ),
 )
 """The fourteen source files the three identities rest on, in the order each identity's code

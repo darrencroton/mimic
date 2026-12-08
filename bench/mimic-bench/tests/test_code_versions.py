@@ -14,12 +14,13 @@ the fixture store's reduction file names and records, which carry the reducer-se
 reducer-set bump also re-records its literals (:data:`REDUCER_SET_BUMP_NOTE`).
 
 The guard recomputes each row's source fingerprint (:func:`source_fingerprint`) from the file in
-the repository and fails, naming the file, its identities and both remedies, when the table does
-not record it; a copy with a constant altered fails it, a copy with its docstring, a comment and
-its layout changed passes it. The golden outputs pin, per identity and code version, the SHA-256 of
-what the identity's code computes on fixed fixtures, rounded to :data:`SIGNIFICANT_DIGITS`
-significant digits: the reductions of a fake-Mimic run, the training data of a hand-written store,
-and a fit definition's observed values and sigmas.
+the repository and fails, naming the file, its identities and both remedies, when
+:data:`FINGERPRINTS`, this file's record of them, does not hold it; a copy with a constant altered
+fails it, a copy with its docstring, a comment and its layout changed passes it. The golden
+outputs pin, per identity and code version, the SHA-256 of what the identity's code computes on
+fixed fixtures, rounded to :data:`SIGNIFICANT_DIGITS` significant digits: the reductions of a
+fake-Mimic run, the training data of a hand-written store, and a fit definition's observed values
+and sigmas.
 """
 
 import ast
@@ -133,6 +134,25 @@ FIT_CODE = [
     ("target_kinds.py", "650e34665bc16060e2680a14b0ccdbc5574a8fa4af4f4a0db50c60a7396f0b31"),
 ]
 """The fit-definition code mapping of a fit without extension files, sorted by name."""
+
+FINGERPRINTS = {
+    "reducers.py": "8ea1a221dd037e53e0cb1248c50e2db0574c1daadf9d9fef3cb3d66d21256ba3",
+    "reduction.py": "b225f96ef8e30656bc88f2fba80f51bd22abd8ac184a6b21ad757f4c6a7b03b9",
+    "statistics.py": "047270ca9c9ccc72d0b934a486140373a1cb364ceeebf28910ddc235af5711aa",
+    "mimic_observations.py": "0b3bd917dd5577eb540e793d303436c6799a674bfbee393f5dcfc6428856f577",
+    "statistic_kinds.py": "2c2e38d649fe06e651d6fd487c094dde9356ea2c61b917d7c2959b3e0be8b642",
+    "extensions.py": "e32c92bf348140d548d428d6d0259d39efc6f51eb90e0fd4b9c34eddafb75cda",
+    "mimic:hdf5_reader.py": "9cbfa784242e2873f385100b3703a9679db3d1fa7688a7f787c07bf76cef7560",
+    "mimic:output_schema.py": "4f7b6683c34fd6eecba75cbc57e2f3fca01bfd869118a0be7fffc386da675b1b",
+    "statistic_columns.py": "748d2ab6ac9921cace5253be960f4dd8f22d6d8e865f8e852181f3bda13077ef",
+    "training.py": "4c9f81f20490d17df5c53fb36709711971f5bc0a58b2a092039dd271e5af02a4",
+    "component_contracts.py": "e07555d5ba38a1e14b5c343cdfbb2086a5a9aa9ad616f4c654dc77ad03ad25af",
+    "fit_definition.py": "795e8c26b68328e7462dfff808c4f366b509042f595600416761c6e822e617e4",
+    "target_kinds.py": "d3896379d48d1a501203b21876d8d56a2dfd8b0cedb95f4afac84522f873664c",
+    "error_models.py": "dd5164328276eb89644725bc1c6264fc36efaa21cd99f79e210e70ed9d0b6c2b",
+}
+"""Each listed file's source fingerprint (:func:`source_fingerprint`) as it stands now, by its
+label in ``code_versions.CODE_TABLE``: the guard's record, which nothing in the package reads."""
 
 GOLDEN_OUTPUTS = {
     REDUCER_SET: {1: "38bd8ea775431b9e05473802739e907919d560f542b0e300dd742149480ff09d"},
@@ -260,15 +280,17 @@ def source_fingerprint(source: str) -> str:
 
 
 def fingerprint_failure(row: CodeFile, root: Path) -> str | None:
-    """Why the file of ``row`` under ``root`` does not have the fingerprint the table records, or
-    None when it does."""
+    """Why the file of ``row`` under ``root`` does not have the fingerprint :data:`FINGERPRINTS`
+    records, or None when it does."""
     found = source_fingerprint((root / row.path).read_text(encoding="utf-8"))
-    if found == row.fingerprint:
+    recorded = FINGERPRINTS[row.label]
+    if found == recorded:
         return None
     versions = " and ".join(f"CODE_VERSIONS[{name!r}]" for name in row.identities)
     return (
-        f"{row.path}: its source fingerprint is {found}, but code_versions.py records "
-        f"{row.fingerprint}. It is code of these identities: {', '.join(row.identities)}. If the "
+        f"{row.path}: its source fingerprint is {found}, but FINGERPRINTS in "
+        f"test_code_versions.py records {recorded}. It is code of these identities: "
+        f"{', '.join(row.identities)}. If the "
         "edit would give a different stored reduction, column or score, or a different identity "
         "document, for the same inputs, "
         f"bump {versions} for each identity whose output it moves, add the next GOLDEN_OUTPUTS "
@@ -354,6 +376,7 @@ class TestTable(unittest.TestCase):
     def test_the_table_holds_the_fourteen_files(self):
         self.assertEqual(len(CODE_TABLE), 14)
         self.assertEqual(len({row.path for row in CODE_TABLE}), 14)
+        self.assertEqual(set(FINGERPRINTS), {row.label for row in CODE_TABLE})
         for row in CODE_TABLE:
             with self.subTest(path=row.path):
                 self.assertTrue((REPO_ROOT / row.path).is_file())
@@ -364,7 +387,7 @@ class TestTable(unittest.TestCase):
                 self.assertEqual(sorted(rows), sorted(code))
 
     def test_every_fingerprint_is_recorded(self):
-        """The guard: each file's source fingerprint is the one the table records."""
+        """The guard: each file's source fingerprint is the one :data:`FINGERPRINTS` records."""
         failures = [
             failure for row in CODE_TABLE if (failure := fingerprint_failure(row, REPO_ROOT))
         ]
