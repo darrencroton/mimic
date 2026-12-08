@@ -1464,8 +1464,9 @@ def summarise(
         for i, j in pairs
         if np.isfinite(correlation[i, j]) and abs(correlation[i, j]) > r_threshold
     )
-    # One uint8 column of cells per coordinate (GRID <= 256), so no temporary the size of the
-    # whole chain is made; a pair's flat cell index needs uint16.
+    # One uint8 column of cells per coordinate (GRID < 256: a draw at exactly 1.0 gives GRID,
+    # which would wrap), so no temporary the size of the whole chain is made; a pair's flat cell
+    # index needs uint16.
     cells = [
         np.minimum((samples[:, d] * GRID).astype(np.uint8), GRID - 1) for d in range(dimension)
     ]
