@@ -67,7 +67,7 @@ from mimic_bench.plant import (  # noqa: E402
     read_point,
     select_points,
 )
-from mimic_bench.posterior import TRUTH_SUBSTEPS, read_truth  # noqa: E402
+from mimic_bench.posterior import TRUTH_SUBSTEPS, PosteriorError, read_truth  # noqa: E402
 from mimic_bench.reduction import reducer_set_identity  # noqa: E402
 from mimic_bench.region import emulator_training, implausibility  # noqa: E402
 from mimic_bench.runfile import parse_template  # noqa: E402
@@ -1099,7 +1099,7 @@ class TestControls(BuildCase):
 
 GATES = plant.parse_gates(yaml.safe_load(EXAMPLE_RULE.read_text())["gates"])
 """The example rule's gates: width 0.80, chi^2 per bin 1.5, sigma 3.0, inert total index 0.01 and
-width 0.80, score margin 2.0 and fraction 0.05, containment level 0.90."""
+width 0.80, containment level 0.90."""
 
 
 def fragments():
@@ -1132,7 +1132,9 @@ def fragments():
         "constrained": ["b"],
         "best": {"score": 1.0, "score_breakdown": {"columns": [column(0.5), column(-0.5)]}},
         "agreement": {
-            "best_scores": [1.0, 2.0],
+            "spread": 1.0,
+            "allowed": 1.5,
+            "scores_agree": True,
             "parameters": [{"name": "b", "spread": 0.1, "interval_68_width": 0.2}],
         },
     }
@@ -1179,15 +1181,6 @@ def summary_row(name, key, value):
     return change
 
 
-def best_scores(high):
-    return put("benchmark", "agreement", "best_scores", [1.0, float(high)])
-
-
-ALLOWED = 1.0 + (GATES.score_margin + GATES.score_fraction * 1.0)
-"""The highest best score that agrees with a lowest of 1.0 (3.05; ``ALLOWED - 1.0`` is exactly the
-allowed spread)."""
-
-
 def no_scored_best(records):
     """The benchmark writer's shape of a best run with no score: score and breakdown null."""
     records["benchmark"]["best"].update(score=None, score_breakdown=None)
@@ -1222,7 +1215,7 @@ BOUNDARIES = [
     ("recovery", ("convergence",), unchanged, put("posterior", "convergence", "converged", False)),
     ("inert", ("total_index",), inert_total(0.0099), inert_total(0.0101)),
     ("inert", ("width",), summary_row("Inert", "width", 0.81), summary_row("Inert", "width", 0.80)),
-    ("agreement", ("scores",), best_scores(ALLOWED), best_scores(np.nextafter(ALLOWED, 4.0))),
+    ("agreement", ("scores",), unchanged, put("benchmark", "agreement", "scores_agree", False)),
     (
         "agreement",
         ("parameters", "b"),
@@ -1230,11 +1223,12 @@ BOUNDARIES = [
         put("benchmark", "agreement", "parameters", 0, "spread", 0.21),
     ),
 ]
-"""Per clause, the masked columns being two, the implausibility cut 3.0 and the lowest best score
-1.0: a known-good change at the boundary and a known-bad one just beyond it (the implausibility
-clause is given the value just below the cut and the cut itself). The containment level is 0.90, so
-a truth is inside from q 0.05 to q 0.95; ``b``'s bad row places one half of the chain outside, and
-``c``, which is neither identifiable nor constrained, is judged all the same."""
+"""Per clause, the masked columns being two and the implausibility cut 3.0: a known-good change at
+the boundary and a known-bad one just beyond it (the implausibility clause is given the value just
+below the cut and the cut itself; the scores clause, the benchmark's own judgement, its recorded
+flag). The containment level is 0.90, so a truth is inside from q 0.05 to q 0.95; ``b``'s bad row
+places one half of the chain outside, and ``c``, which is neither identifiable nor constrained, is
+judged all the same."""
 
 
 def clause_flags(result):
@@ -1274,9 +1268,6 @@ class TestGates(unittest.TestCase):
                     self.assertEqual(failed, [] if passes else [(gate, *path)])
                     self.assertEqual(result["verdict"], "PASS" if passes else "FAIL")
 
-    def test_the_spread_boundary_is_exact(self):
-        self.assertEqual(ALLOWED - 1.0, GATES.score_margin + GATES.score_fraction * 1.0)
-
     def test_a_parameter_named_pass_whose_width_fails_fails_its_gate(self):
         records = fragments()
         rows = records["posterior"]["summary"]["parameters"]
@@ -1292,7 +1283,6 @@ class TestGates(unittest.TestCase):
     def test_a_null_benchmark_number_is_refused_naming_the_field(self):
         for change, field in (
             (no_scored_best, "best.score"),
-            (put("benchmark", "agreement", "best_scores", 1, None), "agreement.best_scores.1"),
             (residual(None), "best.score_breakdown.columns.0.residual"),
         ):
             with self.subTest(field=field):
@@ -1386,7 +1376,7 @@ class TestExecutables(unittest.TestCase):
 
 class TestGateRule(unittest.TestCase):
     def test_the_example_rules_gates_are_the_stated_values(self):
-        self.assertEqual(GATES, plant.Gates(0.80, 1.5, 3.0, 0.01, 0.80, 2.0, 0.05, 0.90))
+        self.assertEqual(GATES, plant.Gates(0.80, 1.5, 3.0, 0.01, 0.80, 0.90))
 
     def test_the_containment_level_is_optional_and_a_probability(self):
         raw = yaml.safe_load(EXAMPLE_RULE.read_text())["gates"]
@@ -1405,9 +1395,11 @@ class TestGateRule(unittest.TestCase):
         unknown = copy.deepcopy(raw)
         unknown["recovery"]["extra"] = 1
         negative = {**copy.deepcopy(raw), "width_bound": -0.1}
+        absolute = {**raw, "agreement": {"score_margin": 2.0, "score_fraction": 0.05}}
         for gates, key in (
             (missing, "gates.inert.total_index"),
             (unknown, "gates.recovery.extra"),
+            (absolute, "gates.agreement: unknown key"),
             (negative, "width_bound"),
             (None, "gates"),
         ):
@@ -1673,6 +1665,45 @@ class TestRun(ScoreCase):
             {self.control / "P2" / plant.SCORE_JSON, self.control / plant.RUN_JSON},
         )
 
+    def control_refusal(self, rule, points, out, settings=SETTINGS):
+        """The error ``plant run`` raises for this request, with the Mimic runs it launched and
+        whether it wrote under ``out`` or the planted store."""
+        log, watched = self.root / FAKE_MIMIC_RUNS, (out, self.planted_store)
+        runs, before = len(log.read_text().splitlines()), files_under(*watched)
+        with self.assertRaises((PlantError, PosteriorError)) as caught:
+            plant.run_command(
+                self.real_spec, self.root, self.real_fit, rule, points, None, self.planted_store,
+                out, ["train"], settings=settings,
+            )  # fmt: skip
+        changed = files_under(*watched) != before
+        return caught.exception, len(log.read_text().splitlines()) - runs, changed
+
+    def test_a_finished_control_is_refused_another_points_file_and_writes_nothing(self):
+        other = tmp_path(self) / "points.json"
+        with contextlib.redirect_stdout(io.StringIO()):
+            plant.points_command(self.real_spec, self.root, self.rule, 8, other)
+        error, runs, changed = self.control_refusal(self.rule, other, self.control)
+        self.assertEqual((type(error), runs, changed), (PlantError, 0, False))
+        self.assertIn("--out", str(error))
+        self.assertIn("points_sha256", str(error))
+
+    def test_what_the_score_or_the_region_would_refuse_is_refused_before_any_run(self):
+        rule = yaml.safe_load(self.rule.read_text())
+        level = copy.deepcopy(rule)
+        level["gates"]["recovery"]["containment_level"] = 0.95  # not a level the posterior records
+        posterior = {**SETTINGS, "posterior": {"max_steps": 1}}  # keeps 1 step after burn-in
+        for changed, settings, error, named in (
+            ({**rule, "identifiable": []}, SETTINGS, PlantError, "identifiable"),
+            (level, SETTINGS, PlantError, "containment_level"),
+            (rule, posterior, PosteriorError, "--max-steps"),
+        ):
+            with self.subTest(named=named):
+                path, out = tmp_path(self) / "rule.yaml", tmp_path(self) / "control"
+                path.write_text(yaml.safe_dump(changed))
+                found, runs, _ = self.control_refusal(path, self.points, out, settings)
+                self.assertEqual((type(found), runs, out.exists()), (error, 0, False))
+                self.assertIn(named, str(found))
+
     def other_store(self):
         """A copy of the calibration store before the control, named by the store variable."""
         store = tmp_path(self) / "store"
@@ -1813,9 +1844,9 @@ class TestScore(ScoreCase):
         expected = self.implausibility_at(posterior, inert["truth"]["unit"])
         self.assertEqual((clause["value"], clause["largest"]), expected)
 
-    def test_a_truth_without_the_inert_value_is_judged_at_the_regions_inert(self):
+    def test_a_truth_without_the_inert_value_or_substeps_is_judged_at_the_regions_inert(self):
         values = yaml.safe_load(self.truth.read_text())
-        del values["InertControl"]
+        del values["InertControl"], values[TRUTH_SUBSTEPS]
         other = tmp_path(self) / "truth.yaml"
         other.write_text(yaml.safe_dump(values))
 
@@ -1831,6 +1862,18 @@ class TestScore(ScoreCase):
         self.assertEqual(
             (clause["value"], clause["largest"]), self.implausibility_at(posterior, None)
         )
+
+    def test_a_pass_with_something_not_tested_is_printed_as_plant_run_states_it(self):
+        def vacuous(inputs):
+            raw_field(inputs.benchmark, "agreement")["vacuous"] = True
+
+        out = tmp_path(self) / "score.json"
+        with altered_inputs(vacuous):
+            status, printed, err = self.score(out)
+        self.assertEqual(status, 0, err)
+        document = json.loads(out.read_text())
+        self.assertEqual((document["verdict"], len(document["not_tested"])), ("PASS", 1))
+        self.assertTrue(printed.startswith(f"plant score: {plant.NOT_TESTED} ("), printed)
 
     def test_the_planted_runs_binary_is_recorded_beside_its_lineage_value(self):
         run = self.document["planted_run"]
@@ -1926,6 +1969,9 @@ class TestScoreRefusals(ScoreCase):
         out = tmp_path(self) / "score.json"
         out.write_bytes(b"kept")
         self.refused(str(out), out=out)
+
+    def test_another_point_of_the_file_than_the_planted_one_is_refused(self):
+        self.refused("--point", point="P2")
 
     def test_a_rule_that_did_not_draw_the_points_is_refused(self):
         rule = yaml.safe_load(self.rule.read_text())

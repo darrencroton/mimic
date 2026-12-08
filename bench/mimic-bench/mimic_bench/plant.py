@@ -57,6 +57,7 @@ from mimic_bench.multi_emulator import (
 )
 from mimic_bench.posterior import (
     AGREE,
+    DEFAULT_LEVELS,
     INSIDE,
     POSTERIOR_JSON,
     TRUTH_SUBSTEPS,
@@ -66,6 +67,7 @@ from mimic_bench.posterior import (
     check_truth,
     default_split_bounds,
     read_truth,
+    sampled_dimension,
 )
 from mimic_bench.provenance import sha256_bytes
 from mimic_bench.reduction import model_edges, reducer_set_identity
@@ -793,6 +795,28 @@ def executable_match(record: Any, calibration_store: Path) -> dict[str, Any]:
     }
 
 
+def check_outside_stores(
+    spec: CalibrationSpec,
+    raw_spec: Mapping[str, Any],
+    spec_path: Path,
+    planted_store: Path,
+    out: Path,
+) -> None:
+    """Refuse a planted store or ``out`` that is or lies inside a calibration store: the store in
+    effect or the one the spec file declares (they differ under an override), compared as
+    directories.
+
+    Raises:
+        PlantError: Naming ``--planted-store`` or ``--out``.
+    """
+    declared = Path(raw_spec["store"])
+    stores = [spec.store, declared if declared.is_absolute() else spec_path.parent / declared]
+    if any(is_or_inside(planted_store, store) for store in stores):
+        raise PlantError(f"--planted-store: {planted_store} is a calibration store or inside one")
+    if any(is_or_inside(out, store) for store in stores):
+        raise PlantError(f"--out: {out} is a calibration store or inside one")
+
+
 def build_command(
     spec_path: Path,
     repo_root: Path,
@@ -831,12 +855,7 @@ def build_command(
         yaml.load(path.read_text(encoding="utf-8"), Loader=CoreSchemaLoader)
         for path in (spec_path, fit_path)
     )
-    declared = Path(raw_spec["store"])  # the spec's own store, and spec.store after an override
-    stores = [spec.store, declared if declared.is_absolute() else spec_path.parent / declared]
-    if any(is_or_inside(planted_store, store) for store in stores):
-        raise PlantError(f"--planted-store: {planted_store} is a calibration store or inside one")
-    if any(is_or_inside(out, store) for store in stores):
-        raise PlantError(f"--out: {out} is a calibration store or inside one")
+    check_outside_stores(spec, raw_spec, spec_path, planted_store, out)
     if is_or_inside(planted_store, out):
         raise PlantError(f"--planted-store: {planted_store} is --out or inside it")
     planted_store, out = planted_store.resolve(), out.resolve()
@@ -884,7 +903,6 @@ SCORE_FORMAT_VERSION = 1
 GATE_GROUPS = {
     "recovery": ("chi2_per_bin", "sigma"),
     "inert": ("total_index", "unconstrained_width"),
-    "agreement": ("score_margin", "score_fraction"),
 }
 """The rule's ``gates`` keys that hold a mapping, with that mapping's keys; ``width_bound`` is the
 one number beside them."""
@@ -895,17 +913,17 @@ CONTAINMENT_LEVEL = 0.90
 CONTAINED = {"placed": INSIDE, "split_half": AGREE}
 """A truth's posterior placement that counts as recovered."""
 NOT_RECORDED = "not recorded"
+NOT_TESTED = "not tested"
 
 
 @dataclass(frozen=True)
 class Gates:
-    """The rule's ``gates``: the tolerances ``plant score`` judges by (none is built in).
+    """The rule's ``gates``: the tolerances ``plant score`` judges by (only the containment level
+    has a default).
 
     Attributes:
         width_bound: The largest 90% width of an identifiable parameter, as a fraction of its
             searched range.
-        score_margin, score_fraction: The best scores' spread may be at most
-            ``score_margin + score_fraction x`` the lowest.
         containment_level: The central level (one of the posterior's recorded levels) in which
             each searched parameter's truth must lie.
     """
@@ -915,8 +933,6 @@ class Gates:
     sigma: float
     total_index: float
     unconstrained_width: float
-    score_margin: float
-    score_fraction: float
     containment_level: float = CONTAINMENT_LEVEL
 
 
@@ -1021,6 +1037,22 @@ def contained(truth: Mapping[str, Any], level: float) -> dict[str, Any]:
     return {"placed": check.place(check.q), "split_half": check.verdict, "bounds": list(bounds)}
 
 
+def check_recovery_rule(identifiable: Sequence[str], level: float, levels: Sequence[float]) -> None:
+    """Refuse a recovery gate that could not be judged on a posterior recording ``levels``.
+
+    Raises:
+        PlantError: If ``identifiable`` is empty, or ``level`` (the gates' containment level) is
+            not one of ``levels``.
+    """
+    if not identifiable:
+        raise PlantError("identifiable: no parameter, so the recovery gate would judge no width")
+    if not any(math.isclose(recorded, level, abs_tol=1e-12) for recorded in levels):
+        raise PlantError(
+            f"gates.recovery.containment_level: {level} is not a level the posterior records "
+            f"({list(levels)})"
+        )
+
+
 def recovery_gate(
     posterior: Mapping[str, Any],
     benchmark: Mapping[str, Any],
@@ -1037,20 +1069,12 @@ def recovery_gate(
     residual above ``sigma`` in magnitude.
 
     Raises:
-        PlantError: If ``identifiable`` is empty, ``containment_level`` is not one of the
-            posterior's recorded levels, or the best run's score or a masked column's residual is
-            not a finite number (``benchmark_base.number`` writes a non-finite one as null),
-            naming ``--benchmark``.
+        PlantError: As :func:`check_recovery_rule` on the posterior's recorded levels, or if the
+            best run's score or a masked column's residual is not a finite number
+            (``benchmark_base.number`` writes a non-finite one as null), naming ``--benchmark``.
     """
-    if not identifiable:
-        raise PlantError("identifiable: no parameter, so the recovery gate would judge no width")
-    levels = posterior["levels"]
     level = gates.containment_level
-    if not any(math.isclose(recorded, level, abs_tol=1e-12) for recorded in levels):
-        raise PlantError(
-            f"gates.recovery.containment_level: {level} is not a level the posterior records "
-            f"({levels})"
-        )
+    check_recovery_rule(identifiable, level, posterior["levels"])
     rows = _rows(posterior)
     widths = {}
     for name in identifiable:
@@ -1126,23 +1150,14 @@ def inert_gate(
     )
 
 
-def agreement_gate(benchmark: Mapping[str, Any], gates: Gates) -> dict[str, Any]:
-    """Gate ``agreement``: the recorded best scores' spread is at most ``score_margin +
-    score_fraction x`` the lowest, and each parameter the benchmark classifies constrained has
-    its recorded ``spread`` at most its recorded 68% width. An agreement the benchmark flags
-    ``vacuous``, or one with no constrained parameter, is listed as not tested.
-
-    Raises:
-        PlantError: If a best score is not a finite number, naming ``--benchmark``.
-    """
+def agreement_gate(benchmark: Mapping[str, Any]) -> dict[str, Any]:
+    """Gate ``agreement``: the benchmark judged its best scores to agree (its recorded
+    ``scores_agree``, by the rule it records: relative to its null control, or the absolute rule
+    of a benchmark written before it; the clause carries the recorded spread and allowed spread),
+    and each parameter the benchmark classifies constrained has its recorded ``spread`` at most
+    its recorded 68% width. An agreement the benchmark flags ``vacuous``, or one with no
+    constrained parameter, is listed as not tested."""
     agreement = benchmark["agreement"]
-    scores = [
-        _finite(value, f"agreement.best_scores.{i}")
-        for i, value in enumerate(agreement["best_scores"])
-    ]
-    lowest = min(scores)
-    spread = max(scores) - lowest
-    allowed = gates.score_margin + gates.score_fraction * lowest
     entries = {entry["name"]: entry for entry in agreement["parameters"]}
     parameters = {}
     for name in benchmark["constrained"]:
@@ -1160,7 +1175,9 @@ def agreement_gate(benchmark: Mapping[str, Any], gates: Gates) -> dict[str, Any]
     return _gate(
         "agreement",
         {
-            "scores": _clause(spread, allowed, spread <= allowed, lowest=lowest),
+            "scores": _clause(
+                agreement["spread"], agreement["allowed"], agreement["scores_agree"] is True
+            ),
             "parameters": parameters,
         },
         untested,
@@ -1186,11 +1203,17 @@ def score_gates(
     judged = {
         "recovery": recovery_gate(posterior, benchmark, gates, identifiable, cut, second_largest),
         "inert": inert_gate(posterior, sensitivity, gates),
-        "agreement": agreement_gate(benchmark, gates),
+        "agreement": agreement_gate(benchmark),
     }
     verdict = "PASS" if all(gate["pass"] for gate in judged.values()) else "FAIL"
     untested = [f"{name}: {reason}" for name, g in judged.items() for reason in g["not_tested"]]
     return {"gates": judged, "verdict": verdict, "not_tested": untested}
+
+
+def headline(score: Mapping[str, Any]) -> str:
+    """A score's verdict as printed: FAIL when its gates fail, :data:`NOT_TESTED` when they pass
+    with something not tested, else PASS (its ``verdict`` field is PASS or FAIL)."""
+    return NOT_TESTED if score["verdict"] == "PASS" and score["not_tested"] else score["verdict"]
 
 
 def _planted_run(spec: CalibrationSpec, fit: FitDefinition) -> tuple[str, Path]:
@@ -1305,6 +1328,17 @@ def _score_document(
         raise PlantError(
             f"--truth: the planted run {key}'s parameters {differ} are not the truth's"
         )
+    drawn_values = {
+        **drawn.point["physical"],
+        spec.inert_control.name: drawn.point["inert"]["physical"],
+    }
+    differ = [
+        name for name, value in values.items() if not _same_value(drawn_values.get(name), value)
+    ]
+    if drawn.point.get("numerics", fields.get("substeps")) != fields.get("substeps"):
+        differ.append("numerics")
+    if differ:
+        raise PlantError(f"--point: {label}'s {differ} are not the planted run's and the truth's")
     substeps = {
         "planted run": fields.get("substeps"),
         "--region": region_document["settings"]["substeps"],
@@ -1381,7 +1415,7 @@ def _score_document(
     if result["not_tested"]:
         flags += f"; not tested: {'; '.join(result['not_tested'])}"
     line = (
-        f"plant score: {result['verdict']} ({flags}); emulator validation: {', '.join(statuses)}; "
+        f"plant score: {headline(result)} ({flags}); emulator validation: {', '.join(statuses)}; "
         f"written to {out}"
     )
     return document, line
@@ -1427,10 +1461,10 @@ def score_command(
 
 RUN_FORMAT_VERSION = 1
 RUN_JSON, SCORE_JSON, EMULATOR_TXT = "plant-run.json", "plant-score.json", "emulator.txt"
+REQUEST_JSON = "plant-request.json"
 """What ``plant run`` writes under ``--out`` beside each point's build ``P<N>/``: the verdict over
-the points, each point's score (``P<N>/plant-score.json``) and the id of the emulator the points
-share."""
-NOT_TESTED = "not tested"
+the points, each point's score (``P<N>/plant-score.json``), the id of the emulator the points
+share and the request the directory belongs to (:func:`bind_request`)."""
 STEPS = ("emulate", "region", "posterior", "sensitivity", "benchmark")
 BENCHMARK_FILE = re.compile(r"(?:wrote|unchanged \(already written\)) (.+)")
 PROJECTED = re.compile(r"projected need about ([0-9]+) steps")
@@ -1470,7 +1504,9 @@ def run_command(
     the point on it. ``settings`` maps a step of :data:`STEPS` to keyword settings its command
     takes (``posterior``: of :class:`SamplerSettings`) in place of the defaults; the command line
     gives the posterior's ``max_steps`` and the region's ``seed``, so a new seed names a new
-    region directory and its rerun samples a new posterior.
+    region directory and its rerun samples a new posterior. A planted run that failed is run
+    again; ``out`` belongs to the request that first used it (:func:`bind_request`): the spec,
+    fit, rule and points files, ``train``, ``validate`` and the two stores, not the settings.
 
     Returns:
         0 when the verdict is written; 2 when a point's posterior did not converge; else the first
@@ -1478,18 +1514,26 @@ def run_command(
 
     Raises:
         PlantError: Before anything runs, for a rule that is not the one the points file records
-            or whose gates are refused, a seed other than the file's, or none to choose its
-            points, and a fit that declares a validation criterion with no ``validate`` (without
-            ``allow_unvalidated``); then as each step's command raises.
+            or whose gates are refused, as the scorer would refuse them (:func:`check_recovery_rule`
+            at the posterior's levels), a seed other than the file's, or none to choose its
+            points, a fit that declares a validation criterion with no ``validate`` (without
+            ``allow_unvalidated``), a store placement :func:`check_outside_stores` refuses, and an
+            ``out`` of another request; then as each step's command raises.
+        PosteriorError: Before anything runs, for posterior settings the region would refuse.
     """
     steps = {step: dict((settings or {}).get(step, {})) for step in STEPS}
     spec = load_calibration_spec(spec_path, repo_root)
     rule, rule_bytes = load_rule(rule_path, spec)
-    parse_gates(rule.gates)
+    gates = parse_gates(rule.gates)
+    # The levels the region's posterior records, and the settings the region checks.
+    check_recovery_rule(rule.identifiable, gates.containment_level, DEFAULT_LEVELS)
+    SamplerSettings(**steps["posterior"]).check(sampled_dimension(spec))
     if load_fit_definition(fit_path, spec).validation and not (validate or allow_unvalidated):
         raise PlantError("--validate: the fit declares a validation criterion: name a held-out set")
     if validate is not None:
         check_validation_request(spec_path, repo_root, validate, fit_path, train)
+    raw_spec = yaml.load(spec_path.read_text(encoding="utf-8"), Loader=CoreSchemaLoader)
+    check_outside_stores(spec, raw_spec, spec_path, planted_store, out)
     if not points_path.exists():
         if seed is None:
             raise PlantError(f"--seed: {points_path} does not exist; its points need a seed")
@@ -1499,6 +1543,11 @@ def run_command(
         raise PlantError(f"--rule: {rule_path} is not the rule that drew {points_path}")
     if seed is not None and seed != drawn.seed:
         raise PlantError(f"--seed: {points_path} was drawn with seed {drawn.seed}, not {seed}")
+    files = {"spec": spec_path, "fit": fit_path, "rule": rule_path, "points": points_path}
+    request = {f"{name}_sha256": sha256_bytes(path.read_bytes()) for name, path in files.items()}
+    stores = {"calibration_store": spec.store, "planted_store": planted_store}
+    request |= {name: str(path.resolve()) for name, path in stores.items()}
+    bind_request(out, {**request, "train": list(train), "validate": validate})
     swarm, polish = run_bound(len(spec.parameters.searched), **steps["benchmark"])
     report(
         f"plant run: {rule.count} point(s), at most {rule.count * (1 + swarm + polish)} Mimic runs "
@@ -1507,7 +1556,9 @@ def run_command(
     )
 
     def run_point(planted: CalibrationSpec, name: str) -> int:
-        ran = run_round(planted, [RoundSet(name)], workers=workers, timeout_s=timeout_s)
+        ran = run_round(
+            planted, [RoundSet(name)], workers=workers, timeout_s=timeout_s, retry_failed=True
+        )
         return ran.sets[name].status
 
     labels = [f"P{number}" for number in range(1, rule.count + 1)]
@@ -1580,6 +1631,28 @@ def run_command(
     return _verdict(out, labels, report)
 
 
+def bind_request(out: Path, request: Mapping[str, Any]) -> None:
+    """Bind ``out`` to one control's request: write ``request`` there as :data:`REQUEST_JSON`
+    when it holds none, else refuse a request that differs from the one written, so a control's
+    builds, emulator and scores are never taken for another's.
+
+    Raises:
+        PlantError: Naming ``--out`` and each field that differs.
+    """
+    path = out / REQUEST_JSON
+    if not path.exists():
+        document = {"format_version": RUN_FORMAT_VERSION, **request}
+        write_atomic(path, (json.dumps(document, indent=2) + "\n").encode("utf-8"))
+        return
+    recorded, _ = read_json_object(path, "plant request", PlantError)
+    differ = [key for key in request if recorded.get(key) != request[key]]
+    if differ:
+        raise PlantError(
+            f"--out: {out} belongs to another control: its {REQUEST_JSON} records another "
+            f"{', '.join(differ)}; give another --out"
+        )
+
+
 def _tee(report: Callable[[str], None], lines: list[str]) -> Callable[[str], None]:
     """``report``, keeping each line in ``lines`` as well."""
 
@@ -1624,16 +1697,13 @@ def _shared_emulator(
 def _verdict(out: Path, labels: Sequence[str], report: Callable[[str], None]) -> int:
     """Write ``plant-run.json``, the verdict over the points' scores with each score file's path
     (relative to ``out``, so the directory can be moved) and SHA-256, and print it with one line
-    per point. A point is FAIL when its score is, ``not
-    tested`` when it passes with something not tested, else PASS; the control is FAIL when any
+    per point. A point's verdict is its score's :func:`headline`; the control is FAIL when any
     point is, else ``not tested`` when any point is, else PASS."""
     points = []
     for label in labels:
         relative = f"{label}/{SCORE_JSON}"
         data = (out / relative).read_bytes()
-        score = json.loads(data)
-        state = score["verdict"] if score["verdict"] == "FAIL" or not score["not_tested"] else None
-        points.append({"point": label, "verdict": state or NOT_TESTED, "score": relative})
+        points.append({"point": label, "verdict": headline(json.loads(data)), "score": relative})
         points[-1]["sha256"] = sha256_bytes(data)
         report(f"  {label}: {points[-1]['verdict']} ({(out / relative).resolve()})")
     found = {point["verdict"] for point in points}

@@ -33,6 +33,4 @@ gates:
   inert:
     total_index: 0.01         # the inert coordinate's total index, in every supported column
     unconstrained_width: 0.80 # the inert coordinate's 90% width must exceed it
-  agreement:
-    score_margin: 2.0     # the best scores' spread may be at most
-    score_fraction: 0.05  # score_margin + score_fraction x the lowest
+# The agreement gate takes no tolerance: it reads the benchmark's own judgement of its scores.
