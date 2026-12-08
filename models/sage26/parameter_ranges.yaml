@@ -36,6 +36,26 @@ parameters:
       sage16 holds it (a property of the cosmology, not of the galaxy physics); held at
       the run file's value
 
+  # README domain: finite, above -1 and above Reionization_zr (7.0). The lower end, the run file's
+  # Reionization_zr, is the domain's own and open; the open upper end is cut to 80.0, one decade
+  # above 8.0.
+  - name: Reionization_z0
+    description: Redshift at which the reionization filtering mass peaks
+    range: [7.0, 80.0]
+    scale: log
+    searched: false
+    reason: "second-package check: no range is claimed"
+
+  # README domain: finite, above -1 and below Reionization_z0 (8.0). The upper end, the run file's
+  # Reionization_z0, is the domain's own and open; the open lower end is cut to 0.7, one decade
+  # below 7.0.
+  - name: Reionization_zr
+    description: Redshift at which reionization completes
+    range: [0.7, 8.0]
+    scale: log
+    searched: false
+    reason: "second-package check: no range is claimed"
+
   # README domain: positive and finite. Cut to one decade either side of 6.0e11 Msun.
   - name: MShockMsun
     description: Shock mass of the regime classifier and the cold streams, in physical Msun
@@ -66,6 +86,22 @@ parameters:
     scale: log
     searched: true
     reason: "sage16's range and scale (second-package check: no range is claimed)"
+
+  # README domain: positive and finite. Cut to one decade either side of 1.0e51 erg.
+  - name: EnergySN
+    description: Energy released per supernova, in erg
+    range: [1.0e50, 1.0e52]
+    scale: log
+    searched: false
+    reason: "second-package check: no range is claimed"
+
+  # README domain: positive and finite. Cut to one decade either side of 5.0e-3.
+  - name: EtaSN
+    description: Supernovae per solar mass of stars formed
+    range: [5.0e-4, 5.0e-2]
+    scale: log
+    searched: false
+    reason: "second-package check: no range is claimed"
 
   - name: FeedbackReheatingEpsilon
     description: Supernova reheating efficiency

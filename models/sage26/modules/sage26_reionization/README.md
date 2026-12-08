@@ -4,7 +4,7 @@ Calculates the reionization suppression factor for each galaxy from its own halo
 
 ## Physics
 
-The Gnedin (2000) filtering-mass model with the Kravtsov et al. (2004) Appendix B fitting formulas: `modifier = 1 / (1 + 0.26 * (M / Mvir))^3`, with `M` the larger of the filtering mass and the characteristic mass of a 10^4 K halo at the current redshift. Reionization begins at z = 8 and completes at z = 7 (SAGE26's `Reionization_z0` and `Reionization_zr`). A galaxy with `Mvir = 0` gets a modifier of 0. The module stores `HaloBaryonFraction = modifier * GlobalBaryonFraction`, which `sage26_prepare_infall_budget` and `sage26_satellite_stripping` multiply by the halo mass to form their budgets. The expressions keep SAGE26's forms (`SAGE parity:` in the source).
+The Gnedin (2000) filtering-mass model with the Kravtsov et al. (2004) Appendix B fitting formulas: `modifier = 1 / (1 + 0.26 * (M / Mvir))^3`, with `M` the larger of the filtering mass and the characteristic mass of a 10^4 K halo at the current redshift. Reionization begins at `Reionization_z0` and completes at `Reionization_zr` (SAGE26's parameters, 8.0 and 7.0 in the run files); each must be finite and above -1, and `Reionization_zr` below `Reionization_z0`, or `init()` refuses the run naming the parameter and the value. A galaxy with `Mvir = 0` gets a modifier of 0. The module stores `HaloBaryonFraction = modifier * GlobalBaryonFraction`, which `sage26_prepare_infall_budget` and `sage26_satellite_stripping` multiply by the halo mass to form their budgets. The expressions keep SAGE26's forms (`SAGE parity:` in the source).
 
 ## Processing Contract
 

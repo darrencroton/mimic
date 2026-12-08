@@ -3,11 +3,12 @@
  * @brief SAGE26's star-formation and supernova-feedback commits, shared by disk SF and bursts
  *
  * Implements SAGE26's update_from_star_formation and update_from_feedback, through which SAGE26
- * commits every star-formation and supernova-feedback event, plus the supernova code constants
- * (EnergySNcode, EtaSNcode) and the FeedbackReheatingEpsilon validator. Callers:
- * sage26_apply_star_formation_supernova (disk star formation, starformation_and_feedback),
- * sage26_ffb_star_formation (starformation_ffb) and mimic_apply_collisional_starburst
- * (shared/sage_starburst_physics.h, collisional_starburst_recipe) for both burst channels.
+ * commits every star-formation and supernova-feedback event, plus the supernova code derivation
+ * (EnergySNcode, EtaSNcode from the EnergySN and EtaSN parameters) and the FeedbackReheatingEpsilon
+ * validator. Callers: sage26_apply_star_formation_supernova (disk star formation,
+ * starformation_and_feedback), sage26_ffb_star_formation (starformation_ffb) and
+ * mimic_apply_collisional_starburst (shared/sage_starburst_physics.h, collisional_starburst_recipe)
+ * for both burst channels.
  *
  * Supported: SupernovaRecipeOn 1 with CGMrecipeOn 0 or 1 and SFprescription 0 or 1. With
  * CGMrecipeOn 1 update_from_feedback routes the reheated gas and the ejection through the FoF
@@ -44,22 +45,66 @@
 /**
  * @brief SAGE26's supernova energy in code units, EnergySNcode
  *
- * SAGE26 forms EnergySN / UnitEnergy_in_cgs * Hubble_h left to right, with EnergySN
- * 1.0e51 erg, the package's ENERGY_SN.
+ * SAGE26 forms EnergySN / UnitEnergy_in_cgs * Hubble_h left to right.
+ *
+ * @param energy_sn            The EnergySN parameter, erg per supernova
+ * @param unit_energy_in_cgs   Code energy unit in erg
+ * @param hubble_h             Dimensionless Hubble parameter
  */
-static inline double mimic_sage_energy_sn_code(const double unit_energy_in_cgs,
+static inline double mimic_sage_energy_sn_code(const double energy_sn,
+                                               const double unit_energy_in_cgs,
                                                const double hubble_h) {
-  return ENERGY_SN / unit_energy_in_cgs * hubble_h;
+  return energy_sn / unit_energy_in_cgs * hubble_h;
 }
 
 /**
  * @brief SAGE26's supernova efficiency in code units, EtaSNcode
  *
- * SAGE26 forms EtaSN * (UnitMass_in_g / SOLAR_MASS) / Hubble_h, with EtaSN 5.0e-3,
- * the package's ETA_SN, and SOLAR_MASS 1.989e33 g.
+ * SAGE26 forms EtaSN * (UnitMass_in_g / SOLAR_MASS) / Hubble_h, with SOLAR_MASS 1.989e33 g.
+ *
+ * @param eta_sn          The EtaSN parameter, supernovae per solar mass of stars formed
+ * @param unit_mass_in_g  Code mass unit in g
+ * @param hubble_h        Dimensionless Hubble parameter
  */
-static inline double mimic_sage_eta_sn_code(const double unit_mass_in_g, const double hubble_h) {
-  return ETA_SN * (unit_mass_in_g / SOLAR_MASS) / hubble_h;
+static inline double mimic_sage_eta_sn_code(const double eta_sn, const double unit_mass_in_g,
+                                            const double hubble_h) {
+  return eta_sn * (unit_mass_in_g / SOLAR_MASS) / hubble_h;
+}
+
+/**
+ * @brief Validate EnergySN and EtaSN and form EnergySNcode and EtaSNcode from them
+ *
+ * The one validator and one derivation of the three modules that compute the supernova codes
+ * (sage26_calculate_supernova_feedback, sage26_ffb_star_formation, sage26_starburst_feedback).
+ * Each parameter must be finite and positive; a value that is not is refused with one message,
+ * naming the parameter and the value, and nothing is written to the outputs.
+ *
+ * @param module_name      The calling module, for the error message
+ * @param energy_sn        The loaded EnergySN
+ * @param eta_sn           The loaded EtaSN
+ * @param unit_energy_in_cgs  Code energy unit in erg
+ * @param unit_mass_in_g   Code mass unit in g
+ * @param hubble_h         Dimensionless Hubble parameter
+ * @param energy_sn_code   Receives EnergySNcode (required)
+ * @param eta_sn_code      Receives EtaSNcode (required)
+ * @return 0 if both are valid; -1 (with an error naming the parameter) otherwise
+ */
+static inline int mimic_sage_derive_sn_codes(const char *module_name, const double energy_sn,
+                                             const double eta_sn, const double unit_energy_in_cgs,
+                                             const double unit_mass_in_g, const double hubble_h,
+                                             double *energy_sn_code, double *eta_sn_code) {
+  const char *names[2] = {"EnergySN", "EtaSN"};
+  const double values[2] = {energy_sn, eta_sn};
+  for (int i = 0; i < 2; i++) {
+    if (!isfinite(values[i]) || !(values[i] > 0.0)) {
+      ERROR_LOG("%s: %s = %g is not valid: the supernova parameter must be finite and > 0",
+                module_name, names[i], values[i]);
+      return -1;
+    }
+  }
+  *energy_sn_code = mimic_sage_energy_sn_code(energy_sn, unit_energy_in_cgs, hubble_h);
+  *eta_sn_code = mimic_sage_eta_sn_code(eta_sn, unit_mass_in_g, hubble_h);
+  return 0;
 }
 
 /**

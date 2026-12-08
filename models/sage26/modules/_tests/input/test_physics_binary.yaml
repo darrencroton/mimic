@@ -122,6 +122,8 @@ modules:
   parameters:
     # Reionisation
     GlobalBaryonFraction: 0.17          # Cosmic baryon fraction (Planck 2018)
+    Reionization_z0: 8.0                # Redshift at which the filtering mass peaks
+    Reionization_zr: 7.0                # Redshift at which reionization completes
 
     # CGM regime
     CGMrecipeOn: 1                      # CGM regime recipe: 1 = the classifier against each galaxy's own RegimeDraw, regime-aware routing and regime-aware cooling; 0 = off, Regime keeps its creation value -1 and cooling takes the classic hot path; required
@@ -144,6 +146,8 @@ modules:
     StarburstColdGasOn: 1               # Starburst fuel: 1 = the cold gas (SAGE26 default); 0, the H2 fuel, not supported
 
     # Supernova Feedback
+    EnergySN: 1.0e51                    # Energy per supernova [erg]
+    EtaSN: 5.0e-3                       # Supernovae per solar mass of stars formed
     FeedbackReheatingEpsilon: 2.9       # Reheating efficiency
     FeedbackEjectionEfficiency: 0.3     # Ejection efficiency
     FIREmodeOn: 1                       # SN feedback of the disk path and every burst: 1 = FIRE scaling, capped loading and energy-based ejection, the package default; 0 = fixed-epsilon Croton et al. 2016; required

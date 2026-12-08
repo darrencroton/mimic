@@ -83,6 +83,8 @@ FULL_PIPELINE_PARAMS = {
     "BulgeSizeOn": 0,
     # Infall and reionization
     "GlobalBaryonFraction": 0.17,
+    "Reionization_z0": 8.0,
+    "Reionization_zr": 7.0,
     # No AGNrecipe: no module here reads it (no radio mode, quasar mode or regime-aware cooling,
     # and the burst module reads it only for a process_per_event quasar mode), and Mimic refuses
     # a key that no configured module reads
@@ -91,6 +93,8 @@ FULL_PIPELINE_PARAMS = {
     # Disk instability
     "StarFormingDiskFactor": 3.0,
     # The burst
+    "EnergySN": 1.0e51,
+    "EtaSN": 5.0e-3,
     "FeedbackReheatingEpsilon": 3.0,
     "FeedbackEjectionEfficiency": 0.5,
     "RecycleFraction": 0.43,

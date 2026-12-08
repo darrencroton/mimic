@@ -75,6 +75,8 @@ module:
       - RecycleFraction
       - CGMrecipeOn                # required: 0 or 1
       - FIREmodeOn                 # required: 1 at EnhancedStarFormationOn 1
+      - EnergySN                   # required: finite, > 0
+      - EtaSN                      # required: finite, > 0
       - FeedbackReheatingEpsilon
       - FeedbackEjectionEfficiency
       - Yield

@@ -50,9 +50,11 @@ static double FEEDBACK_EJECTION_EFFICIENCY;
 static int FIRE_MODE_ON;
 
 // ============================================================================
-// MODULE-LOCAL CONSTANTS (converted from physical constants)
+// MODULE-LOCAL CONSTANTS (derived from the EnergySN and EtaSN parameters)
 // ============================================================================
 
+static double energy_sn_erg;
+static double eta_sn_per_msun;
 static double energy_sn_code;
 static double eta_sn_code;
 
@@ -68,6 +70,8 @@ int sage26_calculate_supernova_feedback_init(void) {
   }
   LOAD_AND_VALIDATE_RANGE_INCLUSIVE("FeedbackEjectionEfficiency", FEEDBACK_EJECTION_EFFICIENCY, 0.0,
                                     100.0, "ejection efficiency");
+  LOAD_PARAM_DOUBLE("EnergySN", energy_sn_erg);
+  LOAD_PARAM_DOUBLE("EtaSN", eta_sn_per_msun);
   /* Required, no default: a missing key fails here */
   LOAD_PARAM_INT("FIREmodeOn", FIRE_MODE_ON);
   if (mimic_sage_validate_fire_mode("sage26_calculate_supernova_feedback", FIRE_MODE_ON) != 0) {
@@ -96,16 +100,20 @@ int sage26_calculate_supernova_feedback_init(void) {
     return -1;
   }
 
-  // SAGE26's EnergySNcode and EtaSNcode
-  energy_sn_code = mimic_sage_energy_sn_code(MimicConfig.UnitEnergy_in_cgs, MimicConfig.Hubble_h);
-  eta_sn_code = mimic_sage_eta_sn_code(MimicConfig.UnitMass_in_g, MimicConfig.Hubble_h);
+  // SAGE26's EnergySNcode and EtaSNcode, from the EnergySN and EtaSN parameters
+  if (mimic_sage_derive_sn_codes("sage26_calculate_supernova_feedback", energy_sn_erg,
+                                 eta_sn_per_msun, MimicConfig.UnitEnergy_in_cgs,
+                                 MimicConfig.UnitMass_in_g, MimicConfig.Hubble_h, &energy_sn_code,
+                                 &eta_sn_code) != 0) {
+    return -1;
+  }
 
   VERBOSE_LOG("SAGE supernova feedback module initialized");
   VERBOSE_LOG("  FeedbackReheatingEpsilon = %.3f", FEEDBACK_REHEATING_EPSILON);
   VERBOSE_LOG("  FeedbackEjectionEfficiency = %.3f", FEEDBACK_EJECTION_EFFICIENCY);
   VERBOSE_LOG("  FIREmodeOn = %d", FIRE_MODE_ON);
-  VERBOSE_LOG("  energy_sn_code = %.6e (from ENERGY_SN physical constant)", energy_sn_code);
-  VERBOSE_LOG("  eta_sn_code = %.6e (from ETA_SN physical constant)", eta_sn_code);
+  VERBOSE_LOG("  EnergySN = %.6e, energy_sn_code = %.6e", energy_sn_erg, energy_sn_code);
+  VERBOSE_LOG("  EtaSN = %.6e, eta_sn_code = %.6e", eta_sn_per_msun, eta_sn_code);
 
   return 0;
 }

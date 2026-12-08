@@ -72,6 +72,8 @@ PHASES = {
 PIPELINE_PARAMS = {
     # The gas supply
     "GlobalBaryonFraction": 0.17,
+    "Reionization_z0": 8.0,
+    "Reionization_zr": 7.0,
     "AGNrecipe": 2,
     "RadioModeEfficiency": 0.08,
     "BulgeSizeOn": 0,
@@ -84,6 +86,8 @@ PIPELINE_PARAMS = {
     "SfrEfficiency": 0.02,
     "StarFormingDiskFactor": 3.0,
     # Feedback, recycling and yield
+    "EnergySN": 1.0e51,
+    "EtaSN": 5.0e-3,
     "FeedbackReheatingEpsilon": 3.0,
     "FeedbackEjectionEfficiency": 0.3,
     "FIREmodeOn": 0,
@@ -137,6 +141,8 @@ NO_CALCULATOR_PHASES = {
 # The run files' parameters
 RUN_FILE_PARAMS = {
     "GlobalBaryonFraction": 0.17,
+    "Reionization_z0": 8.0,
+    "Reionization_zr": 7.0,
     "CGMrecipeOn": 1,
     "MShockMsun": 6.0e11,
     "EnhancedStarFormationOn": 1,
@@ -149,6 +155,8 @@ RUN_FILE_PARAMS = {
     "H2RadialNBins": 25,
     "H2RadialRMaxFactor": 5.0,
     "StarburstColdGasOn": 1,
+    "EnergySN": 1.0e51,
+    "EtaSN": 5.0e-3,
     "FeedbackReheatingEpsilon": 2.9,
     "FeedbackEjectionEfficiency": 0.3,
     "FIREmodeOn": 1,

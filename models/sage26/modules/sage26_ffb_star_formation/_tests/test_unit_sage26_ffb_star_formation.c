@@ -159,6 +159,13 @@ struct test_params {
 
 static const struct test_params FFB_PARAMS = {"1", "0.2", "1", "1", "1", "0.0"};
 
+/* SAGE26's EnergySN [erg] and EtaSN, the values the run files carry; the module and the
+ * written-out reference both form their codes from the current values */
+#define TEST_SAGE26_ENERGY_SN 1.0e51
+#define TEST_SAGE26_ETA_SN 5.0e-3
+static double test_energy_sn = TEST_SAGE26_ENERGY_SN;
+static double test_eta_sn = TEST_SAGE26_ETA_SN;
+
 /**
  * @brief Configure the run, the parameters and the complete dispatch, and initialise the module
  * @return The init status
@@ -178,6 +185,11 @@ static int init_with(const struct test_params *p) {
   sage26_test_append_model_parameter("RecycleFraction", "0.43");
   sage26_test_append_model_parameter("CGMrecipeOn", p->cgm_recipe_on);
   sage26_test_append_model_parameter("FIREmodeOn", p->fire_mode_on);
+  char value[64];
+  snprintf(value, sizeof(value), "%.17g", test_energy_sn);
+  sage26_test_append_model_parameter("EnergySN", value);
+  snprintf(value, sizeof(value), "%.17g", test_eta_sn);
+  sage26_test_append_model_parameter("EtaSN", value);
   sage26_test_append_model_parameter("FeedbackReheatingEpsilon", "2.9");
   sage26_test_append_model_parameter("FeedbackEjectionEfficiency", "0.3");
   sage26_test_append_model_parameter("Yield", "0.025");
@@ -623,8 +635,8 @@ static struct tx tx_for(const struct Halo *row, const double central_mvir, const
   in.dT = row->dT;
   in.dt = row->dT / TEST_NUM_SUBSTEPS;
   in.efficiency = 0.2;
-  in.eta_sn = ETA_SN * (MimicConfig.UnitMass_in_g / SOLAR_MASS) / MimicConfig.Hubble_h;
-  in.energy_sn = ENERGY_SN / MimicConfig.UnitEnergy_in_cgs * MimicConfig.Hubble_h;
+  in.eta_sn = test_eta_sn * (MimicConfig.UnitMass_in_g / SOLAR_MASS) / MimicConfig.Hubble_h;
+  in.energy_sn = test_energy_sn / MimicConfig.UnitEnergy_in_cgs * MimicConfig.Hubble_h;
   in.frac_z_leave = frac_z;
   in.central_mvir = (float)central_mvir;
   in.bin = TEST_BIN;
@@ -903,6 +915,51 @@ int test_burst_feedback_order(void) {
   TEST_ASSERT(!galaxies_equal(&v, &expected), "a balance of stars plus reheated would differ");
   v = variant_of(&input, &row, VAR_BUDGET_AFTER | VAR_PRE_COMMIT_Z);
   TEST_ASSERT(!galaxies_equal(&v, &expected), "the budget after the commit would differ");
+  return TEST_PASS;
+}
+
+/**
+ * @test    test_energy_and_eta_are_parameters
+ * @brief   EnergySN and EtaSN set the module's supernova codes: at SAGE26's values the end state
+ *          is bit for bit the written-out one formed from the former constants, and another
+ *          value moves it to the written-out end state of that value
+ *
+ * The burst row of test_burst_feedback_order ejects gas, so its end state depends on both codes.
+ * Known-good: each of the three parameter sets reproduces the written-out end state formed from
+ * the same EnergySN and EtaSN. Known-bad: the end states of the doubled sets differ from the end
+ * state at SAGE26's values, so a module that ignored the parameter would fail the second and
+ * third matches.
+ */
+int test_energy_and_eta_are_parameters(void) {
+  static const double sets[3][2] = {
+      {TEST_SAGE26_ENERGY_SN, TEST_SAGE26_ETA_SN},
+      {2.0 * TEST_SAGE26_ENERGY_SN, TEST_SAGE26_ETA_SN},
+      {TEST_SAGE26_ENERGY_SN, 2.0 * TEST_SAGE26_ETA_SN},
+  };
+  struct GalaxyData end_state[3];
+  for (int i = 0; i < 3; i++) {
+    test_energy_sn = sets[i][0];
+    test_eta_sn = sets[i][1];
+    TEST_ASSERT(init_with(&FFB_PARAMS) == 0, "init with the FFB configuration");
+    struct Halo row;
+    struct GalaxyData gal, expected;
+    make_row(&row, &gal, 0, 30.0);
+    gal.ColdGas = 0.7f;
+    gal.MetalsColdGas = 0.0123f;
+    gal.H1gas = 9.0f;
+    /* ample hot and CGM gas, so the ejection is not capped at the selected reservoir */
+    gal.HotGas = 1.0e6f;
+    gal.CGMgas = 1.0e6f;
+    const int matches = central_matches(&row, 1, 1, 0.0, &expected);
+    TEST_ASSERT(matches, "the end state equals the written-out one formed from the parameters");
+    end_state[i] = gal;
+  }
+  test_energy_sn = TEST_SAGE26_ENERGY_SN;
+  test_eta_sn = TEST_SAGE26_ETA_SN;
+  TEST_ASSERT(!galaxies_equal(&end_state[0], &end_state[1]),
+              "a different EnergySN must change the end state");
+  TEST_ASSERT(!galaxies_equal(&end_state[0], &end_state[2]),
+              "a different EtaSN must change the end state");
   return TEST_PASS;
 }
 
@@ -1275,6 +1332,7 @@ int main(void) {
   TEST_RUN(test_initial_boundary_and_refusal);
   TEST_RUN(test_process_refusals);
   TEST_RUN(test_burst_feedback_order);
+  TEST_RUN(test_energy_and_eta_are_parameters);
   TEST_RUN(test_post_commit_metallicity);
   TEST_RUN(test_invalid_fire_scaling);
   TEST_RUN(test_guards_and_tdyn);

@@ -79,6 +79,8 @@ module:
       - SfrBulgeColdGasMetalsBin8
       - SfrBulgeColdGasMetalsBin9
     parameters:
+      - EnergySN        # required: finite, > 0
+      - EtaSN           # required: finite, > 0
       - FeedbackReheatingEpsilon
       - FeedbackEjectionEfficiency
       - RecycleFraction

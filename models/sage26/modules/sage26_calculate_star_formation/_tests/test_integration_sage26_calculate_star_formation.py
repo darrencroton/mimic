@@ -64,6 +64,8 @@ RECYCLE_FRACTION = 0.43
 # Every key the pipeline reads, the SF chain's with SFprescription 0
 PARAMS = {
     "GlobalBaryonFraction": 0.17,
+    "Reionization_z0": 8.0,
+    "Reionization_zr": 7.0,
     "AGNrecipe": 2,
     "RadioModeEfficiency": 0.08,
     "BulgeSizeOn": 0,

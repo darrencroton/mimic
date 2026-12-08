@@ -53,7 +53,12 @@ COOLING_CHAIN = {
     "satellite_mergers": [],
     "post_timestep": [],
 }
-COOLING_PARAMS = {"GlobalBaryonFraction": 0.17, "CGMrecipeOn": 0}
+COOLING_PARAMS = {
+    "GlobalBaryonFraction": 0.17,
+    "Reionization_z0": 8.0,
+    "Reionization_zr": 7.0,
+    "CGMrecipeOn": 0,
+}
 
 
 def cooling_chain_galaxies():

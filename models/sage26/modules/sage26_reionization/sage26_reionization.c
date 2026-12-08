@@ -33,10 +33,10 @@
 
 static double GLOBAL_BARYON_FRAC;
 
-/* Reionization redshifts of SAGE26's default configuration (Reionization_z0 = 8,
- * Reionization_zr = 7); a0 and ar are derived from them in init(), as SAGE26 does. */
-static const double REIONIZATION_Z0 = 8.0;
-static const double REIONIZATION_ZR = 7.0;
+/* The Reionization_z0 and Reionization_zr parameters; a0 and ar are derived from them in init(),
+ * as SAGE26 does. */
+static double reionization_z0;
+static double reionization_zr;
 static double REIONIZATION_A0;
 static double REIONIZATION_AR;
 
@@ -57,6 +57,38 @@ static const double TVIR_VCHAR_COEFF = 36.0;
  * SAGE parity: a comparison rather than fmax, so a NaN in the first argument selects the second.
  */
 static inline double sage26_dmax(const double x, const double y) { return (x > y) ? x : y; }
+
+/**
+ * @brief Refuse reionization redshifts the filter cannot use
+ *
+ * The filter forms 1 / (1 + z) of each redshift, so each must be finite and above -1. Its
+ * piecewise filtering-mass integral is built for a0 <= a < ar (a0 = 1 / (1 + Reionization_z0),
+ * ar = 1 / (1 + Reionization_zr)): its middle interval is empty and its last branch is no longer
+ * the integral if ar < a0, so Reionization_zr must be below Reionization_z0.
+ *
+ * @param z0  Reionization_z0
+ * @param zr  Reionization_zr
+ * @return 0 if both are usable; -1 (with an error naming the parameter and its value) otherwise
+ */
+static int sage26_validate_reionization_redshifts(const double z0, const double zr) {
+  if (!isfinite(z0) || !(z0 > -1.0)) {
+    ERROR_LOG("sage26_reionization: Reionization_z0 = %g is not valid: it must be finite and > -1",
+              z0);
+    return -1;
+  }
+  if (!isfinite(zr) || !(zr > -1.0)) {
+    ERROR_LOG("sage26_reionization: Reionization_zr = %g is not valid: it must be finite and > -1",
+              zr);
+    return -1;
+  }
+  if (!(zr < z0)) {
+    ERROR_LOG("sage26_reionization: Reionization_zr = %g is not valid: it must be below "
+              "Reionization_z0 = %g, the order the filter's integral assumes",
+              zr, z0);
+    return -1;
+  }
+  return 0;
+}
 
 /**
  * @brief SAGE26's do_reionization for one galaxy
@@ -131,8 +163,13 @@ int sage26_reionization_init(void) {
   LOAD_AND_VALIDATE_RANGE_EXCLUSIVE("GlobalBaryonFraction", GLOBAL_BARYON_FRAC, 0.0, 1.0,
                                     "cosmic baryon fraction must be physical");
 
-  REIONIZATION_A0 = 1.0 / (1.0 + REIONIZATION_Z0);
-  REIONIZATION_AR = 1.0 / (1.0 + REIONIZATION_ZR);
+  LOAD_PARAM_DOUBLE("Reionization_z0", reionization_z0);
+  LOAD_PARAM_DOUBLE("Reionization_zr", reionization_zr);
+  if (sage26_validate_reionization_redshifts(reionization_z0, reionization_zr) != 0) {
+    return -1;
+  }
+  REIONIZATION_A0 = 1.0 / (1.0 + reionization_z0);
+  REIONIZATION_AR = 1.0 / (1.0 + reionization_zr);
 
   /* Ordering: reionization writes HaloBaryonFraction, so it must run before any same-phase
      consumer. sage26_prepare_infall_budget is the pre_timestep consumer; later-phase consumers
@@ -148,6 +185,7 @@ int sage26_reionization_init(void) {
 
   VERBOSE_LOG("SAGE reionization module initialized");
   VERBOSE_LOG("  GlobalBaryonFraction = %.4f", GLOBAL_BARYON_FRAC);
+  VERBOSE_LOG("  Reionization_z0 = %g, Reionization_zr = %g", reionization_z0, reionization_zr);
   VERBOSE_LOG("  Physics: HaloBaryonFraction = GlobalBaryonFraction * f_reion(Mvir, z)");
 
   return 0;

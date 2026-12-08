@@ -13,6 +13,8 @@ module:
       - HaloBaryonFraction
     parameters:
       - GlobalBaryonFraction
+      - Reionization_z0   # required: finite, > -1, above Reionization_zr
+      - Reionization_zr   # required: finite, > -1, below Reionization_z0
 
   tests:
     unit: _tests/test_unit_sage26_reionization.c

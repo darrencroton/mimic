@@ -22,6 +22,8 @@ module:
       - SupernovaEjectedMass
       - MassLoading
     parameters:
+      - EnergySN        # required: finite, > 0
+      - EtaSN           # required: finite, > 0
       - FeedbackReheatingEpsilon
       - FeedbackEjectionEfficiency
       - FIREmodeOn

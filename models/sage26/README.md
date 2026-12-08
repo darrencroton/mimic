@@ -93,6 +93,8 @@ Every key below is required by each module that reads it, with no default: a mis
 | Parameter | Units | Value | Accepted values | Meaning |
 |---|---|---|---|---|
 | `GlobalBaryonFraction` | dimensionless | 0.17 | (0, 1] | Cosmic baryon fraction, which reionization suppresses in low-mass halos |
+| `Reionization_z0` | dimensionless | 8.0 | finite, above -1 and above `Reionization_zr` | Redshift at which the reionization filtering mass peaks; read by `sage26_reionization` |
+| `Reionization_zr` | dimensionless | 7.0 | finite, above -1 and below `Reionization_z0` | Redshift at which reionization completes; read by `sage26_reionization` |
 | `CGMrecipeOn` | flag | 1 | 0 or 1 | 1: the two-regime CGM (classifier, regime-aware routing and cooling); 0: `Regime` stays -1 and cooling takes the hot path |
 | `MShockMsun` | Msun (physical, no h) | 6.0e11 | positive and finite | Shock mass of the regime classifier and the cold streams |
 | `EnhancedStarFormationOn` | flag | 1 | 0 or 1 | 1: the feedback-free-burst classifier and star formation; 0: `FFBRegime` stays 0 |
@@ -105,6 +107,8 @@ Every key below is required by each module that reads it, with no default: a mis
 | `H2RadialNBins` | count | 25 | 25 | Radial bins of the integration |
 | `H2RadialRMaxFactor` | dimensionless | 5.0 | 5.0 | Outer radius of the integration, in disk scale radii |
 | `StarburstColdGasOn` | flag | 1 | 1 | Bursts consume the cold gas |
+| `EnergySN` | erg | 1.0e51 | positive and finite | Energy released per supernova; read by `sage26_calculate_supernova_feedback`, `sage26_ffb_star_formation` and `sage26_starburst_feedback`, which form SAGE26's `EnergySNcode` from it |
+| `EtaSN` | dimensionless | 5.0e-3 | positive and finite | Supernovae per solar mass of stars formed; read by the same three modules, which form SAGE26's `EtaSNcode` from it |
 | `FeedbackReheatingEpsilon` | dimensionless | 2.9 | finite and ≥ 0 | Supernova reheating efficiency |
 | `FeedbackEjectionEfficiency` | dimensionless | 0.3 | [0, 10] | Supernova ejection efficiency |
 | `FIREmodeOn` | flag | 1 | 0 or 1; 0 is refused when `EnhancedStarFormationOn` is 1 and `sage26_ffb_star_formation` is configured | 1: FIRE feedback on the disk path and in every burst; 0: fixed-efficiency feedback |

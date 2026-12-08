@@ -40,6 +40,7 @@
 #include "util/error.h"
 #include "util/memory.h"
 
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -148,6 +149,9 @@ struct parameter_case {
 #define READERS(name, ...) static const char *const name[] = {__VA_ARGS__, NULL}
 
 READERS(GLOBAL_BARYON_FRACTION, M(reionization), M(prepare_infall_budget), M(satellite_stripping));
+READERS(REIONIZATION_REDSHIFT, M(reionization));
+READERS(SUPERNOVA_PARAMETER, M(ffb_star_formation), M(calculate_supernova_feedback),
+        M(starburst_feedback));
 READERS(CGM_RECIPE_ON, M(determine_regime), M(prepare_infall_budget), M(apply_infall),
         M(reincorporation), M(satellite_stripping), M(calculate_cooling_budget),
         M(regime_aware_cooling), M(ffb_star_formation), M(apply_star_formation_supernova),
@@ -191,6 +195,22 @@ static const struct parameter_case REFUSALS[] = {
     {"GlobalBaryonFraction", "0.0", NULL, NULL, GLOBAL_BARYON_FRACTION},
     {"GlobalBaryonFraction", "-0.1", NULL, NULL, GLOBAL_BARYON_FRACTION},
     {"GlobalBaryonFraction", "1.5", NULL, NULL, GLOBAL_BARYON_FRACTION},
+
+    /* Reionization redshifts: each finite and above -1, Reionization_zr below Reionization_z0 */
+    {"Reionization_z0", NULL, NULL, NULL, REIONIZATION_REDSHIFT},
+    {"Reionization_z0", "-1.0", NULL, NULL, REIONIZATION_REDSHIFT},
+    {"Reionization_z0", "-2.5", NULL, NULL, REIONIZATION_REDSHIFT},
+    {"Reionization_z0", "nan", NULL, NULL, REIONIZATION_REDSHIFT},
+    {"Reionization_z0", "inf", NULL, NULL, REIONIZATION_REDSHIFT},
+    {"Reionization_z0", "7.0", NULL, NULL, REIONIZATION_REDSHIFT},
+    {"Reionization_z0", "6.0", NULL, NULL, REIONIZATION_REDSHIFT},
+    {"Reionization_zr", NULL, NULL, NULL, REIONIZATION_REDSHIFT},
+    {"Reionization_zr", "-1.0", NULL, NULL, REIONIZATION_REDSHIFT},
+    {"Reionization_zr", "-2.5", NULL, NULL, REIONIZATION_REDSHIFT},
+    {"Reionization_zr", "nan", NULL, NULL, REIONIZATION_REDSHIFT},
+    {"Reionization_zr", "inf", NULL, NULL, REIONIZATION_REDSHIFT},
+    {"Reionization_zr", "8.0", NULL, NULL, REIONIZATION_REDSHIFT},
+    {"Reionization_zr", "9.5", NULL, NULL, REIONIZATION_REDSHIFT},
 
     /* CGM recipe, 0 or 1 */
     {"CGMrecipeOn", NULL, NULL, NULL, CGM_RECIPE_ON},
@@ -258,6 +278,18 @@ static const struct parameter_case REFUSALS[] = {
     {"StarburstColdGasOn", "0", NULL, NULL, STARBURST_COLD_GAS},
     {"StarburstColdGasOn", "2", NULL, NULL, STARBURST_COLD_GAS},
 
+    /* Supernova energy and efficiency, each finite and above 0 */
+    {"EnergySN", NULL, NULL, NULL, SUPERNOVA_PARAMETER},
+    {"EnergySN", "0.0", NULL, NULL, SUPERNOVA_PARAMETER},
+    {"EnergySN", "-1.0e51", NULL, NULL, SUPERNOVA_PARAMETER},
+    {"EnergySN", "nan", NULL, NULL, SUPERNOVA_PARAMETER},
+    {"EnergySN", "inf", NULL, NULL, SUPERNOVA_PARAMETER},
+    {"EtaSN", NULL, NULL, NULL, SUPERNOVA_PARAMETER},
+    {"EtaSN", "0.0", NULL, NULL, SUPERNOVA_PARAMETER},
+    {"EtaSN", "-5.0e-3", NULL, NULL, SUPERNOVA_PARAMETER},
+    {"EtaSN", "nan", NULL, NULL, SUPERNOVA_PARAMETER},
+    {"EtaSN", "inf", NULL, NULL, SUPERNOVA_PARAMETER},
+
     /* Stellar feedback: reheating >= 0, ejection with a bound of 100 in the supernova and
      * feedback-free-burst modules and of 10 in the burst module, FIRE mode 0 or 1 (0 not
      * supported with feedback-free bursts) */
@@ -320,6 +352,11 @@ static const struct parameter_case ACCEPTED[] = {
     {"BulgeSizeOn", "0", NULL, NULL, NULL},
     {"MergerTimeFactor", NULL, NULL, NULL, NULL},
     {"GlobalBaryonFraction", "1.0", NULL, NULL, NULL},
+    {"Reionization_z0", "20.0", NULL, NULL, NULL},
+    {"Reionization_zr", "-0.5", NULL, NULL, NULL},
+    {"Reionization_zr", "6.999", NULL, NULL, NULL},
+    {"EnergySN", "2.0e51", NULL, NULL, NULL},
+    {"EtaSN", "1.0e-2", NULL, NULL, NULL},
     {"RadioModeEfficiency", "0.0", NULL, NULL, NULL},
     {"RadioModeEfficiency", "1.0", NULL, NULL, NULL},
     {"ReIncorporationFactor", "0.0", NULL, NULL, NULL},
@@ -439,6 +476,35 @@ static void describe(const struct parameter_case *row, char *out, const size_t s
 }
 
 /**
+ * @brief Whether a refusal of `row` names the value as well as the key
+ *
+ * Checked for the four parameters whose messages state both ("EnergySN = -1e+51"): the value is
+ * printed with %g, as the validators print it; a nan or inf, which the run-file loader refuses
+ * first, is quoted as read. A missing key has no value to name.
+ */
+static int names_value(const struct parameter_case *row, const char *log) {
+  static const char *const VALUE_NAMING[] = {"EnergySN", "EtaSN", "Reionization_z0",
+                                             "Reionization_zr"};
+  if (row->value == NULL) {
+    return 1;
+  }
+  for (size_t i = 0; i < COUNT(VALUE_NAMING); i++) {
+    if (strcmp(row->key, VALUE_NAMING[i]) == 0) {
+      char expected[96];
+      snprintf(expected, sizeof(expected), "%s = %g", row->key, strtod(row->value, NULL));
+      if (strstr(log, expected) != NULL) {
+        return 1;
+      }
+      /* A nan or inf is refused by the run-file loader before the module sees it, which quotes
+       * the text it read */
+      snprintf(expected, sizeof(expected), "'%s'", row->value);
+      return !isfinite(strtod(row->value, NULL)) && strstr(log, expected) != NULL;
+    }
+  }
+  return 1;
+}
+
+/**
  * @test    test_parameter_refusals
  * @brief   Each row is refused by the pipeline's first reader of the parameter and by every
  *          listed module's own init(), each naming the parameter
@@ -457,6 +523,8 @@ int test_parameter_refusals(void) {
     TEST_ASSERT(status != 0, message);
     snprintf(message, sizeof(message), "%s: the error must name the parameter", label);
     TEST_ASSERT(strstr(log, row->key) != NULL, message);
+    snprintf(message, sizeof(message), "%s: the error must name the value", label);
+    TEST_ASSERT(names_value(row, log), message);
     char refuser[160];
     snprintf(refuser, sizeof(refuser), "Module '%s' initialization failed", row->readers[0]);
     snprintf(message, sizeof(message), "%s: the first reader, %s, must refuse it", label,
@@ -475,6 +543,9 @@ int test_parameter_refusals(void) {
       snprintf(message, sizeof(message), "%s: %s's error must name the parameter", label,
                row->readers[k]);
       TEST_ASSERT(strstr(log, row->key) != NULL, message);
+      snprintf(message, sizeof(message), "%s: %s's error must name the value", label,
+               row->readers[k]);
+      TEST_ASSERT(names_value(row, log), message);
     }
   }
   return TEST_PASS;

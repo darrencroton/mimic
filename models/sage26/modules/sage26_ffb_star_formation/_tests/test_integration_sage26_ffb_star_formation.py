@@ -113,6 +113,8 @@ PARAMETER_VALUES = {
     "RecycleFraction": 0.43,
     "CGMrecipeOn": 0,
     "FIREmodeOn": 1,
+    "EnergySN": 1.0e51,
+    "EtaSN": 5.0e-3,
     "FeedbackReheatingEpsilon": 2.9,
     "FeedbackEjectionEfficiency": 0.3,
     "Yield": 0.025,

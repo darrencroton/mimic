@@ -96,6 +96,8 @@ modules:
   parameters:
     # Reionisation
     GlobalBaryonFraction: 0.17          # Cosmic baryon fraction (Planck 2018)
+    Reionization_z0: 8.0                # Redshift at which the filtering mass peaks
+    Reionization_zr: 7.0                # Redshift at which reionization completes
 
     # CGM regime
     CGMrecipeOn: 1                      # Two-regime CGM (0=off: classic hot-halo cooling, 1=on)
@@ -118,6 +120,8 @@ modules:
     StarburstColdGasOn: 1               # Starbursts consume the cold gas (1 only)
 
     # Supernova Feedback
+    EnergySN: 1.0e51                    # Energy per supernova [erg]
+    EtaSN: 5.0e-3                       # Supernovae per solar mass of stars formed
     FeedbackReheatingEpsilon: 2.9       # Reheating efficiency
     FeedbackEjectionEfficiency: 0.3     # Ejection efficiency
     FIREmodeOn: 1                       # SN feedback (0=fixed efficiency, 1=FIRE mass loading)
