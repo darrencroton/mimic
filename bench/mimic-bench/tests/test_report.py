@@ -166,10 +166,10 @@ class TestKnownGood(ReportCase):
         self.assertNotIn("Stopping rule", stored_format)
         unruled = {"relative_change": 0.5, "stop_below": None, "stop_met": None}
         self.assertNotIn("Stopping rule", self.region_section(change=unruled))
-        for met, text in ((True, "met"), (False, "not met")):
+        for met, text in ((True, "met"), (False, "not met"), (None, "undetermined")):
             ruled = {**unruled, "stop_below": 0.1, "stop_met": met}
             self.assertIn(
-                f"Stopping rule (change below 0.1 [region]): {text}.",
+                f"Stopping rule (change below 0.1 [region]): {text}",
                 self.region_section(change=ruled),
             )
 
@@ -1408,7 +1408,7 @@ def posterior_record(r_ab: float, r_az: float = 0.9) -> report_module.Record:
     """``posterior.json`` with the fields the parameter table reads: three linear parameters A, B,
     C on [0, 1], then the inert coordinate Z (marked), each with 68% and 90% intervals, and the
     correlation r(A, B) = ``r_ab``, r(A, C) = 0.1, r(B, C) = 0, r(A, Z) = ``r_az`` (a strong
-    inert correlation planted), r(B, Z) = r(C, Z) = 0."""
+    inert correlation planted), r(B, Z) = r(C, Z) = 0; not converged, B short."""
     intervals = [
         {"level": level, "unit": pair, "scale_coordinate": pair, "physical": pair}
         for level, pair in ((0.68, [0.4, 0.6]), (0.9, [0.3, 0.7]))
@@ -1436,7 +1436,10 @@ def posterior_record(r_ab: float, r_az: float = 0.9) -> report_module.Record:
         "r_threshold": 0.5,
         "draws": 400,
     }
-    return report_module.Record({"summary": summary}, Path("posterior.json"))
+    convergence = {"converged": False, "shortfall": [{"name": "B"}]}
+    return report_module.Record(
+        {"summary": summary, "convergence": convergence}, Path("posterior.json")
+    )
 
 
 def sensitivity_record(names) -> report_module.Record:
@@ -1639,6 +1642,7 @@ class TestDerivedFields(unittest.TestCase):
             cells[name] = row[2:-2].split(" | ")[-1]
         [row] = [line for line in w.lines if line.startswith("| `Z` (inert coordinate) |")]
         cells["Z"] = row[2:-2].split(" | ")[-1]
+        self.lines = w.lines
         return cells
 
     def test_known_good_degenerate_partner_and_max_abs_r(self):
@@ -1661,6 +1665,12 @@ class TestDerivedFields(unittest.TestCase):
         cells = self.degenerate_cells(0.4)
         self.assertEqual(cells["A"], "no (max abs r 0.4 [posterior])")
         self.assertEqual(cells["B"], "no (max abs r 0.4 [posterior])")
+
+    def test_the_posteriors_convergence_stands_above_the_table(self):
+        self.degenerate_cells(0.8)
+        line = "Posterior converged: no (short: `B`; these intervals and flags are not final)."
+        [row] = [i for i, text in enumerate(self.lines) if text.startswith("| `A` |")]
+        self.assertLess(self.lines.index(line), row)
 
     def test_known_good_the_report_and_the_benchmark_classify_alike(self):
         """One posterior with a strong inert correlation planted (Z = A + small noise, r about

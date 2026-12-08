@@ -12,7 +12,9 @@ kept, unweighted, because ``var_emu_k`` and ``V_k`` depend on x (a Gaussian's no
 a constant here); the constant ``-1/2 ln 2 pi`` per column is dropped. ``V_k(x)`` is the noise
 variance of the training run nearest to x (:data:`mimic_bench.region.NEAREST_RUN_NOTE`), so the
 likelihood is piecewise constant in ``V_k``, with a jump wherever the nearest run changes
-(:data:`PIECEWISE_NOTE`).
+(:data:`PIECEWISE_NOTE`). A column of a statistic with a sense (a limit) has the censored term
+``w_s(k) ln Phi(d_k)`` in place of the bracket's, ``d_k`` its standardised distance on the
+satisfied side (:data:`CENSORED_NOTE`), so its term does not favour a smaller ``S_k``.
 
 The sampled coordinates. The chain samples the searched parameters' unit coordinates and, last, the
 inert coordinate's (the emulator's last input, a design coordinate no run file carries;
@@ -43,7 +45,8 @@ walkers, and starts that share one inert value would never leave it.
 The chain runs in chunks of :data:`CHUNK_STEPS` steps and is checked for convergence at
 geometrically spaced chunk ends (:data:`CHECK_FACTOR`) until every sampled coordinate converges and
 the retained draws reach a minimum, or :data:`DEFAULT_MAX_STEPS` is reached; the first
-``burn_fraction`` of the steps is burn-in. A coordinate that misses a condition
+``burn_fraction`` of the steps is burn-in. Each check can print a progress line with the steps the
+stop rule is projected to need (:func:`projected_steps`). A coordinate that misses a condition
 (:class:`Shortfall`) is reported, naming each condition missed, and never raised.
 
 Effective sample size (:func:`autocorrelation`). ESS = retained draws (steps times walkers) /
@@ -103,7 +106,7 @@ from typing import Any, Callable, Mapping, Sequence
 import numpy as np
 import scipy
 import yaml
-from mimic_bench.fit_definition import ONE_SIDED_NOTE, TWO_SIDED, FitDefinition, sided
+from mimic_bench.fit_definition import TWO_SIDED, FitDefinition
 from mimic_bench.provenance import sha256_bytes
 from mimic_bench.region import (
     GRID,
@@ -115,6 +118,7 @@ from mimic_bench.region import (
     Region,
     RegionRecord,
     UsableColumns,
+    _evaluate,
     _field_at,
     _ranked,
     _unit_of,
@@ -125,6 +129,7 @@ from mimic_bench.region import (
 from mimic_bench.store_files import write_atomic
 from mimic_bench.training import TrainingData
 from scipy.signal import fftconvolve
+from scipy.special import log_ndtr
 
 FORMAT_VERSION = 2
 """The version of ``posterior.json``'s layout. Format 2 samples the inert coordinate as the chain's
@@ -216,6 +221,17 @@ LIKELIHOOD_NOTE = (
     "and V_k depend on x; the constant -1/2 ln 2 pi per column is dropped"
 )
 """The statement of the likelihood every output carries."""
+
+CENSORED_NOTE = (
+    "a column of a statistic with a sense is a limit, and its term is censored: w_s ln Phi(d_k) "
+    "in place of the two-sided term, Phi the standard normal CDF and d_k = (z_k - E_k) / sqrt(S_k) "
+    "for upper (the model must not exceed the target), (E_k - z_k) / sqrt(S_k) for lower, so it "
+    "depends on the standardised distance alone, is near 0 well inside the limit and falls about "
+    "as -w_s d_k^2 / 2 beyond it; the prior's I takes a limit's one-sided residual, max(E - z, 0) "
+    "for upper and min(E - z, 0) for lower"
+)
+"""The statement of the likelihood's limits, which a posterior's ``likelihood`` gains when one of
+its statistics has a sense."""
 
 PIECEWISE_NOTE = (
     "V_k(x) is the noise variance of the nearest training run, so S_k, and so the likelihood, is "
@@ -320,26 +336,22 @@ def _terms(
 ) -> Terms:
     """``log L`` and the second-largest ``I`` at points ``X``, from one prediction.
 
-    ``I`` is as :func:`mimic_bench.region.implausibility` computes it. The residual is
-    :func:`mimic_bench.fit_definition.sided`'s, so a limit's chi^2 term is 0 on its satisfied side
-    while its ``ln S_k`` term is kept.
+    ``I`` is as :func:`mimic_bench.region.implausibility` computes it (a limit's from the one-sided
+    residual). ``log L`` is ``-1/2`` times the sum over the columns of ``w (E - z)^2 / S + ln S``
+    for a two-sided column and of ``-2 w ln Phi(d)`` for a limit (:data:`CENSORED_NOTE`).
+
+    Raises:
+        RuntimeError: If a predicted mean or a total variance is not finite.
     """
-    X = np.asarray(X, dtype=np.float64)
-    names = [column.name for column in columns.columns]
-    prediction = emulator.predict(X, None, names)
-    _, V = lookup.nearest(X)
-    target = np.array([column.target for column in columns.columns])
-    sigma = np.array([c.sigma_obs**2 + c.sigma_disc**2 for c in columns.columns])
-    total = prediction.var_emu + prediction.nugget[None, :] + V + sigma[None, :]
-    senses = [column.sense for column in columns.columns]
-    residual = sided(prediction.mean - target[None, :], senses)
-    I = np.abs(residual) / np.sqrt(total)
-    if not np.all(np.isfinite(I)):
-        raise RuntimeError("an implausibility is not finite (a non-finite prediction or variance)")
-    chi2 = residual**2 / total
-    log_likelihood = -0.5 * np.sum(weights[None, :] * chi2 + np.log(total), axis=1)
+    I, _, difference, total = _evaluate(emulator, lookup, columns, X)
+    senses = np.array([column.sense for column in columns.columns])
+    terms = weights * (difference**2 / total) + np.log(total)
+    if np.any(senses != TWO_SIDED):
+        # d: the standardised distance on the satisfied side (below z for upper, above for lower).
+        d = np.where(senses == "upper", -1.0, 1.0) * difference / np.sqrt(total)
+        terms = np.where(senses == TWO_SIDED, terms, -2.0 * weights * log_ndtr(d))
     _, second, _, _ = _ranked(I)
-    return Terms(log_likelihood, second)
+    return Terms(-0.5 * np.sum(terms, axis=1), second)
 
 
 def log_likelihood(emulator: Any, training: TrainingData, fit: FitDefinition, X: Any) -> np.ndarray:
@@ -804,6 +816,8 @@ class Chain:
         chain: The retained steps, shape (steps, walkers, parameters), unit coordinates.
         log_prob: Their log posterior, shape (steps, walkers).
         steps: The steps taken in all, burn-in included.
+        projected: The steps the stop rule was projected to need at the last check
+            (:func:`projected_steps`).
     """
 
     chain: np.ndarray = field(repr=False)
@@ -816,6 +830,7 @@ class Chain:
     settings: SamplerSettings
     stopped: str
     rhat: np.ndarray | None = field(default=None, repr=False)
+    projected: int | None = None
 
     @property
     def draws(self) -> int:
@@ -839,17 +854,50 @@ class Chain:
         return max(1, math.ceil(self.chain.shape[0] / MAX_STORED_STEPS))
 
 
+def projected_steps(
+    correlation: Autocorrelation, settings: SamplerSettings, walkers: int
+) -> int | None:
+    """The steps the stop rule is projected to need from the current ``tau`` estimates: the
+    retained steps that give every coordinate :data:`MIN_CHAIN_TAUS` ``tau`` and the ESS target and
+    the minimum draws, over the retained fraction; None when no ``tau`` is finite and positive. A
+    ``tau`` whose window is not found is a lower bound, and so is the projection."""
+    tau = correlation.tau[correlation._usable]
+    if tau.size == 0:
+        return None
+    longest = float(tau.max())
+    retained = max(MIN_CHAIN_TAUS * longest, settings.ess * longest / walkers)
+    retained = max(retained, settings.min_draws / walkers)
+    return int(math.ceil(retained / (1.0 - settings.burn_fraction)))
+
+
+def progress_line(
+    steps: int, correlation: Autocorrelation, retained: int, projected: int | None
+) -> str:
+    """One convergence check's progress: the steps run, the largest ``tau`` estimate, the shortest
+    retained chain in ``tau`` and the steps the stop rule is projected to need."""
+    usable = correlation._usable
+    if not usable.any():
+        return f"posterior: {steps} steps; no tau estimate yet"
+    bound = "" if correlation.window_found[usable].all() else ", a lower bound"
+    shortest = float(np.nanmin(correlation.chain_taus(retained)))
+    return (
+        f"posterior: {steps} steps; largest tau {float(correlation.tau[usable].max()):.4g}{bound}; "
+        f"shortest chain {shortest:.3g} tau; projected need about {projected} steps"
+    )
+
+
 def stretch_sampler(
     log_prob: Callable[[np.ndarray], np.ndarray],
     start: Any,
     n_walkers: int | None = None,
     seed: int = 0,
     settings: SamplerSettings | None = None,
+    report: Callable[[str], None] | None = None,
 ) -> Chain:
     """Sample ``log_prob`` with the affine-invariant stretch move until every coordinate has
     converged and the retained draws reach ``settings.min_draws``, or ``settings.max_steps`` steps
     are taken (see the module docstring). Each check analyses the retained steps in place, a view
-    of the chain, never a copy of it.
+    of the chain, never a copy of it, and, with ``report``, prints one progress line.
 
     Each step moves the first half of the walkers, each against a walker of the second half drawn
     uniformly, by ``Y = X_j + z (X_k - X_j)`` with ``z`` drawn from ``g(z) ~ 1 / sqrt(z)`` on [1/a,
@@ -862,6 +910,7 @@ def stretch_sampler(
         n_walkers: The walkers (``len(start)`` when None; it must equal it).
         seed: The seed (overrides ``settings.seed``).
         settings: The ESS target, minimum draws, step limit, burn-in fraction and chunk.
+        report: Where each check's progress line goes (none when None).
 
     Raises:
         PosteriorError: If the settings are refused, the starts are not ``n_walkers`` distinct
@@ -926,6 +975,9 @@ def stretch_sampler(
         rhat = split_rhat(retained)
         short = shortfalls(correlation, settings.ess, rhat, retained.shape[0])
         enough = retained.shape[0] * walkers >= settings.min_draws
+        projected = projected_steps(correlation, settings, walkers)
+        if report is not None:
+            report(progress_line(steps, correlation, retained.shape[0], projected))
         if (not short and enough) or steps >= settings.max_steps:
             stopped = "converged" if not short and enough else "max_steps"
             return Chain(
@@ -939,6 +991,7 @@ def stretch_sampler(
                 settings=settings,
                 stopped=stopped,
                 rhat=rhat,
+                projected=projected,
             )
         # Release the check's view, so a buffer replaced when it next grows is freed at once.
         del retained
@@ -1409,10 +1462,14 @@ def summarise(
         for i, j in pairs
         if np.isfinite(correlation[i, j]) and abs(correlation[i, j]) > r_threshold
     )
-    cells = np.minimum((samples * GRID).astype(np.int64), GRID - 1)
+    # One uint8 column of cells per coordinate (GRID <= 256), so no temporary the size of the
+    # whole chain is made; a pair's flat cell index needs uint16.
+    cells = [
+        np.minimum((samples[:, d] * GRID).astype(np.uint8), GRID - 1) for d in range(dimension)
+    ]
     histograms = np.zeros((len(pairs), GRID, GRID), dtype=np.int64)
     for p, (i, j) in enumerate(pairs):
-        flat = cells[:, i] * GRID + cells[:, j]
+        flat = cells[i].astype(np.uint16) * GRID + cells[j]
         histograms[p] = np.bincount(flat, minlength=GRID * GRID).reshape(GRID, GRID)
     return Summary(
         levels=levels,
@@ -1689,8 +1746,8 @@ def posterior_document(
 
     ``conditioned`` holds only what the posterior conditions (SubSteps when it is an input).
     ``settings`` holds ``senses``, the sense of each statistic whose usable columns the likelihood
-    used, and ``likelihood`` gains :data:`mimic_bench.fit_definition.ONE_SIDED_NOTE`, only when one
-    of those statistics has a sense.
+    used, and ``likelihood`` gains :data:`CENSORED_NOTE`, only when one of those statistics has a
+    sense.
 
     Raises:
         RuntimeError: If the summary's last row is not its one inert row (an internal failure:
@@ -1728,7 +1785,7 @@ def posterior_document(
         "settings": settings,
         "levels": list(summary.levels),
         "libraries": {"numpy": np.__version__, "scipy": scipy.__version__},
-        "likelihood": f"{LIKELIHOOD_NOTE}. {ONE_SIDED_NOTE}" if senses else LIKELIHOOD_NOTE,
+        "likelihood": f"{LIKELIHOOD_NOTE}. {CENSORED_NOTE}" if senses else LIKELIHOOD_NOTE,
         "likelihood_noise": PIECEWISE_NOTE,
         "noise_approximation": NEAREST_RUN_NOTE,
         "weights": [
@@ -2098,7 +2155,7 @@ def report_posterior(
         )
     report(f"levels: {', '.join(f'{level:g}' for level in summary.levels)}")
     ess = chain.autocorrelation.ess
-    rhat = split_rhat(chain.chain)
+    rhat = split_rhat(chain.chain) if chain.rhat is None else chain.rhat
     for d, entry in enumerate(summary.parameters):
         intervals = "; ".join(
             f"{i.level:g} [{i.physical[0]:.6g}, {i.physical[1]:.6g}] (width {i.width:.3f})"
@@ -2122,6 +2179,13 @@ def report_posterior(
             )
         for entry in chain.shortfalls:
             report(f"shortfall: {names[entry.index]}: {entry.reason(settings.ess)}")
+        if chain.stopped == "max_steps":
+            need = "an unknown number of" if chain.projected is None else f"about {chain.projected}"
+            report(
+                f"not converged at the step limit {settings.max_steps}: the stop rule is projected "
+                f"to need {need} steps. This directory cannot be extended: compute a new region "
+                "with another --seed and a larger --max-steps"
+            )
     pairs = ", ".join(f"{names[i]}-{names[j]} r = {r:+.3f}" for i, j, r in summary.strong_pairs)
     report(f"pairs with |r| > {summary.r_threshold:g}: {pairs or 'none'}")
     for entry in summary.parameters:

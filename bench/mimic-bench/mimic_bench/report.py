@@ -830,6 +830,14 @@ def _parameters_section(w: Writer, inputs: Inputs) -> None:
             "it. Intervals and ranges are in physical units.",
             "",
         )
+        convergence = posterior["convergence"]
+        short = ", ".join(_code(entry["name"]) for entry in convergence["shortfall"])
+        w.add(
+            f"Posterior converged: {w.flag(convergence, 'converged')}"
+            + (f" (short: {short}; these intervals and flags are not final)" if short else "")
+            + ".",
+            "",
+        )
         header += [
             f"interval at level {low}",
             f"interval at level {high}",
@@ -1074,7 +1082,10 @@ def _change_line(w: Writer, change: Any) -> list[str]:
     """The stored stopping-rule line of a region's change block, or nothing when it records none."""
     if not isinstance(change, Record) or change.get("stop_below") is None:
         return []
-    met = "met" if change.flag("stop_met") else "not met"
+    if change.get("stop_met") is None:
+        met = "undetermined (the volume intervals do not settle it)"
+    else:
+        met = "met" if change.flag("stop_met") else "not met"
     return [
         f"Stopping rule (change below {w.n(change['stop_below'], 'region')}): {met}.",
         "",

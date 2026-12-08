@@ -105,6 +105,7 @@ from mimic_bench.multi_emulator import (  # noqa: E402
     EMULATORS,
     load_emulator,
 )
+from mimic_bench.posterior import log_likelihood as posterior_log_likelihood  # noqa: E402
 from mimic_bench.region import (  # noqa: E402
     BEST_ATTAINABLE,
     NO_TRAINING_NOISE,
@@ -205,6 +206,20 @@ class TestHandWorked(HandWorkedCase):
             result = implausibility(self.emulator, self.training, fit_, [moved])
             self.assertEqual(result.nearest[0].tolist(), [0, 1, 0])
             assert_approx(result.I[0, 0], 1 / math.sqrt(0.15), rel_tol=1e-12)
+
+    def test_known_bad_a_non_finite_mean_or_variance_is_refused(self):
+        """A mean of -inf in c0 under an ``upper`` limit, and an infinite c2 variance, each give
+        I = 0: each is refused, by the implausibility and by the posterior's likelihood alike."""
+        fit_ = self.fit_of(C0, C1, C2)
+        s, t = fit_.statistics
+        upper = replace(fit_, statistics=(replace(s, sense="upper"), t))
+        for c0, c2_var, fit_used in ((-np.inf, 0.10, upper), (1.0, np.inf, fit_)):
+            self.emulator.mean = lambda X, c0=c0: np.tile([c0, 2.5, 3.0, 0, 0], (X.shape[0], 1))
+            self.emulator.var_emu[2] = c2_var
+            for evaluate in (implausibility, posterior_log_likelihood):
+                with self.subTest(c0=c0, c2_var=c2_var, evaluate=evaluate.__name__):
+                    with self.assertRaisesRegex(RuntimeError, "not finite"):
+                        evaluate(self.emulator, self.training, fit_used, [POINT])
 
     def test_columns_dropped_and_counted(self):
         """c3 (no training run with a finite V), c4 (unsupported) and c5 (not emulated) are dropped
@@ -801,16 +816,24 @@ class TestRegionChange(unittest.TestCase):
         )
         self.assertIsNone(change.note)
 
-    def test_the_stop_rule_is_strict_and_not_met_when_undefined(self):
-        """Rule 0.125 (exact in binary, so 0.5 to 0.5625 is a change of exactly 0.125): +0.04 is
-        met; +0.25, -0.25, exactly 0.125 and an undefined change are not; no rule gives None."""
-        cases = ((0.5, 0.52, True), (0.5, 0.625, False), (0.5, 0.375, False), (0.5, 0.5625, False))
-        exact = region_change(change_document(0.625), change_document(0.6875), stop_below=0.1)
-        self.assertEqual((exact.relative, exact.stop_met), (0.1, False))
+    def test_the_stop_rule_follows_the_intervals_strictly(self):
+        """Rule 0.125. The intervals allow relative changes from (current low - previous high) /
+        previous high to (current high - previous low) / previous low: [0.49, 0.51] to [0.51,
+        0.53] allows 0 to +0.0816, all within, met; to [0.6, 0.65] +0.176 and more, not met; to
+        [0.35, 0.4] -0.184 and less, not met; [0.4, 0.6] to [0.42, 0.62] allows -0.3 to +0.55, so
+        a point change of +0.04 is undetermined (None); exactly 0.125 (0.5 to 0.5625, exact in
+        binary, as point intervals) is not below it, not met."""
+        cases = (
+            ((0.5, (0.49, 0.51)), (0.52, (0.51, 0.53)), True),
+            ((0.5, (0.49, 0.51)), (0.625, (0.6, 0.65)), False),
+            ((0.5, (0.49, 0.51)), (0.375, (0.35, 0.4)), False),
+            ((0.5, (0.4, 0.6)), (0.52, (0.42, 0.62)), None),
+            ((0.5, (0.5, 0.5)), (0.5625, (0.5625, 0.5625)), False),
+        )
         for previous, current, met in cases:
             with self.subTest(previous=previous, current=current):
                 change = region_change(
-                    change_document(previous), change_document(current), stop_below=0.125
+                    change_document(*previous), change_document(*current), stop_below=0.125
                 )
                 self.assertEqual((change.stop_below, change.stop_met), (0.125, met))
                 self.assertEqual(change.as_json()["stop_met"], met)
@@ -1283,8 +1306,8 @@ class TestRegionRefusals(RegionCommandCase):
         real = region_module._evaluate
 
         def inflated(*args, **kwargs):
-            I, nearest = real(*args, **kwargs)
-            return I * 1e6 + 10.0, nearest
+            I, *rest = real(*args, **kwargs)
+            return I * 1e6 + 10.0, *rest
 
         with mock.patch.object(region_module, "_evaluate", side_effect=inflated):
             status, out, err = self.region(

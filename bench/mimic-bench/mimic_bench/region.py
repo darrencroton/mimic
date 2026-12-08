@@ -98,6 +98,7 @@ import json
 import math
 import time
 from dataclasses import dataclass, field, replace
+from functools import partial
 from pathlib import Path
 from typing import Any, Callable, Mapping, Sequence
 
@@ -406,7 +407,15 @@ def _ranked(I: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarr
 
 
 def _evaluate(emulator: Any, lookup: NoiseLookup, columns: UsableColumns, X: np.ndarray):
-    """``I`` and its ranking at points ``X`` of the emulator's input space: one prediction."""
+    """``(I, nearest, E - z, S)`` at points ``X`` of the emulator's input space, from one
+    prediction: the nearest training run per point, and the implausibility, the difference from the
+    target and the total variance, each of shape (points, columns).
+
+    Raises:
+        RuntimeError: If a predicted mean is not finite or a total variance is not finite and
+            positive (an infinite variance would otherwise give ``I`` = 0, and an infinite mean on
+            a limit's satisfied side too).
+    """
     X = np.asarray(X, dtype=np.float64)
     names = [column.name for column in columns.columns]
     prediction = emulator.predict(X, None, names)
@@ -414,11 +423,12 @@ def _evaluate(emulator: Any, lookup: NoiseLookup, columns: UsableColumns, X: np.
     target = np.array([column.target for column in columns.columns])
     sigma = np.array([c.sigma_obs**2 + c.sigma_disc**2 for c in columns.columns])
     total = prediction.var_emu + prediction.nugget[None, :] + V + sigma[None, :]
+    if not (np.all(np.isfinite(prediction.mean)) and np.all(np.isfinite(total) & (total > 0))):
+        raise RuntimeError("a predicted mean is not finite, or a total variance not finite and > 0")
+    difference = prediction.mean - target[None, :]
     senses = [column.sense for column in columns.columns]
-    I = np.abs(sided(prediction.mean - target[None, :], senses)) / np.sqrt(total)
-    if not np.all(np.isfinite(I)):
-        raise RuntimeError("an implausibility is not finite (a non-finite prediction or variance)")
-    return I, nearest
+    I = np.abs(sided(difference, senses)) / np.sqrt(total)
+    return I, nearest, difference, total
 
 
 def implausibility(
@@ -433,7 +443,7 @@ def implausibility(
     refuse_check_definition(fit, "the implausibility")
     columns = usable_columns(fit, emulator, training)
     lookup = NoiseLookup(training, columns.columns)
-    I, nearest = _evaluate(emulator, lookup, columns, np.atleast_2d(X))
+    I, nearest, _, _ = _evaluate(emulator, lookup, columns, np.atleast_2d(X))
     largest, second, largest_column, second_column = _ranked(I)
     return Implausibility(columns, I, largest, second, largest_column, second_column, nearest)
 
@@ -648,9 +658,8 @@ def region(
     second_column = np.empty(n, dtype=np.int64)
     for start in range(0, n, CHUNK):
         chunk = slice(start, start + CHUNK)
-        I, _ = _evaluate(
-            emulator, lookup, columns, emulator.full_inputs(points[chunk], conditioned)
-        )
+        X = emulator.full_inputs(points[chunk], conditioned)
+        I = _evaluate(emulator, lookup, columns, X)[0]
         largest[chunk], second[chunk], largest_column[chunk], second_column[chunk] = _ranked(I)
     inside = second < cut
     count = int(inside.sum())
@@ -686,7 +695,7 @@ def region(
     shipped_unit = np.array(
         [[_unit_of(p.default, p.range, p.scale) for p in parameters]], dtype=np.float64
     )
-    I, _ = _evaluate(emulator, lookup, columns, emulator.full_inputs(shipped_unit, conditioned))
+    I = _evaluate(emulator, lookup, columns, emulator.full_inputs(shipped_unit, conditioned))[0]
     top, runner, top_k, runner_k = _ranked(I)
     shipped = PointResult(
         tuple(float(u) for u in shipped_unit[0]),
@@ -819,8 +828,9 @@ class RegionChange:
 
     Attributes:
         relative: ``(current - previous) / previous``, or None when the previous is zero.
-        stop_met: Whether ``abs(relative) < stop_below``; False when ``relative`` is undefined;
-            None with no rule.
+        stop_met: Whether every relative change the two intervals allow (:attr:`relative_range`)
+            is strictly within ``stop_below`` (True) or none is (False); None when they do not
+            settle it, or with no rule; False when ``relative`` is undefined.
     """
 
     previous: float
@@ -831,6 +841,16 @@ class RegionChange:
     note: str | None
     stop_below: float | None = None
     stop_met: bool | None = None
+
+    @property
+    def relative_range(self) -> tuple[float, float] | None:
+        """The lowest and highest relative change the two 95% intervals allow, (current low -
+        previous high) / previous high and (current high - previous low) / previous low (``inf``
+        when the previous low is 0); None when the previous fraction is zero."""
+        if self.relative is None:
+            return None
+        (a_low, a_high), (b_low, b_high) = self.previous_interval, self.current_interval
+        return (b_low - a_high) / a_high, (b_high - a_low) / a_low if a_low > 0 else math.inf
 
     def as_json(self) -> dict[str, Any]:
         return {
@@ -945,17 +965,23 @@ def region_change(
             stop_below,
             None if stop_below is None else False,
         )
-    relative = (fraction_b - fraction_a) / fraction_a
-    return RegionChange(
+    change = RegionChange(
         fraction_a,
         fraction_b,
         interval_a,
         interval_b,
-        relative,
+        (fraction_b - fraction_a) / fraction_a,
         None,
         stop_below,
-        None if stop_below is None else abs(relative) < stop_below,
     )
+    if stop_below is None:
+        return change
+    low, high = change.relative_range
+    if -stop_below < low and high < stop_below:
+        return replace(change, stop_met=True)
+    if low >= stop_below or high <= -stop_below:
+        return replace(change, stop_met=False)
+    return change
 
 
 def read_region(path: Path, error: type[ValueError] = RegionError) -> tuple[dict[str, Any], bytes]:
@@ -1436,6 +1462,11 @@ def report_region(
         rule = ""
         if change.stop_below is not None:
             met = "met" if change.stop_met else "not met"
+            if change.stop_met is None:
+                low, high = change.relative_range
+                met = (
+                    f"undetermined (the 95% intervals allow a change of {low:+.4f} to {high:+.4f})"
+                )
             rule = f"; stopping rule (change below {change.stop_below:g}): {met}"
         if change.relative is None:
             report(f"volume change: {change.note} (current {change.current:.6g}){rule}")
@@ -1466,12 +1497,13 @@ def region_command(
     posterior: Any = None,
     truth: Path | None = None,
     allow_unvalidated: bool = False,
-    report: Callable[[str], None] = print,
+    report: Callable[[str], None] = partial(print, flush=True),
 ) -> int:
     """Run ``region``: compute, write and print the region; with ``posterior`` (a
     :class:`mimic_bench.posterior.SamplerSettings`), also its posterior (``truth``, a truth file,
     adds each parameter's ``q``); with ``wave``, store the next wave's two proposed sets (see the
-    module docstring). Returns 0, a posterior that has not converged included.
+    module docstring). Returns 0, a posterior that has not converged included. Each line is
+    flushed as it is printed, so a posterior's progress lines reach a log while it runs.
 
     Raises:
         CalibrationSpecError, MetadataError, ExtensionError: If the spec is refused.
@@ -1559,7 +1591,7 @@ def region_command(
     sampled = None
     if posterior is not None:
         sampled = _sample_posterior(
-            posterior_module, emulator, training, fit, result, posterior, truth_values
+            posterior_module, emulator, training, fit, result, posterior, truth_values, report
         )
     with StoreLock(store):
         path, digest = write_region(directory, document, npz)
@@ -1607,9 +1639,10 @@ def region_command(
     return 0
 
 
-def _sample_posterior(posterior_module, emulator, training, fit, result, settings, truth):
+def _sample_posterior(posterior_module, emulator, training, fit, result, settings, truth, report):
     """The posterior of a computed region, with the store lock released: its prior, the walkers'
-    starts, the chain, the summary, ``posterior-draws.npz``'s bytes and the wall time.
+    starts, the chain, the summary, ``posterior-draws.npz``'s bytes and the wall time; each
+    convergence check prints its progress through ``report``.
 
     The chain samples the searched parameters and, last, the inert coordinate. The starts are
     refused (too few distinct points, or too few keeping a drawn inert coordinate) before the
@@ -1620,7 +1653,7 @@ def _sample_posterior(posterior_module, emulator, training, fit, result, setting
     walkers = settings.walkers_for(prior.dimension)
     starts = posterior_module.choose_starts(prior, result, walkers, settings.seed)
     chain = posterior_module.stretch_sampler(
-        posterior_module.LogPosterior(prior), starts.unit, walkers, settings.seed, settings
+        posterior_module.LogPosterior(prior), starts.unit, walkers, settings.seed, settings, report
     )
     draws = posterior_module.Draws(
         chain.chain, posterior_module.sampled_parameters(fit.spec), result.ranges, inert=True

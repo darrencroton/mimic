@@ -94,7 +94,6 @@ from fixtures import (  # noqa: E402
 from mimic_bench.calibration_spec import load_calibration_spec  # noqa: E402
 from mimic_bench.component_contracts import ObservedColumn  # noqa: E402
 from mimic_bench.fit_definition import (  # noqa: E402
-    ONE_SIDED_NOTE,
     CheckDefinition,
     FitDefinition,
     FitStatistic,
@@ -104,6 +103,7 @@ from mimic_bench.posterior import (  # noqa: E402
     ABOVE,
     AGREE,
     BELOW,
+    CENSORED_NOTE,
     CHUNK_STEPS,
     DEFAULT_BURN,
     DEFAULT_MAX_STEPS,
@@ -266,14 +266,15 @@ class TestOneSidedLikelihood(AnalyticCase):
     """An ``upper`` limit on c0 (statistic s, weight 2, target 0.2, sigma_obs 0.1, sigma_disc 0.2),
     whose emulator mean is the point's u_Alpha, beside c2 (statistic t, weight 0.5, mean 3, target
     2, two-sided). Near POINT both columns take r0's V, so S is (0.15, 0.20) as in
-    :class:`TestLogLikelihood`, and::
+    :class:`TestLogLikelihood`, and the limit's term is censored::
 
-        at or under the limit (u_Alpha <= 0.2): log L = -1/2 [0.5 x 5 + ln 0.15 + ln 0.20]
-        beyond it (u_Alpha 0.21):               the same - 1/2 x 2 x (0.21 - 0.2)^2 / 0.15
+        log L = -1/2 [0.5 x 5 + ln 0.20] + 2 ln Phi((0.2 - u_Alpha) / sqrt(0.15))
 
-    the chi^2 term 0 on the satisfied side with ln S kept, so log L is continuous at the limit."""
+    with no ln S of the limit's own: 2 ln 0.5 at the limit, near 0 well under it, about
+    -(u_Alpha - 0.2)^2 / 0.15 far beyond it."""
 
     AT_LIMIT = -0.5 * (0.5 * 5 + math.log(0.15) + math.log(0.20))
+    TWO_SIDED_TERM = -0.5 * (0.5 * 5 + math.log(0.20))
 
     def setUp(self):
         super().setUp()
@@ -308,12 +309,11 @@ class TestOneSidedLikelihood(AnalyticCase):
         expected = implausibility(self.emulator, self.training, fit_, X).second
         np.testing.assert_array_equal(terms.second, expected)
 
-    def test_known_good_zero_chi2_on_the_satisfied_side_with_ln_s_kept(self):
-        beyond = self.AT_LIMIT - 0.5 * 2 * (0.21 - 0.2) ** 2 / 0.15
-        for alpha in (0.19, 0.2):
-            assert_approx(self.log_l("upper", alpha), self.AT_LIMIT, rel_tol=1e-12)
-        assert_approx(self.log_l("upper", 0.21), beyond, rel_tol=1e-12)
-        assert_approx(self.log_l("two_sided", 0.19), beyond, rel_tol=1e-9)
+    def test_known_good_the_censored_term_without_the_limits_ln_s(self):
+        for alpha in (0.0, 0.19, 0.2, 0.21, 0.3):
+            phi = 0.5 * (1.0 + math.erf((0.2 - alpha) / math.sqrt(0.15) / math.sqrt(2.0)))
+            expected = self.TWO_SIDED_TERM + 2.0 * math.log(phi)
+            assert_approx(self.log_l("upper", alpha), expected, rel_tol=1e-12)
         assert_approx(self.log_l("two_sided", 0.2), self.AT_LIMIT, rel_tol=1e-12)
 
 
@@ -1711,7 +1711,8 @@ class TestStepLimit(unittest.TestCase):
     def test_known_bad_a_chain_shorter_than_50_tau_is_not_converged(self):
         """Stopped at the steps where the ESS alone would have converged: the ESS target and the
         minimum draws are met, the split R-hat too, and the chain-length shortfall is the only
-        one, named as such."""
+        one, named as such. The projected need is the 50 tau_max retained of the length rule,
+        over the retained half."""
         with mock.patch.object(posterior_module, "MIN_CHAIN_TAUS", 0):
             early = self.run_ridge()
         chain = self.run_ridge(replace(self.SETTINGS, max_steps=early.steps))
@@ -1723,6 +1724,8 @@ class TestStepLimit(unittest.TestCase):
         for entry in chain.shortfalls:
             self.assertEqual(entry.kinds, (LENGTH_SHORT,))
             self.assertRegex(entry.reason(1000), r"^chain length [0-9.]+ tau, below 50 tau$")
+        tau_max = float(chain.autocorrelation.tau.max())
+        self.assertEqual(chain.projected, math.ceil(50 * tau_max / 0.5))
 
     def test_checks_are_spaced_geometrically_on_views_of_the_chain(self):
         """A chain that never converges (its minimum draws out of reach) is checked after its
@@ -2182,6 +2185,8 @@ class TestPosteriorCommand(RegionCommandCase):
         self.assertIn("shortfall: Gamma", out)
         self.assertIn("shortfall: Inert", out)
         self.assertIn("200000", out)
+        self.assertRegex(out, r"posterior: 4 steps; largest tau [0-9.]+.*; projected need about")
+        self.assertRegex(out, r"not converged at the step limit 4: .* cannot be extended")
         [path] = self.posterior_files()
         convergence = json.loads(path.read_text())["convergence"]
         self.assertEqual((convergence["stopped"], convergence["converged"]), ("max_steps", False))
@@ -2239,7 +2244,7 @@ class TestOneSidedPosteriorCommand(RegionCommandCase):
         sensed["statistics"][1]["sense"] = "upper"
         dropped = wide_fit()
         dropped["statistics"][0].update(sense="upper", mask={"centres": [9.15, 9.25]})
-        one_sided = f"{LIKELIHOOD_NOTE}. {ONE_SIDED_NOTE}"
+        one_sided = f"{LIKELIHOOD_NOTE}. {CENSORED_NOTE}"
         cases = (
             (self.wide_path, [("mf", None)], {}, LIKELIHOOD_NOTE),
             (self.write(sensed, "upper.yaml"), [("mf", None)], {"frac": "upper"}, one_sided),
