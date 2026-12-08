@@ -40,10 +40,11 @@ Test cases:
     plot/mimic-plot/hdf5_reader.py, gives TestFixtureHistory the shape (ngal, N) with N the
     compiled MIMIC_SNAPSHOT_ARRAY_LENGTH; every row obeys the rule above at its snapshot, and
     a row present at two output snapshots holds at the later one, unchanged, every element
-    it held at the earlier one. On a vertical package the same run is also written as binary
-    and read through plot/mimic-plot/output_schema.py's binary dtype: every snapshot's array
-    equals the HDF5 one, row for row by UniqueGalaxyID. A horizontal package writes HDF5
-    only, so there the binary half is skipped, saying so.
+    it held at the earlier one
+  - test_binary_round_trip: on a vertical package, the same run written as binary and read
+    through plot/mimic-plot/output_schema.py's binary dtype gives every snapshot's array the
+    shape (ngal, N), equal to the HDF5 one row for row by UniqueGalaxyID (not applicable on
+    a horizontal package, which writes HDF5 output only)
   - test_chunks_write_identical_history: on a horizontal package, the run at
     input.forest_chunks 1, 2 and 3 writes identical TestFixtureHistory rows at every output
     snapshot, matched by UniqueGalaxyID (not applicable on a vertical package, whose driver
@@ -443,26 +444,42 @@ def _read_hdf5_through_reader(output_dir, config, snapshots):
     return result
 
 
-def _read_binary(output_dir, config, dtype):
-    """{snapnum: rows} from every binary galaxy file, records read with dtype.
+def _read_binary_file(path, dtype, count=None):
+    """The records of one binary galaxy file read with dtype: all of them, or the first count.
 
-    The files are <output_filename>_z<redshift>_<file>, each a header (int32 Ntrees, int32
-    TotHalos, Ntrees int32 halo counts) and then TotHalos records; rows are grouped by their
-    SnapNum field.
+    A file is a header (int32 Ntrees, int32 TotHalos, Ntrees int32 halo counts) and then
+    TotHalos records.
     """
-    parts = {}
-    files = sorted(output_dir.glob(f"{config['output']['output_filename']}_z*"))
-    assert files, f"no binary galaxy file in {output_dir}"
-    for path in files:
-        with path.open("rb") as handle:
-            ntrees, total = (int(v) for v in np.fromfile(handle, np.int32, 2))
-            per_tree = np.fromfile(handle, np.int32, ntrees)
-            assert int(per_tree.sum()) == total, f"{path.name}: inconsistent header"
-            rows = np.fromfile(handle, dtype, total)
-        assert len(rows) == total, f"{path.name}: read {len(rows)} of {total} records"
-        for snap in np.unique(rows["SnapNum"]):
-            parts.setdefault(int(snap), []).append(rows[rows["SnapNum"] == snap])
-    return {snap: np.concatenate(rows) for snap, rows in parts.items()}
+    with path.open("rb") as handle:
+        ntrees, total = (int(v) for v in np.fromfile(handle, np.int32, 2))
+        per_tree = np.fromfile(handle, np.int32, ntrees)
+        assert int(per_tree.sum()) == total, f"{path.name}: inconsistent header"
+        wanted = total if count is None else min(count, total)
+        rows = np.fromfile(handle, dtype, wanted)
+    assert len(rows) == wanted, f"{path.name}: read {len(rows)} of {wanted} records"
+    return rows
+
+
+def _binary_files_by_snapshot(output_dir, config, dtype):
+    """{snapnum: [binary galaxy files]}, each file's snapshot read from its first record.
+
+    The files are <output_filename>_z<redshift>_<file>, each holding one output snapshot.
+    """
+    files = {}
+    paths = sorted(output_dir.glob(f"{config['output']['output_filename']}_z*"))
+    assert paths, f"no binary galaxy file in {output_dir}"
+    for path in paths:
+        first = _read_binary_file(path, dtype, count=1)
+        if len(first):
+            files.setdefault(int(first["SnapNum"][0]), []).append(path)
+    return files
+
+
+def _read_binary_snapshot(paths, dtype, snap):
+    """The rows of one output snapshot, every one of its binary files concatenated."""
+    rows = np.concatenate([_read_binary_file(path, dtype) for path in paths])
+    assert (rows["SnapNum"] == snap).all(), f"a binary file of snapshot {snap} holds another"
+    return rows
 
 
 def _by_id(rows):
@@ -524,14 +541,31 @@ def rule_violations(snapshots):
     return problems
 
 
+#: The fixture parameters of the round-trip runs: rows and created records both written.
+ROUND_TRIP_PARAMS = {"TestFixtureWriteHistory": 1, "TestFixtureCreateRecords": 1}
+_round_trip_runs = {}
+
+
+def _round_trip_run(output_format):
+    """The round-trip run in output_format (cached): (output dir, run config, output snapshots).
+
+    Both formats write the same output snapshots from the same derived run file.
+    """
+    if output_format not in _round_trip_runs:
+        # The derived run file as it stands, written only to read its output snapshots.
+        unmodified, _ = _derived_run_file("round_trip_unmodified", ROUND_TRIP_PARAMS)
+        snapshots = _round_trip_snapshots(yaml.safe_load(unmodified.read_text()))
+        output = {"snapshot_list": snapshots, "output_format": output_format}
+        _log, output_dir, config = _run_to_directory(
+            f"round_trip_{output_format}", ROUND_TRIP_PARAMS, None, output
+        )
+        _round_trip_runs[output_format] = (output_dir, config, snapshots)
+    return _round_trip_runs[output_format]
+
+
 def test_round_trip():
-    """TestFixtureHistory reads back whole through hdf5_reader and the binary schema dtype."""
-    params = {"TestFixtureWriteHistory": 1, "TestFixtureCreateRecords": 1}
-    # The derived run file as it stands, written only to read its output snapshots.
-    unmodified, _ = _derived_run_file("round_trip_unmodified", params)
-    snapshots = _round_trip_snapshots(yaml.safe_load(unmodified.read_text()))
-    output = {"snapshot_list": snapshots, "output_format": "hdf5"}
-    _log, hdf5_dir, config = _run_to_directory("round_trip_hdf5", params, None, output)
+    """TestFixtureHistory reads back whole through hdf5_reader, obeying the rule row by row."""
+    hdf5_dir, config, snapshots = _round_trip_run("hdf5")
     hdf5 = _read_hdf5_through_reader(hdf5_dir, config, snapshots)
 
     n = _compiled_array_length()
@@ -549,58 +583,85 @@ def test_round_trip():
     )
     problems = rule_violations(hdf5) + carried_history_violations(hdf5)
     assert not problems, "; ".join(problems)
-    shifted = copy.deepcopy(hdf5)
-    for galaxies in shifted.values():
-        galaxies[FIELD] = np.roll(galaxies[FIELD], 1, axis=1)
-    assert rule_violations(shifted), "the rule accepts a shifted column"
-    print("  ✓ known-bad: a column shifted by one snapshot is rejected")
 
+    # Each control corrupts a copy of the least data that shows it: one snapshot's rows for
+    # the shifted column, the latest snapshot's beside the (unaltered) earliest one's for the
+    # dropped element.
     earliest, latest = min(hdf5), max(hdf5)
-    dropped = copy.deepcopy(hdf5)
-    later = dropped[latest]
+    shifted = hdf5[latest].copy()
+    shifted[FIELD] = np.roll(shifted[FIELD], 1, axis=1)
+    assert rule_violations({latest: shifted}), "the rule accepts a shifted column"
+    del shifted
+    print(f"  ✓ known-bad: snapshot {latest}'s column shifted by one snapshot is rejected")
+
+    later = hdf5[latest].copy()
     present = np.isin(later["UniqueGalaxyID"], hdf5[earliest]["UniqueGalaxyID"])
     held = present & (later[FIELD][:, : earliest + 1] != 0).any(axis=1)
     assert held.any(), f"some row at {latest} carries an element written by {earliest}"
     row = int(np.flatnonzero(held)[0])
     k = int(np.flatnonzero(later[FIELD][row, : earliest + 1])[0])
     later[FIELD][row, k] = 0
-    assert carried_history_violations(dropped), "a dropped earlier element is accepted"
+    dropped = carried_history_violations({earliest: hdf5[earliest], latest: later})
+    del later
+    assert dropped, "a dropped earlier element is accepted"
     print(
         f"  ✓ known-bad: element {k} of one row zeroed at snapshot {latest} (held at {earliest}) "
         f"is rejected"
     )
 
-    if selected_package_is_horizontal():
-        print("  binary half skipped: a horizontal package writes HDF5 output only")
-        return
 
-    output = {"snapshot_list": snapshots, "output_format": "binary"}
-    _log, binary_dir, binary_config = _run_to_directory("round_trip_binary", params, None, output)
+def test_binary_round_trip():
+    """Binary output read through the schema's binary dtype equals the HDF5 output."""
+    if selected_package_is_horizontal():
+        raise TestNotApplicable(
+            f"selected package {compiled_simulation()} is horizontal, which writes HDF5 output "
+            f"only; this test compares binary output with HDF5"
+        )
+    hdf5_dir, hdf5_config, snapshots = _round_trip_run("hdf5")
+    binary_dir, binary_config, _ = _round_trip_run("binary")
     schema = load_schema(binary_dir)
-    binary = _read_binary(binary_dir, binary_config, dtype_from_schema(schema, binary=True))
-    for snap, galaxies in sorted(binary.items()):
-        shape = galaxies[FIELD].shape
-        assert shape == (len(galaxies), n), f"binary snapshot {snap}: {FIELD} has shape {shape}"
-    problems = history_mismatches(hdf5, binary)
-    assert not problems, "binary against HDF5: " + "; ".join(problems)
-    rows = sum(len(r) for r in binary.values())
-    nonzero = sum(int((r[FIELD] != 0).sum()) for r in binary.values())
+    dtype = dtype_from_schema(schema, binary=True)
+    files = _binary_files_by_snapshot(binary_dir, binary_config, dtype)
+    assert sorted(files) == sorted(snapshots), f"binary snapshots {sorted(files)}"
+
+    # One snapshot at a time, so only one snapshot's rows of each format are held.
+    n = _compiled_array_length()
+    rows = nonzero = 0
+    for snap in snapshots:
+        hdf5 = _read_hdf5_through_reader(hdf5_dir, hdf5_config, [snap])
+        binary = {snap: _read_binary_snapshot(files[snap], dtype, snap)}
+        shape = binary[snap][FIELD].shape
+        assert shape == (len(binary[snap]), n), f"binary snapshot {snap}: {FIELD} has {shape}"
+        problems = history_mismatches(hdf5, binary)
+        assert not problems, "binary against HDF5: " + "; ".join(problems)
+        rows += len(binary[snap])
+        nonzero += int((binary[snap][FIELD] != 0).sum())
+        del hdf5, binary
     print(
-        f"  binary through output_schema's dtype: {rows} rows, {nonzero} non-zero elements, "
-        f"equal to HDF5 row for row"
+        f"  binary through output_schema's dtype: snapshots {snapshots}, {rows} rows, "
+        f"{nonzero} non-zero elements, equal to HDF5 row for row"
     )
 
     (entry,) = [field for field in schema["fields"] if field["name"] == FIELD]
     assert entry["shape"] == [n], f"the schema gives {FIELD} the shape [{n}]"
+    # The schema controls read one snapshot, the earliest (the fewest rows).
+    snap = min(snapshots)
+    hdf5 = _read_hdf5_through_reader(hdf5_dir, hdf5_config, [snap])
     for label, alter in {
         "an offset 4 bytes early": lambda f: f.update(offset=f["offset"] - 4),
         f"a shape [{n - 1}]": lambda f: f.update(shape=[n - 1]),
     }.items():
         bad_schema = copy.deepcopy(schema)
         alter(next(f for f in bad_schema["fields"] if f["name"] == FIELD))
-        bad = _read_binary(binary_dir, binary_config, dtype_from_schema(bad_schema, binary=True))
-        assert history_mismatches(hdf5, bad), f"a schema with {label} is accepted"
-        print(f"  ✓ known-bad: a schema with {label} for {FIELD} is caught")
+        bad = {
+            snap: _read_binary_snapshot(
+                files[snap], dtype_from_schema(bad_schema, binary=True), snap
+            )
+        }
+        caught = history_mismatches(hdf5, bad)
+        del bad
+        assert caught, f"a schema with {label} is accepted"
+        print(f"  ✓ known-bad: a schema with {label} for {FIELD} is caught at snapshot {snap}")
 
 
 def test_chunks_write_identical_history():
@@ -686,6 +747,7 @@ def main():
                 test_startup_guard_refuses_a_longer_list,
                 test_history_is_zero_by_default,
                 test_round_trip,
+                test_binary_round_trip,
                 test_chunks_write_identical_history,
                 test_length_follows_the_simulation,
             ],

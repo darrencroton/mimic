@@ -14,7 +14,8 @@ Covers:
   - Per-snapshot array fields (schema metadata_type float_per_snapshot or
     double_per_snapshot): a two-dimensional dataset of the field's width is read into
     it; another width, or a one-dimensional dataset, is refused through
-    read_data_sage_native naming the field and both widths, a length-3 array included;
+    read_data_sage_native naming the field and both widths, a length-3 array included,
+    from a per-rank file and from a master file;
     a vec3 field with a mis-shaped dataset of its name still yields no data
 
 Skipped when h5py is unavailable.
@@ -412,6 +413,30 @@ class TestSageArrayWidth(unittest.TestCase):
             self.assertIn("width 3", message)
             print(f"  ✓ length-3 array, width 2 refused: {message}")
 
+    def test_master_file_refusal_reaches_caller(self):
+        """A wrong width in a master file's Core_0/Snap_<N> passes its file handler too."""
+        import sage_native_hdf5
+
+        with tempfile.TemporaryDirectory() as tmp:
+            _write_output_schema(tmp, extra_fields=ARRAY_SCHEMA_FIELDS)
+            with h5py.File(os.path.join(tmp, "model.hdf5"), "w") as f:
+                group = f.create_group("Core_0").create_group(f"Snap_{self.snapshot}")
+                _populate_snap_group(group, n=self.ngal, snap=self.snapshot, fnr=0)
+                group.create_dataset(ARRAY_FIELD, data=self._history(ARRAY_LENGTH - 1))
+            with self.assertRaises(sage_native_hdf5.SageNativeWidthError) as caught:
+                sage_native_hdf5.read_data_sage_native(
+                    os.path.join(tmp, "model_z0.000"),
+                    first_file=0,
+                    last_file=0,
+                    params=_build_params(tmp),
+                )
+            message = str(caught.exception)
+            self.assertIn("/Core_0/", message)
+            self.assertIn(f"'{ARRAY_FIELD}'", message)
+            self.assertIn(f"width {ARRAY_LENGTH - 1}", message)
+            self.assertIn(f"width {ARRAY_LENGTH}", message)
+            print(f"  ✓ master file, width {ARRAY_LENGTH - 1} refused: {message}")
+
     def test_refusal_is_not_a_reader_error(self):
         """The refusal passes the per-file (OSError, KeyError, ValueError) handlers."""
         import sage_native_hdf5
@@ -477,6 +502,14 @@ def test_array_of_length_three_is_checked():
     TestSageArrayWidth("test_length_three_array_is_checked").test_length_three_array_is_checked()
 
 
+def test_array_master_file_refusal_reaches_caller():
+    """Run the master-file width-refusal test."""
+    _require_h5py()
+    TestSageArrayWidth(
+        "test_master_file_refusal_reaches_caller"
+    ).test_master_file_refusal_reaches_caller()
+
+
 def test_array_refusal_is_not_a_reader_error():
     """Run the refusal exception-type test."""
     _require_h5py()
@@ -502,6 +535,7 @@ def main():
             test_array_other_width_is_refused,
             test_array_one_dimensional_dataset_is_refused,
             test_array_of_length_three_is_checked,
+            test_array_master_file_refusal_reaches_caller,
             test_array_refusal_is_not_a_reader_error,
             test_misshaped_vec3_dataset_still_yields_no_data,
         ],
