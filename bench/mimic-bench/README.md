@@ -157,7 +157,7 @@ bench confirm --spec "$SPEC" --benchmark <store>/benchmarks/<dir>/benchmark.json
 bench predict --spec "$SPEC" --fit "$FIT" --region <store>/regions/<dir> --confirm 20
 ```
 
-It prints the region's validation, a line when the posterior is not converged, and the cost before evaluating anything: `predict: 4000 draws of N stored rows (seed 0), C columns of S statistics; --confirm requests 20 runs`. With `--confirm`, each statistic's line gives the fraction of run values inside the central 90% of the band and the fraction with `|z| < 2`, against their nominal rates. A rate well below nominal means the band is too narrow for that statistic. Use at least about 20 runs: below 20 the interval is printed as unreliable.
+It prints the region's validation, a line when the posterior is not converged, and the cost before evaluating anything: `predict: 4000 draws of N stored rows (seed 0), C columns of S statistics; --confirm requests 20 runs`. With `--confirm`, each statistic's line gives the fraction of run values inside the central 90% of the band and the fraction with `|z| < 2`, against their nominal rates. The `|z| < 2` rate judges the emulator at each run's own parameters. The inside-90% rate judges the band over the whole posterior, and its nominal 90% is approximate when the runs' own noise varies strongly across the posterior. Rates well below nominal mean the band is too narrow for that statistic. Use at least about 20 runs: below 20 the interval is printed as unreliable.
 
 **9. Comparison.** To compare two calibrations (two fits, two specs or two stores), compute each side's region with the same `--n` and `--seed` so their volumes can be paired, then:
 
@@ -199,8 +199,10 @@ bench report --spec "$SPEC" --fit "$FIT" --sensitivity <file> --region <dir> \
 The verdict is judged only when the fit declares a `validation` criterion. A clause fails on its point estimate; a passing clause is *marginal* when its interval crosses its threshold, and the verdict line names both. Three floors are built in:
 
 - A fitted group needs at least **200 pairs**, or its `group` clause fails.
-- A column needs at least **30 pairs**, or its sharpness clauses fail whatever the value: a held-out set under 30 runs cannot pass a criterion.
+- A column needs at least **30 pairs**, or its sharpness clauses fail whatever the value: a held-out set of under 30 rows cannot pass a criterion.
 - The `runs` clause counts distinct held-out runs against `min_runs`.
+
+The verdict covers the masked columns the emulator supports. A masked column it does not support is printed as `dropped` with its reason and judged by no clause; `region` leaves the same column out and says so in its column counts.
 
 **Choosing thresholds.** These starting values were set for about 34 masked columns validated on 256 held-out runs: `coverage_min: 0.88`, `false_exclusion_max: 0.05`, `sharpness_max: 1.3`, `min_runs: 200`. Judge them for your own statistics. A column's sharpness over `n` pairs has a relative standard deviation of about `1/sqrt(2n)`, and every column is judged, so the largest sits well above 1 even for an exact emulator: a `sharpness_max` near 1.1 fails an exact emulator more often than not at that size. No starting value for `sharpness_min` has been measured. Fewer held-out runs or more columns need wider margins, and a `min_runs` near the held-out set's size fails a set that lost rows to exclusion.
 
@@ -217,7 +219,7 @@ A posterior that stops short is written and exits 0 with its shortfall recorded;
 ### The benchmark's verdict
 
 - **`best run: consistent`** means the best run's second-largest implausibility, computed from its real values with no emulator variance, is below the fit's cut. **`best attainable, outside the region`** means no run the searches made is consistent: a negative answer.
-- **`searches agree`** means the three searches' best scores agree and every constrained parameter's best values lie within its posterior 68% width. The scores agree when their spread is at most `--score-null-fraction` (0.5) of the spread of the searches' start-batch best scores, so the searches must narrow what their starts already gave. `x of the null's spread` on each agreement line shows by how much. A flat score reads `differ` even when the searches found the same thing; the tightening shows it.
+- **`searches agree`** means the three searches' best scores agree and every constrained parameter's best values lie within its posterior 68% width. The scores agree when their spread is at most `--score-null-fraction` (0.5) of the spread of the searches' start-batch best scores, so the searches must narrow what their starts already gave. `x of the null's spread` on each agreement line shows by how much. Where the score barely varies over the box, the searches cannot narrow their spread to half their starts' and the scores read `differ` even when the searches found the same thing; the tightening shows it. Where the start batches' best scores are already equal (a fit of limits that every start satisfies, for example), the rule has nothing to compare: equal final scores read `agree`, and the tightening is not defined.
 - **`vacuous: no parameter constrained, only the scores are judged`** means agreement was judged on scores alone.
 - **`on a face of the search box: ...`** names each parameter whose best value lies within 0.01 of an end of its range in unit coordinates. The optimum may lie beyond the range.
 - **`outside the region's bounding box: ...`** names each parameter whose best value lies outside the region's bounding box, in box widths. The real model and the emulator's region disagree there; it is recorded, not judged.
@@ -250,7 +252,7 @@ Mimic's own time per run depends on the model, the box and the machine. In one m
 The tool gives no rule for a design's size; the shipped specs use 1,280 and 256 (`sage16`, 13 parameters and a SubSteps range), 64 and 32 (`sage26`) and 32 and 16 (`sham`, 5 parameters), and the last two are checks of the bench, not calibrations. The floors the code applies are:
 
 - **Calibration runs**: a column's variance scale needs at least 30 runs of the calibration set with a value, or it keeps 1 (`too_few_rows`).
-- **Held-out runs**: a column needs at least 30 pairs for its sharpness clause, and a group 200 pairs, so a held-out set of under 30 runs cannot pass a criterion.
+- **Held-out runs**: a column needs at least 30 pairs for its sharpness clause, and a group 200 pairs, so a held-out set of under 30 rows cannot pass a criterion.
 - **Usable columns**: `region` warns when fewer than three masked columns are usable, since a point matching one column can then pass.
 - **Objects per bin**: before fitting, `emulate` lists every column finite in fewer than all training rows or with fewer than 10 objects in some row, with the count's minimum and median. Run a small pilot set and read this list before paying for the design: a bin holding a rare population needs a larger box or a coarser bin.
 - **Confirmation runs**: `predict --confirm` needs at least about 20 runs for a rate's interval to mean anything.
@@ -562,7 +564,7 @@ rescore --spec S --fit F2 --emulator ID [--n 131072] [--seed 0] [--substeps N]
 
 Answers the benchmark's question again for a second fit definition with no new Mimic run: it recomputes F2's region in memory, scores every stored run compatible with F2 (every run-key field but the searched values as the spec gives them now, and a reduction under the spec's reducer set), counts the incompatible runs by reason, and labels the best candidate by F2's consistency rule. It writes `<store>/rescores/<fit id>/rescore.json`, which a rerun replaces.
 
-**Limits.** Its candidates are only the runs already stored, so its best is the best of what earlier commands happened to run. It is the one command that reads every stored run. A validation under another fit does not count: validate the emulator under F2 first.
+**Limits.** Its candidates are only the runs already stored, so its best is the best of what earlier commands happened to run. It reads every stored run. A validation under another fit does not count: validate the emulator under F2 first.
 
 ### report
 
@@ -583,7 +585,7 @@ compare --spec S --fit F --a-region DIR --b-region DIR --out DIR [--b-spec S2] [
         [--a-confirm FILE --b-confirm FILE]
 ```
 
-Sets two calibrations' stored outputs side by side and reports each difference with its noise reference, never a verdict, with no emulator fit and no Mimic run. Side A is read with `--spec`, `--fit` and the top-level store; side B with `--b-spec`, `--b-fit` and `--b-store`, each defaulting to A's. Each side is a region written by `region --posterior` and, for both sides or neither, a benchmark, a check and a confirmation.
+Sets two calibrations' stored outputs side by side and reports each difference with its noise reference, never a verdict, with no emulator fit and no Mimic run. Side A is read with `--spec`, `--fit` and the top-level store; side B with `--b-spec` and `--b-fit` (each A's when not given) and its own store: `--b-store` when given, else the top-level `--store` or `MIMIC_BENCH_STORE` when one is set, else the `store:` of B's spec. Each side is a region written by `region --posterior` and, for both sides or neither, a benchmark, a check and a confirmation.
 
 **Limits: what the two sides must share, and what is withheld.**
 

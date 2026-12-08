@@ -1446,8 +1446,8 @@ def region_command(
         SensitivityError: If the emulator is of another reducer set or inputs, or SubSteps is
             refused.
         RegionError: If the settings, the training data's identity, the columns, the previous
-            region (unreadable, of another fit definition or SubSteps, or holding a field that
-            is not finite or out of range: refused before anything is written) or the wave are
+            region (unreadable, of another format, fit definition or SubSteps, or holding a
+            volume field that is not a number: refused before anything is written) or the wave are
             refused (a refused wave leaves the region written), or a region with these settings
             is already written, a wave's names are refused or the truth file records another
             SubSteps than the region's (each before the sample is computed).
