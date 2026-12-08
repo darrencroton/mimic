@@ -116,7 +116,6 @@ modules:
 """
 """The fixture run-file template: three ranged parameters and two switches."""
 
-
 RANGES = """\
 parameters:
   - name: Alpha
@@ -140,7 +139,6 @@ parameters:
 """
 """The fixture package's parameter ranges: Alpha and Gamma searched."""
 
-
 SIMULATION_INFO = """\
 input:
   first_file: 0
@@ -160,7 +158,6 @@ simulation:
     h_convention: carried
 """
 """The fixture simulation: eight tree files of a 62.5 Mpc/h box at h = 0.73."""
-
 
 A_LIST = "0.25\n0.4\n0.5\n0.8\n1.0\n"
 """Snapshots 0-4 at z = 1/a - 1 = 3, 1.5, 1, 0.25 and 0."""
@@ -185,13 +182,9 @@ def sidecar(columns: list[tuple[str, str, object, object]], table_h: object = 1)
 
 
 MF_COLUMNS = [("log10_mass", "number", -2, "true"), ("phi", "number", 3, "false")]
-
-
+MF_COLUMNS.append(("sigma_phi", "number", 3, "false"))
 MF_ROWS = "log10_mass,phi,sigma_phi\n9.05,0.02,0.002\n9.15,0.01,0.001\n9.25,0.005,0.0005\n"
-
-
 MF_NOT_STATED = [(name, kind, "not stated", log) for name, kind, _, log in MF_COLUMNS]
-
 
 TABLES = {
     # A mass function with numeric sidecar h powers, as Baldry's: centres 9.05, 9.15, 9.25.
@@ -237,16 +230,11 @@ TABLES = {
 }
 """The fixture observation tables: stem -> (sidecar, CSV)."""
 
-
 # Witness values of fixmf row 1, worked out here rather than by the conversion functions:
 # log10 M + h_power x log10(h / table_h) + imf_shift = 9.15 - 2 log10(0.73) - 0.26, and
 # phi x (h / table_h)^3 = 0.01 x 0.73^3 = 0.00389017, sigma 0.001 x 0.73^3 = 0.000389017.
 WITNESS_MASS = 9.15 - 2.0 * math.log10(0.73) - 0.26
-
-
 WITNESS_PHI = 0.01 * 0.389017
-
-
 WITNESS_SIGMA = 0.001 * 0.389017
 
 
@@ -384,10 +372,8 @@ H = 0.73
 VOLUME_H = 62.5**3 * 4 / 8
 """Files 0-3 of 8 of a 62.5 Mpc/h box: 244140.625 x 4 / 8 = 122070.3125 (Mpc/h)^3."""
 
-
 VOLUME_PHYS = VOLUME_H / 0.389017
 """The same volume h-free: over 0.73^3 = 0.389017, in comoving Mpc^3."""
-
 
 UNITS = {
     "Type": "none",
@@ -397,7 +383,6 @@ UNITS = {
     "RateField": "Msun/yr",
 }
 """The synthetic schema's unit labels: masses with and without h, and a rate."""
-
 
 RUN = {
     "ModelName": "fixmodel",
@@ -409,7 +394,6 @@ RUN = {
 }
 """The synthetic run's RunProperties, agreeing with the fixture spec."""
 
-
 DTYPE = [
     ("Type", "i4"),
     ("MassField", "f4"),
@@ -418,7 +402,6 @@ DTYPE = [
     ("RateField", "f4"),
 ]
 """The synthetic galaxies' fields, single precision as Mimic writes masses."""
-
 
 # Snapshot 4: per galaxy, its type, log10 h-free Msun of MassField, XField and YField (None for
 # a zero), and RateField in Msun/yr.
@@ -430,11 +413,7 @@ SNAP4 = [
     (0, None, None, 7.0, 0.5),
     (1, 8.5, 10.5, 7.5, 0.5),
 ]
-
-
 SNAP3 = [(0, None, None, None, 4.0), (1, None, None, None, 0.0)]
-
-
 SNAP2 = [
     (0, 10.0, None, None, 0.25),
     (1, 10.1, None, None, 0.25),
@@ -498,10 +477,8 @@ def write_fixture_root(root: Path) -> None:
 COLUMNS_FILE = "bench/mimic-bench/tests/extensions/fraction_above_columns.py"
 """The outside kind's observation-side file, relative to the repository root."""
 
-
 NUMBER_0 = [("z_min", "number", 0, "false"), ("z_max", "number", 0, "false")]
 """The redshift interval columns of a snapshot-matched table (h power 0)."""
-
 
 EXTRA_TABLES = {
     # A mass function with h powers not stated (so `none` conversions are allowed), its middle
@@ -760,7 +737,6 @@ class TargetCase(unittest.TestCase):
 K0, K1, K2, K3 = (f"{n:064x}" for n in (0xA0, 0xA1, 0xA2, 0xA3))
 """The fixture's run keys."""
 
-
 K4 = f"{0xA4:064x}"
 """The run of row a-0003 in the four-run store (:meth:`HandStoreCase.write_four_runs`)."""
 
@@ -768,7 +744,6 @@ K4 = f"{0xA4:064x}"
 VOLUME = 1.0e6
 """The volume the floored-training store records for ``mf`` (:meth:`HandStoreCase.write_floor_runs`;
 none for ``multi``)."""
-
 
 OTHER_IDENTITY = "f" * 64
 """A reducer-set identity that is not the spec's."""
@@ -1037,10 +1012,7 @@ class CommandCase(HandStoreCase):
 
 
 FIXTURE_DESCRIPTION = "fixture description of {name}"
-
-
 FIXTURE_REASON = "fixture reason for {name}, from the test's own ranges file"
-
 
 SAVED_EMULATOR = re.compile(r"emulator ([0-9a-f]{64}) \(")
 
@@ -1698,7 +1670,6 @@ U_SUBSTEPS_20 = (math.log10(20) - math.log10(10)) / (math.log10(50) - math.log10
 """SubSteps 20's unit coordinate in [10, 50], as the design maps a run's SubSteps: log10(2) /
 log10(5) = 0.4306765580733931 (to the rounding of that formula)."""
 
-
 RADIUS = 0.3
 """The disc emulator's non-implausible radius in the unit square."""
 
@@ -1791,19 +1762,13 @@ class AnalyticCase(TargetCase):
 
 
 C0, C1, C2 = column("c0"), column("c1"), column("c2", "t")
-
-
 C3, C4, C5 = column("c3"), column("c4"), column("c5")
 """c0..c3 and c4 (unsupported) are emulated; c5 is not; c3 has no finite training noise."""
-
 
 POINT = [0.2, 0.2, 1.0, 0.0]
 """The hand-worked point: u_Alpha, u_Gamma 0.2; u_SubSteps 1; u_Inert 0."""
 
-
 HAND_X = [[0.1, 0.1, 0.0, 0.9], [0.9, 0.9, 1.0, 0.1], [0.5, 0.5, 0.5, 0.5]]
-
-
 HAND_V = [
     [0.04, np.nan, 0.01, np.nan, 0.5],
     [0.09, 0.16, np.nan, np.nan, 0.5],

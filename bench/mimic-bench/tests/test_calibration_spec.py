@@ -29,7 +29,6 @@ from common import (  # noqa: E402
     tmp_path,
 )
 from fixtures import (  # noqa: E402
-    MF_COLUMNS,
     TEMPLATE,
     WITNESS_MASS,
     WITNESS_PHI,
@@ -76,9 +75,6 @@ H = 0.73
 
 REDSHIFTS = {0: 3.0, 1: 1.5, 2: 1.0, 3: 0.25, 4: 0.0}
 """The fixture snapshots' redshifts, worked out by hand from :data:`A_LIST`."""
-
-
-MF_COLUMNS.append(("sigma_phi", "number", 3, "false"))
 
 
 class LoaderCase(unittest.TestCase):
