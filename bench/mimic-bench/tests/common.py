@@ -22,8 +22,9 @@ import what they need from here. It holds what a shared fixture module would:
   larger.
 * :func:`write_synthetic_output` writes a Mimic HDF5 output (master file, ``RunProperties`` and
   ``metadata/output_schema.json``) in the layout Mimic's ``hdf5_reader`` reads.
-* :func:`tmp_path` and :func:`module_tmp_path` give a temporary directory removed at the end of
-  the test, the class or the module.
+* :func:`tmp_path`, :func:`class_tmp_path`, :func:`module_tmp_path` and :func:`process_tmp_path`
+  give a temporary directory removed at the end of the test, the class, the module or the test
+  process.
 * :func:`write_store_design` and :func:`write_store_run` write a calibration run store by hand (a
   design set's CSV; a run's ``record.json`` and its reduction under a reducer-set identity), for
   the tests that read a store without running anything; :func:`malform_record` rewrites a
@@ -35,6 +36,7 @@ import what they need from here. It holds what a shared fixture module would:
   and saves it in the spec's store, for the tests that need a stored emulator with known inputs.
 """
 
+import atexit
 import hashlib
 import io
 import json
@@ -460,6 +462,14 @@ def module_tmp_path() -> Path:
     """A temporary directory removed when the test module finishes (in setUpModule)."""
     directory, path = _new_directory()
     unittest.addModuleCleanup(directory.cleanup)
+    return path
+
+
+def process_tmp_path() -> Path:
+    """A temporary directory removed when the test process exits: for a fixture built once and
+    shared by every test module that needs it."""
+    directory, path = _new_directory()
+    atexit.register(directory.cleanup)
     return path
 
 

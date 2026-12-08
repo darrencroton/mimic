@@ -166,27 +166,12 @@ class TestRates(unittest.TestCase):
         self.assertLess(narrow["interval"][1], CENTRAL)
 
 
-_MINE: dict = {}
-"""The attributes :class:`PredictCase`'s first subclass builds, shared."""
-
 DRAWS = 40
 CONFIRM = 10
 
 
 class PredictCase(ReportCase):
     """The report's stored outputs, each test on a copy of their store of its own."""
-
-    @classmethod
-    def setUpClass(cls):
-        # Built here, not through ReportCase's own cache: its directories are removed when this
-        # module finishes, which must not leave test_report a cache pointing at them.
-        if not _MINE:
-            before = set(vars(cls))
-            with in_process_mimic():
-                cls.build()
-            _MINE.update({k: v for k, v in vars(cls).items() if k not in before})
-        for name, value in _MINE.items():
-            setattr(cls, name, value)
 
     def setUp(self):
         self.enterContext(in_process_mimic())

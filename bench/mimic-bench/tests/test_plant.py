@@ -45,6 +45,7 @@ from common import (  # noqa: E402
     fake_calibration_mimic_script,
     fake_mimic_root,
     in_process_mimic,
+    process_tmp_path,
     tmp_path,
     write_proposed_design,
 )
@@ -1296,17 +1297,32 @@ SCORE_FIT = {
 EMULATOR_LINE = re.compile(r"emulator ([0-9a-f]{64}) \(")
 
 
+_SCORED: dict = {}
+"""The fixture's attributes, built by the first :class:`ScoreCase` subclass and shared."""
+
+
 class ScoreCase(unittest.TestCase):
     """A planted calibration made by the ordinary commands on a fake Mimic: ``plant points``,
     ``plant build``, ``run``, ``plant build``; then, on the planted spec and fit, ``emulate`` on
     16 training runs, ``region --posterior --truth``, ``sensitivity`` and ``benchmark``, and
     ``plant score`` of it all. The refusals use a second region (another seed, no truth), a
-    sensitivity analysis at other SubSteps and one of a second emulator."""
+    sensitivity analysis at other SubSteps and one of a second emulator. It is built once per test
+    process and shared by every subclass."""
 
     @classmethod
     def setUpClass(cls):
         cls.enterClassContext(in_process_mimic())
-        cls.base = class_tmp_path(cls)
+        if not _SCORED:
+            before = set(vars(cls))
+            cls.build()
+            _SCORED.update({k: v for k, v in vars(cls).items() if k not in before})
+        for name, value in _SCORED.items():
+            setattr(cls, name, value)
+
+    @classmethod
+    def build(cls):
+        """Make the planted calibration and everything scored against it, on ``cls``."""
+        cls.base = process_tmp_path()
         store = cls.base / "store"
         raw = yaml.safe_load(MINI_STORE_SPEC.read_text())
         raw["store"] = str(store)

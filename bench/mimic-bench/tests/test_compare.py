@@ -35,7 +35,7 @@ import yaml
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from common import class_tmp_path, in_process_mimic, module_tmp_path, tmp_path  # noqa: E402
+from common import class_tmp_path, module_tmp_path, tmp_path  # noqa: E402
 from mimic_bench.calibration_spec import STORE_ENV  # noqa: E402
 from mimic_bench.compare import (  # noqa: E402
     CompareError,
@@ -102,12 +102,9 @@ class CompareCase(ReportCase):
 
     @classmethod
     def setUpClass(cls):
-        # Built here, not through ReportCase's own cache: its directories are removed when this
-        # module finishes, which must not leave test_report a cache pointing at them.
+        super().setUpClass()
         if not _MINE:
             before = set(vars(cls))
-            with in_process_mimic():
-                cls.build()
             cls.build_extras()
             _MINE.update({k: v for k, v in vars(cls).items() if k not in before})
         for name, value in _MINE.items():

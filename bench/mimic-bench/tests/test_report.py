@@ -57,7 +57,7 @@ from common import (  # noqa: E402
     fake_calibration_mimic_script,
     fake_mimic_root,
     in_process_mimic,
-    module_tmp_path,
+    process_tmp_path,
     run_named_set,
     tmp_path,
     write_proposed_design,
@@ -151,8 +151,8 @@ _BUILT: dict = {}
 
 
 class ReportCase(unittest.TestCase):
-    """The stored outputs of the module docstring, made once per module, and the report of them
-    all."""
+    """The stored outputs of the module docstring, made once per test process (``test_compare``
+    and ``test_predict`` share them), and the report of them all."""
 
     @classmethod
     def setUpClass(cls):
@@ -166,7 +166,7 @@ class ReportCase(unittest.TestCase):
 
     @classmethod
     def build(cls):
-        cls.base = module_tmp_path()
+        cls.base = process_tmp_path()
         raw = raw_mini_spec()
         raw["store"] = str(cls.base / "store")
         raw["box"] = {"first_file": 0, "last_file": 3}
