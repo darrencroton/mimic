@@ -136,7 +136,7 @@ FIT_CODE = [
 """The fit-definition code mapping of a fit without extension files, sorted by name."""
 
 GOLDEN_OUTPUTS = {
-    REDUCER_SET: {1: "918d1a3aac1ca666d2d3968b5f7cea3d20675c87b79b9927fe2da31e57cb1b96"},
+    REDUCER_SET: {1: "38bd8ea775431b9e05473802739e907919d560f542b0e300dd742149480ff09d"},
     TRAINING: {1: "c9e1283c1cc9c95e343bf77d7cbd5fef9badace8cb3a637d830ed6c7f79a459d"},
     FIT: {1: "2b37f03b72e2a2fbae8d838fe7463d25c1056cf62d654922c635555c8b574d9f"},
 }
@@ -174,6 +174,17 @@ GOLDEN_MEDIAN = {
 }
 """A binned median without a target, added to the test spec so all three built-in statistic kinds
 reach the reducer-set golden output."""
+
+GOLDEN_SELECTED = {
+    "name": "sfrd_selected",
+    "kind": "density",
+    "property": "StarFormationRate",
+    "snapshots": [63, 58],
+    "select": [{"property": "Type", "in": [0, 1]}],
+}
+"""A density without a target over the galaxies of Type 0 or 1, added to the test spec so the
+selection (a clause matching more than one value, a mask per snapshot) reaches the reducer-set
+golden output."""
 
 GOLDEN_PARAMETERS = {"SfrEfficiency": 0.05, "FeedbackReheatingEpsilon": 3.0}
 """The fixed run file's parameters, from which the fake Mimic seeds its galaxies."""
@@ -429,7 +440,7 @@ class TestGoldenOutputs(HandStoreCase):
         """The fake Mimic run on a fixed run file: the spec it is reduced under, and its output."""
         root = fake_mimic_root(directory, fake_calibration_mimic_script())
         raw = yaml.safe_load(MINI_STORE_SPEC.read_text())
-        raw["statistics"].append(dict(GOLDEN_MEDIAN))
+        raw["statistics"] += [dict(GOLDEN_MEDIAN), dict(GOLDEN_SELECTED)]
         raw["store"] = str(directory / "store")
         spec_path = directory / "spec.yaml"
         spec_path.write_text(yaml.safe_dump(raw, sort_keys=False))
