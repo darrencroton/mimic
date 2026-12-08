@@ -2428,6 +2428,7 @@ class TestReadPosterior(BenchmarkCase):
             rows_of(document)[-1]["inert"] = 1
 
         def correlation_row(document, chain):
+        width = len(names) + 1  # the searched parameters and the inert coordinate
             document["summary"]["correlation"]["r"].pop()
 
         def draws_altered(document, chain):
@@ -2469,10 +2470,10 @@ class TestReadPosterior(BenchmarkCase):
             (json_file, (f"{at}: ", "too large"), physical_overflow),
             (json_file, ("summary.correlation.r: ", "shape"), correlation_row),
             (draws_file, "SHA-256", draws_altered),
-            (draws_file, "chain of shape (50, 8, 13)", narrow),
-            (draws_file, "chain of shape (50, 8, 14)", outside),
-            (draws_file, "chain of shape (50, 8, 14)", not_finite),
-            (draws_file, "chain of shape (1, 8, 14)", one_step),
+            (draws_file, f"chain of shape (50, 8, {width - 1})", narrow),
+            (draws_file, f"chain of shape (50, 8, {width})", outside),
+            (draws_file, f"chain of shape (50, 8, {width})", not_finite),
+            (draws_file, f"chain of shape (1, 8, {width})", one_step),
             (json_file, "spec.sha256: no such field", set_field("spec", value=[])),
             (json_file, "summary.parameters[0].intervals levels", relabelled),
             (json_file, "summary.parameters[0].intervals levels", interval_missing),

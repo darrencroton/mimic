@@ -204,6 +204,18 @@ def write_region_directory(
     return directory
 
 
+def hold_all_but_first(ranges_path: Path, count: int) -> None:
+    """Rewrite a ``parameter_ranges.yaml`` so only its first ``count`` searched parameters stay
+    searched; the others are held at the run file's value."""
+    seen = []
+
+    def keep(match):
+        seen.append(match)
+        return match.group(0) if len(seen) <= count else "searched: false"
+
+    ranges_path.write_text(re.sub(r"searched: true", keep, ranges_path.read_text()))
+
+
 class BenchmarkCase(unittest.TestCase):
     """A fake Mimic root with the test spec, a fixture emulator, a fit and a region directory.
 
@@ -220,10 +232,15 @@ class BenchmarkCase(unittest.TestCase):
     FIXTURE_TRAINING = "1" * 64
     """The training identity :func:`common.save_fixture_emulator` records."""
 
-    FREE = 2
-    """The fixture region's free parameters (:func:`write_region_directory`'s ``free``): the
-    other eleven are held at 0.5 in the region's ranges. A search covers the whole unit cube, so
-    they do not limit it: every polish is over all thirteen parameters."""
+    SEARCHED = 2
+    """The parameters the fixture root's ``parameter_ranges.yaml`` searches: the first two. The
+    shipped file searches thirteen, and a polish over thirteen dimensions makes every benchmark
+    several times slower for no gain here (``test_polish`` and :class:`TestBenchmarkWithMimic`
+    cover the full dimension)."""
+
+    FREE = SEARCHED
+    """The fixture region's free parameters (:func:`write_region_directory`'s ``free``): all of
+    the searched ones."""
 
     @staticmethod
     def cube(region):
@@ -290,6 +307,7 @@ class BenchmarkCase(unittest.TestCase):
         self.root = fake_mimic_root(
             self.base, fake_calibration_mimic_script(), calibration_spec=self.spec_path
         )
+        hold_all_but_first(self.root / "models/sage16/parameter_ranges.yaml", self.SEARCHED)
         self.spec = load_calibration_spec(self.spec_path, self.root)
         self.store = self.spec.store
         self.fit_path = self.base / "fit.yaml"
@@ -389,7 +407,9 @@ class TestBenchmarkCommand(BenchmarkCase):
         self.assertEqual(best["on_face"], faces_of(list(best["unit"].values()), searched))
         self.assertEqual(len([line for line in out.splitlines() if "on a face" in line]), 1)
         self.assertEqual(document["settings"]["search"]["domain"], "unit_cube")
-        self.assertEqual([swarm["bounds"] for swarm in document["swarms"]], [[[0.0, 1.0]] * 13] * 3)
+        self.assertEqual(
+            [swarm["bounds"] for swarm in document["swarms"]], [[[0.0, 1.0]] * self.SEARCHED] * 3
+        )
         keys = {point["key"] for point in history}
         self.assertEqual(self.runs_logged(), len(keys))
         for name, data in self.designs().items():
@@ -1559,8 +1579,8 @@ class TestBenchmarkCommand(BenchmarkCase):
         self.assertNotIn("not written", err)
 
     def test_default_size(self):
-        self.assertEqual(default_size(len(self.spec.parameters.searched)), 18)
-        self.assertEqual(len(self.spec.parameters.searched), 13)
+        self.assertEqual(len(self.spec.parameters.searched), 2)
+        self.assertEqual(default_size(len(self.spec.parameters.searched)), 13)
         self.assertTrue(re.fullmatch(r"[0-9a-f]{64}", self.emulator))
 
 
