@@ -61,7 +61,7 @@ from mimic_bench.compare import (  # noqa: E402
 )
 from mimic_bench.multi_emulator import emulate_command  # noqa: E402
 from mimic_bench.provenance import sha256_bytes  # noqa: E402
-from mimic_bench.report import load_inputs  # noqa: E402
+from mimic_bench.report_inputs import load_inputs  # noqa: E402
 
 _MINE: dict = {}
 """The extra attributes of :class:`CompareCase`, built by its first subclass and shared."""

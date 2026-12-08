@@ -50,6 +50,7 @@ import mimic_bench.check as check_module  # noqa: E402
 import mimic_bench.confirm as confirm_module  # noqa: E402
 import mimic_bench.posterior as posterior_module  # noqa: E402
 import mimic_bench.report as report_module  # noqa: E402
+import mimic_bench.report_inputs as report_inputs  # noqa: E402
 from common import (  # noqa: E402
     tmp_path,
 )
@@ -801,7 +802,7 @@ class TestRefusals(ReportCase):
                 ),
                 (
                     "report",
-                    lambda path=path: report_module._load_benchmark(inputs, path),
+                    lambda path=path: report_inputs._load_benchmark(inputs, path),
                     report_module.ReportError,
                 ),
             )
@@ -1272,13 +1273,13 @@ class TestRefusals(ReportCase):
         """The region is checked against the spec bytes the report registers and cites, not the
         file read again: with those bytes edited after the spec is loaded (the file on disk still
         the one the region records), the region is refused, exit 1, naming its spec.sha256."""
-        read = report_module._read
+        read = report_inputs._read
 
         def edited(path, what):
             data = read(path, what)
             return data + b"\n# edited\n" if what == "spec" else data
 
-        with mock.patch.object(report_module, "_read", edited):
+        with mock.patch.object(report_inputs, "_read", edited):
             self.assert_refused("--region", str(self.region), fragment="region.json: spec.sha256")
 
     def test_known_bad_a_spec_changed_since_the_outputs(self):

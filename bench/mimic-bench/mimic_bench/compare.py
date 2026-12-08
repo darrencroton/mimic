@@ -3,9 +3,9 @@ their noise references and never judged. Usage and exit statuses: ``README.md``,
 
 Each side is a spec, a fit definition and a store (B's default to A's) and the stored outputs of one
 calibration: a region directory and, for both sides or neither, a ``benchmark.json``, a
-``check.json`` and a confirmation. :func:`mimic_bench.report.load_inputs` reads and checks each side
-against its own spec and fit, without the store lock; nothing is written to either store and nothing
-is recomputed.
+``check.json`` and a confirmation. :func:`mimic_bench.report_inputs.load_inputs` reads and checks
+each side against its own spec and fit, without the store lock; nothing is written to either store
+and nothing is recomputed.
 
 The two sides may differ in fit definition and in searched parameters. The *compared* parameters
 are those searched on both sides with the same scale and declared range (the specs' range, so an
@@ -59,7 +59,7 @@ from typing import Any, Callable, Collection, Iterator, Mapping, Sequence
 import numpy as np
 from mimic_bench.calibration_spec import STORE_ENV
 from mimic_bench.region import CONFIDENCE, VOLUME_INTERVAL_SCOPE
-from mimic_bench.report import Inputs, load_inputs
+from mimic_bench.report_inputs import Inputs, load_inputs
 from scipy.stats import binomtest
 
 FORMAT_VERSION = 2
@@ -1038,7 +1038,7 @@ def compare_command(
     Raises:
         CompareError: For a refused option combination, comparison or ``out`` (exit 1).
         ReportError, CalibrationSpecError, FitDefinitionError, ExtensionError, MetadataError: As
-            :func:`mimic_bench.report.load_inputs` (exit 1).
+            :func:`mimic_bench.report_inputs.load_inputs` (exit 1).
     """
     out = Path(out)
     for name, one, other in (

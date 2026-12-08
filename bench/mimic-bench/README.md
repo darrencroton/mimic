@@ -717,7 +717,8 @@ All modules are in `bench/mimic-bench/mimic_bench/`; `mimic-bench.py` is a thin 
 | `check.py` | The held-back check of a run and the `check` command. |
 | `confirm.py` | The confirmation of the best point on another box and the `confirm` command. |
 | `rescore.py` | Rescoring the stored runs under a second fit definition (`rescore`). |
-| `report.py` | The report, its figures and its sources (`report`). |
+| `report_inputs.py` | The stored outputs `report`, `compare` and `plant score` read, checked against the spec, the fit and each other, and the sources a report cites. |
+| `report.py` | The report and its figures (`report`). |
 | `compare.py` | Two calibrations' stored outputs set side by side, with noise references and no verdict (`compare`). |
 | `predict.py` | The emulator's band over a region's posterior and its test against runs at posterior draws (`predict`). |
 | `plant.py` | The planted-truth control: the rule file, the points truths will be planted at (`plant points`), the planted spec, fit and truth (`plant build`), the score of a planted calibration against its truth (`plant score`) and the whole control over every point with one verdict (`plant run`). |

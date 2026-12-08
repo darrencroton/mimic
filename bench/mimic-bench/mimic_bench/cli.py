@@ -53,8 +53,9 @@ from mimic_bench.posterior import (
 )
 from mimic_bench.predict import DEFAULT_DRAWS, PredictError, predict_command
 from mimic_bench.region import DEFAULT_INERT, DEFAULT_N, RegionError, region_command
-from mimic_bench.report import DEFAULT_WIDTH_THRESHOLD as REPORT_WIDTH_THRESHOLD
-from mimic_bench.report import ReportError, report_command
+from mimic_bench.report import report_command
+from mimic_bench.report_inputs import DEFAULT_WIDTH_THRESHOLD as REPORT_WIDTH_THRESHOLD
+from mimic_bench.report_inputs import ReportError
 from mimic_bench.rescore import RescoreError, RescoreStopped, rescore_command
 from mimic_bench.runfile import RunFileError
 from mimic_bench.search import DEFAULT_SEPARATION, DEFAULT_STARTS

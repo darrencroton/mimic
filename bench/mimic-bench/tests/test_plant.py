@@ -1614,7 +1614,7 @@ def altered_inputs(change):
 
 
 def raw_field(record, key):
-    """A record's field itself (a :class:`report.Record` hands out copies)."""
+    """A record's field itself (a :class:`report_inputs.Record` hands out copies)."""
     return dict.__getitem__(record, key)
 
 

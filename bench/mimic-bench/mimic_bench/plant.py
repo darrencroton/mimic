@@ -20,7 +20,8 @@ same reduction the planted run has; :func:`check_planted` proves that, and that 
 carries the run's value and the real fit's sigma, of what was written.
 
 :func:`score_command` reads the stored outputs of a planted calibration once, through
-:func:`mimic_bench.report.load_inputs`, and judges them by the rule file the points file records.
+:func:`mimic_bench.report_inputs.load_inputs`, and judges them by the rule file the points file
+records.
 The gates (:func:`recovery_gate`, :func:`inert_gate`, :func:`agreement_gate`, joined by
 :func:`score_gates`) are pure functions of the loaded records, so they run on stored JSON with no
 spec or fit loaded; the one value they take from outside the records is the planted vector's
@@ -79,7 +80,7 @@ from mimic_bench.region import (
     region_directory,
 )
 from mimic_bench.region import settings_hash as region_settings_hash
-from mimic_bench.report import ReportError, load_inputs
+from mimic_bench.report_inputs import ReportError, load_inputs
 from mimic_bench.sensitivity import (
     SensitivityError,
     SensitivitySettings,
@@ -1408,9 +1409,9 @@ def score_command(
 
     Raises:
         PlantError: For a rule file that is not the one the points file records, an input
-            :func:`mimic_bench.report.load_inputs` refuses, an ``out`` that is or lies inside the
-            calibration or the planted run's store (as directories), or an input that disagrees
-            with another (an emulator trained under other inputs than the planted run's
+            :func:`mimic_bench.report_inputs.load_inputs` refuses, an ``out`` that is or lies
+            inside the calibration or the planted run's store (as directories), or an input that
+            disagrees with another (an emulator trained under other inputs than the planted run's
             included), naming it.
         CalibrationSpecError, FitDefinitionError, EmulatorError, RegionError, TrainingError: As
             the spec, fit, emulator and its training data are loaded (read without the lock:
