@@ -2,8 +2,9 @@
  * @file sage_ffb_feedback_physics.h
  * @brief SAGE26's feedback-free-burst supernova budget, compute_sn_feedback_ffb (FIREmodeOn 1)
  *
- * Implements SAGE26's static compute_sn_feedback_ffb, which starformation_ffb calls after it has
- * committed the star formation; used by sage26_ffb_star_formation. The sibling of
+ * Implements SAGE26's static compute_sn_feedback_ffb, which starformation_ffb calls before it
+ * commits the star formation, so that the stars it commits, the supernova masses and the metal
+ * yield all refer to the same burst; used by sage26_ffb_star_formation. The sibling of
  * shared/sage_ffb_regime.h (the classifier's arithmetic). With SupernovaRecipeOn 1 (the package's
  * only supernova recipe) and FIREmodeOn 1 (which the FFB transaction requires), in SAGE26's order:
  *
@@ -15,10 +16,13 @@
  * - only with a valid scaling, the loading capped by capped_eta_reheat, written to MassLoading as
  *   a float, and reheated = eta * stars. An invalid scaling leaves MassLoading unwritten (stale)
  *   and the reheated mass 0, a quirk SAGE26's own comment states;
- * - the renormalisation of stars and reheated mass against the cold gas the caller passes (the
- *   cold gas left after the star-formation commit), under both strict guards;
+ * - the stars capped at the cold gas the caller passes (the cold gas before the star-formation
+ *   commit), with no balance of stars plus reheated mass against it: the burst is feedback-free,
+ *   so the reheated mass does not limit the stars, and the caller clamps the reheated mass to the
+ *   cold gas the commit leaves;
  * - only for a positive own Vvir and a valid scaling, the Hirschmann et al. (2016) energy ejection
- *   with its coupling cap and the separately rounded E_FB and E_lift;
+ *   from the capped stars and the unclamped reheated mass, with its coupling cap and the
+ *   separately rounded E_FB and E_lift;
  * - the floor of the ejected mass at 0.
  *
  * There is no Karpov branch, and the fixed-epsilon branch (FIREmodeOn 0) is not supported:
@@ -51,11 +55,9 @@ struct MimicSageFfbFeedbackLocals {
   struct MimicSageFireLocals fire; /**< the FIRE locals: z, validity, scaling, eta, E_FB, E_lift */
   double stars_in;                 /**< the stars formed, as passed */
   int mass_loading_written;        /**< 1 if MassLoading was written (valid scaling) */
-  double reheated_pre_renorm;      /**< eta * stars, 0 with an invalid scaling */
-  int renorm_binds;                /**< both renormalisation guards true */
-  double renorm_fac;               /**< ColdGas / (stars + reheated) */
-  double stars_out;                /**< the stars after the renormalisation */
-  double reheated_out;             /**< the reheated mass after the renormalisation */
+  int stars_cap_binds;             /**< stars > ColdGas: the stars set to ColdGas */
+  double stars_out;                /**< the stars after the cap */
+  double reheated_out;             /**< eta * the stars passed, 0 with an invalid scaling */
   int ejection_evaluated;          /**< Vvir > 0 and a valid scaling: E_FB and E_lift formed */
   double ejected_pre_floor;        /**< the ejected mass before the floor */
   int ejected_floored;             /**< ejected < 0.0: floored at 0 */
@@ -68,13 +70,13 @@ struct MimicSageFfbFeedbackLocals {
  * @param vvir                          The forming galaxy's own Vvir, as SAGE26's float
  * @param redshift                      ZZ of the snapshot being evolved to, from
  *                                      mimic_sage_fire_snapshot_redshift
- * @param cold_gas                      Its ColdGas after the star-formation commit, as the
+ * @param cold_gas                      Its ColdGas before the star-formation commit, as the
  *                                      float it is
  * @param feedback_reheating_epsilon    FeedbackReheatingEpsilon
  * @param feedback_ejection_efficiency  FeedbackEjectionEfficiency
  * @param eta_sn_code                   SAGE26's EtaSNcode
  * @param energy_sn_code                SAGE26's EnergySNcode
- * @param stars_inout                   In: the stars formed; out: the renormalised stars
+ * @param stars_inout                   In: the stars formed; out: the stars capped at cold_gas
  * @param reheated_out                  Out: the reheated mass
  * @param ejected_out                   Out: the ejected mass
  * @param mass_loading                  The galaxy's MassLoading, written only with a valid scaling
@@ -91,9 +93,7 @@ static inline void mimic_sage_ffb_sn_feedback(const float vvir, const double red
   struct MimicSageFfbFeedbackLocals l;
   mimic_sage_fire_locals_init(&l.fire);
   l.mass_loading_written = 0;
-  l.reheated_pre_renorm = NAN;
-  l.renorm_binds = 0;
-  l.renorm_fac = NAN;
+  l.stars_cap_binds = 0;
   l.ejection_evaluated = 0;
   l.ejected_pre_floor = NAN;
   l.ejected_floored = -1;
@@ -125,20 +125,17 @@ static inline void mimic_sage_ffb_sn_feedback(const float vvir, const double red
     reheated_mass = eta_reheat * stars;
     l.mass_loading_written = 1;
   }
-  l.reheated_pre_renorm = reheated_mass;
 
-  /* SAGE parity: the renormalisation is against the cold gas already depleted by the
-   * star-formation commit, under both strict guards */
-  if ((stars + reheated_mass) > cold_gas && (stars + reheated_mass) > 0.0) {
-    const double fac = cold_gas / (stars + reheated_mass);
-    stars *= fac;
-    reheated_mass *= fac;
-    l.renorm_binds = 1;
-    l.renorm_fac = fac;
+  /* SAGE parity: the reheated mass is formed from the stars as passed, then the stars alone are
+   * capped at the cold gas; nothing balances stars plus reheated mass */
+  l.stars_cap_binds = stars > cold_gas;
+  if (stars > cold_gas) {
+    stars = cold_gas;
   }
 
-  /* The energy ejection, only for a positive own Vvir and a valid scaling: the FIRE helpers'
-   * coupling cap and the separately rounded E_FB and E_lift */
+  /* The energy ejection, only for a positive own Vvir and a valid scaling, from the capped stars
+   * and the unclamped reheated mass: the FIRE helpers' coupling cap and the separately rounded
+   * E_FB and E_lift */
   if (vvir > 0.0) {
     if (fire_scaling_valid) {
       const double coupling =

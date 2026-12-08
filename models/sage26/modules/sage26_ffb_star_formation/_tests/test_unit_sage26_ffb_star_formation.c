@@ -27,10 +27,14 @@
  *   z 2.3) differs from the snapshot being evolved to (41, z 2.2), whose redshift the module reads
  * - test_process_refusals: more than one row, and a substep outside the substep count (no history
  *   bin), are refused, naming what they refuse, with nothing written
- * - test_stars_formed_and_renormalised: the committed stellar mass and the history sample use the
- *   stars formed, the yield the renormalised stars; H2gas is zeroed and H1gas is the H I block's
- *   under the prescription-1 caps
- * - test_pre_commit_metallicity: the feedback uses the metallicity before the commit
+ * - test_burst_feedback_order: a burst whose stars plus reheated mass exceed the cold gas, so the
+ *   reheated-mass clamp after the commit binds: the supernova masses are formed from the stars
+ *   before the commit, the stars committed, sampled and given to the yield are the stars formed
+ *   (no balance of stars plus reheated mass), and the clamped reheated mass is the cold gas the
+ *   commit left, each checked against SAGE26's arithmetic written out here; H2gas is zeroed and
+ *   H1gas is the H I block's under the prescription-1 clamp
+ * - test_post_commit_metallicity: the feedback uses the metallicity of the cold gas the
+ *   star-formation commit left
  * - test_invalid_fire_scaling: Vvir 0 or z < 0 gives no reheating or ejection and leaves
  *   MassLoading as it was
  * - test_guards_and_tdyn: the NaN/infinity guards, a zero dynamical time and a row with no cold
@@ -254,15 +258,16 @@ static double f_ion_of(const double cold, const double rs, const double h) {
   return f;
 }
 
-/** The hydrogen cap of the commits, written out */
+/** SAGE26's clamp_phases_to_hydrogen under the commits' guard, written out */
 static void cap_hydrogen(struct GalaxyData *g, const int sf_prescription) {
   if (sf_prescription != 0 && sf_prescription != 2) {
     const float max_h = (g->ColdGas > 0.0f) ? g->ColdGas * 0.74 : 0.0f;
     if (g->H2gas > max_h) {
       g->H2gas = max_h;
     }
-    if (g->H1gas > max_h) {
-      g->H1gas = max_h;
+    const float max_h1 = max_h - g->H2gas;
+    if (g->H1gas > max_h1) {
+      g->H1gas = (max_h1 > 0.0f) ? max_h1 : 0.0f;
     }
   }
 }
@@ -270,11 +275,11 @@ static void cap_hydrogen(struct GalaxyData *g, const int sf_prescription) {
 /** Misorderings the written-out transaction can run with, to show an input discriminates */
 enum variant {
   VAR_NONE = 0,
-  VAR_RECOMPUTE_Z = 1,          /* the feedback with the metallicity recomputed after the commit */
-  VAR_YIELD_FORMED = 2,         /* the yield from the stars formed */
-  VAR_HISTORY_RENORM = 4,       /* the history from the renormalised stars */
-  VAR_RENORM_BEFORE_COMMIT = 8, /* the budget against the pre-commit gas, the commit renormalised */
-  VAR_FEEDBACK_TO_ROW = 16      /* the feedback credited to the forming row, not its central */
+  VAR_PRE_COMMIT_Z = 1,    /* the feedback with the metallicity before the commit */
+  VAR_BALANCE = 2,         /* the budget balances stars plus reheated mass against the cold gas */
+  VAR_BUDGET_AFTER = 4,    /* the stars formed committed first, the budget then balanced against
+                              the cold gas left and the yield from its balanced stars */
+  VAR_FEEDBACK_TO_ROW = 16 /* the feedback credited to the forming row, not its central */
 };
 
 /** The inputs of one written-out call */
@@ -285,9 +290,11 @@ struct tx {
   int bin, sf_prescription, cgm_recipe_on;
 };
 
-/** SAGE26's compute_sn_feedback_ffb, written out; returns the reheated and ejected masses */
-static void budget(const struct tx *in, const float cold_gas, double *stars, double *reheated,
-                   double *ejected, float *mass_loading) {
+/** SAGE26's compute_sn_feedback_ffb, written out; returns the reheated and ejected masses. With
+ *  `balance` the stars and reheated mass are instead scaled together when their sum exceeds the
+ *  cold gas (the main path's balance), for the variants */
+static void budget(const struct tx *in, const float cold_gas, const int balance, double *stars,
+                   double *reheated, double *ejected, float *mass_loading) {
   *reheated = 0.0;
   *ejected = 0.0;
   double fire_scaling = 0.0;
@@ -308,10 +315,14 @@ static void budget(const struct tx *in, const float cold_gas, double *stars, dou
     *mass_loading = (float)eta;
     *reheated = eta * *stars;
   }
-  if ((*stars + *reheated) > cold_gas && (*stars + *reheated) > 0.0) {
-    const double fac = cold_gas / (*stars + *reheated);
-    *stars *= fac;
-    *reheated *= fac;
+  if (balance) {
+    if ((*stars + *reheated) > cold_gas && (*stars + *reheated) > 0.0) {
+      const double fac = cold_gas / (*stars + *reheated);
+      *stars *= fac;
+      *reheated *= fac;
+    }
+  } else if (*stars > cold_gas) {
+    *stars = cold_gas;
   }
   if (in->vvir > 0.0 && valid) {
     double coupling = TEST_EJECTION * fire_scaling;
@@ -325,10 +336,11 @@ static void budget(const struct tx *in, const float cold_gas, double *stars, dou
   }
 }
 
-/** The written-out transaction's reheated mass passed to update_from_feedback, and whether the
- *  reheated-mass clamp bound, from its last call */
+/** The written-out transaction's reheated mass passed to update_from_feedback, whether the
+ *  reheated-mass clamp bound, and the feedback's metallicity, from its last call */
 static double written_out_reheated_commit;
 static int written_out_clamp_binds;
+static double written_out_feedback_z;
 
 /**
  * @brief SAGE26's starformation_ffb on g with its FoF central c (c may be g), plus
@@ -372,25 +384,18 @@ static void sage26_ffb_written_out(struct GalaxyData *g, struct GalaxyData *c, c
     stars = 0.0;
   }
 
-  double fb_stars = stars, reheated = 0.0, ejected = 0.0;
-  double commit_stars = stars;
-  if (variant & VAR_RENORM_BEFORE_COMMIT) {
-    budget(in, g->ColdGas, &fb_stars, &reheated, &ejected, &g->MassLoading);
-    commit_stars = fb_stars;
-  }
-  if (variant & VAR_HISTORY_RENORM) {
-    double s = stars, r = 0.0, e = 0.0;
-    float ml = 0.0f;
-    const float cold_after = (float)fma(-(1 - TEST_RECYCLE), stars, (double)g->ColdGas);
-    budget(in, cold_after, &s, &r, &e, &ml);
-    *history(g, 0, in->bin) += s / in->dt;
-  } else {
-    *history(g, 0, in->bin) += commit_stars / in->dt;
-  }
+  *history(g, 0, in->bin) += stars / in->dt;
   *history(g, 1, in->bin) = g->ColdGas;
   *history(g, 2, in->bin) = g->MetalsColdGas;
 
-  double metallicity = metallicity_of(g->ColdGas, g->MetalsColdGas);
+  /* compute_sn_feedback_ffb before the commit, against the cold gas not yet depleted */
+  double commit_stars = stars, reheated = 0.0, ejected = 0.0;
+  if (!(variant & VAR_BUDGET_AFTER)) {
+    budget(in, g->ColdGas, variant & VAR_BALANCE, &commit_stars, &reheated, &ejected,
+           &g->MassLoading);
+  }
+
+  const double metallicity = metallicity_of(g->ColdGas, g->MetalsColdGas);
   {
     /* update_from_star_formation */
     const double locked = 1 - TEST_RECYCLE;
@@ -403,12 +408,13 @@ static void sage26_ffb_written_out(struct GalaxyData *g, struct GalaxyData *c, c
   }
   g->StarFormationRate += commit_stars / in->dT; /* the package's diagnostic */
 
-  if (!(variant & VAR_RENORM_BEFORE_COMMIT)) {
-    budget(in, g->ColdGas, &fb_stars, &reheated, &ejected, &g->MassLoading);
+  double yield_stars = commit_stars;
+  if (variant & VAR_BUDGET_AFTER) {
+    budget(in, g->ColdGas, 1, &yield_stars, &reheated, &ejected, &g->MassLoading);
   }
-  if (variant & VAR_RECOMPUTE_Z) {
-    metallicity = metallicity_of(g->ColdGas, g->MetalsColdGas);
-  }
+  const double feedback_z =
+      (variant & VAR_PRE_COMMIT_Z) ? metallicity : metallicity_of(g->ColdGas, g->MetalsColdGas);
+  written_out_feedback_z = feedback_z;
   written_out_clamp_binds = reheated > g->ColdGas;
   if (reheated > g->ColdGas) {
     reheated = g->ColdGas;
@@ -421,13 +427,13 @@ static void sage26_ffb_written_out(struct GalaxyData *g, struct GalaxyData *c, c
     reheated = g->ColdGas;
   }
   g->ColdGas -= reheated;
-  g->MetalsColdGas = (float)fma(-metallicity, reheated, (double)g->MetalsColdGas);
+  g->MetalsColdGas = (float)fma(-feedback_z, reheated, (double)g->MetalsColdGas);
   cap_hydrogen(g, in->sf_prescription);
   const int to_cgm = in->cgm_recipe_on == 1 && dest->Regime == 0;
   float *gas = to_cgm ? &dest->CGMgas : &dest->HotGas;
   float *metals = to_cgm ? &dest->MetalsCGMgas : &dest->MetalsHotGas;
   *gas += reheated;
-  *metals = (float)fma(metallicity, reheated, (double)*metals);
+  *metals = (float)fma(feedback_z, reheated, (double)*metals);
   if (ejected > *gas) {
     ejected = *gas;
   }
@@ -443,7 +449,7 @@ static void sage26_ffb_written_out(struct GalaxyData *g, struct GalaxyData *c, c
   g->SupernovaOutflowRate += reheated;
 
   /* the yield */
-  const double ystars = (variant & VAR_YIELD_FORMED) ? stars : fb_stars;
+  const double ystars = yield_stars;
   const int yield_cgm = in->cgm_recipe_on == 1 && c->Regime == 0;
   if (g->ColdGas > 1.0e-8) {
     const double frac = in->frac_z_leave * exp(-1.0 * in->central_mvir / 30.0);
@@ -589,12 +595,11 @@ static int unformed_budget_and_commit(const struct Sage26FfbStarFormationTrace *
   const struct MimicSageFfbFeedbackLocals *f = &t->feedback;
   const struct MimicSageFeedbackLocals *c = &t->commit;
   const int budget =
-      nan_f64(f->stars_in) && f->mass_loading_written == -1 && nan_f64(f->reheated_pre_renorm) &&
-      f->renorm_binds == -1 && nan_f64(f->renorm_fac) && nan_f64(f->stars_out) &&
-      nan_f64(f->reheated_out) && f->ejection_evaluated == -1 && nan_f64(f->ejected_pre_floor) &&
-      f->ejected_floored == -1 && nan_f64(f->ejected_out) && nan_f64(f->fire.redshift) &&
-      f->fire.scaling_valid == -1 && nan_f64(f->fire.scaling) && nan_f64(f->fire.eta) &&
-      nan_f64(f->fire.e_fb) && nan_f64(f->fire.e_lift);
+      nan_f64(f->stars_in) && f->mass_loading_written == -1 && f->stars_cap_binds == -1 &&
+      nan_f64(f->stars_out) && nan_f64(f->reheated_out) && f->ejection_evaluated == -1 &&
+      nan_f64(f->ejected_pre_floor) && f->ejected_floored == -1 && nan_f64(f->ejected_out) &&
+      nan_f64(f->fire.redshift) && f->fire.scaling_valid == -1 && nan_f64(f->fire.scaling) &&
+      nan_f64(f->fire.eta) && nan_f64(f->fire.e_fb) && nan_f64(f->fire.e_lift);
   const int commit = nan_f64(c->reheated_mass_clamped) && nan_f64(c->ejected_mass_capped) &&
                      nan_f64(c->metallicity_selected) && nan_f64(c->metals_to_eject) &&
                      nan_f64(c->metals_to_eject_capped) && nan_f32(c->selected_gas_at_cap) &&
@@ -604,7 +609,7 @@ static int unformed_budget_and_commit(const struct Sage26FfbStarFormationTrace *
                      nan_f32(c->hydrogen_caps.max_h) && c->hydrogen_caps.h2_cap_binds == -1 &&
                      c->hydrogen_caps.h1_cap_binds == -1;
   const int others = nan_f64(t->reheated_from_budget) && t->reheat_clamp_binds == -1 &&
-                     nan_f64(t->reheated_to_commit) && nan_f64(t->yield_stars) &&
+                     nan_f64(t->reheated_to_commit) && nan_f64(t->feedback_metallicity) &&
                      t->yield.coldgas_above_threshold == -1 && t->sf_caps.tracks_h2 == -1;
   return budget && commit && others;
 }
@@ -807,66 +812,119 @@ int test_process_refusals(void) {
   return TEST_PASS;
 }
 
-int test_stars_formed_and_renormalised(void) {
+/**
+ * @test    test_burst_feedback_order
+ * @brief   A burst whose stars plus reheated mass exceed the cold gas: the supernova masses come
+ *          from the stars before the commit, the stars committed, sampled and given to the yield
+ *          are the stars formed, and the reheated mass is clamped to the cold gas the commit left
+ */
+int test_burst_feedback_order(void) {
   TEST_ASSERT(init_with(&FFB_PARAMS) == 0, "init with the FFB configuration");
   struct Halo row;
   struct GalaxyData gal, expected;
-  /* Vvir 2 km/s (a large loading) and a short tdyn = 3 * 0.004 / 2 = 0.006: strdot * dt =
-   * 0.2 * 1 / 0.006 * 0.125 > ColdGas 1, so the stars are capped at exactly 1 */
-  make_row(&row, &gal, 0, 2.0);
+  /* Vvir 30 km/s (loading about 114, the coupling capped at 2, so E_FB exceeds E_lift) and a
+   * short tdyn = 3 * 0.004 / 30: strdot * dt = 0.2 * 0.7 / 4e-4 * 0.125 > ColdGas 0.7, so the
+   * stars are capped at the float 0.7 */
+  make_row(&row, &gal, 0, 30.0);
+  gal.ColdGas = 0.7f;
+  gal.MetalsColdGas = 0.0123f;
   gal.H1gas = 9.0f;
+  const double stars = (double)0.7f;
   const struct GalaxyData input = gal;
   TEST_ASSERT(central_matches(&row, 1, 1, 0.0, &expected),
               "the end state equals SAGE26's written-out starformation_ffb byte for byte");
-  TEST_ASSERT(observed.stars_cap_binds == 1 && same_f64(observed.stars_formed, 1.0),
-              "the stars are capped at ColdGas = 1");
-  TEST_ASSERT(same_f32(gal.StellarMass, (float)((double)2.5f + (1 - TEST_RECYCLE))),
-              "the committed stellar mass gains (1 - R) * the stars formed (1)");
-  TEST_ASSERT(same_f32(*history(&gal, 0, TEST_BIN), (float)(0.125 + 1.0 / 0.125)),
-              "the history samples the stars formed over dt: SfrDisk += 1 / 0.125");
-  TEST_ASSERT(same_f32(*history(&gal, 1, TEST_BIN), 1.0f) &&
-                  same_f32(*history(&gal, 2, TEST_BIN), 0.0234567f),
+  TEST_ASSERT(observed.stars_cap_binds == 1 && same_f64(observed.stars_formed, stars),
+              "the stars are capped at ColdGas = 0.7");
+
+  /* The supernova masses, from the stars before the commit, written out: the FIRE scaling at
+   * Vvir 30 (below 60 km/s, the -3.2 slope) and the redshift of the snapshot being evolved to,
+   * the loading and its cap, and the coupling and its cap at 2 */
+  const struct tx in = tx_for(&row, row.Mvir, 1, 1, 0.0);
+  const double vc = 30.0;
+  const double esn = in.eta_sn * in.energy_sn;
+  const double scaling = pow(1.0 + in.z, 1.25) * pow(vc / 60.0, -3.2);
+  const double eta_max = 2.0 * esn / (vc * vc);
+  const double eta = (TEST_EPSILON * scaling > eta_max) ? eta_max : TEST_EPSILON * scaling;
+  const double coupling = (TEST_EJECTION * scaling > 2.0) ? 2.0 : TEST_EJECTION * scaling;
+  TEST_ASSERT(eta < eta_max && coupling == 2.0,
+              "the input leaves the loading uncapped and caps the coupling at 2");
+  const double e_fb = coupling * 0.5 * stars * esn;
+  const double e_lift = 0.5 * (eta * stars) * vc * vc;
+  const double ejected = (e_fb > e_lift) ? (e_fb - e_lift) / (0.5 * vc * vc) : 0.0;
+  TEST_ASSERT(observed.feedback.stars_cap_binds == 0 &&
+                  same_f64(observed.feedback.stars_out, stars),
+              "the budget leaves the stars formed (already at the cold gas) unchanged");
+  TEST_ASSERT(same_f64(observed.reheated_from_budget, eta * stars) &&
+                  observed.reheated_from_budget > stars,
+              "the budget's reheated mass is eta times the stars, above the cold gas: no balance");
+  TEST_ASSERT(same_f64(observed.ejected_to_commit, ejected) && ejected > 0.0,
+              "the ejected mass is formed from the stars and the unclamped reheated mass");
+
+  /* The commit: (1 - R) of the stars formed, at the pre-commit metallicity */
+  const double z_before = (double)0.0123f / (double)0.7f;
+  const float cold_left = (float)fma(-(1 - TEST_RECYCLE), stars, (double)0.7f);
+  TEST_ASSERT(same_f32(gal.StellarMass, (float)fma(1 - TEST_RECYCLE, stars, (double)2.5f)),
+              "the committed stellar mass gains (1 - R) * the stars formed");
+  TEST_ASSERT(same_f32(*history(&gal, 0, TEST_BIN), (float)(0.125 + stars / 0.125)),
+              "the history samples the stars formed over dt: SfrDisk += 0.7 / 0.125");
+  TEST_ASSERT(same_f32(*history(&gal, 1, TEST_BIN), 0.7f) &&
+                  same_f32(*history(&gal, 2, TEST_BIN), 0.0123f),
               "the history samples the cold gas before any commit");
-  TEST_ASSERT(observed.feedback.renorm_binds == 1 && observed.yield_stars < 1.0 &&
-                  same_f64(observed.yield_stars, observed.feedback.stars_out),
-              "the budget renormalises the stars, and the yield receives the renormalised stars");
+  TEST_ASSERT(same_f64(observed.metallicity, z_before),
+              "the star-formation commit uses the metallicity before the commit");
+
+  /* The reheated mass clamped to the cold gas the commit left, at its metallicity */
+  const float metals_left = (float)fma(-(z_before * (1 - TEST_RECYCLE)), stars, (double)0.0123f);
+  TEST_ASSERT(observed.reheat_clamp_binds == 1 &&
+                  same_f64(observed.reheated_to_commit, (double)cold_left),
+              "the reheated mass is clamped to the cold gas the commit left");
+  TEST_ASSERT(same_f64(observed.feedback_metallicity, (double)metals_left / (double)cold_left),
+              "the feedback uses the metallicity of the cold gas the commit left");
+  TEST_ASSERT(same_f32(gal.ColdGas, 0.0f), "the reheating empties the cold gas");
+
+  /* The yield from the stars committed: the cold gas is below the floor, so the whole yield,
+   * Yield * stars, escapes */
+  TEST_ASSERT(observed.yield.coldgas_above_threshold == 0 &&
+                  same_f64(observed.yield.metals_to_hot, TEST_YIELD * stars),
+              "the yield is Yield times the stars committed");
+
   /* The hydrogen: H2gas is zeroed, H2DepletionTime_Gyr is not written, H1gas is the H I block of
-   * the input cold gas, before the commits' caps, then capped at the hydrogen of what remains */
+   * the input cold gas, then fitted into the hydrogen of what remains */
   TEST_ASSERT(same_f32(gal.H2gas, 0.0f) && !signbit(gal.H2gas), "H2gas is zeroed");
   TEST_ASSERT(same_f32(gal.H2DepletionTime_Gyr, 1.5f), "H2DepletionTime_Gyr is not written");
-  const double f_ion = f_ion_of(1.0f, 0.004f, TEST_HUBBLE_H);
-  const float h1_block = (float)((1.0 * 0.74) * (1.0 - f_ion));
-  const float max_h = (float)((double)gal.ColdGas * 0.74);
-  TEST_ASSERT(same_f32(gal.H1gas, h1_block < max_h ? h1_block : max_h),
-              "H1gas is the H I block's, capped at the hydrogen of the remaining cold gas");
+  TEST_ASSERT(same_f32(gal.H1gas, 0.0f), "H1gas fits into the hydrogen of no cold gas");
   TEST_ASSERT(observed.sf_caps.tracks_h2 == 1 && observed.sf_caps.h1_cap_binds == 1,
-              "the prescription-1 cap binds on H1gas after the commit");
-  /* The input discriminates each misordering */
-  struct GalaxyData v = variant_of(&input, &row, VAR_YIELD_FORMED);
-  TEST_ASSERT(!galaxies_equal(&v, &expected), "the yield from the stars formed would differ");
-  v = variant_of(&input, &row, VAR_HISTORY_RENORM);
-  TEST_ASSERT(!galaxies_equal(&v, &expected), "a history of the renormalised stars would differ");
-  v = variant_of(&input, &row, VAR_RENORM_BEFORE_COMMIT);
-  TEST_ASSERT(!galaxies_equal(&v, &expected), "the renormalisation before the commit would differ");
+              "the prescription-1 clamp binds on H1gas after the commit");
+
+  /* The input discriminates: the balance, and the budget after the commit (the stars formed
+   * committed, the budget balanced against the cold gas left, the yield from its balanced stars,
+   * the feedback at the metallicity before the commit) */
+  struct GalaxyData v = variant_of(&input, &row, VAR_BALANCE);
+  TEST_ASSERT(!galaxies_equal(&v, &expected), "a balance of stars plus reheated would differ");
+  v = variant_of(&input, &row, VAR_BUDGET_AFTER | VAR_PRE_COMMIT_Z);
+  TEST_ASSERT(!galaxies_equal(&v, &expected), "the budget after the commit would differ");
   return TEST_PASS;
 }
 
-int test_pre_commit_metallicity(void) {
+int test_post_commit_metallicity(void) {
   TEST_ASSERT(init_with(&FFB_PARAMS) == 0, "init with the FFB configuration");
   struct Halo row;
   struct GalaxyData gal, expected;
   make_row(&row, &gal, 0, 30.0);
   gal.ColdGas = 0.7f;
   gal.MetalsColdGas = 0.0123f;
-  /* The input discriminates: the feedback with the metallicity recomputed after the commit gives
-   * a different end state */
+  /* The input discriminates: the feedback with the metallicity before the commit gives a
+   * different end state */
   const struct GalaxyData input = gal;
   const struct GalaxyData plain = variant_of(&input, &row, VAR_NONE);
-  const struct GalaxyData recomputed = variant_of(&input, &row, VAR_RECOMPUTE_Z);
-  TEST_ASSERT(!galaxies_equal(&plain, &recomputed),
-              "the recomputed metallicity would change the end state");
+  const struct GalaxyData pre_commit = variant_of(&input, &row, VAR_PRE_COMMIT_Z);
+  TEST_ASSERT(!galaxies_equal(&plain, &pre_commit),
+              "the metallicity before the commit would change the end state");
   TEST_ASSERT(central_matches(&row, 1, 1, 0.0, &expected),
-              "the end state equals SAGE26's, with the pre-commit metallicity");
+              "the end state equals SAGE26's, with the metallicity after the commit");
+  TEST_ASSERT(same_f64(observed.feedback_metallicity, written_out_feedback_z) &&
+                  !same_f64(observed.feedback_metallicity, observed.metallicity),
+              "the feedback's metallicity is recomputed from the cold gas the commit left");
   TEST_ASSERT(observed.commit.reheated_mass_clamped > 0.0,
               "the feedback commit moves gas with that metallicity");
   return TEST_PASS;
@@ -1012,8 +1070,7 @@ int test_reheat_clamp_wiring(void) {
   TEST_ASSERT(init_with(&FFB_PARAMS) == 0, "init with the FFB configuration");
   /* An in-domain state where the reheated-mass clamp binds with positive cold gas. A satellite
    * with its own Vvir 1e-10 at a constructed current-snapshot redshift 1e8 has a loading near
-   * 1e16, so the renormalised reheated mass rounds above the cold gas the star-formation commit
-   * left */
+   * 1e16, so the reheated mass lies far above the cold gas the star-formation commit left */
   struct Halo row, central;
   struct GalaxyData gal, cgal;
   make_row(&central, &cgal, 0, 0.0);
@@ -1147,6 +1204,9 @@ int test_chain_leaves_trigger(void) {
   make_row(&central, &central_gal, 0, 120.0);
   central_gal.FFBRegime = 0;
   make_row(&row, &gal, 1, 80.0);
+  /* A short interval (dt 1.25e-5) forms about 0.017 of stars, so the reheating leaves cold gas and
+   * the same state on an ordinary row sets a positive trigger (checked at the end) */
+  row.dT = 5.0e-5;
   TEST_ASSERT(gal.UnstableDiskGasFraction == 0.0, "the trigger starts at its reset value 0");
   struct ModuleContext ctx;
   memset(&ctx, 0, sizeof(ctx));
@@ -1214,8 +1274,8 @@ int main(void) {
   TEST_RUN(test_off_writes_nothing);
   TEST_RUN(test_initial_boundary_and_refusal);
   TEST_RUN(test_process_refusals);
-  TEST_RUN(test_stars_formed_and_renormalised);
-  TEST_RUN(test_pre_commit_metallicity);
+  TEST_RUN(test_burst_feedback_order);
+  TEST_RUN(test_post_commit_metallicity);
   TEST_RUN(test_invalid_fire_scaling);
   TEST_RUN(test_guards_and_tdyn);
   TEST_RUN(test_satellite_routing);

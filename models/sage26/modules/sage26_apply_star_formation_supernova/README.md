@@ -6,8 +6,8 @@ Commits the disk star formation and supernova feedback computed by `sage26_calcu
 
 Before any reservoir changes, the module samples the disk history in the substep's bin, `(substep * 10) / num_substeps` capped at 9: `SfrDiskBin<k>` gains `NewStellarMass / dt`, and `SfrDiskColdGasBin<k>` and `SfrDiskColdGasMetalsBin<k>` record the cold gas and its metals; `sage26_finalize_sfr_histories` averages them after the last substep. It then applies SAGE26's `update_from_star_formation` and `update_from_feedback` (`shared/sage_sf_feedback_physics.h`, which both starburst channels share):
 
-- `(1 - RecycleFraction) * NewStellarMass` moves from the cold gas to the stellar mass at the cold gas's metallicity; with `SFprescription 1`, `H2gas` and `H1gas` are then each capped at 0.74 of the cold gas left.
-- The reheated mass, clamped to the cold gas left, moves from the galaxy's cold gas to the FoF central's hot reservoir, or with `CGMrecipeOn 1` and a central in `Regime` 0 to its CGM reservoir; the central's regime selects the reservoir, whatever the forming galaxy's own.
+- `(1 - RecycleFraction) * NewStellarMass` moves from the cold gas to the stellar mass at the cold gas's metallicity; with `SFprescription 1`, `H2gas` is then capped at the hydrogen of the cold gas left, 0.74 of it, and `H1gas` at what is left of that hydrogen after `H2gas`, so that together they fit within it.
+- The reheated mass, clamped to the cold gas left, moves from the galaxy's cold gas to the FoF central's hot reservoir (with `SFprescription 1`, `H2gas` and `H1gas` are fitted into the hydrogen of the cold gas left in the same way), or with `CGMrecipeOn 1` and a central in `Regime` 0 to its CGM reservoir; the central's regime selects the reservoir, whatever the forming galaxy's own.
 - The ejected mass, capped at that reservoir's gas after reheating, moves from it to the central's `EjectedGas` at the reservoir's metallicity, with the metals capped separately; the reservoir not selected is untouched.
 - `SupernovaOutflowRate` accumulates the reheated mass, which `sage26_finalize_cooling_heating` turns into a rate; `StarFormationRate` accumulates `NewStellarMass / dT`, a snapshot-averaged diagnostic.
 
@@ -41,7 +41,7 @@ Both commits run on every substep a galaxy takes the ordinary chain, also when n
 ## Parameters
 
 - `RecycleFraction`: the fraction of the formed stellar mass returned at once to the cold gas; required, within [0, 1]; the run files hold 0.43.
-- `SFprescription`: required, 0 or 1; 1 (Blitz & Rosolowsky 2006, the run files' value) applies the hydrogen caps, 0 does not. Any other value, or a missing key, fails initialisation naming the parameter.
+- `SFprescription`: required, 0 or 1; 1 (Blitz & Rosolowsky 2006, the run files' value) applies the hydrogen clamp, 0 does not. Any other value, or a missing key, fails initialisation naming the parameter.
 - `CGMrecipeOn`: required, 0 or 1; 1 (the run files' value) routes the feedback by the central's `Regime`, 0 always to its hot reservoir. Any other value, or a missing key, fails initialisation naming the parameter.
 
 ## Notes
@@ -50,6 +50,6 @@ Both commits run on every substep a galaxy takes the ordinary chain, also when n
 
 ## Tests
 
-- `_tests/test_unit_sage26_apply_star_formation_supernova.c`: the transfers and their edge cases (the zero event included), the disk history sampling over a multi-substep snapshot, the `CGMrecipeOn` feedback destinations with the ejection and metal caps, the skipped FFB row and the lifecycle.
+- `_tests/test_unit_sage26_apply_star_formation_supernova.c`: the transfers and their edge cases (the zero event included), the hydrogen clamp after each commit, the disk history sampling over a multi-substep snapshot, the `CGMrecipeOn` feedback destinations with the ejection and metal caps, the skipped FFB row and the lifecycle.
 - `_tests/test_integration_sage26_apply_star_formation_supernova.py`: a run that supplies cold gas through the star-formation chain, checking that stars and metals are bounded by what was formed, that every reservoir is populated, finite and non-negative, and that a galaxy without cold gas forms no stars; a second run without the supernova calculator checks that the cold-gas cap leaves no reservoir negative.
 - The `CGMrecipeOn` refusals are covered at package level by `../_tests/test_unit_sage26_parameter_refusals.c`.
