@@ -5,8 +5,8 @@ the test calibration spec ``tests/specs/mini-store-test.yaml``: its template, th
 parameter ranges, the simulation's metadata and scale-factor list, the observation tables and an
 empty tree file for each file of the box), whose ``./mimic`` (:func:`common.run_fake_mimic`)
 writes a synthetic output that verifies, one line per run in a log the tests count. A mode file
-makes it misbehave (exit 1, a wrong parameter MD5, an unsupported unit label, another commit, a
-touched tree file, a sleep), for every run or for one run key only, so each rule of
+makes it misbehave (exit 1, a wrong parameter MD5, an unsupported unit label, a touched tree
+file, a sleep), for every run or for one run key only, so each rule of
 :mod:`mimic_bench.store` is shown.
 
 :class:`TestGoldenRunKeys` and :class:`TestRunSetUnchanged` compare run keys, and the files and
@@ -610,6 +610,21 @@ class TestStoreRules(InProcessStoreCase):
         manifest = (self.store / "manifest.sha256").read_bytes()
         self.assertEqual(manifest, rebuilt_manifest(self.store))
 
+    def test_kept_output_of_a_moved_store_is_reduced_without_a_run(self):
+        """The store moved to another path: its kept outputs verify against the stored run file,
+        whose output directory names the old path, and are reduced for an added statistic."""
+        self.assertEqual(self.command("--keep", "2")[0], 0)
+        moved = self.base / "moved-store"
+        self.store.rename(moved)
+        self.store = moved
+        raw = yaml.safe_load(self.spec_path.read_text())
+        raw["store"] = str(moved)
+        raw["statistics"].append({**raw["statistics"][1], "name": "sfrd_again"})
+        status, out, _ = self.command(spec=self.write_spec(raw, "moved.yaml"))
+        self.assertEqual(status, 0, out)
+        self.assertCounts(out, reused=0, reduced=2, run=0, failed=0)
+        self.assertEqual(self.runs_logged(), 2)
+
     def test_kept_output_reduced_under_a_command_not_marking_keep_is_then_deleted(self):
         """Raw output is deleted after each reduction unless a row of that command says keep:
         --keep 0 unmarks both rows, so the reduce-from-kept output is deleted afterwards."""
@@ -773,17 +788,6 @@ class TestStoreChecks(StoreCase):
         self.assertEqual(status, 2)
         self.assertIn("trees_063.5", err)
         self.assertEqual(self.runs_logged(), 0)
-
-    def test_a_commit_differing_for_the_same_executable_stops_the_command(self):
-        raw = yaml.safe_load(self.spec_path.read_text())
-        raw["design"]["sets"].append({"name": "other", "size": 2})
-        spec = self.write_spec(raw, "two-sets.yaml")
-        self.assertEqual(self.command(spec=spec)[0], 0)
-        self.mode("commit=" + "1" * 40)
-        status, out, _ = self.command(spec=spec, set_name="other")
-        self.assertEqual(status, 2)
-        self.assertIn("1" * 40, out)
-        self.assertIn(FAKE_COMMIT, out)
 
     def test_the_lock_refuses_a_second_command_and_is_never_removed_by_it(self):
         self.store.mkdir(parents=True)
@@ -980,19 +984,6 @@ class TestStoreRobustness(StoreCase):
                 self.assertIsNotNone(SET_NAME_PATTERN.fullmatch(name))
         self.assertEqual(self.runs_logged(), 0)
 
-    def test_a_version_differing_for_the_same_executable_stops_the_command(self):
-        """The same commit with another version is a build mismatch too (exit 2)."""
-        raw = yaml.safe_load(self.spec_path.read_text())
-        raw["design"]["sets"].append({"name": "other", "size": 2})
-        spec = self.write_spec(raw, "two-sets.yaml")
-        self.assertEqual(self.command(spec=spec)[0], 0)
-        self.mode("version=v9-other")
-        status, out, _ = self.command(spec=spec, set_name="other")
-        self.assertEqual(status, 2, out)
-        self.assertIn(FAKE_COMMIT, out)
-        self.assertIn("v9-other", out)
-        self.assertIn("v0-fake", out)
-
     def test_a_design_rebuilt_with_other_library_versions_is_recorded_once(self):
         """The ``rebuilt_with`` branch of store_design: an equal design rebuilt under another
         scipy version is reported and recorded once in the provenance, not refused."""
@@ -1100,29 +1091,33 @@ class TestStoreRobustness(StoreCase):
         self.assertIn(f"runs/{key}/record.json", listed)
 
     def test_the_signal_handlers_are_installed_before_the_lock_and_restored_after_it(self):
+        """SIGINT, SIGTERM and SIGHUP (a closed terminal) each have the command's handler while
+        the lock is taken and released, and their own afterwards."""
+        signals = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
         seen = []
         real = store_files_module.StoreLock
 
         class RecordingLock(real):
             def __enter__(self):
-                seen.append(("enter", signal.getsignal(signal.SIGINT)))
+                seen.append(("enter", [signal.getsignal(signum) for signum in signals]))
                 return super().__enter__()
 
             def __exit__(self, *exc_info):
                 super().__exit__(*exc_info)
-                seen.append(("exit", signal.getsignal(signal.SIGINT)))
+                seen.append(("exit", [signal.getsignal(signum) for signum in signals]))
 
-        before = signal.getsignal(signal.SIGINT)
+        before = [signal.getsignal(signum) for signum in signals]
         with (
             mock.patch.object(store_module, "StoreLock", RecordingLock),
             mock.patch.object(store_designs_module, "StoreLock", RecordingLock),
         ):
             self.assertEqual(self.command()[0], 0)
         self.assertEqual([event for event, _ in seen], ["enter", "exit"])
-        for _, handler in seen:
-            self.assertIsNot(handler, before)
-            self.assertTrue(callable(handler))
-        self.assertIs(signal.getsignal(signal.SIGINT), before)
+        for _, handlers in seen:
+            for signum, handler, previous in zip(signals, handlers, before, strict=True):
+                self.assertIsNot(handler, previous, signum)
+                self.assertTrue(callable(handler), signum)
+        self.assertEqual([signal.getsignal(signum) for signum in signals], before)
 
 
 class TestManifestUpdate(unittest.TestCase):
@@ -1650,20 +1645,17 @@ class TestUnreadableRecords(InProcessStoreCase):
             yield
 
     @contextlib.contextmanager
-    def failed_read(self, key: str, failing: int):
-        """Fail the ``failing``-th read of the key's ``record.json`` with EMFILE; yield the list
-        of paths whose read was failed. A command reads it first in the executor's whole-store
-        scan (:class:`~mimic_bench.store.StoreCommand`'s construction), then once in its one
-        lookup of each planned key (:meth:`~mimic_bench.store.StoreCommand.classify`)."""
+    def failed_read(self, key: str):
+        """Fail the first read of the key's ``record.json`` with EMFILE, a command's one lookup of
+        each planned key (:meth:`~mimic_bench.store.StoreCommand.classify`); yield the list of
+        paths whose read was failed."""
         real = Path.read_text
-        reads, raised = [], []
+        raised = []
 
         def read_text(path, *args, **kwargs):
-            if path.name == "record.json" and path.parent.name == key:
-                reads.append(path)
-                if len(reads) == failing:
-                    raised.append(path)
-                    raise OSError(errno.EMFILE, "Too many open files")
+            if path.name == "record.json" and path.parent.name == key and not raised:
+                raised.append(path)
+                raise OSError(errno.EMFILE, "Too many open files")
             return real(path, *args, **kwargs)
 
         with mock.patch.object(Path, "read_text", read_text):
@@ -1677,20 +1669,11 @@ class TestUnreadableRecords(InProcessStoreCase):
         before = self.snapshot(directory)
         runs = self.runs_logged()
         # Failing in the command's one lookup of the key: a failed key, nothing deleted or run.
-        with self.failed_read(bad, 2) as raised:
+        with self.failed_read(bad) as raised:
             status, out, err = self.command()
         self.assertEqual(raised, [directory / "record.json"])
         self.assertEqual(status, 2, out + err)
         self.assertIn(f"{bad}: {UNREADABLE_RECORD}", out)
-        self.assertEqual(self.snapshot(directory), before)
-        self.assertEqual(self.runs_logged(), runs)
-        # Failing in the executor's scan: its builds skip the record, and the key's own lookup
-        # reads it and reuses the key.
-        with self.failed_read(bad, 1) as raised:
-            status, out, err = self.command()
-        self.assertEqual(raised, [directory / "record.json"])
-        self.assertEqual(status, 0, out + err)
-        self.assertCounts(out, reused=2)
         self.assertEqual(self.snapshot(directory), before)
         self.assertEqual(self.runs_logged(), runs)
         status, out, _ = self.command()
@@ -1711,7 +1694,7 @@ class TestUnreadableRecords(InProcessStoreCase):
         info.write_text(text.replace("omega_matter: 0.25", "omega_matter: 0.26", 1))
         before = self.snapshot(directory)
         runs = self.runs_logged()
-        with self.failed_read(bad, 2) as raised:
+        with self.failed_read(bad) as raised:
             status, out, err = self.command()
         self.assertEqual(raised, [directory / "record.json"])
         self.assertEqual(status, 2, out + err)
@@ -1734,7 +1717,7 @@ class TestUnreadableRecords(InProcessStoreCase):
 
         self.command()
         bad = self.keys()[0]
-        with self.failed_read(bad, 2) as raised:
+        with self.failed_read(bad) as raised:
             ran = run_named_set(self.spec(), "test", workers=1, report=lambda _: None)
         self.assertEqual(raised, [self.store / "runs" / bad / "record.json"])
         self.assertEqual(ran.keys[bad].outcome, store_module.KEY_FAILED)
@@ -1820,31 +1803,28 @@ class TestFailedKeys(InProcessStoreCase):
             self.assertEqual(len(record["reductions"]), 1)
 
     def test_a_failed_run_is_skipped_but_unverified_and_interrupted_are_rerun(self):
-        """A commit mismatch (a run failure) is skipped; an unverified attempt is re-run by
-        default, as the unverified test shows step by step."""
-        raw = yaml.safe_load(self.spec_path.read_text())
-        raw["design"]["sets"].append({"name": "other", "size": 2})
-        spec = self.write_spec(raw, "two-sets.yaml")
-        self.assertEqual(self.command(spec=spec)[0], 0)
-        self.mode("commit=" + "1" * 40)
-        self.assertEqual(self.command(spec=spec, set_name="other")[0], 2)
-        failed = [k for k in self.keys() if self.record(k)["status"] == "failed"]
-        self.assertGreaterEqual(len(failed), 1)
+        """A run that fails twice (unverified, then re-run and failed) is skipped; an unverified
+        attempt is re-run by default, as the unverified test shows step by step."""
+        self.mode("exit1")
+        self.assertEqual(self.command()[0], 2)
+        self.assertEqual(self.command()[0], 2)
+        failed = self.keys()
+        self.assertEqual([self.record(key)["status"] for key in failed], ["failed", "failed"])
         self.mode("")
         logged = self.runs_logged()
-        status, out, _ = self.command(spec=spec, set_name="other")
+        status, out, _ = self.command()
         self.assertEqual(status, 2, out)
-        self.assertCounts(out, skipped=len(failed))
-        self.assertEqual(self.runs_logged(), logged + 2 - len(failed))
+        self.assertCounts(out, skipped=2)
+        self.assertEqual(self.runs_logged(), logged)
         # A failed key's latest attempt marked interrupted instead is re-run by default.
         for key in failed:
             record = self.record(key)
             record["attempts"][-1]["status"] = "interrupted"
             record["status"] = "interrupted"
             (self.store / "runs" / key / "record.json").write_text(json.dumps(record))
-        status, out, _ = self.command(spec=spec, set_name="other")
+        status, out, _ = self.command()
         self.assertEqual(status, 0, out)
-        self.assertEqual(out.count("previous attempt interrupted"), len(failed))
+        self.assertEqual(out.count("previous attempt interrupted"), 2)
         self.assertCounts(out, skipped=0)
 
     def test_a_reduction_failed_under_another_identity_is_rereduced_from_kept_output(self):
@@ -4289,19 +4269,14 @@ class TestRunRound(InProcessStoreCase):
 
 class TestLineage(InProcessStoreCase):
     """The store's lineage of binaries: the first writing command writes it, a binary outside it
-    is refused before anything is written, its file is read strictly, and the runs of a member
-    binary keep the origin's key while each attempt records its own binary."""
+    is refused before anything is written, and its file is read strictly (a member binary's runs
+    are shown in ``test_adopt``)."""
 
     def lineage(self) -> dict:
         return json.loads((self.store / "lineage.json").read_text())
 
     def binary(self) -> str:
         return sha256((self.root / "mimic").read_bytes())
-
-    def add_member(self, sha256_hex: str) -> None:
-        members = read_lineage(self.store).members
-        member = {"sha256": sha256_hex, "role": "adopted", "utc": FIXED_UTC}
-        write_lineage(self.store, Lineage((*members, member)))
 
     def test_known_good_the_first_run_writes_the_binary_as_origin(self):
         """An empty store gets the binary as origin, outside the manifest; each attempt records
@@ -4442,46 +4417,6 @@ class TestLineage(InProcessStoreCase):
                 self.assertIn(field, str(caught.exception))
         path.write_text(json.dumps({"format_version": 1, "members": [origin, adopted]}))
         self.assertEqual(read_lineage(self.store).origin, a)
-
-    def test_known_good_two_member_binaries_of_different_commits_do_not_halt(self):
-        """A member binary reporting another commit runs a new key: its attempt records its own
-        binary, its key the origin's, and the stored keys are reused."""
-        self.assertEqual(self.command()[0], 0)
-        origin = self.binary()
-        rebuilt = rebuild_fake_mimic(self.root)
-        self.add_member(rebuilt)
-        self.mode(f"commit={'1' * 40}")
-        write_proposed_design(self.spec(), "fresh", [FRESH_POINT])
-        stored = set(self.keys())
-        status, out, err = self.command(set_name="fresh")
-        self.assertEqual(status, 0, out + err)
-        [key] = set(self.keys()) - stored
-        record = self.record(key)
-        self.assertEqual(record["attempts"][-1]["executable_sha256"], rebuilt)
-        self.assertEqual(record["key_fields"]["executable_sha256"], origin)
-        self.assertEqual(record["git_commit"], "1" * 40)
-        status, out, err = self.command()
-        self.assertEqual(status, 0, out + err)
-        self.assertCounts(out, reused=2)
-
-    def test_known_bad_a_legacy_attempt_is_the_origins_build(self):
-        """An attempt recorded without the field is attributed to the origin: the origin binary
-        reporting another commit halts the command."""
-        self.assertEqual(self.command()[0], 0)
-        for key in self.keys():
-            path = self.store / "runs" / key / "record.json"
-            record = json.loads(path.read_text())
-            for attempt in record["attempts"]:
-                attempt.pop("executable_sha256")
-            path.write_text(json.dumps(record))
-        self.mode(f"commit={'1' * 40}")
-        write_proposed_design(self.spec(), "fresh", [FRESH_POINT])
-        stored = set(self.keys())
-        status, out, err = self.command(set_name="fresh")
-        self.assertEqual(status, 2, out + err)
-        [key] = set(self.keys()) - stored
-        self.assertIn(key, out)
-        self.assertIn("1" * 40, out)
 
 
 class TestInProcessMimic(StoreCase):

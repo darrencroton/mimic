@@ -4,8 +4,8 @@ their noise references and never judged. Usage and exit statuses: ``README.md``,
 Each side is a spec and fit definition (B's default to A's) and the stored outputs of one
 calibration: a region directory and, for both sides or neither, a ``benchmark.json``, a
 ``check.json`` and a confirmation. :func:`mimic_bench.report.load_inputs` reads and checks each side
-against its own spec and fit, holding that side's store lock; nothing is written to either store and
-nothing is recomputed.
+against its own spec and fit, without the store lock; nothing is written to either store and nothing
+is recomputed.
 
 Two sides are refused (:class:`CompareError`, naming both files) when their fit definitions,
 searched parameters (name, scale and the two specs' declared range, so an empty region's null
@@ -949,8 +949,8 @@ def compare_command(
 
     Raises:
         CompareError: For a refused option combination, comparison or ``out`` (exit 1).
-        ReportError, CalibrationSpecError, FitDefinitionError, ExtensionError, MetadataError,
-        StoreLockedError: As :func:`mimic_bench.report.load_inputs` (exit 1).
+        ReportError, CalibrationSpecError, FitDefinitionError, ExtensionError, MetadataError: As
+            :func:`mimic_bench.report.load_inputs` (exit 1).
     """
     out = Path(out)
     for name, one, other in (

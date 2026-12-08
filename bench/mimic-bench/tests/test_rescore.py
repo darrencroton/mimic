@@ -398,33 +398,45 @@ class TestRescore(RescoreCase):
             document["store_runs"]["scanned"],
         )
 
-    def test_known_good_runs_stay_compatible_across_an_adoption(self):
-        """A rebuilt binary outside the store's lineage exits 2, naming both hashes' 12 digits and
-        ``adopt``, and writes nothing; once a member, the rescore counts the same runs compatible
-        and incompatible as the origin's did."""
+    def test_known_good_the_stores_executable_decides_whatever_the_binary(self):
+        """With a rebuilt binary the lineage does not list, the rescore counts the same runs
+        compatible and incompatible as the origin's did. Without lineage.json (and the record
+        that cannot be read moved aside), runs of two executables are refused (exit 1, naming
+        ``adopt`` and a new store, nothing written); with the stranger's run moved aside too, the
+        one executable the records carry is the store's."""
         executable = self.root / "mimic"
         script = executable.read_bytes()
         lineage = self.store / "lineage.json"
         recorded = lineage.read_bytes()
+        origin = read_lineage(self.store).origin
         self.addCleanup(lineage.write_bytes, recorded)
         self.addCleanup(executable.write_bytes, script)
-        written = self.f2["path"].read_bytes()
-        rebuilt = rebuild_fake_mimic(self.root)
-        argv = ["rescore", "--spec", str(self.spec_path), "--fit", str(self.f2_path)]
-        status, out, err = self.main(*argv, "--emulator", self.emulator, "--n", "256")
-        self.assertEqual(status, 2, err + out)
-        for fragment in (rebuilt[:12], read_lineage(self.store).origin[:12], "`adopt`"):
-            self.assertIn(fragment, err)
-        self.assertEqual(self.f2["path"].read_bytes(), written)
-        members = read_lineage(self.store).members
-        write_lineage(
-            self.store, Lineage((*members, {**members[0], "sha256": rebuilt, "role": "adopted"}))
-        )
-        document = self.rescore(self.f2_path)["document"]
+        rebuild_fake_mimic(self.root)
         before = self.f2["document"]
+        document = self.rescore(self.f2_path)["document"]
         for part in ("candidates", "incompatible"):
             self.assertEqual(document[part], before[part])
-        self.assertEqual(document["best"]["key"], self.candidates["C"])
+        lineage.unlink()
+        aside = self.base / "aside"
+        aside.mkdir()
+
+        def move_aside(key):
+            os.rename(self.store / "runs" / key, aside / key)
+            self.addCleanup(os.rename, aside / key, self.store / "runs" / key)
+
+        move_aside(self.corrupt)
+        written = self.f2["path"].read_bytes()
+        argv = ["rescore", "--spec", str(self.spec_path), "--fit", str(self.f2_path)]
+        status, out, err = self.main(*argv, "--emulator", self.emulator, "--n", "256")
+        self.assertEqual(status, 1, err + out)
+        for fragment in (origin, "`adopt`", "new store"):
+            self.assertIn(fragment, err)
+        self.assertEqual(self.f2["path"].read_bytes(), written)
+        move_aside(*self.sets["v-exe"])
+        document = self.rescore(self.f2_path)["document"]
+        self.assertEqual(document["compatible_with"]["executable_sha256"], origin)
+        self.assertEqual(document["candidates"], before["candidates"])
+        self.assertFalse(lineage.exists())
 
     def test_starts_no_run_and_writes_no_region(self):
         document = self.f2["document"]
@@ -614,7 +626,9 @@ class TestRescore(RescoreCase):
             differing_key_fields(*arguments, key, fields, executable_sha256="0" * 64),
             ["executable_sha256"],
         )
-        expected = rescore_module.expected_fields(self.spec, prepare_inputs(self.spec), SUBSTEPS)
+        expected = rescore_module.expected_fields(
+            self.spec, prepare_inputs(self.spec), SUBSTEPS, fields["executable_sha256"]
+        )
         self.assertEqual(rescore_module.incompatibility(self.spec, expected, key, record)[0], None)
         edited = {
             **fields,
@@ -645,7 +659,8 @@ class TestRescore(RescoreCase):
         key = self.candidates["A"]
         record = read_record(self.store, key)
         inputs = prepare_inputs(self.spec)
-        expected = rescore_module.expected_fields(self.spec, inputs, SUBSTEPS)
+        origin = read_lineage(self.store).origin
+        expected = rescore_module.expected_fields(self.spec, inputs, SUBSTEPS, origin)
         self.assertEqual(dict(expected.run_inputs), dict(inputs.run_inputs))
         attempt = record["attempts"][-1]
         self.assertEqual(attempt["run_inputs"], dict(inputs.run_inputs))

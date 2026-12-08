@@ -290,11 +290,9 @@ def run_fake_mimic(
 
     The text of :data:`FAKE_MIMIC_MODE`, when present, selects a fault: ``exit1`` (exit 1, no
     output), ``unverified`` (a wrong parameter MD5), ``bad_unit`` (an unsupported unit label, so
-    the reduction is refused), ``commit=<text>`` (that git commit recorded), ``version=<text>``
-    (that version recorded, the commit unchanged), ``touch_tree``
-    (append a byte to the first tree file of the box), ``shift_sfr`` (one galaxy's star formation
-    rate at the last snapshot raised by 1 Msun/yr, so one star formation rate density value moves)
-    or ``sleep`` (sleep 60 s first). A mode
+    the reduction is refused), ``touch_tree`` (append a byte to the first tree file of the box),
+    ``shift_sfr`` (one galaxy's star formation rate at the last snapshot raised by 1 Msun/yr, so
+    one star formation rate density value moves) or ``sleep`` (sleep 60 s first). A mode
     ``<fault>@<text>`` applies the fault only to a run whose run file's path contains ``<text>``
     (a run key: the store writes ``runs/<key>/run.yaml``), and no fault to any other run, so one
     run of a command can fail or hang while the others verify.
@@ -361,11 +359,9 @@ def run_fake_mimic(
     checksum = hashlib.md5(data, usedforsecurity=False).hexdigest()
     if mode == "unverified":
         checksum = "f" * 32
-    commit = mode.partition("=")[2] if mode.startswith("commit=") else FAKE_COMMIT
-    version = mode.partition("=")[2] if mode.startswith("version=") else FAKE_VERSION
     version_info = {
-        "version": version,
-        "git_commit": commit,
+        "version": FAKE_VERSION,
+        "git_commit": FAKE_COMMIT,
         "parameters": {"file_path": str(run_file), "parameter_md5_checksum": checksum},
     }
     (output / "metadata" / "version_info.json").write_text(json.dumps(version_info, indent=2))

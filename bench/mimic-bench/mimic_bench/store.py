@@ -12,7 +12,7 @@ Its ``status`` is the latest attempt's, and the other top-level run fields (``ve
 ``wall_time_s``, ``exit_status``, ``failures``, ``git_commit``, ``version``, ``hubble_h``,
 ``box_size``) are copied from that attempt. ``verified`` means only that the checks of
 :func:`verify_stored_run` passed: a run can pass them and still be ``failed``, because its reduction
-failed, its executable's commit or version differed, or an input changed during it.
+failed or an input changed during it.
 
 A reduction listed in ``reductions`` is usable when the latest attempt passed (``verified``, or
 ``failed`` only by a reduction). It is written only after Mimic's checks passed, so another reducer
@@ -66,10 +66,12 @@ from mimic_bench.runfile import (
     OUTPUT_FILENAME_PATH,
     PARAMETERS_PATH,
     SUBSTEPS_PATH,
+    RunFileError,
     build_calibration_run_file,
     calibration_snapshots,
     dump_calibration_run_file,
     get_path,
+    parse_template,
 )
 from mimic_bench.store_designs import (
     check_proposed_set,
@@ -123,8 +125,8 @@ UNVERIFIED = "unverified"
 FAILED = "failed"
 INTERRUPTED = "interrupted"
 """An attempt's ``status``: ``verified`` (and reduced), ``unverified`` (a first failure), ``failed``
-(a failing re-run after an ``unverified`` or a run-failed attempt, a reduction error, a commit or
-version mismatch, or inputs changed during the run) or ``interrupted``."""
+(a failing re-run after an ``unverified`` or a run-failed attempt, a reduction error, or inputs
+changed during the run) or ``interrupted``."""
 
 EXIT_OK = 0
 EXIT_ERROR = 2
@@ -621,28 +623,6 @@ class StoreCommand:
         self.fatal: list[str] = []
         self._found: dict[str, tuple[dict | None, str | None]] = {}
         self._refused: dict[str, str] = {}
-        self._builds: dict[str, tuple[Any, Any, str]] = {}
-        for record in self._records():
-            if malformed_record(self.store, record["key"], record) is not None:
-                # Its builds are not trusted; its key is a failed key when a command plans it.
-                continue
-            fields = record.get("key_fields")
-            fields = fields if isinstance(fields, Mapping) else {}
-            for attempt in record["attempts"]:
-                if attempt.get("status") == VERIFIED:
-                    # The binary that made it; an attempt without the field, the origin.
-                    binary = attempt.get("executable_sha256", fields.get("executable_sha256"))
-                    self._builds.setdefault(
-                        binary, (attempt.get("git_commit"), attempt.get("version"), record["key"])
-                    )
-
-    def _records(self) -> list[dict]:
-        """Every readable record in the store."""
-        runs = self.store / RUNS
-        if not runs.is_dir():
-            return []
-        found = (read_record(self.store, path.name) for path in sorted(runs.iterdir()))
-        return [record for record in found if record is not None]
 
     def _halt(self, message: str) -> None:
         """Record a reason the command must exit 2 and start no more runs."""
@@ -670,7 +650,8 @@ class StoreCommand:
                 self._refused[key] = _run_inputs_refusal(changes)
         if self._refused:
             first, *others = self._refused
-            more = f" and {len(others)} other run keys" if others else ""
+            noun = "run key" if len(others) == 1 else "run keys"
+            more = f" and {len(others)} other {noun}" if others else ""
             self._halt(f"{self._refused[first]}; refused: run key {first}{more}")
 
     def failed_here(self, record: Mapping[str, Any]) -> bool:
@@ -815,28 +796,42 @@ class StoreCommand:
         record["reduction_failures"].pop(self.identity, None)
         return None
 
-    def _stored_run_file(self, planned: PlannedRun, output: Path) -> tuple[dict, bytes]:
+    def _run_file(self, planned: PlannedRun, output_directory: str) -> tuple[dict, bytes]:
         """The key's run file as :meth:`_run` writes it: the planned document with only the output
         directory changed."""
         document = copy.deepcopy(planned.document)
-        document["output"]["output_directory"] = str(output.resolve())
+        document["output"]["output_directory"] = output_directory
         return document, dump_calibration_run_file(document).encode("utf-8")
 
+    def _kept_run_file(self, planned: PlannedRun, output: Path) -> tuple[dict, bytes]:
+        """The run file Mimic read for a kept output: ``runs/<key>/run.yaml`` as stored, whose
+        output directory names the store's path when the run was made, so a store moved since still
+        verifies; when that file is absent, unreadable or not the planned document apart from the
+        directory, the run file for the store's current path."""
+        path = self.store / RUNS / planned.key / "run.yaml"
+        try:
+            stored = path.read_bytes()
+            directory = get_path(parse_template(stored, path), ("output", "output_directory"))
+        except (OSError, RunFileError):
+            return self._run_file(planned, str(output.resolve()))
+        document, run_bytes = self._run_file(planned, directory)
+        if run_bytes != stored:
+            return self._run_file(planned, str(output.resolve()))
+        return document, run_bytes
+
     def _reduce_kept(self, planned: PlannedRun, record: dict) -> Outcome:
-        """Verify a kept output again and reduce it under the command's reducer set, with no new
-        run; keep the output only when a row of this command marks the key keep.
+        """Verify a kept output again, against the stored run file (:meth:`_kept_run_file`), and
+        reduce it under the command's reducer set, with no new run; keep the output only when a row
+        of this command marks the key keep.
 
         A kept output that fails verification is re-run as a new attempt. A halted runner leaves the
         output and the record untouched.
         """
-        malformed = malformed_record(self.store, planned.key, record)
-        if malformed is not None:
-            return Outcome(planned.key, "failed", [f"{planned.key}: {malformed}"])
         if self.runner.reason is not None:
             return Outcome(planned.key, "failed", [f"{planned.key}: not run: {self.runner.reason}"])
         output = self.store / OUTPUT / planned.key
         attempt = record["attempts"][-1]
-        document, run_bytes = self._stored_run_file(planned, output)
+        document, run_bytes = self._kept_run_file(planned, output)
         verification = verify_stored_run(
             output, attempt.get("exit_status"), document, run_bytes, self.inputs.template
         )
@@ -901,7 +896,7 @@ class StoreCommand:
         )
         # The key's document with only the output directory changed, written by the same
         # alias-free dumper, so the stored bytes with the placeholder hash to run_file_sha256.
-        document, run_bytes = self._stored_run_file(planned, output)
+        document, run_bytes = self._run_file(planned, str(output.resolve()))
         run_file = run_directory / "run.yaml"
         _write_atomic(run_file, run_bytes)
         attempt: dict[str, Any] = {
@@ -963,11 +958,6 @@ class StoreCommand:
             failures.append(message)
             self._halt(message)
             status = FAILED
-        if attempt["verified"] and not changed:
-            mismatch = self._check_build(planned, verification)
-            if mismatch:
-                failures.append(mismatch)
-                status = FAILED
         if status == VERIFIED:
             error = self._reduce(planned, output, record)
             if error:
@@ -982,30 +972,6 @@ class StoreCommand:
         keep_output = planned.keep and bool(attempt["verified"])
         return self._finish(record, planned, attempt, output, keep_output, messages)
 
-    def _check_build(self, planned: PlannedRun, verification: Verification) -> str | None:
-        """Compare a run's commit and version with the store's other runs of its binary; a
-        difference halts the command (exit 2).
-
-        Two member binaries of the lineage may report different commits, so the comparison is per
-        binary.
-        """
-        executable = self.inputs.binary_sha256
-        reported = (verification.commit, verification.version)
-        with self._lock:
-            known = self._builds.get(executable)
-            if known is None:
-                self._builds[executable] = (*reported, planned.key)
-                return None
-        if known[:2] == reported:
-            return None
-        message = (
-            f"run {planned.key} recorded git commit {reported[0]!r} and version {reported[1]!r}, "
-            f"but run {known[2]} of the same executable (SHA-256 {executable}) recorded "
-            f"{known[0]!r} and {known[1]!r}"
-        )
-        self._halt(message)
-        return message
-
     def _finish(
         self,
         record: dict,
@@ -1015,11 +981,8 @@ class StoreCommand:
         keep_output: bool,
         messages: list[str],
     ) -> Outcome:
-        """Record an attempt and delete or keep the raw output; a record whose attempts cannot be
-        read is left unchanged, the key failed."""
-        if record.get("attempts") != [] and attempts_problem(record) is not None:
-            malformed = malformed_record(self.store, planned.key, record)
-            return Outcome(planned.key, "failed", [*messages, f"{planned.key}: {malformed}"])
+        """Record an attempt and delete or keep the raw output (the record's attempts are readable:
+        :meth:`process` has refused a malformed record)."""
         _add_rows(record, planned.rows)
         record["attempts"].append(attempt)
         _summarise(record)
@@ -1211,11 +1174,12 @@ def run_round(
     proposed sets of one round, stored first (the benchmark's rounds).
 
     ``sets`` are in the caller's canonical order. The lock is taken here and released before
-    returning, so the caller must not hold it. SIGINT and SIGTERM halt the runner and kill the
-    running Mimic process groups (the handlers are installed before the lock is taken and restored
-    after it is released, in the main thread only); the round then records what it has and its
-    status is :data:`EXIT_ERROR`. Before anything is written, a set without a design given in a
-    round of several sets, or whose name does not match the pattern, is refused. With the lock held:
+    returning, so the caller must not hold it. SIGINT, SIGTERM and SIGHUP halt the runner and kill
+    the running Mimic process groups (the handlers are installed before the lock is taken and
+    restored after it is released, in the main thread only); the round then records what it has
+    and its status is :data:`EXIT_ERROR`. Before anything is written, a set without a design given
+    in a round of several sets, or whose name does not match the pattern, is refused. With the lock
+    held:
 
     0. **Guard.** The inputs are prepared and hashed, and a store without a lineage gets one
        (:func:`ensure_lineage`). ``expected_planned_with`` (``executable_sha256``, ``inputs_sha256``
@@ -1254,9 +1218,9 @@ def run_round(
     :data:`KEY_FAILED` in each set that maps to it, not in ``errors``, and the round goes on. The
     exception is a key refused because its stored run was made under other run-time inputs, which is
     also a fatal error, found before any run starts, so the round runs or reduces no key. A fatal
-    error (an input changed during the round, a commit or version mismatch, such a refused key) is
-    in every set's ``errors``. A set's ``status`` is :data:`EXIT_OK` unless one of its keys failed
-    or the round has a fatal error or was interrupted.
+    error (an input changed during the round, such a refused key) is in every set's ``errors``. A
+    set's ``status`` is :data:`EXIT_OK` unless one of its keys failed or the round has a fatal error
+    or was interrupted.
 
     Args:
         spec: The loaded calibration spec, whose ``store`` is used.
@@ -1299,7 +1263,7 @@ def run_round(
     # The handlers are installed before the lock is taken and restored after it is released, so
     # no signal arrives while the lock is held without them (which would leave a stale lock).
     if threading.current_thread() is threading.main_thread():
-        for signum in (signal.SIGINT, signal.SIGTERM):
+        for signum in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
             previous[signum] = signal.signal(signum, lambda *_: runner.halt(INTERRUPTED, kill=True))
     try:
         with StoreLock(store):

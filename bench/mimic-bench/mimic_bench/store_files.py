@@ -76,7 +76,8 @@ class StoreLock:
 
     The file holds the host, PID and start time. An existing file refuses the lock
     (:class:`StoreLockedError`): it is another command's, or a stale one left by a crash or SIGKILL,
-    which only a person may remove.
+    which only a person may remove, after ending the ``./mimic`` runs the killed command left
+    running.
     """
 
     def __init__(self, store: Path) -> None:
@@ -101,7 +102,8 @@ class StoreLock:
             raise StoreLockedError(
                 f"{self.path}: the store is locked ({held.replace(chr(10), ', ')}); another "
                 "command is using it. If that process is gone (a crash or SIGKILL leaves a stale "
-                "lock, which the instrument never removes), remove the lock by hand"
+                "lock, which the instrument never removes), the ./mimic runs it started may still "
+                "be running, each in its own process group: end them, then remove the lock by hand"
             ) from None
         # The lock is ours from here: a failure writing its content must not leave it behind.
         try:

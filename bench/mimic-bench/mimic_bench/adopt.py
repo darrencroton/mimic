@@ -270,8 +270,11 @@ def _adopt_locked(
     if not eligible:
         raise AdoptError(
             f"{store}: no row of the first design set {set_name!r} has a verified run reduced "
-            f"under reducer set {identity[:12]}, so there is no evidence: run the set under this "
-            "reducer set with a binary of the store's lineage first (`run` refuses any other)"
+            f"under reducer set {identity[:12]}, so there is no evidence: either its runs were "
+            "reduced under another reducer set (adopt with the spec they were reduced under, or "
+            "run the set first with a binary of the store's lineage) or its rows now plan other "
+            "run keys (a changed template, tree file or scale-factor list gives new runs, which "
+            "adoption does not join)"
         )
     axes = [f"u_{parameter.name}" for parameter in spec.parameters.searched]
     drawn = []
@@ -319,7 +322,7 @@ def _adopt_locked(
             "reducer_set_identity": identity,
         },
         expected_run_inputs=inputs.run_inputs,
-        report=report,
+        report=lambda line: report(f"trial store: {line}"),
     )
     ran = result.sets[name]
     if result.interrupted or result.status != EXIT_OK:
@@ -356,7 +359,10 @@ def _adopt_locked(
             "statistics": {
                 label: {
                     "compared": entry.count,
-                    "finite_column_values": entry.produced,
+                    # A kind without a column transform counts its stored documents' numbers.
+                    ("finite_column_values" if entry.columns else "finite_stored_values"): (
+                        entry.produced
+                    ),
                     "max_abs_difference": entry.max_abs,
                 }
                 for label, entry in compared.items()

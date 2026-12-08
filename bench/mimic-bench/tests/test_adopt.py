@@ -458,4 +458,9 @@ class TestKindWithoutColumnTransform(AdoptCase):
         self.assertRegex(
             out, r"statistic frac: \d+ values compared .*, [1-9]\d* finite stored values produced"
         )
-        self.assertEqual(json.loads(self.lineage.read_text())["members"][-1]["sha256"], rebuilt)
+        member = json.loads(self.lineage.read_text())["members"][-1]
+        self.assertEqual(member["sha256"], rebuilt)
+        self.assertEqual(
+            set(member["adoption"]["statistics"]["frac"]),
+            {"compared", "finite_stored_values", "max_abs_difference"},
+        )

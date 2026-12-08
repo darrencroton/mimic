@@ -56,11 +56,11 @@ remain and are reused): a refusal of the store or a reader (a store locked by an
 between rounds; a stored set that differs from the one recomputed now, because the searches' inputs
 or an earlier batch's stored run outcomes changed since it was stored or, at the first generation,
 the design mapping or the stored file changed; the message says to use new ``--seeds``; the whole
-round is then refused, nothing of it stored), a fatal error of the run (an input changed during it,
-a commit or version mismatch), or a round whose run keys would be planned with another executable,
-inputs, reducer set or run-time input (refused before any of its runs). A stop that is not one
-set's names the round's first set. SIGINT at any step, and SIGTERM during a round, interrupt the
-benchmark (:class:`BenchmarkInterrupted`); SIGTERM outside a round is not handled.
+round is then refused, nothing of it stored), a fatal error of the run (an input changed during
+it), or a round whose run keys would be planned with another executable, inputs, reducer set or
+run-time input (refused before any of its runs). A stop that is not one set's names the round's
+first set. SIGINT at any step, and SIGTERM or SIGHUP during a round, interrupt the benchmark
+(:class:`BenchmarkInterrupted`); SIGTERM or SIGHUP outside a round is not handled.
 """
 
 from __future__ import annotations

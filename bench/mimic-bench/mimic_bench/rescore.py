@@ -15,7 +15,8 @@ key but the searched parameters' values is what the spec gives now, read from th
 * the box, its first and last tree file (:data:`OTHER_BOX`);
 * the SubSteps value, the one ``--substeps`` gives, resolved as the region resolves it
   (:func:`mimic_bench.sensitivity.resolve_substeps`) (:data:`OTHER_SUBSTEPS`);
-* the executable's SHA-256 and ``inputs_sha256``, as the run command would hash them now
+* the executable's SHA-256, the store's (:func:`store_executable`: rescoring runs nothing, so the
+  binary on disk does not decide it), and ``inputs_sha256``, as the run command would hash it now
   (:func:`mimic_bench.store_inputs.prepare_inputs`) (:data:`OTHER_EXECUTABLE`,
   :data:`OTHER_INPUTS`);
 * the run-time inputs its latest attempt records, as the run command reads them now
@@ -97,7 +98,14 @@ from mimic_bench.scoring import (
     scoring_code_sha256,
 )
 from mimic_bench.sensitivity import resolve_substeps
-from mimic_bench.store import KEY_DIFFERS, RECORD, differing_key_fields, read_record, run_key
+from mimic_bench.store import (
+    KEY_DIFFERS,
+    RECORD,
+    differing_key_fields,
+    read_record,
+    recorded_executables,
+    run_key,
+)
 from mimic_bench.store_files import RUNS, StoreLock, _write_atomic
 from mimic_bench.store_inputs import (
     INPUTS_HASH_CACHE,
@@ -137,7 +145,8 @@ MANIFEST_NOTE = (
 
 
 class RescoreError(ValueError):
-    """A rescore that cannot be made as asked: a store that does not exist (a refused input)."""
+    """A rescore that cannot be made as asked: a store that does not exist, or one without a
+    lineage whose runs several executables made (a refused input)."""
 
 
 class RescoreStopped(RuntimeError):
@@ -217,7 +226,8 @@ def stored_run_keys(store: Path) -> list[str]:
 class Expected:
     """What a compatible run's key fields hold but for the searched parameters.
 
-    The hashes and ``run_inputs`` are as the run command would hash them now; ``held`` maps every
+    ``executable_sha256`` is the store's (:func:`store_executable`); ``inputs_sha256`` and
+    ``run_inputs`` are as the run command would hash them now; ``held`` maps every
     run-file parameter that is not searched to the template's text; ``substeps_argument`` is what
     the run file is built with (None for a spec without ``substeps``, whose run files keep the
     template's).
@@ -237,9 +247,34 @@ class Expected:
     substeps_argument: int | None
 
 
-def expected_fields(spec: CalibrationSpec, inputs: StoreInputs, substeps: int) -> Expected:
+def store_executable(store: Path, inputs: StoreInputs) -> str:
+    """The executable SHA-256 the store's runs carry in their keys: its lineage's origin, or, for a
+    store without ``lineage.json``, the one executable its records name (read, nothing written),
+    or the binary's when it holds no record.
+
+    Raises:
+        RescoreError: If a store without a lineage holds the runs of several executables.
+        StoreError: If such a store holds a record that cannot be read.
+    """
+    if inputs.lineage is not None:
+        return inputs.lineage.origin
+    counts = recorded_executables(store)
+    if len(counts) > 1:
+        listed = ", ".join(f"{executable}: {count} run(s)" for executable, count in counts.items())
+        raise RescoreError(
+            f"{store}: the store has no lineage.json and its runs were made by {len(counts)} "
+            f"executables ({listed}), so none can be taken as the store's (`adopt` refuses such "
+            "a store too): use a new store"
+        )
+    return next(iter(counts), inputs.binary_sha256)
+
+
+def expected_fields(
+    spec: CalibrationSpec, inputs: StoreInputs, substeps: int, executable_sha256: str
+) -> Expected:
     """:class:`Expected` from the spec, the inputs
-    :func:`~mimic_bench.store_inputs.prepare_inputs` read and the resolved SubSteps value."""
+    :func:`~mimic_bench.store_inputs.prepare_inputs` read, the resolved SubSteps value and the
+    store's executable (:func:`store_executable`)."""
     searched = tuple(parameter.name for parameter in spec.parameters.searched)
     parameters = get_path(inputs.template, PARAMETERS_PATH)
     held = {str(name): value for name, value in parameters.items() if name not in searched}
@@ -249,7 +284,7 @@ def expected_fields(spec: CalibrationSpec, inputs: StoreInputs, substeps: int) -
         first_file=spec.box.first_file,
         last_file=spec.box.last_file,
         substeps=int(substeps),
-        executable_sha256=inputs.executable_sha256,
+        executable_sha256=executable_sha256,
         inputs_sha256=inputs.inputs_sha256,
         run_inputs=dict(inputs.run_inputs),
         held=held,
@@ -507,7 +542,8 @@ def rescore_command(
     Raises:
         CalibrationSpecError, MetadataError, ExtensionError: If the spec is refused.
         FitDefinitionError: If the fit definition is refused.
-        RescoreError: If the store does not exist.
+        RescoreError: If the store does not exist, or has no lineage and holds the runs of several
+            executables.
         RegionError: If the region's settings are out of range, the emulator records no training,
             or its training data's identity is not the recorded one.
         EmulatorError: If the emulator is unknown or fails verification.
@@ -519,7 +555,9 @@ def rescore_command(
         TrainingError: If the fit definition has no masked column, or the training sets cannot be
             read.
         StoreLockedError: If the store is locked.
-        StoreError: If the executable is missing or an input cannot be read.
+        StoreError: If the executable is missing or an input cannot be read (every input is
+            hashed as ``run`` hashes it), or a store without a lineage holds a record that
+            cannot be read.
         RescoreStopped: If the store's run count changed during the rescore.
     """
     check_settings(n, seed, inert)
@@ -535,10 +573,11 @@ def rescore_command(
         )
         training = emulator_training(spec, store, emulator)
         inputs = prepare_inputs(spec, store / INPUTS_HASH_CACHE)
+        executable = store_executable(store, inputs)
         identity = reducer_set_identity(spec, inputs.helpers)
         runs_before = len(stored_run_keys(store))
     value, _ = resolve_substeps(spec, emulator, substeps)
-    expected = expected_fields(spec, inputs, value)
+    expected = expected_fields(spec, inputs, value, executable)
     report(
         f"rescore under fit definition {fit.name!r} ({fit.identity[:12]}) on emulator "
         f"{emulator.identity}: region n = {n}, seed {seed}, SubSteps {value}, inert {inert:g}"

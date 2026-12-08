@@ -48,10 +48,12 @@ the cited values. A figure is not a number: its caption says what it is drawn fr
 (``region.npz``, which holds no number of the text, is then not listed; ``report.json`` lists every
 input read).
 
-Everything is computed and every figure rendered in memory first, holding the store lock while the
-inputs are read and with it released afterwards; then the output directory is created and
-``figures/*.png``, ``report.json`` and ``report.md`` are written. Figures are drawn on matplotlib's
-Agg canvas (no pyplot state, no interactive backend), imported when a figure is drawn.
+Everything is computed and every figure rendered in memory first; then the output directory is
+created and ``figures/*.png``, ``report.json`` and ``report.md`` are written. The store lock is not
+taken: every input is a file written once, published whole by a rename and cross-checked against
+the SHA-256 the files resting on it record, so a report can be made while another command runs and
+on a read-only store. Figures are drawn on matplotlib's Agg canvas (no pyplot state, no
+interactive backend), imported when a figure is drawn.
 """
 
 from __future__ import annotations
@@ -94,7 +96,6 @@ from mimic_bench.region import (
     read_region_directory,
 )
 from mimic_bench.statistics import StatisticError, load_mimic_helpers
-from mimic_bench.store_files import StoreLock
 from mimic_bench.training import input_names
 
 FORMAT_VERSION = 1
@@ -692,14 +693,13 @@ def load_inputs(
     r_threshold: float = DEFAULT_R_THRESHOLD,
     out: Path | None = None,
 ) -> Inputs:
-    """Load the spec and fit definition, then read and check every stored output given, holding
-    the store lock while the outputs are read (see the module docstring).
+    """Load the spec and fit definition, then read and check every stored output given, without
+    the store lock (see the module docstring).
 
     Raises:
         ReportError: For every refusal of the module docstring.
         CalibrationSpecError, FitDefinitionError, ExtensionError, MetadataError: As the spec and
             fit definition are loaded.
-        StoreLockedError: If the store is locked.
     """
     width_threshold = check_width_threshold(width_threshold)
     spec = load_calibration_spec(Path(spec_path), Path(repo_root))
@@ -734,17 +734,16 @@ def load_inputs(
         "the package's parameter ranges (descriptions, reasons, ranges)",
     )
     inputs.register("fit", fit.source, _read(fit.source, "fit definition"), "the fit definition")
-    with StoreLock(spec.store):
-        if region is not None:
-            _load_region(inputs, Path(region))
-        if benchmark is not None:
-            _load_benchmark(inputs, Path(benchmark))
-        if sensitivity is not None:
-            _load_sensitivity(inputs, Path(sensitivity))
-        if check is not None:
-            _load_check(inputs, Path(check))
-        if confirm is not None:
-            _load_confirm(inputs, Path(confirm))
+    if region is not None:
+        _load_region(inputs, Path(region))
+    if benchmark is not None:
+        _load_benchmark(inputs, Path(benchmark))
+    if sensitivity is not None:
+        _load_sensitivity(inputs, Path(sensitivity))
+    if check is not None:
+        _load_check(inputs, Path(check))
+    if confirm is not None:
+        _load_confirm(inputs, Path(confirm))
     return inputs
 
 
@@ -1941,8 +1940,8 @@ def report_command(
 
     Raises:
         ReportError: For every refusal of the module docstring (exit 1).
-        CalibrationSpecError, FitDefinitionError, ExtensionError, MetadataError,
-        StoreLockedError: As :func:`load_inputs` (exit 1).
+        CalibrationSpecError, FitDefinitionError, ExtensionError, MetadataError: As
+            :func:`load_inputs` (exit 1).
     """
     out = Path(out)
     if out.exists():

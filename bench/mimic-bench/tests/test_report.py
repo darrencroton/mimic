@@ -63,7 +63,7 @@ from mimic_bench.report import (  # noqa: E402
     heldback_figure,
     shipped_cdf,
 )
-from mimic_bench.store_files import LOCK_NAME, StoreLock  # noqa: E402
+from mimic_bench.store_files import StoreLock  # noqa: E402
 
 TAG = re.compile(r"\[([a-z][a-z0-9.-]*)\]")
 
@@ -1044,9 +1044,9 @@ class TestRefusals(ReportCase):
                 )
                 self.assertIn("convergence.shortfall.0.kinds", err)
 
-    def test_known_bad_a_field_missing_and_a_locked_store(self):
-        """A benchmark.json without its agreement block is not of the layout the report reads
-        (exit 1, naming the file); a locked store refuses the report before anything is read."""
+    def test_known_bad_a_field_missing(self):
+        """A benchmark.json without its agreement block, or with a score that is not a number, is
+        not of the layout the report reads (exit 1, naming the file)."""
         document = json.loads(self.benchmark.read_text())
         del document["agreement"]
         other = tmp_path(self) / "benchmark.json"
@@ -1057,12 +1057,17 @@ class TestRefusals(ReportCase):
         other.write_text(json.dumps(document))
         err = self.assert_refused("--benchmark", str(other), fragment="'high'")
         self.assertIn(str(other), err)
-        lock = self.store / LOCK_NAME
-        lock.write_text("held by the test\n")
-        try:
-            self.assert_refused("--region", str(self.region), fragment=LOCK_NAME)
-        finally:
-            lock.unlink()
+
+    def test_known_good_a_report_while_another_command_holds_the_lock(self):
+        """The report reads without the store lock: made while the lock is held, it is written
+        and the lock is left as it was."""
+        out = tmp_path(self) / "report"
+        with StoreLock(self.store) as lock:
+            held = lock.path.read_bytes()
+            status, _, err = self.report_main(out, "--region", str(self.region))
+            self.assertEqual(lock.path.read_bytes(), held)
+        self.assertEqual(status, 0, err)
+        self.assertTrue((out / "report.md").is_file())
 
     def test_known_good_and_bad_a_store_named_by_the_override(self):
         """The store moved aside, so the spec's own ``store:`` does not exist: ``report`` with
