@@ -90,7 +90,6 @@ from mimic_bench.reduction import (  # noqa: E402
     reducer_set_definition,
     reducer_set_identity,
 )
-from mimic_bench.statistics import load_mimic_helpers  # noqa: E402
 from mimic_bench.target_kinds import TableTarget  # noqa: E402
 
 FRACTION_SOURCE = REPO_ROOT / FRACTION_FILE
@@ -959,7 +958,7 @@ class TestIdentity(FixtureCase):
     """The reducer-set identity: hashed files and the core-added fields per statistic."""
 
     def identity(self, spec) -> str:
-        return reducer_set_identity(spec, load_mimic_helpers(self.root))
+        return reducer_set_identity(spec)
 
     def test_the_extension_files_hash_is_in_the_identity_and_follows_its_bytes(self):
         spec = self.load(with_fraction(fixture_spec_raw()))
@@ -1372,7 +1371,7 @@ class TestRunCommand(unittest.TestCase):
         status, out, err, _ = self.command(raw, root)
         self.assertEqual(status, 2, out + err)
         spec = load_calibration_spec(self.base / "spec.yaml", root)
-        identity = reducer_set_identity(spec, load_mimic_helpers(root))
+        identity = reducer_set_identity(spec)
         records = [
             json.loads(path.read_text())
             for path in sorted((self.base / "store" / "runs").glob("*/record.json"))

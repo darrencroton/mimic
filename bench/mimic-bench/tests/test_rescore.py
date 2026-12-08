@@ -80,7 +80,6 @@ from mimic_bench.rescore import (  # noqa: E402
 )
 from mimic_bench.runfile import parse_template  # noqa: E402
 from mimic_bench.statistic_columns import LOG10E  # noqa: E402
-from mimic_bench.statistics import load_mimic_helpers  # noqa: E402
 from mimic_bench.store import MALFORMED_RECORD  # noqa: E402
 from mimic_bench.store import KEY_DIFFERS, differing_key_fields, read_record, row_parameters
 from mimic_bench.store_designs import stored_design
@@ -145,7 +144,7 @@ class RescoreCase(unittest.TestCase):
         )
         spec = cls.spec = load_calibration_spec(cls.spec_path, cls.root)
         cls.store = spec.store
-        cls.identity = reducer_set_identity(spec, load_mimic_helpers(cls.root))
+        cls.identity = reducer_set_identity(spec)
         rng = np.random.default_rng(5)
         cls.sets = {}
 

@@ -72,7 +72,6 @@ from mimic_bench.reduction import reducer_set_identity  # noqa: E402
 from mimic_bench.region import emulator_training, implausibility  # noqa: E402
 from mimic_bench.runfile import parse_template  # noqa: E402
 from mimic_bench.scoring import score  # noqa: E402
-from mimic_bench.statistics import load_mimic_helpers  # noqa: E402
 from mimic_bench.store import plan_runs  # noqa: E402
 from mimic_bench.store_designs import stored_design  # noqa: E402
 from mimic_bench.store_files import StoreLock  # noqa: E402
@@ -731,10 +730,7 @@ class TestBuild(BuildCase):
 
     def test_the_planted_spec_keeps_the_reducer_set_and_the_real_store_and_the_fit_is_new(self):
         planted_spec, planted_fit = self.loaded(self.outs[2])
-        helpers = load_mimic_helpers(self.root)
-        self.assertEqual(
-            reducer_set_identity(planted_spec, helpers), reducer_set_identity(self.spec, helpers)
-        )
+        self.assertEqual(reducer_set_identity(planted_spec), reducer_set_identity(self.spec))
         self.assertEqual(planted_spec.store, self.spec.store)
         self.assertNotEqual(planted_fit.identity, self.fit.identity)
         self.assertEqual(planted_fit.name, "plant fit-planted-p1")

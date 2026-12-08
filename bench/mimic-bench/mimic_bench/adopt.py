@@ -296,7 +296,7 @@ def _adoption_lineage(spec: CalibrationSpec) -> tuple[StoreInputs, Lineage, str]
         origin = inferred_origin(store, inputs.binary_sha256, adopting=True, counts=counts)
         lineage = Lineage(({"sha256": origin, "role": ORIGIN, "utc": store_files._utc_now()},))
         inputs = replace(inputs, lineage=lineage)
-    return inputs, lineage, reducer_set_identity(spec, inputs.helpers)
+    return inputs, lineage, reducer_set_identity(spec)
 
 
 def _eligible_rows(

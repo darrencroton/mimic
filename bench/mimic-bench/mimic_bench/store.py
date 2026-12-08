@@ -1421,7 +1421,7 @@ def _round_locked(
     inputs = replace(
         inputs, lineage=ensure_lineage(spec.store, inputs.binary_sha256, report=report)
     )
-    identity = reducer_set_identity(spec, inputs.helpers)
+    identity = reducer_set_identity(spec)
     planned_with = {
         "executable_sha256": inputs.executable_sha256,
         "inputs_sha256": inputs.inputs_sha256,

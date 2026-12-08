@@ -84,7 +84,6 @@ from mimic_bench.design import SobolDesignError, sobol_design, spec_set_names
 from mimic_bench.fit_definition import FitDefinition, ValidationBlock, load_fit_definition
 from mimic_bench.multi_emulator import EMULATORS, MultiEmulator, load_emulator
 from mimic_bench.reduction import reducer_set_identity
-from mimic_bench.statistics import StatisticError, load_mimic_helpers
 from mimic_bench.store_designs import check_set_name, stored_design
 from mimic_bench.store_files import StoreLock, _write_json, number, read_json_object
 from mimic_bench.training import (
@@ -628,13 +627,6 @@ class Validation:
         }
 
 
-def _current_reducer_identity(spec: CalibrationSpec) -> str:
-    try:
-        return reducer_set_identity(spec, load_mimic_helpers(spec.repo_root))
-    except StatisticError as exc:
-        raise ValidationError(str(exc)) from exc
-
-
 def _training_executable(emulator: MultiEmulator, spec: CalibrationSpec, store: Path) -> str | None:
     """The executable SHA-256 of the runs an emulator was trained on, from their store records.
 
@@ -734,7 +726,7 @@ def validate_emulator(
         TrainingError, SobolDesignError: If the held-out set or its data is refused.
         ExtensionError: If a column transform breaks its contract.
     """
-    current = _current_reducer_identity(spec)
+    current = reducer_set_identity(spec)
     if emulator.reducer_set_identity != current:
         raise ValidationError(
             f"emulator {emulator.identity}: fitted under reducer set "

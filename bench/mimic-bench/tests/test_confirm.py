@@ -34,7 +34,6 @@ from mimic_bench.fit_definition import load_fit_definition  # noqa: E402
 from mimic_bench.provenance import sha256_bytes  # noqa: E402
 from mimic_bench.reduction import reducer_set_identity  # noqa: E402
 from mimic_bench.scoring import score  # noqa: E402
-from mimic_bench.statistics import load_mimic_helpers  # noqa: E402
 from mimic_bench.store import plan_runs, read_record
 from mimic_bench.store_designs import SET_NAME_PATTERN, recorded_mapping, stored_design
 from mimic_bench.store_files import PlannedKeysChanged, StoreLock
@@ -393,7 +392,7 @@ class TestConfirm(ConfirmCase):
         self.assertEqual(run_file["input"]["first_file"], 0)
         self.assertEqual(run_file["input"]["last_file"], 7)
         box_spec = with_box(self.spec, 0, 7)
-        box_identity = reducer_set_identity(box_spec, load_mimic_helpers(self.root))
+        box_identity = reducer_set_identity(box_spec)
         self.assertNotEqual(box_identity, self.identity)
         self.assertEqual(document["runs"]["box"]["reducer_set_identity"], box_identity)
         self.assertEqual(document["runs"]["spec_box"]["reducer_set_identity"], self.identity)

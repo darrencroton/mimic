@@ -727,7 +727,6 @@ def save_fixture_emulator(
     from mimic_bench.component_contracts import TargetColumn
     from mimic_bench.multi_emulator import FitSettings, fit_emulator, save_emulator
     from mimic_bench.reduction import reducer_set_identity
-    from mimic_bench.statistics import load_mimic_helpers
     from mimic_bench.training import TrainingData, input_names
     from scipy.stats import qmc
 
@@ -740,7 +739,7 @@ def save_fixture_emulator(
         [functions[name](values) + rng.normal(0.0, noise_sd, points) for name in names]
     )
     if reducer_identity is None:
-        reducer_identity = reducer_set_identity(spec, load_mimic_helpers(spec.repo_root))
+        reducer_identity = reducer_set_identity(spec)
     data = TrainingData(
         sets=("fixture",),
         inputs=inputs,

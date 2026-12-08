@@ -87,7 +87,6 @@ from mimic_bench.sensitivity import (
     sensitivity_command,
     sensitivity_paths,
 )
-from mimic_bench.statistics import load_mimic_helpers
 from mimic_bench.store import (
     RECORD,
     RUN_TIMEOUT_S,
@@ -687,7 +686,7 @@ def check_planted(
             or its sigma not the real fit's (exactly), a ``sigma_disc`` is not 0, or the truth
             does not read back as the point's values and SubSteps.
     """
-    identity = reducer_set_identity(planted_spec, load_mimic_helpers(planted_spec.repo_root))
+    identity = reducer_set_identity(planted_spec)
     if identity != run.reducer_set_identity:
         raise PlantError(
             f"the planted spec's reducer-set identity {identity} is not the run's "

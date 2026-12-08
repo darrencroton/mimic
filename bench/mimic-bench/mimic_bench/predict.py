@@ -46,7 +46,6 @@ from mimic_bench.region import (
 )
 from mimic_bench.searches import check_region_substeps, drawn_substeps
 from mimic_bench.sensitivity import statistic_infos
-from mimic_bench.statistics import load_mimic_helpers
 from mimic_bench.store import EXIT_OK, RUN_TIMEOUT_S, RoundSet, check_run_arguments, run_round
 from mimic_bench.store_files import StoreError, StoreLock, StoreLockedError, number, write_atomic
 from mimic_bench.store_inputs import INPUTS_HASH_CACHE, prepare_inputs
@@ -380,7 +379,7 @@ def predict_command(
     store, directory = spec.store, Path(region_directory)
     if directory.resolve().parent != (store / REGIONS).resolve():
         raise PredictError(f"--region {directory}: not a directory of {store / REGIONS}")
-    identity = reducer_set_identity(spec, load_mimic_helpers(spec.repo_root))
+    identity = reducer_set_identity(spec)
     with StoreLock(store):
         region = read_region_directory(
             directory, spec, fit, reducer_identity=identity, error=PredictError

@@ -104,7 +104,6 @@ from mimic_bench.runfile import (  # noqa: E402
     dump_calibration_run_file,
     parse_template,
 )
-from mimic_bench.statistics import load_mimic_helpers  # noqa: E402
 from mimic_bench.store import (
     MALFORMED_RECORD,
     OUTPUT_PLACEHOLDER,
@@ -347,7 +346,7 @@ class TestStoreRules(InProcessStoreCase):
         self.assertCounts(out, reused=0, reduced=0, run=2, failed=0)
         self.assertEqual(self.runs_logged(), 2)
         spec = self.spec()
-        identity = reducer_set_identity(spec, load_mimic_helpers(self.root))
+        identity = reducer_set_identity(spec)
         for key in self.keys():
             directory = self.store / "runs" / key
             self.assertEqual(
@@ -1779,7 +1778,7 @@ class TestFailedKeys(InProcessStoreCase):
         return self.write_spec(raw, f"{name}.yaml")
 
     def identity(self, spec_path: Path) -> str:
-        return reducer_set_identity(self.spec(spec_path), load_mimic_helpers(self.root))
+        return reducer_set_identity(self.spec(spec_path))
 
     def test_a_failed_reduction_is_skipped_with_exit_2_and_rerun_with_retry_failed(self):
         self.mode("bad_unit")
@@ -4175,7 +4174,7 @@ class TestRunRound(InProcessStoreCase):
         expected = {
             "executable_sha256": sha256((self.root / "mimic").read_bytes()),
             "inputs_sha256": inputs.inputs_sha256,
-            "reducer_set_identity": reducer_set_identity(spec, inputs.helpers),
+            "reducer_set_identity": reducer_set_identity(spec),
         }
         changed = {**expected, "executable_sha256": "0" * 64}
         with self.assertRaises(store_files_module.PlannedKeysChanged) as caught:
@@ -4528,7 +4527,7 @@ class TestStoreWithMimic(unittest.TestCase):
         keys = sorted(p.name for p in (store / "runs").iterdir())
         self.assertEqual(len(keys), 2)
         spec = load_calibration_spec(spec_path, self.root)
-        identity = reducer_set_identity(spec, load_mimic_helpers(self.root))
+        identity = reducer_set_identity(spec)
         design = parse_sobol_design(store / "designs" / "test.csv")
         for key in keys:
             record = json.loads((store / "runs" / key / "record.json").read_text())

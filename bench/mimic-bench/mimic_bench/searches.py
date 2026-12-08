@@ -601,7 +601,7 @@ def planned_keys(spec: CalibrationSpec) -> dict[str, str]:
     return {
         "executable_sha256": inputs.executable_sha256,
         "inputs_sha256": inputs.inputs_sha256,
-        "reducer_set_identity": reducer_set_identity(spec, inputs.helpers),
+        "reducer_set_identity": reducer_set_identity(spec),
     }
 
 

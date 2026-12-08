@@ -52,7 +52,6 @@ from mimic_bench.reduction import reducer_set_identity  # noqa: E402
 from mimic_bench.scoring import consistency, score  # noqa: E402
 from mimic_bench.searches import run_searches  # noqa: E402
 from mimic_bench.statistic_columns import LOG10E  # noqa: E402
-from mimic_bench.statistics import load_mimic_helpers  # noqa: E402
 from mimic_bench.store_files import StoreLock
 from mimic_bench.store_inputs import run_time_inputs
 from mimic_bench.training import run_columns  # noqa: E402
@@ -78,7 +77,7 @@ class CheckCase(FitCase):
         self.spec = load_calibration_spec(self.spec_path, self.root)
         self.store = self.spec.store
         self.store.mkdir(parents=True, exist_ok=True)
-        self.identity = reducer_set_identity(self.spec, load_mimic_helpers(self.root))
+        self.identity = reducer_set_identity(self.spec)
         self.check_path = self.write(self.check_raw(), "check.yaml")
 
     def spec_raw(self) -> dict:

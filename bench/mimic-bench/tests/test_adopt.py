@@ -46,7 +46,6 @@ from mimic_bench.calibration_spec import load_calibration_spec  # noqa: E402
 from mimic_bench.design import proposed_dimension  # noqa: E402
 from mimic_bench.provenance import sha256_bytes  # noqa: E402
 from mimic_bench.reduction import reducer_set_identity  # noqa: E402
-from mimic_bench.statistics import load_mimic_helpers  # noqa: E402
 from mimic_bench.store_files import PlannedKeysChanged, StoreError  # noqa: E402
 
 TABLE = (
@@ -183,7 +182,7 @@ class TestAdopt(AdoptCase):
         self.assertIsNotNone(match, err)
         statistic, field, index, key = match.groups()
         self.assertEqual(statistic, "sfrd")
-        identity = reducer_set_identity(self.spec, load_mimic_helpers(self.root))
+        identity = reducer_set_identity(self.spec)
         path = self.store / "runs" / key / "reductions" / f"{identity}.json"
         stored = json.loads(path.read_text())["statistics"][statistic][field][int(index)]
         self.assertIn(f"stored {json.dumps(stored)}", err)

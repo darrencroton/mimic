@@ -64,7 +64,6 @@ from mimic_bench.reduction import (  # noqa: E402
 from mimic_bench.statistics import (  # noqa: E402
     HELPER_DIRECTORY,
     HELPER_MODULES,
-    load_mimic_helpers,
 )
 
 LOG10_H = math.log10(H)
@@ -253,8 +252,7 @@ class TestReduceRun(ReductionCase):
 
     def test_identity_is_known_before_the_run(self):
         """The identity from the spec and code alone equals the one the reduction records."""
-        helpers = load_mimic_helpers(self.root)
-        self.assertEqual(self.result.identity, reducer_set_identity(self.spec, helpers))
+        self.assertEqual(self.result.identity, reducer_set_identity(self.spec))
         self.assertEqual(self.result.code, code_digests(REDUCER_SET))
 
     def test_json_writes_nan_as_null(self):
@@ -327,7 +325,7 @@ class TestIdentity(ReductionCase):
 
     def identity(self, raw=None, root=None):
         spec = self.spec if raw is None else self.load(raw)
-        return reducer_set_identity(spec, load_mimic_helpers(root or self.root))
+        return reducer_set_identity(spec)
 
     def test_model_side_changes_change_it(self):
         """A name, kind's edges, min_count, property, snapshot, x conversion or box changes it."""
@@ -571,7 +569,7 @@ class TestSelection(ReductionCase):
 
         def identity(select):
             spec = self.load(selected_spec_raw("s", "mf", select))
-            return reducer_set_identity(spec, load_mimic_helpers(self.root))
+            return reducer_set_identity(spec)
 
         self.assertNotEqual(identity(CENTRALS), identity(None))
         self.assertNotEqual(identity(QUIESCENT), identity([{**QUIESCENT[0], "below": 2e-9}]))
@@ -603,7 +601,7 @@ class TestRealSpec(unittest.TestCase):
         # A none conversion leaves the declared edges.
         self.assertEqual(edges["bhbm_z0"][0], 9.0)
         self.assertIsNone(edges["sfrd"])
-        identity = reducer_set_identity(spec, load_mimic_helpers(REPO_ROOT))
+        identity = reducer_set_identity(spec)
         self.assertEqual(len(identity), 64)
 
 

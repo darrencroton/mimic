@@ -85,7 +85,6 @@ from mimic_bench.searches import (  # noqa: E402
     swarm_set_name,
 )
 from mimic_bench.sensitivity import SensitivityError  # noqa: E402
-from mimic_bench.statistics import load_mimic_helpers  # noqa: E402
 from mimic_bench.store import read_record
 from mimic_bench.store_designs import SET_NAME_PATTERN, stored_design
 from mimic_bench.store_files import LOCK_NAME, StoreLock
@@ -115,7 +114,7 @@ class TestBenchmarkCommand(BenchmarkCase):
         self.assertEqual(status, 0, err + out)
         [path] = self.benchmark_files()
         document = json.loads(path.read_text())
-        identity = reducer_set_identity(self.spec, load_mimic_helpers(self.root))
+        identity = reducer_set_identity(self.spec)
         names = self.set_names()
         generation_sets = {name for name in names if re.search(r"-g\d\d$", name)}
         self.assertEqual(len(generation_sets), 6)
@@ -1948,7 +1947,7 @@ class TestBenchmarkWithMimic(unittest.TestCase):
         [path] = sorted((spec.store / "benchmarks").glob("*/benchmark.json"))
         document = json.loads(path.read_text())
         self.assertEqual(document["format_version"], BENCHMARK_FORMAT_VERSION)
-        identity = reducer_set_identity(spec, load_mimic_helpers(self.root))
+        identity = reducer_set_identity(spec)
         free = len(spec.parameters.searched)  # a search's box is the whole unit cube
         for swarm in document["swarms"]:
             [record] = swarm["polishes"]

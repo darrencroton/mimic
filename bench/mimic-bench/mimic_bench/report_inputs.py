@@ -39,7 +39,6 @@ from mimic_bench.posterior import POSTERIOR_JSON, POSTERIOR_NPZ, Summary, read_p
 from mimic_bench.provenance import sha256_bytes
 from mimic_bench.reduction import reducer_set_identity
 from mimic_bench.region import REGION_JSON, REGION_NPZ, read_region_directory
-from mimic_bench.statistics import StatisticError, load_mimic_helpers
 from mimic_bench.store_files import field_at, is_or_inside, read_json_object
 from mimic_bench.training import input_names
 
@@ -282,13 +281,6 @@ def check_out(out: Path, store: Path, what: str = "report") -> None:
         raise ReportError(
             f"{out}: inside the store {store.resolve()}; write the {what} outside the store"
         )
-
-
-def _current_reducer_identity(spec: CalibrationSpec) -> str:
-    try:
-        return reducer_set_identity(spec, load_mimic_helpers(spec.repo_root))
-    except StatisticError as exc:
-        raise ReportError(str(exc)) from exc
 
 
 def _check_common(inputs: Inputs, path: Path, document: Mapping[str, Any], *, fit: bool) -> None:
@@ -551,7 +543,7 @@ def load_inputs(
         spec=spec,
         fit=fit,
         spec_sha256=sha256_bytes(spec_data),
-        reducer_identity=_current_reducer_identity(spec),
+        reducer_identity=reducer_set_identity(spec),
         width_threshold=width_threshold,
         r_threshold=float(r_threshold),
         sources=sources,

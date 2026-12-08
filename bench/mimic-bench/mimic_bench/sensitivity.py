@@ -69,7 +69,6 @@ from mimic_bench.calibration_spec import (
 from mimic_bench.design import SUBSTEPS_UNIT_COLUMN
 from mimic_bench.multi_emulator import EMULATORS, MultiEmulator, load_emulator
 from mimic_bench.reduction import reducer_set_identity
-from mimic_bench.statistics import StatisticError, load_mimic_helpers
 from mimic_bench.store_files import StoreLock, _write_json, write_atomic
 from mimic_bench.training import TrainingError, column_id, input_names
 from mimic_bench.validation import recorded_verdicts
@@ -565,16 +564,9 @@ def resolve_substeps(
     return int(value), {SUBSTEPS_UNIT_COLUMN: float(unit)}
 
 
-def _current_reducer_identity(spec: CalibrationSpec) -> str:
-    try:
-        return reducer_set_identity(spec, load_mimic_helpers(spec.repo_root))
-    except StatisticError as exc:
-        raise SensitivityError(str(exc)) from exc
-
-
 def check_emulator(spec: CalibrationSpec, emulator: MultiEmulator) -> None:
     """Refuse an emulator of another reducer set, or whose inputs are not the spec's."""
-    current = _current_reducer_identity(spec)
+    current = reducer_set_identity(spec)
     if emulator.reducer_set_identity != current:
         raise SensitivityError(
             f"emulator {emulator.identity}: fitted under reducer set "

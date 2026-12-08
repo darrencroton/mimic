@@ -70,7 +70,6 @@ from mimic_bench.runfile import dump_calibration_run_file, parse_template  # noq
 from mimic_bench.statistics import (  # noqa: E402
     HELPER_DIRECTORY,
     HELPER_MODULES,
-    load_mimic_helpers,
 )
 from mimic_bench.store import plan_runs  # noqa: E402
 from mimic_bench.training import (  # noqa: E402
@@ -799,7 +798,7 @@ class HandStoreCase(TargetCase):
         self.spec_path = self.write(analytic_spec_raw(), "spec.yaml")
         self.spec = load_calibration_spec(self.spec_path, self.root)
         self.store = self.spec.store
-        self.identity = reducer_set_identity(self.spec, load_mimic_helpers(self.root))
+        self.identity = reducer_set_identity(self.spec)
         self.rows = {name: write_store_design(self.store, self.spec, name) for name in "ab"}
         self.write_runs()
 
@@ -1460,7 +1459,7 @@ def write_region_directory(
     SHA-256, the draws' SHA-256, the searched parameters, the inert coordinate's name and column and
     the summary of the whole ``chain`` at ``levels``)."""
     names = [parameter.name for parameter in spec.parameters.searched]
-    identity = reducer_set_identity(spec, load_mimic_helpers(spec.repo_root))
+    identity = reducer_set_identity(spec)
     ranges = None
     if not empty:
         ranges = [
@@ -1636,7 +1635,7 @@ class BenchmarkCase(unittest.TestCase):
         self.region = write_region_directory(
             self.store / "regions" / "fixture", self.spec, self.fit, self.emulator, free=self.FREE
         )
-        self.identity = reducer_set_identity(self.spec, load_mimic_helpers(self.root))
+        self.identity = reducer_set_identity(self.spec)
         self.current_training = self.FIXTURE_TRAINING
         self.training_reads = []
 

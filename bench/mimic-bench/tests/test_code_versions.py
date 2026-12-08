@@ -70,7 +70,6 @@ from mimic_bench.error_models import TableLinear  # noqa: E402
 from mimic_bench.fit_definition import load_check_definition, load_fit_definition  # noqa: E402
 from mimic_bench.reduction import read_run_info, reduce_run, reducer_set_identity  # noqa: E402
 from mimic_bench.scoring import scoring_code_sha256  # noqa: E402
-from mimic_bench.statistics import load_mimic_helpers  # noqa: E402
 from mimic_bench.training import column_id, training_identity  # noqa: E402
 
 SPECS = BENCH_DIR / "specs"
@@ -292,10 +291,9 @@ class TestStoredIdentities(unittest.TestCase):
         cls.fit = load_fit_definition(SAGE16_FIT, cls.spec)
 
     def test_reducer_set_identity_of_the_shipped_sage16_spec(self):
-        helpers = load_mimic_helpers(REPO_ROOT)
-        code = reduction.code_sha256(self.spec, helpers)
+        code = reduction.code_sha256(self.spec)
         self.assertEqual(list(code.items()), REDUCER_SET_CODE)
-        self.assertEqual(reducer_set_identity(self.spec, helpers), REDUCER_SET_IDENTITY)
+        self.assertEqual(reducer_set_identity(self.spec), REDUCER_SET_IDENTITY)
 
     def test_fit_identity_of_the_shipped_sage16_fit(self):
         self.assertEqual(list(self.fit.identity_document["code"].items()), FIT_CODE)
@@ -331,7 +329,6 @@ class TestStoredIdentities(unittest.TestCase):
     def test_no_identity_function_reads_a_listed_file(self):
         """Known-good: the recorder sees the fit definition's own files read. The identity
         functions open none of the fourteen files, and the replaced mappings are gone."""
-        helpers = load_mimic_helpers(REPO_ROOT)
         listed = {(REPO_ROOT / row.path).resolve() for row in CODE_TABLE}
         opened = []
         real_open = io.open
@@ -342,7 +339,7 @@ class TestStoredIdentities(unittest.TestCase):
             return real_open(file, *arguments, **keywords)
 
         with mock.patch("builtins.open", recording_open), mock.patch("io.open", recording_open):
-            reducer_set_identity(self.spec, helpers)
+            reducer_set_identity(self.spec)
             training.code_sha256(self.spec, self.spec.statistics)
             load_fit_definition(SAGE16_FIT, self.spec)
         self.assertIn(SAGE16_FIT.resolve(), opened)
@@ -555,7 +552,7 @@ class TestVersionBumps(unittest.TestCase):
 
     def identities(self) -> dict[str, str]:
         spec = load_calibration_spec(SAGE16_SPEC, REPO_ROOT)
-        reducer_identity = reducer_set_identity(spec, load_mimic_helpers(REPO_ROOT))
+        reducer_identity = reducer_set_identity(spec)
         code = training.code_sha256(spec, spec.statistics)
         fit = load_fit_definition(SAGE16_FIT, spec)
         return {
@@ -569,7 +566,7 @@ class TestVersionBumps(unittest.TestCase):
     def mappings(self) -> dict[str, dict]:
         spec = load_calibration_spec(SAGE16_SPEC, REPO_ROOT)
         return {
-            REDUCER_SET: reduction.code_sha256(spec, load_mimic_helpers(REPO_ROOT)),
+            REDUCER_SET: reduction.code_sha256(spec),
             TRAINING: training.code_sha256(spec, spec.statistics),
             FIT: dict(load_fit_definition(SAGE16_FIT, spec).identity_document["code"]),
         }

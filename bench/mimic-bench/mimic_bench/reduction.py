@@ -273,15 +273,11 @@ def reduction_extension_hashes(spec: CalibrationSpec) -> dict[str, str]:
     return hashes
 
 
-def code_sha256(spec: CalibrationSpec, helpers: MimicHelpers) -> dict[str, str]:
+def code_sha256(spec: CalibrationSpec) -> dict[str, str]:
     """The reducer-set identity's code mapping: the frozen SHA-256 of each code file the reduction
     runs (Mimic's two helpers among them) and the reducer-set code version above 1
     (:func:`mimic_bench.code_versions.code_digests`), then the SHA-256 of each extension file that
-    registered a statistic kind the spec uses. No code file is read.
-
-    ``helpers`` is unused: Mimic's helpers are rows of the frozen table. It is kept so the
-    signature does not change.
-    """
+    registered a statistic kind the spec uses. No code file is read."""
     digests = code_digests(REDUCER_SET)
     digests.update(reduction_extension_hashes(spec))
     return digests
@@ -298,13 +294,12 @@ def _identity(definition: dict[str, Any], code: dict[str, str]) -> str:
     return sha256_bytes(_canonical(document).encode("utf-8"))
 
 
-def reducer_set_identity(spec: CalibrationSpec, helpers: MimicHelpers) -> str:
+def reducer_set_identity(spec: CalibrationSpec) -> str:
     """The reducer set's identity: the SHA-256 of its definition and its code mapping.
 
     It depends on the spec and the frozen code table alone, so it is known before any run.
-    ``helpers`` is unused (see :func:`code_sha256`); it is kept so the signature does not change.
     """
-    return _identity(reducer_set_definition(spec), code_sha256(spec, helpers))
+    return _identity(reducer_set_definition(spec), code_sha256(spec))
 
 
 def _check_run(spec: CalibrationSpec, run: RunInfo, where: Path) -> None:
@@ -536,7 +531,7 @@ def reduce_run(spec: CalibrationSpec, output_dir: Path, run_info: RunInfo) -> Re
     except StatisticError as exc:
         raise ReductionError(str(exc)) from exc
     definition = reducer_set_definition(spec)
-    code = code_sha256(spec, helpers)
+    code = code_sha256(spec)
     identity = _identity(definition, code)
     volume = definition["volume"]["value"]
     master = output_dir / run_info.master_name

@@ -74,7 +74,6 @@ from mimic_bench.provenance import sha256_bytes  # noqa: E402
 from mimic_bench.reduction import reducer_set_identity  # noqa: E402
 from mimic_bench.runfile import parse_template  # noqa: E402
 from mimic_bench.statistic_columns import LOG10E, MEDIAN_EFFICIENCY  # noqa: E402
-from mimic_bench.statistics import load_mimic_helpers  # noqa: E402
 from mimic_bench.store import MALFORMED_RECORD, plan_runs
 from mimic_bench.store_designs import stored_design
 from mimic_bench.store_inputs import run_time_inputs
@@ -724,7 +723,7 @@ class TestIdentity(HandStoreCase):
         path = self.root / COLUMNS_FILE
         path.write_text(path.read_text() + "\n# an edit\n")
         spec = self.load(analytic_spec_raw())
-        self.assertEqual(reducer_set_identity(spec, load_mimic_helpers(self.root)), self.identity)
+        self.assertEqual(reducer_set_identity(spec), self.identity)
         self.assertNotEqual(training_data(spec, self.store, ["a", "b"]).identity, before)
 
     def test_a_training_version_bump_changes_the_training_identity_only(self):
@@ -739,9 +738,7 @@ class TestIdentity(HandStoreCase):
         self.assertEqual(after.code, {**before.code, VERSION_KEY: str(bumped)})
         self.assertNotEqual(after.identity, before.identity)
         self.assertEqual(after.reducer_set_identity, self.identity)
-        self.assertEqual(
-            reducer_set_identity(self.spec, load_mimic_helpers(self.root)), self.identity
-        )
+        self.assertEqual(reducer_set_identity(self.spec), self.identity)
 
     def test_unchanged_repository_file_is_the_one_hashed(self):
         """The columns file in the fixture root is this repository's."""

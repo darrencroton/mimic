@@ -50,7 +50,6 @@ from mimic_bench.provenance import sha256_bytes  # noqa: E402
 from mimic_bench.reduction import reducer_set_identity  # noqa: E402
 from mimic_bench.scoring import consistency, score, weighted_residuals  # noqa: E402
 from mimic_bench.statistic_columns import LOG10E  # noqa: E402
-from mimic_bench.statistics import load_mimic_helpers  # noqa: E402
 from mimic_bench.store_files import StoreLock
 from mimic_bench.training import (  # noqa: E402
     VARIANCE_FLOOR,
@@ -112,7 +111,7 @@ class ScoreCase(FitCase):
         self.spec_path = self.write(spec_raw(), "spec.yaml")
         self.spec = load_calibration_spec(self.spec_path, self.root)
         self.store = self.spec.store
-        self.identity = reducer_set_identity(self.spec, load_mimic_helpers(self.root))
+        self.identity = reducer_set_identity(self.spec)
         write_store_design(self.store, self.spec, "a")
 
     def run_of(self, key_number: int, statistics: dict, **keywords):

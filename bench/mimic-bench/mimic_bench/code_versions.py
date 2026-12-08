@@ -104,7 +104,7 @@ CODE_TABLE = (
         "reduction.py",
         (REDUCER_SET,),
         "2964f9c111e7b15f2ed0e82a7518c0a1ff2819553983bc9164a230c39ae8e388",
-        "3442d0bb83a24b25ce61c958410be672917df9b08a1ce6e971e8f1eb69ced3a3",
+        "b225f96ef8e30656bc88f2fba80f51bd22abd8ac184a6b21ad757f4c6a7b03b9",
     ),
     CodeFile(
         f"{_BENCH}/statistics.py",
@@ -160,7 +160,7 @@ CODE_TABLE = (
         "training.py",
         (TRAINING,),
         "1f7994d11e45a58eff359f9489ff79a26f2257e67e6d0050e2a0587ee173b04e",
-        "c13f2adcabe84aed7f8c1bc6b5bea9a16eb9fb27b4c021d46196bb54904b65b7",
+        "4c9f81f20490d17df5c53fb36709711971f5bc0a58b2a092039dd271e5af02a4",
     ),
     CodeFile(
         f"{_BENCH}/component_contracts.py",

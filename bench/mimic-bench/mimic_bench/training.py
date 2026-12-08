@@ -86,7 +86,6 @@ from mimic_bench.extensions import COLUMN_TRANSFORM, ExtensionError
 from mimic_bench.provenance import sha256_bytes
 from mimic_bench.reduction import reducer_set_identity
 from mimic_bench.runfile import RunFileError, check_calibration_template, parse_template
-from mimic_bench.statistics import StatisticError, load_mimic_helpers
 from mimic_bench.store import (
     FAILED,
     MALFORMED_RECORD,
@@ -824,10 +823,7 @@ def training_data(
     repeated = sorted({name for name in sets if sets.count(name) > 1})
     if repeated:
         raise TrainingError(f"{spec.source}: design set(s) {repeated} named more than once")
-    try:
-        reducer_identity = reducer_set_identity(spec, load_mimic_helpers(spec.repo_root))
-    except StatisticError as exc:
-        raise TrainingError(str(exc)) from exc
+    reducer_identity = reducer_set_identity(spec)
 
     statistics = list(spec.statistics)
     requested = None
@@ -1145,10 +1141,7 @@ def run_columns(
     if unknown:
         raise TrainingError(f"{spec.source}: statistic(s) {unknown} are not the spec's")
     if reducer_identity is None:
-        try:
-            reducer_identity = reducer_set_identity(spec, load_mimic_helpers(spec.repo_root))
-        except StatisticError as exc:
-            raise TrainingError(str(exc)) from exc
+        reducer_identity = reducer_set_identity(spec)
     record = read_record(store, key)
     if record is None:
         raise TrainingError(f"{store}: no stored run {key}")

@@ -597,7 +597,7 @@ def confirm_command(
     statistics = [statistic.name for statistic in spec.statistics]
     with StoreLock(store):
         inputs = prepare_inputs(spec, store / INPUTS_HASH_CACHE)
-        spec_identity = reducer_set_identity(spec, inputs.helpers)
+        spec_identity = reducer_set_identity(spec)
         [planned] = plan_runs(
             spec, inputs.template, design, inputs.executable_sha256, inputs.inputs_sha256
         )
@@ -629,7 +629,7 @@ def confirm_command(
         expected = {
             "executable_sha256": box_inputs.executable_sha256,
             "inputs_sha256": box_inputs.inputs_sha256,
-            "reducer_set_identity": reducer_set_identity(box_spec, box_inputs.helpers),
+            "reducer_set_identity": reducer_set_identity(box_spec),
         }
         _refuse_other_confirmation(path, expected)
     report(

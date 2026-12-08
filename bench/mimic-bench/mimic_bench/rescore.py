@@ -551,7 +551,7 @@ def rescore_command(
         training = emulator_training(spec, store, emulator)
         inputs = prepare_inputs(spec, store / INPUTS_HASH_CACHE)
         executable = store_executable(store, inputs)
-        identity = reducer_set_identity(spec, inputs.helpers)
+        identity = reducer_set_identity(spec)
         runs_before = len(stored_run_keys(store))
     value, _ = resolve_substeps(spec, emulator, substeps)
     expected = expected_fields(spec, inputs, value, executable)
