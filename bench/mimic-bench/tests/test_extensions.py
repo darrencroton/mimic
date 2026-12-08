@@ -42,6 +42,21 @@ from common import (  # noqa: E402
     tmp_path,
     write_synthetic_output,
 )
+from fixtures import (  # noqa: E402
+    FRACTION_FILE,
+    RUN,
+    SNAP2,
+    SNAP3,
+    SNAP4,
+    UNITS,
+    VOLUME_PHYS,
+    H,
+    fixture_spec_raw,
+    fraction_statistic,
+    galaxies,
+    raw_mini_spec,
+    write_fixture_root,
+)
 from mimic_bench.builtin_components import register_builtins  # noqa: E402
 from mimic_bench.calibration_spec import CalibrationSpecError, load_calibration_spec  # noqa: E402
 from mimic_bench.code_versions import CODE_VERSIONS, REDUCER_SET, code_digests  # noqa: E402
@@ -75,38 +90,9 @@ from mimic_bench.reduction import (  # noqa: E402
 )
 from mimic_bench.statistics import load_mimic_helpers  # noqa: E402
 from mimic_bench.target_kinds import TableTarget  # noqa: E402
-from test_reduction import (  # noqa: E402
-    RUN,
-    SNAP2,
-    SNAP3,
-    SNAP4,
-    UNITS,
-    VOLUME_PHYS,
-    H,
-    fixture_spec_raw,
-    galaxies,
-    write_fixture_root,
-)
-from test_store import raw_mini_spec  # noqa: E402
-
-FRACTION_FILE = "bench/mimic-bench/tests/extensions/fraction_above.py"
-"""The outside kind's file, relative to the repository root (and to every fixture root)."""
 
 FRACTION_SOURCE = REPO_ROOT / FRACTION_FILE
 """The file itself in this repository."""
-
-
-def fraction_statistic(**changes) -> dict:
-    """A ``fraction_above`` statistic of the galaxies' Type (schema label ``none``) above 0.5."""
-    entry = {
-        "name": "frac",
-        "kind": "fraction_above",
-        "property": "Type",
-        "threshold": 0.5,
-        "snapshots": [4, 3],
-    }
-    entry.update(changes)
-    return entry
 
 
 def with_fraction(raw: dict, **changes) -> dict:

@@ -23,6 +23,19 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import mimic_bench.scoring as scoring_module  # noqa: E402
 from common import write_store_design, write_store_run  # noqa: E402
+from fixtures import (  # noqa: E402
+    ASSUMED,
+    BOOTSTRAP,
+    COLUMNS_FILE,
+    FRACTION_FILE,
+    TABLE_LINEAR,
+    FitCase,
+    analytic_target,
+    fit_raw,
+    fit_spec_raw,
+    fit_statistic,
+    fraction_statistic,
+)
 from mimic_bench.benchmark_base import CONSISTENT, OUTSIDE, SCORE_NOTE  # noqa: E402
 from mimic_bench.calibration_spec import load_calibration_spec  # noqa: E402
 from mimic_bench.component_contracts import (  # noqa: E402
@@ -44,15 +57,6 @@ from mimic_bench.training import (  # noqa: E402
     TrainingError,
     run_columns,
 )
-from test_extensions import FRACTION_FILE, fraction_statistic  # noqa: E402
-from test_fit_definition import BOOTSTRAP, FitCase, fit_spec_raw  # noqa: E402
-from test_target_kinds import (  # noqa: E402
-    ASSUMED,
-    COLUMNS_FILE,
-    analytic_target,
-    fit_raw,
-    fit_statistic,
-)
 
 VOLUME = 1.0e6
 """The mass function's volume the fixture reductions record (Mpc^3)."""
@@ -60,9 +64,6 @@ VOLUME = 1.0e6
 
 EDGES = [9.0, 9.1, 9.2, 9.3]
 """The mass function's stored model edges."""
-
-
-TABLE_LINEAR = {"kind": "table_linear", "column": "sigma_phi"}
 
 
 def spec_raw() -> dict:

@@ -25,19 +25,35 @@ files and the further tables :data:`EXTRA_TABLES`.
 
 import math
 import os
-import shutil
 import sys
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
-import yaml
-
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from common import REPO_ROOT, assert_approx, tmp_path  # noqa: E402
+from fixtures import (  # noqa: E402
+    ASSUMED,
+    COLUMNS_FILE,
+    FRACTION_FILE,
+    ROWLESS_TARGET_SOURCE,
+    TABLE_SUM,
+    TargetCase,
+    analytic_spec_raw,
+    analytic_target,
+    check_raw,
+    check_statistic,
+    fit_raw,
+    fit_statistic,
+    fixture_spec_raw,
+    fraction_statistic,
+    model_run_spec_raw,
+    none_conversion,
+    rows_spec_raw,
+)
 from mimic_bench.calibration_spec import CalibrationSpecError, load_calibration_spec  # noqa: E402
 from mimic_bench.component_contracts import (  # noqa: E402
     OBSERVED_ROWS,
@@ -49,273 +65,11 @@ from mimic_bench.component_contracts import (  # noqa: E402
 from mimic_bench.error_models import AssumedModel  # noqa: E402
 from mimic_bench.extensions import ExtensionError  # noqa: E402
 from mimic_bench.fit_definition import (  # noqa: E402
-    FitDefinitionError,
     call_observed,
     load_check_definition,
     load_fit_definition,
 )
 from mimic_bench.reduction import reducer_set_definition  # noqa: E402
-from test_calibration_spec import MF_NOT_STATED, none_conversion, sidecar  # noqa: E402
-from test_extensions import FRACTION_FILE, fraction_statistic  # noqa: E402
-from test_reduction import fixture_spec_raw, write_fixture_root  # noqa: E402
-
-COLUMNS_FILE = "bench/mimic-bench/tests/extensions/fraction_above_columns.py"
-"""The outside kind's observation-side file, relative to the repository root."""
-
-NUMBER_0 = [("z_min", "number", 0, "false"), ("z_max", "number", 0, "false")]
-"""The redshift interval columns of a snapshot-matched table (h power 0)."""
-
-EXTRA_TABLES = {
-    # A mass function with h powers not stated (so `none` conversions are allowed), its middle
-    # phi zero: a non-positive linear value.
-    "fixmfz": (
-        sidecar(MF_NOT_STATED),
-        "log10_mass,phi,sigma_phi\n9.05,0.02,0.002\n9.15,0.0,0.001\n9.25,0.005,0.0005\n",
-    ),
-    # A log10 mass function with every kind of error column: a symmetric log error, an
-    # asymmetric pair, two summable components and a linear error.
-    "fixlog": (
-        sidecar(
-            [
-                ("log10_mass", "number", "not stated", "true"),
-                ("log10_phi", "number", "not stated", "true"),
-                ("err_log", "number", "not stated", "true"),
-                ("err_up", "number", "not stated", "true"),
-                ("err_low", "number", "not stated", "true"),
-                ("comp_a", "number", "not stated", "true"),
-                ("comp_b", "number", "not stated", "true"),
-                ("sigma_lin", "number", "not stated", "false"),
-            ]
-        ),
-        "log10_mass,log10_phi,err_log,err_up,err_low,comp_a,comp_b,sigma_lin\n"
-        "9.05,-2.0,0.10,0.20,0.15,0.01,0.05,0.001\n"
-        "9.15,-2.2,0.12,0.10,0.30,0.02,0.04,0.002\n"
-        "9.25,-2.5,0.14,0.25,0.25,0.00,0.07,0.003\n",
-    ),
-    # Fractions by redshift row, linear and log10, for the outside kind (snapshots 4 and 3).
-    "fixfrac": (
-        sidecar(
-            [
-                *NUMBER_0,
-                ("frac", "number", 0, "false"),
-                ("err_frac", "number", 0, "false"),
-                ("log_frac", "number", 0, "true"),
-            ]
-        ),
-        "z_min,z_max,frac,err_frac,log_frac\n0.0,0.1,0.3,0.02,-0.5\n0.2,0.3,0.4,0.03,-0.4\n",
-    ),
-    # Individual objects for a binned median with min_count 3: bin [9, 10) holds, in table row
-    # order, y 6.4, 7.0, 6.0, 6.2 (x 9.1, 9.3, 9.5, 9.9; deliberately unsorted, since the bootstrap
-    # draws index the bin's values in that order), bin [10, 11] two objects (x 10.2, 10.6; y 7.5,
-    # 7.7), and x 8.5 (y 5.0) lies outside the edges.
-    "fixobjects": (
-        sidecar(
-            [
-                ("log10_msph", "number", "not stated", "true"),
-                ("log10_mbh", "number", "not stated", "true"),
-            ],
-            table_h="not stated",
-        ),
-        "log10_msph,log10_mbh\n9.1,6.4\n9.3,7.0\n9.5,6.0\n9.9,6.2\n10.2,7.5\n10.6,7.7\n8.5,5.0\n",
-    ),
-    # A density by redshift row with two summable error components, as the Driver table has.
-    "fixdens_err": (
-        sidecar(
-            [
-                *NUMBER_0,
-                ("log10_rho", "number", "not stated", "true"),
-                ("err_a", "number", "not stated", "true"),
-                ("err_b", "number", "not stated", "true"),
-            ],
-            table_h=0.7,
-        ),
-        "z_min,z_max,log10_rho,err_a,err_b\n0.02,0.08,-1.9,0.01,0.07\n0.2,0.3,-1.8,0.00,0.05\n"
-        "0.9,1.1,-1.3,0.02,0.09\n",
-    ),
-    # A density by redshift row whose intervals hold z = 0.25 (snapshot 3) three times (rows 1,
-    # 2, 3, as a compilation of surveys does), with two summable error components; row 5 also
-    # holds it, with an empty err_b.
-    "fixdens_rows": (
-        sidecar(
-            [
-                *NUMBER_0,
-                ("log10_rho", "number", "not stated", "true"),
-                ("err_a", "number", "not stated", "true"),
-                ("err_b", "number", "not stated", "true"),
-            ],
-            table_h=0.7,
-        ),
-        "z_min,z_max,log10_rho,err_a,err_b\n0.02,0.08,-1.9,0.01,0.07\n0.1,0.3,-1.8,0.00,0.05\n"
-        "0.2,0.4,-1.7,0.02,0.04\n0.25,0.5,-1.6,0.03,0.06\n0.9,1.1,-1.3,0.02,0.09\n"
-        "0.2,0.3,-1.75,0.01,\n",
-    ),
-}
-"""Fixture tables beyond test_calibration_spec's: stem -> (sidecar, CSV)."""
-
-ASSUMED = {"kind": "assumed", "sigma": 0.05, "label": "a declared tolerance of 0.05"}
-"""An assumed error model for an analytic target."""
-
-
-def analytic_target(**changes) -> dict:
-    """The ``constant_fraction`` analytic target at 0.25."""
-    target = {
-        "kind": "analytic",
-        "function": "constant_fraction",
-        "params": {"value": 0.25},
-        "label": "a constant fraction",
-        "note": "the control's own constant",
-    }
-    target.update(changes)
-    return target
-
-
-def analytic_spec_raw(**changes) -> dict:
-    """The fixture spec with both ``fraction_above`` files and a ``frac`` statistic (snapshots 4
-    and 3, z = 0 and 0.25) whose target is analytic (statistics[5])."""
-    raw = fixture_spec_raw()
-    raw["extensions"] = [FRACTION_FILE, COLUMNS_FILE]
-    raw["statistics"].append(fraction_statistic(target=analytic_target(**changes)))
-    return raw
-
-
-def model_run_spec_raw(run: str = "ab" * 32, **changes) -> dict:
-    """:func:`analytic_spec_raw` with ``frac``'s target a ``model_run`` of run key ``run``."""
-    raw = analytic_spec_raw()
-    raw["statistics"][5]["target"] = {"kind": "model_run", "run": run, **changes}
-    return raw
-
-
-TABLE_SUM = {"kind": "table_sum", "columns": ["err_a", "err_b"]}
-"""The summed error components of ``fixdens_err`` and ``fixdens_rows``."""
-
-
-def rows_spec_raw(rows=(1, 2, 3), held_back=True, kind=None) -> dict:
-    """The fixture spec with its density ``dens`` (statistics[3]; snapshots 4, 3, 2 at z = 0,
-    0.25, 1) compared with ``fixdens_rows``: snapshot 4 to row 0 (its own window), snapshot 3 to
-    ``rows``, snapshot 2 to row 4; err_a and err_b declared for an error model; held back unless
-    ``held_back`` is False; its target kind ``kind`` when given (the table, the default, else)."""
-    raw = fixture_spec_raw()
-    dens = raw["statistics"][3]
-    dens["held_back"] = held_back
-    target = dens["target"]
-    target.update(table="fixdens_rows", y="log10_rho")
-    target["matches"] = [
-        {"snapshot": 4, "rows": [0], "window": [0.0, 0.08]},
-        {"snapshot": 3, "rows": list(rows)},
-        {"snapshot": 2, "rows": [4]},
-    ]
-    target["columns"] = {
-        "err_a": none_conversion("summable", "log10"),
-        "err_b": none_conversion("summable", "log10"),
-    }
-    if kind is not None:
-        target["kind"] = kind
-    return raw
-
-
-def check_raw(*statistics: dict) -> dict:
-    """A check definition of ``statistics``."""
-    return {"name": "a check", "statistics": list(statistics)}
-
-
-def check_statistic(name: str, error_model: dict, mask: dict, **changes) -> dict:
-    """One check-definition statistic, sigma_disc 0 unless changed."""
-    entry = {"name": name, "sigma_disc": 0, "error_model": error_model, "mask": mask}
-    entry.update(changes)
-    return entry
-
-
-ROWLESS_TARGET_SOURCE = """\
-from mimic_bench.target_kinds import Table
-
-
-class Rowless:
-    \"\"\"The table target kind without the optional observed_rows capability.\"\"\"
-
-    name = "rowless"
-    default = False
-
-    def __init__(self):
-        self._table = Table()
-
-    def provides(self, target):
-        return self._table.provides(target)
-
-    def parse(self, entry, needs, definition, ctx):
-        return self._table.parse(entry, needs, definition, ctx)
-
-    def model_coordinate(self, target, values, ctx):
-        return self._table.model_coordinate(target, values, ctx)
-
-    def observed(self, target, target_columns, error_model):
-        return self._table.observed(target, target_columns, error_model)
-
-
-def register(registry):
-    registry.register_target_kind(Rowless())
-"""
-"""A test target kind: the table kind's ``observed`` and nothing more (no ``observed_rows``)."""
-
-
-def fit_raw(*statistics: dict, cut=3) -> dict:
-    """A fit definition of ``statistics``."""
-    return {"name": "a fit", "statistics": list(statistics), "implausibility_cut": cut}
-
-
-def fit_statistic(name: str, error_model: dict, mask: dict, **changes) -> dict:
-    """One fit-definition statistic, weight 1 and sigma_disc 0 unless changed."""
-    entry = {"name": name, "weight": 1, "sigma_disc": 0, "error_model": error_model, "mask": mask}
-    entry.update(changes)
-    return entry
-
-
-class TargetCase(unittest.TestCase):
-    """test_reduction's fixture repository with both ``fraction_above`` files and
-    :data:`EXTRA_TABLES`; loaders of specs and fit definitions, and refusal assertions."""
-
-    def setUp(self):
-        self.root = tmp_path(self)
-        write_fixture_root(self.root)
-        for relative in (FRACTION_FILE, COLUMNS_FILE):
-            destination = self.root / relative
-            destination.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(REPO_ROOT / relative, destination)
-        for stem, (meta, rows) in EXTRA_TABLES.items():
-            (self.root / "observations" / f"{stem}.yaml").write_text(meta)
-            (self.root / "observations" / f"{stem}.csv").write_text(rows)
-
-    def write(self, raw: dict, name: str) -> Path:
-        path = tmp_path(self) / name
-        path.write_text(yaml.safe_dump(raw, sort_keys=False))
-        return path
-
-    def load(self, raw: dict):
-        return load_calibration_spec(self.write(raw, "spec.yaml"), self.root)
-
-    def fit(self, spec_raw: dict, fit: dict):
-        """Load ``spec_raw``, then the fit definition ``fit`` against it."""
-        return load_fit_definition(self.write(fit, "fit.yaml"), self.load(spec_raw))
-
-    def check(self, spec_raw: dict, check: dict):
-        """Load ``spec_raw``, then the check definition ``check`` against it."""
-        return load_check_definition(self.write(check, "check.yaml"), self.load(spec_raw))
-
-    def assert_fit_refused(self, spec_raw: dict, fit: dict, key: str) -> str:
-        """Assert ``fit`` is refused, naming the fit file first, then ``key``."""
-        spec = self.load(spec_raw)
-        path = self.write(fit, "fit.yaml")
-        with self.assertRaises(FitDefinitionError) as caught:
-            load_fit_definition(path, spec)
-        message = str(caught.exception)
-        self.assertTrue(message.startswith(f"{path}: "), f"file not named first: {message}")
-        self.assertIn(key, message)
-        return message
-
-    def write_extension(self, relative: str, text: str) -> str:
-        path = self.root / relative
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(text)
-        return relative
 
 
 class TestAnalyticTarget(TargetCase):

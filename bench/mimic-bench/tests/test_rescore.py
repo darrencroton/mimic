@@ -61,6 +61,7 @@ from common import (  # noqa: E402
     run_named_set,
     write_proposed_design,
 )
+from fixtures import CRITERION, raw_mini_spec, write_gate_record  # noqa: E402
 from mimic_bench.calibration_spec import load_calibration_spec, with_box  # noqa: E402
 from mimic_bench.fit_definition import load_fit_definition  # noqa: E402
 from mimic_bench.multi_emulator import emulate_command  # noqa: E402
@@ -92,8 +93,6 @@ from mimic_bench.store_inputs import (
     write_lineage,
 )
 from mimic_bench.training import run_columns  # noqa: E402
-from test_store import raw_mini_spec  # noqa: E402
-from test_validation import CRITERION, write_gate_record  # noqa: E402
 
 TABLE_LINEAR = {"kind": "table_linear", "column": "sigma_phi"}
 SIGMA_DISC = 0.1

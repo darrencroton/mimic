@@ -16,6 +16,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import mimic_bench.polish as polish_module  # noqa: E402
 import mimic_bench.searches as searches_module  # noqa: E402
 from common import MALFORMED_ATTEMPTS, malform_record, tmp_path, write_store_run  # noqa: E402
+from fixtures import SUBSTEPS, BenchmarkCase, write_region_directory  # noqa: E402
 from mimic_bench.benchmark import load_region_inputs  # noqa: E402
 from mimic_bench.benchmark_base import BenchmarkError  # noqa: E402
 from mimic_bench.scoring import score, weighted_residuals  # noqa: E402
@@ -30,7 +31,6 @@ from mimic_bench.store import load_record, malformed_record, unreadable_record
 from mimic_bench.store_files import StoreLock
 from mimic_bench.swarm import minimise  # noqa: E402
 from mimic_bench.training import run_columns  # noqa: E402
-from test_benchmark import SUBSTEPS, BenchmarkCase, write_region_directory  # noqa: E402
 
 
 class TestRunSearches(BenchmarkCase):

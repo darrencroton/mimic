@@ -13,12 +13,12 @@ import numpy as np
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
+from fixtures import SUBSTEPS  # noqa: E402
 from mimic_bench.agreement import agreement, null_agreement, start_batch_best  # noqa: E402
 from mimic_bench.benchmark import benchmark_verdict, verdict_line  # noqa: E402
 from mimic_bench.benchmark_base import CONSISTENT, OUTSIDE, POLISH, SWARM  # noqa: E402
 from mimic_bench.posterior import Interval, ParameterSummary, Summary  # noqa: E402
 from mimic_bench.searches import SwarmPoint, SwarmRun  # noqa: E402
-from test_benchmark import SUBSTEPS  # noqa: E402
 
 
 def summary_of(widths: dict) -> Summary:

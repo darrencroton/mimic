@@ -28,6 +28,16 @@ from common import (  # noqa: E402
     fake_mimic_root,
     tmp_path,
 )
+from fixtures import (  # noqa: E402
+    MF_COLUMNS,
+    TEMPLATE,
+    WITNESS_MASS,
+    WITNESS_PHI,
+    WITNESS_SIGMA,
+    good_spec,
+    none_conversion,
+    write_fixture_repository,
+)
 from mimic_bench.calibration_spec import (  # noqa: E402
     HELD_BY_RANGES,
     HELD_NO_SUBSTEPS,
@@ -64,271 +74,11 @@ STORE_SPEC = BENCH_DIR / "tests" / "specs" / "mini-store-test.yaml"
 H = 0.73
 """The fixture simulation's hubble_h."""
 
-TEMPLATE = """\
-model:
-  name: fixmodel
-simulation:
-  name: fixsim
-modules:
-  parameters:
-    Alpha: 0.05
-    Beta: 3.0
-    Gamma: 0.0
-    Mode: 2
-    Label: some text
-"""
-"""The fixture run-file template: three ranged parameters and two switches."""
-
-RANGES = """\
-parameters:
-  - name: Alpha
-    description: An efficiency
-    range: [0.01, 0.25]
-    scale: log
-    searched: true
-    reason: searched in the fixture
-  - name: Beta
-    description: A factor held fixed
-    range: [0.6, 10.0]
-    scale: log
-    searched: false
-    reason: held in the fixture
-  - name: Gamma
-    description: A fraction
-    range: [0.0, 0.6]
-    scale: linear
-    searched: true
-    reason: searched in the fixture
-"""
-"""The fixture package's parameter ranges: Alpha and Gamma searched."""
-
-SIMULATION_INFO = """\
-input:
-  first_file: 0
-  last_file: 7
-  tree_name: trees_063
-  tree_type: lhalo_binary
-  simulation_dir: simulations/fixsim/snapshots
-  snapshot_list_file: simulations/fixsim/fixsim.a_list
-simulation:
-  cosmology:
-    omega_matter: 0.25
-    omega_lambda: 0.75
-    hubble_h: 0.73
-  box_size:
-    value: 62.5
-    units: Mpc/h
-    h_convention: carried
-"""
-"""The fixture simulation: eight tree files of a 62.5 Mpc/h box at h = 0.73."""
-
-A_LIST = "0.25\n0.4\n0.5\n0.8\n1.0\n"
-"""Snapshots 0-4 at z = 1/a - 1 = 3, 1.5, 1, 0.25 and 0."""
-
 REDSHIFTS = {0: 3.0, 1: 1.5, 2: 1.0, 3: 0.25, 4: 0.0}
 """The fixture snapshots' redshifts, worked out by hand from :data:`A_LIST`."""
 
 
-def sidecar(columns: list[tuple[str, str, object, object]], table_h: object = 1) -> str:
-    """A sidecar in the observations schema; each column is ``(name, kind, h_power, log)``."""
-    lines = [
-        "quantity: a fixture",
-        "paper: none",
-        "source: the test",
-        "redshift: not stated",
-        "columns:",
-    ]
-    for name, kind, h_power, log in columns:
-        lines.append(
-            f"  - {{name: {name}, kind: {kind}, units: none, h_power: {h_power}, log: {log}}}"
-        )
-    lines += [f"table_h: {table_h}", "imf: not stated", "errors: not stated"]
-    lines.append('checked: "not checked: a fixture"')
-    return "\n".join(lines) + "\n"
-
-
-MF_COLUMNS = [("log10_mass", "number", -2, "true"), ("phi", "number", 3, "false")]
 MF_COLUMNS.append(("sigma_phi", "number", 3, "false"))
-MF_ROWS = "log10_mass,phi,sigma_phi\n9.05,0.02,0.002\n9.15,0.01,0.001\n9.25,0.005,0.0005\n"
-MF_NOT_STATED = [(name, kind, "not stated", log) for name, kind, _, log in MF_COLUMNS]
-
-TABLES = {
-    # A mass function with numeric sidecar h powers, as Baldry's: centres 9.05, 9.15, 9.25.
-    "fixmf": (sidecar(MF_COLUMNS), MF_ROWS),
-    # The same values with every h power "not stated", so only a witness can catch an h slip.
-    "fixmf_ns": (sidecar(MF_NOT_STATED), MF_ROWS),
-    # Two samples labelled by z_low, rows in descending mass, unevenly spaced (0.098, 0.099 dex).
-    "fixmulti": (
-        sidecar(
-            [
-                ("z_low", "number", 0, "false"),
-                ("log10_mass", "number", "not stated", "not stated"),
-                ("log10_phi", "number", "not stated", "true"),
-            ],
-            table_h=0.7,
-        ),
-        "z_low,log10_mass,log10_phi\n1.0,10.197,-3.0\n1.0,10.098,-2.8\n1.0,10.0,-2.6\n"
-        "2.0,11.0,-4.0\n2.0,10.9,-3.8\n",
-    ),
-    # A density by redshift row, as Driver's.
-    "fixdensity": (
-        sidecar(
-            [
-                ("z_min", "number", 0, "false"),
-                ("z_max", "number", 0, "false"),
-                ("log10_sfrd", "number", "not stated", "true"),
-            ],
-            table_h=0.7,
-        ),
-        "z_min,z_max,log10_sfrd\n0.02,0.08,-1.9\n0.2,0.3,-1.8\n0.9,1.1,-1.3\n1.4,1.6,-1.2\n",
-    ),
-    # Individual galaxies for a binned median.
-    "fixmedian": (
-        sidecar(
-            [
-                ("log10_msph", "number", "not stated", "true"),
-                ("log10_mbh", "number", "not stated", "true"),
-            ],
-            table_h="not stated",
-        ),
-        "log10_msph,log10_mbh\n9.5,6.5\n10.5,7.5\n",
-    ),
-}
-"""The fixture observation tables: stem -> (sidecar, CSV)."""
-
-# Witness values of fixmf row 1, worked out here rather than by the conversion functions:
-# log10 M + h_power x log10(h / table_h) + imf_shift = 9.15 - 2 log10(0.73) - 0.26, and
-# phi x (h / table_h)^3 = 0.01 x 0.73^3 = 0.00389017, sigma 0.001 x 0.73^3 = 0.000389017.
-WITNESS_MASS = 9.15 - 2.0 * math.log10(0.73) - 0.26
-WITNESS_PHI = 0.01 * 0.389017
-WITNESS_SIGMA = 0.001 * 0.389017
-
-
-def none_conversion(note: str = "not converted in the fixture", scale: str | None = None) -> dict:
-    """A ``none`` conversion with its note, and its ``scale`` when given (a value or error column
-    needs one; the coordinate ``x`` takes none)."""
-    conversion = {"function": "none", "note": note}
-    if scale is not None:
-        conversion["scale"] = scale
-    return conversion
-
-
-def good_spec() -> dict:
-    """The known-good fixture spec, as the mapping its YAML holds."""
-    return {
-        "model": "fixmodel",
-        "simulation": "fixsim",
-        "template": "models/fixmodel/input/run.yaml",
-        "box": {"first_file": 0, "last_file": 3},
-        "substeps": {"range": [10, 50], "scale": "log"},
-        "parameters": {
-            "from_metadata": True,
-            "overrides": [{"name": "Alpha", "range": [0.02, 0.2]}],
-        },
-        "inert_control": {"name": "Inert", "range": [0.1, 10], "scale": "log"},
-        "switches": {"Mode": 2, "Label": "some text"},
-        "statistics": [
-            {
-                "name": "mf",
-                "kind": "mass_function",
-                "property": "MassField",
-                "snapshots": [4],
-                "bins": {"edges": [9.0, 9.1, 9.2, 9.3]},
-                "target": {
-                    "table": "fixmf",
-                    "x": "log10_mass",
-                    "y": "phi",
-                    "err": "sigma_phi",
-                    "comparison_window": [0.0, 0.2],
-                    "conversion": {
-                        "x": {
-                            "function": "convert_log_mass",
-                            "h_power": -2,
-                            "table_h": 1,
-                            "imf_shift_dex": -0.26,
-                        },
-                        "y": {"function": "convert_density", "h_power": 3},
-                        "err": {"function": "convert_density", "h_power": 3, "table_h": 1},
-                    },
-                    "witnesses": [
-                        {"row": 1, "column": "log10_mass", "expected": WITNESS_MASS},
-                        {"row": 1, "column": "phi", "expected": WITNESS_PHI},
-                        {"row": 1, "column": "sigma_phi", "expected": WITNESS_SIGMA},
-                    ],
-                },
-            },
-            {
-                "name": "multi",
-                "kind": "mass_function",
-                "property": "MassField",
-                "snapshots": [2],
-                # Centres 10.0, 10.098, 10.197 (sorted): mirrored ends 10.0 - 0.049 and
-                # 10.197 + 0.0495, midpoints 10.049 and 10.1475.
-                "bins": {"edges": [9.951, 10.049, 10.1475, 10.2465]},
-                "target": {
-                    "table": "fixmulti",
-                    "label_column": "z_low",
-                    "label": 1.0,
-                    "x": "log10_mass",
-                    "y": "log10_phi",
-                    "comparison_window": [0.9, 1.1],
-                    "conversion": {"x": none_conversion(), "y": none_conversion(scale="log10")},
-                },
-            },
-            {
-                "name": "median",
-                "kind": "binned_median",
-                "x_property": "XField",
-                "y_property": "YField",
-                "snapshots": [4],
-                "bins": {"edges": [9.0, 10.0, 11.0]},
-                "min_count": 2,
-                "target": {
-                    "table": "fixmedian",
-                    "x": "log10_msph",
-                    "y": "log10_mbh",
-                    "comparison_window": [0.0, 0.1],
-                    "conversion": {"x": none_conversion(), "y": none_conversion(scale="log10")},
-                },
-            },
-            {
-                "name": "dens",
-                "kind": "density",
-                "property": "RateField",
-                "snapshots": [4, 3, 2],
-                "target": {
-                    "table": "fixdensity",
-                    "y": "log10_sfrd",
-                    "comparison_window": [0.0, 2.0],
-                    "matches": [
-                        {"snapshot": 4, "rows": [0], "window": [0.0, 0.08]},
-                        {"snapshot": 3, "rows": [1]},
-                        {"snapshot": 2, "rows": [2]},
-                    ],
-                    "conversion": {"y": none_conversion("h power not stated", "log10")},
-                },
-            },
-        ],
-        "design": {"seed": 7, "sets": [{"name": "a", "size": 4}, {"name": "b", "size": 2}]},
-        "store": "store",
-    }
-
-
-def write_fixture_repository(root: Path) -> None:
-    """Write the fixture model package, simulation and observation tables under ``root``."""
-    package = root / "models" / "fixmodel"
-    (package / "input").mkdir(parents=True)
-    (package / "input" / "run.yaml").write_text(TEMPLATE)
-    (package / "parameter_ranges.yaml").write_text(RANGES)
-    simulation = root / "simulations" / "fixsim"
-    simulation.mkdir(parents=True)
-    (simulation / "simulation_info.yaml").write_text(SIMULATION_INFO)
-    (simulation / "fixsim.a_list").write_text(A_LIST)
-    observations = root / "observations"
-    observations.mkdir()
-    for stem, (meta, rows) in TABLES.items():
-        (observations / f"{stem}.yaml").write_text(meta)
-        (observations / f"{stem}.csv").write_text(rows)
 
 
 class LoaderCase(unittest.TestCase):

@@ -25,7 +25,6 @@ number followed by a tag, every tag resolved by the Sources table, every listed 
 its path from the store with its recorded SHA-256, no listed file uncited, tags unique).
 """
 
-import contextlib
 import hashlib
 import io
 import json
@@ -48,23 +47,15 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import mimic_bench.benchmark as benchmark_module  # noqa: E402
 import mimic_bench.benchmark_base as base_module  # noqa: E402
 import mimic_bench.check as check_module  # noqa: E402
-import mimic_bench.cli as cli  # noqa: E402
 import mimic_bench.confirm as confirm_module  # noqa: E402
 import mimic_bench.posterior as posterior_module  # noqa: E402
 import mimic_bench.report as report_module  # noqa: E402
 from common import (  # noqa: E402
-    FAKE_MIMIC_RUNS,
-    fake_calibration_mimic_script,
-    fake_mimic_root,
-    in_process_mimic,
-    process_tmp_path,
-    run_named_set,
     tmp_path,
-    write_proposed_design,
 )
+from fixtures import CHECK, FIXTURE_DESCRIPTION, FIXTURE_REASON, NUMBER, ReportCase  # noqa: E402
 from mimic_bench.calibration_spec import load_calibration_spec  # noqa: E402
 from mimic_bench.fit_definition import load_fit_definition  # noqa: E402
-from mimic_bench.multi_emulator import emulate_command  # noqa: E402
 from mimic_bench.report import (  # noqa: E402
     NOT_FINITE,
     _format,
@@ -73,49 +64,8 @@ from mimic_bench.report import (  # noqa: E402
     shipped_cdf,
 )
 from mimic_bench.store_files import LOCK_NAME, StoreLock  # noqa: E402
-from test_store import raw_mini_spec  # noqa: E402
-
-FIXTURE_DESCRIPTION = "fixture description of {name}"
-FIXTURE_REASON = "fixture reason for {name}, from the test's own ranges file"
-
-SAVED_EMULATOR = re.compile(r"emulator ([0-9a-f]{64}) \(")
 
 TAG = re.compile(r"\[([a-z][a-z0-9.-]*)\]")
-
-NUMBER = re.compile(r"(?<![\w.\-+])[-+]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[-+]?\d+)?")
-"""A number as the report writes one (``_format``: an integer, or ``%.6g``)."""
-
-
-def fit_of(sigma_disc: float = 100.0) -> dict:
-    return {
-        "name": "report fit",
-        "statistics": [
-            {
-                "name": "smf_z0",
-                "weight": 1,
-                "sigma_disc": sigma_disc,
-                "error_model": {"kind": "table_linear", "column": "sigma_phi"},
-                "mask": {"centres": [9.55, 10.05]},
-            }
-        ],
-        "implausibility_cut": 3,
-    }
-
-
-CHECK = {
-    "name": "report check",
-    "statistics": [
-        {
-            "name": "sfrd",
-            "sigma_disc": 0,
-            "error_model": {
-                "kind": "table_sum",
-                "columns": ["err_sum_1", "err_sum_2", "err_sum_3"],
-            },
-            "mask": {"snapshots": [63, 58]},
-        }
-    ],
-}
 
 
 def untraced(markdown: str, free_text=()) -> list[str]:
@@ -144,201 +94,6 @@ def sources_of(markdown: str) -> dict:
 def cell(value, tag: str) -> str:
     """A number as the report cites it."""
     return f"{_format(value)} [{tag}]"
-
-
-_BUILT: dict = {}
-"""The fixture's attributes, built by the first :class:`ReportCase` subclass and shared."""
-
-
-class ReportCase(unittest.TestCase):
-    """The stored outputs of the module docstring, made once per test process (``test_compare``
-    and ``test_predict`` share them), and the report of them all."""
-
-    @classmethod
-    def setUpClass(cls):
-        if not _BUILT:
-            before = set(vars(cls))
-            with in_process_mimic():
-                cls.build()
-            _BUILT.update({k: v for k, v in vars(cls).items() if k not in before})
-        for name, value in _BUILT.items():
-            setattr(cls, name, value)
-
-    @classmethod
-    def build(cls):
-        cls.base = process_tmp_path()
-        raw = raw_mini_spec()
-        raw["store"] = str(cls.base / "store")
-        raw["box"] = {"first_file": 0, "last_file": 3}
-        sfrd = raw["statistics"][1]
-        sfrd["held_back"] = True
-        sfrd["target"]["matches"][0] = {"snapshot": 63, "rows": [0, 1], "window": [0.0, 0.14]}
-        cls.spec_path = cls.base / "spec.yaml"
-        cls.spec_path.write_text(yaml.safe_dump(raw, sort_keys=False))
-        cls.root = fake_mimic_root(
-            cls.base, fake_calibration_mimic_script(), calibration_spec=cls.spec_path
-        )
-        ranges_path = cls.root / "models" / "sage16" / "parameter_ranges.yaml"
-        ranges = yaml.safe_load(ranges_path.read_text())
-        for entry in ranges["parameters"]:
-            entry["description"] = FIXTURE_DESCRIPTION.format(name=entry["name"])
-            entry["reason"] = FIXTURE_REASON.format(name=entry["name"])
-        ranges_path.write_text(yaml.safe_dump(ranges, sort_keys=False))
-        cls.spec = spec = load_calibration_spec(cls.spec_path, cls.root)
-        cls.store = spec.store
-        rng = np.random.default_rng(3)
-        write_proposed_design(
-            spec, "train", [[*rng.random(13).tolist(), u] for u in rng.random(16)]
-        )
-        assert run_named_set(spec, "train", workers=4, report=lambda _: None).status == 0
-        lines = []
-        assert (
-            emulate_command(cls.spec_path, cls.root, ["train"], restarts=0, report=lines.append)
-            == 0
-        ), lines
-        cls.emulator = next(m.group(1) for m in map(SAVED_EMULATOR.match, lines) if m)
-        cls.fit_path = cls.base / "fit.yaml"
-        cls.fit_path.write_text(yaml.safe_dump(fit_of(), sort_keys=False))
-        cls.other_fit_path = cls.base / "other-fit.yaml"
-        cls.other_fit_path.write_text(yaml.safe_dump(fit_of(50.0), sort_keys=False))
-        check_path = cls.base / "check.yaml"
-        check_path.write_text(yaml.safe_dump(CHECK, sort_keys=False))
-        spec_fit = ["--spec", str(cls.spec_path), "--fit", str(cls.fit_path)]
-        cls.command(
-            "region",
-            *spec_fit,
-            "--emulator",
-            cls.emulator,
-            "--n",
-            "256",
-            "--posterior",
-            "--ess",
-            "20",
-            "--min-draws",
-            "400",
-            "--max-steps",
-            "60",
-        )
-        cls.command(
-            "sensitivity",
-            "--spec",
-            str(cls.spec_path),
-            "--emulator",
-            cls.emulator,
-            "--n",
-            "64",
-            "--draws",
-            "2",
-        )
-        [cls.region] = sorted((cls.store / "regions").iterdir())
-        cls.command(
-            "benchmark",
-            *spec_fit,
-            "--emulator",
-            cls.emulator,
-            "--region",
-            str(cls.region),
-            "--size",
-            "2",
-            "--generations",
-            "1",
-            "--starts",
-            "1",
-            "--polish-max-iterations",
-            "1",
-            "--workers",
-            "4",
-        )
-        [cls.benchmark] = sorted((cls.store / "benchmarks").glob("*/benchmark.json"))
-        cls.command(
-            "check",
-            "--spec",
-            str(cls.spec_path),
-            "--check",
-            str(check_path),
-            "--benchmark",
-            str(cls.benchmark),
-        )
-        cls.command(
-            "confirm",
-            "--spec",
-            str(cls.spec_path),
-            "--fit",
-            str(cls.fit_path),
-            "--benchmark",
-            str(cls.benchmark),
-            "--box",
-            "0,7",
-        )
-        [cls.check] = sorted((cls.store / "checks").glob("*/check.json"))
-        [cls.confirm] = sorted((cls.store / "benchmarks").glob("*/confirm-*.json"))
-        [cls.sensitivity] = sorted((cls.store / "emulators").glob("*/sensitivity-*.json"))
-        cls.runs_before = cls.runs_logged()
-        cls.store_before = cls.store_digest()
-        cls.out = cls.base / "report"
-        cls.status, cls.stdout, cls.stderr = cls.report_main(cls.out, *cls.every_input())
-        cls.markdown = (cls.out / "report.md").read_text()
-
-    @classmethod
-    def command(cls, *argv):
-        status, out, err = cls.main(*argv)
-        assert status == 0, (argv[0], out, err)
-
-    @classmethod
-    def main(cls, *argv):
-        out, err = io.StringIO(), io.StringIO()
-        with mock.patch.object(cli, "REPO_ROOT", cls.root):
-            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-                status = cli.main(list(argv))
-        return status, out.getvalue(), err.getvalue()
-
-    @classmethod
-    def every_input(cls) -> list:
-        return [
-            "--region",
-            str(cls.region),
-            "--sensitivity",
-            str(cls.sensitivity),
-            "--benchmark",
-            str(cls.benchmark),
-            "--check",
-            str(cls.check),
-            "--confirm",
-            str(cls.confirm),
-        ]
-
-    @classmethod
-    def report_main(cls, out, *arguments, fit=None):
-        return cls.main(
-            "report",
-            "--spec",
-            str(cls.spec_path),
-            "--fit",
-            str(fit or cls.fit_path),
-            "--out",
-            str(out),
-            *arguments,
-        )
-
-    @classmethod
-    def runs_logged(cls) -> int:
-        path = cls.root / FAKE_MIMIC_RUNS
-        return len(path.read_text().splitlines()) if path.exists() else 0
-
-    @classmethod
-    def store_digest(cls) -> dict:
-        """Every file under the store with its SHA-256."""
-        return {
-            str(path.relative_to(cls.store)): hashlib.sha256(path.read_bytes()).hexdigest()
-            for path in sorted(cls.store.rglob("*"))
-            if path.is_file()
-        }
-
-    def json_of(self, path: Path) -> dict:
-        return json.loads(Path(path).read_text())
-
-    def free_text(self) -> list:
-        return [text for p in self.spec.parameters.searched for text in (p.description, p.reason)]
 
 
 class TestKnownGood(ReportCase):

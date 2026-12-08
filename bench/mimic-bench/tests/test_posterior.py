@@ -1,6 +1,6 @@
 """The posterior: likelihood, prior, stretch sampler, effective sample size, summaries, command.
 
-The functions are shown on test_region's synthetic emulators (:class:`test_region.FakeEmulator`,
+The functions are shown on test_region's synthetic emulators (:class:`fixtures.FakeEmulator`,
 exact means and variances) over test_target_kinds' analytic fixture spec (searched Alpha, log on
 [0.02, 0.2], and Gamma, linear on [0, 0.6]; SubSteps a range [10, 50]; the inert coordinate):
 
@@ -68,8 +68,29 @@ import mimic_bench.cli as cli  # noqa: E402
 import mimic_bench.posterior as posterior_module  # noqa: E402
 import mimic_bench.region as region_module  # noqa: E402
 import mimic_bench.report as report_module  # noqa: E402
-import test_region  # noqa: E402
 from common import assert_approx  # noqa: E402
+from fixtures import (  # noqa: E402
+    C0,
+    C1,
+    C2,
+    HAND_V,
+    HAND_X,
+    POINT,
+    RADIUS,
+    U_SUBSTEPS_20,
+    UNREADABLE,
+    AnalyticCase,
+    BenchmarkCase,
+    FakeEmulator,
+    HandWorkedCase,
+    Refused,
+    RegionCommandCase,
+    column,
+    disc_mean,
+    training,
+    wide_fit,
+    write_row,
+)
 from mimic_bench.calibration_spec import load_calibration_spec  # noqa: E402
 from mimic_bench.component_contracts import ObservedColumn  # noqa: E402
 from mimic_bench.fit_definition import (  # noqa: E402
@@ -142,27 +163,6 @@ from mimic_bench.region import (  # noqa: E402
     usable_columns,
 )
 from mimic_bench.store_files import StoreLock  # noqa: E402
-from test_benchmark import BenchmarkCase  # noqa: E402
-from test_region import (  # noqa: E402
-    C0,
-    C1,
-    C2,
-    HAND_V,
-    HAND_X,
-    POINT,
-    RADIUS,
-    U_SUBSTEPS_20,
-    UNREADABLE,
-    AnalyticCase,
-    FakeEmulator,
-    Refused,
-    RegionCommandCase,
-    column,
-    disc_mean,
-    training,
-    wide_fit,
-    write_row,
-)
 
 FLOOR = 1e-10
 """Every synthetic training run's noise variance: S = 1 + 1e-10 when var_emu is 1."""
@@ -319,7 +319,7 @@ class TestOneSidedLikelihood(AnalyticCase):
 
 class TestTermsHandWorked(unittest.TestCase):
     """:func:`posterior._terms`'s second-largest ``I`` on test_region's hand-worked case, built by
-    :class:`test_region.TestHandWorked`'s own fixture (its setUp: the :class:`FakeEmulator`, the
+    :class:`HandWorkedCase`'s own fixture (its setUp: the :class:`FakeEmulator`, the
     training data, and its ``fit_of``), the noise lookup and usable columns built from them as
     :func:`log_likelihood` builds them. At POINT, as TestHandWorked works it out:
 
@@ -331,7 +331,7 @@ class TestTermsHandWorked(unittest.TestCase):
     sqrt(0.15). Without c0's nugget 0.01 it would be 1 / sqrt(0.14) = 2.6726124."""
 
     def setUp(self):
-        case = test_region.TestHandWorked("test_known_good_every_term_and_the_nearest_run")
+        case = HandWorkedCase()
         case.setUp()
         self.addCleanup(case.doCleanups)
         fit_ = case.fit_of(C0, C1, C2)
@@ -2295,7 +2295,7 @@ class TestReadPosterior(BenchmarkCase):
     def copy(self, index: int, change) -> Path:
         """A copy of the fixture's region directory whose posterior is changed by ``change`` (a
         function of the document and the stored chain that may return a new chain, whose SHA-256
-        the document then records, or what :func:`test_region.write_row` writes instead)."""
+        the document then records, or what :func:`fixtures.write_row` writes instead)."""
         directory = self.base / f"case-{index}"
         shutil.copytree(self.region, directory)
         path = directory / POSTERIOR_JSON

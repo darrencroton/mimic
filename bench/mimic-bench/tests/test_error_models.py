@@ -19,18 +19,21 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from common import assert_approx  # noqa: E402
-from mimic_bench.extensions import ExtensionError  # noqa: E402
-from mimic_bench.fit_definition import load_fit_definition  # noqa: E402
-from test_calibration_spec import MF_NOT_STATED, none_conversion, sidecar  # noqa: E402
-from test_extensions import FRACTION_FILE, fraction_statistic  # noqa: E402
-from test_reduction import fixture_spec_raw  # noqa: E402
-from test_target_kinds import (  # noqa: E402
+from fixtures import (  # noqa: E402
     COLUMNS_FILE,
+    FRACTION_FILE,
+    MF_NOT_STATED,
     TargetCase,
     analytic_spec_raw,
     fit_raw,
     fit_statistic,
+    fixture_spec_raw,
+    fraction_statistic,
+    none_conversion,
+    sidecar,
 )
+from mimic_bench.extensions import ExtensionError  # noqa: E402
+from mimic_bench.fit_definition import load_fit_definition  # noqa: E402
 
 LN10 = math.log(10.0)
 """ln 10 = 2.302585092994046."""

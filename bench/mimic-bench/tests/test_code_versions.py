@@ -55,6 +55,7 @@ from common import (  # noqa: E402
     fake_mimic_root,
     tmp_path,
 )
+from fixtures import HandStoreCase, fit_spec_raw, good_fit  # noqa: E402
 from mimic_bench.calibration_spec import load_calibration_spec  # noqa: E402
 from mimic_bench.code_versions import (  # noqa: E402
     CODE_TABLE,
@@ -71,8 +72,6 @@ from mimic_bench.reduction import read_run_info, reduce_run, reducer_set_identit
 from mimic_bench.scoring import scoring_code_sha256  # noqa: E402
 from mimic_bench.statistics import load_mimic_helpers  # noqa: E402
 from mimic_bench.training import column_id, training_identity  # noqa: E402
-from test_fit_definition import fit_spec_raw, good_fit  # noqa: E402
-from test_training import StoreCase  # noqa: E402
 
 SPECS = BENCH_DIR / "specs"
 SAGE16_SPEC = SPECS / "sage16-calibration.yaml"
@@ -413,7 +412,7 @@ class TestTable(unittest.TestCase):
         self.assertIsNone(fingerprint_failure(row, root))
 
 
-class TestGoldenOutputs(StoreCase):
+class TestGoldenOutputs(HandStoreCase):
     """What each identity's code computes on fixed fixtures, pinned per code version.
 
     The reducer set: :func:`reduce_run` of a fake-Mimic run of a fixed run file under the test

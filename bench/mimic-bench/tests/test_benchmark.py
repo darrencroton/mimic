@@ -36,23 +36,28 @@ import mimic_bench.region as region_module  # noqa: E402
 import mimic_bench.scoring as scoring_module  # noqa: E402
 import mimic_bench.search as search_module  # noqa: E402
 import mimic_bench.searches as searches_module  # noqa: E402
-import test_store  # noqa: E402
 from common import (  # noqa: E402
     BENCH_DIR,
     FAKE_MIMIC_MODE,
-    FAKE_MIMIC_RUNS,
     assert_approx,
     class_tmp_path,
-    fake_calibration_mimic_script,
-    fake_mimic_root,
-    in_process_mimic,
     rebuild_fake_mimic,
     require_mimic_executable,
     run_named_set,
     save_fixture_emulator,
     summary_lines,
-    tmp_path,
     write_proposed_design,
+)
+from fixtures import (  # noqa: E402
+    BOX,
+    CRITERION,
+    SUBSTEPS,
+    BenchmarkCase,
+    mini_fit,
+    probe_mimic,
+    raw_mini_spec,
+    write_gate_record,
+    write_region_directory,
 )
 from mimic_bench.adopt import adopt_command  # noqa: E402
 from mimic_bench.benchmark import load_region_inputs  # noqa: E402
@@ -67,7 +72,7 @@ from mimic_bench.benchmark_base import (  # noqa: E402
 from mimic_bench.calibration_spec import load_calibration_spec  # noqa: E402
 from mimic_bench.fit_definition import load_fit_definition  # noqa: E402
 from mimic_bench.polish import TRR_STOP_REASONS  # noqa: E402
-from mimic_bench.posterior import Draws, classify, sampled_parameters, summarise  # noqa: E402
+from mimic_bench.posterior import Draws, classify, summarise  # noqa: E402
 from mimic_bench.provenance import sha256_bytes  # noqa: E402
 from mimic_bench.reduction import reducer_set_identity  # noqa: E402
 from mimic_bench.scoring import weighted_residuals  # noqa: E402
@@ -87,276 +92,8 @@ from mimic_bench.store_files import LOCK_NAME, StoreLock
 from mimic_bench.store_inputs import Lineage, write_lineage
 from mimic_bench.training import run_columns  # noqa: E402
 from mimic_bench.validation import emulator_gate  # noqa: E402
-from test_scoring import TABLE_LINEAR  # noqa: E402
-from test_store import raw_mini_spec  # noqa: E402
-from test_validation import CRITERION, write_gate_record  # noqa: E402
 
 # The command, end to end.
-
-SUBSTEPS = 14
-"""The region's SubSteps value (the test spec's range is [10, 20])."""
-
-
-BOX = (0.3, 0.7)
-"""Every searched parameter's unit range in the fixture region."""
-
-
-def mini_fit() -> dict:
-    """A fit definition on the test spec: smf_z0 at two bins of Baldry et al.'s table."""
-    return {
-        "name": "mini fit",
-        "statistics": [
-            {
-                "name": "smf_z0",
-                "weight": 1,
-                "sigma_disc": 0.1,
-                "error_model": TABLE_LINEAR,
-                "mask": {"centres": [9.55, 10.05]},
-            }
-        ],
-        "implausibility_cut": 3,
-    }
-
-
-def write_region_directory(
-    directory: Path,
-    spec,
-    fit,
-    emulator: str,
-    *,
-    empty: bool = False,
-    seed: int = 0,
-    substeps: int = SUBSTEPS,
-    changes: dict | None = None,
-    free: int | None = None,
-    chain: np.ndarray | None = None,
-    thinning: int = 1,
-    levels: tuple[float, ...] = (0.68, 0.9, 0.9974),
-) -> Path:
-    """A region directory with the fields ``region --posterior`` writes and the benchmark reads:
-    ``region.json`` (the spec file's SHA-256 and current reducer-set identity, SubSteps
-    ``substeps``, each parameter's unit range :data:`BOX`, or none when ``empty``; with ``free``,
-    only the first ``free`` parameters' ranges are :data:`BOX` and every other one is the single
-    value [0.5, 0.5], a width that only shapes this record, since a search covers the whole unit
-    cube; ``changes`` replaces top-level fields), ``posterior-draws.npz`` (``chain`` stored every
-    ``thinning``-th step; by default a chain of 50 steps x 8 walkers uniform in the box, then the
-    inert coordinate's column uniform on [0, 1], drawn after the searched columns so those are the
-    same as without it) and ``posterior.json`` (format 2, recording the region's identities and
-    SHA-256, the draws' SHA-256, the searched parameters, the inert coordinate's name and column and
-    the summary of the whole ``chain`` at ``levels``)."""
-    names = [parameter.name for parameter in spec.parameters.searched]
-    identity = reducer_set_identity(spec, load_mimic_helpers(spec.repo_root))
-    ranges = None
-    if not empty:
-        ranges = [
-            {
-                "name": name,
-                "scale": "linear",
-                "unit": list(BOX) if free is None or index < free else [0.5, 0.5],
-            }
-            for index, name in enumerate(names)
-        ]
-    region = {
-        "format_version": 1,
-        "fit_definition": {"identity": fit.identity},
-        "emulator": emulator,
-        "searched": names,
-        "settings": {"n": 256, "seed": seed, "substeps": substeps, "inert": 0.5},
-        "spec": {"source": str(spec.source), "sha256": sha256_bytes(spec.source.read_bytes())},
-        "reducer_set_identity": identity,
-        "training": {"identity": "1" * 64, "sets": ["fixture"]},
-        "volume": {
-            "fraction": 0.0 if empty else 0.1,
-            "interval": [0.0, 0.2],
-            "non_implausible": 0 if empty else 26,
-            "sample": 256,
-        },
-        "ranges": ranges,
-        **(changes or {}),
-    }
-    directory.mkdir(parents=True, exist_ok=True)
-    region_bytes = (json.dumps(region, indent=2) + "\n").encode()
-    (directory / "region.json").write_bytes(region_bytes)
-    if chain is None:
-        low, high = (0.0, 1.0) if empty else BOX
-        rng = np.random.default_rng(seed)
-        searched = rng.uniform(low, high, size=(50, 8, len(names)))
-        chain = np.concatenate([searched, rng.uniform(0.0, 1.0, size=(50, 8, 1))], axis=2)
-    buffer = io.BytesIO()
-    np.savez(buffer, chain=chain[::thinning])
-    (directory / "posterior-draws.npz").write_bytes(buffer.getvalue())
-    levels = list(levels)
-    summary = summarise(Draws(chain, sampled_parameters(spec), None, inert=True), levels)
-    posterior = {
-        "format_version": 2,
-        "spec": region["spec"],
-        "reducer_set_identity": region["reducer_set_identity"],
-        "fit_definition": region["fit_definition"],
-        "searched": names,
-        "inert": {"name": spec.inert_control.name, "column": len(names)},
-        "region": {"file": str(directory / "region.json"), "sha256": sha256_bytes(region_bytes)},
-        "npz": {"file": "posterior-draws.npz", "sha256": sha256_bytes(buffer.getvalue())},
-        "levels": levels,
-        "settings": {"walkers": 8},
-        "convergence": {"converged": True, "draws_short": False, "shortfall": []},
-        "summary": summary.as_json(),
-    }
-    (directory / "posterior.json").write_text(json.dumps(posterior, indent=2) + "\n")
-    return directory
-
-
-def hold_all_but_first(ranges_path: Path, count: int) -> None:
-    """Rewrite a ``parameter_ranges.yaml`` so only its first ``count`` searched parameters stay
-    searched; the others are held at the run file's value."""
-    seen = []
-
-    def keep(match):
-        seen.append(match)
-        return match.group(0) if len(seen) <= count else "searched: false"
-
-    ranges_path.write_text(re.sub(r"searched: true", keep, ranges_path.read_text()))
-
-
-class BenchmarkCase(unittest.TestCase):
-    """A fake Mimic root with the test spec, a fixture emulator, a fit and a region directory.
-
-    The fake ``./mimic`` runs in-process (:func:`common.in_process_mimic`): these classes launch it
-    hundreds of times.
-
-    The fixture emulator records training set ``fixture`` with training identity
-    :data:`FIXTURE_TRAINING` and is fitted to analytic functions, so no stored run gives it
-    training data: the training identity its sets give now under the current code (what
-    :func:`mimic_bench.region.emulator_training` reads) is simulated, as
-    ``self.current_training`` (the recorded one unless a test changes it, to simulate a stale
-    emulator)."""
-
-    FIXTURE_TRAINING = "1" * 64
-    """The training identity :func:`common.save_fixture_emulator` records."""
-
-    SEARCHED = 2
-    """The parameters the fixture root's ``parameter_ranges.yaml`` searches: the first two. The
-    shipped file searches thirteen, and a polish over thirteen dimensions makes every benchmark
-    several times slower for no gain here (``test_polish`` and :class:`TestBenchmarkWithMimic`
-    cover the full dimension)."""
-
-    FREE = SEARCHED
-    """The fixture region's free parameters (:func:`write_region_directory`'s ``free``): all of
-    the searched ones."""
-
-    @staticmethod
-    def cube(region):
-        """The unit cube over the region's searched parameters: every search's box."""
-        return ((0.0, 1.0),) * len(region.names)
-
-    QUICK = (
-        "--size",
-        "3",
-        "--generations",
-        "2",
-        "--workers",
-        "3",
-        "--starts",
-        "1",
-        "--polish-max-iterations",
-        "1",
-    )
-    """Three searches of 3 particles and 2 batches, each polishing one start for one iteration."""
-
-    SMALL = (
-        "--size",
-        "2",
-        "--generations",
-        "1",
-        "--workers",
-        "3",
-        "--starts",
-        "1",
-        "--polish-max-iterations",
-        "1",
-    )
-    """Three searches of 2 particles and 1 batch, each polishing one start for one iteration."""
-
-    POLISHED = (
-        "--size",
-        "5",
-        "--generations",
-        "1",
-        "--workers",
-        "4",
-        "--starts",
-        "2",
-        "--start-separation",
-        "0.25",
-        "--polish-max-iterations",
-        "2",
-    )
-    """Three searches of 5 particles and 1 batch, each polishing two starts (at least a quarter of a
-    gate unit apart) for at most two iterations."""
-
-    BOX = None
-    """The spec's box ``(first, last)``, or None for the test spec's own (files 0-7)."""
-
-    def setUp(self):
-        self.enterContext(in_process_mimic())
-        self.base = tmp_path(self)
-        raw = raw_mini_spec()
-        raw["store"] = str(self.base / "store")
-        if self.BOX is not None:
-            raw["box"] = {"first_file": self.BOX[0], "last_file": self.BOX[1]}
-        self.spec_path = self.base / "spec.yaml"
-        self.spec_path.write_text(yaml.safe_dump(raw, sort_keys=False))
-        self.root = fake_mimic_root(
-            self.base, fake_calibration_mimic_script(), calibration_spec=self.spec_path
-        )
-        hold_all_but_first(self.root / "models/sage16/parameter_ranges.yaml", self.SEARCHED)
-        self.spec = load_calibration_spec(self.spec_path, self.root)
-        self.store = self.spec.store
-        self.fit_path = self.base / "fit.yaml"
-        self.fit_path.write_text(yaml.safe_dump(mini_fit(), sort_keys=False))
-        self.fit = load_fit_definition(self.fit_path, self.spec)
-        label = [o.column.label for o in self.fit.observed("smf_z0")][0]
-        self.emulator = save_fixture_emulator(
-            self.spec, {("smf_z0", label): lambda v: v["u_SubSteps"]}, points=16
-        )
-        self.region = write_region_directory(
-            self.store / "regions" / "fixture", self.spec, self.fit, self.emulator, free=self.FREE
-        )
-        self.identity = reducer_set_identity(self.spec, load_mimic_helpers(self.root))
-        self.current_training = self.FIXTURE_TRAINING
-        self.training_reads = []
-
-        def training_now(spec, store, sets, options=None):
-            self.training_reads.append(list(sets))
-            return SimpleNamespace(identity=self.current_training, runs=())
-
-        patcher = mock.patch.object(region_module, "training_data", side_effect=training_now)
-        patcher.start()
-        self.addCleanup(patcher.stop)
-
-    def main(self, *arguments, region=None):
-        argv = ["benchmark", "--spec", str(self.spec_path), "--fit", str(self.fit_path)]
-        argv += ["--emulator", self.emulator, "--region", str(region or self.region), *arguments]
-        out, err = io.StringIO(), io.StringIO()
-        with mock.patch.object(cli, "REPO_ROOT", self.root):
-            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-                status = cli.main(argv)
-        return status, out.getvalue(), err.getvalue()
-
-    def runs_logged(self) -> int:
-        path = self.root / FAKE_MIMIC_RUNS
-        return len(path.read_text().splitlines()) if path.exists() else 0
-
-    def designs(self) -> dict:
-        directory = self.store / "designs"
-        if not directory.is_dir():
-            return {}
-        return {path.name: path.read_bytes() for path in sorted(directory.iterdir())}
-
-    def benchmark_files(self) -> list:
-        return sorted((self.store / "benchmarks").glob("*/benchmark.json"))
-
-    def set_names(self) -> set:
-        return {name[:-4] for name in self.designs() if name.endswith(".csv")}
 
 
 def canonical(point: dict) -> tuple:
@@ -2072,7 +1809,7 @@ class TestBenchmarkWithMimic(unittest.TestCase):
     def setUpClass(cls):
         cls.root = require_mimic_executable()
         cls.base = class_tmp_path(cls)
-        test_store.TestStoreWithMimic._probe.__func__(cls)
+        probe_mimic(cls)
 
     def test_a_polished_benchmark_on_the_real_model(self):
         raw = raw_mini_spec()

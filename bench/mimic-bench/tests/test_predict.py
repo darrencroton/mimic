@@ -5,7 +5,7 @@ and, with ``--confirm``, that band tested against real runs at posterior draws, 
   the hand-computed values, a hand-worked case shows rows of one run key counting as one cluster,
   and a known-good and a known-bad band (values drawn from the mixture itself, judged against it and
   against a band narrowed fourfold) show that the reported rate detects a bad band.
-* The command runs on :class:`test_report.ReportCase`'s stored outputs (its fake Mimic, emulator and
+* The command runs on :class:`fixtures.ReportCase`'s stored outputs (its fake Mimic, emulator and
   posterior), copied into a store of each test's own: no run without ``--confirm``, a confirmation
   whose draws include two that plan one run key, its guards, its refusals and its bytes.
 """
@@ -37,6 +37,7 @@ from common import (  # noqa: E402
     rebuild_fake_mimic,
     tmp_path,
 )
+from fixtures import ReportCase  # noqa: E402
 from mimic_bench.calibration_spec import STORE_ENV  # noqa: E402
 from mimic_bench.multi_emulator import Prediction, load_emulator  # noqa: E402
 from mimic_bench.predict import (  # noqa: E402
@@ -51,7 +52,6 @@ from mimic_bench.predict import (  # noqa: E402
 from mimic_bench.provenance import sha256_bytes  # noqa: E402
 from mimic_bench.store_inputs import Lineage, read_lineage, write_lineage  # noqa: E402
 from mimic_bench.training import Unsupported  # noqa: E402
-from test_report import ReportCase  # noqa: E402
 
 LEVELS = (0.68, 0.9, 0.9974)
 

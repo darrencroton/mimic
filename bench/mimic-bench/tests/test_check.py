@@ -1,6 +1,6 @@
 """The held-back check of a run (:mod:`mimic_bench.check`) and the ``check`` command.
 
-The controls use test_target_kinds' :func:`rows_spec_raw` (the density ``dens`` held back, snapshot
+The controls use the :func:`fixtures.rows_spec_raw` (the density ``dens`` held back, snapshot
 3 matched to three rows of ``fixdens_rows``) with runs written by hand: the residuals and chi^2 per
 point worked out here, every row its own point; a column without a model value; the thresholds
 passed in; a target kind without ``observed_rows`` (its multi-row column counted without real
@@ -24,6 +24,17 @@ import mimic_bench.check as check_module  # noqa: E402
 import mimic_bench.cli as cli  # noqa: E402
 import mimic_bench.scoring as scoring_module  # noqa: E402
 from common import tmp_path, write_store_run  # noqa: E402
+from fixtures import (  # noqa: E402
+    ROWLESS_TARGET_SOURCE,
+    TABLE_LINEAR,
+    TABLE_SUM,
+    FitCase,
+    check_raw,
+    check_statistic,
+    fit_raw,
+    fit_statistic,
+    rows_spec_raw,
+)
 from mimic_bench.benchmark_base import (  # noqa: E402
     BENCHMARK_FORMAT_VERSION,
     CHECK_NOTE,
@@ -45,17 +56,6 @@ from mimic_bench.statistics import load_mimic_helpers  # noqa: E402
 from mimic_bench.store_files import StoreLock
 from mimic_bench.store_inputs import run_time_inputs
 from mimic_bench.training import run_columns  # noqa: E402
-from test_fit_definition import FitCase  # noqa: E402
-from test_scoring import TABLE_LINEAR  # noqa: E402
-from test_target_kinds import (  # noqa: E402
-    ROWLESS_TARGET_SOURCE,
-    TABLE_SUM,
-    check_raw,
-    check_statistic,
-    fit_raw,
-    fit_statistic,
-    rows_spec_raw,
-)
 
 
 def dens_stored(density=(10**-1.9, 10**-1.75, 10**-0.9), total=(100, 100, 100)) -> dict:
@@ -69,7 +69,7 @@ CHECK_V = LOG10E**2 / 100
 
 
 class CheckCase(FitCase):
-    """A store of hand-made runs under :func:`test_target_kinds.rows_spec_raw`'s spec (``dens``
+    """A store of hand-made runs under :func:`fixtures.rows_spec_raw`'s spec (``dens``
     held back, snapshot 3 matched to rows 1, 2, 3 of ``fixdens_rows``) and its check definitions."""
 
     def setUp(self):

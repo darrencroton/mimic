@@ -1,7 +1,8 @@
 """Shared helpers of the bench's unittest suite: paths, the test calibration spec, Mimic roots.
 
 Helper module, not a test module. Test modules put the package directory on ``sys.path`` and
-import what they need from here. It holds what a shared fixture module would:
+import what they need from here and from ``fixtures.py`` (the case classes and the spec and fit
+builders that several modules share), never from one another. This module holds:
 
 * :data:`BENCH_DIR` is ``bench/mimic-bench`` (where the shipped specs live); :data:`REPO_ROOT` is
   the Mimic repository the bench lives in; :data:`MINI_STORE_SPEC` is the test calibration spec,

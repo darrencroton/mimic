@@ -26,6 +26,7 @@ import mimic_bench.design as design_module  # noqa: E402
 import mimic_bench.scoring as scoring_module  # noqa: E402
 import mimic_bench.searches as searches_module  # noqa: E402
 from common import FAKE_MIMIC_MODE, rebuild_fake_mimic, tmp_path  # noqa: E402
+from fixtures import SUBSTEPS, BenchmarkCase, mini_fit  # noqa: E402
 from mimic_bench.benchmark_base import BenchmarkError  # noqa: E402
 from mimic_bench.calibration_spec import with_box  # noqa: E402
 from mimic_bench.component_contracts import TargetColumn, column_of  # noqa: E402
@@ -45,7 +46,6 @@ from mimic_bench.store_inputs import (
     write_lineage,
 )
 from mimic_bench.training import VARIANCE_FLOOR, RunColumns, run_columns  # noqa: E402
-from test_benchmark import SUBSTEPS, BenchmarkCase, mini_fit  # noqa: E402
 
 
 def run_columns_of(key: str, columns: dict, floored: dict | None = None) -> RunColumns:

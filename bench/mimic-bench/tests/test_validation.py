@@ -25,7 +25,7 @@ The measures (:func:`mimic_bench.validation.compute_measures`) are shown on arra
   hold-outs with its fitted scale, and fails coverage with the scale forced to 1/4 and sharpness
   with it forced to 4.
 
-The command is shown on test_training's fixture store (:class:`test_training.StoreCase`): an
+The command is shown on test_training's fixture store (:class:`fixtures.HandStoreCase`): an
 emulator trained on set ``a`` (runs K0 and K1) and validated on set ``b``, whose row b-0000 has only
 a run reduced under another reducer set (excluded and counted) and whose row b-0001 is run K5,
 written here. Both forms, the record under the fit identity, the verdict with and without a
@@ -49,12 +49,27 @@ import numpy as np
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-import mimic_bench.cli as cli  # noqa: E402
 import mimic_bench.validation as validation  # noqa: E402
 from common import (  # noqa: E402
     assert_approx,
     write_proposed_design,
     write_store_run,
+)
+from fixtures import (  # noqa: E402
+    CRITERION,
+    FRACTION_FILE,
+    K0,
+    K1,
+    K5,
+    CommandCase,
+    cli_fit,
+    fit_raw,
+    fit_statistic,
+    stored_k0,
+    stored_k1,
+    stored_k5,
+    strict_json,
+    write_gate_record,
 )
 from mimic_bench.component_contracts import TargetColumn  # noqa: E402
 from mimic_bench.fit_definition import ValidationBlock  # noqa: E402
@@ -82,9 +97,6 @@ from mimic_bench.validation import (  # noqa: E402
     recorded_verdicts,
 )
 from scipy.stats import qmc  # noqa: E402
-from test_extensions import FRACTION_FILE  # noqa: E402
-from test_target_kinds import ASSUMED, fit_raw, fit_statistic  # noqa: E402
-from test_training import K0, K1, StoreCase, stored_k0, stored_k1  # noqa: E402
 
 P_COVERED = math.erf(2 / math.sqrt(2))
 """P(|Z| < 2) for a standard normal Z: 0.9544997361036416."""
@@ -826,102 +838,6 @@ class TestRefusedArguments(unittest.TestCase):
                 compute_measures(columns, **dict(good, **changes), cut=3.0)
         with self.assertRaisesRegex(ValueError, r"cut 0\.0"):
             compute_measures(columns, **good, cut=0.0)
-
-
-def stored_k5() -> dict:
-    """Held-out run K5's statistics: K1's, with other mass-function and fraction values, and no
-    galaxy at the fraction's snapshot 3 (so that column has no held-out value)."""
-    statistics = stored_k1()
-    statistics["mf"] = {"counts": [3, 0, 1], "phi": [3e-3, 0.0, 1e-3]}
-    statistics["frac"] = {"n": [10, 0], "above": [4, 0]}
-    return statistics
-
-
-K5 = f"{0xA5:064x}"
-"""The held-out run of row b-0001."""
-
-
-CRITERION = {"coverage_min": 0.9, "false_exclusion_max": 0.05, "sharpness_max": 1.3, "min_runs": 2}
-"""A validation criterion for the command tests' fit definitions."""
-
-
-def strict_json(path):
-    """``path`` read as strict JSON (NaN and infinities refused)."""
-
-    def refuse(constant):
-        raise ValueError(f"{path}: {constant} is not strict JSON")
-
-    return json.loads(path.read_text(), parse_constant=refuse)
-
-
-def cli_fit() -> dict:
-    """The command tests' fit definition: mf's three bins (two unsupported by an emulator trained
-    on set a: [9.1, 9.2) sparse, [9.2, 9.3) constant) and frac's two snapshots (snap003 without a
-    held-out value)."""
-    return fit_raw(
-        fit_statistic(
-            "mf",
-            {"kind": "table_linear", "column": "sigma_phi"},
-            {"centres": [9.05, 9.15, 9.25]},
-            sigma_disc=0.05,
-        ),
-        fit_statistic("frac", ASSUMED, {"snapshots": [4, 3]}),
-    )
-
-
-def write_gate_record(store, emulator_id, fit, status, held_out_set="b", **changes):
-    """A format-2 validation record with the fields the gate reads, for ``fit``, written under the
-    fit's directory; ``changes`` replace top-level fields. Returns its path."""
-    document = {
-        "format_version": 2,
-        "emulator": emulator_id,
-        "held_out_set": held_out_set,
-        "fit_definition": {"identity": fit.identity},
-        "verdict": {"status": status, "marginal": False, "clauses": []},
-        **changes,
-    }
-    path = validation.validation_path(store, emulator_id, held_out_set, fit.identity)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(document))
-    return path
-
-
-class CommandCase(StoreCase):
-    """test_training's store with K5 listing b-0001, and a fit definition."""
-
-    def setUp(self):
-        super().setUp()
-        write_store_run(self.store, K5, [("b", "b-0001")], stored_k5(), self.identity)
-        self.fit_path = self.write(cli_fit(), "fit.yaml")
-
-    def main(self, *arguments):
-        stdout, stderr = io.StringIO(), io.StringIO()
-        argv = ["emulate", "--spec", str(self.spec_path), *arguments]
-        with mock.patch.object(cli, "REPO_ROOT", self.root):
-            with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
-                status = cli.main(argv)
-        return status, stdout.getvalue(), stderr.getvalue()
-
-    def fitted(self) -> str:
-        """Fit and save an emulator on set a; return its id."""
-        status, out, err = self.main("--train", "a", "--restarts", "0")
-        self.assertEqual(status, 0, err)
-        return out.split("emulator ")[1].split()[0]
-
-    def record_path(self, identity: str, held_out_set: str = "b", fit_path=None):
-        """The validation record of emulator ``identity`` on ``held_out_set`` under the fit."""
-        fit = load_fit_definition(fit_path or self.fit_path, self.spec)
-        return validation.validation_path(self.store, identity, held_out_set, fit.identity)
-
-    def records(self, identity: str) -> list:
-        """Every validation record of emulator ``identity``, legacy files included."""
-        directory = self.store / EMULATORS / identity
-        return sorted(directory.glob("validation*.json")) + sorted(
-            (directory / "validation").rglob("*.json")
-        )
-
-    def validation_file(self, identity: str):
-        return strict_json(self.record_path(identity))
 
 
 class TestValidateCommand(CommandCase):

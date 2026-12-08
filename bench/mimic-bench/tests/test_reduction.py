@@ -17,10 +17,8 @@ import io
 import json
 import math
 import os
-import shutil
 import sys
 import unittest
-from pathlib import Path
 from unittest import mock
 
 import h5py
@@ -36,6 +34,21 @@ from common import (  # noqa: E402
     assert_approx,
     tmp_path,
     write_synthetic_output,
+)
+from fixtures import (  # noqa: E402
+    DTYPE,
+    RUN,
+    SNAP2,
+    SNAP3,
+    SNAP4,
+    UNITS,
+    VOLUME_H,
+    VOLUME_PHYS,
+    H,
+    fixture_spec_raw,
+    galaxies,
+    none_conversion,
+    write_fixture_root,
 )
 from mimic_bench.calibration_spec import load_calibration_spec  # noqa: E402
 from mimic_bench.code_versions import CODE_VERSIONS, REDUCER_SET, code_digests  # noqa: E402
@@ -53,10 +66,6 @@ from mimic_bench.statistics import (  # noqa: E402
     HELPER_MODULES,
     load_mimic_helpers,
 )
-from test_calibration_spec import good_spec, none_conversion, write_fixture_repository  # noqa: E402
-
-H = 0.73
-"""The fixture simulation's hubble_h."""
 
 LOG10_H = math.log10(H)
 """log10(0.73) = -0.1366771398795441."""
@@ -64,110 +73,6 @@ LOG10_H = math.log10(H)
 SHIFT = -2 * LOG10_H - 0.26
 """The fixture mass function's x conversion (h_power -2, table_h 1, IMF -0.26 dex):
 -2 x log10(0.73) - 0.26 = 0.2733542797590882 - 0.26 = +0.0133542797590882 dex."""
-
-VOLUME_H = 62.5**3 * 4 / 8
-"""Files 0-3 of 8 of a 62.5 Mpc/h box: 244140.625 x 4 / 8 = 122070.3125 (Mpc/h)^3."""
-
-VOLUME_PHYS = VOLUME_H / 0.389017
-"""The same volume h-free: over 0.73^3 = 0.389017, in comoving Mpc^3."""
-
-UNITS = {
-    "Type": "none",
-    "MassField": "1e10 Msun/h",
-    "XField": "1e10 Msun/h",
-    "YField": "1e10 Msun",
-    "RateField": "Msun/yr",
-}
-"""The synthetic schema's unit labels: masses with and without h, and a rate."""
-
-RUN = {
-    "ModelName": "fixmodel",
-    "SimulationName": "fixsim",
-    "FirstFile": np.int32(0),
-    "LastFile": np.int32(3),
-    "BoxSize": 62.5,
-    "Hubble_h": H,
-}
-"""The synthetic run's RunProperties, agreeing with the fixture spec."""
-
-DTYPE = [
-    ("Type", "i4"),
-    ("MassField", "f4"),
-    ("XField", "f4"),
-    ("YField", "f4"),
-    ("RateField", "f4"),
-]
-"""The synthetic galaxies' fields, single precision as Mimic writes masses."""
-
-# Snapshot 4: per galaxy, its type, log10 h-free Msun of MassField, XField and YField (None for
-# a zero), and RateField in Msun/yr.
-SNAP4 = [
-    (0, 9.05, 9.2, 6.0, 1.0),
-    (1, 9.105, 9.5, 6.5, 2.0),
-    (2, 9.15, 9.7, 7.0, 0.0),
-    (0, 9.25, 9.4, None, 3.0),
-    (0, None, None, 7.0, 0.5),
-    (1, 8.5, 10.5, 7.5, 0.5),
-]
-SNAP3 = [(0, None, None, None, 4.0), (1, None, None, None, 0.0)]
-SNAP2 = [
-    (0, 10.0, None, None, 0.25),
-    (1, 10.1, None, None, 0.25),
-    (2, 10.2, None, None, 0.5),
-    (0, 10.3, None, None, 1.0),
-]
-
-
-def _mass(log_msun, with_h):
-    """A stored mass for log10 h-free Msun: in 1e10 Msun/h (x h) or in 1e10 Msun."""
-    if log_msun is None:
-        return 0.0
-    return 10 ** (log_msun - 10) * (H if with_h else 1.0)
-
-
-def galaxies(rows, fields=DTYPE):
-    """A structured array of galaxies from rows of (type, log M, log x, log y, rate)."""
-    data = np.zeros(len(rows), dtype=DTYPE)
-    for i, (kind, mass, x, y, rate) in enumerate(rows):
-        data[i] = (kind, _mass(mass, True), _mass(x, True), _mass(y, False), rate)
-    names = [name for name, _ in fields]
-    out = np.zeros(len(rows), dtype=fields)
-    for name in names:
-        out[name] = data[name]
-    return out
-
-
-def extra_density_statistic():
-    """A density of a mass property, so the h conversion of masses enters a density too."""
-    return {
-        "name": "mdens",
-        "kind": "density",
-        "property": "MassField",
-        "snapshots": [4],
-        "target": {
-            "table": "fixdensity",
-            "y": "log10_sfrd",
-            "comparison_window": [0.0, 2.0],
-            "matches": [{"snapshot": 4, "rows": [0], "window": [0.0, 0.08]}],
-            "conversion": {"y": none_conversion("h power not stated", "log10")},
-        },
-    }
-
-
-def fixture_spec_raw():
-    """The fixture spec: test_calibration_spec's known-good spec plus a mass density."""
-    raw = good_spec()
-    raw["statistics"].append(extra_density_statistic())
-    return raw
-
-
-def write_fixture_root(root: Path) -> None:
-    """The fixture repository, with Mimic's plotting helpers copied in."""
-    write_fixture_repository(root)
-    for name in HELPER_MODULES:
-        relative = HELPER_DIRECTORY / f"{name}.py"
-        (root / relative).parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(REPO_ROOT / relative, root / relative)
 
 
 class ReductionCase(unittest.TestCase):

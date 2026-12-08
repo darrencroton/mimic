@@ -41,7 +41,25 @@ from common import (  # noqa: E402
     write_store_design,
     write_store_run,
 )
-from mimic_bench.calibration_spec import load_calibration_spec  # noqa: E402
+from fixtures import (  # noqa: E402
+    ASSUMED,
+    COLUMNS_FILE,
+    FRACTION_FILE,
+    K0,
+    K1,
+    K2,
+    K3,
+    OTHER_IDENTITY,
+    HandStoreCase,
+    TargetCase,
+    analytic_spec_raw,
+    fit_raw,
+    fit_statistic,
+    fixture_spec_raw,
+    fraction_statistic,
+    stored_k0,
+    stored_k1,
+)
 from mimic_bench.code_versions import (  # noqa: E402
     CODE_VERSIONS,
     REDUCER_SET,
@@ -73,141 +91,12 @@ from mimic_bench.training import (  # noqa: E402
     training_data,
     training_identity,
 )
-from test_extensions import FRACTION_FILE, fraction_statistic  # noqa: E402
-from test_reduction import fixture_spec_raw  # noqa: E402
-from test_target_kinds import (  # noqa: E402
-    ASSUMED,
-    COLUMNS_FILE,
-    TargetCase,
-    analytic_spec_raw,
-    fit_raw,
-    fit_statistic,
-)
 
 LOG10E2 = LOG10E**2
 """log10(e)^2 = 0.18861169701161387."""
 
-K0, K1, K2, K3 = (f"{n:064x}" for n in (0xA0, 0xA1, 0xA2, 0xA3))
-"""The fixture's run keys."""
 
-K4 = f"{0xA4:064x}"
-"""The run of row a-0003 in the four-run store (:meth:`StoreCase.write_four_runs`)."""
-
-VOLUME = 1.0e6
-"""The volume the floored-training store records for ``mf`` (:meth:`StoreCase.write_floor_runs`;
-none for ``multi``)."""
-
-OTHER_IDENTITY = "f" * 64
-"""A reducer-set identity that is not the spec's."""
-
-
-def stored_k0() -> dict:
-    """Run K0's stored statistics, as the store holds them (NaN as None)."""
-    return {
-        # Counts 4, 0, 1 in [9, 9.1), [9.1, 9.2), [9.2, 9.3].
-        "mf": {"counts": [4, 0, 1], "phi": [4e-3, 0.0, 1e-3]},
-        "multi": {"counts": [1, 1, 1], "phi": [1e-4, 2e-4, 3e-4]},
-        # min_count 2: bin [10, 11] holds one galaxy, so its median and percentiles are null.
-        "median": {
-            "median": [6.5, None],
-            "p16": [6.16, None],
-            "p84": [6.84, None],
-            "count": [3, 1],
-        },
-        # Snapshot 2's sum is zero: no value.
-        "dens": {"density": [0.7, 0.4, 0.0], "sum": [7.0, 4.0, 0.0], "sum_sq": [14.5, 16.0, 0.0]},
-        "mdens": {"density": [2.0], "sum": [20.0], "sum_sq": [200.0]},
-        # 3 of 10 above at snapshot 4, none of 4 at snapshot 3.
-        "frac": {"n": [10, 4], "above": [3, 0]},
-    }
-
-
-def stored_k1() -> dict:
-    """Run K1's stored statistics: other values, the same empty and constant bins."""
-    return {
-        "mf": {"counts": [2, 0, 1], "phi": [2e-3, 0.0, 1e-3]},
-        "multi": {"counts": [2, 2, 2], "phi": [2e-4, 4e-4, 6e-4]},
-        # A bin whose 16th and 84th percentiles coincide: a zero variance, floored.
-        "median": {"median": [7.0, None], "p16": [7.0, None], "p84": [7.0, None], "count": [2, 1]},
-        "dens": {"density": [0.5, 0.1, 0.3], "sum": [5.0, 1.0, 3.0], "sum_sq": [9.0, 1.0, 5.0]},
-        "mdens": {"density": [4.0], "sum": [40.0], "sum_sq": [400.0]},
-        # 5 of 10, and every one of 4.
-        "frac": {"n": [10, 4], "above": [5, 4]},
-    }
-
-
-class StoreCase(TargetCase):
-    """test_target_kinds' repository and the hand-written store of the module docstring."""
-
-    def setUp(self):
-        super().setUp()
-        self.spec_path = self.write(analytic_spec_raw(), "spec.yaml")
-        self.spec = load_calibration_spec(self.spec_path, self.root)
-        self.store = self.spec.store
-        self.identity = reducer_set_identity(self.spec, load_mimic_helpers(self.root))
-        self.rows = {name: write_store_design(self.store, self.spec, name) for name in "ab"}
-        self.write_runs()
-
-    def write_runs(self, k0=None, k1=None, definition=None):
-        """Write the fixture's runs, K0's and K1's statistics and reduction definition
-        replaceable."""
-        identity = self.identity
-        write_store_run(
-            self.store,
-            K0,
-            [("a", "a-0000"), ("a", "a-0001")],
-            k0 or stored_k0(),
-            identity,
-            definition=definition,
-        )
-        write_store_run(
-            self.store, K1, [("a", "a-0002")], k1 or stored_k1(), identity, definition=definition
-        )
-        write_store_run(
-            self.store, K2, [("a", "a-0003")], stored_k1(), identity, status="unverified"
-        )
-        write_store_run(self.store, K3, [("b", "b-0000")], stored_k1(), OTHER_IDENTITY)
-
-    def write_floor_runs(self):
-        """The fixture's runs with stored edges, ``mf`` [9.1, 9.2) filled in K0 (two rows) and
-        empty in K1 (one row), ``multi`` [10.049, 10.1475) empty in both, and a volume recorded for
-        every statistic but ``multi``, as the reducer records one for each statistic."""
-        k0, k1 = stored_k0(), stored_k1()
-        k0["mf"] = {"counts": [4, 2, 1], "phi": [4e-3, 2e-3, 1e-3]}
-        for stored in (k0, k1):
-            stored["mf"]["edges"] = [9.0, 9.1, 9.2, 9.3]
-            stored["multi"] = {
-                "edges": [9.951, 10.049, 10.1475, 10.2465],
-                "counts": [1, 0, 2],
-                "phi": [1e-4, 0.0, 2e-4],
-            }
-        volumes = [
-            {"name": statistic.name, "volume": {"value": VOLUME}}
-            for statistic in self.spec.statistics
-            if statistic.name != "multi"
-        ]
-        self.write_runs(k0, k1, {"statistics": volumes})
-
-    def write_four_runs(self):
-        """Set a's four rows each with its own verified run, mf [9, 9.1) holding 0, 3, 5 and 8
-        objects; K0's other values in rows 0 and 2, K1's in rows 1 and 3."""
-        for number, (key, count) in enumerate(zip((K0, K1, K2, K4), (0, 3, 5, 8), strict=True)):
-            stored = stored_k0() if number % 2 == 0 else stored_k1()
-            stored["mf"] = {
-                "counts": [count, 1 + number, 1],
-                "phi": [count * 1e-3, (1 + number) * 1e-3, 1e-3],
-            }
-            write_store_run(self.store, key, [("a", f"a-{number:04d}")], stored, self.identity)
-
-    def data(self, sets=("a", "b"), **keywords):
-        return training_data(self.spec, self.store, list(sets), **keywords)
-
-    def column(self, data, statistic, label):
-        """The index of ``(statistic, label)`` among the data's columns."""
-        return [column_id(c) for c in data.columns].index((statistic, label))
-
-
-class TestRowsAndRuns(StoreCase):
+class TestRowsAndRuns(HandStoreCase):
     """Which design rows become X rows, and the exclusions with their reasons."""
 
     def test_known_good_rows_inputs_and_shared_key(self):
@@ -395,7 +284,7 @@ class TestRowsAndRuns(StoreCase):
             self.assertIn(fragment, message)
 
 
-class TestOneExecutable(StoreCase):
+class TestOneExecutable(HandStoreCase):
     """The rows trained on are the runs of one executable (R13): runs of two executables across
     rows are refused, naming each with its count of runs."""
 
@@ -504,7 +393,7 @@ K6 = f"{0xA6:064x}"
 """A run of the proposed set ``p``'s first row."""
 
 
-class TestProposedSet(StoreCase):
+class TestProposedSet(HandStoreCase):
     """A stored proposed set is read beside a spec set, through the store's resolver."""
 
     POINTS = [[0.25, 0.75, 0.5], [0.5, 0.5, 1.0]]
@@ -549,7 +438,7 @@ class TestProposedSet(StoreCase):
             self.data(sets=("a", "p"))
 
 
-class TestColumns(StoreCase):
+class TestColumns(HandStoreCase):
     """Every column's value and variance worked out by hand, for each kind."""
 
     def setUp(self):
@@ -804,7 +693,7 @@ class TestTransformContract(TargetCase):
         self.assertEqual(observed, [c.label for c in columns])
 
 
-class TestIdentity(StoreCase):
+class TestIdentity(HandStoreCase):
     """The training identity follows the transforms and the data; the reducer-set identity
     follows neither."""
 
@@ -859,7 +748,7 @@ class TestIdentity(StoreCase):
         )
 
 
-class TestMinFiniteFraction(StoreCase):
+class TestMinFiniteFraction(HandStoreCase):
     """The support rule's fraction is a setting: it decides the boundary, is validated, and joins
     the training identity only when it is not the default."""
 
@@ -930,7 +819,7 @@ class TestMinFiniteFraction(StoreCase):
         self.assertEqual(self.data().identity, default.identity)
 
 
-class TestFloorEmpty(StoreCase):
+class TestFloorEmpty(HandStoreCase):
     """Floored-count training: with ``floor_empty`` an empty mass-function bin whose volume is
     recorded trains on its count-floored upper bound; every other value reads as without it."""
 
@@ -988,7 +877,7 @@ class TestFloorEmpty(StoreCase):
             TrainingOptions(floor_empty=1)
 
 
-class TestCounts(StoreCase):
+class TestCounts(HandStoreCase):
     """The count read-out: per column, the finite fraction before flooring and the minimum and
     median count over the rows, read only on the screening path when asked."""
 
@@ -1047,7 +936,7 @@ INPUTS = "c" * 64
 """The inputs hash the planned records carry."""
 
 
-class PlannedStore(StoreCase):
+class PlannedStore(HandStoreCase):
     """A store whose records are the runs the spec plans for set ``a`` (their ``key_fields`` and
     keys from :func:`mimic_bench.store.plan_runs`), as the ``run`` command writes them."""
 

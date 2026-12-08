@@ -23,7 +23,6 @@ was built for another model or simulation.
 import contextlib
 import decimal
 import errno
-import hashlib
 import io
 import json
 import math
@@ -78,6 +77,15 @@ from common import (  # noqa: E402
     write_proposed_design,
     write_synthetic_store,
 )
+from fixtures import (  # noqa: E402
+    BHBM,
+    MINI_SPEC,
+    InProcessStoreCase,
+    StoreCase,
+    probe_mimic,
+    raw_mini_spec,
+    sha256,
+)
 from mimic_bench.calibration_spec import load_calibration_spec  # noqa: E402
 from mimic_bench.capture import CaptureRunner  # noqa: E402
 from mimic_bench.design import (  # noqa: E402
@@ -121,9 +129,6 @@ from mimic_bench.store_files import StoreError, StoreLock, StoreLockedError
 from mimic_bench.store_inputs import INPUTS_HASH_CACHE, Lineage, read_lineage, write_lineage
 from mimic_bench.training import training_data  # noqa: E402
 
-MINI_SPEC = Path(__file__).resolve().parent / "specs" / "mini-store-test.yaml"
-"""The test calibration spec: sage16 on mini-Millennium files 0-7, ``smf_z0`` and ``sfrd``."""
-
 UNION = [27, 32, 37, 41, 48, 58, 63]
 """The sorted union of the test spec's snapshots: smf_z0 [63] and sfrd [63, 58, 48, 41, 37, 32,
 27]. The template writes [63, 37, 32, 27, 23, 20, 18, 16], so 58, 48 and 41 are not in it."""
@@ -141,38 +146,6 @@ KEY_FIELDS = {
 }
 """The fields a run key hashes, as the contract lists them."""
 
-BHBM = {
-    "name": "bhbm_z0",
-    "kind": "binned_median",
-    "x_property": "BulgeMass",
-    "y_property": "BlackHoleMass",
-    "snapshots": [63],
-    "bins": {
-        "edges": [9.0, 9.25, 9.5, 9.75, 10.0, 10.25, 10.5, 10.75, 11.0, 11.25, 11.5, 11.75, 12.0]
-    },
-    "min_count": 5,
-    "target": {
-        "table": "bhbm_scott13_davis19_sahu19",
-        "x": "log10_msph",
-        "y": "log10_mbh",
-        "comparison_window": [0.0, 0.1],
-        "conversion": {
-            "x": {"function": "none", "note": "table h power not stated"},
-            "y": {"function": "none", "note": "table h power not stated", "scale": "log10"},
-        },
-    },
-}
-"""A binned median at snapshot 63 (no new snapshot), whose sparse bins give NaN medians."""
-
-
-def raw_mini_spec() -> dict:
-    """A fresh mutable copy of the test spec."""
-    return yaml.safe_load(MINI_SPEC.read_text())
-
-
-def sha256(data: bytes) -> str:
-    return hashlib.sha256(data).hexdigest()
-
 
 def rebuilt_manifest(store: Path) -> bytes:
     """The bytes a full rebuild (``StoreManifest(store).write()``) writes; the store's manifest is
@@ -183,84 +156,6 @@ def rebuilt_manifest(store: Path) -> bytes:
     rebuilt = path.read_bytes()
     path.write_bytes(listed)
     return rebuilt
-
-
-class StoreCase(unittest.TestCase):
-    """A fake Mimic root carrying the test spec, a spec copy whose store is temporary, and
-    helpers to run the command and read the store."""
-
-    extra_statistics: list = []
-
-    def setUp(self):
-        self.base = tmp_path(self)
-        raw = raw_mini_spec()
-        raw["statistics"] += self.extra_statistics
-        raw["store"] = str(self.base / "store")
-        self.spec_path = self.write_spec(raw)
-        self.root = fake_mimic_root(
-            self.base, fake_calibration_mimic_script(), calibration_spec=self.spec_path
-        )
-        self.store = self.base / "store"
-
-    def write_spec(self, raw: dict, name: str = "spec.yaml") -> Path:
-        path = self.base / name
-        path.write_text(yaml.safe_dump(raw, sort_keys=False))
-        return path
-
-    def spec(self, path: Path | None = None):
-        return load_calibration_spec(path or self.spec_path, self.root)
-
-    def command(self, *extra: str, spec: Path | None = None, set_name: str = "test"):
-        """Run ``mimic-bench.py run`` against the fake root; return (status, stdout, stderr)."""
-        arguments = ["run", "--spec", str(spec or self.spec_path), "--set", set_name]
-        arguments += ["--workers", "2", "--timeout-s", "60", *extra]
-        out, err = io.StringIO(), io.StringIO()
-        with mock.patch.object(cli, "REPO_ROOT", self.root):
-            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-                status = cli.main(arguments)
-        return status, out.getvalue(), err.getvalue()
-
-    def assertCounts(self, out: str, **expected: int) -> None:
-        """The counts named in ``expected`` (``reused``, ``reduced``, ``run``, ``failed``,
-        ``skipped``) are those on the summary line of ``out``."""
-        counts = summary_counts(out)
-        self.assertEqual({name: counts[name] for name in expected}, expected, out)
-
-    def mode(self, text: str) -> None:
-        path = self.root / FAKE_MIMIC_MODE
-        if text:
-            path.write_text(text)
-        elif path.exists():
-            path.unlink()
-
-    def runs_logged(self) -> int:
-        path = self.root / FAKE_MIMIC_RUNS
-        return len(path.read_text().splitlines()) if path.exists() else 0
-
-    def keys(self) -> list[str]:
-        runs = self.store / "runs"
-        return sorted(p.name for p in runs.iterdir()) if runs.is_dir() else []
-
-    def record(self, key: str) -> dict:
-        return json.loads((self.store / "runs" / key / "record.json").read_text())
-
-    def planned(self, spec=None):
-        """The command's plan for set ``test``, computed as the command computes it."""
-        spec = spec or self.spec()
-        template = parse_template(spec.template.read_bytes(), spec.template)
-        executable = sha256((self.root / "mimic").read_bytes())
-        inputs = store_inputs_module.prepare_inputs(spec).inputs_sha256
-        return plan_runs(spec, template, sobol_design(spec, "test"), executable, inputs)
-
-
-class InProcessStoreCase(StoreCase):
-    """A :class:`StoreCase` whose fake ``./mimic`` runs in-process
-    (:func:`common.in_process_mimic`), for the classes whose time is process starts; a test that
-    sleeps or signals restores the real runner (:func:`common.real_mimic`)."""
-
-    def setUp(self):
-        super().setUp()
-        self.enterContext(in_process_mimic())
 
 
 class TestRunKey(StoreCase):
@@ -4656,44 +4551,7 @@ class TestStoreWithMimic(unittest.TestCase):
     def setUpClass(cls):
         cls.root = require_mimic_executable()
         cls.base = class_tmp_path(cls)
-        cls._probe()
-
-    @classmethod
-    def _probe(cls):
-        """Run the template once on one tree file; skip when the executable was built for
-        another model or simulation."""
-        spec = load_calibration_spec(MINI_SPEC, cls.root)
-        template = yaml.load(spec.template.read_text(), Loader=yaml.BaseLoader)
-        output = cls.base / "probe"
-        template["output"]["output_directory"] = str(output)
-        template["output"]["snapshot_list"] = ["63"]
-        template["input"] = {"first_file": "0", "last_file": "0"}
-        run_file = cls.base / "probe.yaml"
-        run_file.write_text(dump_calibration_run_file(template))
-        result = subprocess.run(
-            ["./mimic", "-q", str(run_file)],
-            cwd=cls.root,
-            capture_output=True,
-            text=True,
-            timeout=600,
-            check=False,
-        )
-        log = result.stdout + result.stderr
-        if result.returncode != 0:
-            if "this executable was built" in log:
-                raise unittest.SkipTest(
-                    f"./mimic was built for another model or simulation: {log.strip()[-300:]}"
-                )
-            raise AssertionError(f"the probe run failed (exit {result.returncode}): {log[-2000:]}")
-        with h5py.File(output / "model.hdf5", "r") as handle:
-            attributes = handle["RunProperties"].attrs
-            # Mimic writes each string attribute as a one-element array of bytes.
-            found = tuple(
-                np.asarray(attributes[name]).reshape(-1)[0].decode()
-                for name in ("ModelName", "SimulationName")
-            )
-        if found != ("sage16", "mini-millennium"):
-            raise unittest.SkipTest(f"./mimic was built for {found}, not sage16/mini-millennium")
+        probe_mimic(cls)
 
     def test_a_two_run_store_verifies_reduces_and_is_reused(self):
         raw = raw_mini_spec()

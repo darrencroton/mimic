@@ -1,7 +1,7 @@
 """``compare`` (:mod:`mimic_bench.compare`): two calibrations' stored outputs set side by side,
 every number traced to its file, differences reported with noise references and never judged.
 
-The stored outputs are :class:`test_report.ReportCase`'s (the module docstring there describes
+The stored outputs are :class:`fixtures.ReportCase`'s (``test_report``'s module docstring describes
 them), copied into a store of this module's own so the regions it adds do not change the report's
 store: the fixture's region, benchmark, held-back check and confirmation; an empty region (a fit
 whose implausibility cut no point meets); a region of another fit definition; and a region of the
@@ -36,6 +36,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from common import class_tmp_path, module_tmp_path, tmp_path  # noqa: E402
+from fixtures import NUMBER, ReportCase, fit_of  # noqa: E402
 from mimic_bench.calibration_spec import STORE_ENV  # noqa: E402
 from mimic_bench.compare import (  # noqa: E402
     CompareError,
@@ -50,7 +51,6 @@ from mimic_bench.compare import (  # noqa: E402
 )
 from mimic_bench.provenance import sha256_bytes  # noqa: E402
 from mimic_bench.report import load_inputs  # noqa: E402
-from test_report import NUMBER, ReportCase, fit_of  # noqa: E402
 
 _MINE: dict = {}
 """The extra attributes of :class:`CompareCase`, built by its first subclass and shared."""

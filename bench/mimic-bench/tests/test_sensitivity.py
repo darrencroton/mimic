@@ -64,6 +64,12 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import mimic_bench.cli as cli  # noqa: E402
 import mimic_bench.sensitivity as sensitivity  # noqa: E402
 from common import assert_approx, save_fixture_emulator  # noqa: E402
+from fixtures import (  # noqa: E402
+    FRACTION_FILE,
+    HandStoreCase,
+    analytic_spec_raw,
+    write_gate_record,
+)
 from mimic_bench.calibration_spec import load_calibration_spec  # noqa: E402
 from mimic_bench.component_contracts import TargetColumn  # noqa: E402
 from mimic_bench.multi_emulator import (  # noqa: E402
@@ -90,10 +96,6 @@ from mimic_bench.sensitivity import (  # noqa: E402
 )
 from mimic_bench.store_files import LOCK_NAME  # noqa: E402
 from mimic_bench.training import TrainingData  # noqa: E402
-from test_extensions import FRACTION_FILE  # noqa: E402
-from test_target_kinds import analytic_spec_raw  # noqa: E402
-from test_training import StoreCase  # noqa: E402
-from test_validation import write_gate_record  # noqa: E402
 
 A, B = 7.0, 0.1
 """The Ishigami constants."""
@@ -603,7 +605,7 @@ FUNCTIONS = {
 """The fixture emulator's columns: functions of u_Alpha, u_Gamma and u_SubSteps, not u_Inert."""
 
 
-class CommandCase(StoreCase):
+class CommandCase(HandStoreCase):
     """test_training's repository and spec (SubSteps in [10, 50]), its template given ``SubSteps:
     20``, and an emulator of :data:`FUNCTIONS` saved in its store."""
 

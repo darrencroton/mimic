@@ -50,6 +50,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import mimic_bench.cli as cli  # noqa: E402
 import mimic_bench.multi_emulator as multi_emulator  # noqa: E402
 from common import assert_approx, tmp_path  # noqa: E402
+from fixtures import COLUMNS_FILE, HandStoreCase, analytic_spec_raw, stored_k0  # noqa: E402
 from mimic_bench.component_contracts import TargetColumn  # noqa: E402
 from mimic_bench.environment import _reset_cache, environment  # noqa: E402
 from mimic_bench.multi_emulator import (  # noqa: E402
@@ -78,8 +79,6 @@ from mimic_bench.validation import compute_measures  # noqa: E402
 from sklearn.exceptions import ConvergenceWarning  # noqa: E402
 from sklearn.gaussian_process import GaussianProcessRegressor  # noqa: E402
 from sklearn.gaussian_process.kernels import ConstantKernel, Matern, WhiteKernel  # noqa: E402
-from test_target_kinds import COLUMNS_FILE, analytic_spec_raw  # noqa: E402
-from test_training import StoreCase, stored_k0  # noqa: E402
 
 NOISE_SD = 0.05
 """The known-good control's noise standard deviation (and the known-bad's: not raised)."""
@@ -1016,7 +1015,7 @@ class TestSubBoxWave(unittest.TestCase):
         np.testing.assert_array_equal(after.nugget, before.nugget)
 
 
-class TestEmulateCommand(StoreCase):
+class TestEmulateCommand(HandStoreCase):
     """``mimic-bench.py emulate`` on test_training's fixture store."""
 
     def main(self, *arguments):

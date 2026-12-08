@@ -31,6 +31,32 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from common import BENCH_DIR, REPO_ROOT, assert_approx, tmp_path, write_store_run  # noqa: E402
+from fixtures import (  # noqa: E402
+    ASSUMED,
+    K0,
+    K1,
+    K2,
+    K3,
+    K4,
+    OTHER_IDENTITY,
+    TABLE_SUM,
+    FitCase,
+    HandStoreCase,
+    TargetCase,
+    analytic_spec_raw,
+    analytic_target,
+    check_raw,
+    check_statistic,
+    fit_raw,
+    fit_spec_raw,
+    fit_statistic,
+    fraction_statistic,
+    good_fit,
+    model_run_spec_raw,
+    none_conversion,
+    rows_spec_raw,
+    stored_k0,
+)
 from mimic_bench.calibration_spec import load_calibration_spec  # noqa: E402
 from mimic_bench.code_versions import FIT, code_digests  # noqa: E402
 from mimic_bench.extensions import ExtensionError  # noqa: E402
@@ -46,23 +72,6 @@ from mimic_bench.fit_definition import (  # noqa: E402
 from mimic_bench.scoring import score  # noqa: E402
 from mimic_bench.store_files import StoreLock  # noqa: E402
 from mimic_bench.training import run_columns  # noqa: E402
-from test_calibration_spec import none_conversion, sidecar  # noqa: E402
-from test_extensions import fraction_statistic  # noqa: E402
-from test_reduction import fixture_spec_raw  # noqa: E402
-from test_target_kinds import (  # noqa: E402
-    ASSUMED,
-    TABLE_SUM,
-    TargetCase,
-    analytic_spec_raw,
-    analytic_target,
-    check_raw,
-    check_statistic,
-    fit_raw,
-    fit_statistic,
-    model_run_spec_raw,
-    rows_spec_raw,
-)
-from test_training import K0, K1, K2, K3, K4, OTHER_IDENTITY, StoreCase, stored_k0  # noqa: E402
 
 H3 = 0.73**3
 """h^3 = 0.389017: the fixture mf's phi and sigma_phi are converted by it."""
@@ -78,64 +87,6 @@ REAL_FIT = BENCH_DIR / "specs" / "sage16-fit-core.yaml"
 
 REAL_CHECK = BENCH_DIR / "specs" / "sage16-check-heldback.yaml"
 """The shipped provisional check definition of the held-back statistics."""
-
-BOOTSTRAP = {"kind": "bootstrap_median", "n_boot": 200, "seed": 7}
-"""The binned median's error model."""
-
-
-def fit_spec_raw() -> dict:
-    """The fixture spec for fits: mf (fixmf, converted), multi (held back), median (fixobjects,
-    min_count 3), dens (fixdens_err with err_a and err_b) and mdens (no target)."""
-    raw = fixture_spec_raw()
-    statistics = raw["statistics"]
-    statistics[1]["held_back"] = True
-    statistics[2]["min_count"] = 3
-    statistics[2]["target"]["table"] = "fixobjects"
-    dens = statistics[3]["target"]
-    dens.update(table="fixdens_err", y="log10_rho")
-    dens["columns"] = {
-        "err_a": none_conversion("summable", "log10"),
-        "err_b": none_conversion("summable", "log10"),
-    }
-    del statistics[4]["target"]
-    return raw
-
-
-def good_fit() -> dict:
-    """The known-good fit definition on :func:`fit_spec_raw`."""
-    return fit_raw(
-        fit_statistic(
-            "mf",
-            {"kind": "table_linear", "column": "sigma_phi"},
-            {"centres": [9.05, 9.15]},
-            weight=2,
-            sigma_disc=0.05,
-        ),
-        fit_statistic("median", BOOTSTRAP, {"columns": ["[9, 10)"]}),
-        fit_statistic(
-            "dens", {"kind": "table_sum", "columns": ["err_a", "err_b"]}, {"snapshots": [3, 4, 2]}
-        ),
-    )
-
-
-class FitCase(TargetCase):
-    """TargetCase with a table of gaps (an empty and a negative error) written in."""
-
-    def setUp(self):
-        super().setUp()
-        meta = sidecar(
-            [
-                ("log10_mass", "number", "not stated", "true"),
-                ("log10_phi", "number", "not stated", "true"),
-                ("err_log", "number", "not stated", "true"),
-            ]
-        )
-        rows = "log10_mass,log10_phi,err_log\n9.05,-2.0,-0.1\n9.15,-2.2,\n9.25,-2.5,0.1\n"
-        (self.root / "observations" / "fixgaps.yaml").write_text(meta)
-        (self.root / "observations" / "fixgaps.csv").write_text(rows)
-
-    def refused(self, fit: dict, key: str, spec_raw: dict | None = None) -> str:
-        return self.assert_fit_refused(spec_raw or fit_spec_raw(), fit, key)
 
 
 class TestKnownGood(FitCase):
@@ -872,7 +823,7 @@ class TestCheckDefinition(FitCase):
         self.assertEqual(len(check.statistic("dens").points), 2)
 
 
-class TestModelRunFit(StoreCase):
+class TestModelRunFit(HandStoreCase):
     """A fit whose ``frac`` target is a stored run (``model_run``) with ``column_sigmas``: K0's
     ``frac`` is 0.3 at snapshot 4 (3 of 10, variance 0.021) and 0 at snapshot 3 (0 of 4), K1's 0.5
     (5 of 10, variance 0.025) and 1.0 (4 of 4)."""

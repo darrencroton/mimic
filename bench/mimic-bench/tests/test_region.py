@@ -20,7 +20,7 @@ test_target_kinds' analytic fixture spec (searched Alpha, log on [0.02, 0.2], an
   root and test spec, both sets run by ``run --set`` and the hold-out set accepted by
   ``emulate --validate``.
 
-The command is shown on test_validation's fixture store (:class:`test_validation.CommandCase`): an
+The command is shown on test_validation's fixture store (:class:`fixtures.CommandCase`): an
 emulator fitted on set ``a`` by ``emulate``, its region written and printed, a previous region's
 change, a wave stored and validated on, and every refusal exiting 1.
 """
@@ -51,20 +51,58 @@ import mimic_bench.cli as cli  # noqa: E402
 import mimic_bench.region as region_module  # noqa: E402
 import mimic_bench.store_designs as store_designs_module  # noqa: E402
 from common import assert_approx, write_proposed_design, write_store_run  # noqa: E402
+from fixtures import (
+    BOX,
+    C0,
+    C1,
+    C2,
+    C3,
+    C4,
+    C5,
+    CRITERION,
+    HAND_V,
+    HAND_X,
+    K0,
+    K1,
+    K5,
+    POINT,
+    RADIUS,
+    U_SUBSTEPS_20,
+    UNREADABLE,
+    AnalyticCase,
+    BenchmarkCase,
+    FakeEmulator,
+    HandWorkedCase,
+)
+from fixtures import InProcessStoreCase as FakeMimicCase  # noqa: E402
+from fixtures import (
+    Refused,
+    RegionCommandCase,
+    TargetCase,
+    analytic_spec_raw,
+    cli_fit,
+    column,
+    disc_mean,
+    fit,
+    fit_raw,
+    fit_statistic,
+    stored_k0,
+    stored_k1,
+    stored_k5,
+    training,
+    wide_fit,
+    write_gate_record,
+    write_row,
+)
 from mimic_bench.calibration_spec import load_calibration_spec  # noqa: E402
-from mimic_bench.component_contracts import ObservedColumn, TargetColumn  # noqa: E402
 from mimic_bench.design import SobolDesignError, _from_unit, proposed_design  # noqa: E402
 from mimic_bench.fit_definition import (  # noqa: E402
     CheckDefinition,
-    FitDefinition,
-    FitStatistic,
     load_fit_definition,
 )
 from mimic_bench.multi_emulator import (  # noqa: E402
     EMULATOR_JSON,
     EMULATORS,
-    MultiEmulator,
-    Prediction,
     load_emulator,
 )
 from mimic_bench.region import (  # noqa: E402
@@ -92,154 +130,21 @@ from mimic_bench.sensitivity import SensitivityError  # noqa: E402
 from mimic_bench.store_designs import store_proposed_design, stored_design
 from mimic_bench.store_files import LOCK_NAME, StoreLock, StoreManifest
 from mimic_bench.training import (  # noqa: E402
-    TrainingData,
     TrainingOptions,
-    Unsupported,
     input_names,
     training_data,
 )
 from mimic_bench.validation import NOT_EMULATED, NOT_SUPPORTED  # noqa: E402
-from test_benchmark import BOX, BenchmarkCase  # noqa: E402
-from test_store import InProcessStoreCase as FakeMimicCase  # noqa: E402
-from test_target_kinds import (  # noqa: E402
-    ASSUMED,
-    TargetCase,
-    analytic_spec_raw,
-    fit_raw,
-    fit_statistic,
-)
-from test_training import K0, K1, stored_k0, stored_k1  # noqa: E402
-from test_validation import (  # noqa: E402
-    CRITERION,
-    K5,
-    CommandCase,
-    cli_fit,
-    stored_k5,
-    write_gate_record,
-)
-
-U_SUBSTEPS_20 = (math.log10(20) - math.log10(10)) / (math.log10(50) - math.log10(10))
-"""SubSteps 20's unit coordinate in [10, 50], as the design maps a run's SubSteps: log10(2) /
-log10(5) = 0.4306765580733931 (to the rounding of that formula)."""
-
-RADIUS = 0.3
-"""The disc emulator's non-implausible radius in the unit square."""
 
 
 def print_none(_line: str) -> None:
     """A report that prints nothing."""
 
 
-def column(label: str, statistic: str = "s") -> TargetColumn:
-    return TargetColumn(label, statistic, statistic, None, None)
-
-
-class FakeEmulator:
-    """An emulator with exact means and variances: ``mean(X)`` of the full inputs gives every
-    column's mean, ``var_emu`` and ``nugget`` are per column (``var_emu`` constant over points).
-    It counts and keeps every point it predicts."""
-
-    def __init__(self, inputs, columns, mean, var_emu, nugget, unsupported=()):
-        self.inputs = tuple(inputs)
-        self.columns = tuple(columns)
-        self.unsupported = tuple(Unsupported(c, "sparse", 0.5) for c in unsupported)
-        skipped = {(c.statistic, c.label) for c in unsupported}
-        self.supported = tuple(
-            (c.statistic, c.label) for c in self.columns if (c.statistic, c.label) not in skipped
-        )
-        self.mean = mean
-        self.var_emu = np.asarray(var_emu, dtype=np.float64)
-        self.nugget = np.asarray(nugget, dtype=np.float64)
-        self.identity = "e" * 64
-        self.reducer_set_identity = "r" * 64
-        self.predicted = []
-
-    def full_inputs(self, points, conditioned=None):
-        return MultiEmulator.full_inputs(self, points, conditioned)
-
-    def predict(self, points, conditioned=None, columns=None):
-        full = self.full_inputs(points, conditioned)
-        self.predicted.append(full)
-        names = [(c.statistic, c.label) for c in self.columns]
-        picks = [names.index(tuple(name)) for name in (columns or self.supported)]
-        mean = self.mean(full)[:, picks]
-        var = np.broadcast_to(self.var_emu[picks], mean.shape).copy()
-        return Prediction(tuple(self.columns[k] for k in picks), mean, var, self.nugget[picks])
-
-
-def training(inputs, X, V, columns) -> TrainingData:
-    X = np.asarray(X, dtype=np.float64)
-    V = np.asarray(V, dtype=np.float64)
-    return TrainingData(
-        sets=("fixture",),
-        inputs=tuple(inputs),
-        X=X,
-        Y=np.where(np.isfinite(V), 0.0, np.nan),
-        V=V,
-        columns=tuple(columns),
-        runs=(),
-        excluded=(),
-        supported=(True,) * len(columns),
-        unsupported=(),
-        floored=(0,) * len(columns),
-        reducer_set_identity="r" * 64,
-        code={},
-        identity="1" * 64,
-    )
-
-
-def fit(spec, statistics, cut=3.0) -> FitDefinition:
-    """A fit definition built directly: ``statistics`` is ``[(name, sigma_disc, [(column, z,
-    sigma_obs), ...]), ...]``."""
-    entries = tuple(
-        FitStatistic(
-            name,
-            1.0,
-            sigma_disc,
-            None,
-            tuple(c.label for c, _, _ in observed),
-            tuple(ObservedColumn(c, z, sigma, {}, None) for c, z, sigma in observed),
-            (),
-        )
-        for name, sigma_disc, observed in statistics
-    )
-    return FitDefinition(Path("fit.yaml"), "direct", entries, cut, "d" * 64, {}, spec)
-
-
-class AnalyticCase(TargetCase):
-    """test_target_kinds' repository and the analytic fixture spec (inputs u_Alpha, u_Gamma,
-    u_SubSteps, u_Inert)."""
-
-    def setUp(self):
-        super().setUp()
-        self.spec = self.load(analytic_spec_raw())
-        self.inputs = input_names(self.spec)
-        self.assertEqual(self.inputs, ("u_Alpha", "u_Gamma", "u_SubSteps", "u_Inert"))
-
-
 # Hand-worked implausibility.
 
-C0, C1, C2 = column("c0"), column("c1"), column("c2", "t")
-C3, C4, C5 = column("c3"), column("c4"), column("c5")
-"""c0..c3 and c4 (unsupported) are emulated; c5 is not; c3 has no finite training noise."""
 
-POINT = [0.2, 0.2, 1.0, 0.0]
-"""The hand-worked point: u_Alpha, u_Gamma 0.2; u_SubSteps 1; u_Inert 0."""
-
-HAND_X = [[0.1, 0.1, 0.0, 0.9], [0.9, 0.9, 1.0, 0.1], [0.5, 0.5, 0.5, 0.5]]
-HAND_V = [
-    [0.04, np.nan, 0.01, np.nan, 0.5],
-    [0.09, 0.16, np.nan, np.nan, 0.5],
-    [np.nan, np.nan, 0.25, np.nan, 0.5],
-]
-"""Three training runs r0, r1, r2 and their noise variances in c0, c1, c2, c3, c4.
-
-From POINT, in the searched coordinates (u_Alpha, u_Gamma): r0 at distance sqrt(0.02) = 0.141,
-r1 at sqrt(0.98) = 0.990, r2 at sqrt(0.18) = 0.424. In all four coordinates, r1 is nearest
-(sqrt(0.49 + 0.49 + 0 + 0.01) = 0.995 against r0's sqrt(0.01 + 0.01 + 1 + 0.81) = 1.353)."""
-
-
-class TestHandWorked(AnalyticCase):
+class TestHandWorked(HandWorkedCase):
     """Means (1, 2.5, 3) and variances var_emu (0.05, 0.04, 0.10), nugget (0.01, 0, 0.05); targets
     z (0, 0.5, 2), sigma_obs (0.1, 0.3, 0.2); sigma_disc 0.2 for statistic s (c0, c1), 0 for t
     (c2). V from the nearest run with a finite V per column: c0 r0 (0.04; r1 is farther), c1 r1
@@ -254,26 +159,6 @@ class TestHandWorked(AnalyticCase):
     """
 
     I_EXPECTED = (1 / math.sqrt(0.15), 2 / math.sqrt(0.33), 1 / math.sqrt(0.20))
-
-    def setUp(self):
-        super().setUp()
-        self.emulator = FakeEmulator(
-            self.inputs,
-            [C0, C1, C2, C3, C4],
-            lambda X: np.tile([1.0, 2.5, 3.0, 0.0, 0.0], (X.shape[0], 1)),
-            [0.05, 0.04, 0.10, 0.1, 0.1],
-            [0.01, 0.0, 0.05, 0.0, 0.0],
-            unsupported=[C4],
-        )
-        self.training = training(self.inputs, HAND_X, HAND_V, [C0, C1, C2, C3, C4])
-
-    def fit_of(self, *columns):
-        targets = {"c0": (0.0, 0.1), "c1": (0.5, 0.3), "c2": (2.0, 0.2)}
-        targets.update({"c3": (0.0, 0.1), "c4": (0.0, 0.1), "c5": (0.0, 0.1)})
-        s = [(c, *targets[c.label]) for c in columns if c.statistic == "s"]
-        t = [(c, *targets[c.label]) for c in columns if c.statistic == "t"]
-        statistics = [entry for entry in (("s", 0.2, s), ("t", 0.0, t)) if entry[2]]
-        return fit(self.spec, statistics)
 
     def test_known_good_every_term_and_the_nearest_run(self):
         result = implausibility(self.emulator, self.training, self.fit_of(C0, C1, C2), [POINT])
@@ -401,14 +286,6 @@ def write_result(spec, fit_, emulator, data, result, name):
     with StoreLock(spec.store):
         path, digest = write_region(Path(spec.store) / REGIONS / name, document, npz)
     return replace(result, path=path, sha256=digest)
-
-
-def disc_mean(X: np.ndarray) -> np.ndarray:
-    """Two equal columns, 1 + 2 r^2 / R^2 with r the distance from (0.5, 0.5) in (u_Alpha,
-    u_Gamma): with z = 0 and a total variance of 1, I < 3 exactly inside the disc of radius R."""
-    r2 = (X[:, 0] - 0.5) ** 2 + (X[:, 1] - 0.5) ** 2
-    value = 1.0 + 2.0 * r2 / RADIUS**2
-    return np.column_stack([value, value])
 
 
 class DiscCase(AnalyticCase):
@@ -978,41 +855,6 @@ class TestRegionChange(unittest.TestCase):
 # The command.
 
 
-def wide_fit() -> dict:
-    """cli_fit's columns with sigma_disc 100 for both statistics: every I is below 0.01, so the
-    whole box is non-implausible."""
-    return fit_raw(
-        fit_statistic(
-            "mf",
-            {"kind": "table_linear", "column": "sigma_phi"},
-            {"centres": [9.05, 9.15, 9.25]},
-            sigma_disc=100,
-        ),
-        fit_statistic("frac", ASSUMED, {"snapshots": [4, 3]}, sigma_disc=100),
-    )
-
-
-class RegionCommandCase(CommandCase):
-    """test_validation's store, an emulator fitted on set a, and the region command."""
-
-    def setUp(self):
-        super().setUp()
-        self.emulator_id = self.fitted()
-        self.wide_path = self.write(wide_fit(), "wide.yaml")
-
-    def region(self, *arguments, fit=None):
-        stdout, stderr = io.StringIO(), io.StringIO()
-        argv = ["region", "--spec", str(self.spec_path), "--fit", str(fit or self.fit_path)]
-        argv += ["--emulator", self.emulator_id, "--substeps", "20", "--n", "256", *arguments]
-        with mock.patch.object(cli, "REPO_ROOT", self.root):
-            with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
-                status = cli.main(argv)
-        return status, stdout.getvalue(), stderr.getvalue()
-
-    def region_files(self):
-        return sorted((self.store / REGIONS).glob(f"*/{REGION_JSON}"))
-
-
 class TestRegionCommand(RegionCommandCase):
     def test_known_good_writes_and_prints_with_denominators_and_identities(self):
         status, out, err = self.region()
@@ -1571,26 +1413,6 @@ class TestRegionRefusals(RegionCommandCase):
             self.assertEqual(caught.exception.code, 2)
         text = cli.build_parser().format_help()
         self.assertIn("region", text)
-
-
-class Refused(ValueError):
-    """The error class the shared readers are given in the reader tables (here and in
-    test_posterior), to show they raise the caller's."""
-
-
-UNREADABLE = object()
-"""A reader-table row's result: a directory where its file should be, so reading it fails."""
-
-
-def write_row(path: Path, document: dict, result) -> None:
-    """Write a reader-table row's file: the bytes the row returned, a directory (``UNREADABLE``),
-    or else the document as JSON."""
-    if result is UNREADABLE:
-        path.mkdir()
-    elif isinstance(result, bytes):
-        path.write_bytes(result)
-    else:
-        path.write_text(json.dumps(document, indent=2) + "\n")
 
 
 class TestReadRegionDirectory(BenchmarkCase):
