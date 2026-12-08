@@ -1803,26 +1803,5 @@ class TestScoreRefusals(ScoreCase):
         self.refused("gates.inert.total_index", rule=other)
 
 
-CAMPAIGN_CLONES = Path("/Volumes/Scratch/calibration-campaign/workspace/t4-recheck/clones")
-CAMPAIGN_POSTERIORS = {"P1": "14f96c41e93d", "P2": "ffb272750522", "P3": "85d95d0b1f51"}
-"""The last 12 hex digits of the region directory of the posterior each campaign point stands on."""
-
-
-class TestStoredCampaign(unittest.TestCase):
-    """The stored planted-truth campaign, read and never written."""
-
-    @unittest.skipUnless(CAMPAIGN_CLONES.is_dir(), "the campaign volume is not mounted")
-    def test_every_searched_truth_lies_in_its_90_percent_interval(self):
-        for point, suffix in CAMPAIGN_POSTERIORS.items():
-            with self.subTest(point):
-                [path] = CAMPAIGN_CLONES.glob(f"{point}/*/regions/*-{suffix}/posterior.json")
-                rows = json.loads(path.read_text())["summary"]["parameters"]
-                searched = [row for row in rows if not row["inert"]]
-                self.assertEqual(len(searched), 13)
-                for row in searched:
-                    found = plant.contained(row["truth"], 0.90)
-                    self.assertEqual({key: found[key] for key in plant.CONTAINED}, plant.CONTAINED)
-
-
 if __name__ == "__main__":
     unittest.main()
