@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "generated_by": "scripts/generate_properties.py",
-  "source_md5": "475e65f6059137b9be7ff0a84a206845",
+  "source_md5": "3477e1b0e72aedfbc3e2012ff9a79010",
   "model": "sage26",
   "model_path": "models/sage26",
   "reference_units": {
@@ -12,7 +12,7 @@
   },
   "record": {
     "c_struct": "HaloOutput",
-    "binary_record_size": 392,
+    "binary_record_size": 400,
     "byte_order": "native",
     "alignment": "native_c_compiler"
   },
@@ -558,13 +558,25 @@
       "description": "Lookback time of the galaxy's last minor merger (every merger not above ThresholdMajorMerger), as SAGE26 writes it; -1 times the unit factor if it never had one"
     },
     {
+      "name": "TimeOfLastQuasarBurst",
+      "category": "galaxy",
+      "c_type": "float",
+      "metadata_type": "float",
+      "numpy_type": "float32",
+      "shape": [],
+      "offset": 276,
+      "size": 4,
+      "units": "Myr/h",
+      "description": "Lookback time of the galaxy's last quasar-mode black-hole accretion (a positive accretion in grow_black_hole), as SAGE26 writes it; -1 times the unit factor if it never had one"
+    },
+    {
       "name": "Regime",
       "category": "galaxy",
       "c_type": "int",
       "metadata_type": "int",
       "numpy_type": "int32",
       "shape": [],
-      "offset": 276,
+      "offset": 280,
       "size": 4,
       "units": "dimensionless",
       "description": "Gas accretion regime of the halo - 0 = CGM regime, 1 = hot-halo regime, -1 = not yet assigned"
@@ -576,7 +588,7 @@
       "metadata_type": "int",
       "numpy_type": "int32",
       "shape": [],
-      "offset": 280,
+      "offset": 284,
       "size": 4,
       "units": "dimensionless",
       "description": "Feedback-free-burst regime of the halo - 0 = normal halo, 1 = FFB halo"
@@ -588,7 +600,7 @@
       "metadata_type": "float",
       "numpy_type": "float32",
       "shape": [],
-      "offset": 284,
+      "offset": 288,
       "size": 4,
       "units": "1e10 Msun/h",
       "description": "Gas mass in the circumgalactic medium (CGM), the hot-phase reservoir of CGM-regime halos"
@@ -600,7 +612,7 @@
       "metadata_type": "float",
       "numpy_type": "float32",
       "shape": [],
-      "offset": 288,
+      "offset": 292,
       "size": 4,
       "units": "1e10 Msun/h",
       "description": "Metal mass in the circumgalactic medium (CGM) gas"
@@ -612,7 +624,7 @@
       "metadata_type": "float",
       "numpy_type": "float32",
       "shape": [],
-      "offset": 292,
+      "offset": 296,
       "size": 4,
       "units": "Gyr/h",
       "description": "Cooling-time diagnostic in Gyr/h - the hot recipe's halo dynamical time float(Rvir/Vvir) * UnitTime_in_s/SEC_PER_GIGAYEAR, or with CGMrecipeOn 1 the CGM recipe's cooling time with the same conversion or 0 after the CGM reset; -1 until first set"
@@ -624,7 +636,7 @@
       "metadata_type": "float",
       "numpy_type": "float32",
       "shape": [],
-      "offset": 296,
+      "offset": 300,
       "size": 4,
       "units": "Gyr/h",
       "description": "Free-fall diagnostic in Gyr/h - the hot recipe's sqrt(2) float(Rvir/Vvir) * UnitTime_in_s/SEC_PER_GIGAYEAR, or with CGMrecipeOn 1 the CGM recipe's free-fall time with the same conversion, or -1 (reset, restored hot); -1 until first set"
@@ -636,7 +648,7 @@
       "metadata_type": "float",
       "numpy_type": "float32",
       "shape": [],
-      "offset": 300,
+      "offset": 304,
       "size": 4,
       "units": "dimensionless",
       "description": "Cooling radius over the float virial radius at the last hot cooling call that formed one (uncapped, can exceed 1); early returns and CGM cooling leave it; -1 if never evaluated or after the CGMrecipeOn 1 reset"
@@ -648,7 +660,7 @@
       "metadata_type": "float",
       "numpy_type": "float32",
       "shape": [],
-      "offset": 304,
+      "offset": 308,
       "size": 4,
       "units": "Internal",
       "description": "Cooled mass over the substep times 1e10/Hubble_h * SEC_PER_GIGAYEAR/UnitTime_in_s (Msun/Gyr over h) - CGMrecipeOn 0 the suppressed hot mass at SAGE26's tail, CGMrecipeOn 1 the applied CGM plus hot mass"
@@ -660,7 +672,7 @@
       "metadata_type": "float",
       "numpy_type": "float32",
       "shape": [],
-      "offset": 308,
+      "offset": 312,
       "size": 4,
       "units": "Msun/yr",
       "description": "Hot-halo cooling rate of the hot regime's cold-stream recipe before the reservoir cap and AGN suppression, in Msun/yr (0 with CGMrecipeOn 0)"
@@ -672,7 +684,7 @@
       "metadata_type": "float",
       "numpy_type": "float32",
       "shape": [],
-      "offset": 312,
+      "offset": 316,
       "size": 4,
       "units": "Msun/yr",
       "description": "Cold-stream cooling rate of the hot regime's cold-stream recipe before the reservoir cap and AGN suppression, in Msun/yr (0 with CGMrecipeOn 0)"
@@ -684,7 +696,7 @@
       "metadata_type": "float",
       "numpy_type": "float32",
       "shape": [],
-      "offset": 316,
+      "offset": 320,
       "size": 4,
       "units": "1e10 Msun/h",
       "description": "Mass of molecular hydrogen (H2) in the cold gas reservoir"
@@ -696,7 +708,7 @@
       "metadata_type": "float",
       "numpy_type": "float32",
       "shape": [],
-      "offset": 320,
+      "offset": 324,
       "size": 4,
       "units": "1e10 Msun/h",
       "description": "Mass of atomic hydrogen (HI) in the cold gas reservoir"
@@ -708,7 +720,7 @@
       "metadata_type": "float",
       "numpy_type": "float32",
       "shape": [],
-      "offset": 324,
+      "offset": 328,
       "size": 4,
       "units": "Gyr",
       "description": "Molecular-gas depletion time from the K13 prescription, -1 if not applicable"
@@ -720,7 +732,7 @@
       "metadata_type": "float",
       "numpy_type": "float32",
       "shape": [],
-      "offset": 328,
+      "offset": 332,
       "size": 4,
       "units": "Msun/yr",
       "description": "Disk star formation rate averaged over the snapshot substeps, in Msun/yr"
@@ -732,7 +744,7 @@
       "metadata_type": "float",
       "numpy_type": "float32",
       "shape": [],
-      "offset": 332,
+      "offset": 336,
       "size": 4,
       "units": "Msun/yr",
       "description": "Bulge (starburst) star formation rate averaged over the snapshot substeps, in Msun/yr"
@@ -744,7 +756,7 @@
       "metadata_type": "float",
       "numpy_type": "float32",
       "shape": [],
-      "offset": 336,
+      "offset": 340,
       "size": 4,
       "units": "dimensionless",
       "description": "Mean metallicity (metal mass / cold gas mass) of the cold gas forming disk stars, averaged over the snapshot substeps"
@@ -756,7 +768,7 @@
       "metadata_type": "float",
       "numpy_type": "float32",
       "shape": [],
-      "offset": 340,
+      "offset": 344,
       "size": 4,
       "units": "dimensionless",
       "description": "Mean metallicity (metal mass / cold gas mass) of the cold gas forming bulge stars, averaged over the snapshot substeps"
@@ -768,7 +780,7 @@
       "metadata_type": "float",
       "numpy_type": "float32",
       "shape": [],
-      "offset": 344,
+      "offset": 348,
       "size": 4,
       "units": "dimensionless",
       "description": "Supernova mass-loading factor eta, the ratio of reheated gas mass to stars formed in the current star formation episode"
@@ -780,7 +792,7 @@
       "metadata_type": "float",
       "numpy_type": "float32",
       "shape": [],
-      "offset": 348,
+      "offset": 352,
       "size": 4,
       "units": "Mpc/h",
       "description": "Effective (half-mass) radius of the bulge, 0 for a galaxy with no bulge mass"
@@ -792,7 +804,7 @@
       "metadata_type": "float",
       "numpy_type": "float32",
       "shape": [],
-      "offset": 352,
+      "offset": 356,
       "size": 4,
       "units": "Mpc/h",
       "description": "Half-mass radius of the merger-built (classical) bulge, 0 for a galaxy with no bulge mass"
@@ -804,7 +816,7 @@
       "metadata_type": "float",
       "numpy_type": "float32",
       "shape": [],
-      "offset": 356,
+      "offset": 360,
       "size": 4,
       "units": "Mpc/h",
       "description": "Half-mass radius of the disk-instability-built (pseudo) bulge, 0 for a galaxy with no bulge mass"
@@ -816,7 +828,7 @@
       "metadata_type": "float",
       "numpy_type": "float32",
       "shape": [],
-      "offset": 360,
+      "offset": 364,
       "size": 4,
       "units": "1e10 Msun/h",
       "description": "Stellar mass of the bulge built through mergers"
@@ -828,7 +840,7 @@
       "metadata_type": "float",
       "numpy_type": "float32",
       "shape": [],
-      "offset": 364,
+      "offset": 368,
       "size": 4,
       "units": "1e10 Msun/h",
       "description": "Stellar mass of the bulge built through disk instabilities (the instability channel of BulgeMass)"
@@ -840,7 +852,7 @@
       "metadata_type": "float",
       "numpy_type": "float32",
       "shape": [],
-      "offset": 368,
+      "offset": 372,
       "size": 4,
       "units": "1e10 Msun/h",
       "description": "In-situ ICS, the cumulative satellite stellar mass stripped directly into this halo's ICS reservoir"
@@ -852,7 +864,7 @@
       "metadata_type": "float",
       "numpy_type": "float32",
       "shape": [],
-      "offset": 372,
+      "offset": 376,
       "size": 4,
       "units": "1e10 Msun/h",
       "description": "Ex-situ ICS, the cumulative already-formed ICS brought into this halo by infalling or merging satellites"
@@ -864,7 +876,7 @@
       "metadata_type": "float",
       "numpy_type": "float32",
       "shape": [],
-      "offset": 376,
+      "offset": 380,
       "size": 4,
       "units": "Internal",
       "description": "Mass-weighted sum of m*t at ICS deposition, in 1e10 Msun/h times code time; divide by ICS_disrupt + ICS_accrete for the mean assembly lookback"
@@ -876,7 +888,7 @@
       "metadata_type": "float",
       "numpy_type": "float32",
       "shape": [],
-      "offset": 380,
+      "offset": 384,
       "size": 4,
       "units": "1e10 Msun/h",
       "description": "Stellar mass of the galaxy when it became a satellite; SAGE26 writes 0 for centrals (Type 0)"
@@ -888,7 +900,7 @@
       "metadata_type": "float",
       "numpy_type": "float32",
       "shape": [],
-      "offset": 384,
+      "offset": 388,
       "size": 4,
       "units": "index",
       "description": "Snapshot number at which the galaxy last became a satellite (not a time); -1 = never; SAGE26 writes 0 for centrals (Type 0)"
@@ -900,7 +912,7 @@
       "metadata_type": "float",
       "numpy_type": "float32",
       "shape": [],
-      "offset": 388,
+      "offset": 392,
       "size": 4,
       "units": "dimensionless",
       "description": "NFW halo concentration, set at joining for a new FoF central that was a Type 0 or 1 by SAGE26's Vmax/Vvir inversion (ConcentrationOn 3; a former satellite's infall pair), 0 if (Vmax/Vvir)^2 < 1; 0 throughout with ConcentrationOn 0"
