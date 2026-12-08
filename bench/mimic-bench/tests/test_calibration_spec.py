@@ -342,10 +342,15 @@ class TestRefusals(LoaderCase):
             ({"name": "Gamma", "searched": True}, "parameters.overrides[0].searched"),
             ({"name": "Gamma", "searched": "no"}, "parameters.overrides[0].searched"),
             ({"name": "Gamma", "searched": False, "scale": "linear"}, "overrides[0].searched"),
+            (
+                [{"name": "Alpha", "searched": False}, {"name": "Gamma", "searched": False}],
+                "parameters.overrides",  # every searched parameter held: nothing to search
+            ),
         ]
         for override, key in cases:
             with self.subTest(override=override):
-                raw = self.changed(lambda raw, o=override: raw["parameters"].update(overrides=[o]))
+                held = override if isinstance(override, list) else [override]
+                raw = self.changed(lambda raw, o=held: raw["parameters"].update(overrides=o))
                 self.assert_refused(raw, key)
 
     def test_inert_name_colliding_with_a_template_parameter(self):

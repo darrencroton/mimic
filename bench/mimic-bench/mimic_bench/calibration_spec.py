@@ -650,7 +650,8 @@ def _parse_parameters(raw: Any, repo_root: Path, model: str, template: Path) -> 
 
     An override ``{name, searched: false}`` holds a searched parameter at the template's value for
     this spec: it moves to ``held``, exactly as one the ranges file holds, so it leaves the design
-    and every searched list, and the run files keep its template text.
+    and every searched list, and the run files keep its template text. A spec that holds them all
+    is refused.
     """
     raw = _mapping(raw, "parameters")
     _check_keys(raw, "parameters", ("from_metadata", "overrides"))
@@ -706,6 +707,11 @@ def _parse_parameters(raw: Any, repo_root: Path, model: str, template: Path) -> 
     current = [replaced.get(record.name, record) for record in records]
     searched = tuple(record for record in current if record.searched)
     held = tuple(record for record in current if not record.searched)
+    if not searched:
+        held_by = "parameters.overrides" if overrides else "the package's parameter ranges"
+        raise _Refusal(
+            f"parameters: a spec must search at least one parameter, but {held_by} hold all"
+        )
     return Parameters(searched, held, tuple(overrides))
 
 
