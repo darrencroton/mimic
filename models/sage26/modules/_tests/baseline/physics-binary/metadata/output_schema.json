@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "generated_by": "scripts/generate_properties.py",
-  "source_md5": "16a88ef43464dc81461f05adf823f8ef",
+  "source_md5": "1e6f192cb27c983782f4569c9c88a421",
   "model": "sage26",
   "model_path": "models/sage26",
   "reference_units": {
@@ -471,7 +471,7 @@
       "offset": 232,
       "size": 4,
       "units": "1e10 Msun/h",
-      "description": "Radio-mode black hole accretion since the previous snapshot after the Eddington and hot-gas caps but before the cap that limits the heating to the cooling (the Bondi rate times RadioModeEfficiency and the substep)"
+      "description": "Radio-mode black hole accretion since the previous snapshot before the cap that limits the heating to the cooling; the Bondi rate times RadioModeEfficiency, Eddington-limited, times each substep, capped to the hot gas"
     },
     {
       "name": "Cooling",
