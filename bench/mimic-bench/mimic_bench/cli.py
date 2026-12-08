@@ -1,8 +1,8 @@
 """Command-line entry point of the bench: ``mimic-bench.py <stage>``.
 
 Each command's usage, options and exit statuses are in the *Commands* section of
-``bench/mimic-bench/README.md``. Status 1 means only a refused input: a handler catches
-:data:`REFUSED_INPUT_ERRORS` for it, and :func:`main` gives every other failure status 2.
+``bench/mimic-bench/README.md``. Status 1 means only a refused input: :func:`main` reports
+:data:`REFUSED_INPUT_ERRORS` with it and gives every other failure status 2.
 """
 
 from __future__ import annotations
@@ -81,11 +81,16 @@ STAGE_ERRORS = (
     RunFileError,
     StatisticError,
     CaptureError,
+    StoreError,
+    BenchmarkInterrupted,
+    BenchmarkStopped,
+    RescoreStopped,
 )
-"""Errors :func:`main` reports as ``error: <message>`` with exit status 2 rather than a traceback.
+"""Errors :func:`main` reports as ``error: <message>`` with exit status 2 rather than a traceback:
+a run, a store or a stage that failed.
 
 A :class:`~mimic_bench.capture.TreeLayoutError` (a ``tree_type`` whose tree files the bench cannot
-name at all) is a refused input instead."""
+name at all) and a :class:`~mimic_bench.store_files.StoreLockedError` are refused inputs instead."""
 
 
 REFUSED_INPUT_ERRORS = (
@@ -110,28 +115,21 @@ REFUSED_INPUT_ERRORS = (
     PlantError,
     TreeLayoutError,
 )
-"""Errors a stage handler reports as ``error: <message>`` with exit status 1: an input the user
-can fix."""
+"""Errors :func:`main` reports as ``error: <message>`` with exit status 1: an input the user can
+fix."""
 
 
 def _run_run(args: argparse.Namespace) -> int:
     """Run the ``run`` stage."""
-    try:
-        return run_command(
-            args.spec,
-            REPO_ROOT,
-            args.set,
-            workers=args.workers,
-            timeout_s=args.timeout_s,
-            keep=args.keep,
-            retry_failed=args.retry_failed,
-        )
-    except REFUSED_INPUT_ERRORS as exc:
-        print(f"error: {exc}", file=sys.stderr)
-        return EXIT_FAIL
-    except StoreError as exc:
-        print(f"error: {exc}", file=sys.stderr)
-        return EXIT_ERROR
+    return run_command(
+        args.spec,
+        REPO_ROOT,
+        args.set,
+        workers=args.workers,
+        timeout_s=args.timeout_s,
+        keep=args.keep,
+        retry_failed=args.retry_failed,
+    )
 
 
 EMULATE_DEFAULTS = {
@@ -151,20 +149,7 @@ needs to refuse them with ``--emulator``. ``calibrate_set`` None is the last tra
 
 def _run_adopt(args: argparse.Namespace) -> int:
     """Run the ``adopt`` stage."""
-    try:
-        return adopt_command(args.spec, REPO_ROOT, workers=args.workers, timeout_s=args.timeout_s)
-    except REFUSED_INPUT_ERRORS as exc:
-        print(f"error: {exc}", file=sys.stderr)
-        return EXIT_FAIL
-    except StoreError as exc:
-        print(f"error: {exc}", file=sys.stderr)
-        return EXIT_ERROR
-    except KeyboardInterrupt:
-        print(
-            "error: interrupted; the binary is adopted only if the store's lineage.json lists it",
-            file=sys.stderr,
-        )
-        return EXIT_ERROR
+    return adopt_command(args.spec, REPO_ROOT, workers=args.workers, timeout_s=args.timeout_s)
 
 
 def emulate_form_error(args: argparse.Namespace) -> str | None:
@@ -201,28 +186,24 @@ def _run_emulate(args: argparse.Namespace) -> int:
     if problem is not None:
         print(f"error: emulate: {problem}", file=sys.stderr)
         return EXIT_FAIL
-    try:
-        if args.emulator is not None:
-            return validate_command(args.spec, REPO_ROOT, args.emulator, args.validate, args.fit)
-        sets = [name.strip() for name in args.train.split(",")]
-        if args.validate is not None:
-            check_validation_request(args.spec, REPO_ROOT, args.validate, args.fit, sets)
-        saved: list[str] = []
+    if args.emulator is not None:
+        return validate_command(args.spec, REPO_ROOT, args.emulator, args.validate, args.fit)
+    sets = [name.strip() for name in args.train.split(",")]
+    if args.validate is not None:
+        check_validation_request(args.spec, REPO_ROOT, args.validate, args.fit, sets)
+    saved: list[str] = []
 
-        def report(line: str) -> None:
-            print(line)
-            match = SAVED_EMULATOR.match(line)
-            if match is not None:
-                saved.append(match.group(1))
+    def report(line: str) -> None:
+        print(line)
+        match = SAVED_EMULATOR.match(line)
+        if match is not None:
+            saved.append(match.group(1))
 
-        options = {
-            name: default if getattr(args, name) is None else getattr(args, name)
-            for name, default in EMULATE_DEFAULTS.items()
-        }
-        status = emulate_command(args.spec, REPO_ROOT, sets, report=report, **options)
-    except REFUSED_INPUT_ERRORS as exc:
-        print(f"error: {exc}", file=sys.stderr)
-        return EXIT_FAIL
+    options = {
+        name: default if getattr(args, name) is None else getattr(args, name)
+        for name, default in EMULATE_DEFAULTS.items()
+    }
+    status = emulate_command(args.spec, REPO_ROOT, sets, report=report, **options)
     if status != EXIT_OK or args.validate is None:
         return status
     if len(saved) != 1:
@@ -240,19 +221,15 @@ def _run_emulate(args: argparse.Namespace) -> int:
 
 def _run_sensitivity(args: argparse.Namespace) -> int:
     """Run the ``sensitivity`` stage."""
-    try:
-        return sensitivity_command(
-            args.spec,
-            REPO_ROOT,
-            args.emulator,
-            substeps=args.substeps,
-            n=args.n,
-            draws=args.draws,
-            seed=args.seed,
-        )
-    except REFUSED_INPUT_ERRORS as exc:
-        print(f"error: {exc}", file=sys.stderr)
-        return EXIT_FAIL
+    return sensitivity_command(
+        args.spec,
+        REPO_ROOT,
+        args.emulator,
+        substeps=args.substeps,
+        n=args.n,
+        draws=args.draws,
+        seed=args.seed,
+    )
 
 
 POSTERIOR_OPTIONS = ("walkers", "ess", "min_draws", "max_steps", "posterior_seed", "truth")
@@ -296,252 +273,171 @@ def _run_region(args: argparse.Namespace) -> int:
     if problem is not None:
         print(f"error: region: {problem}", file=sys.stderr)
         return EXIT_FAIL
-    try:
-        return region_command(
-            args.spec,
-            REPO_ROOT,
-            args.fit,
-            args.emulator,
-            n=args.n,
-            seed=args.seed,
-            substeps=args.substeps,
-            inert=args.inert,
-            previous=args.previous,
-            wave=args.propose_wave,
-            runs=args.runs,
-            holdout=args.holdout,
-            posterior=posterior_settings(args),
-            truth=args.truth,
-            allow_unvalidated=args.allow_unvalidated,
-        )
-    except REFUSED_INPUT_ERRORS as exc:
-        print(f"error: {exc}", file=sys.stderr)
-        return EXIT_FAIL
+    return region_command(
+        args.spec,
+        REPO_ROOT,
+        args.fit,
+        args.emulator,
+        n=args.n,
+        seed=args.seed,
+        substeps=args.substeps,
+        inert=args.inert,
+        previous=args.previous,
+        wave=args.propose_wave,
+        runs=args.runs,
+        holdout=args.holdout,
+        posterior=posterior_settings(args),
+        truth=args.truth,
+        allow_unvalidated=args.allow_unvalidated,
+    )
 
 
 def _run_benchmark(args: argparse.Namespace) -> int:
     """Run the ``benchmark`` stage."""
-    try:
-        return benchmark_command(
-            args.spec,
-            REPO_ROOT,
-            args.fit,
-            args.emulator,
-            args.region,
-            seeds=args.seeds,
-            size=args.size,
-            generations=args.generations,
-            starts=args.starts,
-            start_separation=args.start_separation,
-            polish_max_iterations=args.polish_max_iterations,
-            polish_max_runs=args.polish_max_runs,
-            workers=args.workers,
-            width_threshold=args.width_threshold,
-            r_threshold=args.r_threshold,
-            score_null_fraction=args.score_null_fraction,
-            allow_unvalidated=args.allow_unvalidated,
-        )
-    except REFUSED_INPUT_ERRORS as exc:
-        print(f"error: {exc}", file=sys.stderr)
-        return EXIT_FAIL
-    except (BenchmarkInterrupted, BenchmarkStopped, StoreError) as exc:
-        print(f"error: {exc}", file=sys.stderr)
-        return EXIT_ERROR
-    except KeyboardInterrupt:
-        # Outside a run command (whose own handler halts its runs): the same interruption.
-        print(
-            "error: interrupted; benchmark.json is not written (the sets and runs stored remain "
-            "and are reused)",
-            file=sys.stderr,
-        )
-        return EXIT_ERROR
+    return benchmark_command(
+        args.spec,
+        REPO_ROOT,
+        args.fit,
+        args.emulator,
+        args.region,
+        seeds=args.seeds,
+        size=args.size,
+        generations=args.generations,
+        starts=args.starts,
+        start_separation=args.start_separation,
+        polish_max_iterations=args.polish_max_iterations,
+        polish_max_runs=args.polish_max_runs,
+        workers=args.workers,
+        width_threshold=args.width_threshold,
+        r_threshold=args.r_threshold,
+        score_null_fraction=args.score_null_fraction,
+        allow_unvalidated=args.allow_unvalidated,
+    )
 
 
 def _run_check(args: argparse.Namespace) -> int:
     """Run the ``check`` stage."""
-    try:
-        return check_command(
-            args.spec, REPO_ROOT, args.check, run_key=args.run, benchmark_file=args.benchmark
-        )
-    except REFUSED_INPUT_ERRORS as exc:
-        print(f"error: {exc}", file=sys.stderr)
-        return EXIT_FAIL
-    except StoreError as exc:
-        print(f"error: {exc}", file=sys.stderr)
-        return EXIT_ERROR
+    return check_command(
+        args.spec, REPO_ROOT, args.check, run_key=args.run, benchmark_file=args.benchmark
+    )
 
 
 def _run_confirm(args: argparse.Namespace) -> int:
     """Run the ``confirm`` stage."""
     first, last = args.box
-    try:
-        return confirm_command(
-            args.spec, REPO_ROOT, args.fit, args.benchmark, first, last, timeout_s=args.timeout_s
-        )
-    except REFUSED_INPUT_ERRORS as exc:
-        print(f"error: {exc}", file=sys.stderr)
-        return EXIT_FAIL
-    except (BenchmarkInterrupted, BenchmarkStopped, StoreError) as exc:
-        print(f"error: {exc}", file=sys.stderr)
-        return EXIT_ERROR
-    except KeyboardInterrupt:
-        print("error: interrupted (the set and run stored remain and are reused)", file=sys.stderr)
-        return EXIT_ERROR
+    return confirm_command(
+        args.spec, REPO_ROOT, args.fit, args.benchmark, first, last, timeout_s=args.timeout_s
+    )
 
 
 def _run_rescore(args: argparse.Namespace) -> int:
     """Run the ``rescore`` stage."""
-    try:
-        return rescore_command(
-            args.spec,
-            REPO_ROOT,
-            args.fit,
-            args.emulator,
-            n=args.n,
-            seed=args.seed,
-            substeps=args.substeps,
-            allow_unvalidated=args.allow_unvalidated,
-        )
-    except REFUSED_INPUT_ERRORS as exc:
-        print(f"error: {exc}", file=sys.stderr)
-        return EXIT_FAIL
-    except (RescoreStopped, StoreError) as exc:
-        print(f"error: {exc}", file=sys.stderr)
-        return EXIT_ERROR
+    return rescore_command(
+        args.spec,
+        REPO_ROOT,
+        args.fit,
+        args.emulator,
+        n=args.n,
+        seed=args.seed,
+        substeps=args.substeps,
+        allow_unvalidated=args.allow_unvalidated,
+    )
 
 
 def _run_report(args: argparse.Namespace) -> int:
     """Run the ``report`` stage."""
-    try:
-        return report_command(
-            args.spec,
-            REPO_ROOT,
-            args.fit,
-            out=args.out,
-            sensitivity=args.sensitivity,
-            region=args.region,
-            benchmark=args.benchmark,
-            check=args.check,
-            confirm=args.confirm,
-            width_threshold=args.width_threshold,
-        )
-    except REFUSED_INPUT_ERRORS as exc:
-        print(f"error: {exc}", file=sys.stderr)
-        return EXIT_FAIL
+    return report_command(
+        args.spec,
+        REPO_ROOT,
+        args.fit,
+        out=args.out,
+        sensitivity=args.sensitivity,
+        region=args.region,
+        benchmark=args.benchmark,
+        check=args.check,
+        confirm=args.confirm,
+        width_threshold=args.width_threshold,
+    )
 
 
 def _run_compare(args: argparse.Namespace) -> int:
     """Run the ``compare`` stage."""
-    try:
-        return compare_command(
-            args.spec,
-            REPO_ROOT,
-            args.fit,
-            a_region=args.a_region,
-            b_region=args.b_region,
-            out=args.out,
-            b_spec=args.b_spec,
-            b_fit=args.b_fit,
-            b_store=args.b_store,
-            a_benchmark=args.a_benchmark,
-            b_benchmark=args.b_benchmark,
-            a_check=args.a_check,
-            b_check=args.b_check,
-            a_confirm=args.a_confirm,
-            b_confirm=args.b_confirm,
-        )
-    except REFUSED_INPUT_ERRORS as exc:
-        print(f"error: {exc}", file=sys.stderr)
-        return EXIT_FAIL
+    return compare_command(
+        args.spec,
+        REPO_ROOT,
+        args.fit,
+        a_region=args.a_region,
+        b_region=args.b_region,
+        out=args.out,
+        b_spec=args.b_spec,
+        b_fit=args.b_fit,
+        b_store=args.b_store,
+        a_benchmark=args.a_benchmark,
+        b_benchmark=args.b_benchmark,
+        a_check=args.a_check,
+        b_check=args.b_check,
+        a_confirm=args.a_confirm,
+        b_confirm=args.b_confirm,
+    )
 
 
 def _run_predict(args: argparse.Namespace) -> int:
     """Run the ``predict`` stage."""
-    try:
-        return predict_command(
-            args.spec,
-            REPO_ROOT,
-            args.fit,
-            args.region,
-            statistics=args.statistic,
-            draws=args.draws,
-            seed=args.seed,
-            confirm=args.confirm,
-            workers=args.workers,
-            timeout_s=args.timeout_s,
-        )
-    except REFUSED_INPUT_ERRORS as exc:
-        print(f"error: {exc}", file=sys.stderr)
-        return EXIT_FAIL
-    except StoreError as exc:
-        print(f"error: {exc}", file=sys.stderr)
-        return EXIT_ERROR
-    except KeyboardInterrupt:
-        print("error: interrupted (the set and runs stored remain and are reused)", file=sys.stderr)
-        return EXIT_ERROR
+    return predict_command(
+        args.spec,
+        REPO_ROOT,
+        args.fit,
+        args.region,
+        statistics=args.statistic,
+        draws=args.draws,
+        seed=args.seed,
+        confirm=args.confirm,
+        workers=args.workers,
+        timeout_s=args.timeout_s,
+    )
 
 
 def _run_plant(args: argparse.Namespace) -> int:
     """Run one of the ``plant`` stages: ``run``, ``points``, ``build`` or ``score``."""
-    try:
-        if args.plant_stage == "run":
-            return plant_run_command(
-                args.spec,
-                REPO_ROOT,
-                args.fit,
-                args.rule,
-                args.points,
-                args.seed,
-                args.planted_store,
-                args.out,
-                [name.strip() for name in args.train.split(",")],
-                validate=args.validate,
-                workers=args.workers,
-                timeout_s=args.timeout_s,
-                allow_unvalidated=args.allow_unvalidated,
-                settings={
-                    "posterior": {"max_steps": args.max_steps},
-                    "region": {"seed": args.region_seed},
-                },
-            )
-        if args.plant_stage == "score":
-            return score_command(
-                args.spec,
-                REPO_ROOT,
-                args.fit,
-                args.truth,
-                args.region,
-                args.benchmark,
-                args.sensitivity,
-                args.rule,
-                args.points,
-                args.point,
-                args.out,
-            )
-        if args.plant_stage == "build":
-            return build_command(
-                args.spec,
-                REPO_ROOT,
-                args.fit,
-                args.points,
-                args.point,
-                args.planted_store,
-                args.out,
-            )
-        return points_command(args.spec, REPO_ROOT, args.rule, args.seed, args.out)
-    except REFUSED_INPUT_ERRORS as exc:
-        print(f"error: {exc}", file=sys.stderr)
-        return EXIT_FAIL
-    except (BenchmarkInterrupted, BenchmarkStopped, StoreError) as exc:
-        print(f"error: {exc}", file=sys.stderr)
-        return EXIT_ERROR
-    except KeyboardInterrupt:
-        if args.plant_stage != "run":
-            raise
-        print(
-            "error: interrupted; plant run again goes on from its finished steps", file=sys.stderr
+    if args.plant_stage == "run":
+        return plant_run_command(
+            args.spec,
+            REPO_ROOT,
+            args.fit,
+            args.rule,
+            args.points,
+            args.seed,
+            args.planted_store,
+            args.out,
+            [name.strip() for name in args.train.split(",")],
+            validate=args.validate,
+            workers=args.workers,
+            timeout_s=args.timeout_s,
+            allow_unvalidated=args.allow_unvalidated,
+            settings={
+                "posterior": {"max_steps": args.max_steps},
+                "region": {"seed": args.region_seed},
+            },
         )
-        return EXIT_ERROR
+    if args.plant_stage == "score":
+        return score_command(
+            args.spec,
+            REPO_ROOT,
+            args.fit,
+            args.truth,
+            args.region,
+            args.benchmark,
+            args.sensitivity,
+            args.rule,
+            args.points,
+            args.point,
+            args.out,
+        )
+    if args.plant_stage == "build":
+        return build_command(
+            args.spec, REPO_ROOT, args.fit, args.points, args.point, args.planted_store, args.out
+        )
+    return points_command(args.spec, REPO_ROOT, args.rule, args.seed, args.out)
 
 
 def _box(text: str) -> tuple[int, int]:
@@ -590,6 +486,40 @@ def _store_path(text: str) -> str:
     return text
 
 
+def _stage(
+    stages: argparse._SubParsersAction,
+    name: str,
+    handler: Callable[[argparse.Namespace], int],
+    summary: str,
+    *,
+    spec: str = "calibration spec (YAML)",
+    fit: str | None = None,
+    interrupted: str | None = None,
+) -> argparse.ArgumentParser:
+    """Add the sub-parser of a stage, with its ``--spec`` and, when ``fit`` gives its help, a
+    required ``--fit``.
+
+    ``interrupted`` is the message :func:`main` prints, with exit status 2, when the stage is
+    interrupted (Ctrl-C); None lets the interruption raise.
+    """
+    parser = stages.add_parser(name, help=summary)
+    parser.add_argument("--spec", type=Path, required=True, help=spec)
+    if fit is not None:
+        parser.add_argument("--fit", type=Path, required=True, help=fit)
+    parser.set_defaults(handler=handler, interrupted=interrupted)
+    return parser
+
+
+def _add_timeout(parser: argparse.ArgumentParser, runs: str) -> None:
+    """Add ``--timeout-s``, the seconds ``runs`` ("one run", say) may take."""
+    parser.add_argument(
+        "--timeout-s",
+        type=float,
+        default=RUN_TIMEOUT_S,
+        help=f"seconds {runs} may take (default {RUN_TIMEOUT_S:g})",
+    )
+
+
 def _add_allow_unvalidated(parser: argparse.ArgumentParser) -> None:
     """Add ``--allow-unvalidated`` to a stage that needs a validated emulator."""
     parser.add_argument(
@@ -598,6 +528,13 @@ def _add_allow_unvalidated(parser: argparse.ArgumentParser) -> None:
         help="run although the fit definition declares a validation criterion and the emulator has "
         "no passing record under it, or a failed one; the override is recorded in the output",
     )
+
+
+FIT_HELP = "fit definition (YAML)"
+SUBSTEPS_HELP = (
+    "the SubSteps value to condition on (default the template's; only for an emulator with a "
+    "SubSteps input, within the spec's range)"
+)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -612,20 +549,17 @@ def build_parser() -> argparse.ArgumentParser:
         "(relative to the working directory); give it before the stage",
     )
     stages = parser.add_subparsers(dest="stage", required=True, metavar="<stage>")
-    run = stages.add_parser(
-        "run", help="run, verify and reduce a calibration design set into the run store"
+    run = _stage(
+        stages,
+        "run",
+        _run_run,
+        "run, verify and reduce a calibration design set into the run store",
     )
-    run.add_argument("--spec", type=Path, required=True, help="calibration spec (YAML)")
     run.add_argument(
         "--set", required=True, help="the design set to run: a spec set or a stored proposed set"
     )
     run.add_argument("--workers", type=int, default=8, help="runs at once (default 8)")
-    run.add_argument(
-        "--timeout-s",
-        type=float,
-        default=RUN_TIMEOUT_S,
-        help=f"seconds one run may take (default {RUN_TIMEOUT_S:g})",
-    )
+    _add_timeout(run, "one run")
     run.add_argument(
         "--keep",
         type=int,
@@ -640,26 +574,22 @@ def build_parser() -> argparse.ArgumentParser:
         "reported, skipped and counted, and run exits 2; a key whose record's attempts cannot be "
         "read is never re-run (archive the record by hand)",
     )
-    run.set_defaults(handler=_run_run)
-    adopt = stages.add_parser(
+    adopt = _stage(
+        stages,
         "adopt",
-        help="admit a rebuilt ./mimic to the run store once it reproduces stored runs exactly",
+        _run_adopt,
+        "admit a rebuilt ./mimic to the run store once it reproduces stored runs exactly",
+        interrupted="interrupted; the binary is adopted only if the store's lineage.json lists it",
     )
-    adopt.add_argument("--spec", type=Path, required=True, help="calibration spec (YAML)")
     adopt.add_argument("--workers", type=int, default=8, help="runs at once (default 8)")
-    adopt.add_argument(
-        "--timeout-s",
-        type=float,
-        default=RUN_TIMEOUT_S,
-        help=f"seconds one run may take (default {RUN_TIMEOUT_S:g})",
-    )
-    adopt.set_defaults(handler=_run_adopt)
-    emulate = stages.add_parser(
+    _add_timeout(adopt, "one run")
+    emulate = _stage(
+        stages,
         "emulate",
-        help="fit and save the multi-output emulator of a store's design sets, and validate it on "
-        "a held-out set",
+        _run_emulate,
+        "fit and save the multi-output emulator of a store's design sets, and validate it on a "
+        "held-out set",
     )
-    emulate.add_argument("--spec", type=Path, required=True, help="calibration spec (YAML)")
     emulate.add_argument(
         "--train", help="comma-separated design sets to train on, e.g. 'design' (or --emulator)"
     )
@@ -711,19 +641,14 @@ def build_parser() -> argparse.ArgumentParser:
         "scale, which multiplies its latent and nugget variances (default the last --train set; "
         "--train only)",
     )
-    emulate.set_defaults(handler=_run_emulate)
-    sensitivity = stages.add_parser(
+    sensitivity = _stage(
+        stages,
         "sensitivity",
-        help="Sobol indices, main effects and their posterior spread of a stored emulator",
+        _run_sensitivity,
+        "Sobol indices, main effects and their posterior spread of a stored emulator",
     )
-    sensitivity.add_argument("--spec", type=Path, required=True, help="calibration spec (YAML)")
     sensitivity.add_argument("--emulator", required=True, help="the id of a stored emulator")
-    sensitivity.add_argument(
-        "--substeps",
-        type=_count(1),
-        help="the SubSteps value to condition on (default the template's; only for an emulator "
-        "with a SubSteps input, within the spec's range)",
-    )
+    sensitivity.add_argument("--substeps", type=_count(1), help=SUBSTEPS_HELP)
     sensitivity.add_argument(
         "--n",
         type=_count(1),
@@ -744,14 +669,14 @@ def build_parser() -> argparse.ArgumentParser:
         help="seed of the samples and draws, 0 to 2**32 - 1 (default 0; a negative seed is a "
         "usage mistake, one above 2**32 - 1 a refused input)",
     )
-    sensitivity.set_defaults(handler=_run_sensitivity)
-    region = stages.add_parser(
+    region = _stage(
+        stages,
         "region",
-        help="the non-implausible region of a fit definition on a stored emulator, and the next "
-        "wave inside it",
+        _run_region,
+        "the non-implausible region of a fit definition on a stored emulator, and the next wave "
+        "inside it",
+        fit=FIT_HELP,
     )
-    region.add_argument("--spec", type=Path, required=True, help="calibration spec (YAML)")
-    region.add_argument("--fit", type=Path, required=True, help="fit definition (YAML)")
     region.add_argument("--emulator", required=True, help="the id of a stored emulator")
     region.add_argument(
         "--n",
@@ -768,12 +693,7 @@ def build_parser() -> argparse.ArgumentParser:
         "the same seed draws the same sample points, which can repeat earlier waves' run keys, "
         "and a region already written with the same settings is refused, never replaced",
     )
-    region.add_argument(
-        "--substeps",
-        type=_count(1),
-        help="the SubSteps value to condition on (default the template's; only for an emulator "
-        "with a SubSteps input, within the spec's range)",
-    )
+    region.add_argument("--substeps", type=_count(1), help=SUBSTEPS_HELP)
     region.add_argument(
         "--inert",
         type=float,
@@ -838,17 +758,20 @@ def build_parser() -> argparse.ArgumentParser:
         "chain and each half (--posterior only)",
     )
     _add_allow_unvalidated(region)
-    region.set_defaults(handler=_run_region)
 
-    bench = stages.add_parser(
+    bench = _stage(
+        stages,
         "benchmark",
-        help="three searches on the real model over the searched parameters' unit cube, started "
-        "from the region's posterior draws, each a particle swarm followed by trust-region "
-        "polishes of several of its points, every evaluation a stored run, and the best point "
-        "with its label, score breakdown and agreement",
+        _run_benchmark,
+        "three searches on the real model over the searched parameters' unit cube, started from "
+        "the region's posterior draws, each a particle swarm followed by trust-region polishes of "
+        "several of its points, every evaluation a stored run, and the best point with its label, "
+        "score breakdown and agreement",
+        fit=FIT_HELP,
+        # Outside a run command (whose own handler halts its runs): the same interruption.
+        interrupted="interrupted; benchmark.json is not written (the sets and runs stored remain "
+        "and are reused)",
     )
-    bench.add_argument("--spec", type=Path, required=True, help="calibration spec (YAML)")
-    bench.add_argument("--fit", type=Path, required=True, help="fit definition (YAML)")
     bench.add_argument("--emulator", required=True, help="the id of the region's stored emulator")
     bench.add_argument(
         "--region",
@@ -930,14 +853,14 @@ def build_parser() -> argparse.ArgumentParser:
         help=f"a parameter is degenerate above this |r| (default {DEFAULT_R_THRESHOLD:g})",
     )
     _add_allow_unvalidated(bench)
-    bench.set_defaults(handler=_run_benchmark)
 
-    check = stages.add_parser(
+    check = _stage(
+        stages,
         "check",
-        help="one stored run against a check definition's held-back statistics, every matched "
-        "table row its own point",
+        _run_check,
+        "one stored run against a check definition's held-back statistics, every matched table "
+        "row its own point",
     )
-    check.add_argument("--spec", type=Path, required=True, help="calibration spec (YAML)")
     check.add_argument(
         "--check", type=Path, required=True, help="check definition (YAML, held-back statistics)"
     )
@@ -948,14 +871,15 @@ def build_parser() -> argparse.ArgumentParser:
         type=Path,
         help="a benchmark.json (format 3) of the same spec file: its best run",
     )
-    check.set_defaults(handler=_run_check)
 
-    confirm = stages.add_parser(
+    confirm = _stage(
+        stages,
         "confirm",
-        help="the benchmark's best point re-run on another box and compared, column by column, "
-        "with its run on the spec's box",
+        _run_confirm,
+        "the benchmark's best point re-run on another box and compared, column by column, with "
+        "its run on the spec's box",
+        interrupted="interrupted (the set and run stored remain and are reused)",
     )
-    confirm.add_argument("--spec", type=Path, required=True, help="calibration spec (YAML)")
     confirm.add_argument(
         "--fit",
         type=Path,
@@ -976,21 +900,16 @@ def build_parser() -> argparse.ArgumentParser:
         help="the tree files FIRST,LAST to run on, within the simulation's files (0,511 for the "
         "whole Millennium box)",
     )
-    confirm.add_argument(
-        "--timeout-s",
-        type=float,
-        default=RUN_TIMEOUT_S,
-        help=f"seconds the run may take (default {RUN_TIMEOUT_S:g})",
-    )
-    confirm.set_defaults(handler=_run_confirm)
+    _add_timeout(confirm, "the run")
 
-    rescore = stages.add_parser(
+    rescore = _stage(
+        stages,
         "rescore",
-        help="every stored run compatible with a second fit definition scored by it, the best "
+        _run_rescore,
+        "every stored run compatible with a second fit definition scored by it, the best "
         "labelled, with no new Mimic run",
+        fit="the second fit definition (YAML)",
     )
-    rescore.add_argument("--spec", type=Path, required=True, help="calibration spec (YAML)")
-    rescore.add_argument("--fit", type=Path, required=True, help="the second fit definition (YAML)")
     rescore.add_argument("--emulator", required=True, help="the id of a stored emulator")
     rescore.add_argument(
         "--n",
@@ -1008,15 +927,15 @@ def build_parser() -> argparse.ArgumentParser:
         "template's)",
     )
     _add_allow_unvalidated(rescore)
-    rescore.set_defaults(handler=_run_rescore)
 
-    written = stages.add_parser(
+    written = _stage(
+        stages,
         "report",
-        help="the stored outputs written up as report.md and figures, every number traced to its "
+        _run_report,
+        "the stored outputs written up as report.md and figures, every number traced to its "
         "file, with no emulator fit and no Mimic run",
+        fit=FIT_HELP,
     )
-    written.add_argument("--spec", type=Path, required=True, help="calibration spec (YAML)")
-    written.add_argument("--fit", type=Path, required=True, help="fit definition (YAML)")
     written.add_argument(
         "--sensitivity", type=Path, help="a sensitivity-ss<N>-<hash>.json of the emulator"
     )
@@ -1041,17 +960,16 @@ def build_parser() -> argparse.ArgumentParser:
     written.add_argument(
         "--out", type=Path, required=True, help="the report directory (must not exist)"
     )
-    written.set_defaults(handler=_run_report)
 
-    compared = stages.add_parser(
+    compared = _stage(
+        stages,
         "compare",
-        help="two calibrations' stored outputs set side by side, the differences reported with "
-        "their noise references and never judged, with no emulator fit and no Mimic run",
+        _run_compare,
+        "two calibrations' stored outputs set side by side, the differences reported with their "
+        "noise references and never judged, with no emulator fit and no Mimic run",
+        spec="calibration spec (YAML), side A's",
+        fit="fit definition (YAML), side A's",
     )
-    compared.add_argument(
-        "--spec", type=Path, required=True, help="calibration spec (YAML), side A's"
-    )
-    compared.add_argument("--fit", type=Path, required=True, help="fit definition (YAML), side A's")
     compared.add_argument("--b-spec", type=Path, help="side B's calibration spec (default: --spec)")
     compared.add_argument("--b-fit", type=Path, help="side B's fit definition (default: --fit)")
     compared.add_argument(
@@ -1086,15 +1004,16 @@ def build_parser() -> argparse.ArgumentParser:
     compared.add_argument(
         "--out", type=Path, required=True, help="the comparison directory (must not exist)"
     )
-    compared.set_defaults(handler=_run_compare)
 
-    predicted = stages.add_parser(
+    predicted = _stage(
+        stages,
         "predict",
-        help="the band an emulator predicts for the statistics over a region's posterior, tested "
+        _run_predict,
+        "the band an emulator predicts for the statistics over a region's posterior, tested "
         "against real runs at random posterior draws with --confirm, judging nothing",
+        fit=FIT_HELP,
+        interrupted="interrupted (the set and runs stored remain and are reused)",
     )
-    predicted.add_argument("--spec", type=Path, required=True, help="calibration spec (YAML)")
-    predicted.add_argument("--fit", type=Path, required=True, help="fit definition (YAML)")
     predicted.add_argument(
         "--region",
         type=Path,
@@ -1128,26 +1047,22 @@ def build_parser() -> argparse.ArgumentParser:
         default=1,
         help="concurrent runs for --confirm (default 1)",
     )
-    predicted.add_argument(
-        "--timeout-s",
-        type=float,
-        default=RUN_TIMEOUT_S,
-        help=f"seconds each run may take (default {RUN_TIMEOUT_S:g})",
-    )
-    predicted.set_defaults(handler=_run_predict)
+    _add_timeout(predicted, "each run")
 
     planted = stages.add_parser(
         "plant", help="the planted-truth control: run it whole, or choose, build and score truths"
     )
     plant_stages = planted.add_subparsers(dest="plant_stage", required=True, metavar="<stage>")
-    control = plant_stages.add_parser(
+    control = _stage(
+        plant_stages,
         "run",
-        help="the whole control: every point of a points file built, run, emulated, sampled, "
+        _run_plant,
+        "the whole control: every point of a points file built, run, emulated, sampled, "
         "analysed, benchmarked and scored, with one verdict over the points; a rerun goes on "
         "from the finished steps",
+        fit=FIT_HELP,
+        interrupted="interrupted; plant run again goes on from its finished steps",
     )
-    control.add_argument("--spec", type=Path, required=True, help="calibration spec (YAML)")
-    control.add_argument("--fit", type=Path, required=True, help="fit definition (YAML)")
     control.add_argument("--rule", type=Path, required=True, help="plant rule file (YAML)")
     control.add_argument(
         "--points", type=Path, required=True, help="points.json (chosen first if it is absent)"
@@ -1187,33 +1102,28 @@ def build_parser() -> argparse.ArgumentParser:
         "samples new posteriors",
     )
     control.add_argument("--workers", type=_count(1), default=8, help="runs at once (default 8)")
-    control.add_argument(
-        "--timeout-s",
-        type=float,
-        default=RUN_TIMEOUT_S,
-        help=f"seconds one run may take (default {RUN_TIMEOUT_S:g})",
-    )
+    _add_timeout(control, "one run")
     _add_allow_unvalidated(control)
-    control.set_defaults(handler=_run_plant)
-    points = plant_stages.add_parser(
+    points = _stage(
+        plant_stages,
         "points",
-        help="choose by a rule and a seed the parameter vectors truths will be planted at, "
-        "running nothing",
+        _run_plant,
+        "choose by a rule and a seed the parameter vectors truths will be planted at, running "
+        "nothing",
     )
-    points.add_argument("--spec", type=Path, required=True, help="calibration spec (YAML)")
     points.add_argument("--rule", type=Path, required=True, help="plant rule file (YAML)")
     points.add_argument(
         "--seed", type=_count(0), required=True, help="the seed of the Sobol candidates"
     )
     points.add_argument("--out", type=Path, required=True, help="points.json (must not exist)")
-    points.set_defaults(handler=_run_plant)
-    built = plant_stages.add_parser(
+    built = _stage(
+        plant_stages,
         "build",
-        help="store a chosen point as a proposed set in a planted store and, once it has run, "
-        "write the planted spec, fit and truth",
+        _run_plant,
+        "store a chosen point as a proposed set in a planted store and, once it has run, write "
+        "the planted spec, fit and truth",
+        fit=FIT_HELP,
     )
-    built.add_argument("--spec", type=Path, required=True, help="calibration spec (YAML)")
-    built.add_argument("--fit", type=Path, required=True, help="fit definition (YAML)")
     built.add_argument("--points", type=Path, required=True, help="points.json of plant points")
     built.add_argument("--point", required=True, help="the point's label in the file (P1, ...)")
     built.add_argument(
@@ -1228,14 +1138,15 @@ def build_parser() -> argparse.ArgumentParser:
         required=True,
         help="directory for spec.yaml, fit.yaml and truth.yaml (must not exist)",
     )
-    built.set_defaults(handler=_run_plant)
-    scored = plant_stages.add_parser(
+    scored = _stage(
+        plant_stages,
         "score",
-        help="state from a rule's gates whether a planted calibration's stored outputs recovered "
-        "its truth",
+        _run_plant,
+        "state from a rule's gates whether a planted calibration's stored outputs recovered its "
+        "truth",
+        spec="the planted spec (YAML)",
+        fit="the planted fit (YAML)",
     )
-    scored.add_argument("--spec", type=Path, required=True, help="the planted spec (YAML)")
-    scored.add_argument("--fit", type=Path, required=True, help="the planted fit (YAML)")
     scored.add_argument(
         "--truth", type=Path, required=True, help="the truth file region --truth read"
     )
@@ -1260,7 +1171,6 @@ def build_parser() -> argparse.ArgumentParser:
         required=True,
         help="plant-score.json (must not exist; outside the store)",
     )
-    scored.set_defaults(handler=_run_plant)
     return parser
 
 
@@ -1272,7 +1182,8 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     Returns:
         The stage's status: 0 on success, 1 for a refused input, 2 on any other error, an
-        unexpected exception included. A usage mistake exits 2 through argparse.
+        unexpected exception or an interruption with a message included. A usage mistake exits 2
+        through argparse.
     """
     args = build_parser().parse_args(argv)
     previous = os.environ.get(STORE_ENV)
@@ -1280,10 +1191,17 @@ def main(argv: Sequence[str] | None = None) -> int:
         os.environ[STORE_ENV] = args.store
     try:
         return args.handler(args)
+    except REFUSED_INPUT_ERRORS as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return EXIT_FAIL
     except STAGE_ERRORS as exc:
         print(f"error: {exc}", file=sys.stderr)
     except OSError as exc:
         print(f"error: {exc.filename or ''}: {exc.strerror}", file=sys.stderr)
+    except KeyboardInterrupt:
+        if args.interrupted is None:
+            raise
+        print(f"error: {args.interrupted}", file=sys.stderr)
     except Exception:  # never 1, which means a refused input
         print(f"error: internal error:\n{traceback.format_exc()}", file=sys.stderr, end="")
     finally:
