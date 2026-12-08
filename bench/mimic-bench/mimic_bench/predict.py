@@ -8,14 +8,19 @@ level the parameter band is the quantiles of the emulator mean over the draws an
 band those of the equal-weight mixture of ``N(mu_i, var_emu_i + nugget)``, found by bisection on its
 CDF. With ``--confirm K`` the first K draws become the proposed set ``pr-<h>``, run through
 :func:`mimic_bench.store.run_round`. Each (run, column) pair is judged by its probability integral
-transform (PIT) in the mixture and by ``z``, with run-clustered ratio intervals
-(:func:`mimic_bench.validation.clustered_ratio_interval`).
+transform (PIT) in the mixture with the run's own counting variance added to every component, and
+by ``z``, with run-clustered ratio intervals
+(:func:`mimic_bench.validation.clustered_ratio_interval`). The reported bands leave the run's noise
+out (they are bands of the emulator's prediction); the rate is judged against the band the run
+could land in, which includes it. A rate from fewer than :data:`MIN_RATE_RUNS` runs is printed with
+its interval marked unreliable.
 
 ``predict-<h>.json`` (``format_version`` 1) is written once into the region directory, under the
-store lock, and never replaced: the same bytes are left unchanged, other bytes are refused. ``h``
-hashes the statistics as requested, the draws, seed, K, the region's and posterior's SHA-256 and the
-emulator identity. It records the posterior's ``stored_thinning`` and the region's ``validation``
-block as found and never refuses on either.
+store lock, and never replaced: the same bytes are left unchanged, other bytes are refused.
+``predict-<h>.md`` beside it holds the same numbers as tables and is written and kept the same way.
+``h`` hashes the statistics as requested, the draws, seed, K, the region's and posterior's SHA-256
+and the emulator identity. It records the posterior's ``stored_thinning`` and ``convergence`` and
+the region's ``validation`` block as found and never refuses on any of them.
 """
 
 from __future__ import annotations
@@ -38,6 +43,7 @@ from mimic_bench.posterior import PosteriorRecord, read_posterior
 from mimic_bench.reduction import reducer_set_identity
 from mimic_bench.region import REGIONS, emulator_training, read_region_directory
 from mimic_bench.searches import check_region_substeps, drawn_substeps
+from mimic_bench.sensitivity import statistic_infos
 from mimic_bench.statistics import load_mimic_helpers
 from mimic_bench.store import EXIT_OK, RUN_TIMEOUT_S, RoundSet, check_run_arguments, run_round
 from mimic_bench.store_files import StoreError, StoreLock, StoreLockedError, write_atomic
@@ -63,6 +69,10 @@ CENTRAL = 0.90
 Z_NOMINAL = 0.9545
 """The share of a normal inside ``|z| < 2``, as rounded for the statement."""
 
+MIN_RATE_RUNS = 20
+"""The fewest runs a rate's cluster interval is printed as reliable for: with fewer, the interval
+excludes the true rate of an honest band far more often than 5% of the time."""
+
 BISECTIONS = 64
 """Halvings of a mixture quantile's bracket: far below one double's resolution."""
 
@@ -70,10 +80,14 @@ BRACKET_SD = 10.0
 """The bracket is every draw's mean plus or minus this many sd (a CDF is below 1e-23 outside)."""
 
 PREDICT_NOTE = (
-    "parameter band: quantiles of the emulator mean over the draws; predictive band: quantiles of "
-    "the equal-weight mixture of N(mu_i, var_emu_i + nugget), without the run's own noise; pit: "
-    f"the mixture's CDF at a run's value, inside: pit in the central {CENTRAL:g}; z = (y - mu_i) / "
-    "sqrt(var_emu_i + nugget + V_run) at the pair's own draw i; nothing is judged"
+    "bands and medians are in the statistic's stored output space, named by the column's unit "
+    "(the space the emulator is trained in, not the physical value); parameter band: quantiles of "
+    "the emulator mean over the draws; predictive band and median: quantiles of the equal-weight "
+    "mixture of N(mu_i, var_emu_i + nugget), which leaves out a run's own noise; pit: the CDF at a "
+    "run's value of the mixture of N(mu_i, var_emu_i + nugget + V_run), which includes it; "
+    f"inside: pit in the central {CENTRAL:g}, so the rate is judged against a band with the run's "
+    "noise; z = (y - mu_i) / sqrt(var_emu_i + nugget + V_run) at the pair's own draw i; nothing "
+    "is judged"
 )
 
 
@@ -103,8 +117,9 @@ def mixture_pit(value: float, mean: np.ndarray, variance: np.ndarray) -> float:
 
 
 def band_entries(prediction: Prediction, levels: Sequence[float]) -> list[dict[str, Any]]:
-    """Per column of ``prediction``, its central parameter and predictive band ``[low, high]`` at
-    each level: ``{statistic, label, bands: [{level, parameter, predictive}]}``."""
+    """Per column of ``prediction``, its predictive median and its central parameter and predictive
+    band ``[low, high]`` at each level:
+    ``{statistic, label, median, bands: [{level, parameter, predictive}]}``."""
     tails = [(1.0 - level) / 2.0 for level in levels]
     probabilities = [p for tail in tails for p in (tail, 1.0 - tail)]
     entries = []
@@ -121,7 +136,10 @@ def band_entries(prediction: Prediction, levels: Sequence[float]) -> list[dict[s
             }
             for i, level in enumerate(levels)
         ]
-        entries.append({"statistic": column.statistic, "label": column.label, "bands": bands})
+        median = float(mixture_quantiles(mean, variance, [0.5])[0])
+        entries.append(
+            {"statistic": column.statistic, "label": column.label, "median": median, "bands": bands}
+        )
     return entries
 
 
@@ -151,8 +169,10 @@ def judge_pairs(
     values: Mapping[str, Mapping[tuple[str, str], tuple[float, float]]],
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """Each (row, column) pair of the confirmation judged: row ``j`` ran ``keys[j]`` at draw ``j``,
-    and ``values[key][(statistic, label)] = (y, V_run)``. Returns the pairs and, apart, the pairs
-    whose run has no value, which are never judged."""
+    and ``values[key][(statistic, label)] = (y, V_run)``. A pair's ``pit`` is taken in the mixture
+    with its ``V_run`` added to every component's variance (the run's own noise is part of what the
+    band is judged against). Returns the pairs and, apart, the pairs whose run has no value, which
+    are never judged."""
     tail = (1.0 - CENTRAL) / 2.0
     variance = prediction.var_emu + prediction.nugget
     pairs, missing = [], []
@@ -164,7 +184,7 @@ def judge_pairs(
                 missing.append(where)
                 continue
             y, noise = found
-            pit = mixture_pit(y, prediction.mean[:, k], variance[:, k])
+            pit = mixture_pit(y, prediction.mean[:, k], variance[:, k] + noise)
             z = (y - prediction.mean[j, k]) / math.sqrt(variance[j, k] + noise)
             pairs.append(
                 {
@@ -370,6 +390,15 @@ def predict_command(
         raise PredictError(
             f"--draws {draws} exceeds the {len(rows)} rows of {posterior.draws_path}"
         )
+    validation = region.document.get("validation", "not recorded")
+    report(_validation_text(validation))
+    convergence = posterior.document["convergence"]
+    short = [entry["name"] for entry in convergence["shortfall"]]
+    if not convergence["converged"]:
+        report(
+            f"posterior not converged: short coordinates {short or 'none named (draws short)'}; "
+            "the band is only as good as the chain"
+        )
     report(
         f"predict: {draws} draws of {len(rows)} stored rows (seed {seed}), {len(columns)} columns "
         f"of {len(names)} statistics"
@@ -377,8 +406,11 @@ def predict_command(
     )
     chosen = np.random.default_rng(seed).choice(len(rows), size=draws, replace=False)
     prediction = emulator.predict(rows[chosen], conditioned, columns)
-    convergence = posterior.document.get("convergence")
-    thinning = convergence.get("stored_thinning") if isinstance(convergence, Mapping) else None
+    thinning = convergence.get("stored_thinning")
+    units = {info.name: info.output_space for info in statistic_infos(spec)}
+    entries = band_entries(prediction, posterior.levels)
+    for entry in entries:
+        entry["unit"] = units[entry["statistic"]]
     document: dict[str, Any] = {
         "format_version": FORMAT_VERSION,
         "spec": {"sha256": region.document["spec"]["sha256"]},
@@ -392,10 +424,11 @@ def predict_command(
         "levels": list(posterior.levels),
         "conditioned": conditioned,
         "stored_thinning": "absent" if thinning is None else thinning,
-        "validation": region.document.get("validation", "not recorded"),
+        "convergence": {"converged": convergence["converged"], "short": short},
+        "validation": validation,
         "note": PREDICT_NOTE,
         "unsupported": unsupported,
-        "columns": band_entries(prediction, posterior.levels),
+        "columns": entries,
         "confirm": None,
     }
     started = None
@@ -435,33 +468,75 @@ def predict_command(
             "missing": missing,
             "statistics": statistic_rates(pairs, predicted),
         }
-    data = (json.dumps(document, indent=2, allow_nan=False) + "\n").encode("utf-8")
     path = directory / f"{PREDICT_JSON_PREFIX}{digest}.json"
+    outputs = {
+        path: (json.dumps(document, indent=2, allow_nan=False) + "\n").encode("utf-8"),
+        path.with_suffix(".md"): _markdown(document).encode("utf-8"),
+    }
     with StoreLock(store):
-        written = not path.exists()
-        if written:
-            write_atomic(path, data)
-        elif path.read_bytes() != data:
-            raise PredictError(
-                f"{path}: already holds other content; a written prediction is never replaced, so "
-                "move it aside to predict again"
-            )
+        for target, data in outputs.items():
+            if target.exists() and target.read_bytes() != data:
+                raise PredictError(
+                    f"{target}: already holds other content; a written prediction is never "
+                    "replaced, so move it aside to predict again"
+                )
+        new = [target for target in outputs if not target.exists()]
+        for target in new:
+            write_atomic(target, outputs[target])
     _report_summary(
         report,
         document,
         started,
-        f"{'wrote' if written else 'unchanged (already written)'} {path}",
+        f"{'wrote' if new else 'unchanged (already written)'} {' and '.join(map(str, outputs))}",
     )
     return EXIT_OK
 
 
+def _validation_text(block: Any) -> str:
+    """The region's recorded emulator validation as one line (``not recorded`` for a region written
+    without one)."""
+    if not isinstance(block, Mapping):
+        return f"validation: {block}"
+    reason = f" ({block['reason']})" if "reason" in block else ""
+    found = ", ".join(entry["file"] for entry in block["records"]) or "none"
+    return f"validation: {block['status']}{reason}; records: {found}"
+
+
 def _rate_text(label: str, rate: Mapping[str, Any]) -> str:
-    """``label`` with a clustered rate: observed of the pairs, the nominal and the interval."""
+    """``label`` with a clustered rate: observed of the pairs, the nominal and the interval, which
+    is named unreliable below :data:`MIN_RATE_RUNS` runs."""
     observed = "none" if rate["observed"] is None else f"{rate['observed']:.3f}"
-    low, high = rate["interval"] or (math.nan, math.nan)
-    return (
-        f"{label} {observed} of {rate['pairs']} (nominal {rate['nominal']:g}, {low:.3f}-{high:.3f})"
-    )
+    if rate["runs"] < MIN_RATE_RUNS:
+        interval = f"interval unreliable from {rate['runs']} runs, under {MIN_RATE_RUNS}"
+    else:
+        interval = f"{rate['interval'][0]:.3f}-{rate['interval'][1]:.3f}"
+    return f"{label} {observed} of {rate['pairs']} (nominal {rate['nominal']:g}, {interval})"
+
+
+def _markdown(document: Mapping[str, Any]) -> str:
+    """The tables of ``document``: per statistic, each column's unit, median and bands at the
+    posterior's levels and, with a confirmation, the two rates. Every number is in the JSON."""
+    head = ["column", "unit", "median"]
+    for level in document["levels"]:
+        head += [f"{level * 100:g}% predictive", f"{level * 100:g}% parameter"]
+    confirm = document["confirm"]
+    rates = {} if confirm is None else {row["statistic"]: row for row in confirm["statistics"]}
+    lines = [f"# predict {document['region']['directory']}", ""]
+    for name in document["statistics"]:
+        lines += [f"## {name}", "", "| " + " | ".join(head) + " |", "|" + "---|" * len(head)]
+        for column in (c for c in document["columns"] if c["statistic"] == name):
+            cells = [column["label"], column["unit"], f"{column['median']:.4g}"]
+            for band in column["bands"]:
+                cells += [
+                    f"{band[kind][0]:.4g} to {band[kind][1]:.4g}"
+                    for kind in ("predictive", "parameter")
+                ]
+            lines.append("| " + " | ".join(cells) + " |")
+        lines.append("")
+        if name in rates:
+            inside = _rate_text(f"Inside the central {CENTRAL:g}:", rates[name]["inside"])
+            lines += [f"- {inside}", f"- {_rate_text('|z| < 2:', rates[name]['z_inside'])}", ""]
+    return "\n".join(lines)
 
 
 def _report_summary(report, document: Mapping[str, Any], started: int | None, line: str) -> None:

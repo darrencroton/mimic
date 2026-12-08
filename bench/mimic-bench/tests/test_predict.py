@@ -50,6 +50,7 @@ from mimic_bench.predict import (  # noqa: E402
     mixture_quantiles,
 )
 from mimic_bench.provenance import sha256_bytes  # noqa: E402
+from mimic_bench.sensitivity import statistic_infos  # noqa: E402
 from mimic_bench.store_inputs import Lineage, read_lineage, write_lineage  # noqa: E402
 from mimic_bench.training import Unsupported  # noqa: E402
 
@@ -78,6 +79,7 @@ class TestBands(unittest.TestCase):
     def test_known_good_two_equal_normals_give_the_normal_quantiles(self):
         entries = band_entries(prediction_of([0.3, 0.3], 0.25), LEVELS)
         self.assertEqual((entries[0]["statistic"], entries[0]["label"]), ("s", "c"))
+        self.assertAlmostEqual(entries[0]["median"], 0.3, places=12)
         for band in entries[0]["bands"]:
             tail = (1.0 - band["level"]) / 2.0
             self.assertEqual(band["parameter"], [0.3, 0.3])
@@ -86,6 +88,7 @@ class TestBands(unittest.TestCase):
 
     def test_known_good_two_shifted_normals_give_the_mixture_root(self):
         [entry] = band_entries(prediction_of([0.0, 2.0], 0.25), LEVELS)
+        self.assertAlmostEqual(entry["median"], 1.0, places=12)  # symmetric about the two means
         for band in entry["bands"]:
             tail = (1.0 - band["level"]) / 2.0
             np.testing.assert_allclose(band["parameter"], [2 * tail, 2 * (1 - tail)], atol=1e-12)
@@ -135,35 +138,44 @@ class TestRates(unittest.TestCase):
         self.assertEqual([(m["run"], m["row"]) for m in missing], [("b", 1)])
         z = (0.2 - 0.0) / math.sqrt(1.0 + 0.1)  # var_emu + nugget + V_run, at the pair's own draw
         self.assertAlmostEqual(pairs[0]["z"], z)
-        self.assertEqual(pairs[0]["pit"], mixture_pit(0.2, np.array([0.0, 1.0]), np.ones(2)))
+        # The pit is taken in the mixture with V_run added to every component: variance 1.1.
+        self.assertEqual(
+            pairs[0]["pit"], mixture_pit(0.2, np.array([0.0, 1.0]), np.full(2, 1.0 + 0.1))
+        )
 
-    def test_known_good_and_bad_bands_for_the_reported_rate(self):
-        """Values drawn from the predictive mixture itself (30 runs of 4 columns, 120 pairs): the
-        honest band's interval about its observed 90% rate contains 0.90; judged against a band
-        whose every ``var_emu + nugget`` is a sixteenth, the rate is far below 0.90 and its
-        interval excludes it."""
+    def test_the_rate_is_judged_against_a_band_with_the_run_s_noise(self):
+        """A perfectly calibrated emulator (every run drawn from its own draw's ``N(mu_j, var +
+        V_run)``, with ``V_run`` equal to the band variance; 40 runs of 4 columns, 160 pairs)
+        read through :func:`judge_pairs`: its interval about the 90% rate contains 0.90. The same
+        pairs judged without ``V_run`` (the earlier calculation) read far below it."""
         rng = np.random.default_rng(7)
-        draws, columns, runs = 200, 4, 30
-        mean = rng.normal(0.0, 0.1, size=(draws, columns))
-        variance = np.ones((draws, columns))
-        flags = {"honest": [], "narrow": []}
-        keys = []
+        draws, runs, noise = 200, 40, 1.0
+        columns = tuple(
+            type("Column", (), {"statistic": "s", "label": f"c{c}"})() for c in range(4)
+        )
+        mean = rng.normal(0.0, 0.1, size=(draws, len(columns)))
+        prediction = Prediction(columns, mean, np.full(mean.shape, 0.95), np.full(4, 0.05))
+        keys = [f"run{j}" for j in range(runs)]
+        values = {
+            key: {
+                ("s", column.label): (mean[j, c] + rng.normal() * math.sqrt(1.0 + noise), noise)
+                for c, column in enumerate(columns)
+            }
+            for j, key in enumerate(keys)
+        }
+        pairs, missing = judge_pairs(prediction, keys, values)
+        self.assertEqual((len(pairs), missing), (runs * 4, []))
+        runs_of = [p["run"] for p in pairs]
+        honest = clustered_rate([p["inside"] for p in pairs], runs_of, CENTRAL)
         tail = (1.0 - CENTRAL) / 2.0
-        for run in range(runs):
-            for c in range(columns):
-                i = rng.integers(draws)
-                y = mean[i, c] + rng.normal() * math.sqrt(variance[i, c])
-                for name, scale in (("honest", 1.0), ("narrow", 1.0 / 16.0)):
-                    pit = mixture_pit(y, mean[:, c], variance[:, c] * scale)
-                    flags[name].append(tail <= pit <= 1.0 - tail)
-                keys.append(f"run{run}")
-        honest = clustered_rate(flags["honest"], keys, CENTRAL)
-        narrow = clustered_rate(flags["narrow"], keys, CENTRAL)
-        self.assertEqual((honest["pairs"], honest["runs"]), (120, 30))
+        earlier = [
+            tail <= mixture_pit(p["y"], mean[:, int(p["label"][1:])], np.ones(draws)) <= 1.0 - tail
+            for p in pairs
+        ]
+        old = clustered_rate(earlier, runs_of, CENTRAL)
         self.assertLessEqual(honest["interval"][0], CENTRAL)
         self.assertGreaterEqual(honest["interval"][1], CENTRAL)
-        self.assertLess(narrow["observed"], 0.5)
-        self.assertLess(narrow["interval"][1], CENTRAL)
+        self.assertLess(old["interval"][1], CENTRAL)
 
 
 DRAWS = 40
@@ -240,7 +252,37 @@ class TestBand(PredictCase):
         self.assertEqual(document["stored_thinning"], 1)
         recorded = json.loads((self.directory / "region.json").read_text())
         self.assertEqual(document["validation"], recorded["validation"])
+        self.assertIn(f"validation: {recorded['validation']['status']}", out)
         self.assertIn(f"wrote {self.written()[0]}", out)
+        stored = json.loads((self.directory / "posterior.json").read_text())["convergence"]
+        self.assertEqual(
+            document["convergence"],
+            {"converged": stored["converged"], "short": [s["name"] for s in stored["shortfall"]]},
+        )
+        units = {i.name: i.output_space for i in statistic_infos(self.spec)}
+        table = self.written()[0].with_suffix(".md").read_text()
+        for entry in document["columns"]:
+            self.assertEqual(entry["unit"], units[entry["statistic"]])
+            low, high = entry["bands"][0]["predictive"]
+            self.assertTrue(low <= entry["median"] <= high)
+            self.assertIn(f"| {entry['label']} | {entry['unit']} | {entry['median']:.4g} |", table)
+
+    def test_a_posterior_that_is_not_converged_is_named_in_the_file_and_on_the_screen(self):
+        thin = self.mine / "regions" / "short"
+        shutil.copytree(self.directory, thin)
+        record = json.loads((thin / "posterior.json").read_text())
+        name = record["searched"][0]
+        record["convergence"] = {
+            "converged": False,
+            "draws_short": False,
+            "shortfall": [{"name": name, "reason": "x", "kinds": ["ess"]}],
+        }
+        (thin / "posterior.json").write_text(json.dumps(record, indent=2) + "\n")
+        status, out, err = self.predict("--draws", str(DRAWS), region=thin)
+        self.assertEqual(status, 0, err)
+        document = json.loads(self.written(thin)[0].read_text())
+        self.assertEqual(document["convergence"], {"converged": False, "short": [name]})
+        self.assertRegex(out, rf"not converged.*{name}")
 
     def test_unsupported_columns_are_listed_with_the_emulator_s_reason_and_not_predicted(self):
         status, out, err = self.predict("--draws", str(DRAWS))
@@ -425,6 +467,8 @@ class TestConfirm(PredictCase):
         )
         text = self.written()[0].read_text()
         self.assertNotIn("started", text)
+        self.assertIn("interval unreliable", out)  # nine runs, under the twenty a rate needs
+        self.assertIn("interval unreliable", self.written()[0].with_suffix(".md").read_text())
         self.assertEqual(document["set"], name.removesuffix(".csv"))
         self.assertEqual((self.designs / name).read_text().count("\n"), CONFIRM + 1)
         self.check_hand_worked_interval(document)
