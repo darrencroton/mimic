@@ -1,8 +1,8 @@
 /**
  * @file    sage_ffb_regime.h
  * @brief   SAGE26's feedback-free-burst (FFB) classification arithmetic for
- *          EnhancedStarFormationOn 1: the Li et al. (2024) threshold mass and FFB fraction, the
- *          halo's SplitMix64 draw, and the EnhancedStarFormationOn validator
+ *          EnhancedStarFormationOn 1: the Li et al. (2024) threshold mass and FFB fraction, and
+ *          the EnhancedStarFormationOn validator
  *
  * Implements the following routines of SAGE26's model_regimes.c:
  *
@@ -25,27 +25,21 @@
  *   Its EnhancedStarFormationOn == 0 return is not implemented: in the package that setting is
  *   the caller's gate (sage26_determine_ffb_regime writes nothing), as SAGE26 never calls the
  *   classifier then.
- * - mimic_sage_ffb_halo_uniform_bits() and mimic_sage_ffb_uniform_from_bits(): SAGE26's static
- *   halo_uniform, the SplitMix64 (Steele, Lea & Flood 2014) hash of a halo's 64-bit MostBoundID
- *   and the snapshot, and its deviate; mimic_sage_ffb_halo_uniform() composes the two. This is
- *   SAGE26's own draw, with its unsigned wrap-around, its conversion of the signed ID and its
- *   (uint32_t) snapshot. It is not the package's CGM keyed draw (shared/sage_keyed_draw.h), and
- *   no rand() is called.
  * - mimic_sage_validate_enhanced_star_formation_on(): the required EnhancedStarFormationOn, 0
  *   (off) or 1 (the Li et al. 2024 classifier, SAGE26's default). Mode 2, the Boylan-Kolchin
  *   (2025) acceleration criterion, is not supported and is refused with every other value.
  *
  * Each helper takes its inputs as arguments and reads no module state. The caller passes the
  * row's core Mvir narrowed to the float SAGE26 holds and widened, the current redshift (SAGE26's
- * Zcurr) and the run's Hubble_h.
+ * Zcurr) and the run's Hubble_h. The draw the fraction is compared with is the galaxy's FFBDraw
+ * (shared/sage_regime_draws.h).
  *
  * SAGE26's quirks, kept: a NaN Mvir or threshold passes the guards and gives a NaN fraction,
  * which compares false with every draw; z = -1 gives an infinite threshold, so every finite Mvir
  * has fraction 0 through x = -inf, not through the guard; a redshift below -1 gives a NaN
- * threshold. The draw has no endpoint correction: (x >> 11) + 0.5 is rounded to a double, so the
- * largest 53-bit value 2^53 - 1 rounds to 2^53 and its deviate is exactly 1.0.
+ * threshold.
  *
- * Reference: Li et al. (2024), eqs. 2-3, and Steele, Lea & Flood (2014), as SAGE26 cites them
+ * Reference: Li et al. (2024), eqs. 2-3
  *
  * @note Used by sage26_determine_ffb_regime; _tests/test_unit_sage_ffb_regime.c tests each
  *       helper.
@@ -76,13 +70,6 @@
 #define MIMIC_SAGE_FFB_THRESHOLD_LOG_NORM 0.8
 /* SAGE parity: the sigmoid width delta_log_M, 0.15 dex */
 #define MIMIC_SAGE_FFB_DELTA_LOG_M 0.15
-
-/* SAGE parity: halo_uniform's constants, SplitMix64's golden increment and its two finaliser
- * multipliers, and 2^53 as a double literal */
-#define MIMIC_SAGE_FFB_GOLDEN 0x9E3779B97F4A7C15ULL
-#define MIMIC_SAGE_FFB_MIX1 0xBF58476D1CE4E5B9ULL
-#define MIMIC_SAGE_FFB_MIX2 0x94D049BB133111EBULL
-#define MIMIC_SAGE_FFB_TWO_POW_53 9007199254740992.0
 
 /** SAGE26's locals of one calculate_ffb_threshold_mass call (each double as SAGE26 forms it) */
 struct MimicSageFfbThresholdLocals {
@@ -161,41 +148,6 @@ static inline double mimic_sage_ffb_fraction(const double Mvir, const double z,
    * computes it; this keeps SAGE26's NaN sign for a NaN Mvir or threshold */
   const double f_ffb = 1.0 / (1.0 + exp(log_ratio / -delta_log_M));
   return f_ffb;
-}
-
-/**
- * @brief The 64 hashed bits of SAGE26's halo_uniform
- *
- * The signed ID is converted to uint64_t (two's complement, so a negative ID keeps its bits), the
- * snapshot to uint32_t and then uint64_t, and every product and sum wraps modulo 2^64.
- *
- * @param most_bound_id  The halo's MostBoundID (SAGE26's long long galaxies[p].MostBoundID)
- * @param snapnum        The current snapshot (SAGE26's halo_snapnum)
- * @return x after the final xorshift, before the deviate's >> 11
- */
-static inline uint64_t mimic_sage_ffb_halo_uniform_bits(const long long most_bound_id,
-                                                        const int snapnum) {
-  uint64_t x = (uint64_t)most_bound_id ^ ((uint64_t)(uint32_t)snapnum * MIMIC_SAGE_FFB_GOLDEN);
-  x += MIMIC_SAGE_FFB_GOLDEN;
-  x = (x ^ (x >> 30)) * MIMIC_SAGE_FFB_MIX1;
-  x = (x ^ (x >> 27)) * MIMIC_SAGE_FFB_MIX2;
-  x ^= x >> 31;
-  return x;
-}
-
-/**
- * @brief halo_uniform's deviate from its hashed bits
- *
- * SAGE parity: the top 53 bits plus one half, rounded to a double,
- * times 2^-53, with no endpoint correction (2^53 - 1 + 0.5 rounds to 2^53, giving exactly 1.0).
- */
-static inline double mimic_sage_ffb_uniform_from_bits(const uint64_t x) {
-  return ((double)(x >> 11) + 0.5) * (1.0 / MIMIC_SAGE_FFB_TWO_POW_53);
-}
-
-/** @brief SAGE26's halo_uniform */
-static inline double mimic_sage_ffb_halo_uniform(const long long most_bound_id, const int snapnum) {
-  return mimic_sage_ffb_uniform_from_bits(mimic_sage_ffb_halo_uniform_bits(most_bound_id, snapnum));
 }
 
 /**

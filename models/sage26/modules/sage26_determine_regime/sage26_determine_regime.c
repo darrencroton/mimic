@@ -1,23 +1,28 @@
 /**
  * @file    sage26_determine_regime.c
- * @brief   SAGE26 CGM regime classifier - each row's CGM (0) or hot-halo (1) regime from the
- *          Dekel & Birnboim (2006) shock mass, with the package's keyed draw
+ * @brief   SAGE26 CGM regime classifier - each central row's CGM (0) or hot-halo (1) regime from
+ *          the Dekel & Birnboim (2006) shock mass, against the galaxy's own RegimeDraw
  *
- * Sets each live row's Regime to CGM (0) or hot-halo (1) from a sigmoid in its Mvir about the
- * Dekel & Birnboim (2006) shock mass, realised against the package's keyed draw. Implements
+ * Sets each Type 0 row's Regime to CGM (0) or hot-halo (1) from a sigmoid in its Mvir about the
+ * Dekel & Birnboim (2006) shock mass, realised against the galaxy's RegimeDraw. Implements
  * SAGE26's determine_and_store_regime; runs once per FoF in pre_timestep, before
  * sage26_prepare_infall_budget, and only with CGMrecipeOn 1 (with 0, Regime keeps its creation
  * value -1):
  *
  *   Mshock       = MShockMsun * Hubble_h / 1.0e10
  *   mass_ratio   = (double)(float)Mvir / Mshock
- *   mass_ratio <= 0.0:  Regime = 0, no draw
+ *   mass_ratio <= 0.0:  Regime = 0
  *   otherwise:   x = log10(mass_ratio) / 0.1
  *                hot_fraction = 1.0 / (1.0 + exp(-x))
- *                Regime = (u < hot_fraction) ? 1 : 0
+ *                Regime = (RegimeDraw < hot_fraction) ? 1 : 0
  *
- * A NaN mass_ratio takes the draw branch and is classified 0. There is no Type restriction,
- * hysteresis, redshift term or reuse of a previous regime, and classification moves no gas.
+ * RegimeDraw is halo_uniform (shared/sage_regime_draws.h) of the row's MostBoundID, the snapshot
+ * being evolved to and stream 2, set the first time the module sees the row and never written
+ * again. A galaxy is created as a Type 0 row of its FoF central halo and this module sees every
+ * Type 0 row at every snapshot, so the first sighting is the creation snapshot and the row's halo
+ * is the creating halo. Only Type 0 rows are classified: satellites and orphans keep the Regime
+ * they had. A NaN mass_ratio takes the draw branch and is classified 0. There is no hysteresis
+ * or redshift term, and classification moves no gas.
  *
  * Reference: Dekel & Birnboim (2006); Voit (2015)
  *
@@ -35,7 +40,7 @@
 #include "module_registry.h"
 #include "module_system/parameter_helpers.h"
 #include "shared/sage_cgm_routing.h"
-#include "shared/sage_keyed_draw.h"
+#include "shared/sage_regime_draws.h"
 #include "types.h"
 
 #include "sage26_determine_regime.h"
@@ -110,21 +115,31 @@ static int validate_placement(void) {
   return 0;
 }
 
-/**
- * @brief SAGE26's determine_and_store_regime for one row
- *
- * @param mvir     The row's core Mvir, narrowed here to the float SAGE26 holds
- * @param mshock   The shock mass in 1e10 Msun/h, formed by the caller as SAGE26 forms it
- * @param t        Receives the row's values; t->row, t->unique_galaxy_id and t->snapshot are
- *                 set by the caller
- * @return The regime, 0 (CGM) or 1 (hot)
- */
-static int classify_row(const double mvir, const double mshock, struct Sage26RegimeRowTrace *t) {
+int sage26_determine_regime_first_sighting(struct Halo *row, const int snapshot) {
+  if (row->galaxy->RegimeDraw != MIMIC_SAGE_DRAW_UNSET) {
+    return 0;
+  }
+  row->galaxy->RegimeDraw =
+      mimic_sage_halo_uniform(row->MostBoundID, snapshot, MIMIC_SAGE_DRAW_STREAM_REGIME);
+  return 1;
+}
+
+int sage26_determine_regime_classify(const double mvir, const double mshock,
+                                     const double stored_draw, struct Sage26RegimeRowTrace *t) {
+  // The refusal comes first: a row with no draw is never classified, not even on the no-draw branch
+  if (stored_draw == MIMIC_SAGE_DRAW_UNSET) {
+    ERROR_LOG("%s: row %d (UniqueGalaxyID %lld, MostBoundID %lld, snapshot %d) has no RegimeDraw; "
+              "it must be set before the row is classified",
+              MODULE_NAME, t->row, t->unique_galaxy_id, t->most_bound_id, t->snapshot);
+    return -1;
+  }
+
   // Mvir is read as the float SAGE26 holds, widened in the division
   const double mass_ratio = (float)mvir / mshock;
 
   t->mshock = mshock;
   t->mass_ratio = mass_ratio;
+  t->stored_draw = stored_draw;
   t->x = NAN;
   t->hot_fraction = NAN;
   t->deviate = NAN;
@@ -143,20 +158,16 @@ static int classify_row(const double mvir, const double mshock, struct Sage26Reg
     t->x = x;
     t->hot_fraction = hot_fraction;
 
-    // The one deliberate departure from SAGE26: SAGE26 draws
-    // (double)rand() / (double)RAND_MAX from the process-global libc stream; the package draws
-    // the keyed deviate of the row's UniqueGalaxyID and the current snapshot
-    // (shared/sage_keyed_draw.h), compared exactly as SAGE26 compares its draw
+    // The galaxy's own draw, or a test seam's in its place
     const double random_uniform =
-        test_seam_active ? test_seam.deviate(test_seam.user, t)
-                         : mimic_sage_cgm_regime_deviate((int64_t)t->unique_galaxy_id, t->snapshot);
+        test_seam_active ? test_seam.deviate(test_seam.user, t) : stored_draw;
     t->deviate = random_uniform;
     t->drew = 1;
     new_regime = (random_uniform < hot_fraction) ? 1 : 0;
   }
 
   t->regime = new_regime;
-  return new_regime;
+  return 0;
 }
 
 // ============================================================================
@@ -199,17 +210,24 @@ int sage26_determine_regime_process(struct ModuleContext *ctx, struct Halo *halo
   const double Mshock = MSHOCK_MSUN * ctx->params->Hubble_h / 1.0e10;
 
   for (int p = 0; p < ngal; p++) {
-    // SAGE parity: SAGE26 skips only mergeType > 0 rows, which the package marks Type 3
-    // (removed rows, never output); no other Type is excluded
-    if (halos[p].galaxy == NULL || halos[p].Type == 3) {
+    // SAGE parity: only centrals are classified; a satellite or orphan keeps the Regime it had,
+    // as the gas of a satellite sits in the reservoir of that regime
+    if (halos[p].galaxy == NULL || halos[p].Type != 0) {
       continue;
     }
+
+    sage26_determine_regime_first_sighting(&halos[p], ctx->snapshot_number);
 
     struct Sage26RegimeRowTrace trace;
     trace.row = p;
     trace.unique_galaxy_id = halos[p].UniqueGalaxyID;
+    trace.most_bound_id = halos[p].MostBoundID;
     trace.snapshot = ctx->snapshot_number;
-    halos[p].galaxy->Regime = classify_row(halos[p].Mvir, Mshock, &trace);
+    if (sage26_determine_regime_classify(halos[p].Mvir, Mshock, halos[p].galaxy->RegimeDraw,
+                                         &trace) != 0) {
+      return -1;
+    }
+    halos[p].galaxy->Regime = trace.regime;
 
     if (test_seam_active && test_seam.observe != NULL) {
       test_seam.observe(test_seam.user, &trace);

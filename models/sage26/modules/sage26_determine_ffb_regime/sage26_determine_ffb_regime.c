@@ -1,18 +1,23 @@
 /**
  * @file    sage26_determine_ffb_regime.c
  * @brief   SAGE26 feedback-free-burst classifier - each unmerged row's FFBRegime from the
- *          Li et al. (2024) FFB fraction of its Mvir at the current redshift, realised against
- *          SAGE26's own SplitMix64 draw of its MostBoundID and the current snapshot
+ *          Li et al. (2024) FFB fraction of its Mvir at the current redshift, against the
+ *          galaxy's own FFBDraw
  *
- * Sets each unmerged row's FFBRegime to 1 when SAGE26's SplitMix64 draw of (MostBoundID, current
- * snapshot) falls below the Li et al. (2024) FFB fraction of its float Mvir at the current
- * redshift, else 0. Implements SAGE26's determine_and_store_ffb_regime; runs once per FoF in
- * pre_timestep, after sage26_determine_regime and sage26_prepare_infall_budget, and only with
+ * Sets each unmerged row's FFBRegime to 1 when its FFBDraw falls below the Li et al. (2024) FFB
+ * fraction of its float Mvir at the current redshift, else 0. Implements SAGE26's
+ * determine_and_store_ffb_regime; runs once per FoF in pre_timestep, after
+ * sage26_determine_regime and sage26_prepare_infall_budget, and only with
  * EnhancedStarFormationOn 1 (with 0, FFBRegime keeps its creation value 0).
  *
- * The arithmetic is shared/sage_ffb_regime.h's. On a Type 2 row the core's MostBoundID can differ
- * from SAGE26's, but Mvir is 0 there, so the row is 0 whatever its draw. A NaN fraction compares
- * false, giving 0.
+ * FFBDraw is halo_uniform (shared/sage_regime_draws.h) of the row's MostBoundID, the snapshot
+ * being evolved to and stream 3, set the first time the module sees the row and never written
+ * again. A galaxy is created in its FoF central halo and this module sees every unmerged row at
+ * every snapshot, so the first sighting is the creation snapshot and the row's halo is the
+ * creating halo; a satellite or orphan keeps the draw it was created with, whatever its
+ * MostBoundID is later.
+ *
+ * The arithmetic is shared/sage_ffb_regime.h's. A NaN fraction compares false, giving 0.
  *
  * Reference: Li et al. (2024)
  *
@@ -31,6 +36,7 @@
 #include "module_registry.h"
 #include "module_system/parameter_helpers.h"
 #include "shared/sage_ffb_regime.h"
+#include "shared/sage_regime_draws.h"
 #include "types.h"
 
 #include "sage26_determine_ffb_regime.h"
@@ -126,24 +132,25 @@ static int check_placement(void) {
   return 0;
 }
 
-/**
- * @brief SAGE26's determine_and_store_ffb_regime for one unmerged row at
- *        EnhancedStarFormationOn 1
- *
- * @param mvir      The row's core Mvir, narrowed here to the float SAGE26 holds
- * @param hubble_h  The run's Hubble_h
- * @param t         Receives the row's values; t->row, t->most_bound_id, t->snapshot and
- *                  t->redshift are set by the caller
- * @return FFBRegime, 1 (FFB) or 0 (normal)
- */
-static int classify_row(const double mvir, const double hubble_h, struct Sage26FfbRowTrace *t) {
-  // SAGE26 also calls rand() here and discards the value, to keep its libc stream in step; the
-  // package has no rand() stream and makes no call.
+int sage26_determine_ffb_regime_first_sighting(struct Halo *row, const int snapshot) {
+  if (row->galaxy->FFBDraw != MIMIC_SAGE_DRAW_UNSET) {
+    return 0;
+  }
+  row->galaxy->FFBDraw =
+      mimic_sage_halo_uniform(row->MostBoundID, snapshot, MIMIC_SAGE_DRAW_STREAM_FFB);
+  return 1;
+}
 
-  // SAGE26's own draw, keyed on the halo's MostBoundID and the current snapshot
-  t->draw_bits = mimic_sage_ffb_halo_uniform_bits(t->most_bound_id, t->snapshot);
-  const double draw = mimic_sage_ffb_uniform_from_bits(t->draw_bits);
-  t->draw = draw;
+int sage26_determine_ffb_regime_classify(const double mvir, const double hubble_h,
+                                         const double stored_draw, struct Sage26FfbRowTrace *t) {
+  // The refusal comes first: a row with no draw is never classified
+  if (stored_draw == MIMIC_SAGE_DRAW_UNSET) {
+    ERROR_LOG("%s: row %d (MostBoundID %lld, snapshot %d) has no FFBDraw; it must be set before "
+              "the row is classified",
+              MODULE_NAME, t->row, t->most_bound_id, t->snapshot);
+    return -1;
+  }
+  t->draw = stored_draw;
 
   // Mvir is read as the float SAGE26 holds, widened
   const double Mvir = (float)mvir;
@@ -153,15 +160,15 @@ static int classify_row(const double mvir, const double hubble_h, struct Sage26F
   const double f_ffb = mimic_sage_ffb_fraction(Mvir, t->redshift, hubble_h, &t->fraction);
   t->f_ffb = f_ffb;
 
-  // The deviate compared: SAGE26's draw, or a test seam's
-  const double random_uniform =
-      (test_seam_active && test_seam.deviate != NULL) ? test_seam.deviate(test_seam.user, t) : draw;
+  // The deviate compared: the galaxy's draw, or a test seam's in its place
+  const double random_uniform = (test_seam_active && test_seam.deviate != NULL)
+                                    ? test_seam.deviate(test_seam.user, t)
+                                    : stored_draw;
   t->deviate = random_uniform;
 
   // SAGE parity: the strict comparison, so a deviate equal to f_ffb is not FFB
-  const int ffb_regime = (random_uniform < f_ffb) ? 1 : 0;
-  t->ffb_regime = ffb_regime;
-  return ffb_regime;
+  t->ffb_regime = (random_uniform < f_ffb) ? 1 : 0;
+  return 0;
 }
 
 // ============================================================================
@@ -217,12 +224,18 @@ int sage26_determine_ffb_regime_process(struct ModuleContext *ctx, struct Halo *
       continue;
     }
 
+    sage26_determine_ffb_regime_first_sighting(&halos[p], ctx->snapshot_number);
+
     struct Sage26FfbRowTrace trace;
     trace.row = p;
     trace.most_bound_id = halos[p].MostBoundID;
     trace.snapshot = ctx->snapshot_number;
     trace.redshift = ctx->redshift;
-    halos[p].galaxy->FFBRegime = classify_row(halos[p].Mvir, ctx->params->Hubble_h, &trace);
+    if (sage26_determine_ffb_regime_classify(halos[p].Mvir, ctx->params->Hubble_h,
+                                             halos[p].galaxy->FFBDraw, &trace) != 0) {
+      return -1;
+    }
+    halos[p].galaxy->FFBRegime = trace.ffb_regime;
 
     if (test_seam_active && test_seam.observe != NULL) {
       test_seam.observe(test_seam.user, &trace);

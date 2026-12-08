@@ -15,17 +15,19 @@ Minimal pipeline (CGMrecipeOn 1):
   - sage26_determine_regime: the module under test. Its guards require nothing else: the
     placement check orders it before sage26_prepare_infall_budget only when that module is
     configured (sage26_determine_regime.c, validate_placement). Its reads, Type, Mvir and
-    UniqueGalaxyID, are core properties, so no other module is needed to supply them. The pipeline
-    has no gas supply, so the baryon reservoirs are all zero by design; the module writes only
-    Regime and the case asserts on that field alone.
+    MostBoundID, are core and simulation halo properties, so no other module is needed to supply
+    them. The pipeline has no gas supply, so the baryon reservoirs are all zero by design; the
+    module writes only Regime (and the internal, unoutput RegimeDraw) and the case asserts on the
+    output field alone.
 
 On writes its domain (the observable list):
   - Regime: in {0, 1} on every output row of both snapshots. Domain: the module classifies every
-    live row 0 or 1 and leaves only Type 3 rows, which are never output (README.md, "Rows" and
-    "Properties": "Writes: Regime"); the property's range is [-1, 1] with -1 the creation value
-    and "not yet assigned" sentinel, so -1 on an output row would be a row the classifier missed.
+    Type 0 row 0 or 1 when the galaxy is created, and a satellite or orphan keeps the regime it
+    had as a central (README.md, "Physics" and "Properties": "Writes: Regime"); the property's
+    range is [-1, 1] with -1 the creation value and "not yet assigned" sentinel, so -1 on an
+    output row would be a row the classifier missed.
   - Witness: at least one row with Regime 1 and at least one with Regime 0 at snapshot 63.
-  - Exceptions: none. Regime is the only property the module writes.
+  - Exceptions: none. Regime is the only output property the module writes.
 
 The CGMrecipeOn 0 writes-nothing contract, the required-parameter refusals and the placement
 refusals are asserted by the module's C unit tests, which reach each branch directly.
