@@ -1802,6 +1802,31 @@ class TestFailedKeys(InProcessStoreCase):
             self.assertEqual([a["status"] for a in record["attempts"]], ["failed", "verified"])
             self.assertEqual(len(record["reductions"]), 1)
 
+    def test_the_line_before_the_pool_announces_what_the_command_then_does(self):
+        """The announced run, reused and skipped counts, step by step: two new keys, two failed
+        ones, the same failed ones skipped, retried and then reused. Each announcement is read
+        from the line printed before the first run and is the outcome the command then reports."""
+        announced = re.compile(r"(\d+) to run .*, (\d+) reused, (\d+) skipped as failed")
+        self.mode("bad_unit")
+        steps = [
+            ((), (2, 0, 0), {"run": 0, "failed": 2, "skipped": 0}),
+            ((), (0, 0, 2), {"run": 0, "failed": 0, "skipped": 2}),
+            (("--retry-failed",), (2, 0, 0), {"run": 0, "failed": 2, "skipped": 0}),
+        ]
+        for arguments, expected, counts in steps:
+            _, out, _ = self.command(*arguments)
+            found = announced.search(out)
+            self.assertEqual(tuple(map(int, found.groups())), expected, out)
+            self.assertCounts(out, **counts)
+        self.mode("")
+        for arguments, expected, counts in (
+            (("--retry-failed",), (2, 0, 0), {"run": 2, "failed": 0, "skipped": 0}),
+            ((), (0, 2, 0), {"reused": 2, "run": 0}),
+        ):
+            _, out, _ = self.command(*arguments)
+            self.assertEqual(tuple(map(int, announced.search(out).groups())), expected, out)
+            self.assertCounts(out, **counts)
+
     def test_a_failed_run_is_skipped_but_unverified_and_interrupted_are_rerun(self):
         """A run that fails twice (unverified, then re-run and failed) is skipped; an unverified
         attempt is re-run by default, as the unverified test shows step by step."""

@@ -701,6 +701,19 @@ def benchmark_command(
         f"{polish_max_iterations} iterations and {polish_max_runs} runs, SubSteps "
         f"{region.substeps}"
     )
+    # A polish's runs are at most its runs cap less one plus one iteration's batches (2 D + 4), and
+    # at most its iterations times that.
+    per_iteration = 2 * len(parameters) + 4
+    swarm_runs = len(seeds) * size * generations
+    polish_runs = (
+        len(seeds)
+        * starts
+        * min(polish_max_runs - 1 + per_iteration, polish_max_iterations * per_iteration)
+    )
+    report(
+        f"at most {swarm_runs + polish_runs} Mimic runs ({swarm_runs} in the swarms, {polish_runs} "
+        "in the polishes), fewer by those already stored"
+    )
     try:
         ran = run_searches(
             spec,

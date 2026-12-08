@@ -308,31 +308,44 @@ class TestKnownGood(ReportCase):
                 self.markdown,
             )
 
-    def test_the_sensitivity_tables(self):
-        """A section per statistic; the first row of smf_z0's table as the file holds it."""
-        document = self.json_of(self.sensitivity)
-        for statistic in document["statistics"]:
-            self.assertIn(f"### `{statistic['name']}` (`{statistic['kind']}`)", self.markdown)
-        column = document["statistics"][0]["columns"][0]
-        entry = column["inputs"][0]
-        self.assertIn(
-            f"| `{column['label']}` | `{entry['input']}` | {cell(entry['first'], 'sensitivity')} | "
-            f"{cell(entry['total'], 'sensitivity')} |",
-            self.markdown,
-        )
-
-    def test_the_sensitivity_matrix_leads_the_section(self):
-        """One row per statistic and a first row of modules, before the per-statistic tables."""
+    def test_the_sensitivity_matrix_has_a_row_per_parameter_and_a_cell_by_largest_range(self):
+        """One column per statistic; a parameter's cell is its column of largest range, written as
+        the stored file holds it; every searched parameter is a row or named in the quiet line; no
+        per-statistic table, and the section points at the Markdown beside the analysis."""
         document = self.json_of(self.sensitivity)
         lines = self.markdown.splitlines()
-        header = next(i for i, line in enumerate(lines) if line.startswith("| statistic |"))
-        first_table = lines.index(
-            f"### `{document['statistics'][0]['name']}` (`{document['statistics'][0]['kind']}`)"
+        [header] = [line for line in lines if line.startswith("| parameter | module |")]
+        self.assertEqual(
+            header,
+            "| parameter | module | "
+            + " | ".join(f"`{s['name']}` (`{s['range_units']}`)" for s in document["statistics"])
+            + " |",
         )
-        self.assertLess(header, first_table)
-        self.assertTrue(lines[header + 2].startswith("| module |"))
-        names = [line.split(" | ")[0][3:-1] for line in lines[header + 3 : first_table] if line]
-        self.assertEqual(names, [statistic["name"] for statistic in document["statistics"]])
+        table = lines[lines.index(header) + 2 :]
+        rows = [line[2:-2].split(" | ") for line in table[: table.index("")]]
+        quiet = next((l for l in lines if l.startswith("No effect above")), "")
+        shown = [row[0].strip("`") for row in rows]
+        named = re.findall(r"`([^`]+)`", quiet)
+        self.assertEqual(
+            sorted(shown + named), sorted(p.name for p in self.spec.parameters.searched)
+        )
+        statistic = document["statistics"][0]
+        drawn = 0
+        for row in rows:
+            for found, cell_text in zip(document["statistics"], row[2:], strict=True):
+                best = max(
+                    (entry["range"], column["label"])
+                    for column in found["columns"]
+                    for entry in column["inputs"]
+                    if entry["input"] == f"u_{row[0].strip('`')}"
+                )
+                if cell_text != "-":
+                    drawn += 1
+                    self.assertTrue(cell_text.startswith(f"{cell(best[0], 'sensitivity')} "))
+                    self.assertIn(f"at `{best[1]}`", cell_text)
+        self.assertGreater(drawn, 0)
+        self.assertNotIn(f"### `{statistic['name']}`", self.markdown)
+        self.assertIn(self.sensitivity.with_suffix(".md").name, self.markdown)
 
     def test_the_region(self):
         region = self.json_of(self.region / "region.json")
@@ -1426,21 +1439,11 @@ def posterior_record(r_ab: float, r_az: float = 0.9) -> report_module.Record:
     return report_module.Record({"summary": summary}, Path("posterior.json"))
 
 
-def sensitivity_record(entries) -> report_module.Record:
-    """A sensitivity analysis of one column ``c0`` of statistic ``s`` with one input per entry
-    ``(input, acts_only_together, moves)``, the fields the report's table reads."""
+def sensitivity_record(names) -> report_module.Record:
+    """A sensitivity analysis of one column ``c0`` of statistic ``s`` with one input ``u_<name>``
+    per name, each of range 0.1 and total index 0.5: the fields the report's section reads."""
     inputs = [
-        {
-            "input": name,
-            "first": 0.0,
-            "total": 0.5,
-            "total_draws": {"sd": 0.0},
-            "acts_only_together": together,
-            "moves": moves,
-            "range": 0.1,
-            "direction": "flat",
-        }
-        for name, together, moves in entries
+        {"input": f"u_{name}", "total": 0.5, "range": 0.1, "direction": "flat"} for name in names
     ]
     document = {
         "emulator": "e" * 64,
@@ -1472,9 +1475,10 @@ def fit_observing(sigmas: dict) -> SimpleNamespace:
 
 
 def matrix_document() -> report_module.Record:
-    """A sensitivity analysis of four statistics over the inputs ``u_A`` and ``u_B``. ``masked``
-    has two columns: c0 (total 0.3 for A) and c1 (total 0.6 for A, 0.75 range). ``zero`` and
-    ``outside`` have one column each; ``empty`` has none."""
+    """A sensitivity analysis of four statistics over the inputs ``u_A``, ``u_B`` and ``u_C``.
+    ``masked`` has two columns: c0 (A: total 0.9, range 0.1) and c1 (A: total 0.6, range 0.75; B:
+    range 0.125; C: total 1.28, range 1e-06). ``zero`` and ``outside`` have one column each
+    holding A only; ``empty`` has none."""
 
     def entry(name, total, range_, direction):
         return {"input": name, "total": total, "range": range_, "direction": direction}
@@ -1487,12 +1491,13 @@ def matrix_document() -> report_module.Record:
             statistic(
                 "masked",
                 [
-                    {"label": "c0", "inputs": [entry("u_A", 0.3, 0.1, "increases")]},
+                    {"label": "c0", "inputs": [entry("u_A", 0.9, 0.1, "increases")]},
                     {
                         "label": "c1",
                         "inputs": [
                             entry("u_A", 0.6, 0.75, "decreases"),
                             entry("u_B", 0.2, 0.125, "flat"),
+                            entry("u_C", 1.28, 1e-06, "flat"),
                         ],
                     },
                 ],
@@ -1506,55 +1511,64 @@ def matrix_document() -> report_module.Record:
 
 
 class TestSensitivityMatrix(unittest.TestCase):
-    """The matrix's cells, order and dashes, from a hand-built analysis."""
+    """The matrix's rows, cells and dashes, from a hand-built analysis."""
 
     SIGMAS = {"masked": {"c0": 0.1, "c1": 0.5}, "zero": {"z0": 0.0}}
     MODULES = {"A": ("zeta",), "B": ("eta", "zeta"), "C": ("eta",)}
 
-    def rows(self, parameters=("A", "B", "C", "D")) -> list:
+    def lines(self, parameters=("A", "B", "C", "D")) -> list:
         sources = report_module.Sources(Path("store"))
         sources.add("sensitivity", Path("sensitivity.json"), b"", "sensitivity")
         w = report_module.Writer(sources)
         report_module._sensitivity_matrix(
             w, matrix_document(), fit_observing(self.SIGMAS), parameters, self.MODULES
         )
-        return [line[2:-2].split(" | ") for line in w.lines if line.startswith("| ")]
+        return w.lines
 
-    def test_known_good_order_modules_and_cells(self):
-        """Parameters run by first module (eta: B then C by spec order; zeta: A), then the
-        undeclared D; B sits under both its modules. The masked cell for A is column c1 (total
-        0.6 beats 0.3), its range 0.75 over sigma_obs 0.5 is 1.5."""
-        header, module, masked, *rest = self.rows()
-        self.assertEqual(header, ["statistic", "`B`", "`C`", "`A`", "`D`"])
-        self.assertEqual(module, ["module", "`eta`, `zeta`", "`eta`", "`zeta`", "ungrouped"])
-        self.assertEqual(masked[0], "`masked`")
+    def test_known_good_rows_by_module_cells_by_range_and_the_quiet_parameters(self):
+        """Rows run by first module (eta: B; zeta: A); C, whose index 1.28 comes with a range
+        under a hundredth of the largest, and D, which no column holds, are not rows and are named
+        below the table. A's masked cell is column c1, not c0: its range 0.75 beats 0.1 although
+        its total 0.6 does not beat 0.9; 0.75 over sigma_obs 0.5 is 1.5. B's is 0.125 over 0.5."""
+        lines = self.lines()
+        rows = [line[2:-2].split(" | ") for line in lines if line.startswith("| ")]
         self.assertEqual(
-            masked[3],
-            "0.6 [sensitivity] decreases, 0.75 [sensitivity] dex at `c1` "
-            "(1.5 [sensitivity] sigma_obs)",
+            rows[0],
+            [
+                "parameter",
+                "module",
+                *(f"`{n}` (`dex`)" for n in ("masked", "zero", "outside", "empty")),
+            ],
         )
         self.assertEqual(
-            masked[1],
-            "0.2 [sensitivity] flat, 0.125 [sensitivity] dex at `c1` "
-            "(0.25 [sensitivity] sigma_obs)",
+            rows[1:],
+            [
+                [
+                    "`B`",
+                    "`eta`, `zeta`",
+                    "0.125 [sensitivity] flat at `c1` "
+                    "(0.25 [sensitivity] sigma_obs; T 0.2 [sensitivity])",
+                    "-",
+                    "-",
+                    "-",
+                ],
+                [
+                    "`A`",
+                    "`zeta`",
+                    "0.75 [sensitivity] decreases at `c1` "
+                    "(1.5 [sensitivity] sigma_obs; T 0.6 [sensitivity])",
+                    "0.5 [sensitivity] increases at `z0` (T 0.4 [sensitivity])",
+                    "2 [sensitivity] flat at `o0` (T 0.5 [sensitivity])",
+                    "-",
+                ],
+            ],
         )
+        [quiet] = [line for line in lines if line.startswith("No effect above")]
+        self.assertEqual(re.findall(r"`([^`]+)`", quiet), ["C", "D"])
 
-    def test_the_ratio_is_absent_without_a_usable_sigma_obs(self):
-        """A statistic outside the fit and a column whose sigma_obs is 0 show no ratio."""
-        _, _, _, zero, outside, _ = self.rows()
-        self.assertEqual(zero[3], "0.4 [sensitivity] increases, 0.5 [sensitivity] dex at `z0`")
-        self.assertEqual(outside[3], "0.5 [sensitivity] flat, 2 [sensitivity] dex at `o0`")
-
-    def test_dashes_where_no_column_has_the_input(self):
-        """No supported column, or no column with the parameter's input, shows dashes."""
-        *_, empty = self.rows()
-        self.assertEqual(empty, ["`empty`", "-", "-", "-", "-"])
-        masked = self.rows()[2]
-        self.assertEqual((masked[2], masked[4]), ("-", "-"))
-
-    def test_the_section_leads_with_the_matrix_grouped_by_the_package_modules(self):
+    def test_the_section_groups_by_the_package_modules_and_points_at_the_full_tables(self):
         """The section reads the spec's package: A is declared by module m, Z by none (last, under
-        ungrouped); the matrix comes before the per-statistic table."""
+        ungrouped); no per-statistic table follows; the Markdown beside the analysis is named."""
         root = tmp_path(self)
         info = root / "models" / "pkg" / "modules" / "m" / "module_info.yaml"
         info.parent.mkdir(parents=True)
@@ -1570,26 +1584,24 @@ class TestSensitivityMatrix(unittest.TestCase):
         sources.add("sensitivity", Path("sensitivity.json"), b"", "sensitivity")
         w = report_module.Writer(sources)
         inputs = SimpleNamespace(
-            sensitivity=sensitivity_record([("u_A", False, True), ("u_Z", False, True)]),
-            spec=spec,
-            fit=fit_observing({}),
+            sensitivity=sensitivity_record(["A", "Z"]), spec=spec, fit=fit_observing({})
         )
         report_module._sensitivity_section(w, inputs)
         rows = [line[2:-2].split(" | ") for line in w.lines if line.startswith("| ")]
-        self.assertEqual(rows[0], ["statistic", "`A`", "`Z`"])
-        self.assertEqual(rows[1], ["module", "`m`", "ungrouped"])
-        matrix = next(i for i, line in enumerate(w.lines) if line.startswith("| statistic |"))
-        self.assertLess(matrix, w.lines.index("### `s` (`mass_function`)"))
+        self.assertEqual(
+            [row[:2] for row in rows],
+            [["parameter", "module"], ["`A`", "`m`"], ["`Z`", "ungrouped"]],
+        )
+        self.assertFalse([line for line in w.lines if line.startswith("### ")])
+        self.assertTrue(any("sensitivity.md`" in line for line in w.lines))
 
 
 class TestDerivedFields(unittest.TestCase):
     """The fields the report derives rather than copies, each through the report's own code. Read
     from report.py: the parameter table's *degenerate* cell (``_parameters_section``: the summary
     rebuilt from ``posterior.json`` by ``posterior.summary_of``, then ``posterior.classify`` at the
-    report's thresholds, then the flag, ``max abs r`` and partners written into one cell) and the
-    sensitivity table's *role* (``_sensitivity_section``: "acts only together" when the entry's
-    ``acts_only_together`` flag is set, else "moves it" when ``moves`` is, else empty). Every
-    other field of those tables is a value copied from its file."""
+    report's thresholds, then the flag, ``max abs r`` and partners written into one cell). Every
+    other field of that table is a value copied from its file."""
 
     def writer(self) -> report_module.Writer:
         sources = report_module.Sources(Path("store"))
@@ -1628,22 +1640,6 @@ class TestDerivedFields(unittest.TestCase):
         [row] = [line for line in w.lines if line.startswith("| `Z` (inert coordinate) |")]
         cells["Z"] = row[2:-2].split(" | ")[-1]
         return cells
-
-    def roles(self, entries) -> dict:
-        """Each input's role cell of the sensitivity table, by input."""
-        w = self.writer()
-        report_module._sensitivity_section(
-            w,
-            SimpleNamespace(
-                sensitivity=sensitivity_record(entries),
-                spec=SimpleNamespace(
-                    parameters=SimpleNamespace(searched=()), repo_root=Path("none"), model="none"
-                ),
-                fit=fit_observing({}),
-            ),
-        )
-        rows = [line[2:-2].split(" | ") for line in w.lines if line.startswith("| `c0` |")]
-        return {cells[1].strip("`"): cells[5] for cells in rows}
 
     def test_known_good_degenerate_partner_and_max_abs_r(self):
         """r(A, B) 0.8 > 0.5: A is degenerate with partner B, its max |r| max(0.8, 0.1) = 0.8 (its
@@ -1700,17 +1696,6 @@ class TestDerivedFields(unittest.TestCase):
         z_class = report_classes["Z"]
         self.assertEqual((z_class.inert, z_class.degenerate), (True, True))
         self.assertIn("A", z_class.partners)
-
-    def test_known_good_an_input_acting_only_together_shows_that_role(self):
-        """An input acting only together also moves the column (its total is at least its total
-        minus first-order, 0.05): the role shown is "acts only together", not "moves it"."""
-        roles = self.roles([("x1", True, True)])
-        self.assertEqual(roles, {"x1": "acts only together"})
-
-    def test_known_bad_a_mover_alone_is_not_shown_acting_only_together(self):
-        """The same entry without the flag shows "moves it", and one with neither flag no role."""
-        roles = self.roles([("x2", False, True), ("x3", False, False)])
-        self.assertEqual(roles, {"x2": "moves it", "x3": ""})
 
 
 if __name__ == "__main__":

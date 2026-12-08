@@ -386,6 +386,25 @@ class TestBenchmarkCommand(BenchmarkCase):
         self.assertEqual(status, 0, err + out)
         self.assertEqual((self.runs_logged(), self.designs(), path.read_bytes()), before)
 
+    def test_the_bound_on_the_runs_is_printed_before_the_searches_and_holds(self):
+        """Three searches of 2 particles for 1 generation: 6 swarm runs. A polish makes at most
+        the lesser of its runs cap less one plus an iteration's 2 D + 4 and its iterations times
+        2 D + 4: here one iteration, then (the cap lowered to 5) forty. The runs made stay within
+        the bound printed."""
+        step = 2 * len(self.spec.parameters.searched) + 4
+        for options, per_polish in (
+            ((), step),
+            (("--polish-max-iterations", "40", "--polish-max-runs", "5"), 4 + step),
+        ):
+            before = self.runs_logged()
+            status, out, err = self.main(*self.SMALL, *options)
+            self.assertEqual(status, 0, err + out)
+            bound = re.search(r"at most (\d+) Mimic runs \((\d+) in the swarms, (\d+) in", out)
+            self.assertEqual(
+                tuple(map(int, bound.groups())), (6 + 3 * per_polish, 6, 3 * per_polish), out
+            )
+            self.assertLessEqual(self.runs_logged() - before, int(bound.group(1)))
+
     def test_other_settings_give_other_directories_sharing_what_they_can(self):
         """A benchmark at other polish caps writes another directory but stores no new set and
         runs nothing (<p> leaves the caps out: here both polishes stop at their one iteration);

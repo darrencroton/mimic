@@ -927,6 +927,10 @@ def _shipped_section(w: Writer, inputs: Inputs) -> None:
 UNGROUPED = "ungrouped"
 """The matrix's group for a searched parameter no module declares."""
 
+NEGLIGIBLE = 0.01
+"""A parameter's effect on a statistic is negligible when its range is under this fraction of the
+largest range any parameter has on that statistic."""
+
 
 def _sensitivity_matrix(
     w: Writer,
@@ -935,71 +939,97 @@ def _sensitivity_matrix(
     parameters: Sequence[str],
     modules: Mapping[str, Sequence[str]],
 ) -> None:
-    """The sensitivity matrix: a row per statistic, a column per searched parameter.
+    """The sensitivity matrix: a row per searched parameter, a column per statistic.
 
     The parameters run by their first module, then in ``parameters`` order, those no module
-    declares last; the first row names each one's modules. A cell is the statistic's column with
-    the largest total index for the parameter's input ``u_<name>``, or dashes when no column has
-    one.
+    declares last; the second column names each one's modules. A cell is the parameter's largest
+    effect on the statistic: of the statistic's columns that have the parameter's input
+    ``u_<name>``, the one with the largest main-effect range, written with that range, its
+    direction, the column's label and, in the same parentheses, the range as a multiple of the
+    column's sigma_obs (for a column the fit masks) and the input's total index there. A cell is a
+    dash when the range is under :data:`NEGLIGIBLE` of the largest any parameter has on the
+    statistic, or no column has the input. A parameter with nothing but dashes is left out of the
+    table and named in one line below it.
     """
     order = sorted(
         range(len(parameters)),
         key=lambda i: (parameters[i] not in modules, modules.get(parameters[i], ("",))[0], i),
     )
     names = [parameters[i] for i in order]
-    w.add(
-        "### Summary",
-        "",
-        "Each cell is the column of the statistic with the largest total index for the "
-        "parameter's input `u_<name>`: that index, the direction of the change, the range it "
-        "moves the column over and the column's label; and, for a column the fit masks, that "
-        "range as a multiple of the column's sigma_obs. The parameters are grouped by the modules "
-        f"that declare them, each under every module that does, and {UNGROUPED} when none does.",
-        "",
-    )
-    rows = [
-        [
-            "module",
-            *(
-                ", ".join(_code(m) for m in modules[n]) if n in modules else UNGROUPED
-                for n in names
-            ),
-        ]
-    ]
-    for statistic in document["statistics"]:
-        try:
-            sigmas = {o.column.label: o.sigma for o in fit.observed(statistic["name"])}
-        except KeyError:  # a statistic outside the fit
-            sigmas = {}
-        row = [_code(statistic["name"])]
+    statistics = list(document["statistics"])
+    best: list[dict[str, tuple[float, Record, Record]]] = []
+    sigmas: list[dict[str, float]] = []
+    for statistic in statistics:
+        found: dict[str, tuple[float, Record, Record]] = {}
         for name in names:
-            found = [
-                (entry.number("total"), column, entry)
+            candidates = [
+                (entry.number("range"), column, entry)
                 for column in statistic["columns"]
                 for entry in column["inputs"]
-                if entry["input"] == f"u_{name}"
+                if entry["input"] == f"u_{name}" and math.isfinite(entry.number("range"))
             ]
-            found = [item for item in found if math.isfinite(item[0])]
-            if not found:
+            if candidates:
+                found[name] = max(candidates, key=lambda item: item[0])
+        leader = max((item[0] for item in found.values()), default=0.0)
+        best.append(
+            {n: item for n, item in found.items() if item[0] > 0 and item[0] >= NEGLIGIBLE * leader}
+        )
+        try:
+            sigmas.append({o.column.label: o.sigma for o in fit.observed(statistic["name"])})
+        except KeyError:  # a statistic outside the fit
+            sigmas.append({})
+    shown = [n for n in names if any(n in effects for effects in best)]
+    rows = []
+    for name in shown:
+        row = [
+            _code(name),
+            ", ".join(_code(m) for m in modules[name]) if name in modules else UNGROUPED,
+        ]
+        for effects, sigma_of in zip(best, sigmas, strict=True):
+            if name not in effects:
                 row.append("-")
                 continue
-            _, column, entry = max(found, key=lambda item: item[0])
-            cell = (
-                f"{w.n(entry['total'], 'sensitivity')} {entry['direction']}, "
-                f"{w.n(entry['range'], 'sensitivity')} {statistic['range_units']} at "
-                f"{_code(column['label'])}"
+            range_, column, entry = effects[name]
+            sigma = sigma_of.get(column["label"], 0.0)
+            detail = [f"{w.n(range_ / sigma, 'sensitivity')} sigma_obs"] if sigma > 0 else []
+            detail.append(f"T {w.n(entry['total'], 'sensitivity')}")
+            row.append(
+                f"{w.n(range_, 'sensitivity')} {entry['direction']} at {_code(column['label'])} "
+                f"({'; '.join(detail)})"
             )
-            sigma = sigmas.get(column["label"], 0.0)
-            if math.isfinite(sigma) and sigma > 0 and math.isfinite(entry.number("range")):
-                cell += f" ({w.n(entry.number('range') / sigma, 'sensitivity')} sigma_obs)"
-            row.append(cell)
         rows.append(row)
-    w.table(["statistic", *(_code(n) for n in names)], rows)
+    w.add(
+        "Each cell is the parameter's largest effect on the statistic: the range of its main "
+        "effect over the searched interval, in the unit in the heading, the direction of the "
+        "change and the statistic's column it is largest at; in parentheses, that range as a "
+        "multiple of the column's sigma_obs (for a column the fit masks) and T, the parameter's "
+        "total index at that column. A dash marks a range under a hundredth of the largest any "
+        "parameter has on the statistic. The parameters are grouped by the modules that declare "
+        f"them, each under every module that does, and {UNGROUPED} when none does.",
+        "",
+    )
+    w.table(
+        [
+            "parameter",
+            "module",
+            *(f"{_code(s['name'])} ({_code(s['range_units'])})" for s in statistics),
+        ],
+        rows,
+    )
+    quiet = [n for n in names if n not in shown]
+    if quiet:
+        w.add(
+            "No effect above a hundredth of the largest on any statistic: "
+            + ", ".join(_code(n) for n in quiet)
+            + ".",
+            "",
+        )
 
 
 def _sensitivity_section(w: Writer, inputs: Inputs) -> None:
     document = inputs.sensitivity
     settings = document["settings"]
+    full = Path(w.sources.relative("sensitivity")).with_suffix(".md")
     w.add(
         "## Sensitivity",
         "",
@@ -1009,7 +1039,8 @@ def _sensitivity_section(w: Writer, inputs: Inputs) -> None:
         f"{w.n(settings['draws'], 'sensitivity')} emulator draws (of the latent function). "
         "Inert inputs: "
         + (", ".join(_code(name) for name in document["inert_inputs"]) or "none")
-        + ".",
+        + ". Every column's first-order and total indices, role and spread over the draws are in "
+        f"{_code(full)}, beside the analysis.",
         "",
     )
     spec = inputs.spec
@@ -1020,44 +1051,6 @@ def _sensitivity_section(w: Writer, inputs: Inputs) -> None:
         [parameter.name for parameter in spec.parameters.searched],
         read_parameter_modules(Path(spec.repo_root) / "models" / spec.model),
     )
-    for statistic in document["statistics"]:
-        w.add(f"### {_code(statistic['name'])} ({_code(statistic['kind'])})", "")
-        if not statistic["columns"]:
-            w.add("No supported column.", "")
-            continue
-        rows = []
-        for column in statistic["columns"]:
-            for entry in column["inputs"]:
-                role = (
-                    "acts only together"
-                    if entry["acts_only_together"]
-                    else "moves it" if entry["moves"] else ""
-                )
-                rows.append(
-                    [
-                        _code(column["label"]),
-                        _code(entry["input"]),
-                        w.n(entry["first"], "sensitivity"),
-                        w.n(entry["total"], "sensitivity"),
-                        w.n(entry["total_draws"]["sd"], "sensitivity"),
-                        role,
-                        w.n(entry["range"], "sensitivity"),
-                        entry["direction"],
-                    ]
-                )
-        w.table(
-            [
-                "column",
-                "input",
-                "first",
-                "total",
-                "total sd (draws)",
-                "role",
-                f"range ({statistic['range_units']})",
-                "direction",
-            ],
-            rows,
-        )
 
 
 def _validation_line(record: Record | None) -> list[str]:

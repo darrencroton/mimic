@@ -692,6 +692,41 @@ class StoreCommand:
             return changes
         return []
 
+    def _reusable(self, key: str, record: Mapping[str, Any]) -> bool:
+        """Whether :meth:`process` reuses a readable record: its latest run passed and it holds a
+        reduction under the command's reducer set."""
+        return (
+            self._run_passed(record)
+            and self.identity in record.get("reductions", {})
+            and self._reduction_path(key).is_file()
+        )
+
+    def forecast(self) -> str:
+        """What :meth:`process` will do with the keys :meth:`classify` read, as one line: how many
+        will run (or be reduced from kept output), be reused, or be skipped as failed (a failed
+        key not re-run: unreadable, refused, or failed without ``retry_failed``)."""
+        counts = {"run": 0, "reuse": 0, "skip": 0}
+        for key, (record, problem) in self._found.items():
+            if problem is not None or key in self._refused:
+                kind = "skip"
+            elif record is None:
+                kind = "run"
+            elif attempts_problem(record) is not None:
+                kind = "skip"
+            elif self._reusable(key, record):
+                kind = "reuse"
+            elif (self.reuse_failures and latest_status(record) == UNVERIFIED) or (
+                self.failed_here(record) and not self.retry_failed
+            ):
+                kind = "skip"
+            else:
+                kind = "run"
+            counts[kind] += 1
+        return (
+            f"of {len(self._found)} runs: {counts['run']} to run (or reduce from kept output), "
+            f"{counts['reuse']} reused, {counts['skip']} skipped as failed"
+        )
+
     def process(self, planned: PlannedRun) -> Outcome:
         """Bring one key to a verified run reduced under the command's reducer set, acting on the
         record :meth:`classify` read.
@@ -721,11 +756,7 @@ class StoreCommand:
         failures = "; ".join(record["attempts"][-1].get("failures") or []) or status
         # Reused whenever the latest attempt's run passed: a reduction is written only after
         # Mimic's checks passed, and another identity's reduction failure does not undo it.
-        if (
-            self._run_passed(record)
-            and self.identity in record.get("reductions", {})
-            and self._reduction_path(planned.key).is_file()
-        ):
+        if self._reusable(planned.key, record):
             outcome = Outcome(planned.key, "reused")
             changed = _add_rows(record, planned.rows)
             if planned.keep and not record.get("output_kept"):
@@ -1446,6 +1477,7 @@ def _round_locked(
             f"reducer set {identity[:12]}, inputs {inputs.inputs_sha256[:12]}, "
             f"snapshots {calibration_snapshots(spec)}"
         )
+        report(command.forecast())
         outcomes: dict[str, Outcome] = {}
         with ThreadPoolExecutor(max_workers=workers) as pool:
             # Submitted in canonical order: the pool starts them in that order.
