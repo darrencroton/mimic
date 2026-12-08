@@ -42,7 +42,12 @@ On writes its domain (the observable list), with EnhancedStarFormationOn 1:
   - On the FFBRegime 1 rows at snapshot S = 16, each finite and non-negative: ColdGas,
     MetalsColdGas, StellarMass, MetalsStellarMass, H1gas, StarFormationRate and
     SupernovaOutflowRate (the last written by the shared feedback commit the transaction calls).
-    Domains: each is a mass or rate, with range [0.0, ...] and creation value 0.
+    Domains: each is a mass or rate, with range [0.0, ...] and creation value 0. MetalsColdGas
+    alone may lie down to -METALS_COLD_GAS_ATOL (1e-15, 1e-5 Msun/h): where the reheated mass
+    empties the cold gas, the metal debit at the metallicity Z = MetalsColdGas / ColdGas leaves
+    the rounding residue of Z * ColdGas, which can be just below zero (as in SAGE26, whose
+    mini-Millennium output holds such residues down to -7.4e-19, all with ColdGas == 0); a value
+    below -1e-15 still fails.
   - Witnesses: at least one FFBRegime 1 row with StarFormationRate > 0, and at least one with
     SupernovaOutflowRate > 0 (the feedback commit's outflow accumulation ran).
   - H2gas: exactly 0 on every FFBRegime 1 row at S. The transaction writes 0.0f, its creation value,
@@ -147,6 +152,8 @@ FFB_ROW_NON_NEGATIVE = (
     "SupernovaOutflowRate",
     "MassLoading",
 )
+# The floor MetalsColdGas may reach on an FFBRegime 1 row (see the module docstring)
+METALS_COLD_GAS_ATOL = 1e-15
 CENTRAL_RESERVOIRS = (
     "HotGas",
     "MetalsHotGas",
@@ -171,8 +178,9 @@ assert_outputs_identical = RUNS.assert_outputs_identical
 def assert_finite_non_negative(rows, props, where):
     for prop in props:
         values = rows[prop]
-        bad = int((~np.isfinite(values) | (values < 0)).sum())
-        assert bad == 0, f"{where}: {bad} rows with {prop} not finite and >= 0"
+        floor = -METALS_COLD_GAS_ATOL if prop == "MetalsColdGas" else 0.0
+        bad = int((~np.isfinite(values) | (values < floor)).sum())
+        assert bad == 0, f"{where}: {bad} rows with {prop} not finite and >= {floor:g}"
 
 
 # ============================================================================
