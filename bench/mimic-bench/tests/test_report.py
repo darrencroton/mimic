@@ -101,8 +101,8 @@ class TestKnownGood(ReportCase):
         """Exit 0; report.md, report.json and the figures under --out; no Mimic run, no new or
         changed file in the store (no emulator fitted, nothing recomputed into it)."""
         self.assertEqual(self.status, 0, self.stderr)
-        self.assertEqual(self.runs_logged(), self.runs_before)
-        self.assertEqual(self.store_digest(), self.store_before)
+        self.assertEqual(self.runs_after, self.runs_before)
+        self.assertEqual(self.store_after, self.store_before)
         self.assertIn("wrote", self.stdout)
         self.assertTrue((self.out / "report.json").is_file())
 

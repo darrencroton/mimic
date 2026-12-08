@@ -1184,6 +1184,8 @@ class ReportCase(unittest.TestCase):
         cls.store_before = cls.store_digest()
         cls.out = cls.base / "report"
         cls.status, cls.stdout, cls.stderr = cls.report_main(cls.out, *cls.every_input())
+        cls.runs_after = cls.runs_logged()  # the other modules sharing this fixture run Mimic
+        cls.store_after = cls.store_digest()
         cls.markdown = (cls.out / "report.md").read_text()
 
     @classmethod
