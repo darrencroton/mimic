@@ -16,7 +16,9 @@
  * SFprescription 1, which tracks H2, each routine then fits H2gas and H1gas into the float
  * hydrogen of the cold gas it leaves with mimic_sage_clamp_phases_to_hydrogen: H2gas capped at
  * that hydrogen, H1gas at what is left of it, so their sum stays within it. Under SFprescription 0
- * neither routine writes H1gas or H2gas.
+ * neither routine writes H1gas or H2gas. The same clamp serves the black-hole accretion
+ * (sage_agn_physics.h) and the merger's addition of the two galaxies' phases
+ * (sage_merger_physics.h).
  *
  * Every reservoir is a float and every mass and metallicity a double, so each `+=`/`-=` widens the
  * reservoir, operates in double and narrows the result.
@@ -87,19 +89,19 @@ static inline int mimic_sage_validate_feedback_reheating_epsilon(const char *mod
 /**
  * @brief The locals of one hydrogen cap, for tests that inspect the intermediate values
  *
- * One record per cap site: update_from_star_formation's and update_from_feedback's, which apply
- * mimic_sage_clamp_phases_to_hydrogen, and grow_black_hole's (sage_agn_physics.h), which caps
- * H2gas and H1gas each at max_h. max_h is NAN, and the two flags -1, where the guard is false.
+ * One record per cap site: update_from_star_formation's, update_from_feedback's, grow_black_hole's
+ * (sage_agn_physics.h) and add_galaxies_together's (sage_merger_physics.h), each of which applies
+ * mimic_sage_clamp_phases_to_hydrogen. max_h is NAN, and the two flags -1, where the guard is
+ * false.
  */
 struct MimicSageHydrogenCapLocals {
   int tracks_h2;    /**< the site's guard as SAGE26 writes it: sf_prescription_tracks_h2 at the
-                         commits, SFprescription != 0 && != 2 at the black-hole accretion */
+                         commits and the merger, SFprescription != 0 && != 2 at the black-hole
+                         accretion */
   float max_h;      /**< (ColdGas > 0.0f) ? ColdGas * 0.74 : 0.0f, narrowed to float */
   int h2_cap_binds; /**< 1 if H2gas > max_h: H2gas set to max_h */
-  int h1_cap_binds; /**< at the two commits, 1 if H1gas > max_h - H2gas (the hydrogen left after
-                         the capped H2gas): H1gas set to that remainder, or to 0 if it is not
-                         positive; at the black-hole accretion, 1 if H1gas > max_h: H1gas set
-                         to max_h */
+  int h1_cap_binds; /**< 1 if H1gas > max_h - H2gas (the hydrogen left after the capped H2gas):
+                         H1gas set to that remainder, or to 0 if it is not positive */
 };
 
 /**

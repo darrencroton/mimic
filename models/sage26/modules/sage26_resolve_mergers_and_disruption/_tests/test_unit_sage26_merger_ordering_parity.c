@@ -87,6 +87,9 @@ static void setup_model_parameters_with_sizes(double threshold_sat_disruption,
   /* The required CGMrecipeOn, set to 0 */
   snprintf(MimicConfig.ModelParams[idx].param_name, MAX_STRING_LEN, "CGMrecipeOn");
   snprintf(MimicConfig.ModelParams[idx++].value, MAX_STRING_LEN, "%d", 0);
+  /* The required SFprescription, set to 0 (no hydrogen clamp in the merger's addition) */
+  snprintf(MimicConfig.ModelParams[idx].param_name, MAX_STRING_LEN, "SFprescription");
+  snprintf(MimicConfig.ModelParams[idx++].value, MAX_STRING_LEN, "%d", 0);
 
   MimicConfig.NumModelParams = idx;
 }

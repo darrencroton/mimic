@@ -23,12 +23,21 @@
  *     negative MetalsColdGas alone)
  *   - test_process_guards: NULL galaxy, ngal != 1 (an error, state untouched) and ColdGas <= 0 (no
  *     growth), for the instability channel and the merger event
- *   - test_hydrogen_cap_independent_strict: SFprescription 1 caps H2gas and H1gas each on its own,
- *     strictly, at the float 0.74 of the cold gas the accretion leaves
+ *   - test_per_event_refuses_invalid_event_time: a merger event whose target holds a negative or
+ *     non-finite MergerEventTime is refused with an error naming source and target, writing
+ *     nothing; 0 is accepted
+ *   - test_quasar_burst_time_channels: TimeOfLastQuasarBurst is -1 at creation and survives the
+ *     per-snapshot reset (MergerEventTime does not); the instability channel stores the float of
+ *     the substep's lookback time from the unstable row's own dT, the merger channel the float of
+ *     the target's MergerEventTime, each bit for bit against the expression written in the test
+ *     with values for which a wrong dT or substep gives another float; a zero accretion leaves the
+ *     earlier value
+ *   - test_hydrogen_clamp_within_hydrogen: SFprescription 1 caps H2gas at the float 0.74 of the
+ *     cold gas the accretion leaves and H1gas at what H2gas leaves of it, so their sum fits
  *   - test_hydrogen_cap_off_prescription_zero: SFprescription 0 leaves H2gas and H1gas alone
- *   - test_hydrogen_cap_then_wind_no_refresh: the cap precedes the wind, which refreshes nothing
+ *   - test_hydrogen_cap_then_wind_no_refresh: the clamp precedes the wind, which refreshes nothing
  *   - test_hydrogen_cap_module_wiring: each channel passes the module's SFprescription to the
- *     growth (0 leaves the hydrogen alone, 1 caps it)
+ *     growth (0 leaves the hydrogen alone, 1 clamps it)
  *   - test_cgm_wind_energy_tests: CGMrecipeOn 1 against 0 on the same input, through both channels
  *     (the instability and the merger event): the wind's cold test and its second test on the
  *     WIND HOST's CGM pair (host Regime 0) or hot pair (Regime 1, or CGMrecipeOn 0), ejecting both,
@@ -41,7 +50,7 @@
  * The module's CGMrecipeOn and AGNrecipe refusals are asserted, with diagnostics, by
  * test_unit_sage26_parameter_refusals.c.
  *
- * The hydrogen-cap cases assert the cap's invariants from the package's own float arithmetic.
+ * The hydrogen-clamp cases write the clamp's expectation in the test from the float bound.
  *
  * @author  Mimic Development Team
  * @date    2025-12-23
@@ -70,6 +79,10 @@
 /* Module parameters (extern declarations to access module internals for testing) */
 extern double BLACK_HOLE_GROWTH_RATE;
 extern double QUASAR_MODE_EFFICIENCY;
+
+/* The merger event time the resolver writes on a target before each merger event, in code units;
+ * every fixture galaxy carries it, as a merger target does when its event arrives */
+#define QUASAR_TEST_EVENT_TIME 13.85
 
 /* Module functions (extern declarations for direct testing) */
 extern int sage26_quasar_mode_init(void);
@@ -115,6 +128,8 @@ static void setup_test_galaxy(struct Halo *halo, struct GalaxyData *gal, int typ
   gal->MetalsEjectedGas = 0.0;
   gal->QuasarModeBHaccretionMass = 0.0;
   gal->UnstableDiskGasFraction = 0.0;
+  gal->MergerEventTime = QUASAR_TEST_EVENT_TIME;
+  gal->TimeOfLastQuasarBurst = -1.0f;
 }
 
 /**
@@ -532,6 +547,184 @@ int test_process_guards(void) {
 }
 
 // ============================================================================
+// THE MERGER EVENT TIME AND TimeOfLastQuasarBurst
+// ============================================================================
+
+/**
+ * @test    test_per_event_refuses_invalid_event_time
+ * @brief   A merger event whose target holds a negative or non-finite MergerEventTime (the
+ *          resolver writes the event time on the target before each event) is refused: an error
+ *          naming the field, the source and the target, status -1, nothing written; 0 is accepted
+ */
+int test_per_event_refuses_invalid_event_time(void) {
+  const struct {
+    const char *name;
+    double event_time;
+    int refused;
+  } rows[] = {
+      {"MergerEventTime -1 (no event written)", -1.0, 1},
+      {"MergerEventTime just below 0", -0x1p-60, 1},
+      {"MergerEventTime NaN", NAN, 1},
+      {"MergerEventTime +inf", INFINITY, 1},
+      {"MergerEventTime 0", 0.0, 0},
+  };
+  int ok = 1;
+  init_memory_system(0);
+  for (size_t r = 0; r < sizeof(rows) / sizeof(rows[0]); r++) {
+    reset_config();
+    setup_test_parameters(0.01, 0.001);
+    TEST_ASSERT(sage26_quasar_mode_init() == 0, "init must succeed");
+    struct Halo halo;
+    struct GalaxyData gal;
+    setup_test_galaxy(&halo, &gal, 0, 100.0, 300.0, 10.0, 0.2, 0.0, 0.0, 0.01);
+    gal.MergerEventTime = rows[r].event_time;
+    struct ModuleContext ctx;
+    setup_test_context(&ctx);
+    struct ModuleEvent event = merger_event(0.5);
+    ctx.active_event = &event;
+    const struct GalaxyData before = gal;
+
+    FILE *capture = tmpfile();
+    FILE *old_out = capture != NULL ? set_log_output(capture) : NULL;
+    const int status = sage26_quasar_mode_process(&ctx, &halo, 1);
+    const char *log = "";
+    if (capture != NULL) {
+      set_log_output(old_out);
+      log = read_captured_log(capture);
+    }
+    const int untouched = memcmp(&before, &gal, sizeof(gal)) == 0;
+    const int row_ok = rows[r].refused
+                           ? (status == -1 && untouched && strstr(log, "MergerEventTime") != NULL &&
+                              strstr(log, "source=1, target=0") != NULL)
+                           : (status == 0 && gal.BlackHoleMass > before.BlackHoleMass);
+    if (!row_ok) {
+      printf("\n  %s: status %d, untouched %d, log '%s'", rows[r].name, status, untouched, log);
+      ok = 0;
+    }
+    if (capture != NULL) {
+      fclose(capture);
+    }
+    sage26_quasar_mode_cleanup();
+  }
+  check_memory_leaks();
+  TEST_ASSERT(ok, "each invalid MergerEventTime must be refused and 0 accepted");
+  return TEST_PASS;
+}
+
+/** @brief SAGE26's time of a substep, Age[SnapNum] - (step + 0.5) * (deltaT / N), written out */
+static double substep_time(const double age_current, const double row_dt, const int step,
+                           const int num_substeps) {
+  return fma(-((double)step + 0.5), row_dt / num_substeps, age_current + row_dt);
+}
+
+/**
+ * @test    test_quasar_burst_time_channels
+ * @brief   TimeOfLastQuasarBurst: -1 at creation and kept through the per-snapshot reset; set by a
+ *          positive accretion to the float of its channel's time, bit for bit; kept by a zero one
+ *
+ * The context is the core's Age[current] 13.8, substep 2 of 4, with a substep_dt decoy of 0.01.
+ * The instability channel's time is the unstable row's own: its dT 0.37 gives
+ * fma(-2.5, 0.37 / 4, 13.8 + 0.37). The merger channel's is the target's MergerEventTime, which
+ * the resolver forms from the merging satellite's dT (0.29 here, written out the same way), not
+ * from the target's own dT (0.37). For each, the floats of the time with the other row's dT, with
+ * the neighbouring substeps and with the decoy are asserted to differ from the expected float, so
+ * a wrong dT or substep would fail the bit comparison. The instability row carries a decoy
+ * MergerEventTime of 2.0, which its channel must not read.
+ */
+int test_quasar_burst_time_channels(void) {
+  init_memory_system(0);
+
+  /* Creation and the per-snapshot reset */
+  struct GalaxyData fresh;
+  memset(&fresh, 0, sizeof(fresh));
+  init_galaxy_defaults(&fresh);
+  TEST_ASSERT(fresh.TimeOfLastQuasarBurst == -1.0f, "TimeOfLastQuasarBurst is -1 at creation");
+  TEST_ASSERT(fresh.MergerEventTime == -1.0, "MergerEventTime is -1 at creation");
+  fresh.TimeOfLastQuasarBurst = 5.0f;
+  fresh.MergerEventTime = 3.0;
+  reset_galaxy_snapshot_accumulators(&fresh);
+  TEST_ASSERT(fresh.TimeOfLastQuasarBurst == 5.0f, "the per-snapshot reset keeps the burst time");
+  TEST_ASSERT(fresh.MergerEventTime == -1.0, "the per-snapshot reset clears MergerEventTime");
+
+  const double age_current = 13.8;
+  const int step = 2, num_substeps = 4;
+  const double unstable_dt = 0.37, satellite_dt = 0.29;
+  const float want_instability = (float)substep_time(age_current, unstable_dt, step, num_substeps);
+  const double merger_time = substep_time(age_current, satellite_dt, step, num_substeps);
+  const float want_merger = (float)merger_time;
+
+  /* The chosen dT and substep separate every wrong reading by at least one float */
+  const float wrong[] = {(float)substep_time(age_current, satellite_dt, step, num_substeps),
+                         (float)substep_time(age_current, unstable_dt, step - 1, num_substeps),
+                         (float)substep_time(age_current, unstable_dt, step + 1, num_substeps),
+                         (float)(age_current + unstable_dt - 0.01 * (step + 0.5))};
+  for (size_t k = 0; k < sizeof(wrong) / sizeof(wrong[0]); k++) {
+    TEST_ASSERT(wrong[k] != want_instability, "a wrong dT or substep gives another float");
+  }
+  const float wrong_merger[] = {
+      (float)substep_time(age_current, unstable_dt, step, num_substeps),
+      (float)substep_time(age_current, satellite_dt, step - 1, num_substeps),
+      (float)substep_time(age_current, satellite_dt, step + 1, num_substeps)};
+  for (size_t k = 0; k < sizeof(wrong_merger) / sizeof(wrong_merger[0]); k++) {
+    TEST_ASSERT(wrong_merger[k] != want_merger, "a wrong dT or substep gives another float");
+  }
+
+  const struct {
+    const char *name;
+    int per_event;
+    double trigger;
+    float before;
+    float want;
+  } rows[] = {
+      {"instability channel: the unstable row's dT", 0, 0.5, -1.0f, want_instability},
+      {"merger channel: the target's MergerEventTime", 1, 0.5, -1.0f, want_merger},
+      {"merger channel overwrites an earlier burst", 1, 0.5, 5.0f, want_merger},
+      {"zero-ratio merger: no accretion, the earlier time kept", 1, 0.0, 5.0f, 5.0f},
+      {"zero-ratio merger on a galaxy that never had one: stays -1", 1, 0.0, -1.0f, -1.0f},
+  };
+  int ok = 1;
+  for (size_t r = 0; r < sizeof(rows) / sizeof(rows[0]); r++) {
+    reset_config();
+    setup_test_parameters(0.01, 0.001);
+    TEST_ASSERT(sage26_quasar_mode_init() == 0, "init must succeed");
+    struct Halo halo;
+    struct GalaxyData gal;
+    setup_test_galaxy(&halo, &gal, 0, 100.0, 300.0, 10.0, 0.2, 0.0, 0.0, 0.01);
+    halo.dT = unstable_dt;
+    gal.TimeOfLastQuasarBurst = rows[r].before;
+    struct ModuleContext ctx;
+    setup_test_context(&ctx);
+    ctx.time = age_current;
+    ctx.substep_number = step;
+    ctx.num_substeps = num_substeps;
+    ctx.substep_dt = 0.01;
+    struct ModuleEvent event = merger_event(rows[r].trigger);
+    if (rows[r].per_event) {
+      gal.MergerEventTime = merger_time;
+      ctx.active_event = &event;
+    } else {
+      gal.MergerEventTime = 2.0;
+      gal.UnstableDiskGasFraction = rows[r].trigger;
+    }
+    const float bh_before = gal.BlackHoleMass;
+    const int status = sage26_quasar_mode_process(&ctx, &halo, 1);
+    const int accreted = gal.BlackHoleMass > bh_before;
+    const int row_ok = status == 0 && accreted == (rows[r].trigger > 0.0) &&
+                       memcmp(&gal.TimeOfLastQuasarBurst, &rows[r].want, sizeof(float)) == 0;
+    if (!row_ok) {
+      printf("\n  %s: status %d, accreted %d, TimeOfLastQuasarBurst %a (want %a)", rows[r].name,
+             status, accreted, (double)gal.TimeOfLastQuasarBurst, (double)rows[r].want);
+      ok = 0;
+    }
+    sage26_quasar_mode_cleanup();
+  }
+  check_memory_leaks();
+  TEST_ASSERT(ok,
+              "each channel must store its own time, bit for bit, only on a positive accretion");
+  return TEST_PASS;
+}
+
+// ============================================================================
 // HYDROGEN CAP (SFprescription 1)
 // ============================================================================
 
@@ -553,23 +746,39 @@ static float grow_with_hydrogen(struct GalaxyData *gal, const double vvir, const
   gal->H1gas = h1;
   struct ModuleContext ctx;
   setup_test_context(&ctx);
-  (void)mimic_apply_black_hole_growth(&halo, 0.5, 0.01, 0.001, &ctx, sf_prescription,
-                                      MIMIC_SAGE_CGM_RECIPE_OFF, locals);
+  (void)mimic_apply_black_hole_growth(&halo, 0.5, QUASAR_TEST_EVENT_TIME, 0.01, 0.001, &ctx,
+                                      sf_prescription, MIMIC_SAGE_CGM_RECIPE_OFF, locals);
   return gal->ColdGas;
 }
 
 /**
- * @test    test_hydrogen_cap_independent_strict
- * @brief   With SFprescription 1, H2gas and H1gas are each capped, strictly and on its own, at the
- *          float bound of the remaining cold gas; never their sum
+ * @brief SAGE26's clamp_phases_to_hydrogen written in the test: H2gas capped at the float bound,
+ *        then H1gas at the float remainder the capped H2gas leaves, floored at 0
  */
-int test_hydrogen_cap_independent_strict(void) {
+static void clamp_expected(const float bound, const float h2, const float h1, float *want_h2,
+                           float *want_h1) {
+  *want_h2 = h2 > bound ? bound : h2;
+  const float remainder = bound - *want_h2;
+  *want_h1 = h1 > remainder ? (remainder > 0.0f ? remainder : 0.0f) : h1;
+}
+
+/**
+ * @test    test_hydrogen_clamp_within_hydrogen
+ * @brief   With SFprescription 1, H2gas is capped strictly at the float bound of the remaining cold
+ *          gas and H1gas at the hydrogen the capped H2gas leaves, so their sum fits within it
+ *
+ * Every remainder here is exact (Sterbenz: H2gas lies within a factor two of the bound or is the
+ * bound itself), so the sum of the clamped pair is at most the bound in exact arithmetic. The row
+ * of 0.6 of the bound each is the one where capping each phase on its own at the bound would leave
+ * the sum at 1.2 of it.
+ */
+int test_hydrogen_clamp_within_hydrogen(void) {
   struct GalaxyData gal;
   struct MimicSageBlackHoleLocals bh;
   /* The bound depends only on the accretion, which does not read the hydrogen */
   const float cold_after = grow_with_hydrogen(&gal, 300.0, 0.0f, 0.0f, 1, &bh);
   const float bound = hydrogen_bound(cold_after);
-  TEST_ASSERT(bh.hydrogen_caps.tracks_h2 == 1, "SFprescription 1 runs the cap");
+  TEST_ASSERT(bh.hydrogen_caps.tracks_h2 == 1, "SFprescription 1 runs the clamp");
   TEST_ASSERT(bh.hydrogen_caps.max_h == bound, "the recorded bound is the float 0.74 * ColdGas");
   TEST_ASSERT(bh.wind.ejects_cold == 0, "this galaxy's wind keeps its cold gas");
 
@@ -577,22 +786,24 @@ int test_hydrogen_cap_independent_strict(void) {
   const float below = nextafterf(bound, -INFINITY);
   const struct {
     float h2, h1;
-    float want_h2, want_h1;
     int binds_h2, binds_h1;
   } cases[] = {
-      {above, below, bound, below, 1, 0},
-      {below, above, below, bound, 0, 1},
-      {bound, bound, bound, bound, 0, 0},
-      {above, above, bound, bound, 1, 1},
-      {above, bound, bound, bound, 1, 0},
-      {bound, above, bound, bound, 0, 1},
-      /* each below the bound, their sum above it: nothing changes */
-      {0.6f * bound, 0.6f * bound, 0.6f * bound, 0.6f * bound, 0, 0},
+      {above, below, 1, 1},                /* H2gas takes the whole bound: H1gas 0 */
+      {below, above, 0, 1},                /* H1gas takes the one float H2gas leaves */
+      {bound, bound, 0, 1},                /* H2gas at the bound leaves nothing */
+      {above, above, 1, 1},                /* both above: H2gas the bound, H1gas 0 */
+      {0.6f * bound, 0.6f * bound, 0, 1},  /* each fits, the sum does not: H1gas trimmed */
+      {0.25f * bound, 0.5f * bound, 0, 0}, /* the sum fits: nothing changes */
+      {0.0f, above, 0, 1},                 /* no H2gas: H1gas capped at the bound */
   };
   for (size_t k = 0; k < sizeof(cases) / sizeof(cases[0]); k++) {
+    float want_h2, want_h1;
+    clamp_expected(bound, cases[k].h2, cases[k].h1, &want_h2, &want_h1);
     (void)grow_with_hydrogen(&gal, 300.0, cases[k].h2, cases[k].h1, 1, &bh);
-    TEST_ASSERT(gal.H2gas == cases[k].want_h2, "H2gas is capped strictly at the bound");
-    TEST_ASSERT(gal.H1gas == cases[k].want_h1, "H1gas is capped strictly at the bound");
+    TEST_ASSERT(gal.H2gas == want_h2, "H2gas is capped strictly at the bound");
+    TEST_ASSERT(gal.H1gas == want_h1, "H1gas is capped at the hydrogen H2gas leaves");
+    TEST_ASSERT((double)gal.H2gas + (double)gal.H1gas <= (double)bound,
+                "H2gas + H1gas fits within the hydrogen of the remaining cold gas");
     TEST_ASSERT(bh.hydrogen_caps.h2_cap_binds == cases[k].binds_h2, "the H2 cap's flag");
     TEST_ASSERT(bh.hydrogen_caps.h1_cap_binds == cases[k].binds_h1, "the H1 cap's flag");
   }
@@ -616,8 +827,8 @@ int test_hydrogen_cap_off_prescription_zero(void) {
 
 /**
  * @test    test_hydrogen_cap_then_wind_no_refresh
- * @brief   The cap runs before the quasar wind; a wind that ejects the whole cold gas
- *          leaves the capped H2gas and H1gas behind (no refresh after it)
+ * @brief   The clamp runs before the quasar wind; a wind that ejects the whole cold gas
+ *          leaves the clamped H2gas and H1gas behind (no refresh after it)
  */
 int test_hydrogen_cap_then_wind_no_refresh(void) {
   struct GalaxyData gal;
@@ -628,8 +839,9 @@ int test_hydrogen_cap_then_wind_no_refresh(void) {
   TEST_ASSERT(gal.ColdGas == 0.0f, "no cold gas is left");
   TEST_ASSERT(bh.hydrogen_caps.h2_cap_binds == 1 && bh.hydrogen_caps.h1_cap_binds == 1,
               "both caps bound before the wind");
-  TEST_ASSERT(gal.H2gas == bh.hydrogen_caps.max_h && gal.H1gas == bh.hydrogen_caps.max_h,
-              "the hydrogen keeps the bound of the cold gas before the wind");
+  TEST_ASSERT(gal.H2gas == bh.hydrogen_caps.max_h && gal.H1gas == 0.0f,
+              "the hydrogen keeps the clamp of the cold gas before the wind: H2gas the bound, "
+              "H1gas the nothing it leaves");
   TEST_ASSERT(gal.H2gas > 0.0f, "the wind does not refresh the hydrogen");
   return TEST_PASS;
 }
@@ -641,12 +853,11 @@ int test_hydrogen_cap_then_wind_no_refresh(void) {
  *
  * The growth (BlackHoleGrowthRate 0.01, trigger or ratio 0.5, Vvir 300, ColdGas 10) leaves
  * ColdGas about 9.97, so the float bound is about 7.38. The instability row holds H2gas above it
- * and H1gas below it (that one must be kept); the merger row holds both above it. A 0 passed
- * to the growth in place of the module's SFprescription would leave the capped fields above the
- * bound.
+ * and H1gas below it; the merger row holds both above it. A 0 passed to the growth in place of the
+ * module's SFprescription would leave the fields above the bound.
  *
- * Expected: SFprescription 1: each field above the bound is capped to it and a field below is
- *           kept; SFprescription 0: both unchanged
+ * Expected: SFprescription 1: H2gas capped at the bound and H1gas at what H2gas leaves of it
+ *           (clamp_expected); SFprescription 0: both unchanged
  * Validates: the SFprescription argument of both channels' calls
  */
 int test_hydrogen_cap_module_wiring(void) {
@@ -691,8 +902,10 @@ int test_hydrogen_cap_module_wiring(void) {
     const int accreted = gal.ColdGas < 10.0f && gal.ColdGas > 0.0f;
     const int binds_as_designed = (rows[r].h2 > bound) == rows[r].h2_above_bound &&
                                   (rows[r].h1 > bound) == rows[r].h1_above_bound;
-    const float want_h2 = (rows[r].sf_prescription == 1 && rows[r].h2 > bound) ? bound : rows[r].h2;
-    const float want_h1 = (rows[r].sf_prescription == 1 && rows[r].h1 > bound) ? bound : rows[r].h1;
+    float want_h2 = rows[r].h2, want_h1 = rows[r].h1;
+    if (rows[r].sf_prescription == 1) {
+      clamp_expected(bound, rows[r].h2, rows[r].h1, &want_h2, &want_h1);
+    }
     if (status != 0 || !accreted || !binds_as_designed || gal.H2gas != want_h2 ||
         gal.H1gas != want_h1) {
       printf("\n  %s: status %d, ColdGas %.9g, bound %.9g, H2gas %.9g (want %.9g), H1gas %.9g "
@@ -704,7 +917,7 @@ int test_hydrogen_cap_module_wiring(void) {
     sage26_quasar_mode_cleanup();
   }
   check_memory_leaks();
-  TEST_ASSERT(ok, "each channel must pass its SFprescription to the hydrogen cap");
+  TEST_ASSERT(ok, "each channel must pass its SFprescription to the hydrogen clamp");
   return TEST_PASS;
 }
 
@@ -1004,8 +1217,12 @@ int main(void) {
   TEST_RUN(test_no_triggers);
   TEST_RUN(test_process_guards);
 
-  /* Hydrogen cap */
-  TEST_RUN(test_hydrogen_cap_independent_strict);
+  /* The merger event time and the quasar burst time */
+  TEST_RUN(test_per_event_refuses_invalid_event_time);
+  TEST_RUN(test_quasar_burst_time_channels);
+
+  /* Hydrogen clamp */
+  TEST_RUN(test_hydrogen_clamp_within_hydrogen);
   TEST_RUN(test_hydrogen_cap_off_prescription_zero);
   TEST_RUN(test_hydrogen_cap_then_wind_no_refresh);
   TEST_RUN(test_hydrogen_cap_module_wiring);

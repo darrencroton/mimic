@@ -37,7 +37,9 @@
  * The post-minor-merger recheck runs inside the shared transaction when sage26_disk_instability
  * is configured (SAGE26's DiskInstabilityOn); its gas branch grows the black hole when the quasar
  * event consumer is configured and AGNrecipe is positive (SAGE26's AGNrecipeOn > 0), with that
- * module's BlackHoleGrowthRate and QuasarModeEfficiency.
+ * module's BlackHoleGrowthRate and QuasarModeEfficiency, at the merger's event time, which the
+ * resolver carries on the target in MergerEventTime. A merger event whose target holds a negative
+ * or non-finite MergerEventTime is refused, as one without a positive source dt is.
  *
  * Every burst samples the bursting galaxy's bulge star-formation history. Each call passes the
  * substep's history bin and SAGE26's dt, the substep interval: the bursting galaxy's own
@@ -62,6 +64,7 @@
  * models/sage26/LICENSE-SAGE26.
  */
 
+#include <math.h>
 #include <stdbool.h>
 
 #include "constants.h"
@@ -331,6 +334,15 @@ int sage26_starburst_feedback_process(struct ModuleContext *ctx, struct Halo *ha
                 event->value1, event->source_index, event->target_index);
       return -1;
     }
+    /* The merger's event time, which the resolver writes on the target before each event and the
+     * recheck's black-hole growth records */
+    const double merger_event_time = gal->MergerEventTime;
+    if (!isfinite(merger_event_time) || merger_event_time < 0.0) {
+      ERROR_LOG("Merger event without a valid MergerEventTime on its target (MergerEventTime=%.6e, "
+                "source=%d, target=%d)",
+                merger_event_time, event->source_index, event->target_index);
+      return -1;
+    }
 
     /* The bulge history: this substep's bin and SAGE26's merger dt, the satellite's
      * substep interval */
@@ -358,9 +370,9 @@ int sage26_starburst_feedback_process(struct ModuleContext *ctx, struct Halo *ha
     const double old_disk_radius = gal->DiskScaleRadius;
     /* SAGE26's whole burst transaction, the post-minor-merger instability recheck before
      * the yield included */
-    if (mimic_apply_collisional_starburst(event->value0, event_halo, central_halo, 0,
-                                          burst_to_merger_bulge, old_disk_radius, event_halo->dT,
-                                          sfr_bin, event->value1, ctx, &params, NULL) != 0) {
+    if (mimic_apply_collisional_starburst(
+            event->value0, event_halo, central_halo, 0, burst_to_merger_bulge, old_disk_radius,
+            event_halo->dT, sfr_bin, event->value1, merger_event_time, ctx, &params, NULL) != 0) {
       ERROR_LOG("Merger starburst refused (source=%d, target=%d)", event->source_index,
                 event->target_index);
       return -1;
@@ -425,10 +437,10 @@ int sage26_starburst_feedback_process(struct ModuleContext *ctx, struct Halo *ha
      * is the bulge history's denominator. */
     /* SAGE parity: the instability's burst, mode 1 into the instability channel
      * (burst_to_merger_bulge 0) with the galaxy's current DiskScaleRadius as its
-     * old_disk_radius, after sage26_quasar_mode's black-hole growth */
+     * old_disk_radius, after sage26_quasar_mode's black-hole growth; no merger event time */
     if (mimic_apply_collisional_starburst(gal->UnstableDiskGasFraction, halo, central_halo, 1, 0,
                                           (double)gal->DiskScaleRadius, halo->dT, sfr_bin, disk_dt,
-                                          ctx, &params, NULL) != 0) {
+                                          NAN, ctx, &params, NULL) != 0) {
       ERROR_LOG("Disk-instability starburst refused for halo %lld", halo->HaloNr);
       return -1;
     }

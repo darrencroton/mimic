@@ -44,6 +44,8 @@ module:
       - DiskScaleRadius
       - UnstableDiskGasFraction
       - MergerDiskDominated
+      - MergerEventTime # read: the recheck growth's time, carried on the target
+      - TimeOfLastQuasarBurst
       - StarFormationRate
       - SupernovaOutflowRate
       - SfrBulgeBin0

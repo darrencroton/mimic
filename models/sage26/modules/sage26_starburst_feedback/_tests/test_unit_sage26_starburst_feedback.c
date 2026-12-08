@@ -30,8 +30,13 @@
  *   - test_per_event_zero_ratio_bursts: a zero-ratio merger still bursts and samples the bulge
  *     history
  *   - test_process_guards: process() on bad state (ngal != 1, NULL host or central galaxy, a
- *     non-positive event dt, invalid history bins, invalid and sentinel timesteps) returns the
- *     right status and writes nothing
+ *     non-positive event dt, a negative or non-finite MergerEventTime on the event's target,
+ *     invalid history bins, invalid and sentinel timesteps) returns the right status and writes
+ *     nothing
+ *   - test_recheck_quasar_burst_time: the post-minor-merger recheck's black-hole growth stores the
+ *     float of the target's MergerEventTime (the substep's lookback time from the merging
+ *     satellite's dT) in TimeOfLastQuasarBurst, bit for bit, where a wrong dT or substep gives
+ *     another float; without the recheck's growth the field keeps -1
  *   - test_no_burst_leaves_state: no trigger, or a trigger with no cold gas, leaves the galaxy
  *     bit for bit unchanged
  *   - test_zero_vvir: a burst on a zero-Vvir host forms stars and ejects nothing
@@ -136,6 +141,9 @@ extern int sage26_starburst_feedback_cleanup(void);
 // TEST FIXTURES
 // ============================================================================
 
+/* The merger event time the fixtures' merger targets carry (MergerEventTime), in code units */
+#define SB_MERGER_EVENT_TIME 13.85
+
 /**
  * @brief   Initialize global unit conversion constants
  *
@@ -218,6 +226,9 @@ static void setup_test_galaxy(struct Halo *halo, struct GalaxyData *gal, int typ
   gal->StarFormationRate = 0.0;
   gal->SupernovaOutflowRate = 0.0;
   gal->UnstableDiskGasFraction = 0.0;
+  /* The event time the resolver writes on a merger target before each merger event */
+  gal->MergerEventTime = SB_MERGER_EVENT_TIME;
+  gal->TimeOfLastQuasarBurst = -1.0f;
 }
 
 /**
@@ -395,21 +406,22 @@ static int bulge_history_zero_outside(struct GalaxyData *gal, const int bin) {
  * enabled) and the merger event it processes.
  */
 struct minor_merger {
-  int disk_instability;   /**< sage26_disk_instability by galaxy: the post-merger recheck */
-  int quasar;             /**< sage26_quasar_mode per event: the recheck grows the black hole */
-  int quasar_consumer;    /**< also run the quasar module's own merger event, before the burst */
-  const char *agn_recipe; /**< AGNrecipe of the quasar parameters, NULL for the default 2 */
-  double ratio;           /**< the event's mass ratio (value0) */
-  double event_dt;        /**< the event's substep dt (value1) */
-  int ffb_regime;         /**< the target's FFBRegime */
-  int num_substeps;       /**< the context's substep count */
-  int substep_number;     /**< the context's substep */
+  int disk_instability;     /**< sage26_disk_instability by galaxy: the post-merger recheck */
+  int quasar;               /**< sage26_quasar_mode per event: the recheck grows the black hole */
+  int quasar_consumer;      /**< also run the quasar module's own merger event, before the burst */
+  const char *agn_recipe;   /**< AGNrecipe of the quasar parameters, NULL for the default 2 */
+  double ratio;             /**< the event's mass ratio (value0) */
+  double event_dt;          /**< the event's substep dt (value1) */
+  int ffb_regime;           /**< the target's FFBRegime */
+  int num_substeps;         /**< the context's substep count */
+  int substep_number;       /**< the context's substep */
+  double merger_event_time; /**< the target's MergerEventTime, as the resolver writes it */
 };
 
 /** The default scenario: no consumers, a ratio of 0.2 (below ThresholdMajorMerger 0.3), one substep
  */
 static const struct minor_merger MINOR_MERGER_DEFAULT = {
-    .ratio = 0.2, .event_dt = 0.1, .num_substeps = 1};
+    .ratio = 0.2, .event_dt = 0.1, .num_substeps = 1, .merger_event_time = SB_MERGER_EVENT_TIME};
 
 /** The merger target's input state: a satellite whose disk is stable */
 #define MINOR_TARGET_COLD 8.0
@@ -468,6 +480,7 @@ static int run_minor_merger(const struct minor_merger *cfg, struct GalaxyData *t
   target_gal.DiskScaleRadius = 5.0;
   target_gal.BlackHoleMass = MINOR_TARGET_BLACK_HOLE;
   target_gal.FFBRegime = cfg->ffb_regime;
+  target_gal.MergerEventTime = cfg->merger_event_time;
 
   struct ModuleContext ctx;
   setup_test_context(&ctx, &central);
@@ -809,6 +822,69 @@ int test_per_event_recheck_black_hole_gating(void) {
 }
 
 /**
+ * @test    test_recheck_quasar_burst_time
+ * @brief   The post-minor-merger recheck's black-hole growth records the merger's event time
+ *
+ * SAGE26 passes the merger's event time on to check_disk_instability, whose gas branch hands it
+ * to grow_black_hole. Here the context is Age[current] 13.8, substep 2 of 4, the merging
+ * satellite's dT 0.29 (its substep dt 0.29 / 4 in the event) and the target's own dT 0.1; the
+ * resolver's event time, written out in the test as fma(-2.5, 0.29 / 4, 13.8 + 0.29), is the
+ * target's MergerEventTime. Only the recheck grows the black hole (the quasar module is configured
+ * but its own merger consumer is not run), so a positive accretion and a TimeOfLastQuasarBurst
+ * equal bit for bit to the float of that time show the recheck's chain. The floats of the time
+ * with the target's dT and with the neighbouring substeps are asserted to differ, so a wrong dT or
+ * substep would fail. Without the recheck's growth (no quasar module, or a major merger) the field
+ * keeps its -1.
+ */
+int test_recheck_quasar_burst_time(void) {
+  const double age_current = 13.8, satellite_dt = 0.29, target_dt = 0.1;
+  const int step = 2, num_substeps = 4;
+  const double event_time =
+      fma(-((double)step + 0.5), satellite_dt / num_substeps, age_current + satellite_dt);
+  const float want = (float)event_time;
+  const float wrong[] = {
+      (float)fma(-((double)step + 0.5), target_dt / num_substeps, age_current + target_dt),
+      (float)fma(-((double)step - 0.5), satellite_dt / num_substeps, age_current + satellite_dt),
+      (float)fma(-((double)step + 1.5), satellite_dt / num_substeps, age_current + satellite_dt)};
+  for (size_t k = 0; k < sizeof(wrong) / sizeof(wrong[0]); k++) {
+    TEST_ASSERT(wrong[k] != want, "a wrong dT or substep gives another float");
+  }
+
+  const struct {
+    const char *name;
+    int quasar;
+    double ratio;
+    int grows;
+  } rows[] = {
+      {"minor merger, quasar configured: the recheck grows at the event time", 1, 0.2, 1},
+      {"no quasar module: no recheck growth, -1 kept", 0, 0.2, 0},
+      {"major merger: no recheck, -1 kept", 1, 0.5, 0},
+  };
+  init_memory_system(0);
+  for (size_t k = 0; k < sizeof(rows) / sizeof(rows[0]); k++) {
+    const char *name = rows[k].name;
+    struct minor_merger cfg = MINOR_MERGER_DEFAULT;
+    cfg.disk_instability = 1;
+    cfg.quasar = rows[k].quasar;
+    cfg.ratio = rows[k].ratio;
+    cfg.num_substeps = num_substeps;
+    cfg.substep_number = step;
+    cfg.event_dt = satellite_dt / num_substeps;
+    cfg.merger_event_time = event_time;
+    /* MINOR_MERGER_DEFAULT's history bins: substep 2 of 4 falls in a valid bin */
+    struct GalaxyData target;
+    ROW_ASSERT(run_minor_merger(&cfg, &target, NULL) == 0, name, "init and process succeed");
+    const float expected = rows[k].grows ? want : -1.0f;
+    ROW_ASSERT((target.QuasarModeBHaccretionMass > 0.0f) == rows[k].grows, name,
+               "only the recheck's growth accretes");
+    ROW_ASSERT(memcmp(&target.TimeOfLastQuasarBurst, &expected, sizeof(float)) == 0, name,
+               "TimeOfLastQuasarBurst is the float of the merger's event time, bit for bit");
+  }
+  check_memory_leaks();
+  return TEST_PASS;
+}
+
+/**
  * @test    test_per_event_zero_ratio_bursts
  * @brief   A zero mass ratio merger event still runs SAGE26's burst
  *
@@ -884,7 +960,8 @@ int test_per_event_zero_ratio_bursts(void) {
  * @test    test_process_guards
  * @brief   process() on bad state returns the right status and writes nothing: an ngal other than 1
  *          (-1), a NULL host or FoF-central galaxy (a silent 0), a merger event whose substep dt
- *          (value1) is not positive (-1), a substep outside the history's bins (-1), an invalid
+ *          (value1) is not positive (-1) or whose target's MergerEventTime is negative or not
+ *          finite (-1), a substep outside the history's bins (-1), an invalid
  *          non-boundary dT (-1) and the boundary sentinel dT (a 0 no-op)
  *
  * Every row runs a satellite host with ColdGas 10 and a trigger of 0.5 (or a merger event of ratio
@@ -905,22 +982,30 @@ int test_process_guards(void) {
     int substep_number;  /* the context's substep, of one */
     int expected;        /* process()'s status */
     const char *message; /* the error the guard logs, NULL for a silent return */
+    double event_time;   /* the host's MergerEventTime; 0 keeps the fixture's */
   } rows[] = {
-      {"by-galaxy: ngal 2", 0, 2, 0, 0, 63, 0.1, 0.0, 0, -1, "expects ngal=1"},
-      {"by-galaxy: NULL host galaxy", 0, 1, 1, 0, 63, 0.1, 0.0, 0, 0, NULL},
-      {"by-galaxy: NULL central galaxy", 0, 1, 0, 1, 63, 0.1, 0.0, 0, 0, NULL},
+      {"by-galaxy: ngal 2", 0, 2, 0, 0, 63, 0.1, 0.0, 0, -1, "expects ngal=1", 0.0},
+      {"by-galaxy: NULL host galaxy", 0, 1, 1, 0, 63, 0.1, 0.0, 0, 0, NULL, 0.0},
+      {"by-galaxy: NULL central galaxy", 0, 1, 0, 1, 63, 0.1, 0.0, 0, 0, NULL, 0.0},
       {"by-galaxy: invalid non-boundary dT", 0, 1, 0, 0, 63, -1.0, 0.0, 0, -1,
-       "Invalid disk-instability dt"},
-      {"by-galaxy: boundary sentinel dT", 0, 1, 0, 0, -1, -1.0, 0.0, 0, 0, NULL},
+       "Invalid disk-instability dt", 0.0},
+      {"by-galaxy: boundary sentinel dT", 0, 1, 0, 0, -1, -1.0, 0.0, 0, 0, NULL, 0.0},
       {"by-galaxy: substep outside the history", 0, 1, 0, 0, 63, 0.1, 0.0, 1, -1,
-       "Invalid disk-instability SFR history bin"},
-      {"event: ngal 2", 1, 2, 0, 0, 63, 0.1, 0.1, 0, -1, "(process_per_event) expects ngal=1"},
-      {"event: NULL host galaxy", 1, 1, 1, 0, 63, 0.1, 0.1, 0, 0, NULL},
-      {"event: NULL central galaxy", 1, 1, 0, 1, 63, 0.1, 0.1, 0, 0, NULL},
-      {"event: zero substep dt", 1, 1, 0, 0, 63, 0.1, 0.0, 0, -1, "missing valid source dt"},
-      {"event: negative substep dt", 1, 1, 0, 0, 63, 0.1, -0.1, 0, -1, "missing valid source dt"},
+       "Invalid disk-instability SFR history bin", 0.0},
+      {"event: ngal 2", 1, 2, 0, 0, 63, 0.1, 0.1, 0, -1, "(process_per_event) expects ngal=1", 0.0},
+      {"event: NULL host galaxy", 1, 1, 1, 0, 63, 0.1, 0.1, 0, 0, NULL, 0.0},
+      {"event: NULL central galaxy", 1, 1, 0, 1, 63, 0.1, 0.1, 0, 0, NULL, 0.0},
+      {"event: zero substep dt", 1, 1, 0, 0, 63, 0.1, 0.0, 0, -1, "missing valid source dt", 0.0},
+      {"event: negative substep dt", 1, 1, 0, 0, 63, 0.1, -0.1, 0, -1, "missing valid source dt",
+       0.0},
       {"event: substep outside the history", 1, 1, 0, 0, 63, 0.1, 0.1, 1, -1,
-       "Invalid merger SFR history bin"},
+       "Invalid merger SFR history bin", 0.0},
+      {"event: target MergerEventTime -1", 1, 1, 0, 0, 63, 0.1, 0.1, 0, -1,
+       "MergerEventTime=-1.000000e+00, source=2, target=1", -1.0},
+      {"event: target MergerEventTime NaN", 1, 1, 0, 0, 63, 0.1, 0.1, 0, -1,
+       "without a valid MergerEventTime", NAN},
+      {"event: target MergerEventTime +inf", 1, 1, 0, 0, 63, 0.1, 0.1, 0, -1,
+       "without a valid MergerEventTime", INFINITY},
   };
 
   init_memory_system(0);
@@ -938,6 +1023,9 @@ int test_process_guards(void) {
     halos[0].SnapNum = rows[k].snapnum;
     halos[0].dT = rows[k].dt;
     gals[0].UnstableDiskGasFraction = 0.5;
+    if (rows[k].event_time != 0.0) {
+      gals[0].MergerEventTime = rows[k].event_time;
+    }
     if (rows[k].null_host) {
       halos[0].galaxy = NULL;
     }
@@ -1380,7 +1468,7 @@ int test_consecutive_bursts_bulge_excess_grows(void) {
 
   for (int k = 0; k < 3; k++) {
     mimic_apply_collisional_starburst(ratios[k], &halo, &halo, 1, 0, (double)gal.DiskScaleRadius,
-                                      0.0, 0, 0.01, &ctx, &params, NULL);
+                                      0.0, 0, 0.01, NAN, &ctx, &params, NULL);
     uint32_t stellar_bits;
     uint32_t bulge_bits;
     memcpy(&stellar_bits, &gal.StellarMass, sizeof(stellar_bits));
@@ -1477,7 +1565,7 @@ static void zero_star_burst(struct GalaxyData *gal, const float cold_gas, const 
       .star_forming_disk_factor = 3.0,
       .sf_prescription = 1,
   };
-  mimic_apply_collisional_starburst(0.0, &halo, &halo, 1, 0, 0.0, 0.0, 0, 0.01, &ctx, &params,
+  mimic_apply_collisional_starburst(0.0, &halo, &halo, 1, 0, 0.0, 0.0, 0, 0.01, NAN, &ctx, &params,
                                     locals);
 }
 
@@ -1560,8 +1648,8 @@ static void recheck_growth_burst(const int sf_prescription, struct GalaxyData *g
       .quasar_mode_efficiency = 0.001,
       .sf_prescription = sf_prescription,
   };
-  mimic_apply_collisional_starburst(0.2, &host, &central, 0, 1, 0.0, 0.0, 0, 0.01, &ctx, &params,
-                                    locals);
+  mimic_apply_collisional_starburst(0.2, &host, &central, 0, 1, 0.0, 0.0, 0, 0.01,
+                                    SB_MERGER_EVENT_TIME, &ctx, &params, locals);
 }
 
 /**
@@ -1765,7 +1853,7 @@ int test_fire_burst_budget_independent(void) {
     setup_test_context(&ctx, &host);
     struct MimicSageStarburstLocals b;
     const int status = mimic_apply_collisional_starburst(0.1, &host, &host, 1, 0, 0.0, 0.0, 0, 0.01,
-                                                         &ctx, &params, &b);
+                                                         NAN, &ctx, &params, &b);
     const struct sb_fire_budget e = sb_fire_expected(cases[k].vvir, cases[k].z, 0.1 * (double)1.0f,
                                                      (double)1.0f, FIRE_TEST_ESN);
     printf("\n  Vvir %.9g z %.4g: scaling %.17g reheated %.17g ejected %.17g", cases[k].vvir,
@@ -1807,7 +1895,7 @@ int test_fire_burst_on_versus_off(void) {
     const struct MimicStarburstParams params = sb_fire_params(fire, 0);
     struct MimicSageStarburstLocals b;
     TEST_ASSERT(mimic_apply_collisional_starburst(0.1, &host, &central, 1, 0, 0.0, 0.0, 0, 0.01,
-                                                  &ctx, &params, &b) == 0,
+                                                  NAN, &ctx, &params, &b) == 0,
                 "the burst must run");
     reheated[fire] = b.reheated_mass;
     ejected[fire] = b.ejected_mass;
@@ -1949,8 +2037,8 @@ int test_fire_burst_wiring_recheck(void) {
   MimicConfig.UnitVelocity_in_cm_per_s = 1.0e5;
   const struct MimicStarburstParams params = sb_fire_params(MIMIC_SAGE_FIRE_MODE_ON, 1);
   struct MimicSageStarburstLocals b;
-  TEST_ASSERT(mimic_apply_collisional_starburst(0.2, &host, &central, 0, 1, 0.0, 0.0, 0, 0.01, &ctx,
-                                                &params, &b) == 0,
+  TEST_ASSERT(mimic_apply_collisional_starburst(0.2, &host, &central, 0, 1, 0.0, 0.0, 0, 0.01,
+                                                SB_MERGER_EVENT_TIME, &ctx, &params, &b) == 0,
               "the merger burst and its recheck must run");
   TEST_ASSERT(b.instability_recheck_ran == 1, "the minor merger runs the recheck");
   TEST_ASSERT(b.recheck_fire.fire_mode == 1 && b.recheck_fire.snapnum == SB_FIRE_SNAPSHOT &&
@@ -1989,7 +2077,7 @@ int test_fire_burst_snapshot_refused(void) {
     FILE *capture = tmpfile();
     FILE *old_out = capture != NULL ? set_log_output(capture) : NULL;
     const int status = mimic_apply_collisional_starburst(0.1, &host, &central, 1, 0, 0.0, 0.0, 0,
-                                                         0.01, &ctx, &params, NULL);
+                                                         0.01, NAN, &ctx, &params, NULL);
     const char *log = "";
     if (capture != NULL) {
       set_log_output(old_out);
@@ -2007,7 +2095,7 @@ int test_fire_burst_snapshot_refused(void) {
                 "a refused burst writes nothing");
     const struct MimicStarburstParams off = sb_fire_params(MIMIC_SAGE_FIRE_MODE_OFF, 0);
     TEST_ASSERT(mimic_apply_collisional_starburst(0.1, &host, &central, 1, 0, 0.0, 0.0, 0, 0.01,
-                                                  &ctx, &off, NULL) == 0,
+                                                  NAN, &ctx, &off, NULL) == 0,
                 "FIREmodeOn 0 reads no redshift and bursts");
   }
 
@@ -2201,7 +2289,7 @@ int test_cgm_burst_recheck_sites(void) {
     };
     struct MimicSageStarburstLocals b;
     ROW_ASSERT(mimic_apply_collisional_starburst(0.2, &host, &central, 0, 1, 0.0, 0.0, 0, 0.01,
-                                                 &ctx, &params, &b) == 0,
+                                                 SB_MERGER_EVENT_TIME, &ctx, &params, &b) == 0,
                name, "the burst must run");
     const int central_cgm = runs[r].cgm == 1 && runs[r].central_regime == 0;
     const int host_cgm = runs[r].cgm == 1 && runs[r].host_regime == 0;
@@ -2321,6 +2409,7 @@ int main(void) {
 
   /* The post-minor-merger recheck */
   TEST_RUN(test_per_event_recheck_black_hole_gating);
+  TEST_RUN(test_recheck_quasar_burst_time);
   TEST_RUN(test_per_event_zero_ratio_bursts);
 
   /* Guards on bad state */

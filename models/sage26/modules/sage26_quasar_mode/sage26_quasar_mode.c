@@ -5,20 +5,24 @@
  * Implements SAGE26's grow_black_hole, which calls quasar_mode_wind before it records the
  * accreted mass, through the shared mimic_apply_black_hole_growth (shared/sage_agn_physics.h):
  * accretion capped to ColdGas, the black-hole, cold-gas and cold-metal updates with the
- * negative-metal floor, for SFprescription 1 the hydrogen cap (H2gas and H1gas each capped at the
+ * negative-metal floor, for SFprescription 1 the hydrogen clamp (H2gas, then H1gas, fitted into the
  * hydrogen of the remaining cold gas), the wind against the cold and then the cold plus
- * selected-pair binding energies, and the QuasarModeBHaccretionMass accumulation. The wind's
+ * selected-pair binding energies, the QuasarModeBHaccretionMass accumulation and, for a positive
+ * accretion, TimeOfLastQuasarBurst. The wind's
  * second test selects the WIND HOST's CGM pair with CGMrecipeOn 1 and the host's own Regime 0,
  * its hot pair otherwise; the host is the galaxy that grows the black hole (the merger target or
  * the unstable galaxy), never the FoF central as such.
  *
- * Trigger channels:
+ * Trigger channels, each with the time its growth records (mimic_sage_substep_event_time):
  * - process_by_galaxy: the disk instability's gas branch (UnstableDiskGasFraction > 0,
- *   written by sage26_disk_instability), before sage26_starburst_feedback's burst. It never
+ *   written by sage26_disk_instability), before sage26_starburst_feedback's burst, at the
+ *   lookback time of the substep from the unstable galaxy's own interval. It never
  *   acts on a feedback-free-burst row (FFBRegime 1): SAGE26's FFB call runs no disk-instability
  *   check, and sage26_disk_instability writes nothing on such a row, so its
  *   UnstableDiskGasFraction keeps its per-snapshot reset value 0
- * - process_per_event: the merger event, on the merger target
+ * - process_per_event: the merger event, on the merger target, at the merger's event time, which
+ *   the resolver carries on the target in MergerEventTime; an event whose target holds a negative
+ *   or non-finite MergerEventTime is refused
  *
  * The post-minor-merger recheck's black-hole growth runs inside
  * sage26_starburst_feedback's burst transaction, with this module's parameters and that
@@ -37,6 +41,8 @@
  * Ported from SAGE26 (MIT; Copyright (c) 2019-2026 Semi-Analytic Galaxy Evolution (SAGE)); see
  * models/sage26/LICENSE-SAGE26.
  */
+
+#include <math.h>
 
 #include "constants.h"
 #include "error.h"
@@ -130,23 +136,32 @@ int sage26_quasar_mode_process(struct ModuleContext *ctx, struct Halo *halos, in
       return 0;
     }
 
+    const struct ModuleEvent *event = ctx->active_event;
+
+    /* The merger's event time, which the resolver writes on the target before each event */
+    const double merger_event_time = event_halo->galaxy->MergerEventTime;
+    if (!isfinite(merger_event_time) || merger_event_time < 0.0) {
+      ERROR_LOG("Merger event without a valid MergerEventTime on its target (MergerEventTime=%.6e, "
+                "source=%d, target=%d)",
+                merger_event_time, event->source_index, event->target_index);
+      return -1;
+    }
+
     /* SAGE parity: AGNrecipeOn 0 skips grow_black_hole after a merger */
     if (AGN_RECIPE_ON == MIMIC_SAGE_AGN_RECIPE_OFF) {
       return 0;
     }
-
-    const struct ModuleEvent *event = ctx->active_event;
 
     /* Subscription routing (see module_info.yaml events.consumes) ensures
      * only merger events reach this module — no event_id check needed. */
     const double merger_ratio = event->value0;
 
     /* SAGE parity: grow_black_hole on the merger target, its quasar wind included, for
-     * every merger, a ratio of 0 included; the target is the wind host, whose own Regime
-     * selects the wind's pair */
-    (void)mimic_apply_black_hole_growth(event_halo, merger_ratio, BLACK_HOLE_GROWTH_RATE,
-                                        QUASAR_MODE_EFFICIENCY, ctx, SF_PRESCRIPTION, CGM_RECIPE_ON,
-                                        NULL);
+     * every merger, a ratio of 0 included, at the merger's event time; the target is the wind
+     * host, whose own Regime selects the wind's pair */
+    (void)mimic_apply_black_hole_growth(event_halo, merger_ratio, merger_event_time,
+                                        BLACK_HOLE_GROWTH_RATE, QUASAR_MODE_EFFICIENCY, ctx,
+                                        SF_PRESCRIPTION, CGM_RECIPE_ON, NULL);
 
     DEBUG_LOG("Quasar mode from merger event (ratio=%.3f, source=%d, target=%d)", merger_ratio,
               event->source_index, event->target_index);
@@ -178,9 +193,13 @@ int sage26_quasar_mode_process(struct ModuleContext *ctx, struct Halo *halos, in
    * row, which keeps the per-snapshot reset value 0. The merger channel above runs on an FFB
    * target as on any other (SAGE26's merger routines do not read FFBRegime). */
   if (gal->UnstableDiskGasFraction > 0.0) {
-    (void)mimic_apply_black_hole_growth(halo, gal->UnstableDiskGasFraction, BLACK_HOLE_GROWTH_RATE,
-                                        QUASAR_MODE_EFFICIENCY, ctx, SF_PRESCRIPTION, CGM_RECIPE_ON,
-                                        NULL);
+    /* SAGE parity: the time is the substep's lookback time from the unstable galaxy's own
+     * interval, as SAGE26's driver passes it to check_disk_instability */
+    const double time =
+        mimic_sage_substep_event_time(ctx->time, halo->dT, ctx->substep_number, ctx->num_substeps);
+    (void)mimic_apply_black_hole_growth(halo, gal->UnstableDiskGasFraction, time,
+                                        BLACK_HOLE_GROWTH_RATE, QUASAR_MODE_EFFICIENCY, ctx,
+                                        SF_PRESCRIPTION, CGM_RECIPE_ON, NULL);
     DEBUG_LOG("Quasar mode from disk instability (eff=%.3f)", gal->UnstableDiskGasFraction);
   }
 

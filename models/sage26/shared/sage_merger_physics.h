@@ -10,8 +10,9 @@
  *   which selects the burst's bulge channel;
  * - mimic_sage_merger_burst_channel(): that selection, used by the burst's merger-event
  *   consumer (sage26_starburst_feedback);
- * - mimic_sage_add_galaxies_together(): add_galaxies_together, with its satellite disk-star
- *   radius update (sage_bulge_size_physics.h);
+ * - mimic_sage_add_galaxies_together(): add_galaxies_together, with its hydrogen clamp
+ *   (sage_sf_feedback_physics.h), its regime-aware hot-gas routing (sage_cgm_routing.h) and its
+ *   satellite disk-star radius update (sage_bulge_size_physics.h);
  * - mimic_sage_make_bulge_from_burst(): make_bulge_from_burst;
  * - mimic_sage_merger_remnant_radius(): calculate_merger_remnant_radius, the remnant radius
  *   BulgeSizeOn 3 assigns;
@@ -36,6 +37,8 @@
 #include "types.h"
 #include "shared/sage_bulge_size_physics.h"
 #include "shared/sage_cgm_routing.h"
+#include "shared/sage_h2_physics.h"
+#include "shared/sage_sf_feedback_physics.h"
 #include "shared/sage_sfr_history.h"
 
 /* SAGE26's exponential-disk half-mass factor and Covington et al. (2011) radiative-loss
@@ -151,6 +154,11 @@ struct MimicSageAddLocals {
   int satellite_disk_positive;  /**< satellite_disk_mass > 0.0 */
   int disk_fraction_above_half; /**< disk_fraction_post > 0.5 */
   int satellite_ics_positive;   /**< satellite ICS > 0.0 */
+  int hot_to_cgm;               /**< CGMrecipeOn 1 only: 1 if the satellite's hot and CGM gas
+                                     went to the target's CGM pair (target Regime 0), 0 if to
+                                     its hot pair; -1 with CGMrecipeOn 0 */
+  struct MimicSageHydrogenCapLocals hydrogen_caps; /**< the clamp after the phases are added;
+                                                        tracks_h2 is its guard */
 };
 
 static inline void mimic_sage_merger_locals_reset(struct MimicSageMergerLocals *locals) {
@@ -178,6 +186,11 @@ static inline void mimic_sage_add_locals_reset(struct MimicSageAddLocals *locals
   locals->satellite_disk_positive = -1;
   locals->disk_fraction_above_half = -1;
   locals->satellite_ics_positive = -1;
+  locals->hot_to_cgm = -1;
+  locals->hydrogen_caps.tracks_h2 = -1;
+  locals->hydrogen_caps.max_h = NAN;
+  locals->hydrogen_caps.h2_cap_binds = -1;
+  locals->hydrogen_caps.h1_cap_binds = -1;
 }
 
 /**
@@ -274,39 +287,73 @@ static inline int mimic_sage_merger_burst_channel(const double mass_ratio,
 /**
  * @brief SAGE26's add_galaxies_together
  *
- * Adds the satellite's reservoirs to the target: cold, stellar, hot and ejected gas with
- * their metals; the ICS, booking a positive satellite ICS and its deposit-time
- * accumulator as accreted and clearing the satellite's ICS history; the black hole; the
- * CGM gas; the satellite's stars and stellar metals into the bulge, its two bulge
- * channels into the target's, and its remaining disk stars into the instability channel
- * if the target's post-addition disk fraction exceeds 0.5, the instability channel then
- * updating the target's instability-bulge radius from its own disk radius (a no-op in
- * BulgeSizeOn 0), else the merger channel; and each bin of the
- * satellite's disk and bulge histories into the target's bulge histories. The satellite's
- * other reservoirs are left as they are, as in SAGE26, and its component radii are not
- * averaged into the target's.
+ * Adds the satellite's reservoirs to the target: cold gas with its metals; the satellite's H2gas
+ * and H1gas, after which a prescription that tracks H2 fits the sums into the hydrogen of the
+ * merged cold gas (mimic_sage_clamp_phases_to_hydrogen); stars with their metals; the hot-phase
+ * gas; ejected gas with its metals; the ICS, booking a positive satellite ICS and its
+ * deposit-time accumulator as accreted and clearing the satellite's ICS history; the black hole;
+ * the satellite's stars and stellar metals into the bulge, its two bulge channels into the
+ * target's, and its remaining disk stars into the instability channel if the target's
+ * post-addition disk fraction exceeds 0.5, the instability channel then updating the target's
+ * instability-bulge radius from its own disk radius (a no-op in BulgeSizeOn 0), else the merger
+ * channel; and each bin of the satellite's disk and bulge histories into the target's bulge
+ * histories. The satellite's other reservoirs are left as they are, as in SAGE26, and its
+ * component radii are not averaged into the target's.
+ *
+ * The hot-phase gas: with CGMrecipeOn 1 the satellite's HotGas and CGMgas, with their metals, both
+ * go to the reservoir of the TARGET's regime, its CGM pair for Regime 0 and its hot pair
+ * otherwise, as infall and stripping route by regime; with CGMrecipeOn 0 hot goes to hot and CGM
+ * to CGM.
  *
  * Not run: the full star-formation history needs SaveFullSFH, which is not supported.
  *
- * @param target     SAGE26's t
- * @param satellite  SAGE26's p
- * @param sizes      The bulge-size configuration (BulgeSizeOn, Hubble_h)
- * @param locals     Optional: receives the satellite-disk values and flags
+ * @param target           SAGE26's t
+ * @param satellite        SAGE26's p
+ * @param sizes            The bulge-size configuration (BulgeSizeOn, Hubble_h)
+ * @param sf_prescription  SFprescription (0 or 1), which selects the hydrogen clamp
+ * @param cgm_recipe_on    CGMrecipeOn (0 or 1), which with the target's Regime routes the hot-phase
+ *                         gas
+ * @param locals           Optional: receives the satellite-disk values and flags, the hot-phase
+ *                         routing and the clamp's locals
  */
-static inline void mimic_sage_add_galaxies_together(struct GalaxyData *target,
-                                                    struct GalaxyData *satellite,
-                                                    const struct MimicSageBulgeSize *sizes,
-                                                    struct MimicSageAddLocals *locals) {
+static inline void
+mimic_sage_add_galaxies_together(struct GalaxyData *target, struct GalaxyData *satellite,
+                                 const struct MimicSageBulgeSize *sizes, const int sf_prescription,
+                                 const int cgm_recipe_on, struct MimicSageAddLocals *locals) {
   mimic_sage_add_locals_reset(locals);
 
   target->ColdGas += satellite->ColdGas;
   target->MetalsColdGas += satellite->MetalsColdGas;
 
+  /* The satellite's gas keeps its phases; the sums are fitted into the merged cold gas's
+   * hydrogen */
+  target->H2gas += satellite->H2gas;
+  target->H1gas += satellite->H1gas;
+  struct MimicSageHydrogenCapLocals hydrogen_caps = {0, NAN, -1, -1};
+  hydrogen_caps.tracks_h2 = mimic_sage_sf_prescription_tracks_h2(sf_prescription);
+  if (hydrogen_caps.tracks_h2) {
+    mimic_sage_clamp_phases_to_hydrogen(target, &hydrogen_caps);
+  }
+
   target->StellarMass += satellite->StellarMass;
   target->MetalsStellarMass += satellite->MetalsStellarMass;
 
-  target->HotGas += satellite->HotGas;
-  target->MetalsHotGas += satellite->MetalsHotGas;
+  int hot_to_cgm = -1;
+  if (cgm_recipe_on == MIMIC_SAGE_CGM_RECIPE_ON) {
+    /* The satellite's hot-phase gas, in HotGas or CGMgas, joins the reservoir of the target's
+     * regime. SAGE parity: each pair's two float members are summed in float before the add */
+    hot_to_cgm = mimic_sage_cgm_reservoir_selected(cgm_recipe_on, target->Regime);
+    float *const gas = hot_to_cgm ? &target->CGMgas : &target->HotGas;
+    float *const metals = hot_to_cgm ? &target->MetalsCGMgas : &target->MetalsHotGas;
+    *gas += satellite->HotGas + satellite->CGMgas;
+    *metals += satellite->MetalsHotGas + satellite->MetalsCGMgas;
+  } else {
+    // CGMrecipeOn 0: hot to hot and CGM to CGM
+    target->HotGas += satellite->HotGas;
+    target->MetalsHotGas += satellite->MetalsHotGas;
+    target->CGMgas += satellite->CGMgas;
+    target->MetalsCGMgas += satellite->MetalsCGMgas;
+  }
 
   target->EjectedGas += satellite->EjectedGas;
   target->MetalsEjectedGas += satellite->MetalsEjectedGas;
@@ -325,11 +372,6 @@ static inline void mimic_sage_add_galaxies_together(struct GalaxyData *target,
   satellite->ICS_disrupt = satellite->ICS_accrete = satellite->ICS_sum_mt = 0.0f;
 
   target->BlackHoleMass += satellite->BlackHoleMass;
-
-  /* SAGE parity: CGM to CGM and hot to hot whatever either galaxy's Regime or CGMrecipeOn,
-   * with no reclassification, so a hot-regime target can keep CGM gas */
-  target->CGMgas += satellite->CGMgas;
-  target->MetalsCGMgas += satellite->MetalsCGMgas;
 
   // The satellite's stars go to the bulge, its two channels to the target's
   target->BulgeMass += satellite->StellarMass;
@@ -381,6 +423,8 @@ static inline void mimic_sage_add_galaxies_together(struct GalaxyData *target,
     locals->satellite_disk_positive = satellite_disk_positive;
     locals->disk_fraction_above_half = disk_fraction_above_half;
     locals->satellite_ics_positive = satellite_ics_positive;
+    locals->hot_to_cgm = hot_to_cgm;
+    locals->hydrogen_caps = hydrogen_caps;
   }
 }
 
@@ -523,8 +567,9 @@ static inline void mimic_sage_disrupt_satellite_to_ics(struct GalaxyData *target
  * The progenitor sums, M_disk = ColdGas + (StellarMass - BulgeMass) and the gas sum of f_gas
  * are float before widening, as in SAGE26.
  *
- * In deal_with_galaxy_merger g1 is the target after the addition, the black hole and the
- * burst (its BulgeRadius just synchronised), and g2 the satellite, still populated.
+ * In deal_with_galaxy_merger g1 is the target and g2 the satellite, both before
+ * add_galaxies_together: the target's stored BulgeRadius and DiskScaleRadius as the merger finds
+ * them, so each progenitor's mass is counted once.
  *
  * @param g1      SAGE26's g1 (the merger target)
  * @param g2      SAGE26's g2 (the satellite)
@@ -647,8 +692,8 @@ static inline double mimic_sage_merger_remnant_radius(const struct GalaxyData *g
  * @brief SAGE26's get_bulge_radius with BulgeSizeOn 0, which zeroes the three bulge radii
  *
  * SAGE26's merger transaction calls it on the target after the burst and again on every
- * branch of the major/minor split, so the remnant radius computed in between never reaches
- * the state with BulgeSizeOn 0. With BulgeSizeOn 3 the transaction calls
+ * branch of the major/minor split, so the remnant radius it computes before the addition never
+ * reaches the state with BulgeSizeOn 0. With BulgeSizeOn 3 the transaction calls
  * mimic_sage_get_bulge_radius() instead (sage_bulge_size_physics.h).
  */
 static inline void mimic_sage_reset_bulge_radii(struct GalaxyData *gal) {
