@@ -38,6 +38,7 @@ import os
 import re
 import shlex
 import shutil
+import sys
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Callable, Mapping, NamedTuple, Sequence
@@ -1458,6 +1459,8 @@ share."""
 NOT_TESTED = "not tested"
 STEPS = ("emulate", "region", "posterior", "sensitivity", "benchmark")
 BENCHMARK_FILE = re.compile(r"(?:wrote|unchanged \(already written\)) (.+)")
+PROJECTED = re.compile(r"projected need about ([0-9]+) steps")
+"""The posterior's progress line that projects the steps a chain needs (printed, not stored)."""
 
 
 def run_command(
@@ -1488,13 +1491,16 @@ def run_command(
     ``emulator.txt``, kept while it serves the point's planted spec), its validation (its record
     exists), the region with its posterior (``posterior.json`` in the directory its settings
     name), the sensitivity analysis (its file), the benchmark (rerun, it replays its stored runs
-    and runs none) and the score (``P<N>/plant-score.json``). ``settings`` maps a step of
-    :data:`STEPS` to keyword settings its command takes (``posterior``: of
-    :class:`SamplerSettings`) in place of the defaults; the command line gives none.
+    and runs none) and the score (``P<N>/plant-score.json``). A posterior that did not converge
+    stops the control before its point's sensitivity analysis and benchmark: the score would fail
+    the point on it. ``settings`` maps a step of :data:`STEPS` to keyword settings its command
+    takes (``posterior``: of :class:`SamplerSettings`) in place of the defaults; the command line
+    gives the posterior's ``max_steps`` and the region's ``seed``, so a new seed names a new
+    region directory and its rerun samples a new posterior.
 
     Returns:
-        0 when the verdict is written; else the first other status a step returns (a run that
-        failed, an interruption).
+        0 when the verdict is written; 2 when a point's posterior did not converge; else the first
+        other status a step returns (a run that failed, an interruption).
 
     Raises:
         PlantError: Before anything runs, for a rule that is not the one the points file records
@@ -1557,12 +1563,27 @@ def run_command(
         hashed = region_settings_hash(chosen["n"], chosen["seed"], value, chosen["inert"])
         region = region_directory(store, fit.identity, identity, value, hashed)
         common = {"allow_unvalidated": allow_unvalidated, "report": report}
+        sampled: list[str] = []
         if not (region / POSTERIOR_JSON).exists():
             region_command(
                 planted_spec_path, repo_root, planted_fit_path, identity, substeps=substeps,
-                posterior=SamplerSettings(**steps["posterior"]), truth=truth, **common,
-                **steps["region"],
+                posterior=SamplerSettings(**steps["posterior"]), truth=truth,
+                **{**common, "report": _tee(report, sampled)}, **steps["region"],
             )  # fmt: skip
+        convergence = json.loads((region / POSTERIOR_JSON).read_bytes())["convergence"]
+        if convergence["converged"] is not True:  # the score would fail it: run nothing more
+            need = [
+                f" (projected need about {m.group(1)} steps)"
+                for m in map(PROJECTED.search, sampled)
+                if m
+            ]
+            print(
+                f"error: {label}: the posterior did not converge in {convergence['steps']} steps"
+                f"{need[-1] if need else ''}, so the point would fail; run again with a larger "
+                "--max-steps and another --region-seed",
+                file=sys.stderr,
+            )
+            return 2
         analysis = SensitivitySettings(**steps["sensitivity"], substeps=value)
         sensitivity = sensitivity_paths(store, identity, analysis)[0]
         if not sensitivity.exists():
@@ -1628,18 +1649,19 @@ def _shared_emulator(
 
 def _verdict(out: Path, labels: Sequence[str], report: Callable[[str], None]) -> int:
     """Write ``plant-run.json``, the verdict over the points' scores with each score file's path
-    and SHA-256, and print it with one line per point. A point is FAIL when its score is, ``not
+    (relative to ``out``, so the directory can be moved) and SHA-256, and print it with one line
+    per point. A point is FAIL when its score is, ``not
     tested`` when it passes with something not tested, else PASS; the control is FAIL when any
     point is, else ``not tested`` when any point is, else PASS."""
     points = []
     for label in labels:
-        path = (out / label / SCORE_JSON).resolve()
-        data = path.read_bytes()
+        relative = f"{label}/{SCORE_JSON}"
+        data = (out / relative).read_bytes()
         score = json.loads(data)
         state = score["verdict"] if score["verdict"] == "FAIL" or not score["not_tested"] else None
-        points.append({"point": label, "verdict": state or NOT_TESTED, "score": str(path)})
+        points.append({"point": label, "verdict": state or NOT_TESTED, "score": relative})
         points[-1]["sha256"] = _sha256(data)
-        report(f"  {label}: {points[-1]['verdict']} ({path})")
+        report(f"  {label}: {points[-1]['verdict']} ({(out / relative).resolve()})")
     found = {point["verdict"] for point in points}
     verdict = next(state for state in ("FAIL", NOT_TESTED, "PASS") if state in found)
     document = {"format_version": RUN_FORMAT_VERSION, "verdict": verdict, "points": points}

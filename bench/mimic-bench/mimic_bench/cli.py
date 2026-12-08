@@ -499,6 +499,10 @@ def _run_plant(args: argparse.Namespace) -> int:
                 workers=args.workers,
                 timeout_s=args.timeout_s,
                 allow_unvalidated=args.allow_unvalidated,
+                settings={
+                    "posterior": {"max_steps": args.max_steps},
+                    "region": {"seed": args.region_seed},
+                },
             )
         if args.plant_stage == "score":
             return score_command(
@@ -532,6 +536,8 @@ def _run_plant(args: argparse.Namespace) -> int:
         print(f"error: {exc}", file=sys.stderr)
         return EXIT_ERROR
     except KeyboardInterrupt:
+        if args.plant_stage != "run":
+            raise
         print(
             "error: interrupted; plant run again goes on from its finished steps", file=sys.stderr
         )
@@ -1165,6 +1171,20 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="SET",
         help="the held-out set the planted emulator is validated on (needed when the fit declares "
         "a validation criterion)",
+    )
+    control.add_argument(
+        "--max-steps",
+        type=_count(1),
+        default=DEFAULT_MAX_STEPS,
+        help=f"each posterior's step limit (default {DEFAULT_MAX_STEPS}); a point whose posterior "
+        "does not converge stops the control before its benchmark",
+    )
+    control.add_argument(
+        "--region-seed",
+        type=_count(0),
+        default=0,
+        help="the regions' --seed (default 0); another seed names new regions, so a rerun "
+        "samples new posteriors",
     )
     control.add_argument("--workers", type=_count(1), default=8, help="runs at once (default 8)")
     control.add_argument(

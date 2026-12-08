@@ -1441,13 +1441,15 @@ not depend on the second, so the first is identifiable and the second, like the 
 is not."""
 SETTINGS = {
     "emulate": {"restarts": 0},
-    "region": {"n": 256},
+    "region": {"n": 256, "seed": 1},
     "posterior": {"ess": 50, "min_draws": 400, "max_steps": 20000},
     "sensitivity": {"n": 64, "draws": 2},
     "benchmark": {"size": 4, "generations": 2, "starts": 1, "polish_max_iterations": 2},
 }
 """Each step's settings in the control, small enough for a test; the posterior's are its own
 defaults' scale, so its convergence is a real one."""
+UNCONVERGED = {**SETTINGS, "region": {"n": 256}, "posterior": {"max_steps": 60}}
+"""The control's settings with a posterior that cannot converge, at another region seed."""
 EMULATOR_LINE = re.compile(r"emulator ([0-9a-f]{64}) \(")
 
 
@@ -1510,6 +1512,13 @@ class ScoreCase(unittest.TestCase):
         cls.points, cls.planted_store = cls.base / "points.json", cls.base / "planted"
         cls.control = cls.base / "control"
         watched = (cls.control, store / "emulators", store / "regions", store / "benchmarks")
+        log = cls.root / FAKE_MIMIC_RUNS
+        cls.unconverged = []  # twice: (status, standard error, runs launched, a benchmark made)
+        for _ in range(2):
+            runs = len(log.read_text().splitlines())
+            status, _, err = cls.run_control(cls.control, settings=UNCONVERGED)
+            made = len(log.read_text().splitlines()) - runs
+            cls.unconverged.append((status, err, made, (store / "benchmarks").exists()))
         real_score = plant.score_command
 
         def stop_at_p2(*arguments):  # an interruption of the control before P2's score
@@ -1521,7 +1530,6 @@ class ScoreCase(unittest.TestCase):
             with contextlib.suppress(RuntimeError):
                 cls.run_control(cls.control)
         cls.interrupted = files_under(*watched)
-        log = cls.root / FAKE_MIMIC_RUNS
         cls.runs = [len(log.read_text().splitlines())]
         cls.status, cls.stdout, cls.stderr = cls.run_control(cls.control)
         cls.runs.append(len(log.read_text().splitlines()))
@@ -1540,18 +1548,18 @@ class ScoreCase(unittest.TestCase):
         regions = set((store / "regions").iterdir())
         cls.command(
             "region", "--spec", str(cls.spec), "--fit", str(cls.fit), "--emulator", cls.emulator,
-            "--n", "256", "--seed", "1", "--substeps", "10", "--posterior", "--max-steps", "60",
+            "--n", "256", "--seed", "3", "--substeps", "10", "--posterior", "--max-steps", "60",
         )  # fmt: skip
         [cls.other_region] = set((store / "regions").iterdir()) - regions
 
     @classmethod
-    def run_control(cls, out, fit=None, **options):
+    def run_control(cls, out, fit=None, settings=SETTINGS, **options):
         """``plant run`` of the rule's points into ``out``: status, standard output and error."""
         out_text, err = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(out_text), contextlib.redirect_stderr(err):
             status = plant.run_command(
                 cls.real_spec, cls.root, fit or cls.real_fit, cls.rule, cls.points, 7,
-                cls.planted_store, out, ["train"], workers=4, settings=SETTINGS, **options,
+                cls.planted_store, out, ["train"], workers=4, settings=settings, **options,
             )  # fmt: skip
         return status, out_text.getvalue(), err.getvalue()
 
@@ -1631,7 +1639,7 @@ class TestRun(ScoreCase):
         self.assertEqual(self.status, 0, self.stderr)
         scores = [self.control / point / plant.SCORE_JSON for point in ("P1", "P2")]
         rows = [
-            {"point": f"P{n}", "verdict": "PASS", "score": str(path.resolve())}
+            {"point": f"P{n}", "verdict": "PASS", "score": f"P{n}/plant-score.json"}
             | {"sha256": sha256_of(path)}
             for n, path in enumerate(scores, 1)
         ]
@@ -1652,6 +1660,13 @@ class TestRun(ScoreCase):
             self.assertEqual((document["verdict"], document["not_tested"]), ("PASS", []))
         build = yaml.safe_load((self.control / "P1" / "planted-run.yaml").read_text())
         self.assertIs(build["matches"], True)
+
+    def test_an_unconverged_posterior_stops_the_control_before_its_benchmark_every_time(self):
+        # The fixture's first two calls, before the control above (another region seed, a larger
+        # step limit) went on: the first launched P1's planted run only, the second nothing.
+        stopped = [(status, made, benchmarked) for status, _, made, benchmarked in self.unconverged]
+        self.assertEqual(stopped, [(2, 1, False), (2, 0, False)])
+        self.assertIn("P1", self.unconverged[0][1])
 
     def test_a_control_interrupted_at_its_last_score_goes_on_without_redoing_a_step(self):
         self.assertEqual(self.runs[0], self.runs[1])  # the second call launched no Mimic run
