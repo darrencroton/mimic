@@ -22,8 +22,8 @@ velocities follow the start rule (:func:`start_velocities`, version :data:`START
 each particle's is half the distance from its start to another particle's start, the other chosen
 uniformly from the rest with the swarm's seeded generator, within the clamp. With one particle the
 velocity is zero; with two, each particle's other is the one other particle, a choice that draws
-nothing. The benchmark's starts are drawn from a posterior that fills a region of a few percent of
-the box, and a first move scaled to the whole box (half the distance to a point drawn uniformly in
+nothing. The benchmark's starts are drawn from a posterior that fills a few percent of its box, the
+unit cube, and a first move scaled to the whole box (half the distance to a point drawn uniformly in
 the box, the SPSO 2006 initialisation this rule replaces) would throw the particles out of it. A
 velocity scaled to the starts' own spread bounds the first move by it: with every start within
 ``r`` of a point, no coordinate of the first move exceeds ``(w + 2 c) r`` (the cognitive term is

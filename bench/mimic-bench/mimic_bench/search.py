@@ -125,8 +125,8 @@ held independently of the width floor: a twentieth of each judged parameter's se
 two starts are never closer than that in every judged parameter however narrow the posterior's
 widths (and with them the gate unit) are, where two points that close would be polished over the
 same ground. It is a length in unit coordinates, a fraction of the searched range; the polish
-measures its trust radius in the search's box scaled to unit width, so in a box narrower than the
-searched range the same floor is a longer distance to the polish."""
+measures its trust radius in the search's box scaled to unit width, which for the benchmark's box,
+the unit cube, is the same length."""
 
 SEED_STREAMS = 4
 """The children :func:`seed_streams` spawns from a search's seed: starts, swarm, inert seeds of

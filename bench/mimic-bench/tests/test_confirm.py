@@ -167,7 +167,7 @@ class TestConfirmSummary(unittest.TestCase):
         box = SimpleNamespace(first_file=0, last_file=3, n_files=4, total_files=8, volume=1.0)
         spec = SimpleNamespace(parameters=SimpleNamespace(searched=()), source=source, box=box)
         best = confirm_module.BenchmarkBest(
-            base / "benchmark.json", "0" * 64, "a" * 64, (), (), 10, base, "set"
+            base / "benchmark.json", "0" * 64, "a" * 64, (), (), 10, base, "set", None
         )
         fit = SimpleNamespace(name="fit", identity="f" * 64)
         result = SimpleNamespace(
@@ -478,18 +478,12 @@ class TestConfirm(ConfirmCase):
         self.assertEqual((self.runs_logged(), self.designs()), before)
         self.assertEqual(self.confirmations(), [])
 
-    def test_known_bad_the_fit_is_required_and_must_be_the_benchmarks(self):
-        """No ``--fit`` is a usage error (exit 2); a fit of another identity than the
-        benchmark's is a BenchmarkError naming both identities, before anything is stored or
-        run."""
+    def test_known_bad_the_fit_must_be_the_benchmarks_and_defaults_to_it(self):
+        """A fit of another identity than the benchmark's is a BenchmarkError naming both
+        identities, before anything is stored or run; without ``--fit`` the fit definition file the
+        benchmark records scores the confirmation."""
         path = self.benchmark()
         before = (self.runs_logged(), self.designs())
-        argv = ["confirm", "--spec", str(self.spec_path), "--benchmark", str(path), "--box", "0,7"]
-        usage = io.StringIO()
-        with contextlib.redirect_stderr(usage), self.assertRaises(SystemExit) as caught:
-            cli.main(argv)
-        self.assertEqual(caught.exception.code, 2)
-        self.assertIn("--fit", usage.getvalue())
         other = mini_fit()
         other["statistics"][0]["weight"] = 2
         other_path = self.base / "other-fit.yaml"
@@ -506,6 +500,13 @@ class TestConfirm(ConfirmCase):
         self.assertEqual(status, 1, err)
         self.assertEqual((self.runs_logged(), self.designs()), before)
         self.assertEqual(self.confirmations(), [])
+        argv = ["confirm", "--spec", str(self.spec_path), "--benchmark", str(path), "--box", "0,7"]
+        with mock.patch.object(cli, "REPO_ROOT", self.root), contextlib.redirect_stdout(
+            io.StringIO()
+        ):
+            self.assertEqual(cli.main(argv), 0)
+        [written] = self.confirmations()
+        self.assertEqual(json.loads(written.read_text())["fit"]["identity"], self.fit.identity)
 
     def test_known_bad_a_member_binary_switched_before_the_run_stops_it(self):
         """The binary replaced by another member of the lineage after confirm prepared its run
@@ -697,7 +698,7 @@ class TestConfirm(ConfirmCase):
         edited = (json.dumps(document, indent=2) + "\n").encode()
         written.write_bytes(edited)
         status, _, err = self.confirm(path)
-        self.assertEqual(status, 2, err)
+        self.assertEqual(status, 1, err)
         self.assertIn(str(written), err)
         self.assertIn("columns", err)
         self.assertEqual(written.read_bytes(), edited)

@@ -14,10 +14,16 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from fixtures import SUBSTEPS  # noqa: E402
-from mimic_bench.agreement import agreement, null_agreement, start_batch_best  # noqa: E402
+from mimic_bench.agreement import (  # noqa: E402
+    agreement,
+    null_agreement,
+    start_batch_best,
+    tightening,
+)
 from mimic_bench.benchmark import benchmark_verdict, verdict_line  # noqa: E402
-from mimic_bench.benchmark_base import CONSISTENT, OUTSIDE, POLISH, SWARM  # noqa: E402
+from mimic_bench.benchmark_base import CONSISTENT, OUTSIDE  # noqa: E402
 from mimic_bench.posterior import Interval, ParameterSummary, Summary  # noqa: E402
+from mimic_bench.search import POLISH, SWARM  # noqa: E402
 from mimic_bench.searches import SwarmPoint, SwarmRun  # noqa: E402
 
 
@@ -173,6 +179,21 @@ class TestNullAgreement(unittest.TestCase):
             (strict.score_margin, strict.score_fraction, strict.allowed), (1.0, 0.0, 1.0)
         )
         self.assertFalse(strict.scores_agree)
+
+    def test_tightening_is_each_searched_spread_over_the_nulls(self):
+        """Searches scoring 5.0, 5.1 and 5.2 at unit 0.5 against start-batch bests scoring 6.84,
+        5.55 and 6.05 at units 0.1, 0.5 and 0.9 (scale 2u, a spread of 1.6): scores 0.2 / 1.29,
+        A 0 / 1.6. Roles swapped, A's null spread is 0, and a search scored +inf leaves the
+        scores' ratio undefined: None."""
+        summary = summary_of({"A": 0.5})
+        searched = agreement(swarms_of([5.0, 5.1, 5.2], [(0.5,)] * 3), summary, ["A"])
+        null = agreement(swarms_of([6.84, 5.55, 6.05], [(0.1,), (0.5,), (0.9,)]), summary, ["A"])
+        tight = tightening(searched, null)
+        self.assertAlmostEqual(tight["scores"], 0.2 / 1.29, places=12)
+        self.assertEqual(tight["parameters"], {"A": 0.0})
+        self.assertEqual(tightening(null, searched)["parameters"], {"A": None})
+        failed = agreement(swarms_of([5.0, math.inf], [(0.5,)] * 2), summary, ["A"])
+        self.assertIsNone(tightening(failed, null)["scores"])
 
     def test_known_bad_a_start_batch_of_infinite_scores_never_agrees(self):
         null = null_agreement(

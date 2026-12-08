@@ -23,8 +23,8 @@ statistic's summary, and each run is scored under the fit with the benchmark's o
 ``<store>/benchmarks/<benchmark directory>/confirm-<h>.json`` holds the spec and benchmark files
 with their SHA-256, the two boxes, both runs' keys, reducer-set identities, executable and inputs,
 the scoring code's SHA-256 and every column. It is never replaced: a rerun whose content equals it
-but for the path fields (:data:`CONFIRM_PATH_FIELDS`) writes nothing, and other content stops the
-command after the run, which stays stored and is reused.
+but for the path fields (:data:`CONFIRM_PATH_FIELDS`) writes nothing, and other content is refused
+after the run, which stays stored and is reused.
 """
 
 from __future__ import annotations
@@ -123,7 +123,9 @@ class BenchmarkBest:
     SHA-256, the best run's ``key`` on the spec's box, its searched parameters' ``unit``
     coordinates in the spec's order and their ``physical`` values as recorded, the ``substeps`` the
     benchmark ran at, the benchmark's ``directory`` and ``set_name``, the design set the best run is
-    a row of (``best.set``), whose recorded design mapping gave ``physical`` and ``key``."""
+    a row of (``best.set``), whose recorded design mapping gave ``physical`` and ``key``, and
+    ``fit_source``, the fit definition file it records (``fit_definition.source``: relative to the
+    store when inside it), or None when it records none."""
 
     path: Path
     sha256: str
@@ -133,6 +135,7 @@ class BenchmarkBest:
     substeps: int
     directory: Path
     set_name: str
+    fit_source: str | None
 
 
 def _physical_value(value: Any, where: str) -> float:
@@ -192,7 +195,11 @@ def read_benchmark_best(path: Path, spec: CalibrationSpec) -> BenchmarkBest:
             f"{path}: not the benchmark.json the spec's store holds at {held} (a confirmation "
             "is written beside the store's own benchmark)"
         )
-    return BenchmarkBest(path, digest, key, units, values, int(substeps), directory, set_name)
+    source = fit.get("source")
+    source = source if isinstance(source, str) else None
+    return BenchmarkBest(
+        path, digest, key, units, values, int(substeps), directory, set_name, source
+    )
 
 
 def confirm_hash(benchmark_sha256: str, first_file: int, last_file: int) -> str:
@@ -515,7 +522,7 @@ def _refuse_other_confirmation(path: Path, expected: Mapping[str, str]) -> None:
 def confirm_command(
     spec_path: Path,
     repo_root: Path,
-    fit_path: Path,
+    fit_path: Path | None,
     benchmark_file: Path,
     first_file: int,
     last_file: int,
@@ -525,7 +532,8 @@ def confirm_command(
 ) -> int:
     """Re-run the benchmark's best point on the box ``first_file`` to ``last_file`` and compare it,
     column by column, with its run on the spec's box (module docstring). ``fit_path`` is the fit
-    definition the benchmark ran under.
+    definition the benchmark ran under; None takes the file the benchmark records
+    (:attr:`BenchmarkBest.fit_source`). Either way its identity must be the benchmark's.
 
     Returns:
         0 when the confirmation run is verified and reduced and ``confirm-<h>.json`` is written or
@@ -536,7 +544,8 @@ def confirm_command(
             is not within the simulation's files.
         FitDefinitionError: If the fit definition is refused.
         BenchmarkError: If the store does not exist, the benchmark file is refused
-            (:func:`read_benchmark_best`), the fit's identity is not the benchmark's, the box is
+            (:func:`read_benchmark_best`), no ``fit_path`` is given and the benchmark records no
+            fit file, the fit's identity is not the benchmark's, the box is
             the spec's own, the spec's design mapping no longer gives the recorded point, the
             spec now plans another key for the point on its own box than the benchmark's best (a
             rebuild, changed tree files or template since the benchmark), the best run's latest
@@ -545,7 +554,8 @@ def confirm_command(
             that records none is not checked), the run-time inputs changed while the two runs'
             inputs were prepared, or ``confirm-<h>.json`` already holds a confirmation whose run
             was planned with another executable, inputs or reducer set (all before any set is
-            stored).
+            stored); or, after the run, ``confirm-<h>.json`` already holds a comparison of other
+            content (the run stays stored and is reused).
         TrainingError: If the benchmark's best run is not stored, not verified or has no
             reduction under the spec's reducer set (before any set is stored).
         StoreLockedError: If the store is locked before the set is stored.
@@ -557,13 +567,11 @@ def confirm_command(
         BenchmarkStopped: If, after the set is stored, the store is locked between the steps or
             the run command refuses the set, the run fails, was made under other run-time inputs
             than the best run (a backstop: its key's run directory is then archived by hand), has
-            no reduction or cannot be read or compared (a column transform's refusal among them),
-            or ``confirm-<h>.json`` already holds a comparison of other content.
+            no reduction or cannot be read or compared (a column transform's refusal among them).
         BenchmarkInterrupted: If SIGINT or SIGTERM halted the run.
     """
     check_run_arguments(1, timeout_s, None)  # the run's own check, before anything is stored
     spec = load_calibration_spec(Path(spec_path), Path(repo_root))
-    fit = load_fit_definition(Path(fit_path), spec)
     store = spec.store
     if not store.is_dir():
         raise BenchmarkError(f"{store}: the spec's run store does not exist")
@@ -577,6 +585,11 @@ def confirm_command(
             "is that run"
         )
     best = read_benchmark_best(Path(benchmark_file), spec)
+    if fit_path is None:
+        if best.fit_source is None:
+            raise BenchmarkError(f"{best.path}: fit_definition.source records no file; give --fit")
+        fit_path = store / best.fit_source  # an absolute source stays as it is
+    fit = load_fit_definition(Path(fit_path), spec)
     recorded = best.directory.name.rsplit("-", 1)[0]  # the benchmark's fit identity
     if fit.identity != recorded:
         raise BenchmarkError(
@@ -705,22 +718,23 @@ def confirm_command(
             f"confirm: the run {key} is stored but its comparison failed: "
             f"{type(exc).__name__}: {exc}"
         ) from exc
+    differing: list[str] = []
+    written = False
     try:
         with StoreLock(store):
             if path.exists():
                 differing = differences(read_bytes(path), document, CONFIRM_PATH_FIELDS)
-                if differing:
-                    raise BenchmarkStopped(
-                        f"{path} already holds a confirmation of other content (it differs in "
-                        f"{', '.join(differing)}); a written confirmation is never replaced, so "
-                        "move it aside to keep both (the run is stored and is reused)"
-                    )
-                written = False
             else:
                 write_atomic(path, data)
                 written = True
     except (StoreLockedError, BenchmarkError) as exc:
         raise BenchmarkStopped(f"confirm: {path} not written: {exc}") from exc
+    if differing:
+        raise BenchmarkError(
+            f"{path} already holds a confirmation of other content (it differs in "
+            f"{', '.join(differing)}); a written confirmation is never replaced, so move it aside "
+            "to keep both (the run is stored and is reused)"
+        )
     _report_confirm(report, document, path, written)
     return EXIT_OK
 

@@ -8,7 +8,7 @@ import json
 import math
 import re
 from pathlib import Path
-from typing import Any, Mapping, Sequence
+from typing import Any, Collection, Mapping, Sequence
 
 from mimic_bench.calibration_spec import CalibrationSpec
 from mimic_bench.polish import MAX_ITERATIONS, MAX_ITERATIONS_LIMIT, MAX_RUNS
@@ -72,9 +72,6 @@ DEFAULT_POLISH_MAX_ITERATIONS = MAX_ITERATIONS
 
 DEFAULT_POLISH_MAX_RUNS = MAX_RUNS
 """Each polish's runs cap by default (:data:`mimic_bench.polish.MAX_RUNS`)."""
-
-SWARM, POLISH = "swarm", "polish"
-"""An evaluation's ``phase``: a swarm generation's or a polish's."""
 
 LOCKSTEP = "lockstep"
 ONE_AFTER_ANOTHER = "one after another"
@@ -245,24 +242,34 @@ def read_benchmark_file(
     return document, data
 
 
-def differences(existing: bytes, document: Mapping[str, Any], fields) -> list[str]:
-    """The top-level fields in which a written file differs from ``document``, the path
-    ``fields`` (``(section, field)`` pairs) ignored."""
+def differences(
+    existing: bytes,
+    document: Mapping[str, Any],
+    fields: Sequence[Sequence[str]],
+    keys: Collection[str] | None = None,
+) -> list[str]:
+    """The top-level fields in which a written file differs from ``document`` (only those of
+    ``keys`` when given), the ``fields`` (each a path of keys, such as ``("spec", "source")``)
+    left out of both."""
     try:
         written = json.loads(existing.decode("utf-8"))
     except (UnicodeDecodeError, ValueError):
         return ["the whole file (not JSON)"]
 
-    def stripped(value: Any) -> Any:
-        if not isinstance(value, dict):
+    def stripped(value: Any, path: Sequence[str]) -> Any:
+        if not isinstance(value, dict) or path[0] not in value:
             return value
         value = dict(value)
-        for section, field in fields:
-            if isinstance(value.get(section), dict):
-                value[section] = {k: v for k, v in value[section].items() if k != field}
+        if len(path) == 1:
+            del value[path[0]]
+        else:
+            value[path[0]] = stripped(value[path[0]], path[1:])
         return value
 
-    old, new = stripped(written), stripped(json.loads(json.dumps(document)))
+    old, new = written, json.loads(json.dumps(document))
+    for path in fields:
+        old, new = stripped(old, path), stripped(new, path)
     if not isinstance(old, dict):
         return ["the whole file (not a JSON object)"]
-    return sorted(key for key in set(old) | set(new) if old.get(key) != new.get(key))
+    names = set(old) | set(new) if keys is None else set(keys)
+    return sorted(key for key in names if old.get(key) != new.get(key))

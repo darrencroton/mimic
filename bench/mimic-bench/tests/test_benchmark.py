@@ -206,6 +206,19 @@ class TestBenchmarkCommand(BenchmarkCase):
         )
         self.assertEqual(verdict["searches"], "agree" if agreed["agree"] else "disagree")
         self.assertEqual((verdict["vacuous"], verdict["best"]), (agreed["vacuous"], best["label"]))
+        # The scores' spread over the null's, from the recorded scores.
+        scores, null_scores = agreed["best_scores"], agreed["null"]["best_scores"]
+        ratio = (max(scores) - min(scores)) / (max(null_scores) - min(null_scores))
+        self.assertAlmostEqual(agreed["tightening"]["scores"], ratio, places=12)
+        self.assertIn(f"{ratio:.3g} of the null's spread", out)
+        # The best against the region's box, worked from the recorded box and unit coordinates.
+        outside = {}
+        for name, value in best["unit"].items():
+            low, high = document["region"]["bounding_box_unit"][name]
+            if not low <= value <= high:
+                outside[name] = (value - (low if value < low else high)) / (high - low)
+        self.assertEqual(best["outside_region_box"], outside)
+        self.assertEqual("outside the region's bounding box" in out, bool(outside))
         self.assertEqual(
             document["posterior"]["convergence"],
             {"converged": True, "draws_short": False, "shortfall": []},
@@ -473,18 +486,67 @@ class TestBenchmarkCommand(BenchmarkCase):
         self.assertEqual((path.read_bytes(), path.stat().st_mtime_ns), before)
         self.assertEqual(out.splitlines()[-1], f"unchanged (already written) {path}")
 
-    def test_known_bad_a_rerun_never_replaces_a_benchmark_of_other_content(self):
-        """The stored file changed by one byte: the rerun raises ``BenchmarkStopped`` (exit 2
-        through ``cli.main``) naming the file, and the file is as the test left it."""
+    def test_a_rerun_that_differs_only_in_provenance_leaves_the_file_unchanged(self):
+        """A rerun under another numpy version, after a later validation record, with a comment
+        added to the fit file, or naming copies of the spec and fit files at other paths exits 0
+        and reports the file unchanged, its bytes as they were."""
         self.assertEqual(self.main(*self.SMALL)[0], 0)
         [path] = self.benchmark_files()
-        altered = path.read_bytes().replace(b'"format_version": 3', b'"format_version": 4', 1)
-        path.write_bytes(altered)
-        status, out, err = self.main(*self.SMALL)
-        self.assertEqual(status, 2, out)
-        self.assertIn(str(path), err)
-        self.assertIn("format_version", err)
-        self.assertEqual(path.read_bytes(), altered)
+        before = path.read_bytes()
+        elsewhere = self.base / "elsewhere"
+        elsewhere.mkdir()
+        for name in ("spec.yaml", "fit.yaml"):
+            shutil.copy(self.base / name, elsewhere / name)
+        commented = self.base / "commented-fit.yaml"
+        commented.write_text(self.fit_path.read_text() + "# a comment\n")
+        passed = {"status": "passed", "records": [{"file": "b.json", "sha256": "0" * 64}]}
+        cases = {
+            "libraries": mock.patch.object(np, "__version__", "9.9.9"),
+            "validation": mock.patch.object(benchmark_module, "emulator_gate", return_value=passed),
+            "fit comment": mock.patch.object(self, "fit_path", commented),
+            "paths": mock.patch.multiple(
+                self, spec_path=elsewhere / "spec.yaml", fit_path=elsewhere / "fit.yaml"
+            ),
+        }
+        for name, change in cases.items():
+            with self.subTest(name), change:
+                status, out, err = self.main(*self.SMALL)
+                self.assertEqual(status, 0, err + out)
+                self.assertEqual(out.splitlines()[-1], f"unchanged (already written) {path}")
+        self.assertEqual(path.read_bytes(), before)
+
+    def test_known_bad_a_rerun_never_replaces_a_benchmark_of_other_content(self):
+        """A stored file that differs in a field known before the searches (``format_version``)
+        is refused before they run, and one that differs in their outcome (the best score) after
+        they replay: each exits 1 naming the file and the field, the file as the test left it."""
+        self.assertEqual(self.main(*self.SMALL)[0], 0)
+        [path] = self.benchmark_files()
+        original = path.read_bytes()
+
+        def other_version(document):
+            document["format_version"] = 4
+
+        def other_best(document):
+            document["best"]["score"] += 1.0
+
+        for field, alter, searched in (
+            ("format_version", other_version, False),
+            ("best", other_best, True),
+        ):
+            document = json.loads(original)
+            alter(document)
+            altered = (json.dumps(document, indent=2) + "\n").encode()
+            path.write_bytes(altered)
+            real = searches_module.run_searches
+            with self.subTest(field), mock.patch.object(
+                benchmark_module, "run_searches", side_effect=real
+            ) as run_searches:
+                status, out, err = self.main(*self.SMALL)
+                self.assertEqual(status, 1, out)
+                self.assertIn(str(path), err)
+                self.assertIn(f"differs in {field})", err)
+                self.assertEqual(run_searches.called, searched)
+                self.assertEqual(path.read_bytes(), altered)
 
     def test_two_benchmarks_with_other_settings_store_disjoint_sets(self):
         """The same seeds with another size store other sets (the swarm hash covers the
@@ -798,6 +860,26 @@ class TestBenchmarkCommand(BenchmarkCase):
         first, second = list(on_face)[:2]
         self.assertEqual((on_face[first], on_face[second]), ("lower", "upper"))
         self.assertIn(f"on a face of the search box: {first} (lower), {second} (upper)", out)
+
+    def test_a_best_outside_the_regions_box_is_recorded_and_printed(self):
+        """Box [0.25, 0.75] (width 0.5): unit 0.875 is +0.25 widths above it, 0 is -0.5 below,
+        0.5 is inside and not listed; a zero-width box gives None. A region whose second range is
+        the single value 0.5, which a search of the unit cube leaves: its best is recorded outside
+        that box (null) and printed so."""
+        bounds = ((0.25, 0.75),) * 3 + ((0.5, 0.5),)
+        self.assertEqual(
+            benchmark_module.outside_box((0.875, 0.0, 0.5, 0.625), bounds, "ABCD"),
+            {"A": 0.25, "B": -0.5, "D": None},
+        )
+        region = write_region_directory(
+            self.store / "regions" / "narrow", self.spec, self.fit, self.emulator, free=1
+        )
+        status, out, err = self.main(*self.SMALL, region=region)
+        self.assertEqual(status, 0, err + out)
+        [path] = self.benchmark_files()
+        second = self.spec.parameters.searched[1].name
+        self.assertIsNone(json.loads(path.read_text())["best"]["outside_region_box"][second])
+        self.assertIn(f"{second} (zero-width box)", out)
 
     def test_a_benchmark_from_before_the_domain_marker_is_never_rewritten(self):
         """The same inputs as a stored benchmark whose settings lack ``search.domain`` give
@@ -1441,10 +1523,12 @@ class TestSearchControls(BenchmarkCase):
     """The benchmark's searches through the store: determinism (C4), independence (C7), the
     schedule, reruns, the runs cap and k (C8), the rounds' composition and the set numbering.
 
-    Each benchmark here is three searches of 4 particles and 1 batch on the fixture region's two
-    free parameters (:data:`CONTROL`), polishing two starts at least a quarter of a gate unit apart
-    (one gate unit is about 0.27 of the fixture's 0.4-wide box, so a full unit would often leave
-    the second start unfound) for one iteration unless a test says otherwise. A fresh store
+    Each benchmark here is three searches of 4 particles and 1 batch over the unit cube of the
+    two searched parameters (:data:`CONTROL`), polishing two starts at least a quarter of a gate
+    unit apart (one gate unit, the 68% width of the fixture's posterior draws, uniform over a
+    0.4-wide range, is about 0.27 in unit coordinates, and the four particles start inside that
+    range, so a full unit would often leave the second start unfound) for one iteration unless a
+    test says otherwise. A fresh store
     (:meth:`fresh_store`) holds only the region and the emulator, at the same paths, so a benchmark
     run there is made from nothing with the same inputs."""
 

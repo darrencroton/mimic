@@ -816,9 +816,10 @@ def build_parser() -> argparse.ArgumentParser:
 
     bench = stages.add_parser(
         "benchmark",
-        help="three searches on the real model inside a region, each a particle swarm followed by "
-        "trust-region polishes of several of its points, every evaluation a stored run, and the "
-        "best point with its label, score breakdown and agreement",
+        help="three searches on the real model over the searched parameters' unit cube, started "
+        "from the region's posterior draws, each a particle swarm followed by trust-region "
+        "polishes of several of its points, every evaluation a stored run, and the best point "
+        "with its label, score breakdown and agreement",
     )
     bench.add_argument("--spec", type=Path, required=True, help="calibration spec (YAML)")
     bench.add_argument("--fit", type=Path, required=True, help="fit definition (YAML)")
@@ -937,8 +938,8 @@ def build_parser() -> argparse.ArgumentParser:
     confirm.add_argument(
         "--fit",
         type=Path,
-        required=True,
-        help="the fit definition (YAML) the benchmark was run under: it scores both runs",
+        help="the fit definition (YAML) the benchmark was run under: it scores both runs "
+        "(default the file the benchmark records; its identity must be the benchmark's)",
     )
     confirm.add_argument(
         "--benchmark",

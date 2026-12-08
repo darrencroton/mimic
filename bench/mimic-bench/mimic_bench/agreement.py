@@ -5,7 +5,9 @@ score_fraction x`` the lowest. Each constrained parameter agrees when the spread
 best values, in its scale coordinate (log10 of the value for a ``log`` parameter), is at most the
 width of its posterior's 68% central interval in the same coordinate. The searches agree when the
 scores and every constrained parameter do; every value is reported beside its comparison, and the
-thresholds are passed in.
+thresholds are passed in. The null control (:func:`null_agreement`) applies the rule to each
+search's start-batch best, and :func:`tightening` states how much the searches narrowed each spread
+over the null's.
 """
 
 from __future__ import annotations
@@ -18,11 +20,11 @@ from mimic_bench.benchmark_base import (
     AGREEMENT_LEVEL,
     DEFAULT_SCORE_FRACTION,
     DEFAULT_SCORE_MARGIN,
-    SWARM,
     BenchmarkError,
     number,
 )
 from mimic_bench.posterior import Summary
+from mimic_bench.search import SWARM
 from mimic_bench.searches import SwarmPoint, SwarmRun
 
 
@@ -180,3 +182,22 @@ def null_agreement(
         score_margin=score_margin,
         score_fraction=score_fraction,
     )
+
+
+def tightening(agreed: Agreement, null: Agreement) -> dict[str, Any]:
+    """How much the searches tightened each spread over the null control's: the searches' spread
+    over the null's, for the best scores (``scores``) and each judged parameter (``parameters``,
+    by name), below 1 where the searches agree more closely than their start batches. A ratio is
+    None when either spread is not finite or the null's is 0."""
+
+    def ratio(spread: float, null_spread: float) -> float | None:
+        finite = math.isfinite(spread) and math.isfinite(null_spread)
+        return spread / null_spread if finite and null_spread > 0 else None
+
+    return {
+        "scores": ratio(agreed.spread, null.spread),
+        "parameters": {
+            entry.name: ratio(entry.spread, other.spread)
+            for entry, other in zip(agreed.parameters, null.parameters, strict=True)
+        },
+    }

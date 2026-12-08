@@ -18,15 +18,18 @@ the region), and refuses a stale emulator (:func:`check_emulator_current`). It t
 searches, takes the best point of all (the lowest score; the earlier search on a tie), labels it by
 the consistency rule, breaks its score down over the fit's statistics, records for each searched
 parameter whether its unit coordinate lies on a face of the search box
-(:func:`mimic_bench.searches.faces_of`), and judges the agreement. The agreement is judged over the
+(:func:`mimic_bench.searches.faces_of`) and how far outside the region's bounding box
+(:func:`outside_box`), and judges the agreement. The agreement is judged over the
 searched parameters :func:`mimic_bench.posterior.classify` flags constrained (degenerate or not),
 from the summary ``posterior.json`` records over the whole retained chain, with the thresholds
 given (:func:`~mimic_bench.benchmark_base.posterior_classes`); the stored draws, which may be
 thinned, give the swarms' start points only.
 
-**The verdict.** ``benchmark.json`` records the agreement, its null control, a ``verdict``
-(:func:`benchmark_verdict`) and the posterior's convergence, which is recorded and never enforced.
-A verdict is an answer, not a failure: the status of the command does not depend on it.
+**The verdict.** ``benchmark.json`` records the agreement, its null control, how much the
+searches tightened each spread over the null's (:func:`mimic_bench.agreement.tightening`), a
+``verdict`` (:func:`benchmark_verdict`) and the posterior's convergence, which is recorded and
+never enforced. A verdict is an answer, not a failure: the status of the command does not depend
+on it.
 
 **What a change invalidates.** ``benchmark.json`` records what fixes the runs and scores
 (``run_keys_from``): the executable's SHA-256, ``inputs_sha256`` (the tree files and scale
@@ -47,9 +50,11 @@ runs anything under the new file, and the remedy is to restore the file or use a
 
 **The file.** ``<store>/benchmarks/<fit id>-<settings hash>/benchmark.json`` is deterministic in its
 inputs (no wall time, no worker count, no round count, no per-invocation outcome), so a rerun leaves
-it as it is and a SHA-256 citing it stays valid. A written file is never replaced: a rerun whose
-content differs stops after its searches (:class:`BenchmarkStopped`), naming the differing fields.
-Each input file is recorded beside its SHA-256 by one canonical spelling
+it as it is and a SHA-256 citing it stays valid. A written file is never replaced. A rerun's
+document is compared with it without :data:`UNCOMPARED_FIELDS`: equal, the file is reported
+unchanged; otherwise the rerun is refused (:class:`BenchmarkError`, naming the differing fields),
+before its first round when a field known then differs, else after its searches, which replay
+from the store. Each input file is recorded beside its SHA-256 by one canonical spelling
 (:func:`canonical_spelling`), so a rerun naming the same files through other spellings writes the
 same bytes. ``benchmarks/`` is outside the store's manifest. The layout is
 :data:`BENCHMARK_FORMAT_VERSION`, which ``check``, ``confirm`` and ``report`` accept exactly.
@@ -60,12 +65,13 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Mapping, Sequence
 
 import numpy as np
 import scipy
-from mimic_bench.agreement import Agreement, agreement, null_agreement
+from mimic_bench.agreement import Agreement, agreement, null_agreement, tightening
 from mimic_bench.benchmark_base import (
     AGREEMENT_LEVEL,
     BENCHMARK_FORMAT_VERSION,
@@ -80,7 +86,6 @@ from mimic_bench.benchmark_base import (
     DEFAULT_WIDTH_THRESHOLD,
     LOCKSTEP,
     MANIFEST_NOTE,
-    POLISH,
     SCORE_NOTE,
     BenchmarkError,
     BenchmarkInterrupted,
@@ -108,6 +113,7 @@ from mimic_bench.posterior import (
     POSTERIOR_NPZ,
     ParameterClass,
     PosteriorRecord,
+    Summary,
     read_posterior,
 )
 from mimic_bench.region import (
@@ -124,7 +130,7 @@ from mimic_bench.scoring import (
     score,
     scoring_code_sha256,
 )
-from mimic_bench.search import DEFAULT_SEPARATION, DEFAULT_STARTS
+from mimic_bench.search import DEFAULT_SEPARATION, DEFAULT_STARTS, POLISH
 from mimic_bench.searches import (
     SwarmPoint,
     SwarmRun,
@@ -393,7 +399,57 @@ def verdict_line(verdict: Mapping[str, Any]) -> str:
     return f"benchmark verdict: searches {verdict['searches']}{differing}{vacuous}; {label}"
 
 
-def benchmark_document(
+UNCOMPARED_FIELDS = (
+    ("spec", "source"),
+    ("fit_definition", "source"),
+    ("fit_definition", "sha256"),
+    ("region", "file"),
+    ("posterior", "file"),
+    ("posterior", "draws", "file"),
+    ("validation",),
+    ("libraries",),
+    ("score_rule",),
+    ("manifest",),
+    ("agreement", "tightening"),
+    ("best", "outside_region_box"),
+)
+"""The fields of ``benchmark.json`` (paths of keys) a rerun is compared without: how a path is
+spelled; the fit file's SHA-256, whose meaning the fit identity holds; the emulator gate's result,
+which a later validation record changes; the library versions; the rule prose, whose meaning the
+scoring code's SHA-256 in ``settings`` holds; and two fields derived from compared ones, which a
+file written before they were recorded lacks."""
+
+
+def outside_box(
+    unit: Sequence[float], bounds: Sequence[Sequence[float]], names: Sequence[str]
+) -> dict[str, float | None]:
+    """The parameters whose unit coordinate lies outside ``bounds`` (the region's bounding box),
+    each with its distance from the box in box widths, negative below it and positive above it;
+    None for a box of zero width."""
+    outside: dict[str, float | None] = {}
+    for name, value, (low, high) in zip(names, unit, bounds, strict=True):
+        if not low <= value <= high:
+            edge = low if value < low else high
+            outside[name] = (value - edge) / (high - low) if high > low else None
+    return outside
+
+
+@dataclass(frozen=True)
+class _Benchmark:
+    """A benchmark as fixed before its searches: ``head`` holds the fields of ``benchmark.json``
+    known then (:func:`benchmark_head`) and ``path`` is the file."""
+
+    spec: CalibrationSpec
+    fit: FitDefinition
+    region: RegionRecord
+    summary: Summary
+    classes: tuple[ParameterClass, ...]
+    thresholds: Mapping[str, float]
+    path: Path
+    head: Mapping[str, Any]
+
+
+def benchmark_head(
     spec: CalibrationSpec,
     fit: FitDefinition,
     emulator: str,
@@ -402,25 +458,11 @@ def benchmark_document(
     posterior: PosteriorRecord,
     reducer_identity: str,
     settings: Mapping[str, Any],
-    swarms: Sequence[SwarmRun],
-    best: SwarmPoint,
-    best_score: Score | None,
-    best_consistency: Consistency | None,
-    classes: Sequence[ParameterClass],
-    agreed: Agreement,
-    null: Agreement,
 ) -> dict[str, Any]:
-    """``benchmark.json``'s content, deterministic in its inputs: each input file by its
-    :func:`canonical_spelling` beside its SHA-256; ``validation`` is the emulator gate's result
-    (:func:`mimic_bench.validation.emulator_gate`); ``null`` the agreement of the searches'
-    start-batch bests (:func:`mimic_bench.agreement.null_agreement`)."""
-    names = region.names
+    """The fields of ``benchmark.json`` known before the searches, deterministic in the inputs:
+    each input file by its :func:`canonical_spelling` beside its SHA-256; ``validation`` is the
+    emulator gate's result (:func:`mimic_bench.validation.emulator_gate`)."""
     convergence = posterior.document["convergence"]
-    failed = [point for swarm in swarms for point in swarm.failed]
-    constrained = [entry.name for entry in classes if entry.constrained]
-    verdict = benchmark_verdict(
-        agreed, null, constrained, None if best_consistency is None else best_consistency.label
-    )
 
     def spelled(path: Path) -> str:
         return canonical_spelling(path, spec.store)
@@ -445,7 +487,7 @@ def benchmark_document(
             "training": region.document.get("training"),
             "empty": region.empty,
             "bounding_box_unit": {
-                name: list(pair) for name, pair in zip(names, region.bounds, strict=True)
+                name: list(pair) for name, pair in zip(region.names, region.bounds, strict=True)
             },
         },
         "posterior": {
@@ -465,13 +507,36 @@ def benchmark_document(
         },
         "settings": dict(settings),
         "substeps": region.substeps,
-        "searched": list(names),
+        "searched": list(region.names),
         "libraries": {"numpy": np.__version__, "scipy": scipy.__version__},
         "score_rule": (
             f"{SCORE_NOTE}. {ONE_SIDED_NOTE}"
             if any(statistic.sense != TWO_SIDED for statistic in fit.statistics)
             else SCORE_NOTE
         ),
+    }
+
+
+def benchmark_document(
+    benchmark: _Benchmark,
+    swarms: Sequence[SwarmRun],
+    best: SwarmPoint,
+    best_score: Score | None,
+    best_consistency: Consistency | None,
+    agreed: Agreement,
+    null: Agreement,
+) -> dict[str, Any]:
+    """``benchmark.json``'s content: ``benchmark.head``, then the searches' outcome; ``null`` is
+    the agreement of the searches' start-batch bests
+    (:func:`mimic_bench.agreement.null_agreement`)."""
+    names = benchmark.region.names
+    failed = [point for swarm in swarms for point in swarm.failed]
+    constrained = [entry.name for entry in benchmark.classes if entry.constrained]
+    verdict = benchmark_verdict(
+        agreed, null, constrained, None if best_consistency is None else best_consistency.label
+    )
+    return {
+        **benchmark.head,
         "best": {
             "seed": next(s.seed for s in swarms if s.best is best),
             **best.as_json(names),
@@ -479,10 +544,16 @@ def benchmark_document(
             "consistency": None if best_consistency is None else best_consistency.as_json(),
             "label": None if best_consistency is None else best_consistency.label,
             "on_face": faces_of(best.unit, names),
+            "outside_region_box": outside_box(best.unit, benchmark.region.bounds, names),
         },
-        "classification": [entry.as_json() for entry in classes],
+        "classification": [entry.as_json() for entry in benchmark.classes],
         "constrained": constrained,
-        "agreement": {**agreed.as_json(), "null": null.as_json(), "vacuous": verdict["vacuous"]},
+        "agreement": {
+            **agreed.as_json(),
+            "null": null.as_json(),
+            "vacuous": verdict["vacuous"],
+            "tightening": tightening(agreed, null),
+        },
         "verdict": verdict,
         "failed_runs": {
             "count": len(failed),
@@ -538,7 +609,8 @@ def benchmark_command(
         BenchmarkError: If a setting, the region directory or its files (the posterior's levels
             included) are refused, or the region's emulator is stale under the current code
             (:func:`check_emulator_current`), all before any run; or a round stops before any set
-            is stored for a reason that is a refused input.
+            is stored for a reason that is a refused input; or ``benchmark.json`` already holds
+            other content (module docstring; before any run when a field known then differs).
         EmulatorError: If the emulator is unknown or fails verification.
         ValidationError: If the fit declares a validation criterion and the emulator has no
             passing record or a failed one under it, and ``allow_unvalidated`` is not given, or a
@@ -604,7 +676,22 @@ def benchmark_command(
         polish,
     )
     settings["settings_sha256_12"] = digest
-    directory = benchmark_directory(store, fit.identity, digest)
+    benchmark = _Benchmark(
+        spec,
+        fit,
+        region,
+        summary,
+        classes,
+        thresholds,
+        benchmark_directory(store, fit.identity, digest) / BENCHMARK_JSON,
+        benchmark_head(spec, fit, emulator_id, gate, region, posterior, identity, settings),
+    )
+    # Unlocked: a benchmark.json is written once, atomically.
+    if benchmark.path.exists():
+        found = read_bytes(benchmark.path)
+        differing = differences(found, benchmark.head, UNCOMPARED_FIELDS, keys=benchmark.head)
+        if differing:
+            raise _other_benchmark(benchmark.path, differing)
     report(
         f"benchmark of fit definition {fit.name!r} ({fit.identity[:12]}) in region "
         f"{region.path.parent.name}: seeds {list(seeds)}, size {size}, generations "
@@ -640,98 +727,62 @@ def benchmark_command(
             # Nothing stored yet: a refused input, its explanation kept.
             raise BenchmarkError(str(exc)) from exc.__cause__
         raise
-    swarms = list(ran.searches)
     try:
-        _finish(
-            spec,
-            fit,
-            emulator_id,
-            gate,
-            region,
-            posterior,
-            identity,
-            settings,
-            ran,
-            summary,
-            classes,
-            thresholds,
-            directory,
-            report,
-        )
+        differing = _finish(benchmark, ran, report)
     except (ValueError, StoreError) as exc:
         raise BenchmarkStopped(
             f"the benchmark stopped after its searches ran: {type(exc).__name__}: {exc}"
         ) from exc
-    failed = [point for swarm in swarms for point in swarm.failed]
+    if differing:
+        raise _other_benchmark(benchmark.path, differing)
+    failed = [point for swarm in ran.searches for point in swarm.failed]
     return 0 if not failed else 2
 
 
-def _finish(
-    spec,
-    fit,
-    emulator_id,
-    gate,
-    region,
-    posterior,
-    identity,
-    settings,
-    ran,
-    summary,
-    classes,
-    thresholds,
-    directory,
-    report,
-) -> Path:
-    """Judge the searches' best point and write ``benchmark.json`` (module docstring)."""
+def _other_benchmark(path: Path, differing: Sequence[str]) -> BenchmarkError:
+    """The refusal of a benchmark whose document differs from the one ``path`` holds."""
+    return BenchmarkError(
+        f"{path} already holds a benchmark of other content (it differs in "
+        f"{', '.join(differing)}); a written benchmark.json is never replaced, so move the old "
+        "benchmark directory aside to rerun"
+    )
+
+
+def _finish(benchmark: _Benchmark, ran, report) -> list[str]:
+    """Judge the searches' best point and write ``benchmark.json`` (module docstring). Returns the
+    fields in which a file already written differs from this document, empty when it does not;
+    when it does, nothing is printed."""
+    spec, fit, path = benchmark.spec, benchmark.fit, benchmark.path
     store = spec.store
     swarms = list(ran.searches)
     best = min((swarm.best for swarm in swarms), key=lambda point: point.score)
     best_score = best_consistency = None
     columns = None
     if math.isfinite(best.score):
+        identity = benchmark.head["reducer_set_identity"]
         with StoreLock(store):
             statistics = [statistic.name for statistic in fit.statistics]
             columns = run_columns(spec, store, best.key, statistics, reducer_identity=identity)
     if columns is not None:
         best_score = score(fit, columns)
         best_consistency = consistency(fit, columns)
-    constrained = [entry.name for entry in classes if entry.constrained]
-    margins = {key: thresholds[key] for key in ("score_margin", "score_fraction")}
-    agreed = agreement(swarms, summary, constrained, **margins)
-    null = null_agreement(swarms, summary, constrained, **margins)
+    constrained = [entry.name for entry in benchmark.classes if entry.constrained]
+    margins = {key: benchmark.thresholds[key] for key in ("score_margin", "score_fraction")}
+    agreed = agreement(swarms, benchmark.summary, constrained, **margins)
+    null = null_agreement(swarms, benchmark.summary, constrained, **margins)
     document = benchmark_document(
-        spec,
-        fit,
-        emulator_id,
-        gate,
-        region,
-        posterior,
-        identity,
-        settings,
-        swarms,
-        best,
-        best_score,
-        best_consistency,
-        classes,
-        agreed,
-        null,
+        benchmark, swarms, best, best_score, best_consistency, agreed, null
     )
     data = (json.dumps(document, indent=2, allow_nan=False) + "\n").encode("utf-8")
-    path = directory / BENCHMARK_JSON
     written = False
     try:
         with StoreLock(store):
             if path.exists():
-                existing = read_bytes(path)
-                if existing != data:
-                    differing = differences(existing, document, ()) or ["its layout only"]
-                    raise BenchmarkStopped(
-                        f"{path} already holds a benchmark of other content (it differs in "
-                        f"{', '.join(differing)}); a written benchmark.json is never replaced, "
-                        "so move the old benchmark directory aside to rerun"
-                    )
+                differing = differences(read_bytes(path), document, UNCOMPARED_FIELDS)
+                if differing:
+                    return differing
             else:
-                directory.mkdir(parents=True, exist_ok=True)
+                path.parent.mkdir(parents=True, exist_ok=True)
                 write_atomic(path, data)
                 written = True
         failed = [point for swarm in swarms for point in swarm.failed]
@@ -746,7 +797,7 @@ def _finish(
             failed,
             path,
             written,
-            region.names,
+            benchmark.region.names,
         )
     except KeyboardInterrupt:
         if not written:
@@ -755,7 +806,7 @@ def _finish(
             f"interrupted after {path} was written (the file is complete; only the report was cut "
             "short)"
         ) from None
-    return path
+    return []
 
 
 def _where(point: SwarmPoint) -> str:
@@ -811,15 +862,28 @@ def _report(
         if on_faces
         else "no parameter on a face"
     )
+    outside = document["best"]["outside_region_box"]
+    if outside:
+        where = [
+            f"{name} ({'zero-width box' if d is None else f'{d:+.3g} widths'})"
+            for name, d in outside.items()
+        ]
+        report(f"outside the region's bounding box: {', '.join(where)}")
+    tight = document["agreement"]["tightening"]
+
+    def of_null(ratio: float | None) -> str:
+        return "" if ratio is None else f"; {ratio:.3g} of the null's spread"
+
     report(
         f"agreement: best scores spread {agreed.spread:.4g} against {agreed.allowed:.4g} "
         f"({agreed.score_margin:g} + {agreed.score_fraction:g} x {agreed.lowest:.6g}): "
-        f"{'agree' if agreed.scores_agree else 'differ'}"
+        f"{'agree' if agreed.scores_agree else 'differ'}{of_null(tight['scores'])}"
     )
     for entry in agreed.parameters:
         report(
             f"  {entry.name}: best values spread {entry.spread:.4g} against the 68% width "
             f"{entry.width:.4g}: {'agree' if entry.agree else 'differ'}"
+            f"{of_null(tight['parameters'][entry.name])}"
         )
     report(verdict_line(document["verdict"]))
     convergence = document["posterior"]["convergence"]
