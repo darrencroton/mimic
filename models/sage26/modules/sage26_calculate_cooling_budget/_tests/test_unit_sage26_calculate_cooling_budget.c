@@ -261,8 +261,8 @@ int test_outer_guard_writes_carried_state(void) {
  * @brief   A cooling central reaches the normal tail with SAGE26's diagnostics
  *
  * Expected: path 0; positive post-cap mass no larger than HotGas; positive x and
- *           rcool; RcoolToRvir = float(rcool / float Rvir); tcool from the float
- *           Rvir / Vvir with SAGE26's conversion
+ *           rcool; RcoolToRvir = float(rcool / float Rvir); tcool the float Rvir / Vvir in Gyr/h
+ *           (times UnitTime_in_s / 3.155e16) and tff sqrt(2) times it
  */
 int test_tail_writes_carried_state(void) {
   struct Halo halo;
@@ -280,10 +280,10 @@ int test_tail_writes_carried_state(void) {
   TEST_ASSERT(gal.RcoolToRvir == (float)(gal.Rcool / (float)halo.Rvir),
               "RcoolToRvir is rcool over the float Rvir");
   const double tcool = (float)halo.Rvir / (float)halo.Vvir;
-  const float expected_tcool = (float)((tcool * 1.0e10 / MimicConfig.Hubble_h *
-                                        SAGE_SEC_PER_GIGAYEAR / MimicConfig.UnitTime_in_s));
-  TEST_ASSERT(gal.tcool == expected_tcool, "tcool uses the float Rvir / Vvir and SAGE26's factor");
-  TEST_ASSERT(gal.tff != -22.0f, "tff is written");
+  const float expected_tcool = (float)(tcool * MimicConfig.UnitTime_in_s / 3.155e16);
+  const float expected_tff = (float)(sqrt(2.0) * tcool * MimicConfig.UnitTime_in_s / 3.155e16);
+  TEST_ASSERT(gal.tcool == expected_tcool, "tcool is the float Rvir / Vvir in Gyr/h");
+  TEST_ASSERT(gal.tff == expected_tff, "tff is sqrt(2) Rvir / Vvir in Gyr/h");
 
   sage26_calculate_cooling_budget_cleanup();
   return TEST_PASS;

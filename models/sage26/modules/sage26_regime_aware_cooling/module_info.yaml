@@ -2,9 +2,9 @@ module:
   name: sage26_regime_aware_cooling
   description: >-
     SAGE26's regime-aware cooling transaction (CGMrecipeOn 1): the hot recipe with its cold streams
-    and AGN, the CGM recipe with its AGN, the diagnostic reset and restoration, the CGM then hot
-    application and the final CoolingRate, with the raw mdot rates stored for the finalizer; writes
-    nothing with CGMrecipeOn 0
+    and radio-mode AGN, the CGM recipe (no AGN), the diagnostic reset and restoration, the CGM then
+    hot application and the final CoolingRate, with the raw mdot rates stored for the finalizer;
+    writes nothing with CGMrecipeOn 0
 
   supported_processing_modes: [process_by_galaxy]
 
@@ -24,6 +24,8 @@ module:
       - ColdGas
       - MetalsColdGas
       - BlackHoleMass
+      - RadioModeBHaccretionMass          # written: the hot AGN's accretion after the heating cap
+      - RadioModeBHaccretionMassUncapped  # written: the hot AGN's accretion before the heating cap
       - Rheat
       - Cooling
       - Heating
@@ -36,7 +38,7 @@ module:
     parameters:
       - CGMrecipeOn         # required: 0 (writes nothing) or 1 (the transaction)
       - MShockMsun          # required: the streams' shock mass in physical Msun, positive and finite
-      - AGNrecipe           # the AGN recipe both nested AGN calls use (as sage26_radio_mode_heating)
+      - AGNrecipe           # the hot recipe's AGN recipe (as sage26_radio_mode_heating)
       - RadioModeEfficiency # the radio-mode efficiency (as sage26_radio_mode_heating)
 
   tests:

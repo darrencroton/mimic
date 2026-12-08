@@ -15,16 +15,16 @@
  *                CGMgas > 0 ? cooling_recipe_cgm
  *                           : reset_cgm_diagnostics if the hot diagnostics are invalid
  *                valid hot diagnostics: tcool = saved, tff = -1
- *   apply CGM, then hot, each capped to its post-AGN reservoir
+ *   apply CGM, capped to CGMgas, then hot, capped to the HotGas the hot AGN left
  *   CoolingRate = rate(CGM + hot)
  *
- * Each recipe runs with its AGN call, through the shared composed recipes
- * (shared/sage_cooling_physics.h: mimic_sage_cooling_recipe_hot and mimic_sage_cooling_recipe_cgm),
- * so the CGM AGN reads the black-hole mass and heating radius the hot AGN changed, and Cooling and
- * Heating accumulate inside the recipes, before the application caps. Every wrapper local is local
- * to the call; nothing is carried between modules. The hot recipe's float mdot stores go to the
- * raw state properties mdot_cool_raw and mdot_stream_raw, which sage26_finalize_cooling_heating
- * converts to the output mdot fields.
+ * The recipes are the shared composed ones (shared/sage_cooling_physics.h:
+ * mimic_sage_cooling_recipe_hot and mimic_sage_cooling_recipe_cgm). Only the hot recipe has a
+ * radio-mode AGN call; the CGM recipe, in either regime, leaves the black hole, Heating and Rheat
+ * as they are. Cooling and Heating accumulate inside the recipes, before the application caps.
+ * Every wrapper local is local to the call; nothing is carried between modules. The hot recipe's
+ * float mdot stores go to the raw state properties mdot_cool_raw and mdot_stream_raw, which
+ * sage26_finalize_cooling_heating converts to the output mdot fields.
  *
  * Reference: Croton et al. (2006, 2016); Dekel & Birnboim (2006); Carr et al. (2023)
  *
@@ -154,7 +154,6 @@ static void trace_init(struct Sage26RegimeAwareCoolingTrace *t) {
   t->cgm_reservoir = NAN;
   t->hot_reservoir = NAN;
   t->hot_agn.suppressed = -1;
-  t->cgm_agn.suppressed = -1;
 }
 
 // ============================================================================
@@ -184,8 +183,7 @@ int sage26_regime_aware_cooling_run(struct Halo *halo, const struct MimicConfig 
     /* The CGM regime cools its CGM pair only */
     t->cgm_regime = 1;
     if (galaxy->CGMgas > 0.0) {
-      cgm_cooling = mimic_sage_cooling_recipe_cgm(halo, params, &cfg->agn, cfg->cgm_recipe_on, dt,
-                                                  &t->cgm, &t->cgm_agn);
+      cgm_cooling = mimic_sage_cooling_recipe_cgm(halo, params, dt, &t->cgm);
       t->cgm_called = 1;
     } else {
       reset_cgm_diagnostics(galaxy);
@@ -213,12 +211,10 @@ int sage26_regime_aware_cooling_run(struct Halo *halo, const struct MimicConfig 
       }
     }
 
-    // SAGE parity: residual CGM gas cools in a hot-regime galaxy too, after the hot AGN changed
-    // the black-hole mass and heating radius the CGM AGN reads; without CGM gas the diagnostics
-    // are reset only when the hot ones are invalid
+    // SAGE parity: residual CGM gas cools in a hot-regime galaxy too, with no AGN call; without
+    // CGM gas the diagnostics are reset only when the hot ones are invalid
     if (galaxy->CGMgas > 0.0) {
-      cgm_cooling = mimic_sage_cooling_recipe_cgm(halo, params, &cfg->agn, cfg->cgm_recipe_on, dt,
-                                                  &t->cgm, &t->cgm_agn);
+      cgm_cooling = mimic_sage_cooling_recipe_cgm(halo, params, dt, &t->cgm);
       t->cgm_called = 1;
     } else if (!hot_diagnostics_valid) {
       reset_cgm_diagnostics(galaxy);
@@ -238,9 +234,9 @@ int sage26_regime_aware_cooling_run(struct Halo *halo, const struct MimicConfig 
   t->hot_returned = hot_cooling;
   t->cgm_returned = cgm_cooling;
 
-  // SAGE parity: the CGM mass is applied before the hot mass, each capped to its reservoir as the
-  // AGN left it and moved with that reservoir's metallicity, without the classic transfer's
-  // "move all metals on equality" branch
+  // SAGE parity: the CGM mass is applied before the hot mass, the CGM mass capped to CGMgas and
+  // the hot mass to the HotGas the hot AGN left, each moved with its reservoir's metallicity,
+  // without the classic transfer's "move all metals on equality" branch
   if (cgm_cooling > 0.0) {
     t->cgm_apply = SAGE26_RAC_APPLY_UNCAPPED;
     t->cgm_reservoir = galaxy->CGMgas;
