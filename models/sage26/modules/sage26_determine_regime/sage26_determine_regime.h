@@ -37,8 +37,8 @@
 struct Sage26RegimeRowTrace {
   int row;                    /**< Index of the row in the FoF workspace */
   long long unique_galaxy_id; /**< The row's UniqueGalaxyID */
-  long long most_bound_id;    /**< The row's MostBoundID (the draw's halo key) */
-  int snapshot;               /**< ctx->snapshot_number (the draw's snapshot key) */
+  long long most_bound_id;    /**< The row's current MostBoundID */
+  int snapshot;               /**< ctx->snapshot_number, the snapshot being evolved to */
   double stored_draw;         /**< The row's RegimeDraw */
   double mshock;              /**< MShockMsun * Hubble_h / 1.0e10, in 1e10 Msun/h */
   double mass_ratio;          /**< (double)(float)Mvir / Mshock */

@@ -11,8 +11,8 @@
  *   module sees it;
  * - sage26_determine_ffb_regime_classify(), which classifies one row against a stored draw and
  *   refuses a row whose draw is still unset;
- * - struct Sage26FfbRowTrace, the classifier's values for one row: the keys of the draw's halo
- *   (MostBoundID and the current snapshot), the current redshift, the widened float Mvir, the
+ * - struct Sage26FfbRowTrace, the classifier's values for one row: the row's current
+ *   MostBoundID, the snapshot being evolved to, the current redshift, the widened float Mvir, the
  *   fraction's locals (shared/sage_ffb_regime.h), the fraction, the draw the row held, the
  *   deviate compared and the FFBRegime chosen;
  * - struct Sage26FfbSeam and sage26_determine_ffb_regime_set_test_seam(), the test seam. With a
@@ -22,7 +22,7 @@
  *   uses the stored draw and nothing is reported.
  *
  * The seam holds no random state: it only lets a test place a deviate exactly at or next to the
- * fraction (the tie draw == f_ffb, which no MostBoundID can be chosen to give), and observe each
+ * fraction (the tie draw == f_ffb, which the seam reaches exactly), and observe each
  * row. It is for tests; a run never installs one.
  */
 
@@ -34,11 +34,11 @@
 
 /** The classifier's values for one row (each double as SAGE26 forms it) */
 struct Sage26FfbRowTrace {
-  int row;                                    /**< Index of the row in the FoF workspace */
-  long long most_bound_id;                    /**< The row's MostBoundID (the draw's halo key) */
-  int snapshot;                               /**< ctx->snapshot_number (the draw's snapshot key) */
-  double redshift;                            /**< ctx->redshift (SAGE26's Zcurr) */
-  double mvir;                                /**< (double)(float)Mvir, the float SAGE26 holds */
+  int row;                 /**< Index of the row in the FoF workspace */
+  long long most_bound_id; /**< The row's current MostBoundID */
+  int snapshot;            /**< ctx->snapshot_number, the snapshot being evolved to */
+  double redshift;         /**< ctx->redshift (SAGE26's Zcurr) */
+  double mvir;             /**< (double)(float)Mvir, the float SAGE26 holds */
   struct MimicSageFfbFractionLocals fraction; /**< The fraction's locals */
   double f_ffb;                               /**< calculate_ffb_fraction(Mvir, Zcurr) */
   double draw;                                /**< The row's FFBDraw */

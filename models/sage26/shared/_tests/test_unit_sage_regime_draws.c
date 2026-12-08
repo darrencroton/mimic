@@ -10,6 +10,9 @@
  *   the result depends on
  * - test_halo_uniform_streams_differ: the two regime streams give different deviates for the
  *   same halo and snapshot, so a galaxy's CGM and FFB draws are independent
+ * - test_deviate_mapping_endpoints: the bits-to-deviate mapping sends the largest 53-bit value
+ *   to exactly 1.0 (2^53 - 1 + 0.5 rounds to 2^53) and 2^52 to exactly 0.5 (the sum ties and
+ *   rounds to even), the lowest to 2^-54
  * - test_halo_uniform_range: every vector lies in (0, 1] and is never the unset sentinel
  */
 
@@ -80,6 +83,27 @@ int test_halo_uniform_streams_differ(void) {
 }
 
 /**
+ * @test    test_deviate_mapping_endpoints
+ * @brief   The mapping's upper endpoint is exactly 1.0, 2^52 gives exactly 0.5 and 0 gives 2^-54
+ */
+int test_deviate_mapping_endpoints(void) {
+  const uint64_t largest = (UINT64_C(1) << 53) - 1; /* the largest value of x >> 11 */
+  TEST_ASSERT(mimic_sage_uniform_from_bits(largest << 11) == 1.0,
+              "the largest 53-bit value must give exactly 1.0");
+  TEST_ASSERT(mimic_sage_uniform_from_bits(UINT64_MAX) == 1.0,
+              "all bits set must give exactly 1.0");
+  TEST_ASSERT(mimic_sage_uniform_from_bits(UINT64_C(1) << 63) == 0.5,
+              "2^52 in the top 53 bits must give exactly 0.5");
+  TEST_ASSERT(mimic_sage_uniform_from_bits(0) == 0x1.0p-54, "zero bits must give 2^-54");
+  /* The same expression written out, as a check on the mapping itself */
+  TEST_ASSERT(((double)largest + 0.5) * (1.0 / 9007199254740992.0) == 1.0,
+              "(2^53 - 1 + 0.5) * 2^-53 must round to exactly 1.0");
+  TEST_ASSERT(((double)(UINT64_C(1) << 52) + 0.5) * (1.0 / 9007199254740992.0) == 0.5,
+              "(2^52 + 0.5) * 2^-53 must be exactly 0.5");
+  return TEST_PASS;
+}
+
+/**
  * @test    test_halo_uniform_range
  * @brief   Every vector lies in (0, 1] and differs from the unset sentinel
  */
@@ -103,6 +127,7 @@ int main(void) {
 
   TEST_RUN(test_halo_uniform_vectors);
   TEST_RUN(test_halo_uniform_streams_differ);
+  TEST_RUN(test_deviate_mapping_endpoints);
   TEST_RUN(test_halo_uniform_range);
 
   TEST_SUMMARY();

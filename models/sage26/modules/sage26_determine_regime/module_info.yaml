@@ -14,7 +14,7 @@ module:
     properties:
       - Type            # read: only Type 0 rows are classified
       - Mvir            # read
-      - MostBoundID     # read: the draw's halo key
+      - MostBoundID     # read: the halo key of the first-sighting draw
       - RegimeDraw      # read, and written once when still unset (CGMrecipeOn 1 only)
       - Regime          # written (CGMrecipeOn 1 only)
     parameters:

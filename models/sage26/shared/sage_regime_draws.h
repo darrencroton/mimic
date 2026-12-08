@@ -56,6 +56,35 @@
 #define MIMIC_SAGE_DRAW_MIX2 0x94D049BB133111EBULL
 
 /**
+ * @brief   The deviate of 64 hashed bits: ((x >> 11) + 0.5) * 2^-53, rounded to a double
+ *
+ * @param   x  The bits from mimic_sage_halo_uniform_bits
+ * @return  The deviate, in (0, 1]; the largest 53-bit value gives exactly 1.0 and 2^52 exactly 0.5
+ */
+static inline double mimic_sage_uniform_from_bits(const uint64_t x) {
+  return ((double)(x >> 11) + 0.5) * (1.0 / 9007199254740992.0); /* 2^-53 */
+}
+
+/**
+ * @brief   The 64 hashed bits of a halo's MostBoundID, a snapshot and a stream
+ *
+ * @param   most_bound_id  The halo's MostBoundID
+ * @param   snapnum        The halo's snapshot, as the tree numbers it
+ * @param   stream         MIMIC_SAGE_DRAW_STREAM_REGIME or MIMIC_SAGE_DRAW_STREAM_FFB
+ * @return  x after the final xorshift, before the deviate's >> 11
+ */
+static inline uint64_t mimic_sage_halo_uniform_bits(const long long most_bound_id,
+                                                    const int snapnum, const int stream) {
+  uint64_t x = (uint64_t)most_bound_id ^ ((uint64_t)(uint32_t)snapnum * MIMIC_SAGE_DRAW_GOLDEN) ^
+               ((uint64_t)(uint32_t)stream * MIMIC_SAGE_DRAW_STREAM_MULT);
+  x += MIMIC_SAGE_DRAW_GOLDEN;
+  x = (x ^ (x >> 30)) * MIMIC_SAGE_DRAW_MIX1;
+  x = (x ^ (x >> 27)) * MIMIC_SAGE_DRAW_MIX2;
+  x ^= x >> 31;
+  return x;
+}
+
+/**
  * @brief   The uniform deviate of a halo's MostBoundID, a snapshot and a stream
  *
  * @param   most_bound_id  The halo's MostBoundID
@@ -65,13 +94,7 @@
  */
 static inline double mimic_sage_halo_uniform(const long long most_bound_id, const int snapnum,
                                              const int stream) {
-  uint64_t x = (uint64_t)most_bound_id ^ ((uint64_t)(uint32_t)snapnum * MIMIC_SAGE_DRAW_GOLDEN) ^
-               ((uint64_t)(uint32_t)stream * MIMIC_SAGE_DRAW_STREAM_MULT);
-  x += MIMIC_SAGE_DRAW_GOLDEN;
-  x = (x ^ (x >> 30)) * MIMIC_SAGE_DRAW_MIX1;
-  x = (x ^ (x >> 27)) * MIMIC_SAGE_DRAW_MIX2;
-  x ^= x >> 31;
-  return ((double)(x >> 11) + 0.5) * (1.0 / 9007199254740992.0); /* 2^-53 */
+  return mimic_sage_uniform_from_bits(mimic_sage_halo_uniform_bits(most_bound_id, snapnum, stream));
 }
 
 #endif /* MIMIC_SHARED_SAGE_REGIME_DRAWS_H */
