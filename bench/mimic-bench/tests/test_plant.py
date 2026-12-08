@@ -76,6 +76,8 @@ from mimic_bench.store_files import StoreLock  # noqa: E402
 from mimic_bench.training import NO_REDUCTION, UNVERIFIED, run_columns  # noqa: E402
 
 SAGE16_SPEC = BENCH_DIR / "specs" / "sage16-calibration.yaml"
+SAGE26_SPEC = BENCH_DIR / "specs" / "sage26-calibration.yaml"
+SHAM_SPEC = BENCH_DIR / "specs" / "sham-calibration.yaml"
 EXAMPLE_RULE = BENCH_DIR / "specs" / "sage16-plant-rule.yaml"
 SEED = 1327570842907815265938988023227171616451694205381
 """The integer value of the 40-hex commit ``e88a55e162e472b108141ccd344e499b02e499c5``."""
@@ -219,12 +221,9 @@ class TestControl(unittest.TestCase):
     """The shipped spec, the example rule and the commit-derived seed give the stored points."""
 
     def test_known_good_the_stored_points_are_reproduced_under_mapping_1(self):
-        out = tmp_path(self) / "points.json"
-        status, err = run(
-            points_arguments(out, SEED, "--mapping", "1", rule=EXAMPLE_RULE, spec=SAGE16_SPEC)
-        )
-        self.assertEqual(status, 0, err)
-        document = json.loads(out.read_text())
+        spec = load_calibration_spec(SAGE16_SPEC, REPO_ROOT)
+        rule, _ = load_rule(EXAMPLE_RULE, spec)
+        document = plant.points_document(spec, rule, SEED, 1)
         self.assertEqual(document["mapping"], 1)
         self.assertEqual(sum(sum(r.values()) for r in document["rejections"].values()), 144)
         self.assertEqual([p["label"] for p in document["points"]], list(CONTROL))
@@ -338,6 +337,7 @@ class TestRule(unittest.TestCase):
         ("a missing identifiable", lambda r: r.pop("identifiable"), "identifiable"),
         ("a missing points key", lambda r: r["points"].pop("count"), "points.count"),
         ("an unknown points key", lambda r: r["points"].update(extra=1), "points.extra"),
+        ("numerics missing", lambda r: r["points"].pop("numerics"), "points.numerics"),
         (
             "numerics of the wrong length",
             lambda r: r["points"].update(numerics=[10]),
@@ -402,13 +402,21 @@ class TestRule(unittest.TestCase):
         raw["gates"] = {"anything": 1}
         self.assertEqual(parse_rule(raw, self.spec).count, 2)
 
-    def test_a_spec_with_no_substeps_range_refuses_numerics(self):
+    def test_a_spec_with_no_substeps_range_has_no_numerics_and_refuses_them(self):
+        fixed = tmp_path(self) / "fixed.yaml"
         raw = yaml.safe_load(MINI_STORE_SPEC.read_text())
         raw["substeps"] = {"fixed": 10}
-        path = tmp_path(self) / "spec.yaml"
-        path.write_text(yaml.safe_dump(raw, sort_keys=False))
-        with self.assertRaisesRegex(PlantError, "points.numerics"):
-            parse_rule(valid_rule(self.spec), load_calibration_spec(path, REPO_ROOT))
+        fixed.write_text(yaml.safe_dump(raw, sort_keys=False))
+        for path in (fixed, SAGE26_SPEC, SHAM_SPEC):
+            with self.subTest(path.name):
+                spec = load_calibration_spec(path, REPO_ROOT)
+                self.assertIsNone(plant.substeps_range(spec))
+                raw = valid_rule(spec)
+                del raw["points"]["numerics"]
+                self.assertEqual(parse_rule(raw, spec).numerics, ())
+                raw["points"]["numerics"] = [10, 20]
+                with self.assertRaisesRegex(PlantError, "points.numerics"):
+                    parse_rule(raw, spec)
 
     def test_an_unreadable_file_and_a_top_level_that_is_not_a_mapping_name_the_file(self):
         base = tmp_path(self)
@@ -429,6 +437,7 @@ class TestCommand(unittest.TestCase):
         self.spec = load_calibration_spec(MINI_STORE_SPEC, REPO_ROOT)
         self.rule = self.base / "rule.yaml"
         self.rule.write_text(yaml.safe_dump(valid_rule(self.spec)))
+        self.rule_read, _ = load_rule(self.rule, self.spec)
 
     def points(self, name, seed=7, *extra):
         out = self.base / name
@@ -462,11 +471,7 @@ class TestCommand(unittest.TestCase):
             self.assertEqual(list(point["physical"]), names)
 
     def test_the_mappings_give_the_same_candidates_and_differ_where_they_map(self):
-        documents = []
-        for mapping in ("1", "2"):
-            _, _, out = self.points(f"m{mapping}.json", 7, "--mapping", mapping)
-            documents.append(json.loads(out.read_text()))
-        one, two = documents
+        one, two = (plant.points_document(self.spec, self.rule_read, 7, m) for m in (1, 2))
         self.assertEqual((one["mapping"], two["mapping"]), (1, 2))
         for left, right in zip(one["points"], two["points"], strict=True):
             self.assertEqual(left["candidate_index"], right["candidate_index"])
@@ -482,11 +487,46 @@ class TestCommand(unittest.TestCase):
             )
         )
 
-    def test_a_mapping_outside_the_known_ones_is_refused_naming_the_option(self):
-        status, err, out = self.points("a.json", 7, "--mapping", "3")
-        self.assertEqual(status, 1)
-        self.assertIn("--mapping", err)
-        self.assertFalse(out.exists())
+    def test_a_spec_with_no_substeps_range_is_planted_with_no_numerics_coordinate(self):
+        for path in (SAGE26_SPEC, SHAM_SPEC):
+            with self.subTest(path.name):
+                spec = load_calibration_spec(path, REPO_ROOT)
+                names = [p.name for p in spec.parameters.searched]
+                raw = valid_rule(spec)
+                del raw["points"]["numerics"]
+                rule = self.base / "no-range-rule.yaml"
+                rule.write_text(yaml.safe_dump(raw))
+                out = self.base / f"{path.stem}.json"
+                status, err = run(points_arguments(out, 7, rule=rule, spec=path))
+                self.assertEqual(status, 0, err)
+                points = json.loads(out.read_text())["points"]
+                self.assertEqual(len(points), 2)
+                for point in points:
+                    self.assertEqual(list(point["physical"]), names)
+                    self.assertNotIn("numerics", point)
+                    self.assertNotIn("u_numerics_drawn", point)
+
+    def test_a_point_outside_its_range_is_refused_before_any_run(self):
+        first = self.spec.parameters.searched[0]
+        low, high = first.range
+        cells = design.proposed_cells
+        for label, value in (
+            ("below", float(np.nextafter(low, -np.inf))),
+            ("above", float(np.nextafter(high, np.inf))),
+        ):
+
+            def outside(spec, units, inert, mapping=None):
+                return tuple(
+                    (name, value if name == first.name else cell)
+                    for name, cell in cells(spec, units, inert, mapping=mapping)
+                )
+
+            with self.subTest(label):
+                with mock.patch.object(design, "proposed_cells", outside):
+                    status, err, out = self.points(f"{label}.json")
+                self.assertEqual(status, 1)
+                self.assertIn(first.name, err)
+                self.assertFalse(out.exists())
 
     def test_an_existing_out_is_refused_and_left_alone(self):
         out = self.base / "a.json"
@@ -605,13 +645,15 @@ class BuildCase(unittest.TestCase):
         rule = cls.base / "rule.yaml"
         rule.write_text(yaml.safe_dump(valid_rule(cls.spec)))
         cls.real_bytes = [path.read_bytes() for path in (cls.spec_path, cls.fit_path)]
-        cls.points, cls.stores, cls.outs = {}, {}, {}
+        cls.points, cls.stores, cls.outs, cls.built = {}, {}, {}, {}
         for mapping in (1, 2):
             points = cls.points[mapping] = cls.base / f"points-{mapping}.json"
-            arguments = points_arguments(
-                points, 7, "--mapping", str(mapping), rule=rule, spec=cls.spec_path
-            )
+            arguments = points_arguments(points, 7, rule=rule, spec=cls.spec_path)
             assert invoke(cls.root, *arguments)[0] == 0
+            if mapping != design.MAPPING_VERSION:  # the command writes the current mapping only
+                document = json.loads(points.read_text())
+                document.update(plant.points_document(cls.spec, load_rule(rule, cls.spec)[0], 7, 1))
+                points.write_text(json.dumps(document))
             store = cls.stores[mapping] = cls.base / f"planted-{mapping}"
             out = cls.outs[mapping] = cls.base / f"out-{mapping}"
             first = cls.build(points, store, out)
@@ -619,7 +661,7 @@ class BuildCase(unittest.TestCase):
             arguments = ["--store", str(store), "run", "--spec", str(cls.spec_path)]
             status, _, err = invoke(cls.root, *arguments, "--set", "plant-p1", "--workers", "1")
             assert status == 0, err
-            built = cls.build(points, store, out)
+            built = cls.built[mapping] = cls.build(points, store, out)
             assert built[0] == 0, built
 
     @classmethod
@@ -709,6 +751,31 @@ class TestBuild(BuildCase):
             planted_spec.inert_control,
         )
         self.assertEqual(values, {**point["physical"], "InertControl": point["inert"]["physical"]})
+
+    def test_it_prints_the_commands_that_follow_with_the_points_arguments_filled_in(self):
+        document = json.loads(self.points[2].read_text())
+        substeps, out = str(document["points"][0]["numerics"]), self.outs[2]
+        shown = (shlex.split(line) for line in self.built[2][1].splitlines())
+        commands = [words for words in shown if words[:1] == ["mimic-bench.py"]]
+        self.assertEqual(
+            [c[1] for c in commands], ["emulate", "region", "sensitivity", "benchmark", "plant"]
+        )
+
+        def option(command, name):
+            return command[command.index(name) + 1] if name in command else None
+
+        emulate, region, sensitivity, benchmark, score = commands
+        for command in (emulate, region, sensitivity, benchmark, score):
+            self.assertEqual(option(command, "--spec"), str(out / "spec.yaml"))
+        self.assertEqual(option(region, "--truth"), str(out / "truth.yaml"))
+        self.assertEqual(option(score, "--truth"), str(out / "truth.yaml"))
+        self.assertEqual(
+            [option(c, "--substeps") for c in commands], [None, substeps, substeps, None, None]
+        )
+        self.assertEqual(
+            (option(score, "--points"), option(score, "--point"), option(score, "--rule")),
+            (str(self.points[2].resolve()), "P1", document["rule"]["path"]),
+        )
 
     def test_a_second_build_of_the_point_gives_the_same_documents_and_fit_identity(self):
         again = self.base / "again"
@@ -1030,28 +1097,34 @@ class TestControls(BuildCase):
 
 GATES = plant.parse_gates(yaml.safe_load(EXAMPLE_RULE.read_text())["gates"])
 """The example rule's gates: width 0.80, chi^2 per bin 1.5, sigma 3.0, inert total index 0.01 and
-width 0.80, score margin 2.0 and fraction 0.05."""
+width 0.80, score margin 2.0 and fraction 0.05, containment level 0.90."""
 
 
 def fragments():
-    """Hand-built posterior, benchmark and sensitivity records on which every clause passes: two
-    searched parameters ``a`` (identifiable) and ``b`` (constrained), the inert ``Inert``."""
+    """Hand-built posterior, benchmark and sensitivity records on which every clause passes: three
+    searched parameters, ``a`` (identifiable), ``b`` (constrained) and ``c`` (neither), the inert
+    ``Inert``; every truth at the posterior's median."""
 
     def row(name, width, inert=False):
         return {
             "name": name,
             "inert": inert,
             "intervals": [{"level": 0.9, "width_fraction_of_searched_range": width}],
-            "truth": {"placed": "inside", "split_half": "agree", "q": 0.5, "bounds": [0.1, 0.9]},
-        }
+            "truth": {
+                "physical": 1.0, "unit": 0.5, "q": 0.5, "q_first_half": 0.5, "q_second_half": 0.5,
+            },
+        }  # fmt: skip
 
     def column(residual):
         return {"statistic": "s", "label": f"[{residual})", "residual": residual}
 
     posterior = {
+        "levels": [0.68, 0.9, 0.9974],
         "inert": {"name": "Inert", "input": "u_Inert"},
         "convergence": {"converged": True, "estimator": "tau ..."},
-        "summary": {"parameters": [row("a", 0.5), row("b", 0.5), row("Inert", 0.9, True)]},
+        "summary": {
+            "parameters": [row("a", 0.5), row("b", 0.5), row("c", 0.5), row("Inert", 0.9, True)]
+        },
     }
     benchmark = {
         "constrained": ["b"],
@@ -1066,13 +1139,13 @@ def fragments():
     return {"posterior": posterior, "benchmark": benchmark, "sensitivity": sensitivity}
 
 
-def judged(records, second=1.0):
+def judged(records, second=1.0, identifiable=("a",)):
     return plant.score_gates(
         records["posterior"],
         records["benchmark"],
         records["sensitivity"],
         GATES,
-        ["a"],
+        list(identifiable),
         3.0,
         second,
     )
@@ -1091,6 +1164,8 @@ def put(*path):
 
 
 def summary_row(name, key, value):
+    """A change setting a summary row's 90% ``width`` or one of its ``truth`` fields."""
+
     def change(records):
         rows = records["posterior"]["summary"]["parameters"]
         entry = next(row for row in rows if row["name"] == name)
@@ -1131,8 +1206,9 @@ def unchanged(records):
 BOUNDARIES = [
     # (gate, clause path, a change that passes, a change that fails)
     ("recovery", ("implausibility",), unchanged, unchanged),
-    ("recovery", ("containment", "a"), unchanged, summary_row("a", "placed", "outside")),
-    ("recovery", ("containment", "b"), unchanged, summary_row("b", "split_half", "split")),
+    ("recovery", ("containment", "a"), summary_row("a", "q", 0.949), summary_row("a", "q", 0.951)),
+    ("recovery", ("containment", "b"), unchanged, summary_row("b", "q_first_half", 0.99)),
+    ("recovery", ("containment", "c"), summary_row("c", "q", 0.051), summary_row("c", "q", 0.049)),
     ("recovery", ("width", "a"), summary_row("a", "width", 0.80), summary_row("a", "width", 0.81)),
     (
         "recovery",
@@ -1154,7 +1230,9 @@ BOUNDARIES = [
 ]
 """Per clause, the masked columns being two, the implausibility cut 3.0 and the lowest best score
 1.0: a known-good change at the boundary and a known-bad one just beyond it (the implausibility
-clause is given the value just below the cut and the cut itself)."""
+clause is given the value just below the cut and the cut itself). The containment level is 0.90, so
+a truth is inside from q 0.05 to q 0.95; ``b``'s bad row places one half of the chain outside, and
+``c``, which is neither identifiable nor constrained, is judged all the same."""
 
 
 def clause_flags(result):
@@ -1174,7 +1252,10 @@ class TestGates(unittest.TestCase):
     def test_the_hand_built_records_pass_every_clause(self):
         result = judged(fragments())
         self.assertEqual(result["verdict"], "PASS")
-        self.assertEqual(set(result["gates"]["recovery"]["clauses"]["containment"]), {"a", "b"})
+        self.assertEqual(
+            set(result["gates"]["recovery"]["clauses"]["containment"]), {"a", "b", "c"}
+        )
+        self.assertEqual(result["not_tested"], [])
 
     def test_each_clause_passes_at_its_boundary_and_fails_just_beyond_it(self):
         cut = 3.0
@@ -1227,19 +1308,54 @@ class TestGates(unittest.TestCase):
                     judged(records)
                 self.assertIn(f"--benchmark: {field}:", str(caught.exception))
 
-    def test_a_pre_correction_posterior_uses_its_flag_and_never_claims_convergence(self):
-        for converged in (True, False):
-            for estimator in (True, False):
-                with self.subTest(converged=converged, estimator=estimator):
-                    convergence = {"converged": converged}
-                    if estimator:
-                        convergence["estimator"] = "tau ..."
-                    clause = plant.convergence_clause(convergence)
-                    self.assertIs(clause["pass"], converged)
-                    self.assertIs(clause["claimed"], converged and estimator)
-                    self.assertEqual(
-                        clause["estimator"], "recorded" if estimator else plant.PRE_CORRECTION
-                    )
+    def test_containment_is_judged_at_the_rules_level_which_the_posterior_must_record(self):
+        for level, q, passes in ((0.90, 0.96, False), (0.9974, 0.96, True), (0.68, 0.83, True)):
+            with self.subTest(level=level, q=q):
+                records = fragments()
+                summary_row("c", "q", q)(records)
+                gates = dataclasses.replace(GATES, containment_level=level)
+                result = plant.recovery_gate(
+                    records["posterior"], records["benchmark"], gates, ["a"], 3.0, 1.0
+                )
+                clause = result["clauses"]["containment"]["c"]
+                self.assertEqual((clause["pass"], clause["level"]), (passes, level))
+        records = fragments()
+        gates = dataclasses.replace(GATES, containment_level=0.95)
+        with self.assertRaises(PlantError) as caught:
+            plant.recovery_gate(records["posterior"], records["benchmark"], gates, ["a"], 3.0, 1.0)
+        self.assertIn("containment_level", str(caught.exception))
+
+    def test_a_control_with_no_identifiable_parameter_is_refused(self):
+        with self.assertRaises(PlantError) as caught:
+            judged(fragments(), identifiable=[])
+        self.assertIn("identifiable", str(caught.exception))
+
+    def test_a_vacuous_agreement_is_not_tested_and_the_verdict_still_passes(self):
+        def flagged(records):
+            records["benchmark"]["agreement"]["vacuous"] = True
+            records["benchmark"]["verdict"] = {"vacuous_reason": "null control agrees"}
+
+        def unconstrained(records):
+            records["benchmark"].update(constrained=[])
+            records["benchmark"]["agreement"]["parameters"] = []
+
+        for change, untested in ((unchanged, 0), (flagged, 1), (unconstrained, 1)):
+            with self.subTest(change.__name__):
+                records = fragments()
+                change(records)
+                result = judged(records)
+                self.assertEqual(result["verdict"], "PASS")
+                self.assertEqual(len(result["not_tested"]), untested)
+                self.assertEqual(len(result["gates"]["agreement"]["not_tested"]), untested)
+        records = fragments()
+        flagged(records)
+        self.assertIn("null control agrees", judged(records)["not_tested"][0])
+
+    def test_a_posterior_that_records_no_estimator_is_refused(self):
+        self.assertTrue(plant.convergence_clause({"converged": True, "estimator": "tau"})["pass"])
+        with self.assertRaises(PlantError) as caught:
+            plant.convergence_clause({"converged": True})
+        self.assertIn("--region", str(caught.exception))
 
 
 class TestExecutables(unittest.TestCase):
@@ -1258,7 +1374,17 @@ class TestExecutables(unittest.TestCase):
 
 class TestGateRule(unittest.TestCase):
     def test_the_example_rules_gates_are_the_stated_values(self):
-        self.assertEqual(GATES, plant.Gates(0.80, 1.5, 3.0, 0.01, 0.80, 2.0, 0.05))
+        self.assertEqual(GATES, plant.Gates(0.80, 1.5, 3.0, 0.01, 0.80, 2.0, 0.05, 0.90))
+
+    def test_the_containment_level_is_optional_and_a_probability(self):
+        raw = yaml.safe_load(EXAMPLE_RULE.read_text())["gates"]
+        del raw["recovery"]["containment_level"]
+        self.assertEqual(plant.parse_gates(raw).containment_level, 0.90)
+        for level in (0, 1, 1.5):
+            raw["recovery"]["containment_level"] = level
+            with self.assertRaises(PlantError) as caught:
+                plant.parse_gates(raw)
+            self.assertIn("containment_level", str(caught.exception))
 
     def test_a_missing_or_unknown_gate_key_or_absent_gates_are_refused_naming_the_key(self):
         raw = yaml.safe_load(EXAMPLE_RULE.read_text())["gates"]
@@ -1337,11 +1463,12 @@ class ScoreCase(unittest.TestCase):
         cls.rule = cls.base / "rule.yaml"
         gates = yaml.safe_load(EXAMPLE_RULE.read_text())["gates"]
         cls.rule.write_text(yaml.safe_dump({**valid_rule(spec), "gates": gates}))
-        points, planted, cls.planted = (
+        cls.points, planted, cls.planted = (
             cls.base / "points.json",
             cls.base / "planted",
             cls.base / "out",
         )
+        points = cls.points
         cls.command(*points_arguments(points, 7, rule=cls.rule, spec=real_spec))
         build = (
             "plant", "build", "--spec", str(real_spec), "--fit", str(real_fit), "--points",
@@ -1410,7 +1537,7 @@ class ScoreCase(unittest.TestCase):
         options = {
             "spec": cls.spec, "fit": cls.fit, "truth": cls.truth, "region": cls.region,
             "benchmark": cls.benchmark, "sensitivity": cls.sensitivity, "rule": cls.rule,
-            "out": out,
+            "points": cls.points, "point": "P1", "out": out,
         }  # fmt: skip
         options.update(changes)
         arguments = [item for key, value in options.items() for item in (f"--{key}", str(value))]
@@ -1473,6 +1600,8 @@ class TestScore(ScoreCase):
         verdict = "PASS" if all(flag for _, flag in flags) else "FAIL"
         self.assertEqual(self.document["verdict"], verdict)
         states = ", ".join(f"{name} {'pass' if g['pass'] else 'fail'}" for name, g in gates.items())
+        if self.document["not_tested"]:
+            states += f"; not tested: {'; '.join(self.document['not_tested'])}"
         self.assertEqual(
             self.stdout.splitlines()[-1],
             f"plant score: {verdict} ({states}); emulator validation: region not judged, "
@@ -1483,8 +1612,9 @@ class TestScore(ScoreCase):
         inputs = self.document["inputs"]
         files = {
             "spec": self.spec, "fit": self.fit, "truth": self.truth, "rule": self.rule,
-            "region": self.region / "region.json", "posterior": self.region / "posterior.json",
-            "benchmark": self.benchmark, "sensitivity": self.sensitivity,
+            "points": self.points, "region": self.region / "region.json",
+            "posterior": self.region / "posterior.json", "benchmark": self.benchmark,
+            "sensitivity": self.sensitivity,
         }  # fmt: skip
         run = self.document["planted_run"]
         files["planted_run"] = Path(run["store"]) / "runs" / run["key"] / "record.json"
@@ -1510,12 +1640,15 @@ class TestScore(ScoreCase):
         posterior = json.loads((self.region / "posterior.json").read_text())
         convergence = self.document["gates"]["recovery"]["clauses"]["convergence"]
         converged = posterior["convergence"]["converged"]
-        self.assertEqual(self.document["estimator"], "recorded")
-        rows = {row["name"]: row for row in posterior["summary"]["parameters"]}
-        for name, clause in self.document["gates"]["recovery"]["clauses"]["containment"].items():
-            recorded = (clause["bounds"], clause["level"])
-            self.assertEqual(recorded, (rows[name]["truth"]["bounds"], max(posterior["levels"])))
-        self.assertEqual((convergence["pass"], convergence["claimed"]), (converged, converged))
+        self.assertEqual(self.document["point"], "P1")
+        searched = [p.name for p in load_calibration_spec(self.spec, self.root).parameters.searched]
+        containment = self.document["gates"]["recovery"]["clauses"]["containment"]
+        self.assertEqual(list(containment), searched)  # every searched parameter, none else
+        for clause in containment.values():
+            self.assertEqual(clause["level"], 0.90)
+            self.assertAlmostEqual(clause["bounds"][0], 0.05)
+            self.assertAlmostEqual(clause["bounds"][1], 0.95)
+        self.assertEqual(convergence["pass"], converged)
 
     def implausibility_at(self, posterior, inert):
         """``region.implausibility`` at the posterior's recorded truth units, the region's
@@ -1576,20 +1709,6 @@ class TestScore(ScoreCase):
             json.loads(out.read_text())["executables"]["planted_run"],
             {"attempt": "b" * 64, "lineage": lineage},
         )
-
-    def test_a_pre_correction_posterior_is_scored_and_never_claims_convergence(self):
-        def strip(inputs):
-            del raw_field(inputs.posterior, "convergence")["estimator"]
-            raw_field(inputs.posterior, "convergence")["converged"] = True
-
-        out = tmp_path(self) / "score.json"
-        with altered_inputs(strip):
-            status, _, err = self.score(out)
-        self.assertEqual(status, 0, err)
-        document = json.loads(out.read_text())
-        convergence = document["gates"]["recovery"]["clauses"]["convergence"]
-        self.assertEqual(document["estimator"], plant.PRE_CORRECTION)
-        self.assertEqual((convergence["pass"], convergence["claimed"]), (True, False))
 
 
 class TestScoreRefusals(ScoreCase):
@@ -1669,12 +1788,40 @@ class TestScoreRefusals(ScoreCase):
         out.write_bytes(b"kept")
         self.refused(str(out), out=out)
 
+    def test_a_rule_that_did_not_draw_the_points_is_refused(self):
+        rule = yaml.safe_load(self.rule.read_text())
+        rule["gates"]["width_bound"] = 0.99  # loosened after the points were drawn
+        other = tmp_path(self) / "rule.yaml"
+        other.write_text(yaml.safe_dump(rule))
+        self.refused("--rule", rule=other)
+
     def test_a_rule_with_a_missing_gate_key_is_refused(self):
         rule = yaml.safe_load(self.rule.read_text())
         del rule["gates"]["inert"]["total_index"]
         other = tmp_path(self) / "rule.yaml"
         other.write_text(yaml.safe_dump(rule))
         self.refused("gates.inert.total_index", rule=other)
+
+
+CAMPAIGN_CLONES = Path("/Volumes/Scratch/calibration-campaign/workspace/t4-recheck/clones")
+CAMPAIGN_POSTERIORS = {"P1": "14f96c41e93d", "P2": "ffb272750522", "P3": "85d95d0b1f51"}
+"""The last 12 hex digits of the region directory of the posterior each campaign point stands on."""
+
+
+class TestStoredCampaign(unittest.TestCase):
+    """The stored planted-truth campaign, read and never written."""
+
+    @unittest.skipUnless(CAMPAIGN_CLONES.is_dir(), "the campaign volume is not mounted")
+    def test_every_searched_truth_lies_in_its_90_percent_interval(self):
+        for point, suffix in CAMPAIGN_POSTERIORS.items():
+            with self.subTest(point):
+                [path] = CAMPAIGN_CLONES.glob(f"{point}/*/regions/*-{suffix}/posterior.json")
+                rows = json.loads(path.read_text())["summary"]["parameters"]
+                searched = [row for row in rows if not row["inert"]]
+                self.assertEqual(len(searched), 13)
+                for row in searched:
+                    found = plant.contained(row["truth"], 0.90)
+                    self.assertEqual({key: found[key] for key in plant.CONTAINED}, plant.CONTAINED)
 
 
 if __name__ == "__main__":

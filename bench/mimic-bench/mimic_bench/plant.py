@@ -7,22 +7,23 @@ The candidates are the rows of ``scipy.stats.qmc.Sobol(d=n_searched + 1, scrambl
 rng=seed).random_base2(candidates_log2)``: the searched parameters' unit coordinates in spec order,
 then the inert control's. :func:`select_points` walks them in order and accepts one that passes the
 rule's tests; the first test that fails names a rejected candidate's reason. A candidate's numerics
-cell and physical values come from :func:`mimic_bench.design.proposed_cells`, under the design
-mapping the points file records.
+cell (when the spec has a SubSteps range) and physical values come from
+:func:`mimic_bench.design.proposed_cells`, under the design mapping the points file records.
 
 :func:`build_command` stores the chosen point as a one-row proposed set in a planted store (so the
 ordinary ``run`` runs it) and, once that run is stored, writes the planted spec, fit and truth
-(:func:`planted_documents`). The planted spec keeps the real spec's reducer-set identity, so the
-calibration's emulators train on the same reduction the planted run has; :func:`check_planted`
-proves that, and that each masked column carries the run's value and the real fit's sigma, of what
-was written.
+(:func:`planted_documents`), then prints the commands that follow (:func:`following_commands`). The
+planted spec keeps the real spec's reducer-set identity, so the calibration's emulators train on the
+same reduction the planted run has; :func:`check_planted` proves that, and that each masked column
+carries the run's value and the real fit's sigma, of what was written.
 
 :func:`score_command` reads the stored outputs of a planted calibration once, through
-:func:`mimic_bench.report.load_inputs`. The gates (:func:`recovery_gate`, :func:`inert_gate`,
-:func:`agreement_gate`, joined by :func:`score_gates`) are pure functions of the loaded records, so
-they run on stored JSON with no spec or fit loaded; the one value they take from outside the
-records is the planted vector's second-largest implausibility, which the command computes from
-the region's emulator and its training data.
+:func:`mimic_bench.report.load_inputs`, and judges them by the rule file the points file records.
+The gates (:func:`recovery_gate`, :func:`inert_gate`, :func:`agreement_gate`, joined by
+:func:`score_gates`) are pure functions of the loaded records, so they run on stored JSON with no
+spec or fit loaded; the one value they take from outside the records is the planted vector's
+second-largest implausibility, which the command computes from the region's emulator and its
+training data.
 """
 
 from __future__ import annotations
@@ -37,7 +38,7 @@ import shlex
 import shutil
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Any, Mapping, Sequence
+from typing import Any, Mapping, NamedTuple, Sequence
 
 import numpy as np
 import scipy
@@ -47,7 +48,15 @@ from mimic_bench.calibration_spec import CalibrationSpec, load_calibration_spec
 from mimic_bench.component_contracts import target_columns
 from mimic_bench.fit_definition import FitDefinition, load_fit_definition
 from mimic_bench.multi_emulator import load_emulator
-from mimic_bench.posterior import PosteriorError, check_truth, read_truth
+from mimic_bench.posterior import (
+    AGREE,
+    INSIDE,
+    PosteriorError,
+    TruthCheck,
+    check_truth,
+    default_split_bounds,
+    read_truth,
+)
 from mimic_bench.reduction import model_edges, reducer_set_identity
 from mimic_bench.region import emulator_training, implausibility
 from mimic_bench.report import ReportError, load_inputs
@@ -70,7 +79,9 @@ REASONS = ("domain", "shipped", "identifiable", "pair")
 
 TOP_KEYS = ("identifiable", "points")
 OPTIONAL_TOP_KEYS = ("gates",)
-POINT_KEYS = ("count", "domain", "min_distance", "numerics", "candidates_log2")
+POINT_KEYS = ("count", "domain", "min_distance", "candidates_log2")
+"""The ``points`` keys every rule has; ``numerics`` is required exactly when the spec has a SubSteps
+range, and ``fixed`` is optional."""
 DISTANCE_KEYS = ("shipped", "identifiable", "pair")
 FIXED_KEYS = ("parameter", "unit")
 MAX_CANDIDATES_LOG2 = 24
@@ -88,6 +99,7 @@ class PlantRule:
     Attributes:
         shipped: Least Euclidean distance from the shipped point over the searched coordinates.
         identifiable_distance: Least distance from the shipped value in each identifiable one.
+        numerics: SubSteps of each point; empty when the spec has no SubSteps range.
         fixed: ``(parameter, unit)`` set on the first point, exempt from ``domain``, or None.
     """
 
@@ -143,8 +155,15 @@ def _keys(mapping: Any, required: Sequence[str], optional: Sequence[str], where:
             raise PlantError(f"{where}{key}: unknown key")
 
 
+def substeps_range(spec: CalibrationSpec) -> tuple[int, int] | None:
+    """The spec's SubSteps range, or None when SubSteps is fixed or the spec declares none (a
+    point then has no numerics coordinate)."""
+    return None if spec.substeps is None else spec.substeps.range
+
+
 def parse_rule(raw: Any, spec: CalibrationSpec) -> PlantRule:
-    """The rule from its loaded YAML, checked against the spec.
+    """The rule from its loaded YAML, checked against the spec: ``points.numerics`` is required
+    when the spec has a SubSteps range and refused when it has none.
 
     Raises:
         PlantError: Naming the key, for any key or value the rule file's checks refuse.
@@ -158,7 +177,9 @@ def parse_rule(raw: Any, spec: CalibrationSpec) -> PlantRule:
         if name not in names:
             raise PlantError(f"identifiable: {name!r} is not a searched parameter")
     points = raw["points"]
-    _keys(points, POINT_KEYS, ("fixed",), "points.")
+    window = substeps_range(spec)
+    required = (*POINT_KEYS, *(() if window is None else ("numerics",)))
+    _keys(points, required, ("fixed", "numerics"), "points.")
     count = _integer(points["count"], "points.count", 1)
     domain = points["domain"]
     if not isinstance(domain, list) or len(domain) != 2:
@@ -171,14 +192,15 @@ def parse_rule(raw: Any, spec: CalibrationSpec) -> PlantRule:
     least = {key: _number(distances[key], f"points.min_distance.{key}") for key in DISTANCE_KEYS}
     if min(least.values()) < 0.0:
         raise PlantError("points.min_distance: distances must be non-negative")
-    substeps = spec.substeps
-    if substeps is None or substeps.range is None:
+    numerics: list[int] = []
+    if window is not None:
+        numerics = points["numerics"]
+        if not isinstance(numerics, list) or len(numerics) != count:
+            raise PlantError(f"points.numerics: {numerics!r} is not a list of {count} integers")
+        for value in numerics:
+            _integer(value, "points.numerics", *window)
+    elif "numerics" in points:
         raise PlantError(f"points.numerics: {spec.source} has no SubSteps range to draw from")
-    numerics = points["numerics"]
-    if not isinstance(numerics, list) or len(numerics) != count:
-        raise PlantError(f"points.numerics: {numerics!r} is not a list of {count} integers")
-    for value in numerics:
-        _integer(value, "points.numerics", substeps.range[0], substeps.range[1])
     log2 = _integer(points["candidates_log2"], "points.candidates_log2", 1, MAX_CANDIDATES_LOG2)
     fixed = None
     if "fixed" in points:
@@ -320,48 +342,51 @@ def write_new(path: Path, data: bytes) -> None:
         raise PlantError(f"--out: {path} exists") from exc
 
 
-def _mapping(mapping: int | None) -> int:
-    resolved = design.MAPPING_VERSION if mapping is None else mapping
-    if isinstance(resolved, bool) or resolved not in design.MAPPINGS:
-        raise PlantError(f"--mapping: {resolved!r} is not one of {list(design.MAPPINGS)}")
-    return resolved
-
-
 def points_document(
     spec: CalibrationSpec, rule: PlantRule, seed: int, mapping: int
 ) -> dict[str, Any]:
     """The ``points.json`` fields computed from a spec, rule and seed, under a design mapping.
 
+    A point has ``numerics`` and ``u_numerics_drawn`` only when the spec has a SubSteps range.
+
     Raises:
-        PlantError: If the rule cannot be met, or a point's numerics cell is not its requested
-            value.
+        PlantError: If the rule cannot be met, a point's numerics cell is not its requested value,
+            or a point's physical value lies outside its range (as ``plant build`` would refuse
+            it, after the point's run).
     """
     searched = spec.parameters.searched
     names = [parameter.name for parameter in searched]
     candidates = _candidates(len(names) + 1, rule.candidates_log2, seed)
     chosen = select_points(candidates, names, [shipped_unit(p) for p in searched], rule)
-    low, high = spec.substeps.range
+    window = substeps_range(spec)
+    inert = spec.inert_control.name
     points, rejections = [], {}
-    for number, (point, numerics) in enumerate(zip(chosen, rule.numerics, strict=True)):
+    for number, point in enumerate(chosen):
         label = f"P{number + 1}"
-        drawn = design.substeps_drawn_unit(low, high, numerics, mapping)
-        cells = dict(
-            design.proposed_cells(spec, [*point.unit, drawn], point.inert, mapping=mapping)
-        )
-        if cells[design.SUBSTEPS_COLUMN] != numerics:
+        units, extra = list(point.unit), {}
+        if window is not None:
+            numerics = rule.numerics[number]
+            drawn = design.substeps_drawn_unit(*window, numerics, mapping)
+            units.append(drawn)
+            extra = {"numerics": numerics, "u_numerics_drawn": drawn}
+        cells = dict(design.proposed_cells(spec, units, point.inert, mapping=mapping))
+        if window is not None and cells[design.SUBSTEPS_COLUMN] != numerics:
             raise PlantError(
                 f"points.numerics: {label} would run at {cells[design.SUBSTEPS_COLUMN]}, "
                 f"not {numerics}"
             )
-        inert = spec.inert_control.name
+        physical = {name: cells[name] for name in names}
+        try:
+            check_truth({**physical, inert: cells[inert]}, searched, spec.inert_control)
+        except PosteriorError as exc:
+            raise PlantError(f"{label}: {exc} (points.domain, points.fixed)") from exc
         points.append(
             {
                 "label": label,
                 "candidate_index": point.index,
                 "unit": dict(zip(names, point.unit, strict=True)),
-                "physical": {name: cells[name] for name in names},
-                "numerics": numerics,
-                "u_numerics_drawn": drawn,
+                "physical": physical,
+                **extra,
                 "inert": {"name": inert, "unit": point.inert, "physical": cells[inert]},
                 "distances": point.distances,
             }
@@ -383,17 +408,15 @@ def points_command(
     rule_path: Path,
     seed: int,
     out: Path,
-    mapping: int | None = None,
 ) -> int:
-    """``plant points``: write ``points.json`` (no timestamps, so one seed gives the same bytes).
+    """``plant points``: write ``points.json`` under the current design mapping (no timestamps, so
+    one seed gives the same bytes).
 
     Raises:
-        PlantError: As :func:`points_document` and :func:`load_rule`, and for an existing ``out``
-            or a ``mapping`` not in :data:`mimic_bench.design.MAPPINGS`.
+        PlantError: As :func:`points_document` and :func:`load_rule`, and for an existing ``out``.
         CalibrationSpecError: If the spec cannot be loaded.
         SobolDesignError: If the inert control's name collides with a design column.
     """
-    mapping = _mapping(mapping)
     if out.exists():
         raise PlantError(f"--out: {out} exists")
     spec = load_calibration_spec(spec_path, repo_root)
@@ -407,7 +430,7 @@ def points_command(
         "format_version": FORMAT_VERSION,
         "spec": {"path": str(spec_path.resolve()), "sha256": _sha256(spec_bytes)},
         "rule": {"path": str(rule_path.resolve()), "sha256": _sha256(rule_bytes)},
-        **points_document(spec, rule, seed, mapping),
+        **points_document(spec, rule, seed, design.MAPPING_VERSION),
     }
     write_new(out, (json.dumps(document, indent=2, allow_nan=False) + "\n").encode("utf-8"))
     print(f"plant points: {len(document['points'])} points written to {out}")
@@ -427,6 +450,7 @@ class PlantedPoint:
 
     Attributes:
         number: The point label's number ``N``; the point is stored as set ``plant-p<N>``.
+        rule: The path of the rule file the points file records.
     """
 
     number: int
@@ -434,10 +458,53 @@ class PlantedPoint:
     cells: tuple[tuple[str, float | int], ...]
     truth: dict[str, float]
     source_sha256: str
+    rule: str
 
     @property
     def set_name(self) -> str:
         return f"plant-p{self.number}"
+
+    @property
+    def substeps(self) -> int | None:
+        """The SubSteps the point's run uses, or None when the spec gives it no cell."""
+        return dict(self.cells).get(design.SUBSTEPS_COLUMN)
+
+
+class PointsFile(NamedTuple):
+    """What the stages read of a points file: the point's mapping, the file's SHA-256 and the spec
+    and rule it records (the rule's path and SHA-256)."""
+
+    point: dict[str, Any]
+    mapping: Any
+    sha256: str
+    spec_sha256: str
+    rule_path: str
+    rule_sha256: str
+
+
+def _read_points(points_path: Path, label: str) -> PointsFile:
+    """The point ``label`` of a points file, with what the file records.
+
+    Raises:
+        PlantError: If ``label`` is not a point label or not a point of the file, or the file is
+            unreadable or not a points file.
+    """
+    if POINT_LABEL.fullmatch(label) is None:
+        raise PlantError(f"--point: {label!r} is not a point label (P1, P2, ...)")
+    try:
+        data = points_path.read_bytes()
+    except OSError as exc:
+        raise PlantError(f"{exc.filename}: unreadable ({exc.strerror})") from exc
+    try:
+        document = json.loads(data.decode("utf-8"))
+        point = next((p for p in document["points"] if p["label"] == label), None)
+        found = (document["mapping"], _sha256(data), document["spec"]["sha256"])
+        rule = (document["rule"]["path"], document["rule"]["sha256"])
+    except (UnicodeDecodeError, ValueError, KeyError, TypeError) as exc:
+        raise PlantError(f"--points: {points_path}: not a points file ({exc!r})") from exc
+    if point is None:
+        raise PlantError(f"--point: {label} is not a point of {points_path}")
+    return PointsFile(point, *found, *rule)
 
 
 def read_point(
@@ -450,30 +517,22 @@ def read_point(
             file or written for another spec, or the recorded mapping does not give the point's
             physical values, inert value and numerics bit for bit.
     """
-    match = POINT_LABEL.fullmatch(label)
-    if match is None:
-        raise PlantError(f"--point: {label!r} is not a point label (P1, P2, ...)")
+    found = _read_points(points_path, label)
+    point, mapping = found.point, found.mapping
     try:
-        data, spec_sha256 = points_path.read_bytes(), _sha256(spec_path.read_bytes())
+        spec_sha256 = _sha256(spec_path.read_bytes())
     except OSError as exc:
         raise PlantError(f"{exc.filename}: unreadable ({exc.strerror})") from exc
-    names = [parameter.name for parameter in spec.parameters.searched]
-    try:
-        document = json.loads(data.decode("utf-8"))
-        recorded, mapping = document["spec"]["sha256"], document["mapping"]
-        point = next((p for p in document["points"] if p["label"] == label), None)
-        if point is not None:
-            unit, inert, physical = point["unit"], point["inert"], point["physical"]
-            numerics, drawn = point["numerics"], point["u_numerics_drawn"]
-    except (UnicodeDecodeError, ValueError, KeyError, TypeError) as exc:
-        raise PlantError(f"--points: {points_path}: not a points file ({exc!r})") from exc
-    if recorded != spec_sha256:
+    if found.spec_sha256 != spec_sha256:
         raise PlantError(f"--points: {points_path} was written for another spec (spec.sha256)")
-    if point is None:
-        raise PlantError(f"--point: {label} is not a point of {points_path}")
     if mapping is None:  # resolve_mapping would take the current one
         raise PlantError(f"--points: {points_path}: mapping is null")
+    names = [parameter.name for parameter in spec.parameters.searched]
     where = f"--points: {label}"
+    try:
+        unit, inert, physical = point["unit"], point["inert"], point["physical"]
+    except KeyError as exc:
+        raise PlantError(f"{where}.{exc.args[0]}: missing") from exc
     for field, value in (("unit", unit), ("inert", inert), ("physical", physical)):
         if not isinstance(value, dict):
             raise PlantError(f"{where}.{field}: must be a mapping, not {value!r}")
@@ -482,19 +541,21 @@ def read_point(
     if missing:
         raise PlantError(f"{where}.{missing[0]}: missing")
     units = [_number(unit[name], f"{where}.unit.{name}") for name in names]
-    units.append(_number(drawn, f"{where}.u_numerics_drawn"))
+    numerics = point.get("numerics")
+    if substeps_range(spec) is not None:
+        units.append(_number(point.get("u_numerics_drawn"), f"{where}.u_numerics_drawn"))
     inert_unit = _number(inert["unit"], f"{where}.inert.unit")
     cells = design.proposed_cells(spec, units, inert_unit, mapping=design.resolve_mapping(mapping))
     values, inert_name = dict(cells), spec.inert_control.name
     truth = {name: values[name] for name in [*names, inert_name]}
     if truth != {**physical, inert_name: inert["physical"]} or (
-        values[design.SUBSTEPS_COLUMN] != numerics
+        numerics is not None and values[design.SUBSTEPS_COLUMN] != numerics
     ):
         raise PlantError(
             f"--points: the recorded values of {label} are not what design mapping {mapping} "
             "gives (physical, inert.physical, numerics)"
         )
-    return PlantedPoint(int(match.group(1)), mapping, cells, truth, _sha256(data))
+    return PlantedPoint(int(label[1:]), mapping, cells, truth, found.sha256, found.rule_path)
 
 
 def planted_documents(
@@ -666,6 +727,28 @@ def _write_build(
     return planted_fit.identity
 
 
+def following_commands(out: Path, points_path: Path, point: PlantedPoint) -> list[str]:
+    """The commands that follow a built point, as shell lines: the planted spec, fit and truth,
+    the points file and rule, and the point's SubSteps (``region`` and ``sensitivity`` default to
+    the template's, and ``plant score`` refuses a planted run at another value) filled in; what an
+    earlier command prints (the training sets, the emulator, the region, the benchmark and the
+    sensitivity file, the output) stays a ``<placeholder>``."""
+    spec, fit, truth = (shlex.quote(str(out / name)) for name in BUILD_FILES)
+    steps = "" if point.substeps is None else f" --substeps {point.substeps}"
+    emulator = " --emulator <emulator>"
+    lines = [
+        f"emulate --spec {spec} --train <sets>",
+        f"region --spec {spec} --fit {fit}{emulator} --posterior --truth {truth}{steps}",
+        f"sensitivity --spec {spec}{emulator}{steps}",
+        f"benchmark --spec {spec} --fit {fit}{emulator} --region <region>",
+        f"plant score --spec {spec} --fit {fit} --truth {truth} --region <region> "
+        f"--benchmark <benchmark.json> --sensitivity <sensitivity.json> "
+        f"--points {shlex.quote(str(points_path))} --point P{point.number} "
+        f"--rule {shlex.quote(point.rule)} --out <plant-score.json>",
+    ]
+    return [f"mimic-bench.py {line}" for line in lines]
+
+
 def build_command(
     spec_path: Path,
     repo_root: Path,
@@ -678,7 +761,8 @@ def build_command(
     """``plant build``: store a point as proposed set ``plant-p<N>`` in a planted store and, once
     its run is stored, write the planted spec, fit and truth into ``out``.
 
-    Without that run it prints the ``run`` command and writes nothing more.
+    Without that run it prints the ``run`` command and writes nothing more; with it, it prints
+    the commands that follow (:func:`following_commands`).
 
     Raises:
         PlantError: As :func:`read_point`, :func:`planted_documents` and :func:`check_planted`,
@@ -733,6 +817,8 @@ def build_command(
         documents = planted_documents(spec, fit, raw_spec, raw_fit, run, point, planted_store)
         identity = _write_build(fit, repo_root, documents, run, point, out)
     print(f"plant build: planted run {run.key}, planted fit {identity}, written to {out}")
+    print("then, with each <placeholder> what the command before it printed:")
+    print("\n".join(f"  {line}" for line in following_commands(out, points_path.resolve(), point)))
     return 0
 
 
@@ -744,11 +830,12 @@ GATE_GROUPS = {
 }
 """The rule's ``gates`` keys that hold a mapping, with that mapping's keys; ``width_bound`` is the
 one number beside them."""
-CONTAINED = {"placed": "inside", "split_half": "agree"}
+OPTIONAL_GATE_KEYS = {"recovery": ("containment_level",)}
+"""The gate keys that may be left out, by group."""
+CONTAINMENT_LEVEL = 0.90
+"""The level at which containment is judged when the rule gives none."""
+CONTAINED = {"placed": INSIDE, "split_half": AGREE}
 """A truth's posterior placement that counts as recovered."""
-PRE_CORRECTION = "pre-correction"
-"""The estimator of a posterior whose ``convergence`` records none: written before the estimator
-was corrected, so its ``converged`` flag is used as it stands and never claimed."""
 NOT_RECORDED = "not recorded"
 
 
@@ -761,6 +848,8 @@ class Gates:
             searched range.
         score_margin, score_fraction: The best scores' spread may be at most
             ``score_margin + score_fraction x`` the lowest.
+        containment_level: The central level (one of the posterior's recorded levels) in which
+            each searched parameter's truth must lie.
     """
 
     width_bound: float
@@ -770,25 +859,31 @@ class Gates:
     unconstrained_width: float
     score_margin: float
     score_fraction: float
+    containment_level: float = CONTAINMENT_LEVEL
 
 
 def parse_gates(raw: Any) -> Gates:
-    """The rule's ``gates`` mapping, every key required.
+    """The rule's ``gates`` mapping, every key required but ``gates.recovery.containment_level``
+    (:data:`CONTAINMENT_LEVEL` when absent).
 
     Raises:
         PlantError: If it is absent, a key is missing or unknown, or a value is not a finite
-            non-negative number, naming the key.
+            non-negative number (the level: in (0, 1)), naming the key.
     """
     if raw is None:
         raise PlantError("gates: missing (plant score reads its tolerances there)")
     _keys(raw, ("width_bound", *GATE_GROUPS), (), "gates.")
     values = {"width_bound": _number(raw["width_bound"], "gates.width_bound")}
     for group, keys in GATE_GROUPS.items():
-        _keys(raw[group], keys, (), f"gates.{group}.")
-        values.update({key: _number(raw[group][key], f"gates.{group}.{key}") for key in keys})
+        optional = OPTIONAL_GATE_KEYS.get(group, ())
+        _keys(raw[group], keys, optional, f"gates.{group}.")
+        for key in (*keys, *(k for k in optional if k in raw[group])):
+            values[key] = _number(raw[group][key], f"gates.{group}.{key}")
     negative = [key for key, value in values.items() if value < 0.0]
     if negative:
         raise PlantError(f"gates: {negative[0]} must be non-negative")
+    if not 0.0 < values.get("containment_level", CONTAINMENT_LEVEL) < 1.0:
+        raise PlantError("gates.recovery.containment_level: must be in (0, 1)")
     return Gates(**values)
 
 
@@ -801,16 +896,17 @@ PER_PARAMETER = {"recovery": ("width", "containment"), "agreement": ("parameters
 gate is one clause."""
 
 
-def _gate(name: str, clauses: Mapping[str, Any]) -> dict[str, Any]:
+def _gate(name: str, clauses: Mapping[str, Any], not_tested: Sequence[str] = ()) -> dict[str, Any]:
     """Gate ``name`` of named clauses (:data:`PER_PARAMETER` says which are by parameter); it
-    passes when every clause does."""
+    passes when every clause does. ``not_tested`` says what the gate could not judge: its
+    clauses that judge nothing do not fail it, and are named here."""
     grouped = PER_PARAMETER.get(name, ())
     flags = [
         clause["pass"]
         for key, entry in clauses.items()
         for clause in (entry.values() if key in grouped else [entry])
     ]
-    return {"pass": all(flags), "clauses": dict(clauses)}
+    return {"pass": all(flags), "not_tested": list(not_tested), "clauses": dict(clauses)}
 
 
 def _width_90(entry: Mapping[str, Any]) -> float:
@@ -836,12 +932,35 @@ def _rows(posterior: Mapping[str, Any]) -> dict[str, Mapping[str, Any]]:
 
 
 def convergence_clause(convergence: Mapping[str, Any]) -> dict[str, Any]:
-    """The posterior's recorded ``converged`` flag; ``claimed`` only with the corrected estimator
-    (a ``convergence`` that records no ``estimator`` is :data:`PRE_CORRECTION`)."""
+    """The posterior's recorded ``converged`` flag.
+
+    Raises:
+        PlantError: If the posterior records no ``estimator``: it was written before the estimator
+            was corrected, and its flag does not say what a convergence claim needs.
+    """
+    if "estimator" not in convergence:
+        raise PlantError(
+            "--region: the posterior records no convergence estimator (it predates the corrected "
+            "estimator); rerun region --posterior"
+        )
     converged = convergence["converged"] is True
-    estimator = "recorded" if "estimator" in convergence else PRE_CORRECTION
-    claimed = converged and estimator != PRE_CORRECTION
-    return _clause(converged, True, converged, estimator=estimator, claimed=claimed)
+    return _clause(converged, True, converged)
+
+
+def contained(truth: Mapping[str, Any], level: float) -> dict[str, Any]:
+    """Whether a truth's recorded CDF values lie in the central ``level`` interval: ``placed`` is
+    the whole chain's placement and ``split_half`` whether the chain's two halves place it alike
+    (compare with :data:`CONTAINED`). The bounds are returned with them."""
+    bounds = default_split_bounds([level])
+    check = TruthCheck(
+        truth["physical"],
+        truth["unit"],
+        truth["q"],
+        truth["q_first_half"],
+        truth["q_second_half"],
+        bounds,
+    )
+    return {"placed": check.place(check.q), "split_half": check.verdict, "bounds": list(bounds)}
 
 
 def recovery_gate(
@@ -854,35 +973,40 @@ def recovery_gate(
 ) -> dict[str, Any]:
     """Gate ``recovery``: the planted vector is non-implausible (``second_largest`` below the
     ``cut``), each identifiable parameter's 90% width is at most ``width_bound``, the truth of
-    every searched parameter the benchmark classifies constrained, or identifiable, is
-    :data:`CONTAINED`, the posterior converged (its recorded flag), and the best run's score per
-    masked column is at most ``chi2_per_bin`` with no column's standardised residual above
-    ``sigma`` in magnitude.
+    every searched parameter, constrained or not, is :data:`CONTAINED` in the central
+    ``containment_level`` interval, the posterior converged (its recorded flag), and the best
+    run's score per masked column is at most ``chi2_per_bin`` with no column's standardised
+    residual above ``sigma`` in magnitude.
 
     Raises:
-        PlantError: If the best run's score or a masked column's residual is not a finite number
-            (``benchmark_base.number`` writes a non-finite one as null), naming ``--benchmark``.
+        PlantError: If ``identifiable`` is empty, ``containment_level`` is not one of the
+            posterior's recorded levels, or the best run's score or a masked column's residual is
+            not a finite number (``benchmark_base.number`` writes a non-finite one as null),
+            naming ``--benchmark``.
     """
+    if not identifiable:
+        raise PlantError("identifiable: no parameter, so the recovery gate would judge no width")
+    levels = posterior["levels"]
+    level = gates.containment_level
+    if not any(math.isclose(recorded, level, abs_tol=1e-12) for recorded in levels):
+        raise PlantError(
+            f"gates.recovery.containment_level: {level} is not a level the posterior records "
+            f"({levels})"
+        )
     rows = _rows(posterior)
-    level = max(posterior["levels"]) if "levels" in posterior else None
-    constrained = set(benchmark["constrained"])
     widths = {}
     for name in identifiable:
         width = _width_90(rows[name])
         widths[name] = _clause(width, gates.width_bound, width <= gates.width_bound)
-    contained = {}
+    held = {}
     for name, entry in rows.items():
-        if not entry["inert"] and (name in constrained or name in identifiable):
-            truth = entry["truth"]
-            placed = {"placed": truth["placed"], "split_half": truth["split_half"]}
-            contained[name] = _clause(
-                placed,
-                CONTAINED,
-                placed == CONTAINED,
-                q=truth["q"],
-                bounds=truth["bounds"],
-                level=level,
-            )
+        if not entry["inert"]:
+            found = contained(entry["truth"], level)
+            placed = {key: found[key] for key in CONTAINED}
+            held[name] = _clause(
+                placed, CONTAINED, placed == CONTAINED, q=entry["truth"]["q"],
+                bounds=found["bounds"], level=level,
+            )  # fmt: skip
     best = benchmark["best"]
     score = _finite(best["score"], "best.score")
     if best["score_breakdown"] is None:
@@ -902,7 +1026,7 @@ def recovery_gate(
         {
             "implausibility": _clause(second_largest, cut, second_largest < cut),
             "width": widths,
-            "containment": contained,
+            "containment": held,
             "convergence": convergence_clause(posterior["convergence"]),
             "chi2_per_bin": _clause(
                 per_bin, gates.chi2_per_bin, per_bin <= gates.chi2_per_bin, columns=len(columns)
@@ -947,7 +1071,8 @@ def inert_gate(
 def agreement_gate(benchmark: Mapping[str, Any], gates: Gates) -> dict[str, Any]:
     """Gate ``agreement``: the recorded best scores' spread is at most ``score_margin +
     score_fraction x`` the lowest, and each parameter the benchmark classifies constrained has
-    its recorded ``spread`` at most its recorded 68% width.
+    its recorded ``spread`` at most its recorded 68% width. An agreement the benchmark flags
+    ``vacuous``, or one with no constrained parameter, is listed as not tested.
 
     Raises:
         PlantError: If a best score is not a finite number, naming ``--benchmark``.
@@ -968,12 +1093,19 @@ def agreement_gate(benchmark: Mapping[str, Any], gates: Gates) -> dict[str, Any]
             raise PlantError(f"--benchmark: agreement.parameters has no {name}")
         value, width = float(entry["spread"]), float(entry["interval_68_width"])
         parameters[name] = _clause(value, width, value <= width)
+    untested = []
+    if agreement.get("vacuous") is True:
+        reason = benchmark.get("verdict", {}).get("vacuous_reason")
+        untested.append(f"the benchmark flags the agreement vacuous ({reason})")
+    elif not parameters:
+        untested.append("no parameter is constrained, so no spread is compared with a width")
     return _gate(
         "agreement",
         {
             "scores": _clause(spread, allowed, spread <= allowed, lowest=lowest),
             "parameters": parameters,
         },
+        untested,
     )
 
 
@@ -986,14 +1118,21 @@ def score_gates(
     cut: float,
     second_largest: float,
 ) -> dict[str, Any]:
-    """The three gates and the verdict, ``PASS`` only when all three pass."""
+    """The three gates, the verdict and what was not tested.
+
+    The verdict is ``PASS`` only when all three gates pass. What a gate could not judge
+    (``not_tested``, collected here as ``gate: reason``) does not fail it but is printed with the
+    verdict. The recovery gate always judges the planted vector, the convergence, the best run's
+    fit and every searched parameter's containment, so a verdict never rests on empty groups alone.
+    """
     judged = {
         "recovery": recovery_gate(posterior, benchmark, gates, identifiable, cut, second_largest),
         "inert": inert_gate(posterior, sensitivity, gates),
         "agreement": agreement_gate(benchmark, gates),
     }
     verdict = "PASS" if all(gate["pass"] for gate in judged.values()) else "FAIL"
-    return {"gates": judged, "verdict": verdict}
+    untested = [f"{name}: {reason}" for name, g in judged.items() for reason in g["not_tested"]]
+    return {"gates": judged, "verdict": verdict, "not_tested": untested}
 
 
 def _planted_run(spec: CalibrationSpec, fit: FitDefinition) -> tuple[str, Path]:
@@ -1052,6 +1191,8 @@ def _score_document(
     benchmark: Path,
     sensitivity: Path,
     rule_path: Path,
+    points_path: Path,
+    label: str,
     out: Path,
 ) -> tuple[dict[str, Any], str]:
     """The ``plant-score.json`` document and the line printed (a refused field of a stored file
@@ -1068,6 +1209,11 @@ def _score_document(
     spec, fit = inputs.spec, inputs.fit
     rule, rule_bytes = load_rule(rule_path, spec)
     gates = parse_gates(rule.gates)
+    drawn = _read_points(points_path, label)
+    if drawn.rule_sha256 != _sha256(rule_bytes):
+        raise PlantError(
+            f"--rule: {rule_path} is not the rule file that drew {label} (rule.sha256)"
+        )
     searched = spec.parameters.searched
     try:
         values, truth_sha256 = read_truth(truth_path, searched, spec.inert_control)
@@ -1143,10 +1289,12 @@ def _score_document(
     }
     files["truth"] = {"path": str(Path(truth_path).resolve()), "sha256": truth_sha256}
     files["rule"] = {"path": str(Path(rule_path).resolve()), "sha256": _sha256(rule_bytes)}
+    files["points"] = {"path": str(Path(points_path).resolve()), "sha256": drawn.sha256}
     files["planted_run"] = {"path": str(record_path), "sha256": _sha256(record_bytes)}
     document = {
         "format_version": SCORE_FORMAT_VERSION,
         "inputs": files,
+        "point": label,
         "planted_run": {"key": key, "store": str(run_store)},
         "emulator": str(emulator.identity),
         "executables": {
@@ -1156,7 +1304,6 @@ def _score_document(
                 "lineage": _distinct([origin for _, origin in trained]),
             },
         },
-        "estimator": result["gates"]["recovery"]["clauses"]["convergence"]["estimator"],
         "validation": validation,
         "benchmark_flags": {
             "scores_agree": agreement.get("scores_agree", NOT_RECORDED),
@@ -1167,6 +1314,8 @@ def _score_document(
     flags = ", ".join(
         f"{name} {'pass' if g['pass'] else 'fail'}" for name, g in result["gates"].items()
     )
+    if result["not_tested"]:
+        flags += f"; not tested: {'; '.join(result['not_tested'])}"
     line = (
         f"plant score: {result['verdict']} ({flags}); emulator validation: {', '.join(statuses)}; "
         f"written to {out}"
@@ -1183,22 +1332,26 @@ def score_command(
     benchmark: Path,
     sensitivity: Path,
     rule_path: Path,
+    points_path: Path,
+    label: str,
     out: Path,
 ) -> int:
-    """``plant score``: judge a planted calibration's stored outputs against its truth.
+    """``plant score``: judge a planted calibration's stored outputs against its truth, with the
+    gates of the rule that drew point ``label`` of the points file.
 
     Returns 0 whatever the verdict, and writes ``plant-score.json`` only when nothing is refused.
 
     Raises:
-        PlantError: For an input :func:`mimic_bench.report.load_inputs` refuses, an ``out`` that is
-            or lies inside the calibration or the planted run's store (as directories), or an input
-            that disagrees with another, naming it.
+        PlantError: For a rule file that is not the one the points file records, an input
+            :func:`mimic_bench.report.load_inputs` refuses, an ``out`` that is or lies inside the
+            calibration or the planted run's store (as directories), or an input that disagrees
+            with another, naming it.
         CalibrationSpecError, FitDefinitionError, EmulatorError, RegionError, TrainingError,
             StoreLockedError: As the spec, fit, emulator and its training data are loaded.
     """
     arguments = (spec_path, repo_root, fit_path, truth_path, region, benchmark, sensitivity)
     try:
-        document, line = _score_document(*arguments, rule_path, out)
+        document, line = _score_document(*arguments, rule_path, points_path, label, out)
     except ReportError as exc:
         raise PlantError(str(exc)) from exc
     write_new(out, (json.dumps(document, indent=2, allow_nan=False) + "\n").encode("utf-8"))

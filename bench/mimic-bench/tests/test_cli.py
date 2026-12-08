@@ -158,7 +158,7 @@ class TestReadmeUsage(unittest.TestCase):
         self.assertEqual(self.disagreements(text), [f"run: {option}"])
 
     def test_control_an_option_removed_from_a_nested_usage_line_is_reported(self):
-        option = "--mapping"
+        option = "--seed"
         start = self.README.index("plant points --spec")
         end = self.README.index(option, start)
         text = self.README[:end] + self.README[end + len(option) :]

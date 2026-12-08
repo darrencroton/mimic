@@ -497,6 +497,8 @@ def _run_plant(args: argparse.Namespace) -> int:
                 args.benchmark,
                 args.sensitivity,
                 args.rule,
+                args.points,
+                args.point,
                 args.out,
             )
         if args.plant_stage == "build":
@@ -509,9 +511,7 @@ def _run_plant(args: argparse.Namespace) -> int:
                 args.planted_store,
                 args.out,
             )
-        return points_command(
-            args.spec, REPO_ROOT, args.rule, args.seed, args.out, mapping=args.mapping
-        )
+        return points_command(args.spec, REPO_ROOT, args.rule, args.seed, args.out)
     except REFUSED_INPUT_ERRORS as exc:
         print(f"error: {exc}", file=sys.stderr)
         return EXIT_FAIL
@@ -1120,11 +1120,6 @@ def build_parser() -> argparse.ArgumentParser:
     points.add_argument(
         "--seed", type=_count(0), required=True, help="the seed of the Sobol candidates"
     )
-    points.add_argument(
-        "--mapping",
-        type=int,
-        help="the design mapping version the points are made under (default: the current one)",
-    )
     points.add_argument("--out", type=Path, required=True, help="points.json (must not exist)")
     points.set_defaults(handler=_run_plant)
     built = plant_stages.add_parser(
@@ -1169,7 +1164,11 @@ def build_parser() -> argparse.ArgumentParser:
     scored.add_argument(
         "--sensitivity", type=Path, required=True, help="the emulator's sensitivity analysis"
     )
-    scored.add_argument("--rule", type=Path, required=True, help="plant rule file with gates")
+    scored.add_argument(
+        "--rule", type=Path, required=True, help="the plant rule file that drew the points"
+    )
+    scored.add_argument("--points", type=Path, required=True, help="points.json of plant points")
+    scored.add_argument("--point", required=True, help="the point's label in the file (P1, ...)")
     scored.add_argument(
         "--out",
         type=Path,
