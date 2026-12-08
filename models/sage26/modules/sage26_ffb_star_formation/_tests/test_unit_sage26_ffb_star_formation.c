@@ -836,12 +836,19 @@ int test_burst_feedback_order(void) {
   TEST_ASSERT(observed.stars_cap_binds == 1 && same_f64(observed.stars_formed, stars),
               "the stars are capped at ColdGas = 0.7");
 
-  /* The supernova masses, from the stars before the commit, written out */
-  const double eta = observed.feedback.fire.eta;
+  /* The supernova masses, from the stars before the commit, written out: the FIRE scaling at
+   * Vvir 30 (below 60 km/s, the -3.2 slope) and the redshift of the snapshot being evolved to,
+   * the loading and its cap, and the coupling and its cap at 2 */
+  const struct tx in = tx_for(&row, row.Mvir, 1, 1, 0.0);
   const double vc = 30.0;
-  const double e_fb = observed.feedback.fire.coupling * 0.5 * stars *
-                      (ETA_SN * (MimicConfig.UnitMass_in_g / SOLAR_MASS) / MimicConfig.Hubble_h *
-                       (ENERGY_SN / MimicConfig.UnitEnergy_in_cgs * MimicConfig.Hubble_h));
+  const double esn = in.eta_sn * in.energy_sn;
+  const double scaling = pow(1.0 + in.z, 1.25) * pow(vc / 60.0, -3.2);
+  const double eta_max = 2.0 * esn / (vc * vc);
+  const double eta = (TEST_EPSILON * scaling > eta_max) ? eta_max : TEST_EPSILON * scaling;
+  const double coupling = (TEST_EJECTION * scaling > 2.0) ? 2.0 : TEST_EJECTION * scaling;
+  TEST_ASSERT(eta < eta_max && coupling == 2.0,
+              "the input leaves the loading uncapped and caps the coupling at 2");
+  const double e_fb = coupling * 0.5 * stars * esn;
   const double e_lift = 0.5 * (eta * stars) * vc * vc;
   const double ejected = (e_fb > e_lift) ? (e_fb - e_lift) / (0.5 * vc * vc) : 0.0;
   TEST_ASSERT(observed.feedback.stars_cap_binds == 0 &&
@@ -875,7 +882,8 @@ int test_burst_feedback_order(void) {
               "the feedback uses the metallicity of the cold gas the commit left");
   TEST_ASSERT(same_f32(gal.ColdGas, 0.0f), "the reheating empties the cold gas");
 
-  /* The yield from the stars committed: the cold gas is below the floor, so Yield * 1 escapes */
+  /* The yield from the stars committed: the cold gas is below the floor, so the whole yield,
+   * Yield * stars, escapes */
   TEST_ASSERT(observed.yield.coldgas_above_threshold == 0 &&
                   same_f64(observed.yield.metals_to_hot, TEST_YIELD * stars),
               "the yield is Yield times the stars committed");

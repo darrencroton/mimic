@@ -41,7 +41,9 @@ struct Sage26FfbStarFormationTrace {
   double stars_uncapped; /**< strdot * dt */
   int stars_cap_binds;   /**< strdot * dt > ColdGas, -1 if not formed */
   int stars_rejected;    /**< the capped stars NaN, infinite or negative */
-  double stars_formed;   /**< the stars sampled, passed to the budget and committed */
+  double stars_formed;   /**< the stars sampled and passed to the budget; for ColdGas >= 0 (its
+                              declared range) also the stars committed, since the budget's cap
+                              then leaves them unchanged */
   struct MimicSageFfbFeedbackLocals feedback; /**< compute_sn_feedback_ffb's locals */
   double metallicity; /**< the cold-gas metallicity before the star-formation commit */
   struct MimicSageHydrogenCapLocals sf_caps; /**< the star-formation commit's caps */

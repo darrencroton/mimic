@@ -501,8 +501,10 @@ int sage26_ffb_star_formation_process(struct ModuleContext *ctx, struct Halo *ha
 
   /* The budget runs before the star-formation commit, against the cold gas it has not yet
    * depleted, so the stars committed, the supernova masses and the yield all refer to the same
-   * burst. ffb_stars has already capped the stars at this cold gas, so the budget's cap of the
-   * stars returns them unchanged and the history sample above used the stars committed */
+   * burst. ffb_stars has already capped the stars at this cold gas, so, for ColdGas >= 0 (its
+   * declared range), the budget's cap of the stars returns them unchanged and the history sample
+   * above used the stars committed; a negative ColdGas, for which ffb_stars returns 0, would be
+   * capped to that negative value here */
   double stars = stars_formed;
   double reheated_mass = 0.0;
   double ejected_mass = 0.0;
