@@ -12,7 +12,7 @@ The controls:
   answers and a recorded table.
 * **Seed streams** (:class:`TestSeedStreams`): the first three of the four streams are the three a
   search without polishes drew, and the per-start streams are distinct and prefix-stable.
-* **The search** (:class:`TestSearch`): the swarm phase is :func:`mimic_bench.swarm.minimise`'s,
+* **The search** (:class:`TestSearch`): the swarm phase is :class:`mimic_bench.swarm.Swarm`'s,
   each polish is a standalone trust-region polish from its start, the best is the lowest of all
   the search's evaluations in canonical order (and other orders are not it), the same inputs give
   the same records, and a k = 3 search's polishes are the first three of a k = 4 search's.
@@ -47,8 +47,10 @@ from unittest import mock
 import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import mimic_bench.search as search_module  # noqa: E402
+from common import minimise  # noqa: E402
 from mimic_bench import polish as polish_module  # noqa: E402
 from mimic_bench.search import (  # noqa: E402
     DEFAULT_SEPARATION,
@@ -66,11 +68,10 @@ from mimic_bench.search import (  # noqa: E402
     choose_polish_starts,
     gate_distance,
     inert_seed,
-    run_search,
     seed_streams,
     unit_distance,
 )
-from mimic_bench.swarm import START_RULE_VERSION, minimise  # noqa: E402
+from mimic_bench.swarm import START_RULE_VERSION  # noqa: E402
 
 N = 13
 A, B = 0.3, 0.8
@@ -117,6 +118,16 @@ def row_wise(residuals_of):
         return np.where(np.all(np.isfinite(R), axis=1), scores, np.nan), R
 
     return evaluate
+
+
+def run_search(evaluate, bounds, draws, widths, constrained, **settings):
+    """A :class:`Search` run to the end by its ask/tell loop, each batch evaluated by
+    ``evaluate(points) -> (scores, residuals)``."""
+    search = Search(bounds, draws, widths, constrained, **settings)
+    while batches := search.ask():
+        told = [evaluate(batch.points.copy()) for batch in batches]
+        search.tell([scores for scores, _ in told], [residuals for _, residuals in told])
+    return search.result()
 
 
 def two_basin_search(**settings):

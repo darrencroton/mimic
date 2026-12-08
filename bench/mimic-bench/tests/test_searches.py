@@ -15,7 +15,13 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import mimic_bench.polish as polish_module  # noqa: E402
 import mimic_bench.searches as searches_module  # noqa: E402
-from common import MALFORMED_ATTEMPTS, malform_record, tmp_path, write_store_run  # noqa: E402
+from common import (  # noqa: E402
+    MALFORMED_ATTEMPTS,
+    malform_record,
+    minimise,
+    tmp_path,
+    write_store_run,
+)
 from fixtures import SUBSTEPS, BenchmarkCase, write_region_directory  # noqa: E402
 from mimic_bench.benchmark import load_region_inputs  # noqa: E402
 from mimic_bench.benchmark_base import BenchmarkError  # noqa: E402
@@ -29,7 +35,6 @@ from mimic_bench.searches import (  # noqa: E402
 )
 from mimic_bench.store import load_record, malformed_record, unreadable_record
 from mimic_bench.store_files import StoreLock
-from mimic_bench.swarm import minimise  # noqa: E402
 from mimic_bench.training import run_columns  # noqa: E402
 
 
@@ -61,7 +66,7 @@ class TestRunSearches(BenchmarkCase):
         """One search of size 3 and 3 batches: its swarm starts are the posterior draws the starts
         stream (the first of the seed's SeedSequence children) chooses, clipped to the unit
         cube (worked here from the seed, as the swarm drew them before the polishes), and replaying
-        its scores through :func:`mimic_bench.swarm.minimise`, seeded from the second child, asks
+        its scores through :func:`common.minimise`, seeded from the second child, asks
         for exactly the points it stored; its generations' inert seeds are the third child's
         words; each batch is the set sw-<g>-s9-gNN, every row at the region's SubSteps, and every
         point a stored run scored by its reduction, its weighted residuals' sum of squares its

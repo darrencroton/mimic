@@ -35,6 +35,8 @@ builders that several modules share), never from one another. This module holds:
   summary line, so a test compares numbers and the line can be reworded in one place.
 * :func:`run_named_set` runs one stored or spec set through the run store, as the ``run`` command
   does, and returns what it did with the set.
+* :func:`minimise` runs a :class:`~mimic_bench.swarm.Swarm` to its result, each generation
+  scored by one call of an objective.
 * :func:`save_fixture_emulator` fits an emulator of a spec's inputs to analytic functions of them
   and saves it in the spec's store, for the tests that need a stored emulator with known inputs.
 """
@@ -71,6 +73,7 @@ from mimic_bench.capture import (  # noqa: E402
     tree_files,
 )
 from mimic_bench.statistics import HELPER_DIRECTORY, HELPER_MODULES  # noqa: E402
+from mimic_bench.swarm import Swarm, SwarmResult  # noqa: E402
 
 BENCH_DIR = Path(__file__).resolve().parents[1]
 """``bench/mimic-bench``: the bench's own directory."""
@@ -787,3 +790,12 @@ def summary_counts(out: str) -> dict[str, int]:
     """The counts on the one summary line of ``out``."""
     [counts] = summary_lines(out)
     return counts
+
+
+def minimise(objective, bounds, size, generations, starts, seed) -> SwarmResult:
+    """A :class:`~mimic_bench.swarm.Swarm` run to its result, each generation's points scored by
+    one call ``objective(points)``."""
+    swarm = Swarm(bounds, size, generations, starts, seed)
+    while (X := swarm.ask()) is not None:
+        swarm.tell(objective(X.copy()))
+    return swarm.result()

@@ -42,6 +42,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import mimic_bench.swarm as swarm_module  # noqa: E402
+from common import minimise  # noqa: E402
 from mimic_bench.agreement import agreement  # noqa: E402
 from mimic_bench.benchmark_base import default_size  # noqa: E402
 from mimic_bench.polish import (  # noqa: E402
@@ -76,7 +77,6 @@ from mimic_bench.polish import (  # noqa: E402
 )
 from mimic_bench.posterior import Interval, ParameterSummary, Summary  # noqa: E402
 from mimic_bench.search import SWARM  # noqa: E402
-from mimic_bench.swarm import minimise  # noqa: E402
 
 Z84 = 0.9944578832097535
 """The standard normal's 0.84 quantile: a 68% central interval is +-Z84 standard deviations."""

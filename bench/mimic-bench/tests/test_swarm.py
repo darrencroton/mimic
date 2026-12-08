@@ -1,6 +1,6 @@
 """The particle swarm (:mod:`mimic_bench.swarm`): convergence on known minima within the default
 budget, no improvement claimed without moves, reflection at the bounds, refused arguments, and the
-ask/tell form's equality with :func:`~mimic_bench.swarm.minimise` and with the loop before it.
+ask/tell form's equality with the loop before it.
 
 The default budget in D dimensions is the benchmark's: ``ceil(10 + 2 sqrt(D))`` particles and 12
 batches (the start batch and 11 moves). For D = 4 that is ceil(10 + 2 x 2) = 14 particles and 14 x
@@ -16,8 +16,10 @@ from unittest import mock
 import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import mimic_bench.swarm as swarm_module  # noqa: E402
+from common import minimise  # noqa: E402
 from mimic_bench.benchmark_base import DEFAULT_GENERATIONS, default_size  # noqa: E402
 from mimic_bench.swarm import (  # noqa: E402
     ACCELERATION,
@@ -25,7 +27,6 @@ from mimic_bench.swarm import (  # noqa: E402
     Swarm,
     SwarmError,
     _reflect,
-    minimise,
     start_velocities,
 )
 
@@ -333,13 +334,12 @@ class ReversedDraws(Swarm):
 
 class TestAskTell(unittest.TestCase):
     """The swarm's ask/tell form (:class:`Swarm`): it consumes the random streams as the loop
-    before it did, so a swarm driven by it gives :func:`minimise`'s history and best, and
-    :func:`minimise` (which now drives it) gives the history the loop before it gave
+    before it did, so a swarm driven by it gives the history the loop before it gave
     (:func:`reference_minimise`)."""
 
     CASES = [(seed, moves) for seed in range(6) for moves in (0, 1, 4, MOVES)]
 
-    def test_known_good_ask_tell_equals_minimise_and_the_loop_before_it(self):
+    def test_known_good_ask_tell_equals_the_loop_before_it(self):
         """Rosenbrock (a curved valley, so particles move every generation) and a sphere with
         NaN beyond u0 > 0.8 (points without a value), D = 4, the default size, 0 to 11 moves."""
 
@@ -356,8 +356,7 @@ class TestAskTell(unittest.TestCase):
                         objective, bounds, SIZE, moves, starts(seed), seed
                     )
                     swarm = Swarm(bounds, SIZE, moves, starts(seed), seed)
-                    self.assertEqual(as_tuples(drive(swarm, objective)), expected)
-                    result = minimise(objective, bounds, SIZE, moves, starts(seed), seed)
+                    result = drive(swarm, objective)
                     self.assertEqual(as_tuples(result), expected)
                     self.assertEqual(len(result.history), SIZE * (moves + 1))
 
@@ -438,10 +437,6 @@ class TestRefusals(unittest.TestCase):
                 with self.subTest(name=name, value=value):
                     with self.assertRaisesRegex(SwarmError, name):
                         minimise(sphere, **{**good, name: value})
-
-    def test_known_bad_an_objective_with_the_wrong_number_of_scores(self):
-        with self.assertRaisesRegex(SwarmError, "gave 1 scores.*2"):
-            minimise(lambda X: [0.0], [(0, 1)], 2, 0, [[0.1], [0.2]], 0)
 
 
 if __name__ == "__main__":

@@ -82,7 +82,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass, field
-from typing import Callable, Sequence
+from typing import Sequence
 
 import numpy as np
 from mimic_bench.polish import (
@@ -654,36 +654,6 @@ class Search:
             )
             for start in self._starts
         ]
-
-
-def run_search(
-    evaluate: Callable[[np.ndarray], tuple[Sequence[float], np.ndarray]],
-    bounds: Sequence[Sequence[float]],
-    draws: Sequence[Sequence[float]],
-    widths: Sequence[float],
-    constrained: Sequence[bool],
-    **settings,
-) -> SearchResult:
-    """Run a :class:`Search` to the end by its own ask/tell loop, each batch evaluated by
-    ``evaluate(points) -> (scores, residuals)`` in the order :meth:`Search.ask` gives them.
-
-    Args:
-        evaluate: Maps points, shape (n, dimensions), to their scores (n,) and residuals (n, m).
-        bounds, draws, widths, constrained: As :class:`Search` takes them.
-        **settings: :class:`Search`'s keyword arguments (``seed``, ``size`` and ``generations``
-            among them).
-
-    Returns:
-        The :class:`SearchResult`.
-
-    Raises:
-        SearchError: If an argument is refused, or ``evaluate`` gives another shape.
-    """
-    search = Search(bounds, draws, widths, constrained, **settings)
-    while batches := search.ask():
-        told = [evaluate(batch.points.copy()) for batch in batches]
-        search.tell([scores for scores, _ in told], [residuals for _, residuals in told])
-    return search.result()
 
 
 # -- argument checks -----------------------------------------------------------------------------
