@@ -10,11 +10,13 @@ It is the byte gate for any change that must not move a result: an optimisation,
 change, a refactor. ``REFERENCE_COMMIT`` is required (there is no pinned default: this is an
 instrument, not a feature's own gate) and must be an ancestor of HEAD whose Makefile writes the
 build-mode markers the gate asserts (``15d7e8c4``, 2026-06-12, or later) and that carries every
-leg's package (``check_selected_paths()``) with run files of the same text as HEAD's
-(``committed_run_file()``); for the ``sage26`` legs that means 2026-11-09 or later. Twelve legs,
-{halos-only, sage16, sage26} x {vertical, horizontal mini-Millennium} x {fixed, dynamic}: each is
-the committed run file ``models/<model>/input/<model>_mini-millennium.yaml`` (or ``...-horizontal``)
-with only ``output_directory`` redirected, and the dynamic leg is ``dynamic_variant()`` of it. The
+selected leg's package (``check_selected_paths()``) with run files of the same text as HEAD's
+(``committed_run_file()``); for the ``sage26`` legs that means 2026-11-09 or later. The gate has
+twelve legs, {halos-only, sage16, sage26} x {vertical, horizontal mini-Millennium} x {fixed,
+dynamic}, and runs those of the selected models (every model unless ``REFERENCE_IDENTITY_MODELS``
+names some, below): each is the committed run file
+``models/<model>/input/<model>_mini-millennium.yaml`` (or ``...-horizontal``) with only
+``output_directory`` redirected, and the dynamic leg is ``dynamic_variant()`` of it. The
 reference and HEAD each run that file on the real data the two simulation packages' ``snapshots``
 links point to; the test fails, never skips, when a dataset is absent, because a gate whose only
 defence is the data it verifies must not report success on an empty comparison.
@@ -58,9 +60,24 @@ change, so flags never leak between runs; after every build the gate asserts tha
 carry exactly the requested ``EXTRA_CFLAGS``/``EXTRA_LDFLAGS`` (empty for the reference) and
 records both files in ``evidence.json``.
 
+A third optional environment variable, ``REFERENCE_IDENTITY_MODELS``, selects the models whose
+legs run: a comma-separated list of ``halos-only``, ``sage16`` and ``sage26``, case-sensitive, with
+no repeats and spaces or tabs around a name ignored; unset, empty or only spaces and tabs selects
+every model. Each selected model runs its four legs (both layouts, both schemes), in the gate's own
+model order whatever the order of the list. A model that is not selected is not built, its legs
+have no stage, and its package need not exist at either commit nor match between them; the
+checks that concern the whole run, and every check of a selected leg, are unchanged. Any other
+value (an unknown name, a different case, a repeat, an empty element, or a character other than a
+space or tab around a name) is refused before the worktree lock is taken: the gate prints why on
+standard error and exits 2, writing no log and no archive. The first stage logs the selection and
+records it in ``evidence.json`` (``selection``: the value as given, or ``null`` when unset, and the
+models selected); the verdict stage reports every leg that is not selected as ``not selected``,
+never as a pass.
+
 Runs, logs and ``evidence.json`` are archived under ``archive/reference-identity/<stamp>/``. The
-console output is also written to ``build/reference_identity.log``. Every leg emits one
-``MIMIC_RESULT:`` marker; any FAIL, ERROR, SKIP or NA marker fails the target.
+console output is also written to ``build/reference_identity.log``. Every selected leg emits one
+``MIMIC_RESULT:`` marker (a leg that is not selected emits none); any FAIL, ERROR, SKIP or NA
+marker fails the target.
 """
 
 from __future__ import annotations
@@ -73,7 +90,7 @@ import sys
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable
+from typing import Callable, Mapping
 
 import h5py
 import yaml
@@ -129,6 +146,13 @@ HEAD_FLAG_VARIABLES = (
     ("REFERENCE_IDENTITY_HEAD_EXTRA_LDFLAGS", "EXTRA_LDFLAGS"),
 )
 
+#: Environment variable selecting the models whose legs run; ``parse_model_selection`` reads its
+#: value. Unset, empty or only spaces and tabs selects every model.
+MODELS_VARIABLE = "REFERENCE_IDENTITY_MODELS"
+
+#: The reported verdict of a leg whose model is not selected; it never counts as a pass.
+NOT_SELECTED = "not selected"
+
 #: Run-log lines worth keeping beside a leg's verdict: the dataset's population and the memory
 #: profile's output-population and peak figures.
 PROFILE_LINES = ("Peak process RSS", "Output population P", "Galaxy pool high-water G")
@@ -176,6 +200,86 @@ LEGS = tuple(
 
 
 # ---------------------------------------------------------------------------
+# The model selection and the verdicts it implies
+# ---------------------------------------------------------------------------
+
+
+class SelectionError(ValueError):
+    """A ``REFERENCE_IDENTITY_MODELS`` value the gate refuses; the message says why."""
+
+
+def parse_model_selection(value: str | None) -> tuple[str, ...]:
+    """The models ``value`` selects, in the gate's order, or SelectionError naming the reason.
+
+    ``None`` (unset), an empty value or one holding only spaces and tabs selects every model.
+    Otherwise ``value`` is a comma-separated list of model names, each exactly one of ``MODELS``,
+    with no repeats; only spaces and tabs around a name are ignored, so an unknown name, a different
+    case, a repeat, an empty element or any other character around a name is refused.
+    """
+    if value is None or not value.strip(" \t"):
+        return MODELS
+    names = [element.strip(" \t") for element in value.split(",")]
+    problems = []
+    if "" in names:
+        problems.append("an empty element")
+    unknown = [name for name in names if name and name not in MODELS]
+    if unknown:
+        problems.append(f"unknown name(s) {unknown}")
+    repeated = sorted({name for name in names if name and names.count(name) > 1})
+    if repeated:
+        problems.append(f"repeated name(s) {repeated}")
+    if problems:
+        raise SelectionError(
+            f"{MODELS_VARIABLE}={value!r} is refused ({'; '.join(problems)}): give a "
+            f"comma-separated list of the accepted names {', '.join(MODELS)} (case-sensitive, "
+            "no repeats, spaces and tabs around a name ignored), or leave it unset or empty to "
+            "select every model"
+        )
+    return tuple(model for model in MODELS if model in names)
+
+
+def selected_legs(models: tuple[str, ...]) -> tuple[Leg, ...]:
+    """The legs of ``models``, in the gate's leg order."""
+    return tuple(leg for leg in LEGS if leg.model in models)
+
+
+def leg_verdicts(
+    models: tuple[str, ...], verdicts: Mapping[str, str]
+) -> tuple[dict[str, str], bool, str]:
+    """Each leg's reported verdict, whether the gate passes, and its closing line or failure.
+
+    ``verdicts`` holds the legs that had a stage, by name. Every leg of the gate is reported: a
+    selected leg by its verdict (``did not run`` when absent or carrying ``NOT_SELECTED``), any
+    other leg as ``NOT_SELECTED``. The gate passes only when every selected leg's verdict is
+    ``PASS`` and ``verdicts`` holds no entry for an unselected leg or for a name that is not a leg.
+    """
+    chosen = [leg.name for leg in selected_legs(models)]
+    reported = {}
+    for leg in LEGS:
+        if leg.name not in chosen:
+            reported[leg.name] = NOT_SELECTED
+        elif verdicts.get(leg.name, NOT_SELECTED) == NOT_SELECTED:
+            reported[leg.name] = "did not run"
+        else:
+            reported[leg.name] = verdicts[leg.name]
+    unexpected = [name for name in verdicts if name not in chosen]
+    excluded = len(LEGS) - len(chosen)
+    bad = [name for name in chosen if reported[name] != "PASS"]
+    extra = f"unexpected entries for unselected or unknown legs: {unexpected}"
+    if bad:
+        if excluded:
+            message = f"{len(bad)} of {len(chosen)} selected legs did not pass: {bad}"
+        else:
+            message = f"{len(bad)} of {len(LEGS)} legs did not pass: {bad}"
+        return reported, False, f"{message}; {extra}" if unexpected else message
+    if unexpected:
+        return reported, False, extra
+    if excluded:
+        return reported, True, f"{len(chosen)} of {len(LEGS)} legs passed, {excluded} not selected"
+    return reported, True, f"all {len(LEGS)} legs passed"
+
+
+# ---------------------------------------------------------------------------
 # Inputs: the reference, the committed run files and the real data
 # ---------------------------------------------------------------------------
 
@@ -189,17 +293,6 @@ def reference_request() -> str:
             "byte, e.g. `make tests-reference-identity REFERENCE_COMMIT=<hash>`"
         )
     return value
-
-
-def check_selected_paths(reference: str, head: str) -> None:
-    """Both commits carry every package and run file the legs select."""
-    paths = [leg.run_file for leg in LEGS]
-    paths += [f"models/{model}/model_properties.yaml" for model in MODELS]
-    paths += [f"simulations/{simulation}/simulation_info.yaml" for _, simulation in LAYOUTS]
-    for commit in (reference, head):
-        for path in paths:
-            if git("cat-file", "-e", f"{commit}:{path}", check=False).returncode != 0:
-                raise AssertionError(f"{commit} lacks {path}, which the legs select")
 
 
 def committed_run_file(leg: Leg, reference: str, head: str) -> str:
@@ -290,7 +383,11 @@ class RunRecord:
 class ReferenceIdentity:
     """State and stages of one identity run. Nothing it creates is ever deleted."""
 
-    def __init__(self):
+    def __init__(self, models: tuple[str, ...], selection_value: str | None):
+        """``models`` from ``parse_model_selection(selection_value)``; ``None`` means unset."""
+        self.models = tuple(model for model in MODELS if model in models)
+        self.selection_value = selection_value
+        self.legs = selected_legs(self.models)
         self.root: Path | None = None
         self.commits: dict[str, str] = {}
         self.run_texts: dict[str, str] = {}
@@ -304,6 +401,22 @@ class ReferenceIdentity:
         path = self.root.joinpath(*parts)
         path.mkdir(parents=True, exist_ok=True)
         return path
+
+    def check_selected_paths(self, reference: str, head: str) -> None:
+        """Both commits carry every package and run file the selected legs use."""
+        paths = [leg.run_file for leg in self.legs]
+        paths += [f"models/{model}/model_properties.yaml" for model in self.models]
+        paths += [f"simulations/{simulation}/simulation_info.yaml" for _, simulation in LAYOUTS]
+        for commit in (reference, head):
+            for path in paths:
+                if git("cat-file", "-e", f"{commit}:{path}", check=False).returncode != 0:
+                    raise AssertionError(f"{commit} lacks {path}, which the legs select")
+
+    def record_selection(self) -> None:
+        """Log the model selection and keep it for ``evidence.json``."""
+        given = "unset" if self.selection_value is None else repr(self.selection_value)
+        log(f"{MODELS_VARIABLE}: {given}; models selected: {', '.join(self.models)}")
+        self.evidence["selection"] = {"value": self.selection_value, "models": list(self.models)}
 
     def save_evidence(self) -> None:
         if self.root is not None:
@@ -322,7 +435,8 @@ class ReferenceIdentity:
         self.prerequisite(self.resolve)
 
     def resolve(self) -> None:
-        reference, head = resolve_reference(reference_request(), (check_selected_paths,))
+        self.record_selection()
+        reference, head = resolve_reference(reference_request(), (self.check_selected_paths,))
         log(f"HEAD: {head}")
         log(f"reference (REFERENCE_COMMIT): {reference}")
         edits = runtime_tree_differences()  # no exemption: any edit counts
@@ -330,7 +444,7 @@ class ReferenceIdentity:
             raise AssertionError(
                 f"runtime paths {', '.join(RUNTIME_PATHS)} differ from HEAD (uncommitted): {edits}"
             )
-        for leg in LEGS:
+        for leg in self.legs:
             text = committed_run_file(leg, reference, head)
             self.run_texts[leg.run_file] = redirect_output(text, leg.run_file)
         self.commits = {"reference": reference, "head": head}
@@ -365,7 +479,7 @@ class ReferenceIdentity:
         logs = self.scratch("logs")
         for tree in TREES:
             commit = self.commits[tree]
-            for model in MODELS:
+            for model in self.models:
                 for _, simulation in LAYOUTS:
                     key = f"{tree}__{model}__{simulation}"
                     if tree == "reference":
@@ -521,7 +635,7 @@ class ReferenceIdentity:
 
     def leg_stages(self) -> list[Callable[[], None]]:
         stages = []
-        for leg in LEGS:
+        for leg in self.legs:
 
             def stage(chosen=leg):
                 self.leg(chosen)
@@ -531,16 +645,16 @@ class ReferenceIdentity:
         return stages
 
     def test_verdicts(self) -> None:
-        verdicts = {leg.name: self.verdicts.get(leg.name, "did not run") for leg in LEGS}
+        staged = {leg.name: self.verdicts.get(leg.name, "did not run") for leg in self.legs}
+        verdicts, passed, line = leg_verdicts(self.models, staged)
         for name, verdict in verdicts.items():
             log(f"  {name}: {verdict}")
         self.evidence["verdicts"] = verdicts
         self.evidence["total_elapsed_s"] = round(time.monotonic() - STARTED, 1)
         self.save_evidence()
-        bad = [name for name, verdict in verdicts.items() if verdict != "PASS"]
-        if bad:
-            raise AssertionError(f"{len(bad)} of {len(LEGS)} legs did not pass: {bad}")
-        log(f"all {len(LEGS)} legs passed; evidence: {self.root}/evidence.json")
+        if not passed:
+            raise AssertionError(line)
+        log(f"{line}; evidence: {self.root}/evidence.json")
 
     def stages(self) -> list[Callable[[], None]]:
         return [
@@ -557,9 +671,18 @@ class ReferenceIdentity:
 
 
 def main() -> int:
-    """Run every stage while holding the worktree-root lock; see ``run_manual_gate``."""
+    """Run every stage while holding the worktree-root lock; see ``run_manual_gate``.
+
+    The model selection is parsed first: a refused value returns 2 before the lock is taken.
+    """
+    value = os.environ.get(MODELS_VARIABLE)
+    try:
+        models = parse_model_selection(value)
+    except SelectionError as error:
+        print(error, file=sys.stderr)
+        return 2
     with worktree_root_lock():
-        stages = ReferenceIdentity().stages()
+        stages = ReferenceIdentity(models, value).stages()
         return run_manual_gate(stages, "Reference identity", LOG_PATH, "tests-reference-identity")
 
 
