@@ -1,5 +1,5 @@
-"""The swarms' agreement (:mod:`mimic_bench.agreement`), its null control and the verdict the
-benchmark states from them (:func:`mimic_bench.benchmark.benchmark_verdict`).
+"""The swarms' agreement (:mod:`mimic_bench.agreement`), judged against its null control, and the
+verdict the benchmark states from it (:func:`mimic_bench.benchmark.benchmark_verdict`).
 """
 
 import math
@@ -14,12 +14,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from fixtures import SUBSTEPS  # noqa: E402
-from mimic_bench.agreement import (  # noqa: E402
-    agreement,
-    null_agreement,
-    start_batch_best,
-    tightening,
-)
+from mimic_bench.agreement import agreement, start_batch_best, tightening  # noqa: E402
 from mimic_bench.benchmark import benchmark_verdict, verdict_line  # noqa: E402
 from mimic_bench.benchmark_base import CONSISTENT, OUTSIDE  # noqa: E402
 from mimic_bench.posterior import Interval, ParameterSummary, Summary  # noqa: E402
@@ -52,28 +47,33 @@ def summary_of(widths: dict) -> Summary:
     return Summary((0.68,), parameters, np.eye(len(widths)), 0.5, (), (), np.zeros(0), 0)
 
 
-def swarms_of(scores, units):
-    """Stand-in swarms: only each best point's score and unit coordinates are read."""
+def swarms_of(scores, units, start_scores, start_units=None):
+    """Stand-in swarms: each best point's score and unit coordinates, and a start batch of one
+    point scoring ``start_scores`` at ``start_units`` (by default ``units``)."""
     return [
-        SimpleNamespace(best=SimpleNamespace(score=s, unit=u))
-        for s, u in zip(scores, units, strict=True)
+        SimpleNamespace(
+            best=SimpleNamespace(score=s, unit=u),
+            history=[SimpleNamespace(phase=SWARM, generation=1, score=s0, unit=u0)],
+        )
+        for s, u, s0, u0 in zip(scores, units, start_scores, start_units or units, strict=True)
     ]
 
 
 class TestAgreement(unittest.TestCase):
     def test_known_good_agreement_with_the_values(self):
-        """Scores 10, 11, 12.4: spread 2.4 against 2 + 0.05 x 10 = 2.5, agree. Parameter A (68%
-        width 0.5 in log10) best at unit 0.3, 0.4, 0.45: scale 2u = 0.6, 0.8, 0.9, spread 0.3 <=
-        0.5, agree; B is not passed as constrained, so it is not judged."""
+        """Scores 10, 11, 12.4 (spread 2.4) from start-batch bests 15, 20, 16 (spread 5): 2.4 <=
+        0.5 x 5 = 2.5, agree. Parameter A (68% width 0.5 in log10) best at unit 0.3, 0.4, 0.45:
+        scale 2u = 0.6, 0.8, 0.9, spread 0.3 <= 0.5, agree; B is not passed as constrained, so it
+        is not judged."""
         result = agreement(
-            swarms_of([10.0, 11.0, 12.4], [(0.3, 0.0), (0.4, 1.0), (0.45, 0.5)]),
+            swarms_of(
+                [10.0, 11.0, 12.4], [(0.3, 0.0), (0.4, 1.0), (0.45, 0.5)], [15.0, 20.0, 16.0]
+            ),
             summary_of({"A": 0.5, "B": 0.1}),
             ["A"],
-            score_margin=2.0,
-            score_fraction=0.05,
         )
         self.assertAlmostEqual(result.spread, 2.4, places=12)
-        self.assertEqual((result.lowest, result.allowed), (10.0, 2.5))
+        self.assertEqual((result.lowest, result.null.spread, result.allowed), (10.0, 5.0, 2.5))
         self.assertTrue(result.scores_agree)
         [a] = result.parameters
         np.testing.assert_allclose(a.values, [0.6, 0.8, 0.9])
@@ -81,23 +81,20 @@ class TestAgreement(unittest.TestCase):
         self.assertEqual(a.width, 0.5)
         self.assertTrue(a.agree and result.agree)
 
-    def test_known_bad_disagreement_both_ways_and_thresholds_passed_in(self):
-        """Scores 10, 12.6: spread 2.6 > 2.5; parameter A at unit 0.1 and 0.45: spread 0.7 > 0.5.
-        A margin of 3 passes the scores; an infinite best score never agrees."""
-        swarms = swarms_of([10.0, 12.6], [(0.1,), (0.45,)])
+    def test_known_bad_disagreement_both_ways(self):
+        """Scores 10, 12.6 (2.6) from 15, 20 (allowing 2.5); parameter A at unit 0.1 and 0.45:
+        spread 0.7 > 0.5. An infinite best score never agrees, and neither does any best when a
+        start batch has no finite score (the allowance is undefined)."""
         summary = summary_of({"A": 0.5})
-        result = agreement(swarms, summary, ["A"], score_margin=2.0, score_fraction=0.05)
+        result = agreement(swarms_of([10.0, 12.6], [(0.1,), (0.45,)], [15.0, 20.0]), summary, ["A"])
         self.assertFalse(result.scores_agree)
         self.assertAlmostEqual(result.parameters[0].spread, 0.7, places=12)
         self.assertFalse(result.parameters[0].agree)
         self.assertFalse(result.agree)
-        wider = agreement(swarms, summary, ["A"], score_margin=3.0, score_fraction=0.05)
-        self.assertTrue(wider.scores_agree)
-        infinite = agreement(
-            swarms_of([10.0, math.inf], [(0.1,), (0.1,)]), summary, [], score_margin=100.0
-        )
-        self.assertFalse(infinite.scores_agree)
-        self.assertEqual(infinite.spread, math.inf)
+        for scores, starts in (([10.0, math.inf], [15.0, 20.0]), ([10.0, 10.0], [15.0, math.inf])):
+            with self.subTest(scores=scores, starts=starts):
+                result = agreement(swarms_of(scores, [(0.1,), (0.1,)], starts), summary, [])
+                self.assertFalse(result.scores_agree)
 
 
 def swarm_run(start_scores, best_score, unit=(0.5,), start_unit=None):
@@ -135,7 +132,7 @@ def swarm_run(start_scores, best_score, unit=(0.5,), start_unit=None):
     )
 
 
-class TestNullAgreement(unittest.TestCase):
+class TestNullControl(unittest.TestCase):
     def test_the_start_batch_best_is_the_lowest_generation_one_point_the_earliest_on_a_tie(self):
         """Scores 3, 2, 2 at generation 1, 1 at generation 2 and 0.5 in a polish: the second
         point, not the later tie, the later generation or the polish. With every generation-1 point
@@ -143,66 +140,15 @@ class TestNullAgreement(unittest.TestCase):
         self.assertEqual(start_batch_best(swarm_run([3.0, 2.0, 2.0], 1.0)).key, "k1")
         self.assertEqual(start_batch_best(swarm_run([math.inf] * 2, 1.0)).score, math.inf)
 
-    def test_known_good_the_null_is_the_agreement_of_the_start_batch_bests(self):
-        """Start-batch bests 6.84, 5.55 and 6.05 spread 1.29 against 2 + 0.05 x 5.55 = 2.2775: the
-        null's scores agree. It is :func:`agreement` of those bests, not of the searches' (5.0,
-        5.1, 5.2, which spread 0.2 against 2.25), and of their coordinates: the start-batch bests
-        sit at units 0.1, 0.5 and 0.9, so the null's parameter A differs, while the searches' bests
-        all sit at 0.5 and agree. The thresholds are the ones passed (1 and 0 allow 1: differ)."""
+    def test_the_relative_rule_judges_the_scores_against_the_start_batch_spread(self):
+        """Bests 5.0, 5.1 and 5.2 (spread 0.2) at unit 0.5 from start-batch bests 6.84, 5.55 and
+        6.05 (spread 1.29) at units 0.1, 0.5 and 0.9: a fraction of 0.5 allows 0.645 and agrees,
+        0.1 allows 0.129 and differs. The null records the start-batch bests, not the searches'
+        (A at scale 2u = 0.2, 1.0, 1.8, spread 1.6)."""
         swarms = [
             swarm_run([7.5, 6.84, 9.0], 5.0, start_unit=(0.1,)),
             swarm_run([5.55, 8.0], 5.1, start_unit=(0.5,)),
             swarm_run([6.05, 6.5], 5.2, start_unit=(0.9,)),
-        ]
-        summary = summary_of({"A": 0.5})
-        thresholds = {"score_margin": 2.0, "score_fraction": 0.05}
-        null = null_agreement(swarms, summary, ["A"], **thresholds)
-        self.assertEqual(null.scores, (6.84, 5.55, 6.05))
-        self.assertAlmostEqual(null.spread, 1.29, places=12)
-        self.assertAlmostEqual(null.allowed, 2.2775, places=12)
-        self.assertTrue(null.scores_agree)
-        self.assertEqual(
-            null.as_json(),
-            agreement(
-                swarms_of([6.84, 5.55, 6.05], [(0.1,), (0.5,), (0.9,)]),
-                summary,
-                ["A"],
-                **thresholds,
-            ).as_json(),
-        )
-        self.assertFalse(null.parameters[0].agree or null.agree)
-        searched = agreement(swarms, summary, ["A"], **thresholds)
-        self.assertEqual(searched.scores, (5.0, 5.1, 5.2))
-        self.assertTrue(searched.parameters[0].agree)
-        strict = null_agreement(swarms, summary, ["A"], score_margin=1.0, score_fraction=0.0)
-        self.assertEqual(
-            (strict.score_margin, strict.score_fraction, strict.allowed), (1.0, 0.0, 1.0)
-        )
-        self.assertFalse(strict.scores_agree)
-
-    def test_tightening_is_each_searched_spread_over_the_nulls(self):
-        """Searches scoring 5.0, 5.1 and 5.2 at unit 0.5 against start-batch bests scoring 6.84,
-        5.55 and 6.05 at units 0.1, 0.5 and 0.9 (scale 2u, a spread of 1.6): scores 0.2 / 1.29,
-        A 0 / 1.6. Roles swapped, A's null spread is 0, and a search scored +inf leaves the
-        scores' ratio undefined: None."""
-        summary = summary_of({"A": 0.5})
-        searched = agreement(swarms_of([5.0, 5.1, 5.2], [(0.5,)] * 3), summary, ["A"])
-        null = agreement(swarms_of([6.84, 5.55, 6.05], [(0.1,), (0.5,), (0.9,)]), summary, ["A"])
-        tight = tightening(searched, null)
-        self.assertAlmostEqual(tight["scores"], 0.2 / 1.29, places=12)
-        self.assertEqual(tight["parameters"], {"A": 0.0})
-        self.assertEqual(tightening(null, searched)["parameters"], {"A": None})
-        failed = agreement(swarms_of([5.0, math.inf], [(0.5,)] * 2), summary, ["A"])
-        self.assertIsNone(tightening(failed, null)["scores"])
-
-    def test_the_relative_rule_judges_the_scores_against_the_start_batch_spread(self):
-        """Bests 5.0, 5.1 and 5.2 (spread 0.2) from start-batch bests 6.84, 5.55 and 6.05 (spread
-        1.29): a fraction of 0.5 allows 0.645 and agrees, 0.1 allows 0.129 and differs. The null,
-        judged against its own spread, differs. The fraction is recorded only when given."""
-        swarms = [
-            swarm_run([7.5, 6.84, 9.0], 5.0),
-            swarm_run([5.55, 8.0], 5.1),
-            swarm_run([6.05, 6.5], 5.2),
         ]
         summary = summary_of({"A": 0.5})
         for fraction, allowed, agrees in ((0.5, 0.645, True), (0.1, 0.129, False)):
@@ -211,62 +157,59 @@ class TestNullAgreement(unittest.TestCase):
                 self.assertAlmostEqual(result.allowed, allowed, places=12)
                 self.assertEqual(result.scores_agree, agrees)
                 self.assertEqual(result.as_json()["score_null_fraction"], fraction)
-        null = null_agreement(swarms, summary, ["A"], score_null_fraction=0.5)
-        self.assertFalse(null.scores_agree)
-        self.assertNotIn("score_null_fraction", agreement(swarms, summary, ["A"]).as_json())
+        null = agreement(swarms, summary, ["A"]).null
+        self.assertEqual(null.scores, (6.84, 5.55, 6.05))
+        self.assertAlmostEqual(null.spread, 1.29, places=12)
+        [(name, values, spread)] = null.parameters
+        np.testing.assert_allclose(values, [0.2, 1.0, 1.8])
+        self.assertEqual(name, "A")
+        self.assertAlmostEqual(spread, 1.6, places=12)
 
-    def test_known_bad_a_start_batch_of_infinite_scores_never_agrees(self):
-        null = null_agreement(
-            [swarm_run([math.inf, math.inf], 1.0)] * 2, summary_of({"A": 0.5}), ["A"]
+    def test_tightening_is_each_searched_spread_over_the_nulls(self):
+        """Searches scoring 5.0, 5.1 and 5.2 at unit 0.5 against start-batch bests scoring 6.84,
+        5.55 and 6.05 at units 0.1, 0.5 and 0.9 (scale 2u, a spread of 1.6): scores 0.2 / 1.29,
+        A 0 / 1.6. Start-batch bests at one point give A's null spread 0, and a search scored
+        +inf leaves the scores' ratio undefined: None."""
+        summary = summary_of({"A": 0.5})
+        starts = [6.84, 5.55, 6.05]
+        spread_out = [(0.1,), (0.5,), (0.9,)]
+        searched = agreement(
+            swarms_of([5.0, 5.1, 5.2], [(0.5,)] * 3, starts, spread_out), summary, ["A"]
         )
-        self.assertEqual(null.scores, (math.inf, math.inf))
-        self.assertFalse(null.scores_agree)
+        tight = tightening(searched)
+        self.assertAlmostEqual(tight["scores"], 0.2 / 1.29, places=12)
+        self.assertEqual(tight["parameters"], {"A": 0.0})
+        same = agreement(
+            swarms_of([5.0, 5.1, 5.2], spread_out, starts, [(0.5,)] * 3), summary, ["A"]
+        )
+        self.assertEqual(tightening(same)["parameters"], {"A": None})
+        failed = agreement(swarms_of([5.0, math.inf], [(0.5,)] * 2, starts[:2]), summary, ["A"])
+        self.assertIsNone(tightening(failed)["scores"])
 
 
 class TestVerdict(unittest.TestCase):
     SUMMARY = summary_of({"A": 0.5})
 
-    def verdict(
-        self, scores, null_scores, constrained=("A",), units=((0.3,), (0.4,)), label=CONSISTENT
-    ):
-        """The verdict of searches scoring ``scores`` at ``units`` whose start batches scored
-        ``null_scores`` (the null's parameter values are the searches')."""
-        agreed = agreement(swarms_of(scores, units), self.SUMMARY, constrained)
-        null = agreement(swarms_of(null_scores, units), self.SUMMARY, constrained)
-        return benchmark_verdict(agreed, null, list(constrained), label)
+    def verdict(self, scores, constrained=("A",), units=((0.3,), (0.4,)), label=CONSISTENT):
+        """The verdict of searches scoring ``scores`` at ``units`` from start batches scoring 10
+        and 20 (so the scores agree within a spread of 5)."""
+        agreed = agreement(swarms_of(scores, units, [10.0, 20.0]), self.SUMMARY, constrained)
+        return benchmark_verdict(agreed, list(constrained), label)
 
-    def test_known_good_an_agreement_the_null_does_not_share_is_not_vacuous(self):
-        """Three searches whose bests (5.0, 5.1, 5.2) agree and whose start-batch bests (6, 12, 8)
-        spread 6 against 2 + 0.05 x 6 = 2.3: the null's scores differ."""
-        swarms = [swarm_run([6.0, 9.0], 5.0), swarm_run([12.0, 13.0], 5.1), swarm_run([8.0], 5.2)]
-        agreed = agreement(swarms, self.SUMMARY, ["A"])
-        null = null_agreement(swarms, self.SUMMARY, ["A"])
-        self.assertTrue(agreed.agree)
-        self.assertFalse(null.scores_agree)
-        verdict = benchmark_verdict(agreed, null, ["A"], CONSISTENT)
-        self.assertEqual(verdict["searches"], "agree")
-        self.assertEqual(verdict["differ"], [])
-        self.assertFalse(verdict["vacuous"])
-        self.assertIsNone(verdict["vacuous_reason"])
-
-    def test_known_bad_a_vacuous_pass_is_flagged_with_its_reason(self):
-        """Start batches that already agree; no constrained parameter (also when the null agrees,
-        and then that reason wins); a gate that does not agree is never vacuous."""
-        cases = {
-            "null control agrees": self.verdict([10.0, 11.0], [10.0, 11.5]),
-            "no parameter constrained": self.verdict([10.0, 11.0], [10.0, 11.5], constrained=()),
-        }
-        for reason, verdict in cases.items():
-            with self.subTest(reason):
-                self.assertEqual(verdict["searches"], "agree")
-                self.assertTrue(verdict["vacuous"])
-                self.assertEqual(verdict["vacuous_reason"], reason)
-        self.assertEqual(
-            self.verdict([10.0, 11.0], [10.0, 20.0], constrained=())["vacuous_reason"],
-            "no parameter constrained",
-        )
-        for null_scores in ([10.0, 11.0], [10.0, 20.0]):
-            verdict = self.verdict([10.0, 20.0], null_scores)
+    def test_known_bad_a_vacuous_pass_is_only_one_with_no_parameter_constrained(self):
+        """Agreeing searches with a constrained parameter are not vacuous; with none, only the
+        scores are judged and the verdict says so; a gate that does not agree is never vacuous."""
+        judged = self.verdict([10.0, 11.0])
+        self.assertEqual((judged["searches"], judged["differ"]), ("agree", []))
+        self.assertFalse(judged["vacuous"])
+        self.assertIsNone(judged["vacuous_reason"])
+        vacuous = self.verdict([10.0, 11.0], constrained=())
+        self.assertEqual(vacuous["searches"], "agree")
+        self.assertTrue(vacuous["vacuous"])
+        self.assertEqual(vacuous["vacuous_reason"], "no parameter constrained")
+        self.assertIn("only the scores are judged", verdict_line(vacuous))
+        for constrained in (("A",), ()):
+            verdict = self.verdict([10.0, 20.0], constrained=constrained)
             self.assertEqual(verdict["searches"], "disagree")
             self.assertFalse(verdict["vacuous"])
             self.assertIsNone(verdict["vacuous_reason"])
@@ -274,17 +217,15 @@ class TestVerdict(unittest.TestCase):
     def test_the_verdict_names_what_differs_and_the_line_states_it(self):
         """Scores differ; parameter A differs (units 0.1 and 0.45 spread 0.7 > 0.5); a best
         outside the region keeps its label; no run with a score has no label."""
-        both = self.verdict([10.0, 20.0], [10.0, 20.0], units=((0.1,), (0.45,)), label=OUTSIDE)
+        both = self.verdict([10.0, 20.0], units=((0.1,), (0.45,)), label=OUTSIDE)
         self.assertEqual((both["searches"], both["differ"]), ("disagree", ["scores", "A"]))
         self.assertEqual(both["best"], OUTSIDE)
-        only_parameter = self.verdict([10.0, 11.0], [10.0, 20.0], units=((0.1,), (0.45,)))
+        only_parameter = self.verdict([10.0, 11.0], units=((0.1,), (0.45,)))
         self.assertEqual(only_parameter["differ"], ["A"])
-        for verdict in (both, self.verdict([10.0, 11.0], [10.0, 20.0], label=None)):
+        for verdict in (both, self.verdict([10.0, 11.0], label=None)):
             line = verdict_line(verdict)
             self.assertTrue(line.startswith("benchmark verdict:"), line)
             self.assertIn(verdict["searches"], line)
             for name in verdict["differ"]:
                 self.assertIn(name, line)
             self.assertIn(verdict["best"] or "no run has a score", line)
-        vacuous = verdict_line(self.verdict([10.0, 11.0], [10.0, 11.5]))
-        self.assertIn("null control agrees", vacuous)

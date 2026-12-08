@@ -258,14 +258,19 @@ class TestSelfComparison(CompareCase):
             self.assertIn(f"{side.upper()} converged", self.markdown)
 
     def test_the_markdown_renders_the_thresholds_and_each_parameters_agreement_values(self):
+        """Side A's rule as recorded; side B as a benchmark written under the absolute score
+        rule records it (a margin and fraction in place of the null fraction)."""
         document = json.loads(json.dumps(self.json))
         block = document["benchmarks"]["agreement_a"]
         block["parameters"] = [
             {"name": "P", "spread": 0.123456, "interval_68_width": 0.654321, "agree": True}
         ]
+        absolute = document["benchmarks"]["agreement_b"]
+        del absolute["score_null_fraction"]
+        absolute.update(score_margin=2.0, score_fraction=0.05)
         markdown = compare_markdown(document)
-        self.assertIn(f"margin {block['score_margin']:.6g}", markdown)
-        self.assertIn(f"fraction {block['score_fraction']:.6g}", markdown)
+        self.assertIn(f"({block['score_null_fraction']:.6g} x the start-batch bests'", markdown)
+        self.assertIn("(margin 2 + fraction 0.05 x the lowest", markdown)
         self.assertIn("| `P` | 0.123456 | 0.654321 | yes |", markdown)
 
     def test_every_section_names_its_files_with_their_sha256(self):

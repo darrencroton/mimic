@@ -43,11 +43,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import mimic_bench.swarm as swarm_module  # noqa: E402
 from mimic_bench.agreement import agreement  # noqa: E402
-from mimic_bench.benchmark_base import (  # noqa: E402
-    DEFAULT_SCORE_FRACTION,
-    DEFAULT_SCORE_MARGIN,
-    default_size,
-)
+from mimic_bench.benchmark_base import default_size  # noqa: E402
 from mimic_bench.polish import (  # noqa: E402
     DELTA_MAX,
     DELTA_MIN,
@@ -79,6 +75,7 @@ from mimic_bench.polish import (  # noqa: E402
     trr_step,
 )
 from mimic_bench.posterior import Interval, ParameterSummary, Summary  # noqa: E402
+from mimic_bench.search import SWARM  # noqa: E402
 from mimic_bench.swarm import minimise  # noqa: E402
 
 Z84 = 0.9944578832097535
@@ -160,40 +157,42 @@ class Ridge:
 
     def swarm(self, seed: int, polished: bool) -> SimpleNamespace:
         """One swarm of the benchmark's default size and generations, then (when ``polished``)
-        the polish from its best point; the best of both, as the benchmark takes it."""
+        the polish from its best point; the best of both, as the benchmark takes it, and the start
+        batch's best (the starts clipped to the box) as the agreement's null control reads it."""
         size = default_size(self.D)
-        result = minimise(self.score, [(0.0, 1.0)] * self.D, size, 11, self.starts(seed), seed)
+        starts = self.starts(seed)
+        result = minimise(self.score, [(0.0, 1.0)] * self.D, size, 11, starts, seed)
         best = SimpleNamespace(score=result.best.score, unit=result.best.point)
         if polished:
             refined = run(result.best.point, self.residuals, [(0.0, 1.0)] * self.D)
             if refined.best.score < best.score:
                 best = SimpleNamespace(score=refined.best.score, unit=refined.best.point)
-        return SimpleNamespace(best=best, swarm=result)
+        clipped = np.clip(starts, 0.0, 1.0)
+        first = int(np.argmin(self.score(clipped)))
+        start = SimpleNamespace(
+            phase=SWARM, generation=1, score=float(self.score(clipped)[first]), unit=clipped[first]
+        )
+        return SimpleNamespace(best=best, swarm=result, history=[start])
 
     def agreement(self, swarms):
-        return agreement(
-            swarms,
-            self.summary(),
-            [f"p{d}" for d in range(self.D)],
-            score_margin=DEFAULT_SCORE_MARGIN,
-            score_fraction=DEFAULT_SCORE_FRACTION,
-        )
+        return agreement(swarms, self.summary(), [f"p{d}" for d in range(self.D)])
 
 
 class TestRidge(unittest.TestCase):
     """The agreement rule on the ridge problem at the seeds 31, 32 and 33.
 
     Measured over the seed triples (1, 2, 3) to (88, 89, 90): the old start rule without the
-    polish fails the agreement rule in 21 of 30, the new start rule with the polish meets it in
-    all 30. The seeds are a triple where the old rule's failure has a margin in both of the rule's
-    parts (at the benchmark's default seeds 1, 2 and 3 its score spread exceeds the allowance by
-    only 2%), so the precondition does not rest on the last digits of a swarm.
+    polish fails the agreement rule in all 30 (its swarms never improve on their start batches,
+    so its score spread is the null control's, twice the allowance), the new start rule with the
+    polish meets it in all 30. The seeds are a triple where the old rule's failure has a margin in
+    both of the rule's parts, so the precondition does not rest on the last digits of a swarm.
 
     Known-bad (the precondition): the old start rule, without the polish, fails. Its best scores
-    24.00, 27.82 and 28.01 spread 4.01 against the allowed 2 + 0.05 x 24.00 = 3.20 (1.25 times),
-    and three parameters' best values spread beyond their 68% widths, the worst (p1, on the ridge)
-    1.47 times; the test asserts both by at least 1.2 times. Known-good: the new start rule with the
-    polish meets it, every swarm's polished best at the minimum's score 21 within 1e-9 (score
+    24.00, 27.82 and 28.01, its start batches' too, spread 4.01 against the allowed 0.5 x 4.01
+    (twice), and three parameters' best values spread beyond their 68% widths, the worst (p1, on
+    the ridge) 1.47 times; the test asserts both by at least 1.2 times. Known-good: the new start
+    rule with the polish meets it, every swarm's polished best at the minimum's score 21 within
+    1e-9 (score
     spread under a hundredth of the allowance, every parameter's under a hundredth of its width),
     and the polish alone (:func:`mimic_bench.polish.run`), from each of the old rule's three bests,
     reaches it within 1e-9 too, within :data:`MAX_RUNS`: the minimum's score is ``|e|^2 = 21`` by

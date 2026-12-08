@@ -23,8 +23,7 @@ from mimic_bench.benchmark_base import (
     DEFAULT_POLISH_MAX_ITERATIONS,
     DEFAULT_POLISH_MAX_RUNS,
     DEFAULT_R_THRESHOLD,
-    DEFAULT_SCORE_FRACTION,
-    DEFAULT_SCORE_MARGIN,
+    DEFAULT_SCORE_NULL_FRACTION,
     DEFAULT_SEEDS,
     DEFAULT_WIDTH_THRESHOLD,
     MAX_GENERATIONS,
@@ -339,8 +338,6 @@ def _run_benchmark(args: argparse.Namespace) -> int:
             polish_max_iterations=args.polish_max_iterations,
             polish_max_runs=args.polish_max_runs,
             workers=args.workers,
-            score_margin=args.score_margin,
-            score_fraction=args.score_fraction,
             width_threshold=args.width_threshold,
             r_threshold=args.r_threshold,
             score_null_fraction=args.score_null_fraction,
@@ -884,17 +881,12 @@ def build_parser() -> argparse.ArgumentParser:
     )
     bench.add_argument("--workers", type=_count(1), default=8, help="runs at once (default 8)")
     bench.add_argument(
-        "--score-margin",
+        "--score-null-fraction",
         type=float,
-        default=DEFAULT_SCORE_MARGIN,
-        help=f"the best scores agree within margin + fraction x the lowest (default "
-        f"{DEFAULT_SCORE_MARGIN:g})",
-    )
-    bench.add_argument(
-        "--score-fraction",
-        type=float,
-        default=DEFAULT_SCORE_FRACTION,
-        help=f"see --score-margin (default {DEFAULT_SCORE_FRACTION:g})",
+        default=DEFAULT_SCORE_NULL_FRACTION,
+        help="the best scores agree when their spread is at most this fraction, in (0, 1], of "
+        "the spread of the searches' start-batch best scores (default "
+        f"{DEFAULT_SCORE_NULL_FRACTION:g})",
     )
     bench.add_argument(
         "--width-threshold",
@@ -908,13 +900,6 @@ def build_parser() -> argparse.ArgumentParser:
         type=float,
         default=DEFAULT_R_THRESHOLD,
         help=f"a parameter is degenerate above this |r| (default {DEFAULT_R_THRESHOLD:g})",
-    )
-    bench.add_argument(
-        "--score-null-fraction",
-        type=float,
-        help="judge the best scores by the relative rule instead of --score-margin and "
-        "--score-fraction: they agree when their spread is at most this fraction, in (0, 1], of "
-        "the spread of the searches' start-batch best scores (default: the absolute rule)",
     )
     _add_allow_unvalidated(bench)
     bench.set_defaults(handler=_run_benchmark)

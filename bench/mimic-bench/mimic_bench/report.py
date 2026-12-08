@@ -1332,13 +1332,19 @@ def _benchmark_section(w: Writer, inputs: Inputs, figures: list[str]) -> None:
             "",
         )
     agreement = document["agreement"]
+    # A benchmark written under the absolute score rule records its margin and fraction instead.
+    relative = "score_null_fraction" in agreement
+    rule = (
+        f"{w.n(agreement['score_null_fraction'], 'benchmark')} x the start-batch bests' spread"
+        if relative
+        else f"margin {w.n(agreement['score_margin'], 'benchmark')} + fraction "
+        f"{w.n(agreement['score_fraction'], 'benchmark')} x the lowest"
+    )
     w.add(
         "Agreement: best scores "
         + ", ".join(w.n(v, "benchmark") for v in agreement["best_scores"])
         + f"; spread {w.n(agreement['spread'], 'benchmark')} against "
-        f"{w.n(agreement['allowed'], 'benchmark')} (margin "
-        f"{w.n(agreement['score_margin'], 'benchmark')} + fraction "
-        f"{w.n(agreement['score_fraction'], 'benchmark')} x the lowest): the scores agree "
+        f"{w.n(agreement['allowed'], 'benchmark')} ({rule}): the scores agree "
         f"{w.flag(agreement, 'scores_agree')}.",
         "",
     )
@@ -1349,12 +1355,18 @@ def _benchmark_section(w: Writer, inputs: Inputs, figures: list[str]) -> None:
         best_scores = _records(null["best_scores"], null.where("best_scores"))
         differ = _records(verdict["differ"], verdict.where("differ"))
         reason = verdict["vacuous_reason"]
+        what, judged = "each search's start-batch best", ""
+        if not relative:
+            what = f"the same rule on {what}"
+            judged = (
+                f" against {w.n(null['allowed'], 'benchmark')}: the null's scores agree "
+                f"{w.flag(null, 'scores_agree')}"
+            )
         w.add(
-            "Null control (the same rule on each search's start-batch best): best scores "
+            f"Null control ({what}): best scores "
             + ", ".join(w.n(v, "benchmark") for v in best_scores)
-            + f"; spread {w.n(null['spread'], 'benchmark')} against "
-            f"{w.n(null['allowed'], 'benchmark')}: the null's scores agree "
-            f"{w.flag(null, 'scores_agree')}. Verdict: the searches {_code(verdict['searches'])}"
+            + f"; spread {w.n(null['spread'], 'benchmark')}{judged}. Verdict: the searches "
+            f"{_code(verdict['searches'])}"
             + (f" in {', '.join(_code(name) for name in differ)}" if differ else "")
             + f"; vacuous {w.flag(verdict, 'vacuous')}"
             + (f" ({reason})." if reason else "."),

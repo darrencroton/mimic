@@ -189,10 +189,8 @@ class TestBenchmarkCommand(BenchmarkCase):
         self.assertEqual(
             (settings["seeds"], settings["size"], settings["generations"]), ([1, 2, 3], 3, 2)
         )
-        self.assertEqual(
-            {k: settings[k] for k in ("score_margin", "score_fraction")},
-            {"score_margin": 2.0, "score_fraction": 0.05},
-        )
+        self.assertEqual(settings["score_null_fraction"], 0.5)
+        self.assertNotIn("score_margin", settings)
         self.assertEqual(path.parent.name, f"{self.fit.identity}-{settings['settings_sha256_12']}")
         self.assertEqual([s["seed"] for s in document["swarms"]], [1, 2, 3])
         self.assertEqual(document["failed_runs"]["count"], 0)
@@ -208,8 +206,11 @@ class TestBenchmarkCommand(BenchmarkCase):
         self.assertEqual((verdict["vacuous"], verdict["best"]), (agreed["vacuous"], best["label"]))
         # The scores' spread over the null's, from the recorded scores.
         scores, null_scores = agreed["best_scores"], agreed["null"]["best_scores"]
-        ratio = (max(scores) - min(scores)) / (max(null_scores) - min(null_scores))
+        null_spread = max(null_scores) - min(null_scores)
+        ratio = (max(scores) - min(scores)) / null_spread
         self.assertAlmostEqual(agreed["tightening"]["scores"], ratio, places=12)
+        self.assertAlmostEqual(agreed["allowed"], 0.5 * null_spread, places=12)
+        self.assertEqual(agreed["scores_agree"], ratio <= 0.5)
         self.assertIn(f"{ratio:.3g} of the null's spread", out)
         # The best against the region's box, worked from the recorded box and unit coordinates.
         outside = {}
@@ -226,7 +227,11 @@ class TestBenchmarkCommand(BenchmarkCase):
         expected = (
             f"benchmark verdict: searches {verdict['searches']}"
             + (f" in {', '.join(verdict['differ'])}" if verdict["differ"] else "")
-            + (f"; vacuous: {verdict['vacuous_reason']}" if verdict["vacuous"] else "")
+            + (
+                f"; vacuous: {verdict['vacuous_reason']}, only the scores are judged"
+                if verdict["vacuous"]
+                else ""
+            )
             + f"; best run: {best['label']}"
         )
         self.assertEqual([l for l in out.splitlines() if "benchmark verdict:" in l], [expected])
@@ -451,7 +456,7 @@ class TestBenchmarkCommand(BenchmarkCase):
                 (1, 2, 3),
                 3,
                 2,
-                {"score_margin": 2.0},
+                {"score_null_fraction": 0.5},
                 {"executable_sha256": "c" * 64},
                 searches_module.search_settings(starts, 1.0),
                 searches_module.polish_settings(40, runs),
@@ -467,7 +472,7 @@ class TestBenchmarkCommand(BenchmarkCase):
                     (1, 2, 3),
                     3,
                     2,
-                    {"score_margin": 2.0},
+                    {"score_null_fraction": 0.5},
                     {"executable_sha256": "c" * 64},
                     searches_module.search_settings(3, 1.0),
                     searches_module.polish_settings(40, 240),
@@ -548,30 +553,6 @@ class TestBenchmarkCommand(BenchmarkCase):
                 self.assertEqual(run_searches.called, searched)
                 self.assertEqual(path.read_bytes(), altered)
 
-    def test_the_relative_rule_is_a_setting_of_its_own_benchmark(self):
-        """``--score-null-fraction 0.5`` writes another directory beside the absolute rule's, whose
-        settings and agreement record the fraction and whose allowance is half the start-batch
-        bests' spread; the absolute rule's records none. 0 and 1.5 are refused (exit 1)."""
-        self.assertEqual(self.main(*self.SMALL)[0], 0)
-        [absolute] = self.benchmark_files()
-        status, out, err = self.main(*self.SMALL, "--score-null-fraction", "0.5")
-        self.assertEqual(status, 0, err + out)
-        [relative] = [path for path in self.benchmark_files() if path != absolute]
-        self.assertNotIn("score_null_fraction", json.loads(absolute.read_text())["settings"])
-        document = json.loads(relative.read_text())
-        self.assertEqual(document["settings"]["score_null_fraction"], 0.5)
-        agreed = document["agreement"]
-        null_scores = agreed["null"]["best_scores"]
-        self.assertEqual(agreed["score_null_fraction"], 0.5)
-        self.assertAlmostEqual(
-            agreed["allowed"], 0.5 * (max(null_scores) - min(null_scores)), places=12
-        )
-        for value in ("0", "1.5"):
-            with self.subTest(value=value):
-                status, _, err = self.main(*self.SMALL, "--score-null-fraction", value)
-                self.assertEqual(status, 1, err)
-                self.assertIn("--score-null-fraction", err)
-
     def test_two_benchmarks_with_other_settings_store_disjoint_sets(self):
         """The same seeds with another size store other sets (the swarm hash covers the
         settings); both run. The hash of a known document is worked out here too."""
@@ -638,8 +619,8 @@ class TestBenchmarkCommand(BenchmarkCase):
     def test_an_unconverged_posterior_is_recorded_not_refused_and_a_disagreement_exits_0(self):
         """A posterior short of its draws and of Alpha's and Gamma's convergence (Gamma's entry as
         an older posterior wrote it, without ``kinds``, recorded as null): the benchmark runs,
-        records them and prints the not-converged line. With both thresholds zero the searches'
-        scores differ, a verdict of disagreement, and the exit status is still 0."""
+        records them and prints the not-converged line. With a score null fraction of 1e-12 the
+        searches' scores differ, a verdict of disagreement, and the exit status is still 0."""
 
         def unconverged(document):
             document["convergence"] = {
@@ -653,7 +634,7 @@ class TestBenchmarkCommand(BenchmarkCase):
 
         directory = self.rewrite_posterior("unconverged", unconverged)
         status, out, err = self.main(
-            *self.SMALL, "--score-margin", "0", "--score-fraction", "0", region=directory
+            *self.SMALL, "--score-null-fraction", "1e-12", region=directory
         )
         self.assertEqual(status, 0, err + out)
         [path] = self.benchmark_files()
@@ -676,8 +657,7 @@ class TestBenchmarkCommand(BenchmarkCase):
             self.assertIn(text, line[0])
         self.assertEqual(document["verdict"]["searches"], "disagree")
         self.assertEqual(document["agreement"]["agree"], False)
-        null = document["agreement"]["null"]
-        self.assertEqual((null["score_margin"], null["score_fraction"], null["allowed"]), (0, 0, 0))
+        self.assertEqual(document["agreement"]["score_null_fraction"], 1e-12)
 
     def test_known_bad_a_rerun_after_failures_reuses_them_and_reproduces_the_benchmark(self):
         """The fake Mimic fails only the second round's runs (the three searches'
@@ -943,8 +923,8 @@ class TestBenchmarkCommand(BenchmarkCase):
         emulator, altered draws, two seeds, 100 generations, and each search setting out of range
         (--starts 0 or -1; a --start-separation of 0, -1, nan or inf; --polish-max-iterations 0
         or 50, above the 49 whose 1 + 2N = 99 batches keep two-digit -pNN names;
-        --polish-max-runs 0) are refused (exit 1) before any set is stored or run; a --starts that
-        is not an integer is a usage mistake (exit 2)."""
+        --polish-max-runs 0; a --score-null-fraction of 0 or 1.5) are refused (exit 1) before any
+        set is stored or run; a --starts that is not an integer is a usage mistake (exit 2)."""
         cases = []
         for missing in ("posterior.json", "posterior-draws.npz"):
             directory = write_region_directory(
@@ -983,6 +963,7 @@ class TestBenchmarkCommand(BenchmarkCase):
             ("--start-separation", ("0", "-1", "nan", "inf")),
             ("--polish-max-iterations", ("0", "50")),
             ("--polish-max-runs", ("0",)),
+            ("--score-null-fraction", ("0", "1.5")),
         ):
             for value in values:
                 cases.append(((flag, value), self.region, f"{flag}.*{value}"))

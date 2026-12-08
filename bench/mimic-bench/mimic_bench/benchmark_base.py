@@ -49,9 +49,9 @@ DEFAULT_SEEDS = (1, 2, 3)
 SEED_MAX = 9_999_999_999
 """The largest search seed (ten digits, so a set name stays within the store's pattern)."""
 
-DEFAULT_SCORE_MARGIN = 2.0
-DEFAULT_SCORE_FRACTION = 0.05
-"""The score thresholds of the agreement (:mod:`mimic_bench.agreement`)."""
+DEFAULT_SCORE_NULL_FRACTION = 0.5
+"""The agreement's score threshold (:mod:`mimic_bench.agreement`): the searches' best scores may
+spread at most this fraction of their start-batch bests' spread."""
 
 DEFAULT_WIDTH_THRESHOLD = 0.70
 DEFAULT_R_THRESHOLD = 0.5

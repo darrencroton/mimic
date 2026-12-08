@@ -416,7 +416,8 @@ class TestKnownGood(ReportCase):
         agreement = document["agreement"]
         self.assertEqual(document["constrained"], [])
         self.assertIn(
-            f"x the lowest): the scores agree {'yes' if agreement['scores_agree'] else 'no'}.",
+            "x the start-batch bests' spread): the scores agree "
+            f"{'yes' if agreement['scores_agree'] else 'no'}.",
             self.markdown,
         )
         self.assertIn(
@@ -883,14 +884,21 @@ class TestRefusals(ReportCase):
                     self.assertIn(f"`{names[0]}` (lower), `{names[1]}` (upper)", lines[0])
 
     def test_the_null_control_and_verdict_are_printed_only_when_the_benchmark_records_them(self):
-        """A benchmark of the previous layout (no ``verdict``, ``agreement.null`` or
+        """A benchmark of the earliest layout (no ``verdict``, ``agreement.null`` or
         ``posterior.convergence``) prints no null-control paragraph; a current one prints the
-        null's best scores, whether its scores agree, the verdict and the vacuous flag."""
+        null's best scores and spread, the scores' rule, the verdict and the vacuous flag; one
+        written under the absolute score rule (a margin and fraction, a null judged by them)
+        prints that rule and whether the null's scores agreed, as recorded."""
         document = self.json_of(self.benchmark)
         null, verdict = document["agreement"]["null"], document["verdict"]
         scores = ", ".join(cell(score, "benchmark") for score in null["best_scores"])
-        paragraphs = {}
-        for label in ("current", "previous"):
+        paragraphs, agreements = {}, {}
+        for label in ("current", "absolute", "previous"):
+            if label == "absolute":
+                agreement = document["agreement"]
+                del agreement["score_null_fraction"]
+                agreement.update(score_margin=2.0, score_fraction=0.05)
+                agreement["null"].update(allowed=2.5, scores_agree=False)
             if label == "previous":
                 del document["verdict"], document["agreement"]["null"]
                 del document["agreement"]["vacuous"], document["posterior"]["convergence"]
@@ -903,12 +911,17 @@ class TestRefusals(ReportCase):
             self.assertEqual(status, 0, err)
             lines = (out / "report.md").read_text().splitlines()
             paragraphs[label] = [line for line in lines if line.startswith("Null control")]
+            [agreements[label]] = [line for line in lines if line.startswith("Agreement: ")]
         self.assertEqual(paragraphs["previous"], [])
-        [line] = paragraphs["current"]
-        self.assertIn(f"best scores {scores}; spread", line)
-        self.assertIn(f"the null's scores agree {'yes' if null['scores_agree'] else 'no'}", line)
-        self.assertIn(f"the searches `{verdict['searches']}`", line)
-        self.assertIn(f"vacuous {'yes' if verdict['vacuous'] else 'no'}", line)
+        for label in ("current", "absolute"):
+            [line] = paragraphs[label]
+            self.assertIn(f"best scores {scores}; spread", line)
+            self.assertIn(f"the searches `{verdict['searches']}`", line)
+            self.assertIn(f"vacuous {'yes' if verdict['vacuous'] else 'no'}", line)
+        self.assertNotIn("the null's scores agree", paragraphs["current"][0])
+        self.assertIn("x the start-batch bests' spread", agreements["current"])
+        self.assertIn("the null's scores agree no", paragraphs["absolute"][0])
+        self.assertIn("x the lowest", agreements["absolute"])
 
     def test_known_bad_a_null_on_face_is_refused(self):
         """A stored ``best.on_face`` that is not an object of lower, upper or null is refused,

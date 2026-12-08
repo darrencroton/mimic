@@ -378,7 +378,8 @@ class TestCheckCommand(CheckCase):
         paths from another exits 0 both times and leaves check.json byte-unchanged (the paths are
         recorded resolved). A written file whose recorded paths differ from this run's (the same
         files, identified by their SHA-256, recorded elsewhere) is the same check: unchanged, not
-        rewritten."""
+        rewritten. So is a rerun after a comment is added to the check file (its identity holds
+        its meaning)."""
         here = Path.cwd()
         self.addCleanup(os.chdir, here)
         os.chdir(self.spec_path.parent)
@@ -403,6 +404,11 @@ class TestCheckCommand(CheckCase):
         document["check_definition"]["source"] = "relative/check.yaml"
         path.write_text(json.dumps(document, indent=2) + "\n")
         recorded = path.read_bytes()
+        status, out, err = self.main("--run", self.key)
+        self.assertEqual(status, 0, err)
+        self.assertIn("unchanged", out)
+        self.assertEqual(path.read_bytes(), recorded)
+        self.check_path.write_text(self.check_path.read_text() + "# a comment\n")
         status, out, err = self.main("--run", self.key)
         self.assertEqual(status, 0, err)
         self.assertIn("unchanged", out)

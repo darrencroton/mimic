@@ -20,8 +20,9 @@ content is deterministic in what the comparison rests on (the spec file's SHA-25
 identity, the check definition's file, SHA-256 and identity, the run key, the scoring code's SHA-256
 and the thresholds) and does not record how the run was named, so the same check of the same run
 gives the same bytes either way. ``checks/`` is outside the store's manifest. A written file is
-never replaced: a rerun whose document equals it but for the path fields (:data:`CHECK_PATH_FIELDS`)
-writes nothing, and any other difference is refused, naming the fields.
+never replaced: a rerun whose document equals it but for :data:`CHECK_UNCOMPARED_FIELDS` (the paths
+and the check definition file's SHA-256) writes nothing, and any other difference is refused,
+naming the fields.
 """
 
 from __future__ import annotations
@@ -30,7 +31,7 @@ import json
 import math
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Callable, Mapping
+from typing import Any, Callable
 
 from mimic_bench.benchmark_base import (
     CHECK_JSON,
@@ -42,6 +43,7 @@ from mimic_bench.benchmark_base import (
     FORMAT_VERSION,
     RUN_KEY_PATTERN,
     BenchmarkError,
+    differences,
     file_sha256,
     number,
     read_benchmark_file,
@@ -337,35 +339,14 @@ def check_document(
     }
 
 
-CHECK_PATH_FIELDS = (("spec", "source"), ("check_definition", "source"))
-"""The fields of ``check.json`` that spell a file's path, which a rerun may spell differently; the
-file's SHA-256 beside each identifies it."""
-
-
-def _without_paths(document: Any) -> Any:
-    """``document`` with the :data:`CHECK_PATH_FIELDS` removed (a copy; anything that is not a
-    ``check.json`` mapping is returned as it is)."""
-    if not isinstance(document, dict):
-        return document
-    stripped = dict(document)
-    for section, field in CHECK_PATH_FIELDS:
-        if isinstance(stripped.get(section), dict):
-            stripped[section] = {k: v for k, v in stripped[section].items() if k != field}
-    return stripped
-
-
-def _check_differences(existing: bytes, document: Mapping[str, Any]) -> list[str]:
-    """The top-level fields in which a written ``check.json`` differs from ``document``, the
-    path fields (:data:`CHECK_PATH_FIELDS`) ignored: empty when the check is the same one, its
-    paths perhaps spelled otherwise; ``["the whole file (not JSON)"]`` when it does not parse."""
-    try:
-        written = json.loads(existing.decode("utf-8"))
-    except (UnicodeDecodeError, ValueError):
-        return ["the whole file (not JSON)"]
-    old, new = _without_paths(written), _without_paths(json.loads(json.dumps(document)))
-    if not isinstance(old, dict):
-        return ["the whole file (not a JSON object)"]
-    return sorted(key for key in set(old) | set(new) if old.get(key) != new.get(key))
+CHECK_UNCOMPARED_FIELDS = (
+    ("spec", "source"),
+    ("check_definition", "source"),
+    ("check_definition", "sha256"),
+)
+"""The fields of ``check.json`` a rerun is compared without: the paths, which a rerun may spell
+differently (the file's SHA-256 beside the spec's identifies it), and the check definition file's
+SHA-256, whose meaning the check identity holds."""
 
 
 def check_command(
@@ -445,7 +426,7 @@ def check_command(
     path = directory / CHECK_JSON
     with StoreLock(store):
         if path.exists():
-            differing = _check_differences(read_bytes(path), document)
+            differing = differences(read_bytes(path), document, CHECK_UNCOMPARED_FIELDS)
             if differing:
                 raise BenchmarkError(
                     f"{path} already holds a check of other content (it differs in "

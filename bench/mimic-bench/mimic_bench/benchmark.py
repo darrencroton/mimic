@@ -71,7 +71,7 @@ from typing import Any, Callable, Mapping, Sequence
 
 import numpy as np
 import scipy
-from mimic_bench.agreement import Agreement, agreement, null_agreement, tightening
+from mimic_bench.agreement import Agreement, agreement, tightening
 from mimic_bench.benchmark_base import (
     AGREEMENT_LEVEL,
     BENCHMARK_FORMAT_VERSION,
@@ -80,8 +80,7 @@ from mimic_bench.benchmark_base import (
     DEFAULT_POLISH_MAX_ITERATIONS,
     DEFAULT_POLISH_MAX_RUNS,
     DEFAULT_R_THRESHOLD,
-    DEFAULT_SCORE_FRACTION,
-    DEFAULT_SCORE_MARGIN,
+    DEFAULT_SCORE_NULL_FRACTION,
     DEFAULT_SEEDS,
     DEFAULT_WIDTH_THRESHOLD,
     LOCKSTEP,
@@ -301,30 +300,20 @@ def settings_hash(
 
 
 def check_thresholds(
-    score_margin: Any,
-    score_fraction: Any,
-    width_threshold: Any,
-    r_threshold: Any,
-    score_null_fraction: Any = None,
+    score_null_fraction: Any, width_threshold: Any, r_threshold: Any
 ) -> dict[str, float]:
-    """The thresholds, each a finite number: the margin and fraction at least 0, the width
-    threshold and the relative rule's fraction in (0, 1], the ``|r|`` threshold in [0, 1]. The
-    relative rule's fraction is a threshold only when given, so a benchmark under the absolute rule
-    keeps its settings hash.
+    """The thresholds, each a finite number: the score's null fraction and the width threshold in
+    (0, 1], the ``|r|`` threshold in [0, 1].
 
     Raises:
         BenchmarkError: As described.
     """
     checked = {}
-    rows = [
-        ("score_margin", score_margin, 0.0, math.inf, False),
-        ("score_fraction", score_fraction, 0.0, math.inf, False),
+    for name, value, low, high, open_low in (
+        ("score_null_fraction", score_null_fraction, 0.0, 1.0, True),
         ("width_threshold", width_threshold, 0.0, 1.0, True),
         ("r_threshold", r_threshold, 0.0, 1.0, False),
-    ]
-    if score_null_fraction is not None:
-        rows.append(("score_null_fraction", score_null_fraction, 0.0, 1.0, True))
-    for name, value, low, high, open_low in rows:
+    ):
         ok = not isinstance(value, bool) and isinstance(value, (int, float))
         ok = ok and math.isfinite(value) and value <= high
         ok = ok and (value > low if open_low else value >= low)
@@ -378,18 +367,13 @@ def canonical_spelling(path: Path, store: Path) -> str:
 
 
 def benchmark_verdict(
-    agreed: Agreement, null: Agreement, constrained: Sequence[str], label: str | None
+    agreed: Agreement, constrained: Sequence[str], label: str | None
 ) -> dict[str, Any]:
     """The ``verdict`` of ``benchmark.json``: whether the searches agree and what differs, and
-    whether an agreeing gate is vacuous. It is vacuous when no parameter is constrained (only the
-    scores are judged) or the null control agrees (the start batches already agree), and a gate that
-    does not agree is never vacuous. ``label`` is the best run's, or None when no run has a
-    score."""
-    reason = None
-    if agreed.agree and not constrained:
-        reason = "no parameter constrained"
-    elif agreed.agree and null.agree:
-        reason = "null control agrees"
+    whether an agreeing gate is vacuous, which it is only when no parameter is constrained, so
+    only the scores are judged (a gate that does not agree is never vacuous). ``label`` is the
+    best run's, or None when no run has a score."""
+    reason = "no parameter constrained" if agreed.agree and not constrained else None
     return {
         "searches": "agree" if agreed.agree else "disagree",
         "differ": ([] if agreed.scores_agree else ["scores"])
@@ -403,7 +387,11 @@ def benchmark_verdict(
 def verdict_line(verdict: Mapping[str, Any]) -> str:
     """The printed ``benchmark verdict:`` line for a ``verdict``."""
     differing = f" in {', '.join(verdict['differ'])}" if verdict["differ"] else ""
-    vacuous = f"; vacuous: {verdict['vacuous_reason']}" if verdict["vacuous"] else ""
+    vacuous = (
+        f"; vacuous: {verdict['vacuous_reason']}, only the scores are judged"
+        if verdict["vacuous"]
+        else ""
+    )
     label = f"best run: {verdict['best']}" if verdict["best"] else "no run has a score"
     return f"benchmark verdict: searches {verdict['searches']}{differing}{vacuous}; {label}"
 
@@ -533,16 +521,13 @@ def benchmark_document(
     best_score: Score | None,
     best_consistency: Consistency | None,
     agreed: Agreement,
-    null: Agreement,
 ) -> dict[str, Any]:
-    """``benchmark.json``'s content: ``benchmark.head``, then the searches' outcome; ``null`` is
-    the agreement of the searches' start-batch bests
-    (:func:`mimic_bench.agreement.null_agreement`)."""
+    """``benchmark.json``'s content: ``benchmark.head``, then the searches' outcome."""
     names = benchmark.region.names
     failed = [point for swarm in swarms for point in swarm.failed]
     constrained = [entry.name for entry in benchmark.classes if entry.constrained]
     verdict = benchmark_verdict(
-        agreed, null, constrained, None if best_consistency is None else best_consistency.label
+        agreed, constrained, None if best_consistency is None else best_consistency.label
     )
     return {
         **benchmark.head,
@@ -559,9 +544,8 @@ def benchmark_document(
         "constrained": constrained,
         "agreement": {
             **agreed.as_json(),
-            "null": null.as_json(),
             "vacuous": verdict["vacuous"],
-            "tightening": tightening(agreed, null),
+            "tightening": tightening(agreed),
         },
         "verdict": verdict,
         "failed_runs": {
@@ -592,11 +576,9 @@ def benchmark_command(
     polish_max_runs: int = DEFAULT_POLISH_MAX_RUNS,
     workers: int = 8,
     timeout_s: float = RUN_TIMEOUT_S,
-    score_margin: float = DEFAULT_SCORE_MARGIN,
-    score_fraction: float = DEFAULT_SCORE_FRACTION,
+    score_null_fraction: float = DEFAULT_SCORE_NULL_FRACTION,
     width_threshold: float = DEFAULT_WIDTH_THRESHOLD,
     r_threshold: float = DEFAULT_R_THRESHOLD,
-    score_null_fraction: float | None = None,
     schedule: str = LOCKSTEP,
     allow_unvalidated: bool = False,
     report: Callable[[str], None] = print,
@@ -636,9 +618,7 @@ def benchmark_command(
     seeds = check_seeds(seeds)
     check_swarm_settings(0, 1 if size is None else size, generations)
     check_search_settings(starts, start_separation, polish_max_iterations, polish_max_runs)
-    thresholds = check_thresholds(
-        score_margin, score_fraction, width_threshold, r_threshold, score_null_fraction
-    )
+    thresholds = check_thresholds(score_null_fraction, width_threshold, r_threshold)
     spec = load_calibration_spec(Path(spec_path), Path(repo_root))
     fit = load_fit_definition(Path(fit_path), spec)
     store = spec.store
@@ -779,13 +759,9 @@ def _finish(benchmark: _Benchmark, ran, report) -> list[str]:
         best_score = score(fit, columns)
         best_consistency = consistency(fit, columns)
     constrained = [entry.name for entry in benchmark.classes if entry.constrained]
-    margins = {key: benchmark.thresholds[key] for key in ("score_margin", "score_fraction")}
-    margins["score_null_fraction"] = benchmark.thresholds.get("score_null_fraction")
-    agreed = agreement(swarms, benchmark.summary, constrained, **margins)
-    null = null_agreement(swarms, benchmark.summary, constrained, **margins)
-    document = benchmark_document(
-        benchmark, swarms, best, best_score, best_consistency, agreed, null
-    )
+    fraction = benchmark.thresholds["score_null_fraction"]
+    agreed = agreement(swarms, benchmark.summary, constrained, score_null_fraction=fraction)
+    document = benchmark_document(benchmark, swarms, best, best_score, best_consistency, agreed)
     data = (json.dumps(document, indent=2, allow_nan=False) + "\n").encode("utf-8")
     written = False
     try:
@@ -887,12 +863,11 @@ def _report(
     def of_null(ratio: float | None) -> str:
         return "" if ratio is None else f"; {ratio:.3g} of the null's spread"
 
-    rule = f"{agreed.score_margin:g} + {agreed.score_fraction:g} x {agreed.lowest:.6g}"
-    if agreed.score_null_fraction is not None:
-        rule = f"{agreed.score_null_fraction:g} x the null's spread"
     report(
         f"agreement: best scores spread {agreed.spread:.4g} against {agreed.allowed:.4g} "
-        f"({rule}): {'agree' if agreed.scores_agree else 'differ'}{of_null(tight['scores'])}"
+        f"({agreed.score_null_fraction:g} x the start-batch bests' spread "
+        f"{agreed.null.spread:.4g}): {'agree' if agreed.scores_agree else 'differ'}"
+        f"{of_null(tight['scores'])}"
     )
     for entry in agreed.parameters:
         report(

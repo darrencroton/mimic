@@ -834,18 +834,27 @@ def _agreement_lines(side: str, block: Mapping[str, Any]) -> list[str]:
         values = got("best_scores", source)
         return ", ".join(_cell(v) for v in values) if isinstance(values, list) else _cell(values)
 
+    # A benchmark written under the absolute score rule records its margin and fraction instead.
+    relative = "score_null_fraction" in block
+    rule = (
+        f"{_cell(got('score_null_fraction'))} x the start-batch bests' spread"
+        if relative
+        else f"margin {_cell(got('score_margin'))} + fraction {_cell(got('score_fraction'))} x "
+        f"the lowest {_cell(got('lowest'))}"
+    )
     line = (
         f"Side {side.upper()} agreement: best scores {scores(block)}; spread "
-        f"{_cell(got('spread'))} against {_cell(got('allowed'))} (margin "
-        f"{_cell(got('score_margin'))} + fraction {_cell(got('score_fraction'))} x the lowest "
-        f"{_cell(got('lowest'))}); scores agree {_cell(got('scores_agree'))}; agree "
-        f"{_cell(got('agree'))}; vacuous {_cell(got('vacuous'))}."
+        f"{_cell(got('spread'))} against {_cell(got('allowed'))} ({rule}); scores agree "
+        f"{_cell(got('scores_agree'))}; agree {_cell(got('agree'))}; vacuous "
+        f"{_cell(got('vacuous'))}."
     )
     null = block.get("null")
     if isinstance(null, Mapping):
+        line += f" Null control: best scores {scores(null)}; spread {_cell(got('spread', null))}"
         line += (
-            f" Null control: best scores {scores(null)}; spread {_cell(got('spread', null))} "
-            f"against {_cell(got('allowed', null))}; scores agree "
+            "."
+            if relative
+            else f" against {_cell(got('allowed', null))}; scores agree "
             f"{_cell(got('scores_agree', null))}."
         )
     parameters = block.get("parameters", [])
