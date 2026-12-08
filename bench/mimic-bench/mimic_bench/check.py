@@ -54,10 +54,9 @@ from mimic_bench.fit_definition import (
     TWO_SIDED,
     CheckDefinition,
     load_check_definition,
-    sided,
 )
 from mimic_bench.provenance import sha256_bytes
-from mimic_bench.scoring import run_value
+from mimic_bench.scoring import run_value, sided_residual
 from mimic_bench.store import EXIT_OK, read_record
 from mimic_bench.store_files import StoreLock, _write_atomic
 from mimic_bench.store_inputs import changed_run_inputs, describe_run_inputs, run_time_inputs
@@ -71,7 +70,8 @@ class CheckedPoint:
     (:func:`mimic_bench.fit_definition.sided`).
 
     Attributes:
-        residual: ``sided(y - z_p) / sqrt(sigma_p^2 + sigma_disc^2 + V)``; NaN without a value.
+        residual: ``sided(y - z_p) / sqrt(sigma_p^2 + sigma_disc^2 + V)``; NaN without a value
+            (:func:`mimic_bench.scoring.sided_residual`).
         chi2: ``residual^2``; ``+inf`` without a value.
     """
 
@@ -268,13 +268,9 @@ def check(
         points = []
         for observed in statistic.points:
             value = run_value(columns, floored, index[observed.column.label])
-            if value.has_value:
-                denominator = observed.sigma**2 + statistic.sigma_disc**2 + value.variance
-                difference = float(sided(value.y - observed.value, statistic.sense))
-                residual = difference / math.sqrt(denominator)
-                chi2 = residual**2
-            else:
-                residual, chi2 = math.nan, math.inf
+            denominator = observed.sigma**2 + statistic.sigma_disc**2 + value.variance
+            residual = sided_residual(value, observed.value, statistic.sense, denominator)
+            chi2 = residual**2 if value.has_value else math.inf
             rows = observed.provenance.get("rows")
             points.append(
                 CheckedPoint(

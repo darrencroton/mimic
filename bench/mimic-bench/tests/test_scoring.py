@@ -286,6 +286,27 @@ class TestScore(ScoreCase):
         self.assertGreater(empty.total, filled.total)
         self.assertLess(filled.total, 0.01)
 
+    def test_an_empty_bin_satisfies_an_upper_limit(self):
+        """mf masked at [9, 9.1), target z = -2.1090014, sigma_obs 0.0434294, the reduction
+        recording a volume of 10 Mpc^3: the empty bin's floored value is log10(1 / (10 x 0.1)) = 0,
+        above z. A bin with no objects satisfies an upper limit (residual, chi^2 and I 0, still
+        listed as floored); two-sided it is (0 - z) / sqrt(sigma_obs^2 + LOG10E^2) = 4.83."""
+        run = self.run_of(1, stored(mf_counts=(0, 5, 5)), definition=definition(10.0))
+        for changes in ({"sense": "upper"}, {}):
+            with self.subTest(**changes):
+                fit = self.load_fit(
+                    fit_statistic("mf", TABLE_LINEAR, {"centres": [9.05]}, **changes)
+                )
+                [observed] = fit.observed("mf")
+                expected = (0.0 - observed.value) / math.sqrt(observed.sigma**2 + LOG10E**2)
+                expected = 0.0 if changes else expected
+                result = score(fit, run)
+                self.assertAlmostEqual(result.columns[0].residual, expected, places=9)
+                self.assertAlmostEqual(result.total, expected**2, places=9)
+                self.assertEqual(result.floored, (("mf", "[9, 9.1)"),))
+                self.assertAlmostEqual(consistency(fit, run).I[0], expected, places=9)
+        self.assertAlmostEqual(expected, 4.83, places=2)
+
     def test_known_bad_an_empty_median_bin_scores_inf_and_never_wins(self):
         """The median's transform has no floored value: an empty fitted bin (count 1 below
         min_count 3) has no value, scores +inf, labels the run outside with the column named."""

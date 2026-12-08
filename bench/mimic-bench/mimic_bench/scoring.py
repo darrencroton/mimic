@@ -12,7 +12,9 @@ capability or gives NaN too, the column has *no value*: it contributes ``+inf`` 
 the consistency test, and the run is labelled with the column. So a point that empties a fitted
 column without a floored value never beats one that fills it, and an empty mass-function bin scores
 as a one-galaxy bin: it never beats a filled bin whose value lies nearer the target, but it can
-beat a fuller bin when the target is at or below the one-galaxy level.
+beat a fuller bin when the target is at or below the one-galaxy level. Against an ``upper`` limit a
+floored value is satisfied (residual 0, still listed as floored): it stands for a bin with no
+objects, which cannot exceed an upper limit on their abundance (:func:`sided_residual`).
 
 The score (:func:`score`)::
 
@@ -83,6 +85,19 @@ def run_value(columns: Sequence[Column], floored: Sequence[Column] | None, index
     return RunValue(math.nan, math.nan, False)
 
 
+def sided_residual(value: RunValue, target: float, sense: str, denominator: float) -> float:
+    """A column's standardised residual, ``sided(y - target) / sqrt(denominator)``
+    (:func:`mimic_bench.fit_definition.sided`), or NaN without a value; 0 for a floored value
+    against an ``upper`` limit (the zero-count rule in the module docstring). ``denominator`` is
+    the sum of the column's variances, added by the caller in its own order, so each caller's
+    numbers keep the bits its stored documents hold."""
+    if not value.has_value:
+        return math.nan
+    if value.floored and sense == "upper":
+        return 0.0
+    return float(sided(value.y - target, sense)) / math.sqrt(denominator)
+
+
 def _require_masked(fit: FitDefinition) -> None:
     """Refuse a fit definition with no masked column (nothing to score or judge).
 
@@ -111,7 +126,8 @@ class ScoredColumn:
     sigma, ``sense`` the statistic's (:func:`mimic_bench.fit_definition.sided`).
 
     Attributes:
-        residual: ``sided(y - z) / sqrt(sigma_obs^2 + sigma_disc^2 + V)``; NaN without a value.
+        residual: ``sided(y - z) / sqrt(sigma_obs^2 + sigma_disc^2 + V)``; NaN without a value
+            (:func:`sided_residual`).
         chi2: ``weight x residual^2``; ``+inf`` without a value.
     """
 
@@ -273,10 +289,9 @@ def _unmasked(fit: FitDefinition, run: RunColumns) -> tuple[UnmaskedColumn, ...]
                 continue
             value = run_value(columns, floored, index)
             residual = math.nan
-            if value.has_value and math.isfinite(observed.sigma) and observed.sigma >= 0:
+            if math.isfinite(observed.sigma) and observed.sigma >= 0:
                 denominator = observed.sigma**2 + statistic.sigma_disc**2 + value.variance
-                difference = float(sided(value.y - observed.value, statistic.sense))
-                residual = difference / math.sqrt(denominator)
+                residual = sided_residual(value, observed.value, statistic.sense, denominator)
             result.append(
                 UnmaskedColumn(
                     statistic.name,
@@ -309,13 +324,9 @@ def score(fit: FitDefinition, run_columns: RunColumns) -> Score:
     _require_masked(fit)
     parts = []
     for statistic, observed, value in _masked(fit, run_columns):
-        if value.has_value:
-            denominator = observed.sigma**2 + statistic.sigma_disc**2 + value.variance
-            difference = float(sided(value.y - observed.value, statistic.sense))
-            residual = difference / math.sqrt(denominator)
-            chi2 = statistic.weight * residual**2
-        else:
-            residual, chi2 = math.nan, math.inf
+        denominator = observed.sigma**2 + statistic.sigma_disc**2 + value.variance
+        residual = sided_residual(value, observed.value, statistic.sense, denominator)
+        chi2 = statistic.weight * residual**2 if value.has_value else math.inf
         parts.append(
             ScoredColumn(
                 statistic.name,
@@ -412,8 +423,7 @@ def consistency(fit: FitDefinition, run_columns: RunColumns) -> Consistency:
         names.append(name)
         if value.has_value:
             denominator = value.variance + observed.sigma**2 + statistic.sigma_disc**2
-            difference = float(sided(value.y - observed.value, statistic.sense))
-            values.append(abs(difference) / math.sqrt(denominator))
+            values.append(abs(sided_residual(value, observed.value, statistic.sense, denominator)))
         else:
             values.append(math.inf)
             missing.append(name)
