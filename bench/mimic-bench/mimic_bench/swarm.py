@@ -1,7 +1,7 @@
 """A particle swarm that minimises an objective evaluated one batch per generation.
 
-:func:`minimise` moves ``size`` particles through a box (``bounds``, one ``(low, high)`` per
-dimension; the benchmark's box is a sub-box of the searched parameters' unit cube) by the
+:class:`Swarm` moves ``size`` particles through a box (``bounds``, one ``(low, high)`` per
+dimension; the benchmark's box is the searched parameters' unit cube) by the
 constriction-coefficient update of Clerc and Kennedy (2002)::
 
     v <- w v + c1 r1 (p - x) + c2 r2 (g - x)
@@ -21,43 +21,32 @@ The start batch is the ``starts`` given (one row per particle, clipped to the bo
 velocities follow the start rule (:func:`start_velocities`, version :data:`START_RULE_VERSION`):
 each particle's is half the distance from its start to another particle's start, the other chosen
 uniformly from the rest with the swarm's seeded generator, within the clamp. With one particle the
-velocity is zero; with two, each particle's other is the one other particle, a defined choice that
-draws nothing. The starts the benchmark gives are drawn from a posterior that fills a region of a
-few percent of the box, so a first move scaled to the whole box (half the distance to a point
-drawn uniformly in the box, the SPSO 2006 initialisation this rule replaces) throws the particles
-out of that region. A velocity scaled to the starts' own spread bounds the first move by the
-starts' spread: with every start within ``r`` of a point, no coordinate of the first move exceeds
-``(w + 2 c) r`` (the cognitive term is zero then, every particle's own best being its start, and
-the social term's distance is at most ``2r``). Starts that coincide give each
-other a zero velocity, and a swarm whose starts all coincide never moves. Every generation, the
-start batch first, is
-evaluated as one call ``objective_batch(points) -> scores`` on an array of shape (size,
-dimensions); a NaN score is taken as ``+inf`` (a point without a value never becomes a best), and
-the particles' and the swarm's bests change only on a strictly lower score (the earlier point
-keeps a tie). ``generations`` counts the moves after the start batch: zero evaluates the starts
-only and returns the best of them, so ``size x (generations + 1)`` points are evaluated in all.
+velocity is zero; with two, each particle's other is the one other particle, a choice that draws
+nothing. The benchmark's starts are drawn from a posterior that fills a few percent of the unit
+cube, so a first move scaled to the whole box would throw the particles out of it; a velocity
+scaled to the starts' own spread bounds the first move by it: with every start within ``r`` of a
+point, no coordinate of the first move exceeds ``(w + 2 c) r`` (the cognitive term is zero then,
+every particle's own best being its start, and the social term's distance is at most ``2r``).
+Starts that coincide give each other a zero velocity, and a swarm whose starts all coincide never
+moves.
 
-The random draws come from ``numpy.random.default_rng(seed)``: the same arguments and objective
-give the same history.
+Every generation, the start batch first, is one batch of points of shape (size, dimensions) the
+caller scores, lower better; a NaN score is taken as ``+inf`` (a point without a value never
+becomes a best), and the particles' and the swarm's bests change only on a strictly lower score
+(the earlier point keeps a tie). ``generations`` counts the moves after the start batch: zero
+evaluates the starts only and returns the best of them, so ``size x (generations + 1)`` points are
+evaluated in all.
 
-:class:`Swarm` is the same loop as an ask/tell object (:func:`minimise` drives it): it gives each
-generation's points and is told their scores, so a caller can evaluate the generations itself,
-and the same arguments and scores give the same history, by either.
-
-The benchmark's searches (:mod:`mimic_bench.search`) follow each swarm with trust-region
-regression polishes of several of its points (:class:`mimic_bench.polish.TrustRegionPolish`, on the
-score's weighted residuals), and a search's best is the best of all its evaluations.
-
-Usage:
-    result = minimise(lambda X: np.sum((X - 0.3) ** 2, axis=1), [(0, 1)] * 4, 14, 11, starts, 0)
-    result.best.point, result.best.score
+The random draws come from ``numpy.random.default_rng(seed)``: the same arguments and scores give
+the same history. :class:`Swarm` is an ask/tell object: it gives each generation's points and is
+told their scores, so a caller evaluates the generations itself.
 """
 
 from __future__ import annotations
 
 import math
 from dataclasses import dataclass, field
-from typing import Callable, Sequence
+from typing import Sequence
 
 import numpy as np
 
@@ -85,13 +74,11 @@ class SwarmError(ValueError):
 
 @dataclass(frozen=True)
 class Evaluation:
-    """One evaluated point.
+    """One evaluated point, in the box's coordinates.
 
     Attributes:
-        generation: The batch it was evaluated in (0 for the start batch).
-        particle: The particle's index.
-        point: The point, in the box's coordinates.
-        score: Its score (``+inf`` for a point without a value).
+        generation: The batch it was evaluated in; 0 for the start batch.
+        score: ``+inf`` for a point without a value.
     """
 
     generation: int
@@ -102,14 +89,9 @@ class Evaluation:
 
 @dataclass(frozen=True)
 class SwarmResult:
-    """What :func:`minimise` returns.
-
-    Attributes:
-        history: Every evaluated point, in evaluation order (generation, then particle).
-        best: The point with the lowest score (the first evaluated on a tie).
-        size, generations, seed: The arguments.
-        bounds: The box, one ``(low, high)`` per dimension.
-    """
+    """What :meth:`Swarm.result` returns: the ``history`` of every evaluated point in evaluation
+    order (generation, then particle), the ``best`` (the first evaluated on a tie) and the
+    arguments."""
 
     history: tuple[Evaluation, ...] = field(repr=False)
     best: Evaluation
@@ -140,16 +122,6 @@ def check_bounds(bounds: Sequence[Sequence[float]]) -> np.ndarray:
     if not np.all(np.isfinite(box)) or np.any(box[:, 0] > box[:, 1]):
         raise SwarmError(f"bounds must be finite with low <= high, found {box.tolist()}")
     return box
-
-
-def _scores(objective_batch: Callable[[np.ndarray], Sequence[float]], X: np.ndarray) -> np.ndarray:
-    """The objective's scores of one batch, NaN as ``+inf``."""
-    scores = np.asarray(objective_batch(X.copy()), dtype=np.float64).reshape(-1)
-    if scores.shape != (X.shape[0],):
-        raise SwarmError(
-            f"the objective gave {scores.size} scores for a batch of {X.shape[0]} points"
-        )
-    return np.where(np.isnan(scores), math.inf, scores)
 
 
 def _reflect(X: np.ndarray, V: np.ndarray, low: np.ndarray, high: np.ndarray) -> None:
@@ -190,48 +162,14 @@ def start_velocities(
     return np.clip((X[other] - X) / 2.0, -clamp, clamp)
 
 
-def minimise(
-    objective_batch: Callable[[np.ndarray], Sequence[float]],
-    bounds: Sequence[Sequence[float]],
-    size: int,
-    generations: int,
-    starts: Sequence[Sequence[float]],
-    seed: int,
-) -> SwarmResult:
-    """Minimise ``objective_batch`` over ``bounds`` with a particle swarm (see the module
-    docstring).
-
-    Args:
-        objective_batch: Scores a batch: an array of shape (size, dimensions) to one number per
-            row, lower better; NaN or ``+inf`` for a point without a value.
-        bounds: One ``(low, high)`` per dimension.
-        size: The number of particles, at least 1.
-        generations: The moves after the start batch, at least 0.
-        starts: One start point per particle, inside the box (clipped to it).
-        seed: The seed of the random draws, a non-negative integer.
-
-    Returns:
-        The :class:`SwarmResult`: every evaluated point with its score, and the best.
-
-    Raises:
-        SwarmError: If an argument is refused, or the objective gives the wrong number of scores.
-    """
-    swarm = Swarm(bounds, size, generations, starts, seed)
-    while (X := swarm.ask()) is not None:
-        swarm.tell(_scores(objective_batch, X))
-    return swarm.result()
-
-
 class Swarm:
-    """:func:`minimise`'s loop as an ask/tell object: :meth:`ask` gives the next generation's
-    points (the start batch first) and :meth:`tell` takes their scores, records them, and makes the
-    next move, so a caller can evaluate a generation however it likes (several swarms' generations
-    in one batch of runs, say) and get the history :func:`minimise` gives for the same arguments
-    and scores.
+    """The swarm (module docstring) as an ask/tell object: :meth:`ask` gives the next
+    generation's points (the start batch first) and :meth:`tell` takes their scores, records them,
+    and makes the next move, so a caller can evaluate a generation however it likes.
 
-    The random draws are those of :func:`minimise`, in the same order: the start rule's draws
-    when the object is made, then each move's ``r1`` and ``r2`` when the generation before it is
-    told. No draw is made after the last generation.
+    The random draws are, in order, the start rule's draws when the object is made, then each
+    move's ``r1`` and ``r2`` when the generation before it is told. No draw is made after the last
+    generation.
 
     Usage:
         swarm = Swarm([(0.0, 1.0)] * 4, 14, 11, starts, 0)
@@ -248,7 +186,10 @@ class Swarm:
         starts: Sequence[Sequence[float]],
         seed: int,
     ):
-        """Set up a swarm with :func:`minimise`'s arguments (less the objective).
+        """Set up a swarm of ``size`` particles (at least 1) in ``bounds`` (one ``(low, high)``
+        per dimension), making ``generations`` moves (at least 0) after the start batch
+        ``starts`` (one point per particle, clipped to the box), its draws seeded by ``seed`` (a
+        non-negative integer).
 
         Raises:
             SwarmError: If an argument is refused.
@@ -347,7 +288,7 @@ class Swarm:
         self._V = V
 
     def result(self) -> SwarmResult:
-        """The swarm's result, as :func:`minimise` returns it.
+        """The swarm's result: every evaluated point with its score, and the best.
 
         Raises:
             RuntimeError: If a generation has not been told.

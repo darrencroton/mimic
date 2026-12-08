@@ -51,6 +51,27 @@ The architectural direction is [`docs/VISION.md`](../VISION.md); the conventions
 
 **SAGE26 v1.0.** When SAGE26 tags its v1.0, bring the package up to it: diff SAGE26 at the tag against the commit the package follows (`11b1ae8`), carry each physics change into the owning module with its tests, refresh the baseline, and re-measure agreement with the tooling on `sage26/import-tooling` (comparator against a SAGE26 v1.0 run on mini-Millennium; the alignment set, re-based on the new `main`, for the bit-for-bit check). Record the result under *Claims and limits* and in `models/sage26/README.md`, *Agreement with SAGE26*.
 
+## From the bench programme
+
+**Four items outside the bench (from the calibration campaign's post-campaign review, 2026-12-04; carried here 2026-12-05).** Each is Mimic's, not the bench's; the bench works around them today.
+
+- **Refuse a run-file key that nothing reads, at any level.** Today an unread model parameter is refused; an unread key elsewhere in a run file is not. When this lands, add the campaign's proposed line to `docs/VISION.md` principle 7.
+- **Output field selection.** A calibration run writes every property and the bench reads a handful; a run file should be able to name the fields it writes.
+- **A sub-volume for the horizontal reader.** The horizontal reader reads every snapshot file whatever the range, so a snapshot-scope model (`sham`, `hod`) costs a whole box per bench evaluation.
+- **The plotting engine to expose `observations/` to model packages.** The `sage16` and `sage26` mass-function and mass-density figures find `observations/` four directories above their own file, so a package outside the repository (`ModelPath`) fails the import, and with the figure registry loaded eagerly every figure of that package fails (raised by the automated review of pull request #17).
+
+**Left for a campaign to ask for (post-implementation review, 2026-12-08).** Each was weighed and not built, because one campaign's need does not make a capability general; the campaign that needs one starts here.
+
+- **`adopt --origin`**, to name the origin of a store that has no lineage and records more than one executable.
+- **Prediction over a region with no posterior**, and **a `predict` section inside `report`** (the report takes no `predict` or `compare` output today).
+- **Columns masked by expected count**, and **a general numerics key** beside SubSteps.
+- **Extending a posterior in place.** Not built: the differential-evolution sampler made the default step cap sufficient, and an unconverged region is replaced by a new one with another seed.
+- **Stores shared across platforms**: unshown until the output is shown to be the same.
+- **`plant run` reads the benchmark's and the emulator's printed lines** to find what they wrote, and repeats `region`'s settings-hash rule to find a region directory; a returned path from each command would remove both.
+- **An "unjudged" state for the score agreement** when the searches' start batches already score the same (today equal final scores read `agree` and the tightening is undefined; the manual says so).
+- **Open questions the review could not settle:** whether a noise-free plant is the control that is wanted (it tests displacement of the truth, not coverage), and whether the swarm's generations 2 to 12 earn their runs on the real model.
+- **`MIMIC-EMULATOR-PLAN.md`** met its stated condition for archiving when the instrument reached `main`; it is still in `docs/dev/` because the pathway, the architecture document and two plans link into it.
+
 ## Simulations
 
 **Follow-ups from `uchuu-trees` (closed 2026-11-22; [`UCHUU-TREES-CONVERSION.md`](UCHUU-TREES-CONVERSION.md)).** The defect this section carried is corrected and the data reissued. Left open:

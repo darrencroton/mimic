@@ -60,7 +60,6 @@ SAGE26_FIT = SPECS / "sage26-fit-core.yaml"
 SHAM_SPEC = SPECS / "sham-calibration.yaml"
 SHAM_FIT = SPECS / "sham-fit.yaml"
 EXTENSION = SPECS / "extensions" / "double_schechter.py"
-WORKSPACE_STORES = Path("/Volumes/Scratch/calibration-campaign/workspace/store")
 
 SAGE26_TEMPLATE = REPO_ROOT / "models/sage26/input/sage26_mini-millennium.yaml"
 SHAM_TEMPLATE = REPO_ROOT / "models/sham/input/sham_micro-uchuu-horizontal.yaml"
@@ -242,12 +241,12 @@ class TestSage26Spec(unittest.TestCase):
                 self.assertEqual(mine.target, theirs.target)
                 self.assertEqual(mine.held_back, theirs.held_back)
 
-    def test_small_design_and_a_workspace_store(self):
+    def test_small_design_and_the_stores_directory_name(self):
         design = self.spec.design
         self.assertEqual(
             [(s.name, s.size) for s in design.sets], [("design", 64), ("validation", 32)]
         )
-        self.assertEqual(self.spec.store.parent, WORKSPACE_STORES)
+        self.assertEqual(self.spec.store.name, "sage26-mini-millennium-0-7")
 
     def test_marked_second_package_check(self):
         for path in (SAGE26_SPEC, SAGE26_FIT):
@@ -338,7 +337,7 @@ class TestShamSpec(unittest.TestCase):
         self.assertEqual(
             [(s.name, s.size) for s in design.sets], [("design", 32), ("validation", 16)]
         )
-        self.assertEqual(spec.store.parent, WORKSPACE_STORES)
+        self.assertEqual(spec.store.name, "sham-micro-uchuu-horizontal")
         for path in (SHAM_SPEC, SHAM_FIT):
             self.assertIn("NO RESULT IS QUOTED", path.read_text())
 

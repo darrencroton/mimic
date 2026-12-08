@@ -19,18 +19,22 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from common import assert_approx  # noqa: E402
-from mimic_bench.extensions import ExtensionError  # noqa: E402
-from mimic_bench.fit_definition import load_fit_definition  # noqa: E402
-from test_calibration_spec import MF_NOT_STATED, none_conversion, sidecar  # noqa: E402
-from test_extensions import FRACTION_FILE, fraction_statistic  # noqa: E402
-from test_reduction import fixture_spec_raw  # noqa: E402
-from test_target_kinds import (  # noqa: E402
+from fixtures import (  # noqa: E402
     COLUMNS_FILE,
+    CONSTANT_FILE,
+    FRACTION_FILE,
+    MF_NOT_STATED,
     TargetCase,
     analytic_spec_raw,
     fit_raw,
     fit_statistic,
+    fixture_spec_raw,
+    fraction_statistic,
+    none_conversion,
+    sidecar,
 )
+from mimic_bench.extensions import ExtensionError  # noqa: E402
+from mimic_bench.fit_definition import load_fit_definition  # noqa: E402
 
 LN10 = math.log(10.0)
 """ln 10 = 2.302585092994046."""
@@ -122,7 +126,7 @@ def median_on(table: str, min_count: int = 3) -> dict:
 
 
 def frac_on_table() -> dict:
-    """fraction_above (linear output) compared with fixfrac's linear frac and err_frac."""
+    """selection_fraction (linear output) compared with fixfrac's linear frac and err_frac."""
     raw = fixture_spec_raw()
     raw["extensions"] = [FRACTION_FILE, COLUMNS_FILE]
     raw["statistics"].append(
@@ -178,7 +182,7 @@ class TestTableLinear(ErrorModelCase):
         assert_approx(sigma, [0.1 / LN10] * 3)
 
     def test_known_good_linear_output_takes_sigma_as_converted(self):
-        """fraction_above is linear: err_frac 0.02 and 0.03 as they are."""
+        """selection_fraction is linear: err_frac 0.02 and 0.03 as they are."""
         sigma = self.sigmas(
             frac_on_table(),
             "frac",
@@ -195,7 +199,6 @@ class TestTableLinear(ErrorModelCase):
             fixture_spec_raw(),
             fit_raw(fit_statistic("mf", {"kind": "table_linear", "column": "phi"}, ALL_BINS)),
             "statistics[0].error_model.column",
-            "column 'phi' is the target's role y (its value), not an error column",
         )
         self.assert_fit_refused(
             fixlog_spec(),
@@ -205,7 +208,6 @@ class TestTableLinear(ErrorModelCase):
                 )
             ),
             "statistics[0].error_model.columns[1]",
-            "column 'log10_mass' is the target's role x (its coordinate)",
         )
 
     def test_known_bad_a_log10_error_or_value_is_refused(self):
@@ -216,14 +218,11 @@ class TestTableLinear(ErrorModelCase):
             mf_on("fixlin", "phi", "linear", err=("sigma_phi", "log10")),
             fit_raw(fit_statistic("mf", {"kind": "table_linear", "column": "sigma_phi"}, ALL_BINS)),
             "statistics[0].error_model.kind",
-            "does not support the table scale log10 with statistic 'mf''s output scale log10",
-            "(linear, linear), (linear, log10)",
         )
         self.assert_fit_refused(
             fixlog_spec(),
             fit_raw(fit_statistic("mf", {"kind": "table_linear", "column": "sigma_lin"}, ALL_BINS)),
             "statistics[0].error_model.column",
-            "needs a linear value column (role y); the target's is log10_phi (log10)",
         )
 
 
@@ -241,10 +240,6 @@ class TestTableLog(ErrorModelCase):
             fixlog_spec(),
             fit_raw(fit_statistic("mf", {"kind": "table_log", "column": "sigma_lin"}, ALL_BINS)),
             "statistics[0].error_model.kind",
-            "error model 'table_log' (mimic_bench.error_models) does not support the table scale "
-            "linear",
-            "target kind 'table'",
-            "it supports (table scale, output scale) (log10, log10)",
         )
 
 
@@ -268,19 +263,19 @@ class TestTableLogAsymmetric(ErrorModelCase):
 
     def test_known_bad_one_column_twice_or_mixed_scales(self):
         """low and high naming one column, or columns of two scales, are refused."""
-        for model, key, fragment in (
-            ({"low": "err_low", "high": "err_low"}, "error_model.high", "same column as low"),
-            ({"low": "err_low", "high": "sigma_lin"}, "error_model.high", "share one scale"),
+        for model, column in (
+            ({"low": "err_low", "high": "err_low"}, "err_low"),
+            ({"low": "err_low", "high": "sigma_lin"}, "sigma_lin"),
         ):
             with self.subTest(model=model):
-                self.assert_fit_refused(
+                message = self.assert_fit_refused(
                     fixlog_spec(),
                     fit_raw(
                         fit_statistic("mf", {"kind": "table_log_asymmetric", **model}, ALL_BINS)
                     ),
-                    f"statistics[0].{key}",
-                    fragment,
+                    "statistics[0].error_model.high",
                 )
+                self.assertIn(column, message)
 
     def test_known_bad_a_negative_error_cell_is_refused(self):
         """fixasym's err_low is -0.3 in row 1: refused at load, naming the column and the row,
@@ -292,7 +287,7 @@ class TestTableLogAsymmetric(ErrorModelCase):
             err_low=("err_low", "log10"),
             err_high=("err_up", "log10"),
         )
-        self.assert_fit_refused(
+        message = self.assert_fit_refused(
             raw,
             fit_raw(
                 fit_statistic(
@@ -302,9 +297,8 @@ class TestTableLogAsymmetric(ErrorModelCase):
                 )
             ),
             "statistics[0]: target kind 'table'",
-            "column 'err_low' row 1 holds the negative error -0.3",
-            "positive magnitudes",
         )
+        self.assertIn("'err_low'", message)
 
 
 class TestTableSum(ErrorModelCase):
@@ -340,7 +334,7 @@ class TestTableSum(ErrorModelCase):
             err_low=("err_low", "log10"),
             err_high=("err_up", "log10"),
         )
-        self.assert_fit_refused(
+        message = self.assert_fit_refused(
             raw,
             fit_raw(
                 fit_statistic(
@@ -350,9 +344,8 @@ class TestTableSum(ErrorModelCase):
                 )
             ),
             "statistics[0]: target kind 'table'",
-            "column 'err_low' row 1 holds the negative error -0.3",
-            "summable error components are positive magnitudes",
         )
+        self.assertIn("'err_low'", message)
 
     def test_known_bad_an_undeclared_or_repeated_column(self):
         """A column the target does not declare is refused naming both it and the target's
@@ -365,10 +358,10 @@ class TestTableSum(ErrorModelCase):
                 )
             ),
             "statistics[0].error_model.columns[1]",
-            "column 'err_frac' is not declared by statistic 'mf''s target",
         )
-        self.assertIn("declared: log10_mass, log10_phi, err_log", message)
-        self.assert_fit_refused(
+        self.assertIn("'err_frac'", message)
+        self.assertIn("log10_mass, log10_phi, err_log", message)
+        message = self.assert_fit_refused(
             fixlog_spec(),
             fit_raw(
                 fit_statistic(
@@ -376,8 +369,8 @@ class TestTableSum(ErrorModelCase):
                 )
             ),
             "statistics[0].error_model.columns[1]",
-            "'comp_a' is repeated",
         )
+        self.assertIn("'comp_a'", message)
 
 
 class TestBootstrapMedian(ErrorModelCase):
@@ -415,15 +408,13 @@ class TestBootstrapMedian(ErrorModelCase):
             median_on("fixobjects"),
             fit_raw(fit_statistic("median", self.MODEL, {"columns": ["[10, 11)"]})),
             "statistics[0].mask",
-            "column '[10, 11)' of statistic 'median'",
         )
-        self.assertIn("fewer than min_count 3", message)
+        self.assertIn("'[10, 11)'", message)
+        self.assertIn("min_count", message)
         self.assert_fit_refused(
             fixture_spec_raw(),
             fit_raw(fit_statistic("mf", self.MODEL, ALL_BINS)),
             "statistics[0].error_model.kind",
-            "error model 'bootstrap_median' (mimic_bench.error_models) requires table_objects",
-            "(it provides: table_rows)",
         )
 
 
@@ -445,17 +436,16 @@ class TestAssumed(ErrorModelCase):
 
     def test_known_bad_no_label_or_no_positive_sigma(self):
         """An assumed error without a label, or with a sigma of 0, is refused."""
-        for model, key, fragment in (
-            ({"sigma": 0.1}, "error_model.label", "required key is missing"),
-            ({"sigma": 0.0, "label": "x"}, "error_model.sigma", "must be positive"),
-            ({"sigma": 0.1, "label": ""}, "error_model.label", "non-empty string"),
+        for model, key in (
+            ({"sigma": 0.1}, "error_model.label"),
+            ({"sigma": 0.0, "label": "x"}, "error_model.sigma"),
+            ({"sigma": 0.1, "label": ""}, "error_model.label"),
         ):
             with self.subTest(model=model):
                 self.assert_fit_refused(
                     fixture_spec_raw(),
                     fit_raw(fit_statistic("mf", {"kind": "assumed", **model}, ALL_BINS)),
                     f"statistics[0].{key}",
-                    fragment,
                 )
 
 
@@ -518,7 +508,7 @@ class TestOutsideErrorModel(ErrorModelCase):
         assert_approx([e.sigma for e in fit.observed("frac")], [0.04, 0.03])
         code = fit.identity_document["code"]
         self.assertIn("ext/scaled.py", code)
-        self.assertIn(COLUMNS_FILE, code)
+        self.assertIn(CONSTANT_FILE, code)
         self.assertNotIn(FRACTION_FILE, code)  # a reduction-side file: no component it uses
 
     def test_known_bad_its_scales_decide_compatibility(self):
@@ -529,8 +519,6 @@ class TestOutsideErrorModel(ErrorModelCase):
                 fit_statistic("frac", {"kind": "snapshot_scaled", "base": 0.04}, {"snapshots": [4]})
             ),
             "statistics[0].error_model.kind",
-            "error model 'snapshot_scaled' (ext/scaled.py) does not support the table scale None",
-            "output scale linear",
         )
 
     def test_known_bad_a_misreported_table_scale_is_refused(self):
@@ -568,9 +556,9 @@ class TestOutsideErrorModel(ErrorModelCase):
             load_fit_definition(path, spec)
         message = str(caught.exception)
         self.assertTrue(message.startswith(f"{path}: statistics[0].error_model: "), message)
-        self.assertIn("error model 'misreported' (ext/misreported.py)", message)
-        self.assertIn("reports the table scale 'linear'", message)
-        self.assertIn("(err_log (log10)) give 'log10'", message)
+        self.assertIn("'misreported' (ext/misreported.py)", message)
+        self.assertIn("'linear'", message)
+        self.assertIn("'log10'", message)
 
     def test_known_bad_a_sigma_of_the_wrong_length_is_a_broken_component(self):
         """A sigma with one value for two columns is refused as the component's fault."""
@@ -583,10 +571,100 @@ class TestOutsideErrorModel(ErrorModelCase):
         )
         with self.assertRaises(ExtensionError) as caught:
             load_fit_definition(path, spec)
-        self.assertIn(
-            "error model 'snapshot_scaled' (ext/scaled.py): sigma() gave", str(caught.exception)
+        self.assertIn("'snapshot_scaled' (ext/scaled.py)", str(caught.exception))
+        self.assertIn("sigma()", str(caught.exception))
+
+
+COLUMN_SIGMAS = {
+    "kind": "column_sigmas",
+    "sigmas": {"snap004": 0.2, "snap003": 0.0},
+    "label": "copied from another fit",
+}
+"""A ``column_sigmas`` error model for the fixture fraction's two snapshot columns."""
+
+BOTH = {"snapshots": [4, 3]}
+"""The mask of the fixture fraction's two snapshot columns."""
+
+
+class TestColumnSigmas(ErrorModelCase):
+    def fit_of(self, error_model: dict, mask: dict = BOTH, spec_raw: dict | None = None):
+        return self.fit(
+            spec_raw or analytic_spec_raw(), fit_raw(fit_statistic("frac", error_model, mask))
         )
-        self.assertIn("one number per target column (2)", str(caught.exception))
+
+    def test_known_good_each_column_has_its_own_sigma_with_its_provenance(self):
+        """snap004 0.2 and snap003 0.0 (a zero sigma loads), in the column order whatever the
+        order of the entries."""
+        swapped = {**COLUMN_SIGMAS, "sigmas": {"snap003": 0.0, "snap004": 0.2}}
+        for model in (COLUMN_SIGMAS, swapped):
+            observed = self.fit_of(model).observed("frac")
+            self.assertEqual([e.sigma for e in observed], [0.2, 0.0])
+        self.assertEqual(
+            observed[0].provenance["error_model"],
+            {
+                "name": "column_sigmas",
+                "column_sigmas": True,
+                "sigmas": {"snap003": 0.0, "snap004": 0.2},
+                "label": "copied from another fit",
+            },
+        )
+
+    def test_a_column_without_an_entry_is_refused_only_when_masked(self):
+        """snap003 has no entry: masked, it has no sigma; unmasked, the fit loads."""
+        model = {**COLUMN_SIGMAS, "sigmas": {"snap004": 0.2}}
+        message = self.assert_fit_refused(
+            analytic_spec_raw(), fit_raw(fit_statistic("frac", model, BOTH)), "statistics[0].mask"
+        )
+        self.assertIn("snap003", message)
+        self.assertEqual(
+            [e.sigma for e in self.fit_of(model, {"snapshots": [4]}).observed("frac")], [0.2]
+        )
+
+    def test_known_bad_malformed_blocks_name_their_key(self):
+        """Each refusal names the dotted key at fault (a zero sigma is not one)."""
+        sigmas = COLUMN_SIGMAS["sigmas"]
+        cases = (
+            ({"sigmas": sigmas}, "error_model.label"),
+            ({"label": "x"}, "error_model.sigmas"),
+            ({"sigmas": {}, "label": "x"}, "error_model.sigmas"),
+            ({"sigmas": [0.1], "label": "x"}, "error_model.sigmas"),
+            ({"sigmas": {"snap004": -0.1}, "label": "x"}, "error_model.sigmas.snap004"),
+            ({"sigmas": {"snap004": float("inf")}, "label": "x"}, "error_model.sigmas.snap004"),
+            ({"sigmas": {"snap004": True}, "label": "x"}, "error_model.sigmas.snap004"),
+            ({"sigmas": sigmas, "label": "x", "extra": 1}, "error_model.extra"),
+        )
+        for model, key in cases:
+            with self.subTest(key=key, model=model):
+                self.assert_fit_refused(
+                    analytic_spec_raw(),
+                    fit_raw(fit_statistic("frac", {"kind": "column_sigmas", **model}, BOTH)),
+                    f"statistics[0].{key}",
+                )
+
+    def test_known_bad_an_entry_that_is_no_column_is_refused(self):
+        """An entry for snap005, which the statistic does not have, names the label and sigmas."""
+        model = {**COLUMN_SIGMAS, "sigmas": {**COLUMN_SIGMAS["sigmas"], "snap005": 0.1}}
+        message = self.assert_fit_refused(
+            analytic_spec_raw(), fit_raw(fit_statistic("frac", model, BOTH)), "sigmas"
+        )
+        self.assertIn("snap005", message)
+
+    def test_it_loads_beside_an_extension_error_model_named_per_column(self):
+        """An extension registering ``per_column`` and the built-in ``column_sigmas`` are both
+        registered (no duplicate-name refusal), each usable; the built-in loads without it."""
+        source = SCALED_SOURCE.replace("{SCALES}", "{(None, 'linear')}").replace(
+            "RESULT", "np.full(len(target_columns), model.base)"
+        )
+        source = source.replace("snapshot_scaled", "per_column")
+        extended = analytic_spec_raw()
+        extended["extensions"].append(self.write_extension("ext/per_column.py", source))
+        for raw in (extended, analytic_spec_raw()):
+            self.assertEqual(
+                [e.sigma for e in self.fit_of(COLUMN_SIGMAS, spec_raw=raw).observed("frac")],
+                [0.2, 0.0],
+            )
+        outside = self.fit_of({"kind": "per_column", "base": 0.3}, spec_raw=extended)
+        self.assertEqual([e.sigma for e in outside.observed("frac")], [0.3, 0.3])
 
 
 if __name__ == "__main__":

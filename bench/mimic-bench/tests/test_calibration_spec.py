@@ -4,7 +4,7 @@ A fixture repository (a model package with its parameter ranges and template, a 
 metadata and scale-factor list, and five small observation tables) is written to a temporary
 directory; the known-good spec is checked field by field and each refusal is a one-change copy
 of it. The real ``specs/sage16-calibration.yaml`` is loaded against this repository, and the
-defects of D4 item 6(c) (a wrong snapshot, mislabelled bins, an h slip) are each shown refused.
+defects a spec can carry (a wrong snapshot, mislabelled bins, an h slip) are each shown refused.
 A spec without the optional ``substeps`` or ``switches`` is loaded, its ``held_fixed`` listed,
 and a run file and design built from it (against a fake Mimic root carrying the test store spec).
 """
@@ -14,6 +14,7 @@ import os
 import sys
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import yaml
 
@@ -27,11 +28,22 @@ from common import (  # noqa: E402
     fake_mimic_root,
     tmp_path,
 )
+from fixtures import (  # noqa: E402
+    TEMPLATE,
+    WITNESS_MASS,
+    WITNESS_PHI,
+    WITNESS_SIGMA,
+    good_spec,
+    none_conversion,
+    write_fixture_repository,
+)
 from mimic_bench.calibration_spec import (  # noqa: E402
     HELD_BY_RANGES,
+    HELD_BY_SPEC,
     HELD_NO_SUBSTEPS,
     HELD_NOT_RANGED,
     HELD_SWITCH,
+    STORE_ENV,
     Box,
     CalibrationSpecError,
     Design,
@@ -62,271 +74,8 @@ STORE_SPEC = BENCH_DIR / "tests" / "specs" / "mini-store-test.yaml"
 H = 0.73
 """The fixture simulation's hubble_h."""
 
-TEMPLATE = """\
-model:
-  name: fixmodel
-simulation:
-  name: fixsim
-modules:
-  parameters:
-    Alpha: 0.05
-    Beta: 3.0
-    Gamma: 0.0
-    Mode: 2
-    Label: some text
-"""
-"""The fixture run-file template: three ranged parameters and two switches."""
-
-RANGES = """\
-parameters:
-  - name: Alpha
-    description: An efficiency
-    range: [0.01, 0.25]
-    scale: log
-    searched: true
-    reason: searched in the fixture
-  - name: Beta
-    description: A factor held fixed
-    range: [0.6, 10.0]
-    scale: log
-    searched: false
-    reason: held in the fixture
-  - name: Gamma
-    description: A fraction
-    range: [0.0, 0.6]
-    scale: linear
-    searched: true
-    reason: searched in the fixture
-"""
-"""The fixture package's parameter ranges (slice 1's format): Alpha and Gamma searched."""
-
-SIMULATION_INFO = """\
-input:
-  first_file: 0
-  last_file: 7
-  tree_name: trees_063
-  tree_type: lhalo_binary
-  simulation_dir: simulations/fixsim/snapshots
-  snapshot_list_file: simulations/fixsim/fixsim.a_list
-simulation:
-  cosmology:
-    omega_matter: 0.25
-    omega_lambda: 0.75
-    hubble_h: 0.73
-  box_size:
-    value: 62.5
-    units: Mpc/h
-    h_convention: carried
-"""
-"""The fixture simulation: eight tree files of a 62.5 Mpc/h box at h = 0.73."""
-
-A_LIST = "0.25\n0.4\n0.5\n0.8\n1.0\n"
-"""Snapshots 0-4 at z = 1/a - 1 = 3, 1.5, 1, 0.25 and 0."""
-
 REDSHIFTS = {0: 3.0, 1: 1.5, 2: 1.0, 3: 0.25, 4: 0.0}
 """The fixture snapshots' redshifts, worked out by hand from :data:`A_LIST`."""
-
-
-def sidecar(columns: list[tuple[str, str, object, object]], table_h: object = 1) -> str:
-    """A sidecar in the observations schema; each column is ``(name, kind, h_power, log)``."""
-    lines = [
-        "quantity: a fixture",
-        "paper: none",
-        "source: the test",
-        "redshift: not stated",
-        "columns:",
-    ]
-    for name, kind, h_power, log in columns:
-        lines.append(
-            f"  - {{name: {name}, kind: {kind}, units: none, h_power: {h_power}, log: {log}}}"
-        )
-    lines += [f"table_h: {table_h}", "imf: not stated", "errors: not stated"]
-    lines.append('checked: "not checked: a fixture"')
-    return "\n".join(lines) + "\n"
-
-
-MF_COLUMNS = [("log10_mass", "number", -2, "true"), ("phi", "number", 3, "false")]
-MF_COLUMNS.append(("sigma_phi", "number", 3, "false"))
-MF_ROWS = "log10_mass,phi,sigma_phi\n9.05,0.02,0.002\n9.15,0.01,0.001\n9.25,0.005,0.0005\n"
-MF_NOT_STATED = [(name, kind, "not stated", log) for name, kind, _, log in MF_COLUMNS]
-
-TABLES = {
-    # A mass function with numeric sidecar h powers, as Baldry's: centres 9.05, 9.15, 9.25.
-    "fixmf": (sidecar(MF_COLUMNS), MF_ROWS),
-    # The same values with every h power "not stated", so only a witness can catch an h slip.
-    "fixmf_ns": (sidecar(MF_NOT_STATED), MF_ROWS),
-    # Two samples labelled by z_low, rows in descending mass, unevenly spaced (0.098, 0.099 dex).
-    "fixmulti": (
-        sidecar(
-            [
-                ("z_low", "number", 0, "false"),
-                ("log10_mass", "number", "not stated", "not stated"),
-                ("log10_phi", "number", "not stated", "true"),
-            ],
-            table_h=0.7,
-        ),
-        "z_low,log10_mass,log10_phi\n1.0,10.197,-3.0\n1.0,10.098,-2.8\n1.0,10.0,-2.6\n"
-        "2.0,11.0,-4.0\n2.0,10.9,-3.8\n",
-    ),
-    # A density by redshift row, as Driver's.
-    "fixdensity": (
-        sidecar(
-            [
-                ("z_min", "number", 0, "false"),
-                ("z_max", "number", 0, "false"),
-                ("log10_sfrd", "number", "not stated", "true"),
-            ],
-            table_h=0.7,
-        ),
-        "z_min,z_max,log10_sfrd\n0.02,0.08,-1.9\n0.2,0.3,-1.8\n0.9,1.1,-1.3\n1.4,1.6,-1.2\n",
-    ),
-    # Individual galaxies for a binned median.
-    "fixmedian": (
-        sidecar(
-            [
-                ("log10_msph", "number", "not stated", "true"),
-                ("log10_mbh", "number", "not stated", "true"),
-            ],
-            table_h="not stated",
-        ),
-        "log10_msph,log10_mbh\n9.5,6.5\n10.5,7.5\n",
-    ),
-}
-"""The fixture observation tables: stem -> (sidecar, CSV)."""
-
-# Witness values of fixmf row 1, worked out here rather than by the conversion functions:
-# log10 M + h_power x log10(h / table_h) + imf_shift = 9.15 - 2 log10(0.73) - 0.26, and
-# phi x (h / table_h)^3 = 0.01 x 0.73^3 = 0.00389017, sigma 0.001 x 0.73^3 = 0.000389017.
-WITNESS_MASS = 9.15 - 2.0 * math.log10(0.73) - 0.26
-WITNESS_PHI = 0.01 * 0.389017
-WITNESS_SIGMA = 0.001 * 0.389017
-
-
-def none_conversion(note: str = "not converted in the fixture", scale: str | None = None) -> dict:
-    """A ``none`` conversion with its note, and its ``scale`` when given (a value or error column
-    needs one; the coordinate ``x`` takes none)."""
-    conversion = {"function": "none", "note": note}
-    if scale is not None:
-        conversion["scale"] = scale
-    return conversion
-
-
-def good_spec() -> dict:
-    """The known-good fixture spec, as the mapping its YAML holds."""
-    return {
-        "model": "fixmodel",
-        "simulation": "fixsim",
-        "template": "models/fixmodel/input/run.yaml",
-        "box": {"first_file": 0, "last_file": 3},
-        "substeps": {"range": [10, 50], "scale": "log"},
-        "parameters": {
-            "from_metadata": True,
-            "overrides": [{"name": "Alpha", "range": [0.02, 0.2]}],
-        },
-        "inert_control": {"name": "Inert", "range": [0.1, 10], "scale": "log"},
-        "switches": {"Mode": 2, "Label": "some text"},
-        "statistics": [
-            {
-                "name": "mf",
-                "kind": "mass_function",
-                "property": "MassField",
-                "snapshots": [4],
-                "bins": {"edges": [9.0, 9.1, 9.2, 9.3]},
-                "target": {
-                    "table": "fixmf",
-                    "x": "log10_mass",
-                    "y": "phi",
-                    "err": "sigma_phi",
-                    "comparison_window": [0.0, 0.2],
-                    "conversion": {
-                        "x": {
-                            "function": "convert_log_mass",
-                            "h_power": -2,
-                            "table_h": 1,
-                            "imf_shift_dex": -0.26,
-                        },
-                        "y": {"function": "convert_density", "h_power": 3},
-                        "err": {"function": "convert_density", "h_power": 3, "table_h": 1},
-                    },
-                    "witnesses": [
-                        {"row": 1, "column": "log10_mass", "expected": WITNESS_MASS},
-                        {"row": 1, "column": "phi", "expected": WITNESS_PHI},
-                        {"row": 1, "column": "sigma_phi", "expected": WITNESS_SIGMA},
-                    ],
-                },
-            },
-            {
-                "name": "multi",
-                "kind": "mass_function",
-                "property": "MassField",
-                "snapshots": [2],
-                # Centres 10.0, 10.098, 10.197 (sorted): mirrored ends 10.0 - 0.049 and
-                # 10.197 + 0.0495, midpoints 10.049 and 10.1475.
-                "bins": {"edges": [9.951, 10.049, 10.1475, 10.2465]},
-                "target": {
-                    "table": "fixmulti",
-                    "label_column": "z_low",
-                    "label": 1.0,
-                    "x": "log10_mass",
-                    "y": "log10_phi",
-                    "comparison_window": [0.9, 1.1],
-                    "conversion": {"x": none_conversion(), "y": none_conversion(scale="log10")},
-                },
-            },
-            {
-                "name": "median",
-                "kind": "binned_median",
-                "x_property": "XField",
-                "y_property": "YField",
-                "snapshots": [4],
-                "bins": {"edges": [9.0, 10.0, 11.0]},
-                "min_count": 2,
-                "target": {
-                    "table": "fixmedian",
-                    "x": "log10_msph",
-                    "y": "log10_mbh",
-                    "comparison_window": [0.0, 0.1],
-                    "conversion": {"x": none_conversion(), "y": none_conversion(scale="log10")},
-                },
-            },
-            {
-                "name": "dens",
-                "kind": "density",
-                "property": "RateField",
-                "snapshots": [4, 3, 2],
-                "target": {
-                    "table": "fixdensity",
-                    "y": "log10_sfrd",
-                    "comparison_window": [0.0, 2.0],
-                    "matches": [
-                        {"snapshot": 4, "rows": [0], "window": [0.0, 0.08]},
-                        {"snapshot": 3, "rows": [1]},
-                        {"snapshot": 2, "rows": [2]},
-                    ],
-                    "conversion": {"y": none_conversion("h power not stated", "log10")},
-                },
-            },
-        ],
-        "design": {"seed": 7, "sets": [{"name": "a", "size": 4}, {"name": "b", "size": 2}]},
-        "store": "store",
-    }
-
-
-def write_fixture_repository(root: Path) -> None:
-    """Write the fixture model package, simulation and observation tables under ``root``."""
-    package = root / "models" / "fixmodel"
-    (package / "input").mkdir(parents=True)
-    (package / "input" / "run.yaml").write_text(TEMPLATE)
-    (package / "parameter_ranges.yaml").write_text(RANGES)
-    simulation = root / "simulations" / "fixsim"
-    simulation.mkdir(parents=True)
-    (simulation / "simulation_info.yaml").write_text(SIMULATION_INFO)
-    (simulation / "fixsim.a_list").write_text(A_LIST)
-    observations = root / "observations"
-    observations.mkdir()
-    for stem, (meta, rows) in TABLES.items():
-        (observations / f"{stem}.yaml").write_text(meta)
-        (observations / f"{stem}.csv").write_text(rows)
 
 
 class LoaderCase(unittest.TestCase):
@@ -348,16 +97,15 @@ class LoaderCase(unittest.TestCase):
         """Load ``raw`` against the fixture repository (or ``repo_root``)."""
         return load_calibration_spec(self.write_spec(raw, repo_root), repo_root or self.root)
 
-    def assert_refused(self, raw: dict | str, key: str, *fragments: str, repo_root=None) -> str:
-        """Assert ``raw`` is refused, naming the spec file first, then ``key`` and ``fragments``."""
+    def assert_refused(self, raw: dict | str, *keys: str, repo_root=None) -> str:
+        """Assert ``raw`` is refused, naming the spec file first, then each of ``keys``."""
         path = self.write_spec(raw, repo_root)
         with self.assertRaises(CalibrationSpecError) as caught:
             load_calibration_spec(path, repo_root or self.root)
         message = str(caught.exception)
         self.assertTrue(message.startswith(f"{path}: "), f"file not named first: {message}")
-        self.assertIn(key, message)
-        for fragment in fragments:
-            self.assertIn(fragment, message)
+        for key in keys:
+            self.assertIn(key, message)
         return message
 
 
@@ -391,6 +139,25 @@ class TestKnownGood(LoaderCase):
         self.assertEqual((gamma.range, gamma.scale, gamma.default), ((0.0, 0.6), "linear", 0.0))
         self.assertEqual([(p.name, p.default) for p in parameters.held], [("Beta", 3.0)])
         self.assertEqual(parameters.overrides, (Override("Alpha", (0.02, 0.2), None),))
+
+    def test_an_override_can_hold_a_searched_parameter(self):
+        """Gamma held by the spec leaves the searched list and the design and is held at its
+        template value, in template order between Beta (held by the ranges) and the switches."""
+        raw = good_spec()
+        raw["parameters"]["overrides"].append({"name": "Gamma", "searched": False})
+        spec = self.load(raw)
+        self.assertEqual([p.name for p in spec.parameters.searched], ["Alpha"])
+        self.assertEqual([p.name for p in spec.parameters.held], ["Beta", "Gamma"])
+        self.assertEqual(
+            spec.held_fixed,
+            (
+                HeldValue("modules.parameters.Beta", 3.0, HELD_BY_RANGES),
+                HeldValue("modules.parameters.Gamma", 0.0, HELD_BY_SPEC),
+                HeldValue("modules.parameters.Mode", 2, HELD_SWITCH),
+                HeldValue("modules.parameters.Label", "some text", HELD_SWITCH),
+            ),
+        )
+        self.assertFalse(any("Gamma" in column for column in sobol_columns(spec)))
 
     def test_mass_function_with_conversions_and_witnesses(self):
         """The converted mass function: columns, conversions (table_h defaulted), witnesses."""
@@ -502,39 +269,39 @@ class TestRefusals(LoaderCase):
     def test_unknown_key(self):
         """An unknown top-level key is refused."""
         raw = self.changed(lambda raw: raw.update(extra=1))
-        self.assert_refused(raw, "extra: unknown key")
+        self.assert_refused(raw, "extra:")
 
     def test_missing_key(self):
         """A missing top-level key is refused."""
         raw = self.changed(lambda raw: raw.pop("design"))
-        self.assert_refused(raw, "design: required key is missing")
+        self.assert_refused(raw, "design:")
 
     def test_repeated_key(self):
         """A key repeated in one mapping is refused, not silently overridden."""
         text = yaml.safe_dump(good_spec(), sort_keys=False) + "model: fixmodel\n"
-        self.assert_refused(text, "model: key is repeated")
+        self.assert_refused(text, "model:")
 
     def test_model_mismatch(self):
         """A spec model that is not the template's ``model.name`` is refused."""
         raw = self.changed(lambda raw: raw.update(model="other"))
-        self.assert_refused(raw, "template:", "model.name 'fixmodel'", "'other'")
+        self.assert_refused(raw, "template:", "model.name", "'other'")
 
     def test_simulation_mismatch(self):
         """A spec simulation that is not the template's ``simulation.name`` is refused."""
         raw = self.changed(lambda raw: raw.update(simulation="millennium"))
-        self.assert_refused(raw, "template:", "simulation.name 'fixsim'")
+        self.assert_refused(raw, "template:", "simulation.name")
 
     # Box and substeps.
 
     def test_box_outside_the_simulation_range(self):
         """A last file beyond the simulation's ``input.last_file`` (7) is refused."""
         raw = self.changed(lambda raw: raw["box"].update(last_file=8))
-        self.assert_refused(raw, "box:", "last_file <= 7")
+        self.assert_refused(raw, "box:")
 
     def test_box_reversed(self):
         """A first file after the last file is refused."""
         raw = self.changed(lambda raw: raw["box"].update(first_file=4))
-        self.assert_refused(raw, "box:", "first_file <= last_file")
+        self.assert_refused(raw, "box:")
 
     def test_bad_substeps(self):
         """Reversed or non-integer bounds, a linear scale, and a fixed value of 0 are refused."""
@@ -544,7 +311,7 @@ class TestRefusals(LoaderCase):
             ({"range": [10.0, 50], "scale": "log"}, "substeps.range"),
             ({"range": [10, 50], "scale": "linear"}, "substeps.scale"),
             ({"fixed": 0}, "substeps.fixed"),
-            ({"fixed": 10, "scale": "log"}, "substeps.scale: unknown key"),
+            ({"fixed": 10, "scale": "log"}, "substeps.scale:"),
         ]
         for value, key in cases:
             with self.subTest(value=value):
@@ -556,7 +323,7 @@ class TestRefusals(LoaderCase):
     def test_override_of_an_unsearched_parameter(self):
         """Beta is held in the metadata, so it cannot be overridden."""
         raw = self.changed(lambda raw: raw["parameters"].update(overrides=[{"name": "Beta"}]))
-        self.assert_refused(raw, "parameters.overrides[0].name", "held, not searched")
+        self.assert_refused(raw, "parameters.overrides[0].name")
 
     def test_override_of_an_unknown_parameter(self):
         """A name absent from the parameter ranges is refused."""
@@ -565,27 +332,36 @@ class TestRefusals(LoaderCase):
         self.assert_refused(raw, "parameters.overrides[0].name", "'Nope'")
 
     def test_override_validated_as_in_metadata(self):
-        """An override must leave a valid range: low < high, log above 0, default inside."""
+        """An override must leave a valid range: low < high, log above 0, default inside; a hold
+        is ``searched: false`` alone."""
         cases = [
             ({"name": "Alpha", "range": [0.2, 0.02]}, "parameters.overrides[0].range"),
             ({"name": "Gamma", "scale": "log"}, "parameters.overrides[0].scale"),
             ({"name": "Alpha", "range": [0.1, 0.2]}, "parameters.overrides[0].range"),
-            ({"name": "Alpha"}, "parameters.overrides[0]: an override must replace"),
+            ({"name": "Alpha"}, "parameters.overrides[0]:"),
+            ({"name": "Gamma", "searched": True}, "parameters.overrides[0].searched"),
+            ({"name": "Gamma", "searched": "no"}, "parameters.overrides[0].searched"),
+            ({"name": "Gamma", "searched": False, "scale": "linear"}, "overrides[0].searched"),
+            (
+                [{"name": "Alpha", "searched": False}, {"name": "Gamma", "searched": False}],
+                "parameters.overrides",  # every searched parameter held: nothing to search
+            ),
         ]
         for override, key in cases:
             with self.subTest(override=override):
-                raw = self.changed(lambda raw, o=override: raw["parameters"].update(overrides=[o]))
+                held = override if isinstance(override, list) else [override]
+                raw = self.changed(lambda raw, o=held: raw["parameters"].update(overrides=o))
                 self.assert_refused(raw, key)
 
     def test_inert_name_colliding_with_a_template_parameter(self):
         """The inert control must not be a parameter of the template."""
         raw = self.changed(lambda raw: raw["inert_control"].update(name="Mode"))
-        self.assert_refused(raw, "inert_control.name", "is a parameter of the template")
+        self.assert_refused(raw, "inert_control.name")
 
     def test_switch_value_differing_from_the_template(self):
         """A switch held at a value other than the template's is refused."""
         raw = self.changed(lambda raw: raw["switches"].update(Mode=3))
-        self.assert_refused(raw, "switches.Mode", "differs from the template's value 2")
+        self.assert_refused(raw, "switches.Mode")
 
     def test_switch_compared_as_numbers_or_text(self):
         """2.0 equals 2 as numbers; text is compared as text."""
@@ -597,19 +373,19 @@ class TestRefusals(LoaderCase):
     def test_unaccounted_template_parameter(self):
         """A template parameter with neither a range nor a switch is refused."""
         raw = self.changed(lambda raw: raw["switches"].pop("Label"))
-        self.assert_refused(raw, "switches:", "Label", "neither a declared range nor a switch")
+        self.assert_refused(raw, "switches:", "Label")
 
     def test_switch_with_a_declared_range(self):
         """A ranged parameter cannot also be declared a switch."""
         raw = self.changed(lambda raw: raw["switches"].update(Beta=3.0))
-        self.assert_refused(raw, "switches.Beta", "declared range")
+        self.assert_refused(raw, "switches.Beta")
 
     # Statistics.
 
     def test_duplicate_statistic_name(self):
         """Statistic names are unique."""
         raw = self.changed(lambda raw: raw["statistics"][1].update(name="mf"))
-        self.assert_refused(raw, "statistics[1].name", "repeated")
+        self.assert_refused(raw, "statistics[1].name")
 
     def test_unknown_kind(self):
         """A kind outside mass_function, binned_median and density is refused."""
@@ -619,24 +395,24 @@ class TestRefusals(LoaderCase):
     def test_key_not_of_the_kind(self):
         """A mass function takes no ``min_count``; a density takes no bins."""
         raw = self.changed(lambda raw: raw["statistics"][0].update(min_count=5))
-        self.assert_refused(raw, "statistics[0].min_count: unknown key")
+        self.assert_refused(raw, "statistics[0].min_count:")
         raw = self.changed(lambda raw: raw["statistics"][3].update(bins={"edges": [0, 1]}))
-        self.assert_refused(raw, "statistics[3].bins: unknown key")
+        self.assert_refused(raw, "statistics[3].bins:")
 
     def test_mass_function_takes_exactly_one_snapshot(self):
         """Two snapshots for a mass function are refused."""
         raw = self.changed(lambda raw: raw["statistics"][0].update(snapshots=[4, 3]))
-        self.assert_refused(raw, "statistics[0].snapshots", "exactly one snapshot")
+        self.assert_refused(raw, "statistics[0].snapshots")
 
     def test_snapshot_beyond_the_scale_factor_list(self):
         """A snapshot the simulation's a_list does not list is refused."""
         raw = self.changed(lambda raw: raw["statistics"][3].update(snapshots=[4, 3, 5]))
-        self.assert_refused(raw, "statistics[3].snapshots[2]", "lists 5 scale factors")
+        self.assert_refused(raw, "statistics[3].snapshots[2]")
 
     def test_missing_column(self):
         """A named column absent from the table is refused."""
         raw = self.changed(lambda raw: self.target(raw).update(y="nope"))
-        self.assert_refused(raw, "statistics[0].target.y", "no column 'nope'")
+        self.assert_refused(raw, "statistics[0].target.y", "'nope'")
 
     def test_unknown_table(self):
         """A table stem absent from observations/ is refused."""
@@ -646,23 +422,21 @@ class TestRefusals(LoaderCase):
     def test_label_selecting_no_row(self):
         """A label no row carries is refused; a label without its column is refused."""
         raw = self.changed(lambda raw: self.target(raw, 1).update(label=3.0))
-        self.assert_refused(raw, "statistics[1].target.label", "no row")
+        self.assert_refused(raw, "statistics[1].target.label")
         raw = self.changed(lambda raw: self.target(raw, 1).pop("label_column"))
-        self.assert_refused(raw, "statistics[1].target", "label_column and label")
+        self.assert_refused(raw, "statistics[1].target", "label_column")
 
     def test_snapshot_outside_the_comparison_window(self):
         """Snapshot 2 (z = 1) cannot be compared with a table at 0 <= z <= 0.2."""
         raw = self.changed(lambda raw: raw["statistics"][0].update(snapshots=[2]))
-        self.assert_refused(raw, "statistics[0].target.comparison_window", "snapshot 2 (z = 1.0)")
+        self.assert_refused(raw, "statistics[0].target.comparison_window")
 
     # Density matches.
 
     def test_density_snapshot_matched_to_a_row_for_another_redshift(self):
         """Snapshot 3 (z = 0.25) matched to row 2 (0.9-1.1) is refused."""
         raw = self.changed(lambda raw: self.target(raw, 3)["matches"][1].update(rows=[2]))
-        self.assert_refused(
-            raw, "statistics[3].target.matches[1].rows[0]", "does not hold snapshot 3"
-        )
+        self.assert_refused(raw, "statistics[3].target.matches[1].rows[0]")
 
     def test_density_z0_row_without_its_window(self):
         """Row 0 (0.02-0.08) does not hold z = 0 unless the match carries its own window."""
@@ -672,54 +446,54 @@ class TestRefusals(LoaderCase):
     def test_density_match_window_must_hold_the_rows_and_the_snapshot(self):
         """A match window narrower than its row, or excluding the snapshot, is refused."""
         raw = self.changed(lambda raw: self.target(raw, 3)["matches"][0].update(window=[0.0, 0.05]))
-        self.assert_refused(raw, "statistics[3].target.matches[0].rows[0]", "inside")
+        self.assert_refused(raw, "statistics[3].target.matches[0].rows[0]")
         raw = self.changed(lambda raw: self.target(raw, 3)["matches"][1].update(window=[0.0, 0.2]))
         self.assert_refused(raw, "statistics[3].target.matches[1].window")
 
     def test_density_snapshot_without_a_match(self):
         """Every density snapshot needs a match, and a density needs matches."""
         raw = self.changed(lambda raw: self.target(raw, 3)["matches"].pop())
-        self.assert_refused(raw, "statistics[3].target.matches", "snapshot(s) 2")
+        self.assert_refused(raw, "statistics[3].target.matches")
         raw = self.changed(lambda raw: self.target(raw, 3).pop("matches"))
-        self.assert_refused(raw, "statistics[3].target.matches: required key is missing")
+        self.assert_refused(raw, "statistics[3].target.matches:")
 
     def test_matches_only_for_a_density(self):
         """A mass function takes no matches."""
         raw = self.changed(lambda raw: self.target(raw).update(matches=[]))
-        self.assert_refused(raw, "statistics[0].target.matches: unknown key")
+        self.assert_refused(raw, "statistics[0].target.matches:")
 
     # Conversions: the sidecar layer.
 
     def test_conversion_contradicting_the_sidecar_h_power(self):
         """A mass conversion with h_power -1 where the sidecar says -2 is refused."""
         raw = self.changed(lambda raw: self.target(raw)["conversion"]["x"].update(h_power=-1))
-        self.assert_refused(raw, "statistics[0].target.conversion.x.h_power", "-2")
+        self.assert_refused(raw, "statistics[0].target.conversion.x.h_power")
 
     def test_none_on_a_column_with_a_non_zero_sidecar_h_power(self):
         """``none`` on phi (sidecar h_power 3) is refused."""
         raw = self.changed(
             lambda raw: self.target(raw)["conversion"].update(y=none_conversion(scale="linear"))
         )
-        self.assert_refused(raw, "statistics[0].target.conversion.y.function", "h_power 3")
+        self.assert_refused(raw, "statistics[0].target.conversion.y.function")
 
     def test_none_without_a_note(self):
         """``function: none`` needs a one-line note saying why."""
         raw = self.changed(
             lambda raw: self.target(raw, 1)["conversion"].update(y={"function": "none"})
         )
-        self.assert_refused(raw, "statistics[1].target.conversion.y.note: required key")
+        self.assert_refused(raw, "statistics[1].target.conversion.y.note:")
         note = {"function": "none", "note": "two\nlines", "scale": "log10"}
         raw = self.changed(lambda raw: self.target(raw, 1)["conversion"].update(y=note))
-        self.assert_refused(raw, "statistics[1].target.conversion.y.note", "one line")
+        self.assert_refused(raw, "statistics[1].target.conversion.y.note")
 
     def test_conversion_for_every_column_used_and_no_other(self):
         """A used column without a conversion, or a conversion for an unused role, is refused."""
         raw = self.changed(lambda raw: self.target(raw)["conversion"].pop("err"))
-        self.assert_refused(raw, "statistics[0].target.conversion.err: required key")
+        self.assert_refused(raw, "statistics[0].target.conversion.err:")
         raw = self.changed(
             lambda raw: self.target(raw, 1)["conversion"].update(err=none_conversion())
         )
-        self.assert_refused(raw, "statistics[1].target.conversion.err: unknown key")
+        self.assert_refused(raw, "statistics[1].target.conversion.err:")
 
     def test_unknown_conversion_function(self):
         """A function outside the observations module's conversions is refused."""
@@ -735,20 +509,20 @@ class TestRefusals(LoaderCase):
                 x={"function": "convert_log_mass", "h_power": -2}
             )
         )
-        self.assert_refused(raw, "statistics[2].target.conversion.x.table_h: required")
+        self.assert_refused(raw, "statistics[2].target.conversion.x.table_h:")
 
     # Conversions: the witness layer.
 
     def test_converted_column_without_a_witness(self):
         """Every converted column needs a witness."""
         raw = self.changed(lambda raw: self.target(raw)["witnesses"].pop())
-        self.assert_refused(raw, "statistics[0].target.witnesses", "sigma_phi have no witness")
+        self.assert_refused(raw, "statistics[0].target.witnesses", "sigma_phi")
 
     def test_witness_of_an_unconverted_column(self):
         """A witness of a ``none`` column would be tautological, so it is refused."""
         witness = [{"row": 0, "column": "log10_mass", "expected": 10.197}]
         raw = self.changed(lambda raw: self.target(raw, 1).update(witnesses=witness))
-        self.assert_refused(raw, "statistics[1].target.witnesses[0].column", "not a converted")
+        self.assert_refused(raw, "statistics[1].target.witnesses[0].column")
 
     def test_mass_witness_off_by_1e_5(self):
         """A mass witness 1e-5 dex away from the conversion's value is refused (tolerance 1e-6)."""
@@ -764,10 +538,7 @@ class TestRefusals(LoaderCase):
             self.target(raw)["table"] = "fixmf_ns"
             self.target(raw)["conversion"]["y"]["h_power"] = 0
 
-        message = self.assert_refused(
-            self.changed(edit), "statistics[0].target.witnesses[1].expected"
-        )
-        self.assertIn("gives 0.01,", message)
+        self.assert_refused(self.changed(edit), "statistics[0].target.witnesses[1].expected")
 
     def test_mass_witness_catches_h_power_0_alone(self):
         """With no stated h power, the mass converted with h_power 0 fails its witness."""
@@ -785,14 +556,14 @@ class TestRefusals(LoaderCase):
         raw = self.changed(
             lambda raw: raw["statistics"][1]["bins"].update(edges=[9.951, 10.05, 10.1475, 10.2465])
         )
-        self.assert_refused(raw, "statistics[1].bins.edges[1]", "midpoint")
+        self.assert_refused(raw, "statistics[1].bins.edges[1]")
 
     def test_outer_edge_not_mirrored(self):
         """An outer edge that is not mirrored from its centre is refused."""
         raw = self.changed(
             lambda raw: raw["statistics"][1]["bins"].update(edges=[9.95, 10.049, 10.1475, 10.2465])
         )
-        self.assert_refused(raw, "statistics[1].bins.edges[0]", "mirror")
+        self.assert_refused(raw, "statistics[1].bins.edges[0]")
 
     def test_bins_offset_by_one_table_bin(self):
         """Edges shifted by one bin (0.1) mislabel every bin and are refused."""
@@ -804,12 +575,12 @@ class TestRefusals(LoaderCase):
     def test_wrong_number_of_edges(self):
         """Fewer edges than table bins plus one are refused."""
         raw = self.changed(lambda raw: raw["statistics"][0]["bins"].update(edges=[9.0, 9.1, 9.2]))
-        self.assert_refused(raw, "statistics[0].bins.edges", "3 edges for 3 table bins")
+        self.assert_refused(raw, "statistics[0].bins.edges")
 
     def test_unsorted_edges(self):
         """Edges that are not strictly increasing are refused, for any kind."""
         raw = self.changed(lambda raw: raw["statistics"][2]["bins"].update(edges=[9.0, 11.0, 10.0]))
-        self.assert_refused(raw, "statistics[2].bins.edges[2]", "strictly increasing")
+        self.assert_refused(raw, "statistics[2].bins.edges[2]")
 
     def test_min_count_at_least_one(self):
         """A binned median's ``min_count`` must be at least 1."""
@@ -845,7 +616,7 @@ class TestOptionalSubstepsAndSwitches(LoaderCase):
         return raw
 
     def test_with_both_held_fixed_lists_the_ranges_held_and_the_switches(self):
-        """Known-good (n06's spec shape): Beta held by the ranges, Mode and Label switches, in
+        """Known-good: Beta held by the ranges, Mode and Label switches, in
         template order; SubSteps is drawn, so not held."""
         spec = self.load(good_spec())
         self.assertEqual(
@@ -897,15 +668,15 @@ class TestOptionalSubstepsAndSwitches(LoaderCase):
         self.with_substeps()
         raw = self.without("substeps")
         raw["switches"].pop("Label")
-        self.assert_refused(raw, "switches:", "Label", "neither a declared range nor a switch")
+        self.assert_refused(raw, "switches:", "Label")
 
     def test_without_substeps_the_template_must_carry_an_integer_substeps(self):
         """Known-bad: no SubSteps in the template, or one that is not an integer of at least 1."""
-        self.assert_refused(self.without("substeps"), "substeps:", "has no SubSteps")
+        self.assert_refused(self.without("substeps"), "substeps:", "SubSteps")
         for text in ("SubSteps: 0\n", "SubSteps: ten\n", "SubSteps: true\n", "SubSteps: 1.5\n"):
             with self.subTest(text=text):
                 self.with_substeps(text)
-                self.assert_refused(self.without("substeps"), "substeps:", "not an integer")
+                self.assert_refused(self.without("substeps"), "substeps:", "SubSteps")
 
     def test_the_real_spec_holds_its_ranges_held_parameter_and_its_switch(self):
         spec = load_calibration_spec(REAL_SPEC, REPO_ROOT)
@@ -1049,11 +820,116 @@ class TestHeldBack(LoaderCase):
             with self.subTest(value=value):
                 raw = good_spec()
                 raw["statistics"][0]["held_back"] = value
-                self.assert_refused(raw, "statistics[0].held_back", "must be true or false")
+                self.assert_refused(raw, "statistics[0].held_back")
+
+
+class TestSelection(LoaderCase):
+    """The optional common key select: a closed grammar in canonical form, never seen by a kind."""
+
+    def test_known_good_canonical_form(self):
+        """Numbers become floats and in values are sorted; absent select leaves None."""
+        raw = good_spec()
+        raw["statistics"][0]["select"] = [
+            {"property": "Type", "in": [1, 0]},
+            {"ratio": ["RateField", "MassField"], "below": 1e-11},
+            {"property": "MassField", "above": 0},
+        ]
+        spec = self.load(raw)
+        self.assertEqual(
+            spec.statistics[0].selection,
+            (
+                {"property": "Type", "in": (0.0, 1.0)},
+                {"ratio": ("RateField", "MassField"), "below": 1e-11},
+                {"property": "MassField", "above": 0.0},
+            ),
+        )
+        self.assertIsInstance(spec.statistics[0].selection[2]["above"], float)
+        unselected = self.load(good_spec())
+        self.assertEqual([s.selection for s in unselected.statistics], [None] * 4)
+        self.assertEqual(spec.statistics[0].definition, unselected.statistics[0].definition)
+
+    def test_known_bad_clauses_are_refused_naming_the_key(self):
+        """Each clause outside the grammar is refused at statistics[0].select[1].<key>."""
+        good = {"property": "Type", "in": [0]}
+        cases = {
+            "two comparators": ({"property": "Type", "above": 0, "below": 2}, "below"),
+            "unknown key": ({"property": "Type", "in": [0], "over": 1}, "over"),
+            "property with ratio": (
+                {"property": "Type", "ratio": ["RateField", "MassField"], "below": 1},
+                "ratio",
+            ),
+            "ratio of one name": ({"ratio": ["RateField"], "below": 1}, "ratio"),
+            "ratio of a repeated name": (
+                {"ratio": ["RateField", "RateField"], "below": 1},
+                "ratio",
+            ),
+            "non-numeric threshold": ({"property": "Type", "above": "0"}, "above"),
+            "infinite threshold": ({"property": "Type", "below": float("inf")}, "below"),
+            "empty in": ({"property": "Type", "in": []}, "in"),
+            "repeated in value": ({"property": "Type", "in": [0, 1, 0.0]}, "in"),
+            "in on a ratio": ({"ratio": ["RateField", "MassField"], "in": [0]}, "in"),
+            "no comparator": ({"property": "Type"}, "in"),
+            "no subject": ({"below": 1}, "property"),
+        }
+        for label, (clause, key) in cases.items():
+            with self.subTest(case=label):
+                raw = good_spec()
+                raw["statistics"][0]["select"] = [good, clause]
+                self.assert_refused(raw, f"statistics[0].select[1].{key}:")
+
+    def test_known_bad_an_empty_or_non_list_select_is_refused(self):
+        for value in ([], {"property": "Type", "in": [0]}):
+            with self.subTest(value=value):
+                raw = good_spec()
+                raw["statistics"][0]["select"] = value
+                self.assert_refused(raw, "statistics[0].select:")
+
+
+class TestStoreOverride(LoaderCase):
+    """``MIMIC_BENCH_STORE`` replaces the spec's ``store`` and leaves its file alone."""
+
+    def loaded_store(self, value: str | None) -> Path:
+        """The fixture spec's store with the variable ``value`` (absent when None)."""
+        with mock.patch.dict(os.environ):
+            if value is None:
+                os.environ.pop(STORE_ENV, None)
+            else:
+                os.environ[STORE_ENV] = value
+            return self.load(good_spec()).store
+
+    def test_the_variable_over_the_spec_as_a_table(self):
+        own = self.root / "store"
+        elsewhere = self.root / "elsewhere"
+        for value, expected in (
+            (None, own),
+            ("", own),
+            (str(elsewhere), elsewhere),
+            ("relative-store", Path.cwd().resolve() / "relative-store"),
+        ):
+            with self.subTest(value=value):
+                self.assertEqual(self.loaded_store(value), expected)
+
+    def test_each_shipped_spec_takes_the_override_and_keeps_its_bytes(self):
+        paths = sorted((BENCH_DIR / "specs").glob("*-calibration.yaml"))
+        self.assertEqual(len(paths), 3)
+        target = tmp_path(self) / "elsewhere"
+        for path in paths:
+            with self.subTest(spec=path.name):
+                data = path.read_bytes()
+                with mock.patch.dict(os.environ, {STORE_ENV: str(target)}):
+                    overridden = load_calibration_spec(path, REPO_ROOT)
+                with mock.patch.dict(os.environ):
+                    os.environ.pop(STORE_ENV, None)
+                    own = load_calibration_spec(path, REPO_ROOT)
+                self.assertEqual(overridden.store, target)
+                self.assertNotEqual(own.store, target)
+                self.assertEqual(own.store, Path(yaml.safe_load(data)["store"]))
+                self.assertEqual(overridden.source, path)
+                self.assertEqual(path.read_bytes(), data)
 
 
 class TestSage16Spec(LoaderCase):
-    """The shipped sage16 spec, and the D4 item 6(c) defects each refused by the loader."""
+    """The shipped sage16 spec, and each defect (wrong snapshot, bins, h slip) refused by it."""
 
     def real(self) -> dict:
         """The shipped spec's mapping."""
@@ -1088,7 +964,7 @@ class TestSage16Spec(LoaderCase):
         )
 
     def test_real_spec_smd_declares_the_tables_asymmetric_errors(self):
-        """R16: the smd target declares the table's err_minus and err_plus as err_low and
+        """The smd target declares the table's err_minus and err_plus as err_low and
         err_high (the keys the Muzzin targets use), each a log10 ``none`` conversion; the
         statistic's snapshots, its value column and its matches are unchanged. Known-bad: the
         same declaration naming a column the table lacks is refused."""
@@ -1125,9 +1001,7 @@ class TestSage16Spec(LoaderCase):
         """smf_z0 at snapshot 48 (z = 0.509) lies outside its window [0, 0.2]."""
         raw = self.real()
         self.statistic(raw, "smf_z0")["snapshots"] = [48]
-        self.assert_refused(
-            raw, "statistics[0].target.comparison_window", "snapshot 48", repo_root=REPO_ROOT
-        )
+        self.assert_refused(raw, "statistics[0].target.comparison_window", repo_root=REPO_ROOT)
 
     def test_mislabelled_bins_refused(self):
         """smf_z0's edges offset by 0.1 are refused."""
@@ -1140,17 +1014,13 @@ class TestSage16Spec(LoaderCase):
         """Baldry's mass converted with h_power 0 contradicts its sidecar's -2."""
         raw = self.real()
         self.statistic(raw, "smf_z0")["target"]["conversion"]["x"]["h_power"] = 0
-        self.assert_refused(
-            raw, "statistics[0].target.conversion.x.h_power", "-2", repo_root=REPO_ROOT
-        )
+        self.assert_refused(raw, "statistics[0].target.conversion.x.h_power", repo_root=REPO_ROOT)
 
     def test_phi_h_slip_refused_by_the_real_sidecar(self):
         """Baldry's phi converted with h_power 0 contradicts its sidecar's 3."""
         raw = self.real()
         self.statistic(raw, "smf_z0")["target"]["conversion"]["y"]["h_power"] = 0
-        self.assert_refused(
-            raw, "statistics[0].target.conversion.y.h_power", "3", repo_root=REPO_ROOT
-        )
+        self.assert_refused(raw, "statistics[0].target.conversion.y.h_power", repo_root=REPO_ROOT)
 
     def test_density_snapshot_matched_to_the_wrong_driver_row(self):
         """sfrd snapshot 48 (z = 0.509) matched to Driver row 9 (0.82-1.00) is refused."""

@@ -8,7 +8,7 @@
 # parameter does), range ([low, high], containing the run file's value), scale (log or linear),
 # searched (true to vary it; false to hold it at the run file's value) and reason.
 #
-# Second-package and modularity check (D9): this file exists so the bench's chain can run on a
+# Second-package and modularity check: this file exists so the bench's chain can run on a
 # package with no galaxy physics, whose only free numbers are its target stellar mass function's
 # coefficients; no range here is claimed as a calibration choice, and no result is quoted.
 #
@@ -29,7 +29,7 @@ parameters:
     scale: linear
     searched: true
     reason: >-
-      second-package and modularity check (D9): a target coefficient, +-0.3 about the
+      second-package and modularity check: a target coefficient, +-0.3 about the
       published value
 
   - name: ShamTargetPhi1
@@ -38,7 +38,7 @@ parameters:
     scale: log
     searched: true
     reason: >-
-      second-package and modularity check (D9): a target coefficient, 0.3 dex either side
+      second-package and modularity check: a target coefficient, 0.3 dex either side
       of the published value
 
   - name: ShamTargetAlpha1
@@ -47,7 +47,7 @@ parameters:
     scale: linear
     searched: true
     reason: >-
-      second-package and modularity check (D9): a target coefficient, +-0.3 about the
+      second-package and modularity check: a target coefficient, +-0.3 about the
       published value
 
   - name: ShamTargetPhi2
@@ -56,7 +56,7 @@ parameters:
     scale: log
     searched: true
     reason: >-
-      second-package and modularity check (D9): a target coefficient, 0.3 dex either side
+      second-package and modularity check: a target coefficient, 0.3 dex either side
       of the published value
 
   - name: ShamTargetAlpha2
@@ -65,7 +65,7 @@ parameters:
     scale: linear
     searched: true
     reason: >-
-      second-package and modularity check (D9): a target coefficient, +-0.3 about the
+      second-package and modularity check: a target coefficient, +-0.3 about the
       published value
 
   # README domain: (0, 2), open at both ends. Cut to [0.5, 1.0], which holds the h of every

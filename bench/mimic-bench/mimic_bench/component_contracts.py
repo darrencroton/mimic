@@ -1,174 +1,17 @@
 """The observation-side and training-side component contracts.
 
-:mod:`mimic_bench.extensions` holds the registry, the extension loader and the reduction-side
-contracts (statistic kinds), and is hashed into the reducer-set identity. This module holds the
-contracts of the components that compare a statistic with a target and turn its reductions into
-training columns: target kinds, target columns, error models, the capability data a target hands
-an error model, target functions and column transforms. It is not hashed into the reducer-set
-identity, so a change here, or in a component written against it, never invalidates a stored
-reduction; such components live in their own extension files (the file-split rule of
-:mod:`mimic_bench.extensions`).
+:mod:`mimic_bench.extensions` holds the registry, the extension loader and the statistic-kind
+contract. This module holds the contracts of the components that compare a statistic with a target
+and turn its reductions into training columns: :class:`TargetKind` (with :class:`ParsedTarget` and
+:class:`TargetParseContext`), :class:`ErrorModel` (with :class:`ParsedErrorModel`,
+:class:`ErrorModelParseContext` and the capability data :class:`TableRows` and
+:class:`TableObjects`), :class:`TargetFunction` and :class:`ColumnTransform`. Each Protocol's
+docstring is its contract; the walk-through for writing one is "Extending the Calibration
+Instrument" in ``docs/DEVELOPER-GUIDE.md``.
 
-The target-kind contract
-------------------------
-
-A statistic may name a ``target``: what its values are compared with. The block's ``kind`` names a
-registered target kind; without ``kind`` the registry's single default target kind is used. A
-statistic without a target is still reduced (its bin edges are then declared in model coordinates)
-but cannot be compared with anything. A target kind (:class:`TargetKind`) has these attributes
-(:data:`mimic_bench.extensions.TARGET_KIND_ATTRIBUTES`):
-
-* ``name``: the kind's name, the value of a target's ``kind`` key;
-* ``default``: a boolean; True for at most one registered target kind;
-* ``provides(target) -> frozenset[str]``: the capabilities (:data:`CAPABILITIES`) this parsed
-  target can hand an error model; an error model whose ``requires`` it does not hold is refused
-  for it;
-* ``parse(entry, needs, definition, ctx) -> target``: validate the target block (every key but
-  ``kind``) and return the parsed target, a frozen value. ``needs`` is the statistic kind's
-  :class:`~mimic_bench.extensions.TargetNeeds`, which a target reads instead of the statistic
-  kind's name; ``definition`` is the statistic's parsed definition, opaque to the target; ``ctx``
-  is a :class:`TargetParseContext`, whose ``refuse`` raises the spec loader's
-  ``CalibrationSpecError`` naming the file and dotted key;
-* ``model_coordinate(target, values, ctx)``: the statistic's declared bin coordinates (its
-  declared edges) in the model's coordinates, a tuple of floats; ``ctx`` is a
-  :class:`CoordinateContext`. The result enters the reducer-set identity (as the statistic's
-  model-space edges), so a change to this method shows in the identity although target-kind code
-  is not hashed;
-* ``observed(target, target_columns, error_model) -> Observed``: per :class:`TargetColumn` (in
-  the order given), the target value in the statistic's output space
-  (:attr:`~mimic_bench.extensions.TargetNeeds.value_scale`), its sigma from the error model and the
-  provenance (:class:`Observed`). ``error_model`` is an :class:`ErrorModelUse`; the kind builds
-  the capability data its ``requires`` names (each one the kind ``provides`` for the target) and
-  calls ``error_model.sigma(data, target_columns)``. A value or sigma it cannot give is NaN, with
-  a note saying why (:attr:`ObservedColumn.note`); an input it cannot serve at all is refused by
-  raising :class:`ObservedError`. It must be pure, as every component method.
-
-A target kind may also have one optional capability, :data:`OBSERVED_ROWS` (found by attribute;
-the core never asks a target kind by its name):
-
-* ``observed_rows(target, target_columns, error_model) -> ObservedRows``: per
-  :class:`TargetColumn` (in the order given), a tuple of :class:`ObservedColumn`, one per table row
-  matched to the column (one for a column matched to one row), each row's value and sigma computed
-  exactly as for a column matched to that row alone, its provenance naming the row
-  (:class:`ObservedRows`). It serves a held-back check, where a column matched to several rows
-  (each snapshot to every survey's row holding its redshift, say) is compared row by row, the rows
-  never combined (``mimic_bench.fit_definition.load_check_definition``); a fit never uses it. A
-  target kind without it serves a check only through ``observed``, where such a column has no
-  value. It must be pure.
-
-A parsed target (what ``parse`` returns) is a frozen value with three attributes the core reads
-(:class:`ParsedTarget`): ``table_columns``, ``files`` and ``components``.
-
-Error models
-------------
-
-An error model (:class:`ErrorModel`) gives each column of a statistic its sigma, from what a target
-hands it. It is registered under a unique name (a fit definition's ``error_model.kind``) and has
-these attributes (:data:`mimic_bench.extensions.ERROR_MODEL_ATTRIBUTES`):
-
-* ``name``: its name;
-* ``requires``: the capabilities (a frozenset of :data:`CAPABILITIES`) it needs a target to
-  provide; empty for one that reads no table;
-* ``scales``: the ``(table scale, output scale)`` pairs it supports, a frozenset. The table scale
-  is the scale of the table cells it reads (``linear`` or ``log10``, the scale of their declared
-  conversion), or None for a model that reads none; the output scale is the statistic's
-  :attr:`~mimic_bench.extensions.TargetNeeds.value_scale`;
-* ``parse(entry, target, ctx) -> model``: validate the fit definition's ``error_model`` block (every
-  key but ``kind``) for one statistic's parsed target and return the parsed model, a frozen value
-  with the attributes of :class:`ParsedErrorModel` (``table_scale``, ``provenance``). ``ctx`` is an
-  :class:`ErrorModelParseContext`: its ``refuse`` raises the fit-definition loader's error naming
-  the file and dotted key, and its ``column`` (by name) and ``role`` (by role) resolve a table
-  column the target declares (a column the target does not declare is refused, naming both). A
-  model resolves by ``column`` every table column it makes its sigma from (its error columns; a
-  median's value column), and only those (``role`` is a lookup, not recorded): the core records
-  their scales, and refuses a model whose ``table_scale`` is not their one scale (or None when it
-  resolved none);
-* ``sigma(model, data, target_columns) -> numpy array``: one sigma per target column, in the
-  statistic's output space; ``data`` maps each capability of ``requires`` to its data
-  (:class:`TableRows` for ``table_rows``, :class:`TableObjects` for ``table_objects``). A sigma it
-  cannot give (a sparse bin, a missing table error) is NaN; an input it must not use (a negative
-  error magnitude) is refused by raising :class:`ObservedError`.
-
-Compatibility is decided by the core from these attributes only, never from a name: an error model
-whose ``requires`` the target does not ``provide`` is refused, and so is one whose table scale (the
-one scale of the columns it resolved, which must equal its parsed ``table_scale``) paired with the
-statistic's output scale is not in its ``scales``; each refusal names both components.
-
-The capability data
--------------------
-
-``table_rows`` (:data:`TABLE_ROWS`): for a table holding one row per column, :class:`TableRows`:
-per target column, the matched row indices and each declared table column's converted cells
-(:class:`TableCells`: the value ``y``, the coordinate ``x``, ``err``, ``err_low``, ``err_high`` and
-every further column the target declares, each converted by its role's declared conversion, with
-its scale). ``table_objects`` (:data:`TABLE_OBJECTS`): for a table holding one row per object,
-:class:`TableObjects`: the converted per-object x and y arrays with their scales, the declared and
-model-space bin edges and ``min_count``, the fewest objects a bin needs (a statistic kind whose
-:class:`~mimic_bench.extensions.TargetNeeds` has ``rows: objects`` gives its definition a
-``min_count`` attribute, which a table target reads).
-
-Target functions
-----------------
-
-A target function (:class:`TargetFunction`) is a callable registered under a name
-(:meth:`mimic_bench.extensions.Registry.register_target_function`), which an analytic target names.
-It is called as ``function(centres, snapshots, redshifts, **params)``: ``centres`` the statistic's
-model-space column centres (a float64 array, one per bin) or None for snapshot columns,
-``snapshots`` and ``redshifts`` the statistic's snapshots and their redshifts (tuples, in spec
-order), and ``params`` the target's declared parameters. It returns one target value per column in
-the statistic's output space, and must be pure.
-
-A statistic's columns are named by one function, :func:`target_columns`, and nowhere else: the
-target side and the column transforms both receive its output, so their labels agree.
-
-Column transforms
------------------
-
-A column transform (:class:`ColumnTransform`) turns one run's stored reduction of a statistic into
-the statistic's training columns: one value and one noise variance per column, in the statistic's
-output space (:attr:`~mimic_bench.extensions.TargetNeeds.value_scale`). It is registered under the
-name of the statistic kind it serves
-(:meth:`mimic_bench.extensions.Registry.register_column_transform`), one per kind (the registry
-refuses a second), and has one attribute
-(:data:`mimic_bench.extensions.COLUMN_TRANSFORM_ATTRIBUTES`):
-
-* ``columns(definition, reduction, target_columns) -> Sequence[Column]``: ``definition`` is the
-  statistic's parsed definition (its kind's ``parse``); ``reduction`` is the mapping the kind's
-  ``reduce`` returned for one run, as the store holds it (read back from JSON, so arrays are lists
-  and a NaN is None: :func:`stored_floats` reads such a list); ``target_columns`` is
-  :func:`target_columns` of the statistic. It returns one :class:`Column` per target column, in
-  the same order, each the target column with only ``y`` and ``variance`` attached
-  (:func:`column_of`): the core refuses an answer whose columns differ from the target columns in
-  number, order, label, statistic, group, centre or snapshot. ``y`` is the run's value, NaN where
-  the run has none (an empty bin, a zero sum); ``variance`` is its noise variance in output units
-  squared, which must be finite and non-negative wherever ``y`` is finite (the core refuses
-  otherwise) and is ignored where ``y`` is NaN. The core floors every variance at its own floor
-  (``mimic_bench.training.VARIANCE_FLOOR``) and counts what it floored, so a transform gives the
-  formula's value (zero included). It must be pure.
-
-A transform may also have one optional capability, :data:`FLOORED_COLUMNS` (found by attribute;
-the core never asks a transform by its kind's name):
-
-* ``floored_columns(definition, reduction, target_columns, volume) -> Sequence[Column]``: the
-  same columns as ``columns``, but with each column that has no value there (an empty bin) given
-  the value its statistic takes with its count floored at 1, as the count noise model floors it
-  (design entry D4: "a model bin with zero galaxies is scored with the count floored at 1"), with
-  its variance; a column it cannot floor stays NaN. ``volume`` is the statistic's volume as the
-  stored reduction document records it under its top-level ``definition`` (the entry of
-  ``definition.statistics`` with the statistic's name, its ``volume.value``), or None when the
-  document records none (the transform then floors nothing that needs it). The core
-  (``mimic_bench.training.run_columns``) checks the answer as it checks ``columns``, reads it only
-  where ``columns`` gave NaN, and floors its variances as it floors theirs. Scores and
-  consistency tests use it (``mimic_bench.benchmark``); training never does. It must be pure.
-
-A statistic whose kind has no column transform cannot be emulated: training refuses it, naming the
-statistic. Transforms are not hashed into the reducer-set identity (a change to a variance formula
-never forces a new Mimic run); they are hashed into the training identity
-(``mimic_bench.training``) instead, so an emulator records which formulas made its data.
-
-Usage:
-    columns = target_columns(spec.statistics[0])
-    [column.label for column in columns]
+This module is not code of the reducer-set identity, so a change here, or in a component written
+against it, never invalidates a stored reduction; such components live in their own extension files
+(the file-split rule of :class:`mimic_bench.extensions.Registry`).
 """
 
 from __future__ import annotations
@@ -185,21 +28,26 @@ LABEL_FORMAT = "%.6g"
 """How each declared edge is written in a bin column's label."""
 
 FLOORED_COLUMNS = "floored_columns"
-"""The optional capability of a column transform: the columns with each empty one floored (see
-the module docstring)."""
+"""The optional capability of a column transform: the columns with each empty one floored
+(:class:`FlooredColumnTransform`)."""
+
+COUNTS = "counts"
+"""The optional capability of a column transform: the count of objects behind each column
+(:class:`CountedColumnTransform`)."""
 
 OBSERVED_ROWS = "observed_rows"
 """The optional capability of a target kind: each column's observed value per matched table row
-(see the module docstring)."""
+(:class:`RowsTargetKind`)."""
+
+NEEDS_SPEC = "needs_spec"
+"""The optional capability of a target kind: ``observed`` is also given the calibration spec
+(:class:`TargetKind`)."""
 
 TABLE_ROWS = "table_rows"
 """The capability of a table holding one row per column: :class:`TableRows`."""
 
 TABLE_OBJECTS = "table_objects"
 """The capability of a table holding one row per object: :class:`TableObjects`."""
-
-CAPABILITIES = (TABLE_ROWS, TABLE_OBJECTS)
-"""The capability names a target kind may provide and an error model may require."""
 
 TABLE_SCALES = ("linear", "log10")
 """The scales of a table's value or error cells (a coordinate cell has none)."""
@@ -213,11 +61,7 @@ class ObservedError(ValueError):
 
 @dataclass(frozen=True)
 class CoordinateContext:
-    """What a target kind's ``model_coordinate`` receives.
-
-    Attributes:
-        hubble_h: The simulation's ``hubble_h``.
-    """
+    """What a target kind's ``model_coordinate`` receives."""
 
     hubble_h: float
 
@@ -229,12 +73,8 @@ class TargetParseContext(ParseContext, Protocol):
 
     Attributes:
         path: The dotted key of the target block, for example ``statistics[0].target``.
-        statistic_path: The dotted key of the statistic's entry, for example ``statistics[0]``.
-        repo_root: The repository root the spec is loaded against.
-        hubble_h: The simulation's ``hubble_h``.
         statistic_snapshots: The statistic's snapshots, in spec order.
         statistic_redshifts: Each snapshot's redshift, in the same order.
-        declared_edges: The statistic's declared bin edges, or None.
     """
 
     statistic_path: str
@@ -258,7 +98,6 @@ class TableColumn:
     """A table column a parsed target declares, as an error model resolves it.
 
     Attributes:
-        name: The table column.
         role: The role naming it (``x``, ``y``, ``err``, ``err_low``, ``err_high``), or
             ``columns.<name>`` for a further column.
         scale: ``linear`` or ``log10`` for a value or error column; None for the coordinate.
@@ -288,13 +127,29 @@ class ParsedTarget(Protocol):
 
 
 class TargetKind(Protocol):
-    """A target kind: the contract in the module docstring, attribute by attribute."""
+    """A target kind: how a statistic is compared with what its ``target`` block declares.
+
+    A ``target`` block names a registered target kind by ``kind``, or uses the registry's single
+    default target kind. A statistic without a target is still reduced (its bin edges declared in
+    model coordinates) but compared with nothing. A kind is registered with
+    :meth:`mimic_bench.extensions.Registry.register_target_kind` and has the attributes
+    :data:`mimic_bench.extensions.TARGET_KIND_ATTRIBUTES`: ``name`` is the value of a target's
+    ``kind`` key, and ``default`` a boolean, True for at most one registered target kind. Every
+    method must be pure.
+
+    Two capabilities are optional, each found by attribute (the core never asks a target kind by
+    its name): :data:`OBSERVED_ROWS` (:class:`RowsTargetKind`), and :data:`NEEDS_SPEC`, with which
+    a kind whose ``needs_spec`` is true is called as ``observed(target, target_columns,
+    error_model, spec=spec)``, with the loaded calibration spec, for a target read from the spec's
+    own run store.
+    """
 
     name: str
     default: bool
 
     def provides(self, target: Any) -> frozenset[str]:
-        """The capabilities this parsed target can hand an error model."""
+        """The capabilities (:data:`TABLE_ROWS`, :data:`TABLE_OBJECTS`) this parsed target can hand
+        an error model; an error model whose ``requires`` it does not hold is refused for it."""
 
     def parse(
         self,
@@ -303,26 +158,51 @@ class TargetKind(Protocol):
         definition: Any,
         ctx: TargetParseContext,
     ) -> Any:
-        """The parsed target of one statistic."""
+        """The parsed target of one statistic: a frozen value with the attributes of
+        :class:`ParsedTarget`.
+
+        ``entry`` is the target block without ``kind``. ``needs`` is the statistic kind's
+        :class:`~mimic_bench.extensions.TargetNeeds`, which a target reads instead of the statistic
+        kind's name; ``definition`` is the statistic's parsed definition, opaque to the target;
+        ``ctx.refuse`` raises the spec loader's ``CalibrationSpecError`` naming the file and the
+        dotted key.
+        """
 
     def model_coordinate(
         self, target: Any, values: tuple[float, ...], ctx: CoordinateContext
     ) -> tuple[float, ...]:
-        """Declared coordinates in model space."""
+        """The statistic's declared edges in the model's coordinates, a tuple of floats.
+
+        The result enters the reducer-set identity as the statistic's model-space edges, so a
+        change to this method shows there although target-kind code is not code of that identity.
+        """
 
     def observed(
         self, target: Any, target_columns: tuple[TargetColumn, ...], error_model: ErrorModelUse
     ) -> Observed:
-        """Per target column: the target value, its sigma and the provenance."""
+        """Per target column, in the order given: the target value in the statistic's output space
+        (:attr:`~mimic_bench.extensions.TargetNeeds.value_scale`), its sigma from the error model
+        and the provenance.
+
+        The kind builds the capability data its error model ``requires`` (each one the kind
+        ``provides`` for the target) and calls ``error_model.sigma(data, target_columns)``. A value
+        or sigma it cannot give is NaN, with a note saying why (:attr:`ObservedColumn.note`); an
+        input it cannot serve at all is refused by raising :class:`ObservedError`.
+        """
 
 
 class RowsTargetKind(TargetKind, Protocol):
-    """A target kind with the optional :data:`OBSERVED_ROWS` capability."""
+    """A target kind with the optional :data:`OBSERVED_ROWS` capability. It serves a held-back
+    check, where a column matched to several table rows is compared row by row, the rows never
+    combined; a fit never uses it. A target kind without it serves a check only through
+    ``observed``, where such a column has no value."""
 
     def observed_rows(
         self, target: Any, target_columns: tuple[TargetColumn, ...], error_model: ErrorModelUse
     ) -> ObservedRows:
-        """Per target column: one observed value per matched table row."""
+        """Per target column, in the order given, one :class:`ObservedColumn` per table row
+        matched to it, each computed exactly as for a column matched to that row alone, its
+        provenance naming the row."""
 
 
 @dataclass(frozen=True)
@@ -332,7 +212,6 @@ class TargetColumn:
     Attributes:
         label: Unique within its statistic: ``"[lo, hi)"`` of the bin's declared edges, each
             written with :data:`LABEL_FORMAT`, for a bin; ``"snapNNN"`` for a snapshot.
-        statistic: The statistic's name.
         group: The validation group: the statistic's name.
         centre: The bin's centre in declared coordinates (the mean of its two edges), or None for
             a snapshot column.
@@ -400,7 +279,18 @@ def stored_floats(values: Any, count: int | None = None) -> np.ndarray:
 
 
 class ColumnTransform(Protocol):
-    """A column transform: the contract in the module docstring."""
+    """A column transform: one run's stored reduction of a statistic as the statistic's training
+    columns.
+
+    It is registered with :meth:`mimic_bench.extensions.Registry.register_column_transform` under
+    the name of the statistic kind it serves, one per kind, and has the attribute
+    :data:`mimic_bench.extensions.COLUMN_TRANSFORM_ATTRIBUTES`. Its methods must be pure. Two
+    capabilities are optional, each found by attribute: :data:`FLOORED_COLUMNS`
+    (:class:`FlooredColumnTransform`) and :data:`COUNTS` (:class:`CountedColumnTransform`). A
+    statistic whose kind has no column transform cannot be emulated: training refuses it, naming
+    the statistic. A transform is code of the training identity, not of the reducer-set identity,
+    so a change to a variance formula never forces a new Mimic run.
+    """
 
     def columns(
         self,
@@ -408,7 +298,21 @@ class ColumnTransform(Protocol):
         reduction: Mapping[str, Any],
         target_columns: tuple[TargetColumn, ...],
     ) -> Sequence[Column]:
-        """One :class:`Column` per target column, in order: the run's value and noise variance."""
+        """One :class:`Column` per target column, in order: the run's value and noise variance.
+
+        ``definition`` is the statistic's parsed definition; ``reduction`` is the mapping the
+        kind's ``reduce`` returned for one run, as the store holds it (read back from JSON, so
+        arrays are lists and a NaN is None: :func:`stored_floats` reads such a list);
+        ``target_columns`` is :func:`target_columns` of the statistic. Each column is the target
+        column with only ``y`` and ``variance`` attached (:func:`column_of`): the core refuses an
+        answer whose columns differ from the target columns in number, order, label, statistic,
+        group, centre or snapshot. ``y`` is the run's value in the statistic's output space, NaN
+        where the run has none (an empty bin, a zero sum); ``variance`` is its noise variance in
+        output units squared, finite and non-negative wherever ``y`` is finite (the core refuses
+        otherwise) and ignored where ``y`` is NaN. The core floors every variance at
+        ``mimic_bench.training.VARIANCE_FLOOR`` and counts what it floored, so a transform gives
+        the formula's value, zero included.
+        """
 
 
 class FlooredColumnTransform(ColumnTransform, Protocol):
@@ -421,14 +325,39 @@ class FlooredColumnTransform(ColumnTransform, Protocol):
         target_columns: tuple[TargetColumn, ...],
         volume: float | None,
     ) -> Sequence[Column]:
-        """The columns, each empty one given its value with its count floored at 1 (NaN where it
-        cannot be floored)."""
+        """The columns of :meth:`columns`, each that has no value there (an empty bin) given the
+        value its statistic takes with its count floored at 1, with its variance; a column it
+        cannot floor stays NaN.
+
+        ``volume`` is the statistic's ``volume.value`` as the stored reduction document records it
+        under its top-level ``definition``, or None when it records none (the transform then floors
+        nothing that needs it). The core checks the answer as it checks ``columns``, reads it only
+        where ``columns`` gave NaN, and floors its variances as it floors theirs. Scores and
+        consistency tests use it; training uses it only when asked to floor empty values
+        (``mimic_bench.training.TrainingOptions``).
+        """
+
+
+class CountedColumnTransform(ColumnTransform, Protocol):
+    """A column transform with the optional :data:`COUNTS` capability."""
+
+    def counts(
+        self,
+        definition: Any,
+        reduction: Mapping[str, Any],
+        target_columns: tuple[TargetColumn, ...],
+    ) -> Sequence[float]:
+        """The count of objects behind each target column, in order: a non-negative number, or
+        NaN where it is unknown. The core refuses an answer of another length or holding anything
+        else, and reports each sparse column's counts over the training rows."""
 
 
 def target_columns(statistic: Any) -> tuple[TargetColumn, ...]:
     """The columns of a loaded statistic, in order: one per declared bin when its
     :class:`~mimic_bench.extensions.TargetNeeds` layout is ``bins``, one per snapshot (in spec
-    order) when it is ``snapshots``.
+    order) when it is ``snapshots``. A statistic's columns are named here and nowhere else: the
+    target side and the column transforms both receive this function's output, so their labels
+    agree.
 
     Args:
         statistic: A :class:`mimic_bench.calibration_spec.Statistic`: its ``name``, ``needs``,
@@ -467,12 +396,10 @@ def target_columns(statistic: Any) -> tuple[TargetColumn, ...]:
 
 @dataclass(frozen=True)
 class TableCells:
-    """One declared table column's converted cells for one target column.
+    """One declared table column's cells for one target column, each converted by its role's
+    declared conversion.
 
     Attributes:
-        column: The table column.
-        role: The role naming it, as :attr:`TableColumn.role`.
-        scale: Its scale, as :attr:`TableColumn.scale`.
         values: The converted cell of each matched row, in row order (NaN for an empty cell).
     """
 
@@ -487,7 +414,6 @@ class TableRowsColumn:
     """The rows of a one-row-per-column table matched to one target column.
 
     Attributes:
-        label: The target column's label.
         rows: The 0-based data rows matched to it: one, or none or several, which leave the column
             without a value (a bin's row is the one whose coordinate falls in its declared edges).
         value: The value column's (``y``) cells.
@@ -502,10 +428,10 @@ class TableRowsColumn:
 
 @dataclass(frozen=True)
 class TableRows:
-    """The ``table_rows`` capability data.
+    """The ``table_rows`` capability data, for a table holding one row per column: per target
+    column, the matched rows and each declared table column's cells.
 
     Attributes:
-        table: The table's stem.
         columns: One entry per target column, in the order of the target columns given.
     """
 
@@ -515,18 +441,18 @@ class TableRows:
 
 @dataclass(frozen=True)
 class TableObjects:
-    """The ``table_objects`` capability data.
+    """The ``table_objects`` capability data, for a table holding one row per object.
 
     Attributes:
-        table: The table's stem.
         rows: The 0-based data rows of the objects, in table order.
         x: The converted coordinate of each object (read-only float64), in model coordinates.
         y: The converted value of each object (read-only float64).
         x_scale: None: the coordinate has no scale.
         y_scale: ``linear`` or ``log10``: the scale of :attr:`y`.
-        declared_edges: The statistic's bin edges as declared.
         model_edges: The same edges in model coordinates (the bins :attr:`x` falls in).
-        min_count: The fewest objects a bin needs (the statistic definition's ``min_count``).
+        min_count: The fewest objects a bin needs: the ``min_count`` attribute that a statistic
+            kind whose :class:`~mimic_bench.extensions.TargetNeeds` has ``rows: objects`` gives its
+            definition.
     """
 
     table: str
@@ -541,7 +467,15 @@ class TableObjects:
 
 
 class TargetFunction(Protocol):
-    """A target function: the contract in the module docstring."""
+    """A target function: a callable registered under a name
+    (:meth:`mimic_bench.extensions.Registry.register_target_function`), which an analytic target
+    names.
+
+    It is called as ``function(centres, snapshots, redshifts, **params)``: ``centres`` the
+    statistic's model-space column centres (a float64 array, one per bin) or None for snapshot
+    columns, ``snapshots`` and ``redshifts`` the statistic's snapshots and their redshifts (tuples,
+    in spec order), and ``params`` the target's declared parameters. It must be pure.
+    """
 
     def __call__(
         self,
@@ -573,13 +507,14 @@ class ErrorModelParseContext(Protocol):
 
     Attributes:
         path: The dotted key of the block, for example ``statistics[0].error_model``.
-        statistic: The statistic's name.
         output_scale: The statistic's output scale (its ``TargetNeeds.value_scale``).
+        column_labels: The labels of every target column of the statistic, masked or not.
     """
 
     path: str
     statistic: str
     output_scale: str
+    column_labels: tuple[str, ...]
 
     def refuse(self, key: str, message: str) -> NoReturn:
         """Raise the loader's error naming the file and ``path.key``."""
@@ -611,19 +546,48 @@ class ErrorModelParseContext(Protocol):
 
 
 class ErrorModel(Protocol):
-    """An error model: the contract in the module docstring, attribute by attribute."""
+    """An error model: each column's sigma, from what a target hands it.
+
+    It is registered with :meth:`mimic_bench.extensions.Registry.register_error_model` under a
+    unique name (a fit definition's ``error_model.kind``) and has the attributes
+    :data:`mimic_bench.extensions.ERROR_MODEL_ATTRIBUTES`. ``requires`` is the capabilities (a
+    frozenset of :data:`TABLE_ROWS` and :data:`TABLE_OBJECTS`) it needs a target to provide, empty
+    for one that reads no table. ``scales`` is the ``(table scale, output scale)`` pairs it
+    supports, a frozenset: the table scale is that of the table cells it reads (``linear`` or
+    ``log10``, the scale of their declared conversion), or None for a model that reads none; the
+    output scale is the statistic's :attr:`~mimic_bench.extensions.TargetNeeds.value_scale`.
+
+    Compatibility is decided by the core from these attributes only, never from a name: an error
+    model whose ``requires`` the target does not ``provide`` is refused, and so is one whose table
+    scale paired with the statistic's output scale is not in its ``scales``; each refusal names
+    both components.
+    """
 
     name: str
     requires: frozenset[str]
     scales: frozenset[tuple[str | None, str]]
 
     def parse(self, entry: Mapping[str, Any], target: Any, ctx: ErrorModelParseContext) -> Any:
-        """The parsed model, a :class:`ParsedErrorModel`."""
+        """The parsed model for one statistic's parsed target: a frozen value with the attributes
+        of :class:`ParsedErrorModel`.
+
+        ``entry`` is the fit definition's ``error_model`` block without ``kind``. A model resolves
+        by ``ctx.column`` every table column it makes its sigma from (its error columns; a
+        median's value column), and only those (``ctx.role`` is a lookup, not recorded): the core
+        records their scales, and refuses a model whose ``table_scale`` is not their one scale (or
+        None when it resolved none).
+        """
 
     def sigma(
         self, model: Any, data: Mapping[str, Any], target_columns: tuple[TargetColumn, ...]
     ) -> np.ndarray:
-        """One sigma per target column, in the statistic's output space."""
+        """One sigma per target column, in the statistic's output space.
+
+        ``data`` maps each capability of ``requires`` to its data (:class:`TableRows` for
+        ``table_rows``, :class:`TableObjects` for ``table_objects``). A sigma it cannot give (a
+        sparse bin, a missing table error) is NaN; an input it must not use (a negative error
+        magnitude) is refused by raising :class:`ObservedError`.
+        """
 
 
 @dataclass(frozen=True)
@@ -632,9 +596,7 @@ class ErrorModelUse:
     ``observed`` receives.
 
     Attributes:
-        name: The error model's registered name.
         source: The file that registered it (a built-in module's name or an extension file).
-        component: The registered :class:`ErrorModel`.
         model: Its parsed model (a :class:`ParsedErrorModel`).
     """
 
@@ -686,7 +648,6 @@ class ObservedColumn:
     """One target column's observed value.
 
     Attributes:
-        column: The target column.
         value: The target value in the statistic's output space (NaN when there is none).
         sigma: Its sigma from the error model, in the same space (NaN when there is none).
         provenance: Where both come from, canonical JSON-able data: the target's provenance (its

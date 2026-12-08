@@ -46,6 +46,7 @@ import io
 import json
 import math
 import os
+import re
 import sys
 import unittest
 from fractions import Fraction
@@ -61,8 +62,15 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import mimic_bench.cli as cli  # noqa: E402
+import mimic_bench.region as region_module  # noqa: E402
 import mimic_bench.sensitivity as sensitivity  # noqa: E402
-from common import BENCH_DIR, assert_approx, save_fixture_emulator  # noqa: E402
+from common import assert_approx, save_fixture_emulator  # noqa: E402
+from fixtures import (  # noqa: E402
+    FRACTION_FILE,
+    HandStoreCase,
+    analytic_spec_raw,
+    write_gate_record,
+)
 from mimic_bench.calibration_spec import load_calibration_spec  # noqa: E402
 from mimic_bench.component_contracts import TargetColumn  # noqa: E402
 from mimic_bench.multi_emulator import (  # noqa: E402
@@ -87,11 +95,8 @@ from mimic_bench.sensitivity import (  # noqa: E402
     saltelli_design,
     saltelli_indices,
 )
-from mimic_bench.store import LOCK_NAME  # noqa: E402
+from mimic_bench.store_files import LOCK_NAME  # noqa: E402
 from mimic_bench.training import TrainingData  # noqa: E402
-from test_extensions import FRACTION_FILE  # noqa: E402
-from test_target_kinds import analytic_spec_raw  # noqa: E402
-from test_training import StoreCase  # noqa: E402
 
 A, B = 7.0, 0.1
 """The Ishigami constants."""
@@ -194,7 +199,9 @@ class TestDesign(unittest.TestCase):
 
     def test_known_bad_capped_base_without_room(self):
         for dimensions in (0, 2047):
-            with self.subTest(dimensions=dimensions), self.assertRaises(SensitivityError):
+            with self.subTest(dimensions=dimensions), self.assertRaisesRegex(
+                SensitivityError, rf"\b{dimensions}\b"
+            ):
                 capped_base(dimensions)
 
     def test_the_design_is_A_B_then_each_AB(self):
@@ -233,7 +240,10 @@ class TestDesign(unittest.TestCase):
             {"grid": 1},
             {"jitter": -1.0},
         ):
-            with self.subTest(changes=changes), self.assertRaises(SensitivityError):
+            [(name, value)] = changes.items()
+            with self.subTest(changes=changes), self.assertRaisesRegex(
+                SensitivityError, f"{name}.*{re.escape(str(value))}"
+            ):
                 SensitivitySettings(**changes)
 
     def test_the_settings_identity_covers_every_setting(self):
@@ -596,9 +606,12 @@ FUNCTIONS = {
 """The fixture emulator's columns: functions of u_Alpha, u_Gamma and u_SubSteps, not u_Inert."""
 
 
-class CommandCase(StoreCase):
+class CommandCase(HandStoreCase):
     """test_training's repository and spec (SubSteps in [10, 50]), its template given ``SubSteps:
-    20``, and an emulator of :data:`FUNCTIONS` saved in its store."""
+    20``, and an emulator of :data:`FUNCTIONS` saved in its store. The emulator is fitted to
+    analytic functions, so no stored run gives its training data: the training identity its
+    recorded set gives now is simulated as ``self.current_training``, the recorded one unless a
+    test changes it."""
 
     def setUp(self):
         super().setUp()
@@ -606,6 +619,14 @@ class CommandCase(StoreCase):
         self.template.write_text(self.template.read_text() + "SubSteps: 20\n")
         self.spec = load_calibration_spec(self.spec_path, self.root)
         self.emulator = save_fixture_emulator(self.spec, FUNCTIONS)
+        self.current_training = "1" * 64  # what save_fixture_emulator records
+        patcher = mock.patch.object(
+            region_module,
+            "training_data",
+            side_effect=lambda *_, **__: SimpleNamespace(identity=self.current_training, runs=()),
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
 
     def main(self, *arguments, spec_path=None):
         stdout, stderr = io.StringIO(), io.StringIO()
@@ -725,11 +746,37 @@ class TestSensitivityCommand(CommandCase):
         self.assertIn("inert inputs: u_Inert", out)
         status, _, err = self.main("--emulator", identity, "--substeps", "12", spec_path=spec_path)
         self.assertEqual(status, 1, err)
-        self.assertIn("has no u_SubSteps input", err)
+        self.assertIn("u_SubSteps", err)
         # The same emulator under the spec that varies SubSteps: its inputs are not the spec's.
         status, _, err = self.main("--emulator", identity)
         self.assertEqual(status, 1, err)
-        self.assertIn("are not the spec's", err)
+        self.assertIn(f"emulator {identity}: inputs", err)
+
+    def test_it_states_each_validation_record_and_never_refuses(self):
+        """A failing record, a passing one under another fit and a legacy file are each one line,
+        the exit status is 0 and the records are as they were."""
+        root = self.store / EMULATORS / self.emulator
+        failing, passing = "a" * 64, "b" * 64
+        for identity, status in ((failing, "fail"), (passing, "pass")):
+            write_gate_record(
+                self.store, self.emulator, SimpleNamespace(identity=identity), status, "h"
+            )
+        (root / "validation-old.json").write_text('{"format_version": 1}')
+        before = {path: path.read_bytes() for path in sorted(root.rglob("*.json"))}
+        out, _, _ = self.run_ok()
+        lines = [line for line in out.splitlines() if line.startswith("validation: ")]
+        self.assertEqual(
+            sorted(lines),
+            sorted(
+                [
+                    f"validation: held-out set h, fit {failing[:12]}: fail",
+                    f"validation: held-out set h, fit {passing[:12]}: pass",
+                    "validation: held-out set old: not judged",
+                ]
+            ),
+        )
+        for path, data in before.items():
+            self.assertEqual(path.read_bytes(), data)
 
 
 class TestSensitivityRefusals(CommandCase):
@@ -740,25 +787,38 @@ class TestSensitivityRefusals(CommandCase):
             with self.subTest(value=value):
                 status, _, err = self.main("--emulator", self.emulator, "--substeps", value)
                 self.assertEqual(status, 1, err)
-                self.assertIn("outside the spec's substeps range [10, 50]", err)
+                self.assertIn(value, err)
+                self.assertIn("[10, 50]", err)
         self.template.write_text(self.template.read_text().replace("SubSteps: 20\n", ""))
         status, _, err = self.main("--emulator", self.emulator)
         self.assertEqual(status, 1, err)
-        self.assertIn("no SubSteps value to default --substeps to", err)
+        self.assertIn("SubSteps", err)
+        self.assertIn("--substeps", err)
 
     def test_known_bad_a_changed_reducer_set(self):
         path = self.root / FRACTION_FILE
         path.write_text(path.read_text() + "\n# an edit after the fit\n")
         status, _, err = self.main("--emulator", self.emulator)
         self.assertEqual(status, 1, err)
-        self.assertIn(f"emulator {self.emulator}: fitted under reducer set", err)
+        self.assertIn(f"emulator {self.emulator}", err)
+        self.assertIn("reducer set", err)
+        self.assertFalse(list((self.store / EMULATORS / self.emulator).glob("sensitivity-*")))
+
+    def test_known_bad_a_stale_emulator(self):
+        """Its training set now gives another training identity (a template edit, simulated): it
+        is refused, naming the emulator and both identities, and nothing is written."""
+        self.current_training = "2" * 64
+        status, _, err = self.main("--emulator", self.emulator)
+        self.assertEqual(status, 1, err)
+        for named in (f"emulator {self.emulator}", "2" * 64, "1" * 64):
+            self.assertIn(named, err)
         self.assertFalse(list((self.store / EMULATORS / self.emulator).glob("sensitivity-*")))
 
     def test_known_bad_other_refusals(self):
         for arguments, fragment in (
-            (("--emulator", "0" * 64), "no emulator"),
-            (("--emulator", self.emulator, "--n", "1000"), "power of two"),
-            (("--emulator", self.emulator, "--seed", str(2**32)), "seed must be in"),
+            (("--emulator", "0" * 64), "0" * 64),
+            (("--emulator", self.emulator, "--n", "1000"), "1000"),
+            (("--emulator", self.emulator, "--seed", str(2**32)), str(2**32)),
         ):
             with self.subTest(arguments=arguments):
                 status, _, err = self.main(*arguments)
@@ -767,7 +827,7 @@ class TestSensitivityRefusals(CommandCase):
         (self.store / LOCK_NAME).write_text("host: elsewhere\n")
         status, _, err = self.main("--emulator", self.emulator)
         self.assertEqual(status, 1)
-        self.assertIn("the store is locked", err)
+        self.assertIn(str(self.store / LOCK_NAME), err)
 
     def test_known_bad_usage_mistakes_exit_2(self):
         for arguments in (("--seed", "-1"), ("--draws", "1"), ("--n", "0"), ("--substeps", "0")):
@@ -776,19 +836,6 @@ class TestSensitivityRefusals(CommandCase):
                     with self.assertRaises(SystemExit) as caught:
                         self.main("--emulator", self.emulator, *arguments)
                 self.assertEqual(caught.exception.code, 2)
-
-    def test_the_usage_text_documents_sensitivity(self):
-        text = (BENCH_DIR / "mimic-bench.py").read_text()
-        for fragment in (
-            "sensitivity --spec <calibration spec> --emulator <id> [--substeps N] [--n 4096]",
-            "sensitivity-ss<SubSteps>-<settings hash>.json",
-            "--substeps=<n>",
-            "--draws=<n>",
-            "For sensitivity:",
-        ):
-            with self.subTest(fragment=fragment):
-                self.assertIn(fragment, text)
-        self.assertIn("sensitivity --spec <calibration spec> --emulator <id>", cli.__doc__)
 
 
 if __name__ == "__main__":

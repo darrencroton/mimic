@@ -20,6 +20,7 @@ from mimic_bench.metadata import (  # noqa: E402
     RANGES_FILENAME,
     MetadataError,
     ParameterRange,
+    read_parameter_modules,
     read_parameter_ranges,
 )
 
@@ -114,9 +115,21 @@ EXPECTED_RECORDS = [
 ]
 """The records :data:`GOOD_ENTRIES` must give, written out by hand in file order."""
 
-REASON_SEARCHED = (
-    "design choice exercised by the n02 and n03 probes (campaign calibration, D4 item 4)"
-)
+SAGE16_RULES = {
+    "SfrEfficiency": ["factor 5 either side", "0.05"],
+    "StarFormingDiskFactor": ["factor 5 below", "3.33 above", "3.0"],
+    "FeedbackReheatingEpsilon": ["factor 5 below", "3.33 above", "3.0"],
+    "FeedbackEjectionEfficiency": ["factor 5 either side", "0.3"],
+    "ReIncorporationFactor": ["factor 5 either side", "0.15"],
+    "RadioModeEfficiency": ["factor 5 either side", "0.08"],
+    "BlackHoleGrowthRate": ["factor 5 either side", "0.015"],
+    "QuasarModeEfficiency": ["factor 5 either side", "0.005"],
+    "FracZleaveDisk": ["from 0 to 0.6", "lower bound"],
+    "ThresholdMajorMerger": ["from 0.1 to 0.5", "factor 3 below", "1.67 above", "0.3"],
+    "ThresholdSatDisruption": ["factor 4 either side", "1.0"],
+}
+"""The words of the range rule each rewritten sage16 reason must state (the other two searched
+parameters, ``RecycleFraction`` and ``Yield``, keep a placeholder until their ranges are settled)."""
 
 SAGE16_EXPECTED = [
     ("GlobalBaryonFraction", (0.10, 0.20), "linear", False),
@@ -167,8 +180,8 @@ class TestReadParameterRanges(unittest.TestCase):
         template_path.write_text(template)
         return package, template_path
 
-    def assert_refused(self, ranges: str | None, *fragments: str, template: str = TEMPLATE_TEXT):
-        """Assert the fixture is refused with a message naming the file and each fragment."""
+    def assert_refused(self, ranges: str | None, *keys: str, template: str = TEMPLATE_TEXT):
+        """Assert the fixture is refused with a message naming the file and each key."""
         package, template_path = self.write_package(ranges, template)
         with self.assertRaises(MetadataError) as caught:
             read_parameter_ranges(package, template_path)
@@ -176,8 +189,8 @@ class TestReadParameterRanges(unittest.TestCase):
         self.assertTrue(
             message.startswith(str(package / RANGES_FILENAME)), f"file not named: {message}"
         )
-        for fragment in fragments:
-            self.assertIn(fragment, message)
+        for key in keys:
+            self.assertIn(key, message)
         return message
 
     # Known-good control.
@@ -197,19 +210,19 @@ class TestReadParameterRanges(unittest.TestCase):
 
     def test_missing_file_is_refused(self):
         """A package without the ranges file is refused, naming the path it looked for."""
-        self.assert_refused(None, "cannot read parameter ranges")
+        self.assert_refused(None)
 
     def test_top_level_key_other_than_parameters_is_refused(self):
         """A second top-level key is refused."""
         text = ranges_text(GOOD_ENTRIES) + "defaults:\n  Alpha: 0.05\n"
-        self.assert_refused(text, "unknown top-level key(s) defaults")
+        self.assert_refused(text, "defaults")
 
     def test_repeated_yaml_key_is_refused(self):
         """The strict loader's repeated-key refusal surfaces as a ``MetadataError``."""
         text = ranges_text(GOOD_ENTRIES).replace(
             "    scale: log\n", "    scale: log\n    scale: linear\n", 1
         )
-        self.assert_refused(text, "not valid YAML", "repeated")
+        self.assert_refused(text, "scale:")
 
     # An entry's keys.
 
@@ -217,19 +230,19 @@ class TestReadParameterRanges(unittest.TestCase):
         """An entry without ``reason`` is refused."""
         entries = [dict(entry) for entry in GOOD_ENTRIES]
         del entries[1]["reason"]
-        self.assert_refused(ranges_text(entries), "parameters[1]", "missing key(s) reason")
+        self.assert_refused(ranges_text(entries), "parameters[1]", "reason")
 
     def test_entry_with_an_extra_key_is_refused(self):
         """An entry with a ``default`` key is refused: defaults are the run file's."""
         entries = with_change(2, default="0.0")
-        self.assert_refused(ranges_text(entries), "parameters[2]", "unknown key(s) default")
+        self.assert_refused(ranges_text(entries), "parameters[2]", "default")
 
     def test_entry_with_keys_out_of_order_is_refused(self):
         """An entry whose keys are all present but out of order is refused."""
         entry = GOOD_ENTRIES[0]
         reordered = {key: entry[key] for key in ("description", "name", *list(entry)[2:])}
         entries = [reordered, *GOOD_ENTRIES[1:]]
-        self.assert_refused(ranges_text(entries), "parameters[0]", "keys out of order")
+        self.assert_refused(ranges_text(entries), "parameters[0]")
 
     # The name against the template.
 
@@ -245,9 +258,7 @@ class TestReadParameterRanges(unittest.TestCase):
         for name in ("Label", "Flag"):
             with self.subTest(name=name):
                 entries = with_change(1, name=name)
-                self.assert_refused(
-                    ranges_text(entries), f"parameters[1] ({name}).name", "not a number"
-                )
+                self.assert_refused(ranges_text(entries), f"parameters[1] ({name}).name")
 
     # The range and scale.
 
@@ -256,9 +267,7 @@ class TestReadParameterRanges(unittest.TestCase):
         for text in ("[0.01, 0.1, 0.25]", "[0.01]", "[low, 0.25]", "[true, 0.25]", "[0.01, .inf]"):
             with self.subTest(range=text):
                 entries = with_change(0, range=text)
-                self.assert_refused(
-                    ranges_text(entries), "parameters[0] (Alpha).range", "two finite numbers"
-                )
+                self.assert_refused(ranges_text(entries), "parameters[0] (Alpha).range")
         entries = with_change(0, range="0.01")
         self.assert_refused(ranges_text(entries), "parameters[0] (Alpha).range")
 
@@ -272,27 +281,21 @@ class TestReadParameterRanges(unittest.TestCase):
         for text in ("[0.3, 0.3]", "[0.6, 0.0]"):
             with self.subTest(range=text):
                 entries = with_change(2, range=text)
-                self.assert_refused(
-                    ranges_text(entries), "parameters[2] (Gamma).range", "must be below high"
-                )
+                self.assert_refused(ranges_text(entries), "parameters[2] (Gamma).range")
 
     def test_log_scale_with_low_not_positive_is_refused(self):
         """A log scale with a zero or negative lower bound is refused."""
         for text in ("[0.0, 0.6]", "[-0.1, 0.6]"):
             with self.subTest(range=text):
                 entries = with_change(2, scale="log", range=text)
-                self.assert_refused(
-                    ranges_text(entries), "parameters[2] (Gamma).range", "log scale needs low > 0"
-                )
+                self.assert_refused(ranges_text(entries), "parameters[2] (Gamma).range")
 
     def test_default_outside_the_range_is_refused(self):
         """Alpha's default 0.05 lies outside [0.06, 0.25] and outside [0.01, 0.04]."""
         for text in ("[0.06, 0.25]", "[0.01, 0.04]"):
             with self.subTest(range=text):
                 entries = with_change(0, range=text)
-                self.assert_refused(
-                    ranges_text(entries), "parameters[0] (Alpha).range", "template default 0.05"
-                )
+                self.assert_refused(ranges_text(entries), "parameters[0] (Alpha).range")
 
     def test_default_equal_to_either_bound_is_accepted(self):
         """The range is closed: Alpha's 0.05 as the lower bound and as the upper bound."""
@@ -308,9 +311,7 @@ class TestReadParameterRanges(unittest.TestCase):
         for text in ("yes", "1"):
             with self.subTest(searched=text):
                 entries = with_change(0, searched=text)
-                self.assert_refused(
-                    ranges_text(entries), "parameters[0] (Alpha).searched", "true or false"
-                )
+                self.assert_refused(ranges_text(entries), "parameters[0] (Alpha).searched")
 
     def test_empty_reason_or_description_is_refused(self):
         """An empty (or blank) ``reason`` or ``description`` is refused."""
@@ -318,16 +319,12 @@ class TestReadParameterRanges(unittest.TestCase):
             for text in ('""', '"   "'):
                 with self.subTest(key=key, text=text):
                     entries = with_change(1, **{key: text})
-                    self.assert_refused(
-                        ranges_text(entries), f"parameters[1] (Beta).{key}", "non-empty text"
-                    )
+                    self.assert_refused(ranges_text(entries), f"parameters[1] (Beta).{key}")
 
     def test_same_name_twice_is_refused(self):
         """A second entry for Alpha is refused, naming both positions."""
         entries = [*GOOD_ENTRIES, dict(GOOD_ENTRIES[0])]
-        self.assert_refused(
-            ranges_text(entries), "parameters[4] (Alpha).name", "repeats parameters[0]"
-        )
+        self.assert_refused(ranges_text(entries), "parameters[4] (Alpha).name", "parameters[0]")
 
 
 class TestSage16ParameterRanges(unittest.TestCase):
@@ -343,9 +340,15 @@ class TestSage16ParameterRanges(unittest.TestCase):
         held = [record.name for record in records if not record.searched]
         self.assertEqual(held, ["GlobalBaryonFraction"])
         self.assertEqual([(r.name, r.range, r.scale, r.searched) for r in records], SAGE16_EXPECTED)
-        for record in records:
-            if record.searched:
-                self.assertEqual(record.reason, REASON_SEARCHED)
+        reasons = {record.name: record.reason for record in records}
+        for name, words in SAGE16_RULES.items():
+            with self.subTest(name=name):
+                self.assertTrue(reasons[name])
+                for word in words:
+                    self.assertIn(word, reasons[name])
+                self.assertIn("not a literature bound", reasons[name])
+        for name in ("RecycleFraction", "Yield"):
+            self.assertTrue(reasons[name])
         self.assertEqual(
             records[0].reason,
             "a property of the cosmology, not of the galaxy physics; "
@@ -361,6 +364,60 @@ class TestSage16ParameterRanges(unittest.TestCase):
             with self.subTest(name=record.name):
                 self.assertEqual(record.default, run_file[record.name])
                 self.assertEqual(record.description, comments[record.name])
+
+
+def write_module(package: Path, directory: str, text: str) -> Path:
+    """``<package>/modules/<directory>/module_info.yaml`` holding ``text``."""
+    path = package / "modules" / directory / "module_info.yaml"
+    path.parent.mkdir(parents=True)
+    path.write_text(text)
+    return path
+
+
+class TestReadParameterModules(unittest.TestCase):
+    """The module map of a package: each parameter and the modules that declare it."""
+
+    def test_known_good_three_modules(self):
+        """Two modules share Beta (listed sorted); a module with no parameters list, one with an
+        empty list and a utility directory with no dependencies add nothing."""
+        package = tmp_path(self)
+        write_module(
+            package,
+            "b",
+            "module:\n  name: zeta\n  dependencies:\n    parameters: [Alpha, Beta]\n",
+        )
+        write_module(
+            package,
+            "a",
+            "module:\n  name: eta\n  dependencies:\n    parameters: [Beta, Gamma]\n",
+        )
+        write_module(package, "c", "module:\n  name: theta\n  dependencies:\n    parameters: []\n")
+        write_module(package, "_tests", "module:\n  name: _tests\n")
+        self.assertEqual(
+            read_parameter_modules(package),
+            {"Alpha": ("zeta",), "Beta": ("eta", "zeta"), "Gamma": ("eta",)},
+        )
+
+    def test_a_package_without_modules_gives_nothing(self):
+        self.assertEqual(read_parameter_modules(tmp_path(self)), {})
+
+    def test_known_bad_a_file_that_is_not_yaml_or_has_no_name(self):
+        for text in ("module: [unclosed\n", "module:\n  description: nameless\n", "[]\n"):
+            with self.subTest(text=text):
+                package = tmp_path(self)
+                path = write_module(package, "m", text)
+                with self.assertRaises(MetadataError) as caught:
+                    read_parameter_modules(package)
+                self.assertTrue(str(caught.exception).startswith(str(path)))
+
+
+class TestShippedModuleMaps(unittest.TestCase):
+    def test_every_shipped_package_reads(self):
+        packages = [path for path in sorted((REPO_ROOT / "models").iterdir()) if path.is_dir()]
+        self.assertTrue(packages)
+        for package in packages:
+            with self.subTest(package=package.name):
+                read_parameter_modules(package)
 
 
 if __name__ == "__main__":

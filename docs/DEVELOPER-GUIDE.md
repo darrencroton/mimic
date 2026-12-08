@@ -568,11 +568,11 @@ A model package is discovered by directory under `models/`. The one mandatory fi
 
 ## Extending the Calibration Instrument
 
-The bench ([The Bench](#the-bench)) calibrates a model package against observations, and its core never names a statistic kind, a target kind or an error model. Each is a **component**: an object registered under a unique name in a registry that is built afresh for every spec load, and written against a contract the bench documents in two module docstrings. This section is the walk-through for writing one, in the manner of [Creating Physics Modules](#creating-physics-modules) and [Adding a New Model Package](#adding-a-new-model-package): for each of four things (a statistic kind with its column transform, a target kind with its target function, an error model and a new model package) it says what the thing is, the contract it meets, where its file lives and how a spec names it, which identity it enters and what a change to it invalidates, and the controls its shipped example carries.
+The bench ([The Bench](#the-bench)) calibrates a model package against observations, and its core never names a statistic kind, a target kind or an error model. Each is a **component**: an object registered under a unique name in a registry that is built afresh for every spec load, and written against a contract stated in the docstrings of its Protocol class. This section is the walk-through for writing one, in the manner of [Creating Physics Modules](#creating-physics-modules) and [Adding a New Model Package](#adding-a-new-model-package): for each of four things (a statistic kind with its column transform, a target kind with its target function, an error model and a new model package) it says what the thing is, the contract it meets, where its file lives and how a spec names it, which identity it enters and what a change to it invalidates, and the controls its shipped example carries.
 
-The commands that use these components (`run`, `emulate`, `region`, `benchmark` and the rest), the spec and fit-definition formats and the run store are in the bench manual, [`bench/mimic-bench/README.md`](../bench/mimic-bench/README.md), under [Commands](../bench/mimic-bench/README.md#commands), [The calibration spec](../bench/mimic-bench/README.md#the-calibration-spec), [Fit and check definitions](../bench/mimic-bench/README.md#fit-and-check-definitions), [Extension files](../bench/mimic-bench/README.md#extension-files) and [What invalidates what](../bench/mimic-bench/README.md#what-invalidates-what). The manual says it does not teach writing a component and names the two docstrings as the reference: `mimic_bench/extensions.py` (the registry, the loader and the statistic-kind contract) and `mimic_bench/component_contracts.py` (target kinds, error models, target functions and column transforms). Where this section and those docstrings differ, the docstrings and the code win. Every block of code below is quoted from a file in the repository, named above it, and copied exactly; lines left out are marked `# ...`.
+The commands that use these components (`run`, `emulate`, `region`, `benchmark` and the rest), the spec and fit-definition formats and the run store are in the bench manual, [`bench/mimic-bench/README.md`](../bench/mimic-bench/README.md), under [Commands](../bench/mimic-bench/README.md#commands), [The calibration spec](../bench/mimic-bench/README.md#the-calibration-spec), [Fit and check definitions](../bench/mimic-bench/README.md#fit-and-check-definitions), [Extension files](../bench/mimic-bench/README.md#extension-files) and [What invalidates what](../bench/mimic-bench/README.md#what-invalidates-what). The contract itself is the docstrings of the Protocol classes: `StatisticKind`, with `ParseContext`, `Field`, `ReduceContext` and `TargetNeeds`, in `mimic_bench/extensions.py`, which also holds the `Registry` and the loader; and `TargetKind`, `ErrorModel`, `ErrorModelParseContext`, `TargetFunction` and `ColumnTransform` in `mimic_bench/component_contracts.py`. This section teaches; where it and those docstrings differ, the docstrings and the code win. Every block of code below is quoted from a file in the repository, named above it, and copied exactly; lines left out are marked `# ...`.
 
-**Controls are the instrument's practice, not a rule the code enforces.** The registry checks a component only for its attributes and names when it is registered. The behavioural contracts are documented, not enforced by the registry (the `extensions.py` docstring says so); the core checks some of a component's answers later, when a spec or fit definition is loaded, when a run is reduced and when training reads a transform; this section describes those checks where it describes each component, and the list is not closed. Nothing requires an extension to ship a known-good and a known-bad control. The instrument's practice is that each shipped example does, and each part below names those tests so you can copy the pattern.
+**Controls are the instrument's practice, not a rule the code enforces.** The registry checks a component only for its attributes and names when it is registered. The behavioural contracts are documented, not enforced by the registry (the `Registry` docstring says so); the core checks some of a component's answers later, when a spec or fit definition is loaded, when a run is reduced and when training reads a transform; this section describes those checks where it describes each component, and the list is not closed. Nothing requires an extension to ship a known-good and a known-bad control. The instrument's practice is that each shipped example does, and each part below names those tests so you can copy the pattern.
 
 ### The registry and extension files
 
@@ -612,14 +612,14 @@ Each rule below is stated because the code or a test enforces it, and the enforc
 | Rule | What enforces it |
 |---|---|
 | Nothing under `mimic_bench/` names a model, a parameter, a property or a paper; model-specific choices live in a spec, a fit or check definition, or an extension file | `tests/test_package.py` `TestPackage.test_no_module_names_a_model_parameter_property_or_publication` searches every `mimic_bench/*.py` line for four patterns (`sage16`, `SfrEfficiency`, `baldry`, `StellarMass`). It catches those four, not every possible name; the rest is review |
-| The core decides compatibility from a component's declared attributes, never from its name, so a component an extension registers is reached the way a built-in is | The core code reads `requires`, `provides`, `scales`, `layout` and the rest (`ErrorModelUse.sigma` checks `requires` against the data it is handed). `tests/test_target_kinds.py` `TestAnalyticTarget.test_no_core_module_names_the_outside_components` checks that the outside controls' names, `fraction_above` and `constant_fraction`, appear in no file under `mimic_bench/`. It does not search for a branch on a built-in's name |
+| The core decides compatibility from a component's declared attributes, never from its name, so a component an extension registers is reached the way a built-in is | The core code reads `requires`, `provides`, `scales`, `layout` and the rest (`ErrorModelUse.sigma` checks `requires` against the data it is handed). `tests/test_target_kinds.py` `TestAnalyticTarget.test_no_core_module_names_the_outside_components` checks that the outside controls' names, `selection_fraction` and `constant_fraction`, appear in no file under `mimic_bench/`. It does not search for a branch on a built-in's name |
 | A spec or fit definition that a component or an extension file makes unloadable is refused with exit 1 and the message on standard error | Exit 1 holds for the classes in `REFUSED_INPUT_ERRORS` (`cli.py`), which includes `ExtensionError`, `CalibrationSpecError` and `FitDefinitionError`; being a `ValueError` subclass is not enough (`ObservedError` and `ReductionError` are `ValueError` subclasses and are not in that tuple). `tests/test_extensions.py` `TestRunCommand.test_extension_error_is_a_refused_input` checks only that `ExtensionError` is in `REFUSED_INPUT_ERRORS`, and `test_a_bad_extension_file_exits_1` checks that a bad extension file exits 1. `ctx.refuse(key, message)` raises the loader's own error naming the file and the dotted key: `CalibrationSpecError` for a statistic kind or a target kind (parsed while the spec loads), `FitDefinitionError` for an error model (parsed while the fit definition loads). While a spec loads, any other exception a component raises is turned into an `ExtensionError` naming the spec, the statistic and the registering file (`TestLoader.test_an_exception_in_a_kinds_code_at_load_is_an_extension_error`). While a fit definition loads, a component's `ObservedError` becomes a `FitDefinitionError` and any other exception an `ExtensionError` naming the fit file and the method. Where a component's method is called, `KeyboardInterrupt` and `MemoryError` pass through unconverted, as do the loader's own refusals (`CalibrationSpecError` at spec load, `FitDefinitionError` at fit load) (`TestLoader.test_a_memory_error_at_load_propagates`, `TestKindFaultsAtReduction.test_a_memory_error_from_reduce_propagates`). An exception from `reduce` is not a refused input. A `ReductionError` that `reduce` itself raises is re-raised prefixed with the output and the statistic; any other exception becomes a `ReductionError` naming the statistic, the kind and the exception's type. Either way the run is a failed reduction, and `run` exits 2 (`TestKindFaultsAtReduction.test_an_exception_from_reduce` checks the message; `TestRunCommand.test_a_kind_that_raises_is_a_failed_reduction_then_skipped` checks the exit status) |
 | A statistic's snapshots are part of its identity whatever the kind's own `identity()` returns | `reducer_set_definition` in `reduction.py` writes each statistic's `snapshots` itself, beside its name, kind, `raw_units`, model-space edges and volume. `tests/test_extensions.py` `TestIdentity.test_a_kind_whose_identity_omits_its_snapshots_is_still_keyed_by_them` shows a kind that leaves them out of `identity()` is still keyed by them |
 | A kind's answers are checked when the spec is loaded, and `reduce` is handed read-only arrays | `TestLoader.test_a_kind_breaking_its_contract_is_refused` (one refusal per check of `snapshots`, `properties`, `raw_units`, `declared_edges` and `target_needs`) and `TestKindFaultsAtReduction.test_an_in_place_change_of_a_field` |
 
 ### A statistic kind, with its column transform
 
-**What it is.** A statistic kind turns one entry of the spec's `statistics:` list into what each run is reduced to: it parses the entry, says which snapshots and output fields the core must read, what its columns are, what of it the identity hashes, and reduces a run's galaxies to a result the store keeps. The built-in kinds are `mass_function`, `binned_median` and `density`; anything else needs an extension file. The worked example is `fraction_above`, the fraction of the galaxies of each snapshot whose property exceeds a threshold. Its **column transform** is the training-side partner: it turns one run's stored reduction into the statistic's training columns, a value and a noise variance per column, which the emulator is fitted to.
+**What it is.** A statistic kind turns one entry of the spec's `statistics:` list into what each run is reduced to: it parses the entry, says which snapshots and output fields the core must read, what its columns are, what of it the identity hashes, and reduces a run's galaxies to a result the store keeps. The built-in kinds are `mass_function`, `binned_median` and `density`; anything else needs an extension file. The worked example is the shipped `selection_fraction`, the fraction of the galaxies that satisfy a declared selection, in bins of one property or per snapshot (a quiescent fraction against stellar mass, say). Its **column transform** is the training-side partner: it turns one run's stored reduction into the statistic's training columns, a value and a noise variance per column, which the emulator is fitted to.
 
 **The contract.** A kind is one object with the attributes `STATISTIC_KIND_ATTRIBUTES` names:
 
@@ -640,70 +640,75 @@ STATISTIC_KIND_ATTRIBUTES = (
 )
 ```
 
-`name` is the value of a statistic's `kind:` key. `parse(entry, ctx)` validates the entry (every key but the loader's common ones, `COMMON_STATISTIC_KEYS` in `calibration_spec.py`: `name`, `kind`, `target` and `held_back`) and returns a frozen definition, refusing through `ctx.refuse`. `snapshots`, `properties` and `raw_units` say what the core must read; `declared_edges` gives the bin edges or `None`; `target_needs` returns a `TargetNeeds(layout, value_scale, rows)`, which a target reads instead of the kind's name; `identity` returns the model-side fields as canonical JSON-able data; `reduce(definition, fields, ctx)` returns a JSON-able mapping for one run (NaN is stored as null; the core refuses, as a `ReductionError`, a result that is not a mapping or holds a value JSON cannot write, an infinity or an object, for example); `output_space` names the units of the training values. The core checks at load that `snapshots` are valid for the simulation, `properties` and `raw_units` are tuples of non-empty strings, `declared_edges` is `None` or strictly increasing, and `target_needs.layout` is `bins` exactly when `declared_edges` is not `None`.
+`name` is the value of a statistic's `kind:` key. `parse(entry, ctx)` validates the entry (every key but the loader's common ones, `COMMON_STATISTIC_KEYS` in `calibration_spec.py`: `name`, `kind`, `target`, `held_back` and `select`) and returns a frozen definition, refusing through `ctx.refuse`. `snapshots`, `properties` and `raw_units` say what the core must read; `declared_edges` gives the bin edges or `None`; `target_needs` returns a `TargetNeeds(layout, value_scale, rows)`, which a target reads instead of the kind's name; `identity` returns the model-side fields as canonical JSON-able data; `reduce(definition, fields, ctx)` returns a JSON-able mapping for one run (NaN is stored as null; the core refuses, as a `ReductionError`, a result that is not a mapping or holds a value JSON cannot write, an infinity or an object, for example); `output_space` names the units of the training values. The core checks at load that `snapshots` are valid for the simulation, `properties` and `raw_units` are tuples of non-empty strings, `declared_edges` is `None` or strictly increasing, and `target_needs.layout` is `bins` exactly when `declared_edges` is not `None`.
 
-**The units boundary.** The core hands `reduce` every field of every galaxy of the snapshot (central, satellite and orphan alike) as a float64 array, with the unit label from the run's `metadata/output_schema.json`. A label the core knows is converted to h-free units at the run's own `Hubble_h` (the four mass labels arrive in `Msun`; `Msun/yr` arrives as it is). Any other label arrives unconverted only if the kind lists it in `raw_units`, and a label neither known nor listed is refused, naming the property and the label.
+**The units boundary.** The core hands `reduce` each field as a read-only float64 array of the statistic's galaxies at the snapshot, with the unit label from the run's `metadata/output_schema.json`. Those are every galaxy (central, satellite and orphan alike), or, for a statistic with a `select`, only the galaxies that satisfy it: the core applies the selection before the kind sees any array and does not tell the kind, so the kind's counts are of the selected galaxies while `ctx.volume` stays the box's. A label the core knows is converted to h-free units at the run's own `Hubble_h` (the four mass labels arrive in `Msun`; `Msun/yr` arrives as it is). Any other label arrives unconverted only if the kind lists it in `raw_units`, and a label neither known nor listed is refused, naming the property and the label.
 
-**The shipped example.** The kind, quoted from `fraction_above.py`:
+**The shipped example.** The kind, quoted from `selection_fraction.py`; its comments mark where each contract point is met:
 
-From `bench/mimic-bench/tests/extensions/fraction_above.py`:
+From `bench/mimic-bench/specs/extensions/selection_fraction.py`:
 
 ```python
-class FractionAbove:
-    """The ``fraction_above`` statistic kind."""
+class SelectionFraction:
+    """The ``selection_fraction`` statistic kind (see the module docstring)."""
 
     name = KIND_NAME
 
-    def parse(self, entry, ctx) -> FractionAboveDefinition:
-        ctx.check_keys(entry, ("property", "threshold", "snapshots"))
-        return FractionAboveDefinition(
-            property=ctx.text(entry["property"], "property"),
-            threshold=ctx.number(entry["threshold"], "threshold"),
-            snapshots=ctx.snapshots(entry["snapshots"], "snapshots"),
+    def parse(self, entry, ctx) -> SelectionFractionDefinition:
+        # Every refusal goes through ctx, so it names the spec file and the dotted key.
+        ctx.check_keys(entry, ("satisfy", "snapshots"), ("property", "bins"))
+        if ("property" in entry) != ("bins" in entry):
+            ctx.refuse("bins" if "property" in entry else "property", "give property and bins")
+        binned = "bins" in entry
+        return SelectionFractionDefinition(
+            satisfy=ctx.selection(entry["satisfy"], "satisfy"),
+            snapshots=ctx.snapshots(entry["snapshots"], "snapshots", count=1 if binned else None),
+            property=ctx.text(entry["property"], "property") if binned else None,
+            edges=ctx.edges(entry["bins"], "bins") if binned else None,
         )
     # ...
-    def target_needs(self, definition: FractionAboveDefinition) -> TargetNeeds:
-        return TargetNeeds("snapshots", "linear", "one_per_column")
-
-    def identity(self, definition: FractionAboveDefinition) -> dict:
-        return {
-            "property": definition.property,
-            "threshold": definition.threshold,
-            "snapshots": list(definition.snapshots),
-        }
-# ...
-def register(registry) -> None:
-    """Register the ``fraction_above`` statistic kind."""
-    registry.register_statistic_kind(FractionAbove())
+    # The units boundary: the labels select accepts beside the converted ones, taken as written.
+    def raw_units(self, definition: SelectionFractionDefinition) -> tuple[str, ...]:
+        return SELECTION_RAW_UNITS
+    # ...
+    # A fraction is linear; layout bins exactly when declared_edges is not None.
+    def target_needs(self, definition: SelectionFractionDefinition) -> TargetNeeds:
+        layout = "snapshots" if definition.edges is None else "bins"
+        return TargetNeeds(layout, "linear", "one_per_column")
+    # ...
 ```
 
-and the statistic a spec declares for it, from the file's docstring:
+`ctx.selection` parses `satisfy` in the grammar of a statistic's `select`, and `reduce` evaluates the clauses with the core's own `mimic_bench.reduction.selection_mask` on the fields the core converted, so the thresholds are in the units a `select` threshold is in and no unit is re-derived. The statistic a spec declares for it, from the file's docstring:
 
-From `bench/mimic-bench/tests/extensions/fraction_above.py`:
+From `bench/mimic-bench/specs/extensions/selection_fraction.py`:
 
 ```yaml
-    - name: <name>
-      kind: fraction_above
-      property: <an output field>
-      threshold: <a number, in the property's units as the core passes them>
-      snapshots: [<snapshot>, ...]
+    - name: quiescent_fraction
+      kind: selection_fraction
+      satisfy: [{ratio: [StarFormationRate, StellarMass], below: 1.0e-11}]
+      property: StellarMass          # optional, with bins: the binned property
+      bins: {edges: [9.0, 9.5, 10.0, 10.5, 11.0]}   # in log10 of it
+      snapshots: [63]                # exactly one when binned, one or more otherwise
+      select: [{property: Type, in: [0]}]           # optional: the core's own selection
 ```
 
 **The column transform.** A transform is registered under the name of the statistic kind it serves, and has one method, `columns(definition, reduction, target_columns)`. It returns one `Column` per target column, in order, built with `column_of` so each carries the target column's label, statistic, group, centre and snapshot with only `y` and `variance` attached; the core refuses an answer whose columns differ in number, order, label, statistic, group, centre or snapshot. `y` is the run's value (NaN where it has none) and `variance` its noise variance in output units squared, finite and non-negative wherever `y` is finite. `stored_floats` reads the stored lists back (a JSON null becomes NaN). A statistic whose kind has no column transform cannot be emulated: training refuses it, naming the statistic. A transform may also supply the optional `floored_columns` capability, which scores and consistency tests use; the shipped example does not.
 
-From `bench/mimic-bench/tests/extensions/fraction_above_columns.py`:
+From `bench/mimic-bench/specs/extensions/selection_fraction_columns.py`:
 
 ```python
-class FractionAboveColumns:
-    """The fraction above the threshold and its binomial variance per snapshot column."""
+class SelectionFractionColumns:
+    """The fraction satisfying the clauses and its binomial variance, per column."""
 
+    # The reduction is read back from JSON: arrays are lists, which stored_floats reads.
     def columns(self, definition, reduction, target_columns):
         count = len(target_columns)
         n = stored_floats(reduction["n"], count)
-        above = stored_floats(reduction["above"], count)
-        fraction = np.full(count, np.nan)
-        fraction[n > 0] = above[n > 0] / n[n > 0]
-        variance = fraction * (1.0 - fraction) / np.maximum(n, 1.0)
+        satisfying = stored_floats(reduction["satisfying"], count)
+        with np.errstate(invalid="ignore", divide="ignore"):
+            fraction = np.where(n > 0, satisfying / n, np.nan)
+            variance = fraction * (1.0 - fraction) / n
+        # One column per target column, in order, each with only y and variance attached.
         return [
             column_of(column, y, var)
             for column, y, var in zip(target_columns, fraction, variance, strict=True)
@@ -711,26 +716,23 @@ class FractionAboveColumns:
 
 
 def register(registry) -> None:
-    """Register the target function ``constant_fraction`` and the kind's column transform."""
-    registry.register_target_function(FUNCTION_NAME, constant_fraction)
-    registry.register_column_transform(KIND_NAME, FractionAboveColumns())
+    """Register the column transform of ``selection_fraction``."""
+    registry.register_column_transform(KIND_NAME, SelectionFractionColumns())
 ```
 
-This second file also registers the target function `constant_fraction`, which an `analytic` target of the statistic names (see the next part).
-
-**Where the files live, and how a spec names them.** Each is a Python file inside the repository; the shipped pair are under `bench/mimic-bench/tests/extensions/`. A spec lists the kind's file and the transform's file under `extensions:` by path relative to the repository root (the shipped example lists the transform's file after the kind's, a convention its docstring states: `register_column_transform` does not check that the kind exists, so the code does not require the order), then declares a statistic with `kind: fraction_above`. The kind's file registers only the kind, as the file-split rule requires.
+**Where the files live, and how a spec names them.** Each is a Python file inside the repository; the shipped pair are under `bench/mimic-bench/specs/extensions/`. A spec lists the kind's file and the transform's file under `extensions:` by path relative to the repository root (the shipped example lists the transform's file after the kind's, a convention its docstring states: `register_column_transform` does not check that the kind exists, so the code does not require the order), then declares a statistic with `kind: selection_fraction`. The kind's file registers only the kind, as the file-split rule requires.
 
 **Identity, and what a change invalidates.**
 
 - The **kind's file** enters the **reducer-set identity**. That identity hashes each statistic's definition (the core's name, kind, snapshots, `raw_units`, model-space edges and volume, with the kind's own `identity()` under `identity`) and the code the reduction runs: the bench's own reduction code by the frozen digests and reducer-set code version of `bench/mimic-bench/mimic_bench/code_versions.py`, and the SHA-256 of each extension file that registered a statistic kind the spec uses, as `extension:<path>`. Changing the kind's file, or a statistic's model-side definition, changes the reducer-set identity, so every stored reduction, every emulator trained on it and everything built on them is invalidated: `run` re-reduces kept output or re-runs, then refit the emulator and recompute the region ([What invalidates what](../bench/mimic-bench/README.md#what-invalidates-what)).
-- The **transform's file** enters the **training identity** (and the scoring code's SHA-256), not the reducer-set identity: a change to a variance formula never forces a new Mimic run. Changing it invalidates the emulator trained on it: refit with `emulate` and recompute the region with its posterior, since `region`, `benchmark` and `rescore` refuse an emulator whose recorded training identity is not the one its training sets give now. A file that registers a transform and also a target function the fit uses (as `fraction_above_columns.py` does) enters the fit-definition identity too.
+- The **transform's file** enters the **training identity** (and the scoring code's SHA-256), not the reducer-set identity: a change to a variance formula never forces a new Mimic run. Changing it invalidates the emulator trained on it: refit with `emulate` and recompute the region with its posterior, since `region`, `benchmark` and `rescore` refuse an emulator whose recorded training identity is not the one its training sets give now. A file that registers a transform and also a target function the fit uses enters the fit-definition identity too.
 
 **The controls the shipped example carries.** Under `bench/mimic-bench/tests/`:
 
-- `test_extensions.py` `TestOutsideKindReduction`: the kind's counts, worked out in the test, for a dimensionless property passed unconverted and for a mass converted to h-free `Msun`, a galaxy exactly at the threshold excluded, and, as refusals, a label neither converted nor listed and a kind whose `raw_units` lacks the label.
+- `test_extensions.py` `TestOutsideKindReduction`: the kind's counts, worked out in the test, for a dimensionless property passed unconverted and for a mass converted to h-free `Msun`, a binned quiescent fraction after a `select` with its binomial columns and an empty bin (`test_a_binned_fraction_after_select_with_its_binomial_columns`), and, as refusals, a label neither converted nor listed and a kind whose `raw_units` lacks the label.
 - `test_extensions.py` `TestIdentity`: the file's hash is in the identity and follows its bytes, an observation-side extension file is not hashed, every statistic carries the core's fields, and a kind that leaves its snapshots out of `identity()` is still keyed by them.
 - `test_extensions.py` `TestLoader` and `TestRunCommand`: the kind loads with its keys validated by the kind, each bad file is refused, and the kind is reduced into the store through the `run` command.
-- `test_training.py` `TestTransformContract` and `TestIdentity`: the core's checks of a transform's answer (a mismatched label is refused), and that editing `fraction_above_columns.py` changes the training identity and not the reducer-set identity.
+- `test_training.py` `TestTransformContract` and `TestIdentity`: the core's checks of a transform's answer (a mismatched label is refused), and that editing `selection_fraction_columns.py` changes the training identity and not the reducer-set identity.
 
 **Steps.** The test beside a step is the one that exercises it.
 
@@ -761,7 +763,7 @@ COLUMN_TRANSFORM_ATTRIBUTES = ("columns",)
 """The attributes a column transform must have."""
 ```
 
-`provides(target)` returns the capabilities the parsed target can hand an error model (`table_rows` or `table_objects`; none for an analytic target). `parse(entry, needs, definition, ctx)` validates the target block and returns a frozen parsed target with `table_columns`, `files` and `components`; `model_coordinate` gives the statistic's declared bin edges in model coordinates (the result enters the reducer-set identity as the statistic's model-space edges); `observed(target, target_columns, error_model)` returns, per target column, the value in the statistic's output space, its sigma from the error model, and the provenance, raising `ObservedError` for an input it cannot serve at all. An optional `observed_rows` capability serves a held-back check. The built-in `analytic` kind, in part:
+`provides(target)` returns the capabilities the parsed target can hand an error model (`table_rows` or `table_objects`; none for an analytic target). `parse(entry, needs, definition, ctx)` validates the target block and returns a frozen parsed target with `table_columns`, `files` and `components`; `model_coordinate` gives the statistic's declared bin edges in model coordinates (the result enters the reducer-set identity as the statistic's model-space edges); `observed(target, target_columns, error_model)` returns, per target column, the value in the statistic's output space, its sigma from the error model, and the provenance, raising `ObservedError` for an input it cannot serve at all. Two capabilities are optional: `observed_rows` serves a held-back check, and a kind with a true `needs_spec` is called as `observed(target, target_columns, error_model, spec=spec)`, with the loaded calibration spec, for a target read from the spec's own run store. The built-in `analytic` kind, in part:
 
 From `bench/mimic-bench/mimic_bench/target_kinds.py`:
 
@@ -783,14 +785,13 @@ class Analytic:
         return tuple(float(value) for value in values)
 ```
 
-**The contract of a target function.** It is a callable registered under a name with `register_target_function(name, function)`, which an analytic target names. It is called as `function(centres, snapshots, redshifts, **params)`: `centres` are the statistic's model-space column centres (a float64 array) or `None` for snapshot columns, `snapshots` and `redshifts` the statistic's, and `params` the target's declared parameters. It returns one value per column in the statistic's output space and must be pure. The built-in `analytic` kind refuses a function that does not give one number per column, as a broken component.
+**The contract of a target function.** It is a callable registered under a name with `register_target_function(name, function)`, which an analytic target names. It is called as `function(centres, snapshots, redshifts, **params)`: `centres` are the statistic's model-space column centres (a float64 array) or `None` for snapshot columns, `snapshots` and `redshifts` the statistic's, and `params` the target's declared parameters. It returns one value per column in the statistic's output space and must be pure. The built-in `analytic` kind refuses a function that does not give one number per column, as a broken component. The Protocol, its class docstring elided:
 
 From `bench/mimic-bench/mimic_bench/component_contracts.py`:
 
 ```python
 class TargetFunction(Protocol):
-    """A target function: the contract in the module docstring."""
-
+    # ...
     def __call__(
         self,
         centres: np.ndarray | None,
@@ -872,7 +873,7 @@ The function takes its h convention as parameters (`h_obs`, `h_sim`), so the con
 
 1. Write the function with the contract's signature (`TestDoubleSchechter.test_the_contracts_signature_and_its_refusals`), pure, taking its conventions as parameters.
 2. Check it against values worked by hand and against a wrong convention (`TestDoubleSchechter.test_hand_worked_values_at_three_masses`, `test_a_wrong_h_sim_gives_a_different_value`).
-3. Register it with `register_target_function` in an extension file that registers no statistic kind (the file-split rule; the shipped `fraction_above_columns.py` registers a target function together with a column transform) (`TestAnalyticTarget.test_known_good_constant_fraction_observed` drives a registered function through the `analytic` kind).
+3. Register it with `register_target_function` in an extension file that registers no statistic kind (the file-split rule; the test file `bench/mimic-bench/tests/extensions/constant_fraction.py` registers `constant_fraction` alone) (`TestAnalyticTarget.test_known_good_constant_fraction_observed` drives a registered function through the `analytic` kind).
 4. List the file under `extensions:` and give the statistic an `analytic` target naming the function (`TestShamSpec.test_the_analytic_target_states_its_h_convention`).
 5. Declare the statistic's edges in model coordinates (`TestAnalyticTarget.test_model_coordinate_is_the_identity`), and name an error model the target can serve: an analytic target provides no table data, so any error model with an empty `requires` and a `scales` pair that matches can serve it (`TestOutsideErrorModel.test_known_good_it_serves_an_analytic_target`); among the built-ins only `assumed` does (`TestAnalyticTarget.test_known_bad_a_table_error_model_is_refused_by_capability`).
 6. Writing a new target kind, rather than a function for the `analytic` one, has no shipped extension to copy; `test_extensions.py` `TestLoader.test_an_exception_in_a_target_kinds_parse_is_an_extension_error` exercises only a target kind that fails.
@@ -881,25 +882,23 @@ The function takes its h convention as parameters (`h_obs`, `h_sim`), so the con
 
 **What it is.** An error model gives each column of a statistic its sigma, from what a target hands it. A fit definition names one per statistic (`error_model: {kind: <name>, ...}`). The built-in models are `table_linear`, `table_log`, `table_log_asymmetric`, `table_sum`, `bootstrap_median` and `assumed` (the manual's [Fit and check definitions](../bench/mimic-bench/README.md#fit-and-check-definitions) table lists their keys). The worked example is `assumed`, the simplest: a declared sigma in the output space, the same for every column, labelled assumed in every report.
 
-**The contract.** It has the attributes `ERROR_MODEL_ATTRIBUTES` names (quoted above): `name`; `requires`, a frozenset of the capabilities it needs a target to provide (empty for a model that reads no table); `scales`, the `(table scale, output scale)` pairs it supports; `parse(entry, target, ctx)`, which validates the fit definition's `error_model` block for one statistic and returns a frozen parsed model with `table_scale` and `provenance`; and `sigma(model, data, target_columns)`, which returns one sigma per target column in the statistic's output space (NaN where it cannot give one; `ObservedError` for an input it must not use). The core decides compatibility from these attributes only: a model whose `requires` the target does not provide is refused, and so is one whose table scale, paired with the statistic's output scale, is not in its `scales`. A model must resolve by `ctx.column` every table column it makes its sigma from, and the core refuses a model whose `table_scale` is not their one scale. The core also checks every `sigma` answer: the data it is handed must hold exactly the capabilities it requires, and the answer must be one number per target column.
+**The contract.** It has the attributes `ERROR_MODEL_ATTRIBUTES` names (quoted above): `name`; `requires`, a frozenset of the capabilities it needs a target to provide (empty for a model that reads no table); `scales`, the `(table scale, output scale)` pairs it supports; `parse(entry, target, ctx)`, which validates the fit definition's `error_model` block for one statistic and returns a frozen parsed model with `table_scale` and `provenance` (its `ctx`, an `ErrorModelParseContext`, refuses naming the fit file and the dotted key, resolves a table column the target declares by name with `column` or by role with `role`, and carries the statistic's `output_scale` and `column_labels`, the labels of every target column of the statistic, masked or not); and `sigma(model, data, target_columns)`, which returns one sigma per target column in the statistic's output space (NaN where it cannot give one; `ObservedError` for an input it must not use). The core decides compatibility from these attributes only: a model whose `requires` the target does not provide is refused, and so is one whose table scale, paired with the statistic's output scale, is not in its `scales`. A model must resolve by `ctx.column` every table column it makes its sigma from, and the core refuses a model whose `table_scale` is not their one scale. The core also checks every `sigma` answer: the data it is handed must hold exactly the capabilities it requires, and the answer must be one number per target column. The Protocol, its docstrings elided:
 
 From `bench/mimic-bench/mimic_bench/component_contracts.py`:
 
 ```python
 class ErrorModel(Protocol):
-    """An error model: the contract in the module docstring, attribute by attribute."""
-
+    # ...
     name: str
     requires: frozenset[str]
     scales: frozenset[tuple[str | None, str]]
 
     def parse(self, entry: Mapping[str, Any], target: Any, ctx: ErrorModelParseContext) -> Any:
-        """The parsed model, a :class:`ParsedErrorModel`."""
-
+        # ...
     def sigma(
         self, model: Any, data: Mapping[str, Any], target_columns: tuple[TargetColumn, ...]
     ) -> np.ndarray:
-        """One sigma per target column, in the statistic's output space."""
+        # ...
 ```
 
 **The shipped example.** The built-in `assumed`, quoted from `error_models.py`, with its registration:
@@ -990,7 +989,7 @@ parameters:
     scale: linear
     searched: true
     reason: >-
-      second-package and modularity check (D9): a target coefficient, +-0.3 about the
+      second-package and modularity check: a target coefficient, +-0.3 about the
       published value
 ```
 
@@ -1862,7 +1861,16 @@ Commands, routes, field selection and restart behaviour are in the converter man
 
 ## The Bench
 
-The bench, `bench/mimic-bench/`, is an offline Python tool that sits beside `plot/mimic-plot/` and `convert/mimic-convert/` rather than inside the executable: it calibrates a model package against observations, from verified Mimic runs kept in a run store to an emulator, sensitivities, a non-implausible region and posterior, and a best point checked on the real model. It is not linked into `mimic`, and Mimic's runtime knows nothing of it. It depends on things Mimic owns, and a change to any of them can break it without breaking anything else: the run-file interface (the keys it writes and the `RunProperties` and `metadata/version_info.json` fields it verifies), the output schema and `plot/mimic-plot/hdf5_reader.py` and `output_schema.py`, which it imports from the checkout, `observations/mimic_observations.py`, and each model package's `parameter_ranges.yaml`. Its package names no model, parameter, property or paper; keep it that way, with model-specific choices in a calibration spec, a fit or check definition, or an extension file. Everything else (the commands, the spec, the run store, extension files, what invalidates what and the limits) is in the bench manual, [`bench/mimic-bench/README.md`](../bench/mimic-bench/README.md); writing a statistic kind, a target kind, an error model or a new package's calibration files is the subject of [Extending the Calibration Instrument](#extending-the-calibration-instrument); its tests are described under [Testing](#testing). The benchmark parameter sets, the parameter values a calibration found, kept with the receipt that records them, live beside it in `bench/calibrations/` (the `sage16` set is `bench/calibrations/sage16-fit-core-ss10.yaml`; the [User Guide](USER-GUIDE.md#calibrating-a-model-against-observations) gives the command that remakes its report).
+The bench, `bench/mimic-bench/`, is an offline Python tool that sits beside `plot/mimic-plot/` and `convert/mimic-convert/` rather than inside the executable: it calibrates a model package against observations, from verified Mimic runs kept in a run store to an emulator, sensitivities, a non-implausible region and posterior, and a best point checked on the real model. It is not linked into `mimic`, and Mimic's runtime knows nothing of it. It depends on things Mimic owns, and a change to any of them can break it without breaking anything else: the run-file interface (the keys it writes and the `RunProperties` and `metadata/version_info.json` fields it verifies), the output schema and `plot/mimic-plot/hdf5_reader.py` and `output_schema.py`, which it imports from the checkout, `observations/mimic_observations.py`, and each model package's `parameter_ranges.yaml`. Its package names no model, parameter, property or paper; keep it that way, with model-specific choices in a calibration spec, a fit or check definition, or an extension file. Everything else (a calibration from start to finish, the commands, the spec, the run store, extension files, what invalidates what and the limits) is in the bench manual, [`bench/mimic-bench/README.md`](../bench/mimic-bench/README.md), and the stored files' fields and each command's refusals are in [`bench/mimic-bench/REFERENCE.md`](../bench/mimic-bench/REFERENCE.md); writing a statistic kind, a target kind, an error model or a new package's calibration files is the subject of [Extending the Calibration Instrument](#extending-the-calibration-instrument); its tests are described under [Testing](#testing). The benchmark parameter sets, the parameter values a calibration found, kept with the receipt that records them, live beside it in `bench/calibrations/` (the `sage16` set is `bench/calibrations/sage16-fit-core-ss10.yaml`; the [User Guide](USER-GUIDE.md#calibrating-a-model-against-observations) gives the command that remakes its report).
+
+Rules for new bench code:
+
+- Give each rule one home: the bench README for what a user needs, its `REFERENCE.md` for stored-file fields and refusals, and a docstring only for a contract the code cannot show.
+- Write no reader without a writer, and no compatibility code for a format before a release has written it.
+- Identify a stored thing by an explicit version, never by the bytes of its source.
+- Have tests assert outcomes (the error class, the key or field at fault, the value), not wording.
+- Put a capability a campaign needs into the product with its controls, not into a parallel campaign script.
+- Run a differential structural-health check on each bench change (the `code-health` skill where it is available).
 
 ---
 
@@ -1886,7 +1894,7 @@ make tests
 
 `make tests` does not run the converter suite, which takes about 6 min; CI does. Run `make tests-converter` by hand when a change touches `convert/mimic-convert/` or a Mimic file the suite reads, builds or runs through: `src/` (drift guards read `src/core/core_properties.yaml` and `src/io/vertical/read_ctrees_hdf5.c`; the acceptance tests compile core, util and vertical-reader sources through `tests/unit/tools/build_topology_dump.sh`), `scripts/`, the `Makefile`, `models/halos-only/`, `tests/unit/tools/`, `tests/framework/` (the marker runner), or a simulation package's metadata or `_tests/` fixtures.
 
-`make tests` does not run the bench suite either, which takes about 9 min; CI does. Run `make tests-bench` by hand when a change touches `bench/`, the run-file keys the bench writes or verifies (`modules.parameters`, `output.output_directory`, `output.output_filename`, `output.output_format`, `output.snapshot_list`, `input.first_file`, `input.last_file`, `SubSteps`, `model.name`, `simulation.name`), the `RunProperties` or `metadata/version_info.json` fields it verifies, the output schema (`metadata/output_schema.json`), or `plot/mimic-plot/hdf5_reader.py` or `plot/mimic-plot/output_schema.py`, which it imports. Most of its tests need no Mimic run; the three classes that run `./mimic` (`TestVerificationWithMimic` in `test_capture.py`, `TestStoreWithMimic` in `test_store.py` and `TestBenchmarkWithMimic` in `test_benchmark.py`, all under `bench/mimic-bench/tests/`) skip, with a stated reason, unless it is built for `sage16` on `mini-millennium` and the mini-Millennium trees are present, so build `make MODEL=sage16 SIMULATION=mini-millennium` first for the whole suite to exercise them (the suite is described in the [bench manual](../bench/mimic-bench/README.md#controls-and-tests)).
+`make tests` does not run the bench suite either, which takes about 7 min; CI does. Run `make tests-bench` by hand when a change touches `bench/`, the run-file keys the bench writes or verifies (`modules.parameters`, `output.output_directory`, `output.output_filename`, `output.output_format`, `output.snapshot_list`, `input.first_file`, `input.last_file`, `SubSteps`, `model.name`, `simulation.name`), the `RunProperties` or `metadata/version_info.json` fields it verifies, the output schema (`metadata/output_schema.json`), or `plot/mimic-plot/hdf5_reader.py` or `plot/mimic-plot/output_schema.py`, which it imports, or `observations/mimic_observations.py`, which it also imports. Most of its tests need no Mimic run; the three classes that run `./mimic` (`TestVerificationWithMimic` in `test_capture.py`, `TestStoreWithMimic` in `test_store.py` and `TestBenchmarkWithMimic` in `test_benchmark.py`, all under `bench/mimic-bench/tests/`) skip, with a stated reason, unless it is built for `sage16` on `mini-millennium` and the mini-Millennium trees are present, so build `make MODEL=sage16 SIMULATION=mini-millennium` first for the whole suite to exercise them (the suite is described in the [bench manual](../bench/mimic-bench/README.md#controls-and-tests)).
 
 A change that must not move a result (an optimisation, a build-flag change, a refactor) is gated by `make tests-reference-identity REFERENCE_COMMIT=<hash>`, a manual test that builds an ancestor commit and HEAD and requires per-`UniqueGalaxyID` byte identity, with the same files, HDF5 objects, attributes and metadata, on real mini-Millennium under both drivers, for `halos-only`, `sage16` and `sage26`, with fixed and dynamic timestepping; the reference must carry those packages with run files identical to HEAD's (for `sage26`, 2026-11-09 or later), and the gate needs the `snapshots` data links and no uncommitted edit under `src/`, `models/`, `simulations/`, `scripts/` or the `Makefile` ([tests/README.md](../tests/README.md) describes it). The gates' shared comparison (`tests/framework/parity_gate.py`) treats the `source_md5` of `metadata/output_schema.json` as build provenance, not content: it digests the generator and its inputs, so it changes when the generator's bytes do while the schema stays put. Two schemas that differ are permitted, under one fixed label, only when they are equal apart from `source_md5` and each side's value equals the digest its own build generated; any other difference, a wrong digest or an unknown digest is an error. The rule has no commit key and no expiry and applies to every caller of `compare_outputs()` whose `metadata_delta` hook does not judge the file first; the disabled-mode battery's hook does, and keeps a `source_md5` change alone an error.
 

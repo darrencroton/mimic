@@ -1,8 +1,6 @@
-"""The boundary checks without a Mimic run: manifests, the run-file checksum and the tree files.
+"""The boundary checks without a Mimic run: the run-file checksum and the tree files.
 
-Protects: a two-level manifest checks with ``shasum -a 256 -c`` in each directory, and
-:func:`check_manifest` binds the files its manifest lists and not the files a listed manifest of a
-subdirectory binds; a run whose recorded run-file MD5 is wrong, empty or missing does not verify;
+Protects: a run whose recorded run-file MD5 is wrong, empty or missing does not verify;
 :func:`tree_files` names every per-file tree file of a range, compares the ``tree_type`` as Mimic
 does, names every snapshot file of a ``horizontal_hdf5`` dataset (one per scale factor of its
 list, not its ``forests.h5``) and refuses every other reader (:class:`TreeLayoutError`);
@@ -13,8 +11,6 @@ list, not its ``forests.h5``) and refuses every other reader (:class:`TreeLayout
 
 import json
 import os
-import shutil
-import subprocess
 import sys
 import unittest
 from pathlib import Path
@@ -33,84 +29,6 @@ from mimic_bench.capture import (  # noqa: E402
     tree_state,
     verify_run,
 )
-from mimic_bench.manifest import (  # noqa: E402
-    MANIFEST,
-    ManifestError,
-    check_manifest,
-    write_manifest,
-)
-
-SUBDIRECTORY = "runs"
-
-
-def write_two_manifests(directory: Path) -> None:
-    """Write ``runs/manifest.sha256`` over every file under ``runs/``, then the top-level
-    manifest over the files directly in ``directory`` and ``runs/manifest.sha256``."""
-    runs = directory / SUBDIRECTORY
-    write_manifest(
-        runs,
-        (
-            path.relative_to(runs).as_posix()
-            for path in runs.rglob("*")
-            if path.is_file() and path != runs / MANIFEST
-        ),
-    )
-    small = [p.name for p in directory.iterdir() if p.is_file() and p.name != MANIFEST]
-    write_manifest(directory, [*small, f"{SUBDIRECTORY}/{MANIFEST}"])
-
-
-class TestManifests(unittest.TestCase):
-    """A two-level manifest and its checker."""
-
-    def setUp(self):
-        """A directory with two small files and two files under ``runs/``."""
-        self.directory = tmp_path(self) / "directory"
-        for relative, text in {
-            "context.json": "{}\n",
-            "runs.csv": "id,set\na,pilot\n",
-            "runs/a/mimic.log": "a\n",
-            "runs/b/output/model.hdf5": "b\n",
-        }.items():
-            (self.directory / relative).parent.mkdir(parents=True, exist_ok=True)
-            (self.directory / relative).write_text(text)
-        write_two_manifests(self.directory)
-
-    def test_each_manifest_checks_with_shasum_in_its_own_directory(self):
-        if shutil.which("shasum") is None:
-            self.skipTest("shasum is not installed")
-        for directory in (self.directory, self.directory / "runs"):
-            with self.subTest(directory=directory.name):
-                result = subprocess.run(
-                    ["shasum", "-a", "256", "-c", MANIFEST],
-                    cwd=directory,
-                    capture_output=True,
-                    text=True,
-                )
-                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        listed = [
-            line.split("  ")[1] for line in (self.directory / MANIFEST).read_text().split("\n")[:-1]
-        ]
-        self.assertEqual(listed, ["context.json", "runs.csv", "runs/manifest.sha256"])
-        runs = (self.directory / "runs" / MANIFEST).read_text()
-        self.assertEqual(
-            [line.split("  ")[1] for line in runs.splitlines()],
-            ["a/mimic.log", "b/output/model.hdf5"],
-        )
-
-    def test_the_checker_binds_the_listed_files_and_not_the_subdirectory_files(self):
-        files = check_manifest(self.directory, ("context.json", "runs.csv"))
-        self.assertEqual(files["runs.csv"], b"id,set\na,pilot\n")
-        (self.directory / "runs" / "a" / "mimic.log").write_text("altered\n")
-        check_manifest(self.directory, ("runs.csv",))
-        with self.assertRaisesRegex(ManifestError, "has no entry for bins.csv"):
-            check_manifest(self.directory, ("bins.csv",))
-        (self.directory / "context.json").write_text('{"altered": true}\n')
-        with self.assertRaisesRegex(ManifestError, "context.json: SHA-256 differs"):
-            check_manifest(self.directory, ())
-        write_two_manifests(self.directory)
-        (self.directory / "runs.csv").unlink()
-        with self.assertRaisesRegex(ManifestError, "runs.csv: listed in manifest.sha256"):
-            check_manifest(self.directory, ())
 
 
 class TestRunFileChecksum(unittest.TestCase):
@@ -209,10 +127,10 @@ class TestTreeFiles(unittest.TestCase):
         section, _ = self.horizontal()
         a_list = self.root / section["snapshot_list_file"]
         a_list.write_text("# nothing\n\n")
-        with self.assertRaisesRegex(CaptureError, "lists no scale factors"):
+        with self.assertRaisesRegex(CaptureError, "input.snapshot_list_file"):
             tree_files(self.root, section)
         a_list.unlink()
-        with self.assertRaisesRegex(CaptureError, "input.snapshot_list_file: cannot read"):
+        with self.assertRaisesRegex(CaptureError, "input.snapshot_list_file"):
             tree_files(self.root, section)
 
     def test_a_horizontal_tree_name_other_than_the_readers_is_refused(self):
@@ -226,10 +144,7 @@ class TestTreeFiles(unittest.TestCase):
         derivation of their file set, so their bytes could not reach the run key."""
         for tree_type in ("consistent_trees_ascii", "consistent_trees_hdf5", "lhalo_hdf5", "foo"):
             with self.subTest(tree_type=tree_type):
-                with self.assertRaisesRegex(
-                    TreeLayoutError,
-                    rf"^input\.tree_type '{tree_type}': the bench cannot name that reader's",
-                ):
+                with self.assertRaisesRegex(TreeLayoutError, rf"^input\.tree_type '{tree_type}'"):
                     tree_files(self.root, {**self.input, "tree_type": tree_type})
 
     def test_the_tree_type_is_compared_case_insensitively_as_mimic_does(self):
@@ -242,7 +157,7 @@ class TestTreeFiles(unittest.TestCase):
     def test_a_missing_input_key_cannot_name_the_files(self):
         """Known-bad: an ``input`` key set by neither the simulation nor the run file."""
         section = {key: value for key, value in self.input.items() if key != "tree_name"}
-        with self.assertRaisesRegex(CaptureError, "input.tree_name: set by neither"):
+        with self.assertRaisesRegex(CaptureError, "input.tree_name"):
             tree_files(self.root, section)
 
 

@@ -18,6 +18,21 @@ from common import BENCH_DIR, MINI_STORE_SPEC  # noqa: E402
 
 FORBIDDEN = re.compile(r"sage16|SfrEfficiency|baldry|StellarMass", re.IGNORECASE)
 
+# A campaign label: a decision, work-item or finding number, a node name, a plan citation.
+CAMPAIGN_LABEL = re.compile(
+    r"\bD[0-9]{1,2}\b|\bn[0-9]{2}[a-z]?\b|\bT[1-8]\b|finding [0-9]|design entry|PM.s"
+    r"|Campaign Manager|plan decision|plan.s decision|[Ss]lice [0-9]|docs/dev"
+)
+
+
+def label_lines(text: str) -> list[str]:
+    """The lines of ``text`` that carry a campaign label, as ``number: line``."""
+    return [
+        f"{number}: {line.strip()}"
+        for number, line in enumerate(text.splitlines(), start=1)
+        if CAMPAIGN_LABEL.search(line)
+    ]
+
 
 class TestPackage(unittest.TestCase):
     """The package's independence from any model and its command-line entry points."""
@@ -29,6 +44,17 @@ class TestPackage(unittest.TestCase):
             for path in sorted((BENCH_DIR / "mimic_bench").rglob("*.py"))
             for number, line in enumerate(path.read_text().splitlines(), start=1)
             if FORBIDDEN.search(line)
+        ]
+        self.assertEqual(offenders, [])
+
+    def test_no_package_text_carries_a_campaign_label(self):
+        """No module or README line carries a campaign label; the guard flags a label's line."""
+        self.assertEqual(label_lines("A rule, stated plainly.\nThe 90% width."), [])
+        self.assertEqual(len(label_lines("A rule, stated plainly.\nIt is D12 here.")), 1)
+        offenders = [
+            f"{path.name}:{hit}"
+            for path in sorted((BENCH_DIR / "mimic_bench").glob("*.py")) + [BENCH_DIR / "README.md"]
+            for hit in label_lines(path.read_text())
         ]
         self.assertEqual(offenders, [])
 

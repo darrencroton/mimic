@@ -31,20 +31,19 @@ the offending entry and key (for example ``parameters[2] (Name).range``). The re
 * a ``searched`` that is not a boolean; an empty ``description`` or ``reason``;
 * the same name twice.
 
-Usage:
-    records = read_parameter_ranges(Path("models/<model>"), Path("models/<model>/input/x.yaml"))
-    searched = [record.name for record in records if record.searched]
+:func:`read_parameter_modules` reads which modules declare each parameter, from the package's
+``modules/*/module_info.yaml`` (``module.name`` and ``module.dependencies.parameters``); the report
+groups the sensitivity matrix by it.
 """
 
 from __future__ import annotations
 
-import math
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 import yaml
-from mimic_bench.yaml_loading import SCALES, CoreSchemaLoader, SpecError
+from mimic_bench.yaml_loading import SCALES, CoreSchemaLoader, SpecError, is_number
 
 RANGES_FILENAME = "parameter_ranges.yaml"
 """The file, in a model package's directory, that declares the parameter ranges."""
@@ -65,13 +64,9 @@ class ParameterRange:
     """One declared parameter: its range and scale, and the template's default.
 
     Attributes:
-        name: The key under the template's ``modules.parameters``.
-        description: One line saying what the parameter does.
         default: The template's value, inside ``range``.
         range: ``(low, high)``, with ``low < high`` (and ``low > 0`` on a log scale).
         scale: ``"log"`` (sampled uniformly in log10 of the value) or ``"linear"``.
-        searched: True when the bench varies the parameter; False when it is held at ``default``.
-        reason: Why the parameter is searched, or why it is held.
     """
 
     name: str
@@ -81,11 +76,6 @@ class ParameterRange:
     scale: str
     searched: bool
     reason: str
-
-
-def _is_number(value: Any) -> bool:
-    """True for a finite int or float; a boolean is not a number."""
-    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
 
 
 def _load_yaml(path: Path, what: str) -> Any:
@@ -170,7 +160,7 @@ def _parse_entry(
             f"{where}.name: {template_path} has no {'.'.join(TEMPLATE_PARAMETERS_PATH)}.{name}"
         )
     default = defaults[name]
-    if not _is_number(default):
+    if not is_number(default):
         raise MetadataError(
             f"{where}.name: {template_path} gives "
             f"{'.'.join(TEMPLATE_PARAMETERS_PATH)}.{name} as {default!r}, not a number"
@@ -179,7 +169,7 @@ def _parse_entry(
     description = _text(entry, "description", where)
 
     bounds = entry["range"]
-    if not (isinstance(bounds, list) and len(bounds) == 2 and all(map(_is_number, bounds))):
+    if not (isinstance(bounds, list) and len(bounds) == 2 and all(map(is_number, bounds))):
         raise MetadataError(
             f"{where}.range: must be a list of exactly two finite numbers [low, high], "
             f"not {bounds!r}"
@@ -217,14 +207,9 @@ def _parse_entry(
 
 
 def read_parameter_ranges(package_dir: Path, template_path: Path) -> list[ParameterRange]:
-    """Read a package's parameter ranges and check them against a run-file template.
+    """Read ``<package_dir>/parameter_ranges.yaml`` against the template's parameter defaults.
 
-    Args:
-        package_dir: The model package's directory, which holds :data:`RANGES_FILENAME`.
-        template_path: The run-file template whose ``modules.parameters`` give the defaults.
-
-    Returns:
-        One record per entry, in file order.
+    Returns one record per entry, in file order.
 
     Raises:
         MetadataError: On any refusal listed in the module docstring; the message starts with
@@ -262,3 +247,28 @@ def read_parameter_ranges(package_dir: Path, template_path: Path) -> list[Parame
         first_index[record.name] = index
         records.append(record)
     return records
+
+
+def read_parameter_modules(package_dir: Path) -> dict[str, tuple[str, ...]]:
+    """Which modules declare each parameter, from ``<package_dir>/modules/*/module_info.yaml``.
+
+    A module with no ``module.dependencies.parameters`` list contributes nothing; a package with
+    no ``modules/`` directory gives ``{}``. Each parameter maps to the sorted names of the modules
+    declaring it.
+
+    Raises:
+        MetadataError: If a ``module_info.yaml`` is not YAML or has no ``module.name``; the message
+            starts with the file.
+    """
+    declared: dict[str, set[str]] = {}
+    for path in sorted((Path(package_dir) / "modules").glob("*/module_info.yaml")):
+        raw = _load_yaml(path, "module info")
+        module = raw.get("module") if isinstance(raw, dict) else None
+        name = module.get("name") if isinstance(module, dict) else None
+        if not isinstance(name, str) or not name:
+            raise MetadataError(f"{path}: module.name: must be non-empty text, not {name!r}")
+        dependencies = module.get("dependencies")
+        parameters = dependencies.get("parameters") if isinstance(dependencies, dict) else None
+        for parameter in parameters if isinstance(parameters, list) else ():
+            declared.setdefault(str(parameter), set()).add(name)
+    return {parameter: tuple(sorted(names)) for parameter, names in declared.items()}

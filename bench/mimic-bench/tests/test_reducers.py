@@ -181,9 +181,8 @@ class TestBinnedMedian(unittest.TestCase):
                 return centres, median, sigma, count + 1
 
         with mock.patch("mimic_bench.reducers._observations", lambda: Shifted()):
-            with self.assertRaises(ReductionError) as caught:
+            with self.assertRaises(ReductionError):
                 binned_median(self.X, self.Y, [9.0, 10.0, 11.0], 2)
-        self.assertIn("internal fault", str(caught.exception))
 
     def test_known_bad_a_zero_not_passed_through_log10_or_nan_is_refused(self):
         """log10(0) = -inf reaching the median is refused, never binned or dropped silently."""

@@ -1,34 +1,30 @@
 """Sensitivity of a saved emulator's statistics to its inputs, and the ``sensitivity`` command.
 
-What is measured. For every supported column of a saved emulator
-(:mod:`mimic_bench.multi_emulator`), over the searched box (the unit cube of the emulator's free
-inputs; ``u_SubSteps``, when the emulator has it, is conditioned at one declared value):
+For every supported column of a saved emulator (:mod:`mimic_bench.multi_emulator`), over the
+searched box (the unit cube of the emulator's free inputs; ``u_SubSteps``, when the emulator has
+it, is conditioned at one declared value):
 
-* the first-order and total Sobol indices of the emulator **mean**, by
-  ``scipy.stats.sobol_indices`` (the Saltelli 2010 estimator) on a Saltelli design of base sample
-  ``n`` (a power of two, as the estimator requires): matrices A and B are the two halves of one
-  scrambled Sobol sample of ``2 d`` dimensions (``d`` the free inputs), and the design is A, B,
-  then the ``d`` matrices AB_i (A with column i taken from B), ``n (d + 2)`` points in all, the
-  estimator receiving the emulator's values there (:func:`saltelli_design`,
-  :func:`saltelli_indices`);
-* the main-effect curve of each input: the emulator mean at each value of a declared grid of the
-  input, the other free inputs averaged over a declared scrambled Sobol sample
-  (:func:`main_effects`), with the median latent sd ``sqrt(var_emu)`` over every point evaluated
-  for the curve (the grid values times the sample);
+* the first-order and total Sobol indices of the emulator **mean**, by ``scipy.stats.sobol_indices``
+  (the Saltelli 2010 estimator) on a Saltelli design of base sample ``n`` (a power of two, as the
+  estimator requires): A and B are the two halves of one scrambled Sobol sample of ``2 d``
+  dimensions (``d`` the free inputs), and the design is A, B, then the ``d`` matrices AB_i (A with
+  column i taken from B), ``n (d + 2)`` points (:func:`saltelli_design`, :func:`saltelli_indices`);
+* the main-effect curve of each input: the emulator mean at each value of a grid of the input, the
+  other free inputs averaged over a scrambled Sobol sample (:func:`main_effects`), with the median
+  latent sd ``sqrt(var_emu)`` over every point evaluated for the curve;
 * the spread of each index over the emulator's posterior: ``draws`` joint draws of the latent
-  function (the kernel without its white-noise term: ``var_emu``, never the nugget) on a capped
-  Saltelli design of at most :data:`DRAW_CAP` points, its base sample the largest power of two
-  with ``base (d + 2) <= DRAW_CAP`` (``d = 14``: 2048 / 16 = 128, 2048 points), each draw ``mean +
-  L z`` with ``L`` the Cholesky factor of the emulator's ``latent_covariance`` there plus a jitter
-  on its diagonal of :attr:`SensitivitySettings.jitter` times the column's prior latent variance
-  (the fitted kernel's signal variance at the points, in output units: the posterior covariance is
-  computed as the prior minus a projection, so its rounding error, and its negative eigenvalues,
-  scale with the prior, measured at about 1e-14 of it); a column whose prior latent variance is
-  zero (an exact emulator) gives draws equal to the mean. Each index is
-  recomputed per draw with the same estimator; the spread is the standard deviation over draws
-  (``ddof=1``), reported beside the indices' mean over draws and the main-design value, so the
-  small-sample bias of the capped design is visible (:func:`posterior_draws`). scikit-learn's
-  ``sample_y`` and ``predict(return_cov=True)`` are never used: they include the white noise.
+  function (``var_emu``, never the nugget) on a capped Saltelli design of at most
+  :data:`DRAW_CAP` points, its base sample the largest power of two with ``base (d + 2) <=
+  DRAW_CAP`` (:func:`capped_base`). Each draw is ``mean + L z``, ``L`` the Cholesky factor of the
+  emulator's ``latent_covariance`` plus a jitter on its diagonal of
+  :attr:`SensitivitySettings.jitter` times the column's prior latent variance (the posterior
+  covariance is computed as the prior minus a projection, so its rounding error, and its negative
+  eigenvalues, scale with the prior); a column whose prior latent variance is zero (an exact
+  emulator) gives draws equal to the mean. Each index is recomputed per draw with the same
+  estimator; the spread is the standard deviation over draws (``ddof=1``), reported beside the
+  indices' mean over draws and the main-design value, so the small-sample bias of the capped design
+  is visible (:func:`posterior_draws`). scikit-learn's ``sample_y`` and ``predict(return_cov=True)``
+  are never used: they include the white noise.
 
 Classification of input i in column k (:class:`InputResult`), with S the first-order and T the
 total index of the main design:
@@ -38,32 +34,19 @@ total index of the main design:
 * *range*: the main-effect curve's maximum minus its minimum, in the column's output units (dex
   where the statistic's ``value_scale`` is ``log10``);
 * *direction*: ``non-monotonic`` when, along the curve, both its largest rise from a running
-  minimum and its largest fall from a running maximum exceed :data:`NON_MONOTONIC_SDS` (2) times
-  the curve's median latent sd; otherwise ``rising`` or ``falling`` by the sign of the curve's
-  last value minus its first, and ``flat`` when that change is exactly zero (an input the column
+  minimum and its largest fall from a running maximum exceed :data:`NON_MONOTONIC_SDS` times the
+  curve's median latent sd; otherwise ``rising`` or ``falling`` by the sign of the curve's last
+  value minus its first, and ``flat`` when that change is exactly zero (an input the column
   ignores outright);
 * *inert* (per input, over the whole emulator): ``T < 0.01`` (:data:`INERT`) in every supported
   column of every declared statistic.
 
-The command side (:func:`sensitivity_command`, ``mimic-bench.py sensitivity --spec S --emulator
-ID [--substeps N] [--n N] [--draws N] [--seed N]``) loads the spec, then, holding the store lock
-throughout (as ``emulate --validate`` does), loads and verifies the emulator, refuses one whose
-recorded reducer-set identity differs from the reloaded spec's current one or whose inputs are
-not the spec's, computes the analysis, writes
-``<store>/emulators/<id>/sensitivity-ss<SubSteps>-<settings hash>.json`` and a Markdown table per
-statistic beside it (``.md``), and prints the inert inputs. SubSteps: when the emulator has a
-``u_SubSteps`` input (the spec's ``substeps`` is a range), ``--substeps`` defaults to the
-template's ``SubSteps`` and must lie in the range; it is conditioned at its unit value
-``(log10 N - log10 low) / (log10 high - log10 low)``, as the design maps a run's SubSteps. When
-the emulator has none (``substeps`` fixed or absent), ``--substeps`` is refused and SubSteps is the
-fixed (or held) value, which names the file. The settings hash is the first 12 hex digits of the
-SHA-256 of the canonical JSON of every declared setting (:meth:`SensitivitySettings.as_json`,
-SubSteps included), which the file records.
-
-Usage:
-    settings = SensitivitySettings(n=4096, draws=100, seed=0)
-    result = analyse_sensitivity(emulator, {"u_SubSteps": 0.5}, settings)
-    result.columns[0].inputs[0].total, result.inert
+SubSteps. When the emulator has a ``u_SubSteps`` input, it is conditioned at the unit value
+``(log10 N - log10 low) / (log10 high - log10 low)``, as the design maps a run's SubSteps
+(:func:`resolve_substeps`); with none, SubSteps is the spec's fixed or held value. Either way the
+value names the output file, beside the settings hash (the first 12 hex digits of the SHA-256 of
+the canonical JSON of :meth:`SensitivitySettings.as_json`). Use is described in ``README.md``,
+*Commands* (``sensitivity``).
 """
 
 from __future__ import annotations
@@ -86,9 +69,9 @@ from mimic_bench.calibration_spec import (
 from mimic_bench.design import SUBSTEPS_UNIT_COLUMN
 from mimic_bench.multi_emulator import EMULATORS, MultiEmulator, load_emulator
 from mimic_bench.reduction import reducer_set_identity
-from mimic_bench.statistics import StatisticError, load_mimic_helpers
-from mimic_bench.store import StoreLock, _write_atomic, _write_json
+from mimic_bench.store_files import StoreLock, _write_json, write_atomic
 from mimic_bench.training import TrainingError, column_id, input_names
+from mimic_bench.validation import recorded_verdicts
 from scipy.linalg import LinAlgError, cholesky
 from scipy.stats import qmc, sobol_indices
 
@@ -123,9 +106,7 @@ DEX = "dex"
 
 
 class SensitivityError(ValueError):
-    """A sensitivity analysis that cannot be made as asked: settings out of range, an emulator of
-    another reducer set or with inputs that are not the spec's, a SubSteps value refused, or a
-    capped design with no room. A refused input (exit 1)."""
+    """A sensitivity analysis that cannot be made as asked: a refused input (exit 1)."""
 
 
 def _is_power_of_two(value: int) -> bool:
@@ -139,14 +120,12 @@ class SensitivitySettings:
     Attributes:
         n: The main design's base sample (a power of two): ``n (d + 2)`` points.
         draws: Posterior draws of each column (at least 2, so their sd is defined).
-        seed: The seed of every sample (the main design, the main-effect sample, the capped
-            design and the draws each take their own stream of it), 0 to 2**32 - 1.
-        substeps: The SubSteps value the analysis is made at (recorded; it names the file).
+        seed: 0 to 2**32 - 1; the main design, the main-effect sample, the capped design and the
+            draws each take their own stream of it.
         grid: Grid points of each main-effect curve, evenly spaced over [0, 1] (at least 2).
         effect_sample: Sobol points the other inputs are averaged over (a power of two).
-        draw_cap: The most points of the capped design of the draws.
-        jitter: Added to the latent covariance's diagonal before its Cholesky factor, as a
-            fraction of the column's prior latent variance (its rounding error scales with it).
+        jitter: A fraction of the column's prior latent variance added to the latent covariance's
+            diagonal before its Cholesky factor.
     """
 
     n: int = 4096
@@ -195,8 +174,7 @@ class SensitivitySettings:
 def capped_base(dimensions: int, cap: int = DRAW_CAP) -> int:
     """The largest power of two ``base`` with ``base (dimensions + 2) <= cap``.
 
-    Example: 14 free inputs, cap 2048: 2048 / 16 = 128, so 128 (2048 points); 4 inputs: 2048 / 6
-    = 341.3, so 256 (1536 points).
+    For 14 free inputs and cap 2048 that is 128 (2048 points); for 4 inputs, 256 (1536 points).
 
     Raises:
         SensitivityError: If even a base of 1 does not fit.
@@ -214,17 +192,13 @@ def capped_base(dimensions: int, cap: int = DRAW_CAP) -> int:
 
 def _streams(seed: int) -> list[np.random.Generator]:
     """Four independent generators of one seed: the main design, the main-effect sample, the
-    capped design and the draws."""
+    capped design and the draws, in that order."""
     return [np.random.default_rng(child) for child in np.random.SeedSequence(seed).spawn(4)]
 
 
 def saltelli_design(dimensions: int, n: int, rng: np.random.Generator) -> np.ndarray:
-    """The Saltelli design of ``dimensions`` unit-cube inputs, base sample ``n``.
-
-    A and B are the two halves of one scrambled Sobol sample of ``2 d`` dimensions (as
-    ``scipy.stats.sobol_indices`` samples them); the rows are A, then B, then each AB_i (A with
-    column i from B), shape ``(n (d + 2), d)``.
-    """
+    """The Saltelli design of ``dimensions`` unit-cube inputs, base sample ``n``: rows A, B, then
+    each AB_i (module docstring), shape ``(n (d + 2), d)``."""
     sample = qmc.Sobol(d=2 * dimensions, scramble=True, rng=rng, bits=64).random(n)
     A, B = sample[:, :dimensions], sample[:, dimensions:]
     pages = []
@@ -270,8 +244,8 @@ def main_effects(
 ) -> tuple[np.ndarray, np.ndarray]:
     """Each column's main-effect curve along each free input, and its median latent sd.
 
-    For input i and grid value g, the curve is the emulator mean averaged over ``sample`` (the
-    free inputs' points) with input i set to g.
+    For input i and grid value g, the curve is the emulator mean averaged over ``sample`` (the free
+    inputs' points) with input i set to g.
 
     Returns:
         ``(curves, median_sd)``: shape ``(columns, d, grid)`` and ``(columns, d)``, the latter the
@@ -293,8 +267,7 @@ def prior_variance(
     emulator: Any, column: tuple[str, str], points: np.ndarray, conditioned: Mapping[str, float]
 ) -> float:
     """The mean prior latent variance of one column at ``points``, in output units squared: the
-    fitted signal kernel's diagonal (no white noise) times ``y_sd^2``, through the emulator's
-    public ``model(column)`` and ``full_inputs``."""
+    fitted signal kernel's diagonal (no white noise) times ``y_sd^2``."""
     model = emulator.model(column)
     full = emulator.full_inputs(points, conditioned)
     return float(model.y_sd**2 * np.mean(model.signal.diag(full)))
@@ -310,10 +283,8 @@ def posterior_draws(
     rng: np.random.Generator,
 ) -> np.ndarray:
     """``draws`` joint draws of one column's latent function at ``points``, shape
-    ``(draws, points)``, in output units: ``mean + L z``, ``L`` the lower Cholesky factor of the
-    emulator's ``latent_covariance`` (no nugget) plus ``jitter`` times the column's prior latent
-    variance (:func:`prior_variance`) on its diagonal. A zero prior latent variance gives draws
-    equal to the mean.
+    ``(draws, points)``, in output units (``mean + L z``; see the module docstring), the jitter
+    scaled by :func:`prior_variance`.
 
     Raises:
         RuntimeError: If the jittered covariance has no Cholesky factor (an internal failure).
@@ -337,8 +308,8 @@ def posterior_draws(
 
 
 def curve_direction(curve: np.ndarray, median_sd: float) -> tuple[str, float, float]:
-    """The direction of a main-effect curve, with its largest rise from a running minimum and its
-    largest fall from a running maximum (see the module docstring)."""
+    """The direction of a main-effect curve (module docstring), with its largest rise from a
+    running minimum and its largest fall from a running maximum."""
     curve = np.asarray(curve, dtype=np.float64)
     rise = float(np.max(curve - np.minimum.accumulate(curve)))
     fall = float(np.max(np.maximum.accumulate(curve) - curve))
@@ -366,20 +337,11 @@ class Spread:
 
 @dataclass(frozen=True)
 class InputResult:
-    """One input's indices and classification in one column.
+    """One input's indices and classification in one column (module docstring).
 
-    Attributes:
-        input: The input's name.
-        first, total: The first-order and total indices of the emulator mean (main design).
-        first_draws, total_draws: Their mean and sd over the posterior draws (capped design).
-        moves: ``total >= MOVES``.
-        acts_only_together: ``total - first >= TOGETHER`` with ``first < MOVES``.
-        range: The main-effect curve's maximum minus its minimum, in output units.
-        direction: :data:`RISING`, :data:`FALLING`, :data:`FLAT` or :data:`NON_MONOTONIC`.
-        rise, fall: The curve's largest rise from a running minimum and fall from a running
-            maximum.
-        median_sd: The median latent sd over the curve's points.
-        curve: The main-effect curve on the grid.
+    ``first`` and ``total`` come from the main design, ``first_draws`` and ``total_draws`` from the
+    capped design's posterior draws; ``direction`` is one of :data:`RISING`, :data:`FALLING`,
+    :data:`FLAT` and :data:`NON_MONOTONIC`.
     """
 
     input: str
@@ -441,14 +403,7 @@ class Sensitivity:
     """What :func:`analyse_sensitivity` returns.
 
     Attributes:
-        settings: The settings.
-        free: The free inputs, in the emulator's order.
-        conditioned: The conditioned inputs with their unit values.
-        main_points: The main design's points, ``n (d + 2)``.
-        draw_base, draw_points: The capped design's base sample and points.
-        grid: The main-effect grid.
-        columns: The supported columns' results, in the emulator's order.
-        inert: The inputs inert in every column.
+        main_points: ``n (d + 2)``.
     """
 
     settings: SensitivitySettings
@@ -472,8 +427,7 @@ def analyse_sensitivity(
     (or of ``columns``) of ``emulator`` (see the module docstring).
 
     ``emulator`` is a :class:`~mimic_bench.multi_emulator.MultiEmulator` or any object with its
-    ``inputs``, ``supported``, ``full_inputs(points, conditioned)``, ``predict(points,
-    conditioned, columns)``, ``latent_covariance(points, column, conditioned)`` and
+    ``inputs``, ``supported``, ``full_inputs``, ``predict``, ``latent_covariance`` and
     ``model(column)`` (with ``y_sd`` and the ``signal`` kernel).
 
     Raises:
@@ -564,7 +518,8 @@ def _template_substeps(spec: CalibrationSpec) -> int | None:
 def resolve_substeps(
     spec: CalibrationSpec, emulator: MultiEmulator, requested: int | None
 ) -> tuple[int, dict[str, float]]:
-    """The SubSteps value of the analysis and the conditioned inputs it gives.
+    """The SubSteps value of the analysis and the conditioned inputs it gives (the template's value
+    when ``requested`` is None and the emulator has a SubSteps input).
 
     Raises:
         SensitivityError: If ``requested`` is given for an emulator without a SubSteps input, lies
@@ -609,20 +564,9 @@ def resolve_substeps(
     return int(value), {SUBSTEPS_UNIT_COLUMN: float(unit)}
 
 
-def _current_reducer_identity(spec: CalibrationSpec) -> str:
-    try:
-        return reducer_set_identity(spec, load_mimic_helpers(spec.repo_root))
-    except StatisticError as exc:
-        raise SensitivityError(str(exc)) from exc
-
-
 def check_emulator(spec: CalibrationSpec, emulator: MultiEmulator) -> None:
-    """Refuse an emulator of another reducer set, or whose inputs are not the spec's.
-
-    Raises:
-        SensitivityError: As described.
-    """
-    current = _current_reducer_identity(spec)
+    """Refuse an emulator of another reducer set, or whose inputs are not the spec's."""
+    current = reducer_set_identity(spec)
     if emulator.reducer_set_identity != current:
         raise SensitivityError(
             f"emulator {emulator.identity}: fitted under reducer set "
@@ -826,15 +770,20 @@ def sensitivity_command(
     report: Callable[[str], None] = print,
 ) -> int:
     """Run ``sensitivity``: analyse a stored emulator, write the JSON and Markdown, print the
-    inert inputs (see the module docstring). Returns 0.
+    inert inputs and the emulator's validation records, which never refuse it. Returns 0.
 
     Raises:
         CalibrationSpecError, MetadataError, ExtensionError: If the spec is refused.
         EmulatorError: If the emulator is unknown or fails verification.
         SensitivityError: If the settings, the SubSteps value or the emulator are refused.
-        TrainingError: If the spec's store does not exist.
+        RegionError: If the emulator is stale: its training sets now give another training
+            identity than its recorded one (:func:`mimic_bench.region.emulator_training`).
+        TrainingError, SobolDesignError: If the spec's store does not exist, or the emulator's
+            training sets cannot be read.
         StoreLockedError: If the store is locked.
     """
+    from mimic_bench.region import emulator_training  # here, so no import loop
+
     SensitivitySettings(n=n, draws=draws, seed=seed)  # refuse bad settings before any reading
     spec = load_calibration_spec(Path(spec_path), Path(repo_root))
     store = spec.store
@@ -843,7 +792,9 @@ def sensitivity_command(
     infos = statistic_infos(spec)
     with StoreLock(store):
         emulator = load_emulator(store, emulator_id)
-        check_emulator(spec, emulator)
+        emulator_training(spec, store, emulator)
+        for line in recorded_verdicts(store, emulator_id):
+            report(f"validation: {line}")
         value, conditioned = resolve_substeps(spec, emulator, substeps)
         settings = SensitivitySettings(n=n, draws=draws, seed=seed, substeps=value)
         report(
@@ -854,7 +805,7 @@ def sensitivity_command(
         document = sensitivity_document(result, emulator, spec, infos)
         json_path, markdown_path = sensitivity_paths(store, str(emulator.identity), settings)
         _write_json(json_path, document)
-        _write_atomic(markdown_path, sensitivity_markdown(document).encode("utf-8"))
+        write_atomic(markdown_path, sensitivity_markdown(document).encode("utf-8"))
     report(
         f"free inputs {list(result.free)}, conditioned {dict(result.conditioned)}; capped design "
         f"of the draws: base {result.draw_base}, {result.draw_points} points (cap "

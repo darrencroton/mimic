@@ -1,17 +1,6 @@
 """The local polish (:mod:`mimic_bench.polish`) and the swarm's start rule against a synthetic
 ridge problem, with no Mimic.
 
-The Levenberg-Marquardt polish the benchmark ran before the trust-region regression polish is no
-longer product code: an exact copy of it is kept as the test fixture ``tests/lm_polish_base.py``
-(imported as the top-level module ``lm_polish_base``), the known-bad of the curved valleys
-(:class:`TestTrrValleys`), and its own controls below still run on that copy, so the fixture stays
-the polish they describe: a linear least-squares problem solved in one accepted step (the answer
-worked by :func:`numpy.linalg.lstsq`); a trial that raises the sum of squares rejected with ``mu``
-raised; a non-finite residual never accepted; the box respected; a zero Jacobian column and a
-frozen dimension giving bounded, finite steps where an unfloored, unbounded step would not; and the
-batch numbering, each stop reason (the all-frozen iteration apart from the zero step) and the
-determinism.
-
 The ridge problem (:class:`Ridge`): 13 parameters and 34 residuals ``r(x) = A (x - x*) + e``, ``e``
 orthogonal to the columns of ``A``, so the minimum is ``x*`` with ``S(x*) = |e|^2 = 21`` exactly,
 and the posterior ``exp(-S / 2)`` is the Gaussian of covariance ``C = (A^T A)^-1``. ``C`` is built
@@ -28,10 +17,10 @@ standard-normal stream times the Cholesky factor of ``C``), and each swarm has 1
 width is ``2 x 0.99446 x sqrt(C_dd)`` (the normal quantile at 0.84), worked from ``C`` and not
 from any draw, and every parameter is judged (each 90% width is under 12% of its range).
 
-The trust-region regression polish (:class:`mimic_bench.polish.TrustRegionPolish`) has its own
-controls, each with its synthetic problem stated in full in its class: the curved valleys against
-the Levenberg-Marquardt polish (:class:`TestTrrValleys`); the model, its step, faces, poise and
-points without a value (:class:`TestTrrModel`, :class:`TestTrrStep`, :class:`TestTrrFaces`,
+The trust-region regression polish (:class:`mimic_bench.polish.TrustRegionPolish`) has controls,
+each with its synthetic problem stated in full in its class: the curved valleys, the full run
+against one capped at three iterations (:class:`TestTrrValleys`); the model, its step, faces, poise
+and points without a value (:class:`TestTrrModel`, :class:`TestTrrStep`, :class:`TestTrrFaces`,
 :class:`TestTrrValues`); an empty fit set, a repair emptied by de-duplication and the last
 placement fallback (:class:`TestTrrRepairRules`); the radius and stop rules
 (:class:`TestTrrRadiusAndStops`, :class:`TestTrrShoulder`, :class:`TestTrrStopReasons`); and the
@@ -53,27 +42,9 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import mimic_bench.swarm as swarm_module  # noqa: E402
-from lm_polish_base import (  # noqa: E402
-    DAMPING_FLOOR,
-    MU_CAP,
-    MU_FACTOR,
-    MU_START,
-    POLISH_ITERATIONS,
-    POLISH_STEP,
-    STEP_BOUND,
-    STOP_REASONS,
-)
-from lm_polish_base import PolishError as LmPolishError  # noqa: E402
-from lm_polish_base import (  # noqa: E402
-    damped_step,
-    polish,
-)
-from mimic_bench.benchmark import (  # noqa: E402
-    DEFAULT_SCORE_FRACTION,
-    DEFAULT_SCORE_MARGIN,
-    agreement,
-    default_size,
-)
+from common import minimise  # noqa: E402
+from mimic_bench.agreement import agreement  # noqa: E402
+from mimic_bench.benchmark_base import default_size  # noqa: E402
 from mimic_bench.polish import (  # noqa: E402
     DELTA_MAX,
     DELTA_MIN,
@@ -105,7 +76,7 @@ from mimic_bench.polish import (  # noqa: E402
     trr_step,
 )
 from mimic_bench.posterior import Interval, ParameterSummary, Summary  # noqa: E402
-from mimic_bench.swarm import minimise  # noqa: E402
+from mimic_bench.search import SWARM  # noqa: E402
 
 Z84 = 0.9944578832097535
 """The standard normal's 0.84 quantile: a 68% central interval is +-Z84 standard deviations."""
@@ -118,313 +89,7 @@ def old_start_velocities(X, low, high, rng):
     return np.clip((rng.uniform(low, high, size=X.shape) - X) / 2.0, -clamp, clamp)
 
 
-def linear(A: np.ndarray, x0: np.ndarray, e: np.ndarray):
-    """The batch residual function ``r(x) = A (x - x0) + e``."""
-
-    def residuals(X: np.ndarray) -> np.ndarray:
-        return (np.atleast_2d(X) - x0) @ A.T + e
-
-    return residuals
-
-
-class Recorder:
-    """A batch residual function that records each batch it is given."""
-
-    def __init__(self, function):
-        self.function = function
-        self.batches = []
-
-    def __call__(self, X):
-        self.batches.append(np.array(X))
-        return self.function(X)
-
-
-class TestConstants(unittest.TestCase):
-    def test_the_stated_values(self):
-        self.assertEqual(
-            (POLISH_ITERATIONS, POLISH_STEP, DAMPING_FLOOR, STEP_BOUND),
-            (5, 0.02, 1e-6, 0.1),
-        )
-        self.assertEqual((MU_START, MU_FACTOR, MU_CAP), (1e-3, 10.0, 1e3))
-        self.assertEqual(swarm_module.START_RULE_VERSION, 2)
-
-
-class TestLinearStep(unittest.TestCase):
-    """Known-good: the Levenberg-Marquardt step with ``mu = 0`` on a linear least-squares problem
-    is the Gauss-Newton step, which reaches the least-squares solution in one accepted step; the
-    forward differences of a linear residual are its matrix exactly, up to rounding."""
-
-    def test_known_good_one_step_to_the_lstsq_solution(self):
-        rng = np.random.default_rng(5)
-        A = rng.normal(size=(7, 3))
-        start = np.array([0.5, 0.5, 0.5])
-        # b = A x_near + n, x_near within the step bound of the start and n a residual the
-        # columns of A cannot fit, so the minimum's sum of squares is not zero.
-        x_near = start + 0.03 * np.array([1.0, -2.0, 1.5])
-        b = A @ x_near + (np.eye(7) - A @ np.linalg.pinv(A)) @ rng.normal(size=7)
-        # The answer, independently: minimise |A x - b|^2 by numpy's least squares.
-        solution, *_ = np.linalg.lstsq(A, b, rcond=None)
-        residual_min = float(np.sum((A @ solution - b) ** 2))
-        self.assertGreater(residual_min, 0.1)
-        function = Recorder(lambda X: np.atleast_2d(X) @ A.T - b)
-        result = polish(function, [(0.0, 1.0)] * 3, start, 1, mu=0.0)
-        self.assertEqual(result.accepted, 1)
-        self.assertEqual(result.iterations, 1)
-        trial = result.evaluations[-1]
-        self.assertEqual(trial.kind, "trial")
-        np.testing.assert_allclose(trial.point, solution, rtol=0, atol=1e-10)
-        self.assertAlmostEqual(result.best.score, residual_min, places=10)
-        self.assertIs(result.best, trial)
-        # Batches: the start (one point), three perturbations, the trial (one point).
-        self.assertEqual([len(batch) for batch in function.batches], [1, 3, 1])
-        self.assertEqual(result.batches, 3)
-        np.testing.assert_array_equal(function.batches[0], [start])
-        steps = function.batches[1] - start
-        np.testing.assert_allclose(steps, POLISH_STEP * np.eye(3), rtol=0, atol=1e-15)
-
-    def test_known_bad_the_default_damping_is_not_the_exact_step(self):
-        """With the default ``mu`` (``1e-3``) the first step is damped, so it misses the solution
-        by more than 1e-10 (a test that passed at any ``mu`` would not be testing the step)."""
-        A = np.array([[2.0, 0.0], [0.0, 1.0], [1.0, 1.0]])
-        x0 = np.array([0.55, 0.47])
-        result = polish(linear(A, x0, np.zeros(3)), [(0, 1)] * 2, [0.5, 0.5], 1)
-        self.assertEqual(result.accepted, 1)
-        self.assertGreater(np.max(np.abs(np.array(result.evaluations[-1].point) - x0)), 1e-10)
-
-
-class TestRejection(unittest.TestCase):
-    def test_known_bad_a_trial_that_raises_the_sum_of_squares_is_rejected(self):
-        """A residual function linear everywhere but at the trial points, where it is 10 in every
-        residual (a sum of squares of 300, far above the start's): the trial is rejected, the best
-        stays the start, ``mu`` rises from 1e-3 to 1e-2 and the iteration counts. The second
-        iteration's trial is rejected too (mu 1e-1)."""
-        A = np.array([[1.0, 0.0], [0.0, 1.0], [1.0, 1.0]])
-        x0 = np.array([0.52, 0.46])
-        base = linear(A, x0, np.zeros(3))
-
-        def residuals(X):
-            R = base(X)
-            if len(calls) % 2 == 0 and len(calls) > 0:  # batches 3, 5, ...: the trials
-                R = np.full_like(R, 10.0)
-            calls.append(len(X))
-            return R
-
-        calls = []
-        result = polish(residuals, [(0, 1)] * 2, [0.5, 0.5], 2)
-        trials = [e for e in result.evaluations if e.kind == "trial"]
-        self.assertEqual([t.score for t in trials], [300.0, 300.0])
-        self.assertEqual(result.accepted, 0)
-        self.assertEqual(result.iterations, 2)
-        self.assertEqual(result.best.kind, "start")
-        self.assertAlmostEqual(result.mu, MU_START * MU_FACTOR**2)
-        self.assertEqual(result.stop, "iterations")
-
-    def test_known_bad_a_non_finite_residual_is_never_accepted(self):
-        """A trial with a NaN residual scores +inf and is rejected; a start with one skips the
-        polish after its one batch, the reason recorded."""
-        A = np.eye(2)
-        base = linear(A, np.array([0.53, 0.47]), np.zeros(2))
-        calls = []
-
-        def residuals(X):
-            calls.append(len(X))
-            R = base(X)
-            return np.full_like(R, np.nan) if len(calls) == 3 else R
-
-        result = polish(residuals, [(0, 1)] * 2, [0.5, 0.5], 1)
-        trial = result.evaluations[-1]
-        self.assertEqual((trial.kind, trial.score), ("trial", math.inf))
-        self.assertEqual(result.accepted, 0)
-        self.assertEqual(result.best.kind, "start")
-        nowhere = polish(lambda X: np.full((len(X), 2), np.nan), [(0, 1)] * 2, [0.5, 0.5], 3)
-        self.assertEqual(
-            (nowhere.stop, nowhere.iterations, nowhere.batches), ("start without a value", 0, 1)
-        )
-        self.assertIn(nowhere.stop, STOP_REASONS)
-        self.assertEqual(nowhere.best.score, math.inf)
-        infinite = polish(lambda X: np.full((len(X), 1), np.inf), [(0, 1)], [0.5], 3)
-        self.assertEqual(infinite.stop, "start without a value")
-
-
-class TestBox(unittest.TestCase):
-    def test_known_good_every_point_stays_in_the_box(self):
-        """A minimum outside the box (x* = (1.4, 0.3, 0.5) in the box [0, 1] x [0.2, 0.6] x
-        [0.5, 0.5]): every evaluated point is inside, the third (zero-width) dimension is held,
-        the first ends on its upper face, and a point on that face is perturbed downward (toward
-        the interior)."""
-        A = np.array([[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [1.0, 1.0, 0.0]])
-        function = Recorder(linear(A, np.array([1.4, 0.3, 0.5]), np.zeros(3)))
-        bounds = [(0.0, 1.0), (0.2, 0.6), (0.5, 0.5)]
-        result = polish(function, bounds, [0.95, 0.4, 0.5], 5)
-        everything = np.vstack(function.batches)
-        low, high = np.array(bounds).T
-        self.assertTrue(np.all(everything >= low) and np.all(everything <= high))
-        np.testing.assert_array_equal(everything[:, 2], 0.5)
-        self.assertEqual(result.best.point[0], 1.0)
-        # Two free dimensions: two perturbed points per iteration (batches 2, 4, ...), the first
-        # row the first dimension's; from a point on the upper face it steps down by 0.02.
-        perturbations = function.batches[1::2]
-        self.assertTrue(all(len(batch) == 2 for batch in perturbations))
-        points = function.batches[0::2]
-        downward = [
-            p[0, 0] - x[0, 0] for p, x in zip(perturbations, points, strict=False) if x[0, 0] == 1.0
-        ]
-        self.assertTrue(downward)
-        np.testing.assert_allclose(downward, -POLISH_STEP, rtol=1e-12)
-
-    def test_known_bad_refused_arguments(self):
-        good = {"bounds": [(0, 1)], "start": [0.5], "iterations": 1}
-        cases = {
-            "bounds": ([(1, 0)], [(0, math.inf)]),
-            "start": ([0.5, 0.5], [math.nan]),
-            "iterations": (-1, 1.5, True),
-        }
-        for name, values in cases.items():
-            for value in values:
-                with self.subTest(name=name, value=value):
-                    with self.assertRaises(LmPolishError):
-                        polish(lambda X: X, **{**good, name: value})
-        for keyword, value in (("mu", -1.0), ("step", 0.0), ("step_bound", 0.0)):
-            with self.subTest(keyword=keyword):
-                with self.assertRaises(LmPolishError):
-                    polish(lambda X: X, [(0, 1)], [0.5], 1, **{keyword: value})
-        with self.assertRaisesRegex(LmPolishError, "shape"):
-            polish(lambda X: np.zeros(len(X)), [(0, 1)], [0.5], 1)
-
-
-class TestDampingAndFreezing(unittest.TestCase):
-    """A dimension the residuals do not respond to (a zero Jacobian column) and one whose
-    perturbed point has no value."""
-
-    def test_known_good_a_zero_column_gives_a_bounded_step(self):
-        """The second parameter is inert (its column zero): its step is 0, within the bound. The
-        first takes the damped one-dimensional step: ``(a + mu a) delta = a x 0.05`` gives
-        ``delta = 0.05 / (1 + mu)``, from 0.55 toward its least-squares value 0.6."""
-        A = np.array([[1.0, 0.0], [2.0, 0.0]])
-        result = polish(linear(A, np.array([0.6, 0.3]), np.zeros(2)), [(0, 1)] * 2, [0.55, 0.4], 1)
-        trial = result.evaluations[-1]
-        self.assertEqual(result.accepted, 1)
-        self.assertEqual(trial.point[1], 0.4)
-        self.assertAlmostEqual(trial.point[0], 0.55 + 0.05 / (1.0 + MU_START), places=12)
-
-    def test_known_bad_unfloored_and_unbounded_steps(self):
-        """The same Jacobian with a nearly inert column (1e-9) and a residual pulling it: with the
-        floor and the bound disabled, the step in that dimension is about 1e8 widths, far beyond
-        :data:`STEP_BOUND`; with them, it is within it. A zero column with the floor disabled
-        makes the system singular: a step that is not finite (NaN)."""
-        J = np.array([[1.0, 1e-9], [2.0, 0.0], [0.0, 1e-9]])
-        r = np.array([0.1, 0.2, 0.3])
-        width = np.ones(2)
-        loose = damped_step(J, r, MU_START, width, damping_floor=0.0, step_bound=math.inf)
-        self.assertGreater(abs(loose[1]), 1e6)
-        held = damped_step(J, r, MU_START, width)
-        self.assertTrue(np.all(np.isfinite(held)))
-        self.assertLessEqual(np.max(np.abs(held)), STEP_BOUND)
-        zero = np.array([[1.0, 0.0], [2.0, 0.0], [0.0, 0.0]])
-        singular = damped_step(zero, r, MU_START, width, damping_floor=0.0, step_bound=math.inf)
-        self.assertFalse(np.all(np.isfinite(singular)))
-        self.assertEqual(damped_step(zero, r, MU_START, width)[1], 0.0)
-
-    def test_known_bad_a_nan_perturbation_freezes_its_dimension(self):
-        """The second parameter's perturbed point has a NaN residual: its column is zero, the
-        dimension frozen in iteration 1 and recorded, and the trial moves the first parameter
-        only, by a finite step."""
-        A = np.array([[1.0, 0.5], [0.5, 1.0], [1.0, 1.0]])
-        base = linear(A, np.array([0.56, 0.43]), np.zeros(3))
-        start = np.array([0.5, 0.5])
-
-        def residuals(X):
-            R = base(X)
-            R[(X[:, 1] != start[1]) & (X[:, 0] == start[0])] = np.nan
-            return R
-
-        result = polish(residuals, [(0, 1)] * 2, start, 1)
-        self.assertEqual(result.frozen, ((1, (1,)),))
-        trial = result.evaluations[-1]
-        self.assertEqual(trial.kind, "trial")
-        self.assertTrue(all(math.isfinite(v) for v in trial.point))
-        self.assertEqual(trial.point[1], 0.5)
-        self.assertNotEqual(trial.point[0], 0.5)
-
-
-class TestStops(unittest.TestCase):
-    def test_zero_iterations_evaluate_nothing(self):
-        function = Recorder(lambda X: X)
-        result = polish(function, [(0, 1)], [0.5], 0)
-        self.assertEqual((result.batches, result.evaluations, result.stop), (0, (), "not run"))
-        self.assertIsNone(result.best)
-        self.assertEqual(function.batches, [])
-
-    def test_tolerance_and_mu_cap(self):
-        """A linear problem whose minimum's sum of squares is 0.03 stops on the tolerance after its
-        second accepted step (the first takes nearly all the decrease); a residual that only rises
-        stops at the mu cap after seven rejections (the sixth leaves mu at 1e-3 x 10^6 = 1e3, not
-        above the cap; the seventh makes it 1e4)."""
-        A = np.array([[1.0, 0.0], [0.0, 1.0], [1.0, 1.0]])
-        e = 0.1 * np.array([1.0, 1.0, -1.0])  # orthogonal to A's columns: S at the minimum 0.03
-        converged = polish(linear(A, np.array([0.55, 0.47]), e), [(0, 1)] * 2, [0.5, 0.5], 9)
-        self.assertEqual((converged.stop, converged.accepted), ("tolerance", 2))
-        calls = []
-
-        def rising(X):
-            calls.append(len(X))
-            if len(calls) % 2 == 1 and len(calls) > 1:
-                return np.full((len(X), 1), 10.0)
-            return np.full((len(X), 1), 1.0) + 0.1 * (np.atleast_2d(X)[:, :1] - 0.5)
-
-        capped = polish(rising, [(0, 1)], [0.5], 20)
-        self.assertEqual((capped.stop, capped.iterations, capped.accepted), ("mu cap", 7, 0))
-        self.assertGreater(capped.mu, MU_CAP)
-        self.assertEqual(capped.batches, 1 + 2 * 7)
-
-    def test_known_bad_every_perturbation_without_a_value_is_its_own_stop(self):
-        """A perturbation batch whose every point has a NaN residual: every free dimension is
-        frozen in iteration 1, recorded, and the polish stops with its own reason, never "zero
-        step" (whose Jacobian was measured); no trial is evaluated (two batches), and the best is
-        the start."""
-        A = np.array([[1.0, 0.0], [0.0, 1.0], [1.0, 1.0]])
-        base = linear(A, np.array([0.55, 0.47]), np.zeros(3))
-        calls = []
-
-        def residuals(X):
-            calls.append(len(X))
-            return np.full((len(X), 3), np.nan) if len(calls) == 2 else base(X)
-
-        result = polish(residuals, [(0, 1)] * 2, [0.5, 0.5], 5)
-        self.assertEqual(result.stop, "perturbations without a value")
-        self.assertIn(result.stop, STOP_REASONS)
-        self.assertEqual((result.iterations, result.accepted, result.batches), (1, 0, 2))
-        self.assertEqual(result.frozen, ((1, (0, 1)),))
-        self.assertEqual(result.best.kind, "start")
-        self.assertEqual(calls, [1, 2])
-
-    def test_known_good_a_zero_gradient_is_a_zero_step(self):
-        """Residuals that do not depend on the point (every Jacobian column zero, nothing frozen):
-        a zero gradient, so the step is zero and the polish stops as "zero step" after its
-        perturbations, with no trial and nothing frozen."""
-        result = polish(lambda X: np.ones((len(X), 2)), [(0, 1)] * 2, [0.5, 0.5], 5)
-        self.assertEqual((result.stop, result.iterations, result.batches), ("zero step", 1, 2))
-        self.assertEqual(result.frozen, ())
-
-    def test_known_bad_a_singular_undamped_step_is_not_finite(self):
-        """At ``mu = 0`` a zero Jacobian column beside a moving one makes the normal equations
-        singular: the step is not finite, the polish stops as "step not finite" and no trial is
-        evaluated."""
-        A = np.array([[1.0, 0.0], [2.0, 0.0]])
-        result = polish(
-            linear(A, np.array([0.6, 0.3]), np.zeros(2)), [(0, 1)] * 2, [0.55, 0.4], 3, mu=0.0
-        )
-        self.assertEqual(
-            (result.stop, result.iterations, result.batches), ("step not finite", 1, 2)
-        )
-
-    def test_the_same_arguments_give_the_same_evaluations(self):
-        A = np.array([[1.0, 0.3], [0.2, 1.0], [1.0, 1.0]])
-        function = linear(A, np.array([0.58, 0.41]), np.array([0.1, -0.1, 0.0]))
-        a = polish(function, [(0, 1)] * 2, [0.5, 0.5], 5)
-        b = polish(function, [(0, 1)] * 2, [0.5, 0.5], 5)
-        self.assertEqual(a, b)
-
+class TestSumOfSquares(unittest.TestCase):
     def test_sum_of_squares(self):
         np.testing.assert_array_equal(
             sum_of_squares(np.array([[3.0, 4.0], [1.0, np.nan], [np.inf, 0.0]])),
@@ -492,44 +157,46 @@ class Ridge:
 
     def swarm(self, seed: int, polished: bool) -> SimpleNamespace:
         """One swarm of the benchmark's default size and generations, then (when ``polished``)
-        the polish from its best point; the best of both, as the benchmark takes it."""
+        the polish from its best point; the best of both, as the benchmark takes it, and the start
+        batch's best (the starts clipped to the box) as the agreement's null control reads it."""
         size = default_size(self.D)
-        result = minimise(self.score, [(0.0, 1.0)] * self.D, size, 11, self.starts(seed), seed)
+        starts = self.starts(seed)
+        result = minimise(self.score, [(0.0, 1.0)] * self.D, size, 11, starts, seed)
         best = SimpleNamespace(score=result.best.score, unit=result.best.point)
         if polished:
-            refined = polish(self.residuals, [(0.0, 1.0)] * self.D, result.best.point)
+            refined = run(result.best.point, self.residuals, [(0.0, 1.0)] * self.D)
             if refined.best.score < best.score:
                 best = SimpleNamespace(score=refined.best.score, unit=refined.best.point)
-        return SimpleNamespace(best=best, swarm=result)
+        clipped = np.clip(starts, 0.0, 1.0)
+        first = int(np.argmin(self.score(clipped)))
+        start = SimpleNamespace(
+            phase=SWARM, generation=1, score=float(self.score(clipped)[first]), unit=clipped[first]
+        )
+        return SimpleNamespace(best=best, swarm=result, history=[start])
 
     def agreement(self, swarms):
-        return agreement(
-            swarms,
-            self.summary(),
-            [f"p{d}" for d in range(self.D)],
-            score_margin=DEFAULT_SCORE_MARGIN,
-            score_fraction=DEFAULT_SCORE_FRACTION,
-        )
+        return agreement(swarms, self.summary(), [f"p{d}" for d in range(self.D)])
 
 
 class TestRidge(unittest.TestCase):
     """The agreement rule on the ridge problem at the seeds 31, 32 and 33.
 
     Measured over the seed triples (1, 2, 3) to (88, 89, 90): the old start rule without the
-    polish fails the agreement rule in 21 of 30, the new start rule with the polish meets it in
-    all 30. The seeds are a triple where the old rule's failure has a margin in both of the rule's
-    parts (at the benchmark's default seeds 1, 2 and 3 its score spread exceeds the allowance by
-    only 2%), so the precondition does not rest on the last digits of a swarm.
+    polish fails the agreement rule in all 30 (its swarms never improve on their start batches,
+    so its score spread is the null control's, twice the allowance), the new start rule with the
+    polish meets it in all 30. The seeds are a triple where the old rule's failure has a margin in
+    both of the rule's parts, so the precondition does not rest on the last digits of a swarm.
 
     Known-bad (the precondition): the old start rule, without the polish, fails. Its best scores
-    24.00, 27.82 and 28.01 spread 4.01 against the allowed 2 + 0.05 x 24.00 = 3.20 (1.25 times),
-    and three parameters' best values spread beyond their 68% widths, the worst (p1, on the ridge)
-    1.47 times; the test asserts both by at least 1.2 times. Known-good: the new start rule with the
-    polish meets it, every swarm's polished best at the minimum's score 21 within 1e-9 (score
+    24.00, 27.82 and 28.01, its start batches' too, spread 4.01 against the allowed 0.5 x 4.01
+    (twice), and three parameters' best values spread beyond their 68% widths, the worst (p1, on
+    the ridge) 1.47 times; the test asserts both by at least 1.2 times. Known-good: the new start
+    rule with the polish meets it, every swarm's polished best at the minimum's score 21 within
+    1e-9 (score
     spread under a hundredth of the allowance, every parameter's under a hundredth of its width),
-    and the polish alone, from each of the old rule's three bests, reaches it within 1e-9 too: the
-    minimum's score is ``|e|^2 = 21`` by construction, and the residuals are linear, so forward
-    differences give their matrix up to rounding."""
+    and the polish alone (:func:`mimic_bench.polish.run`), from each of the old rule's three bests,
+    reaches it within 1e-9 too, within :data:`MAX_RUNS`: the minimum's score is ``|e|^2 = 21`` by
+    construction, and the residuals are linear, so the polish's regression model is exact."""
 
     SEEDS = (31, 32, 33)
     MARGIN = 1.2
@@ -571,11 +238,9 @@ class TestRidge(unittest.TestCase):
         for swarm in self.old:
             with self.subTest(start=swarm.best.score):
                 self.assertGreater(swarm.best.score, Ridge.MINIMUM + 1.0)
-                refined = polish(self.ridge.residuals, [(0.0, 1.0)] * Ridge.D, swarm.best.unit)
+                refined = run(swarm.best.unit, self.ridge.residuals, [(0.0, 1.0)] * Ridge.D)
                 self.assertAlmostEqual(refined.best.score, Ridge.MINIMUM, delta=1e-9)
-                self.assertLessEqual(
-                    len(refined.evaluations), 1 + POLISH_ITERATIONS * (Ridge.D + 1)
-                )
+                self.assertLessEqual(refined.runs, MAX_RUNS)
 
 
 # ------------------------------------------------------------------------------------------------
@@ -706,24 +371,32 @@ VALLEYS = {
 }
 
 
+CAPPED_ITERATIONS = 3
+"""The iteration cap of the capped run the valley controls compare with the full one."""
+
+FLOOR_SCORE = 0.15
+"""A start ends at the floor when its best score is at most this."""
+
+FLOOR_SHARE = 0.35
+"""The least share of starts that must end at the floor: the full run's measured shares are 0.45
+(A) and 0.80 (B), the capped run's 0 and 0.25, so the bound is two starts of 20 clear of the
+nearest of each."""
+
+
 def valley_table(name: str) -> list[dict]:
     """Per start of valley ``name``: the start's score, and the end score, stop and runs of the
-    trust-region polish and of the Levenberg-Marquardt polish at 20 and 49 iterations."""
+    full trust-region polish and of the polish capped at :data:`CAPPED_ITERATIONS` iterations."""
     problem = Valley(**VALLEYS[name])
     rows = []
     for start in problem.starts():
-        trr = run(start, problem.residuals, UNIT_BOX)
-        lm20 = polish(problem.residuals, UNIT_BOX, start, 20)
-        lm49 = polish(problem.residuals, UNIT_BOX, start, 49)
+        full = run(start, problem.residuals, UNIT_BOX)
+        capped = run(start, problem.residuals, UNIT_BOX, max_iterations=CAPPED_ITERATIONS)
         rows.append(
             dict(
                 start=float(problem.score(start[None])[0]),
-                trr=trr.best.score,
-                trr_stop=trr.stop.reason,
-                trr_runs=trr.runs,
-                lm20=lm20.best.score,
-                lm20_stop=lm20.stop,
-                lm49=lm49.best.score,
+                full=full.best.score,
+                full_stop=full.stop.reason,
+                capped=capped.best.score,
             )
         )
     return rows
@@ -739,19 +412,20 @@ class TestTrrConstants(unittest.TestCase):
 
 
 class TestTrrValleys(unittest.TestCase):
-    """The curved valleys (:class:`Valley`), 20 starts each, against the Levenberg-Marquardt polish
-    at 20 iterations (LM20) and 49 (LM49).
+    """The curved valleys (:class:`Valley`), 20 starts each, run to their stop and capped at
+    :data:`CAPPED_ITERATIONS` iterations.
 
-    Known-good, per problem: the trust-region polish ends lower than LM20 in at least 15 of 20
-    starts, its median end score is at most half LM20's, and at most 2 of 20 stop on a cap.
-    Known-bad (a): LM20's and LM49's shares of starts ending with ``S <= 0.15`` are each at most
-    0.25. Known-bad (b): on LM20's early stops (every stop but ``iterations``, the cap) the
-    trust-region polish ends lower on all but at most one. The comparison is with another
-    method's end scores, worked by that method, not by the polish under test."""
+    Known-good, per problem: the share of starts whose full run ends with ``S <=``
+    :data:`FLOOR_SCORE` is at least :data:`FLOOR_SHARE`, and at most 2 of 20 stop on a cap.
+    Known-bad: the capped run's share is below the same bound in both problems, so the bound tells
+    a run that stops early on a valley from one that follows it to the floor."""
 
     @classmethod
     def setUpClass(cls):
         cls.tables = {name: valley_table(name) for name in VALLEYS}
+
+    def share(self, name: str, key: str) -> float:
+        return float(np.mean([row[key] <= FLOOR_SCORE for row in self.tables[name]]))
 
     def test_the_problems_as_stated(self):
         for name, settings in VALLEYS.items():
@@ -764,30 +438,17 @@ class TestTrrValleys(unittest.TestCase):
         self.assertEqual([round(r["start"], 1) for r in self.tables["A"][:4]], [3.7, 4.4, 3.0, 4.8])
         self.assertEqual([round(r["start"], 1) for r in self.tables["B"][:4]], [3.8, 3.3, 5.8, 3.8])
 
-    def test_known_good_lower_than_lm20_with_half_its_median_and_few_cap_stops(self):
+    def test_known_good_the_full_run_reaches_the_floor_from_enough_starts(self):
         for name, rows in self.tables.items():
             with self.subTest(problem=name):
-                trr = np.array([row["trr"] for row in rows])
-                lm20 = np.array([row["lm20"] for row in rows])
-                self.assertGreaterEqual(int(np.sum(trr < lm20)), 15)
-                self.assertLessEqual(float(np.median(trr)), 0.5 * float(np.median(lm20)))
-                caps = sum(row["trr_stop"] in ("iterations cap", "runs cap") for row in rows)
+                self.assertGreaterEqual(self.share(name, "full"), FLOOR_SHARE)
+                caps = sum(row["full_stop"] in ("iterations cap", "runs cap") for row in rows)
                 self.assertLessEqual(caps, 2)
 
-    def test_known_bad_the_levenberg_marquardt_polish_rarely_reaches_the_floor(self):
-        for name, rows in self.tables.items():
-            for key in ("lm20", "lm49"):
-                with self.subTest(problem=name, method=key):
-                    share = np.mean([row[key] <= 0.15 for row in rows])
-                    self.assertLessEqual(share, 0.25)
-
-    def test_known_bad_lm20_early_stops_are_bettered(self):
-        for name, rows in self.tables.items():
+    def test_known_bad_the_capped_run_does_not(self):
+        for name in self.tables:
             with self.subTest(problem=name):
-                early = [row for row in rows if row["lm20_stop"] != "iterations"]
-                self.assertGreater(len(early), 0)
-                worse = sum(not (row["trr"] < row["lm20"]) for row in early)
-                self.assertLessEqual(worse, 1)
+                self.assertLess(self.share(name, "capped"), FLOOR_SHARE)
 
 
 class ModelSpy(TrustRegionPolish):
@@ -1062,14 +723,17 @@ class TestTrrFaces(unittest.TestCase):
 
     def test_known_bad_without_face_holding_the_corner_costs_200_runs(self):
         """Without face holding at least 200 runs in at least 7 of 8. The fault is cost only:
-        every start still ends on all three faces with ``S <= 3.25``."""
+        every start still ends on all three faces with ``S <= 3.30``. The bound is looser than the
+        known-good's 3.25 because this variant stops at the runs cap before it converges, so its
+        last score depends on the path, and the path on the linear-algebra library's last bits
+        (3.2400 to 3.2473 on one machine, 3.2551 on another)."""
         results = [
             drive(NoFaceHolding(UNIT_BOX, start), corner_residuals) for start in corner_starts()
         ]
         self.assertGreaterEqual(sum(result.runs >= 200 for result in results), 7)
         for result in results:
             self.assertTrue(np.array_equal(np.array(result.best.point)[6:9], [0.0, 1.0, 0.0]))
-            self.assertLessEqual(result.best.score, 3.25)
+            self.assertLessEqual(result.best.score, 3.30)
 
 
 def no_value_region(U):
@@ -1456,13 +1120,6 @@ class TestTrrRadiusAndStops(unittest.TestCase):
         self.assertEqual(radii[0], DELTA_MIN)
         self.assertEqual(stop, (2, "converged (radius)"))
 
-    def test_known_bad_a_success_that_shrinks_to_its_rung(self):
-        """Without the half bound (``max(DELTA_MIN, min(delta, rho))``) the success at 0.1 on the
-        0.025 rung would set 0.025, and the second failure would stop; the rule keeps 0.05."""
-        unbounded = max(DELTA_MIN, min(0.1, trr_ladder(0.1)[0]))
-        self.assertEqual(unbounded, 0.025)
-        self.assertNotEqual(trr_next_radius(0.1, improved=True, rung=0, on_sphere=True), unbounded)
-
     def test_small_steps(self):
         """Three improving iterations at ``DELTA_MIN``, each under ``SMALL_GAIN``, converge with or
         without poise; a gain of ``SMALL_GAIN`` or an iteration above ``DELTA_MIN`` does not."""
@@ -1733,26 +1390,27 @@ class TestTrrInterface(unittest.TestCase):
             dict(max_runs=0),
         ):
             with self.subTest(**kwargs):
-                with self.assertRaises(PolishError):
+                [named] = kwargs
+                with self.assertRaisesRegex(PolishError, named):
                     TrustRegionPolish([(0.0, 1.0)] * 2, [0.5, 0.5], **kwargs)
-        for bounds, start in (
-            ([(1.0, 0.0)], [0.5]),
-            ([(0.0, 1.0)] * 2, [0.5]),
-            ([(0, 1)], [math.nan]),
+        for bounds, start, named in (
+            ([(1.0, 0.0)], [0.5], "bounds"),
+            ([(0.0, 1.0)] * 2, [0.5], "start"),
+            ([(0, 1)], [math.nan], "start"),
         ):
-            with self.assertRaises(PolishError):
+            with self.assertRaisesRegex(PolishError, named):
                 TrustRegionPolish(bounds, start)
         polish_object = TrustRegionPolish([(0.0, 1.0)] * 2, [0.5, 0.5])
-        with self.assertRaises(RuntimeError):
+        with self.assertRaisesRegex(RuntimeError, "not stopped"):
             polish_object.result()
-        with self.assertRaises(PolishError):
+        with self.assertRaisesRegex(PolishError, "residuals"):
             polish_object.tell(np.zeros((2, 3)))
-        with self.assertRaises(PolishError):
+        with self.assertRaisesRegex(PolishError, "reused"):
             polish_object.tell(np.zeros((1, 3)), reused=[True, False])
         polish_object.tell(np.full((1, 3), np.nan))
         self.assertTrue(polish_object.done)
         self.assertIsNone(polish_object.ask())
-        with self.assertRaises(RuntimeError):
+        with self.assertRaisesRegex(RuntimeError, "no batch"):
             polish_object.tell(np.zeros((1, 3)))
 
     def test_a_zero_width_dimension_is_held(self):

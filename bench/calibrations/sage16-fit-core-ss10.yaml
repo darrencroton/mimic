@@ -13,7 +13,7 @@
 # The `store_entries` paths are relative to the store, the directory the spec's `store:` entry
 # names. The SHA-256 of each file the report command reads is recorded beside its path; a JSON file
 # is the file as the store holds it. The run store is not in the repository, and neither is the
-# receipt: the receipt is in the campaign's dossier (campaign `calibration`).
+# receipt, which is in the campaign's dossier.
 #
 # Remaking the report from these files: see "Remaking the sage16 calibration's report from the run
 # store" in docs/USER-GUIDE.md.
@@ -39,7 +39,7 @@ template:
   sha256: 85a2e7cc123b38e6c27d087a1c3685555186fb0d1a5cf6ce4ec64b008dd376ee
 parameter_ranges:
   path: models/sage16/parameter_ranges.yaml
-  sha256: 9e141753c601468c4028cd8c20f68b5761067746a46f08810e13e083af9a797e
+  sha256: bb8c8a8915239cfdd8b514fa1f54419356aa4cd972742557dbbae2929a25aff6
 
 # The 13 searched parameters, in physical units, each written so that it reads back as the same float.
 parameters:

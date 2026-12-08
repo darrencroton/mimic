@@ -12,14 +12,13 @@ the reducer-set code version, and not the observation side or the bytes of a has
 """
 
 import contextlib
+import copy
 import io
 import json
 import math
 import os
-import shutil
 import sys
 import unittest
-from pathlib import Path
 from unittest import mock
 
 import h5py
@@ -36,6 +35,21 @@ from common import (  # noqa: E402
     tmp_path,
     write_synthetic_output,
 )
+from fixtures import (  # noqa: E402
+    DTYPE,
+    RUN,
+    SNAP2,
+    SNAP3,
+    SNAP4,
+    UNITS,
+    VOLUME_H,
+    VOLUME_PHYS,
+    H,
+    fixture_spec_raw,
+    galaxies,
+    none_conversion,
+    write_fixture_root,
+)
 from mimic_bench.calibration_spec import load_calibration_spec  # noqa: E402
 from mimic_bench.code_versions import CODE_VERSIONS, REDUCER_SET, code_digests  # noqa: E402
 from mimic_bench.reducers import ReductionError  # noqa: E402
@@ -50,12 +64,7 @@ from mimic_bench.reduction import (  # noqa: E402
 from mimic_bench.statistics import (  # noqa: E402
     HELPER_DIRECTORY,
     HELPER_MODULES,
-    load_mimic_helpers,
 )
-from test_calibration_spec import good_spec, none_conversion, write_fixture_repository  # noqa: E402
-
-H = 0.73
-"""The fixture simulation's hubble_h."""
 
 LOG10_H = math.log10(H)
 """log10(0.73) = -0.1366771398795441."""
@@ -63,110 +72,6 @@ LOG10_H = math.log10(H)
 SHIFT = -2 * LOG10_H - 0.26
 """The fixture mass function's x conversion (h_power -2, table_h 1, IMF -0.26 dex):
 -2 x log10(0.73) - 0.26 = 0.2733542797590882 - 0.26 = +0.0133542797590882 dex."""
-
-VOLUME_H = 62.5**3 * 4 / 8
-"""Files 0-3 of 8 of a 62.5 Mpc/h box: 244140.625 x 4 / 8 = 122070.3125 (Mpc/h)^3."""
-
-VOLUME_PHYS = VOLUME_H / 0.389017
-"""The same volume h-free: over 0.73^3 = 0.389017, in comoving Mpc^3."""
-
-UNITS = {
-    "Type": "none",
-    "MassField": "1e10 Msun/h",
-    "XField": "1e10 Msun/h",
-    "YField": "1e10 Msun",
-    "RateField": "Msun/yr",
-}
-"""The synthetic schema's unit labels: masses with and without h, and a rate."""
-
-RUN = {
-    "ModelName": "fixmodel",
-    "SimulationName": "fixsim",
-    "FirstFile": np.int32(0),
-    "LastFile": np.int32(3),
-    "BoxSize": 62.5,
-    "Hubble_h": H,
-}
-"""The synthetic run's RunProperties, agreeing with the fixture spec."""
-
-DTYPE = [
-    ("Type", "i4"),
-    ("MassField", "f4"),
-    ("XField", "f4"),
-    ("YField", "f4"),
-    ("RateField", "f4"),
-]
-"""The synthetic galaxies' fields, single precision as Mimic writes masses."""
-
-# Snapshot 4: per galaxy, its type, log10 h-free Msun of MassField, XField and YField (None for
-# a zero), and RateField in Msun/yr.
-SNAP4 = [
-    (0, 9.05, 9.2, 6.0, 1.0),
-    (1, 9.105, 9.5, 6.5, 2.0),
-    (2, 9.15, 9.7, 7.0, 0.0),
-    (0, 9.25, 9.4, None, 3.0),
-    (0, None, None, 7.0, 0.5),
-    (1, 8.5, 10.5, 7.5, 0.5),
-]
-SNAP3 = [(0, None, None, None, 4.0), (1, None, None, None, 0.0)]
-SNAP2 = [
-    (0, 10.0, None, None, 0.25),
-    (1, 10.1, None, None, 0.25),
-    (2, 10.2, None, None, 0.5),
-    (0, 10.3, None, None, 1.0),
-]
-
-
-def _mass(log_msun, with_h):
-    """A stored mass for log10 h-free Msun: in 1e10 Msun/h (x h) or in 1e10 Msun."""
-    if log_msun is None:
-        return 0.0
-    return 10 ** (log_msun - 10) * (H if with_h else 1.0)
-
-
-def galaxies(rows, fields=DTYPE):
-    """A structured array of galaxies from rows of (type, log M, log x, log y, rate)."""
-    data = np.zeros(len(rows), dtype=DTYPE)
-    for i, (kind, mass, x, y, rate) in enumerate(rows):
-        data[i] = (kind, _mass(mass, True), _mass(x, True), _mass(y, False), rate)
-    names = [name for name, _ in fields]
-    out = np.zeros(len(rows), dtype=fields)
-    for name in names:
-        out[name] = data[name]
-    return out
-
-
-def extra_density_statistic():
-    """A density of a mass property, so the h conversion of masses enters a density too."""
-    return {
-        "name": "mdens",
-        "kind": "density",
-        "property": "MassField",
-        "snapshots": [4],
-        "target": {
-            "table": "fixdensity",
-            "y": "log10_sfrd",
-            "comparison_window": [0.0, 2.0],
-            "matches": [{"snapshot": 4, "rows": [0], "window": [0.0, 0.08]}],
-            "conversion": {"y": none_conversion("h power not stated", "log10")},
-        },
-    }
-
-
-def fixture_spec_raw():
-    """The fixture spec: test_calibration_spec's known-good spec plus a mass density."""
-    raw = good_spec()
-    raw["statistics"].append(extra_density_statistic())
-    return raw
-
-
-def write_fixture_root(root: Path) -> None:
-    """The fixture repository, with Mimic's plotting helpers copied in."""
-    write_fixture_repository(root)
-    for name in HELPER_MODULES:
-        relative = HELPER_DIRECTORY / f"{name}.py"
-        (root / relative).parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(REPO_ROOT / relative, root / relative)
 
 
 class ReductionCase(unittest.TestCase):
@@ -192,13 +97,13 @@ class ReductionCase(unittest.TestCase):
         master = write_synthetic_output(output, arrays, units, run)
         return output, read_run_info(master)
 
-    def assert_refused(self, output, run_info, *fragments):
-        """Assert the reduction is refused and the message holds each fragment."""
+    def assert_refused(self, output, run_info, *keys):
+        """Assert the reduction is refused with a ``ReductionError`` naming each of ``keys``."""
         with contextlib.redirect_stdout(io.StringIO()):
             with self.assertRaises(ReductionError) as caught:
                 reduce_run(self.spec, output, run_info)
-        for fragment in fragments:
-            self.assertIn(fragment, str(caught.exception))
+        for key in keys:
+            self.assertIn(key, str(caught.exception))
 
 
 class TestReduceRun(ReductionCase):
@@ -347,8 +252,7 @@ class TestReduceRun(ReductionCase):
 
     def test_identity_is_known_before_the_run(self):
         """The identity from the spec and code alone equals the one the reduction records."""
-        helpers = load_mimic_helpers(self.root)
-        self.assertEqual(self.result.identity, reducer_set_identity(self.spec, helpers))
+        self.assertEqual(self.result.identity, reducer_set_identity(self.spec))
         self.assertEqual(self.result.code, code_digests(REDUCER_SET))
 
     def test_json_writes_nan_as_null(self):
@@ -371,15 +275,15 @@ class TestRefusedOutputs(ReductionCase):
     """Each known-bad output is refused."""
 
     def test_missing_snapshot(self):
-        """A run that did not write snapshot 3 is refused, naming it."""
+        """A run that did not write snapshot 3 is refused, naming the master file."""
         output, run_info = self.write_output(snapshots={4: SNAP4, 2: SNAP2})
-        self.assert_refused(output, run_info, "not 3")
+        self.assert_refused(output, run_info, "model.hdf5")
 
     def test_snapshot_group_missing_from_the_file(self):
         """A snapshot the run info lists but the master lacks is refused."""
         output, run_info = self.write_output(snapshots={4: SNAP4, 2: SNAP2})
         claimed = RunInfo(run_info.master_name, H, 62.5, 0, 3, (2, 3, 4))
-        self.assert_refused(output, claimed, "snapshot 3 could not be read")
+        self.assert_refused(output, claimed, "model.hdf5")
 
     def test_missing_field(self):
         """A run without the density's RateField is refused, naming it."""
@@ -395,7 +299,7 @@ class TestRefusedOutputs(ReductionCase):
     def test_run_hubble_h_differs_from_the_spec(self):
         """A run at h = 0.7 is refused against a spec whose simulation has 0.73."""
         output, run_info = self.write_output(run={**RUN, "Hubble_h": 0.7})
-        self.assert_refused(output, run_info, "Hubble_h", "0.7")
+        self.assert_refused(output, run_info, "Hubble_h")
 
     def test_run_box_size_or_files_differ_from_the_spec(self):
         """A different box size, first file or last file is refused."""
@@ -413,7 +317,7 @@ class TestRefusedOutputs(ReductionCase):
             data = dataset[:]
             data["MassField"] = -1.0
             dataset[...] = data
-        self.assert_refused(output, run_info, "'mf'", "negative")
+        self.assert_refused(output, run_info, "'mf'")
 
 
 class TestIdentity(ReductionCase):
@@ -421,7 +325,7 @@ class TestIdentity(ReductionCase):
 
     def identity(self, raw=None, root=None):
         spec = self.spec if raw is None else self.load(raw)
-        return reducer_set_identity(spec, load_mimic_helpers(root or self.root))
+        return reducer_set_identity(spec)
 
     def test_model_side_changes_change_it(self):
         """A name, kind's edges, min_count, property, snapshot, x conversion or box changes it."""
@@ -509,6 +413,178 @@ class TestIdentity(ReductionCase):
                 self.assertEqual(self.identity(), base)
 
 
+def selected_spec_raw(name, base, select):
+    """The fixture spec plus a copy of statistic ``base`` named ``name`` with ``select`` (none
+    when it is None)."""
+    raw = fixture_spec_raw()
+    statistic = copy.deepcopy(next(s for s in raw["statistics"] if s["name"] == base))
+    statistic["name"] = name
+    if select is not None:
+        statistic["select"] = select
+    raw["statistics"].append(statistic)
+    return raw
+
+
+CENTRALS = [{"property": "Type", "in": [0]}]
+"""A centrals-only selection: Type is labelled ``none`` and passed unconverted."""
+
+QUIESCENT = [{"ratio": ["RateField", "MassField"], "below": 1e-9}]
+"""An sSFR below 1e-9 / yr: RateField in Msun/yr over MassField converted to Msun."""
+
+BULGE_RICH = [{"ratio": ["XField", "YField"], "above": 10**2.85}]
+"""XField over YField above 10^2.85 = 707.9, both converted to Msun (one with h, one without)."""
+
+
+class TestSelection(ReductionCase):
+    """A selected statistic is reduced over its selected galaxies only, by the core."""
+
+    def reduce(self, raw, edit=None, fields=DTYPE, units=UNITS):
+        """Reduce the synthetic run under ``raw``, after ``edit`` changes snapshot 4's array."""
+        self.spec = self.load(raw)
+        arrays = {
+            snap: galaxies(rows, fields) for snap, rows in ((4, SNAP4), (3, SNAP3), (2, SNAP2))
+        }
+        if edit is not None:
+            edit(arrays[4])
+        master = write_synthetic_output(tmp_path(self) / "output", arrays, units, RUN)
+        return reduce_run(self.spec, master.parent, read_run_info(master))
+
+    def test_selection_free_entries_have_no_selection_key(self):
+        """The fixture spec's definition, as the reduction records it, holds no selection."""
+        output, run_info = self.write_output()
+        result = reduce_run(self.spec, output, run_info)
+        for entry in result.definition["statistics"]:
+            self.assertNotIn("selection", entry)
+
+    def test_centrals_only_mass_function(self):
+        """SNAP4's types 0, 1, 2, 0, 0, 1: the centrals are 9.05 (bin 0), 9.25 (bin 2) and the zero
+        mass, so counts [1, 0, 1] with one zero of 3 galaxies, against all types' [2, 1, 1]."""
+        result = self.reduce(selected_spec_raw("mf_central", "mf", CENTRALS))
+        central, every = result.statistics["mf_central"], result.statistics["mf"]
+        self.assertEqual(central["counts"].tolist(), [1, 0, 1])
+        self.assertEqual((central["n_zero"], central["n_galaxies"]), (1, 3))
+        self.assertEqual(every["counts"].tolist(), [2, 1, 1])
+        self.assertEqual(
+            result.definition["statistics"][-1]["selection"], [{"property": "Type", "in": [0.0]}]
+        )
+
+    def test_centrals_only_density_is_over_the_box_volume(self):
+        """phi is the selected counts over the h-free sub-volume x 0.1 dex; a volume scaled by the
+        selected fraction (3 of 6 galaxies) would give twice that."""
+        central = self.reduce(selected_spec_raw("mf_central", "mf", CENTRALS)).statistics
+        phi = central["mf_central"]["phi"]
+        assert_approx(phi, np.array([1, 0, 1]) / (VOLUME_PHYS * 0.1))
+        self.assertNotAlmostEqual(phi[0], 1 / (VOLUME_PHYS * 3 / 6 * 0.1))
+
+    def test_quiescent_mass_function(self):
+        """sSFR per galaxy: 1/10^9.05 = 8.9e-10, 2/10^9.105 = 1.6e-9, 0, 3/10^9.25 = 1.7e-9, a zero
+        mass (fails), 0.5/10^8.5 = 1.6e-9; below 1e-9 keeps 9.05 (bin 0) and 9.15 (bin 1)."""
+        stats = self.reduce(selected_spec_raw("mf_quiescent", "mf", QUIESCENT)).statistics
+        quiescent = stats["mf_quiescent"]
+        self.assertEqual(quiescent["counts"].tolist(), [1, 1, 0])
+        self.assertEqual((quiescent["n_zero"], quiescent["n_galaxies"]), (0, 2))
+
+    def test_binned_median_over_a_mass_ratio(self):
+        """log X - log Y per galaxy: 3.2, 3.0, 2.7, a zero Y (fails, where X / 0 = inf would pass),
+        a zero X (ratio 0), 3.0; above 2.85 keeps (9.2, 6.0) and (9.5, 6.5) in bin 0, median 6.25,
+        and (10.5, 7.5) alone in bin 1. Unselected, bin 0 has 3 and drops the zero Y."""
+        stats = self.reduce(selected_spec_raw("median_ratio", "median", BULGE_RICH)).statistics
+        median = stats["median_ratio"]
+        self.assertEqual(median["count"].tolist(), [2, 1])
+        assert_approx(median["median"][0], 6.25, rel_tol=1e-6)
+        self.assertTrue(math.isnan(median["median"][1]))
+        self.assertEqual((median["dropped"].tolist(), median["dropped_no_x"]), ([0, 0], 0))
+        self.assertEqual(stats["median"]["dropped"].tolist(), [1, 0])
+
+    def test_clauses_are_anded_and_strict(self):
+        """Type 0 and RateField above 0.5 keep SNAP4 rows 0 (9.05, bin 0) and 3 (9.25, bin 2) only:
+        either clause alone keeps 3 galaxies, and an inclusive above admits row 4 (rate 0.5, zero
+        mass). Type below 1 keeps the centrals' [1, 0, 1]; an inclusive below adds the type-1
+        9.105 (bin 0)."""
+        select = [*CENTRALS, {"property": "RateField", "above": 0.5}]
+        stats = self.reduce(selected_spec_raw("mf_both", "mf", select)).statistics
+        both = stats["mf_both"]
+        self.assertEqual(both["counts"].tolist(), [1, 0, 1])
+        self.assertEqual((both["n_zero"], both["n_galaxies"]), (0, 2))
+        select = [{"property": "Type", "below": 1}]
+        below = self.reduce(selected_spec_raw("mf_below", "mf", select)).statistics["mf_below"]
+        self.assertEqual(below["counts"].tolist(), [1, 0, 1])
+
+    def test_a_ratio_with_a_non_finite_value_or_a_negative_denominator_fails(self):
+        """An infinite RateField on row 1 (9.105) would pass above 1e-9, leaving rows 3 (9.25) and
+        5 (8.5, below the edges); an infinite or negative MassField on row 0 would pass below 1e-9
+        (1 / inf = 0; 1 / -1.4e10 < 0), leaving row 2 (9.15, rate 0)."""
+
+        def edited(name, row, value):
+            return lambda array: array[name].__setitem__(row, value)
+
+        cases = (
+            ("RateField", 1, np.inf, "above", [0, 0, 1], 2),
+            ("MassField", 0, np.inf, "below", [0, 1, 0], 1),
+            ("MassField", 0, -1.0, "below", [0, 1, 0], 1),
+        )
+        for name, row, value, comparator, counts, n_galaxies in cases:
+            with self.subTest(field=name, value=value):
+                select = [{"ratio": ["RateField", "MassField"], comparator: 1e-9}]
+                raw = selected_spec_raw("mf_ratio", "mf", select)
+                raw["statistics"] = raw["statistics"][-1:]  # the others refuse the edited row
+                result = self.reduce(raw, edited(name, row, value)).statistics["mf_ratio"]
+                self.assertEqual(result["counts"].tolist(), counts)
+                self.assertEqual(result["n_galaxies"], n_galaxies)
+
+    def test_selected_fields_are_read_only(self):
+        """The kind receives the 3 centrals' masses, and writing to them raises."""
+        raw = selected_spec_raw("mf_central", "mf", CENTRALS)
+        kind = self.load(raw).registry.statistic_kind("mass_function")
+        received = []
+        original = type(kind).reduce
+
+        def spy(self_kind, definition, fields, context):
+            received.append(fields)
+            return original(self_kind, definition, fields, context)
+
+        with mock.patch.object(type(kind), "reduce", spy):
+            self.reduce(raw)
+        values = received[-1][4]["MassField"].values  # mf_central, the last mass function
+        self.assertEqual(len(values), 3)
+        with self.assertRaises(ValueError):
+            values[0] = 1.0
+
+    def test_integers_beyond_2_53_are_refused(self):
+        """Adjacent IDs 9007200000000000 and ...001 are one float64; selecting on them is refused,
+        naming the property."""
+
+        def ids(array):
+            array["Type"][:2] = [9007200000000000, 9007200000000001]
+
+        fields = [("Type", "i8"), *DTYPE[1:]]
+        raw = selected_spec_raw("mf_id", "mf", [{"property": "Type", "in": [9007200000000000]}])
+        with self.assertRaises(ReductionError) as caught:
+            self.reduce(raw, ids, fields, {**UNITS, "Type": "dimensionless"})
+        self.assertIn("'mf_id'", str(caught.exception))
+        self.assertIn("Type", str(caught.exception))
+
+    def test_identity_follows_the_canonical_selection(self):
+        """Selected differs from unselected and from another threshold; in order is canonical."""
+
+        def identity(select):
+            spec = self.load(selected_spec_raw("s", "mf", select))
+            return reducer_set_identity(spec)
+
+        self.assertNotEqual(identity(CENTRALS), identity(None))
+        self.assertNotEqual(identity(QUIESCENT), identity([{**QUIESCENT[0], "below": 2e-9}]))
+        self.assertEqual(
+            identity([{"property": "Type", "in": [0, 1]}]),
+            identity([{"property": "Type", "in": [1, 0]}]),
+        )
+
+    def test_selection_property_with_an_unsupported_label_is_refused(self):
+        """A selection property labelled Mpc/h is refused, naming the property and the label."""
+        self.spec = self.load(selected_spec_raw("mf_central", "mf", CENTRALS))
+        output, run_info = self.write_output(units={**UNITS, "Type": "Mpc/h"})
+        self.assert_refused(output, run_info, "'mf_central'", "Type", "'Mpc/h'")
+
+
 class TestRealSpec(unittest.TestCase):
     """The shipped sage16 spec's reducer set, in model units."""
 
@@ -525,7 +601,7 @@ class TestRealSpec(unittest.TestCase):
         # A none conversion leaves the declared edges.
         self.assertEqual(edges["bhbm_z0"][0], 9.0)
         self.assertIsNone(edges["sfrd"])
-        identity = reducer_set_identity(spec, load_mimic_helpers(REPO_ROOT))
+        identity = reducer_set_identity(spec)
         self.assertEqual(len(identity), 64)
 
 

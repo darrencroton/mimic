@@ -20,12 +20,11 @@ text only this test writes (:data:`FIXTURE_DESCRIPTION`, :data:`FIXTURE_REASON`)
 
 The report is then written once with every input and read back; the known-good controls compare
 its numbers, at stated places, with the values the fixture files hold (formatted as the report
-formats them); the tracing controls apply the Campaign Manager's ruling on the citation form (every
+formats them); the tracing controls apply the citation form (every
 number followed by a tag, every tag resolved by the Sources table, every listed file present at
 its path from the store with its recorded SHA-256, no listed file uncited, tags unique).
 """
 
-import contextlib
 import hashlib
 import io
 import json
@@ -46,72 +45,28 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import mimic_bench.benchmark as benchmark_module  # noqa: E402
-import mimic_bench.cli as cli  # noqa: E402
+import mimic_bench.benchmark_base as base_module  # noqa: E402
+import mimic_bench.check as check_module  # noqa: E402
+import mimic_bench.confirm as confirm_module  # noqa: E402
 import mimic_bench.posterior as posterior_module  # noqa: E402
 import mimic_bench.report as report_module  # noqa: E402
+import mimic_bench.report_inputs as report_inputs  # noqa: E402
 from common import (  # noqa: E402
-    BENCHMARK_FORMAT_2,
-    FAKE_MIMIC_RUNS,
-    as_format_2,
-    fake_calibration_mimic_script,
-    fake_mimic_root,
-    layout_differences,
-    module_tmp_path,
     tmp_path,
-    write_proposed_design,
 )
+from fixtures import CHECK, FIXTURE_DESCRIPTION, FIXTURE_REASON, NUMBER, ReportCase  # noqa: E402
 from mimic_bench.calibration_spec import load_calibration_spec  # noqa: E402
-from mimic_bench.multi_emulator import emulate_command  # noqa: E402
+from mimic_bench.fit_definition import load_fit_definition  # noqa: E402
 from mimic_bench.report import (  # noqa: E402
     NOT_FINITE,
     _format,
+    corner_figure,
     heldback_figure,
     shipped_cdf,
 )
-from mimic_bench.store import LOCK_NAME, run_set  # noqa: E402
-from test_store import raw_mini_spec  # noqa: E402
-
-FIXTURE_DESCRIPTION = "fixture description of {name}"
-FIXTURE_REASON = "fixture reason for {name}, from the test's own ranges file"
-
-SAVED_EMULATOR = re.compile(r"emulator ([0-9a-f]{64}) \(")
+from mimic_bench.store_files import StoreLock  # noqa: E402
 
 TAG = re.compile(r"\[([a-z][a-z0-9.-]*)\]")
-
-NUMBER = re.compile(r"(?<![\w.\-+])[-+]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[-+]?\d+)?")
-"""A number as the report writes one (``_format``: an integer, or ``%.6g``)."""
-
-
-def fit_of(sigma_disc: float = 100.0) -> dict:
-    return {
-        "name": "report fit",
-        "statistics": [
-            {
-                "name": "smf_z0",
-                "weight": 1,
-                "sigma_disc": sigma_disc,
-                "error_model": {"kind": "table_linear", "column": "sigma_phi"},
-                "mask": {"centres": [9.55, 10.05]},
-            }
-        ],
-        "implausibility_cut": 3,
-    }
-
-
-CHECK = {
-    "name": "report check",
-    "statistics": [
-        {
-            "name": "sfrd",
-            "sigma_disc": 0,
-            "error_model": {
-                "kind": "table_sum",
-                "columns": ["err_sum_1", "err_sum_2", "err_sum_3"],
-            },
-            "mask": {"snapshots": [63, 58]},
-        }
-    ],
-}
 
 
 def untraced(markdown: str, free_text=()) -> list[str]:
@@ -142,207 +97,118 @@ def cell(value, tag: str) -> str:
     return f"{_format(value)} [{tag}]"
 
 
-_BUILT: dict = {}
-"""The fixture's attributes, built by the first :class:`ReportCase` subclass and shared."""
-
-
-class ReportCase(unittest.TestCase):
-    """The stored outputs of the module docstring, made once per module, and the report of them
-    all."""
-
-    @classmethod
-    def setUpClass(cls):
-        if not _BUILT:
-            before = set(vars(cls))
-            cls.build()
-            _BUILT.update({k: v for k, v in vars(cls).items() if k not in before})
-        for name, value in _BUILT.items():
-            setattr(cls, name, value)
-
-    @classmethod
-    def build(cls):
-        cls.base = module_tmp_path()
-        raw = raw_mini_spec()
-        raw["store"] = str(cls.base / "store")
-        raw["box"] = {"first_file": 0, "last_file": 3}
-        sfrd = raw["statistics"][1]
-        sfrd["held_back"] = True
-        sfrd["target"]["matches"][0] = {"snapshot": 63, "rows": [0, 1], "window": [0.0, 0.14]}
-        cls.spec_path = cls.base / "spec.yaml"
-        cls.spec_path.write_text(yaml.safe_dump(raw, sort_keys=False))
-        cls.root = fake_mimic_root(
-            cls.base, fake_calibration_mimic_script(), calibration_spec=cls.spec_path
-        )
-        ranges_path = cls.root / "models" / "sage16" / "parameter_ranges.yaml"
-        ranges = yaml.safe_load(ranges_path.read_text())
-        for entry in ranges["parameters"]:
-            entry["description"] = FIXTURE_DESCRIPTION.format(name=entry["name"])
-            entry["reason"] = FIXTURE_REASON.format(name=entry["name"])
-        ranges_path.write_text(yaml.safe_dump(ranges, sort_keys=False))
-        cls.spec = spec = load_calibration_spec(cls.spec_path, cls.root)
-        cls.store = spec.store
-        rng = np.random.default_rng(3)
-        write_proposed_design(
-            spec, "train", [[*rng.random(13).tolist(), u] for u in rng.random(16)]
-        )
-        assert run_set(spec, "train", workers=4, report=lambda _: None).status == 0
-        lines = []
-        assert (
-            emulate_command(cls.spec_path, cls.root, ["train"], restarts=0, report=lines.append)
-            == 0
-        ), lines
-        cls.emulator = next(m.group(1) for m in map(SAVED_EMULATOR.match, lines) if m)
-        cls.fit_path = cls.base / "fit.yaml"
-        cls.fit_path.write_text(yaml.safe_dump(fit_of(), sort_keys=False))
-        cls.other_fit_path = cls.base / "other-fit.yaml"
-        cls.other_fit_path.write_text(yaml.safe_dump(fit_of(50.0), sort_keys=False))
-        check_path = cls.base / "check.yaml"
-        check_path.write_text(yaml.safe_dump(CHECK, sort_keys=False))
-        spec_fit = ["--spec", str(cls.spec_path), "--fit", str(cls.fit_path)]
-        cls.command(
-            "region",
-            *spec_fit,
-            "--emulator",
-            cls.emulator,
-            "--n",
-            "256",
-            "--posterior",
-            "--ess",
-            "20",
-            "--min-draws",
-            "400",
-            "--max-steps",
-            "60",
-        )
-        cls.command(
-            "sensitivity",
-            "--spec",
-            str(cls.spec_path),
-            "--emulator",
-            cls.emulator,
-            "--n",
-            "64",
-            "--draws",
-            "2",
-        )
-        [cls.region] = sorted((cls.store / "regions").iterdir())
-        cls.command(
-            "benchmark",
-            *spec_fit,
-            "--emulator",
-            cls.emulator,
-            "--region",
-            str(cls.region),
-            "--size",
-            "2",
-            "--generations",
-            "1",
-            "--starts",
-            "1",
-            "--polish-max-iterations",
-            "1",
-            "--workers",
-            "4",
-        )
-        [cls.benchmark] = sorted((cls.store / "benchmarks").glob("*/benchmark.json"))
-        cls.command(
-            "check",
-            "--spec",
-            str(cls.spec_path),
-            "--check",
-            str(check_path),
-            "--benchmark",
-            str(cls.benchmark),
-        )
-        cls.command(
-            "confirm",
-            "--spec",
-            str(cls.spec_path),
-            "--benchmark",
-            str(cls.benchmark),
-            "--box",
-            "0,7",
-        )
-        [cls.check] = sorted((cls.store / "checks").glob("*/check.json"))
-        [cls.confirm] = sorted((cls.store / "benchmarks").glob("*/confirm-*.json"))
-        [cls.sensitivity] = sorted((cls.store / "emulators").glob("*/sensitivity-*.json"))
-        cls.runs_before = cls.runs_logged()
-        cls.store_before = cls.store_digest()
-        cls.out = cls.base / "report"
-        cls.status, cls.stdout, cls.stderr = cls.report_main(cls.out, *cls.every_input())
-        cls.markdown = (cls.out / "report.md").read_text()
-
-    @classmethod
-    def command(cls, *argv):
-        status, out, err = cls.main(*argv)
-        assert status == 0, (argv[0], out, err)
-
-    @classmethod
-    def main(cls, *argv):
-        out, err = io.StringIO(), io.StringIO()
-        with mock.patch.object(cli, "REPO_ROOT", cls.root):
-            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-                status = cli.main(list(argv))
-        return status, out.getvalue(), err.getvalue()
-
-    @classmethod
-    def every_input(cls) -> list:
-        return [
-            "--region",
-            str(cls.region),
-            "--sensitivity",
-            str(cls.sensitivity),
-            "--benchmark",
-            str(cls.benchmark),
-            "--check",
-            str(cls.check),
-            "--confirm",
-            str(cls.confirm),
-        ]
-
-    @classmethod
-    def report_main(cls, out, *arguments, fit=None):
-        return cls.main(
-            "report",
-            "--spec",
-            str(cls.spec_path),
-            "--fit",
-            str(fit or cls.fit_path),
-            "--out",
-            str(out),
-            *arguments,
-        )
-
-    @classmethod
-    def runs_logged(cls) -> int:
-        path = cls.root / FAKE_MIMIC_RUNS
-        return len(path.read_text().splitlines()) if path.exists() else 0
-
-    @classmethod
-    def store_digest(cls) -> dict:
-        """Every file under the store with its SHA-256."""
-        return {
-            str(path.relative_to(cls.store)): hashlib.sha256(path.read_bytes()).hexdigest()
-            for path in sorted(cls.store.rglob("*"))
-            if path.is_file()
-        }
-
-    def json_of(self, path: Path) -> dict:
-        return json.loads(Path(path).read_text())
-
-    def free_text(self) -> list:
-        return [text for p in self.spec.parameters.searched for text in (p.description, p.reason)]
-
-
 class TestKnownGood(ReportCase):
     def test_the_report_is_written_from_stored_outputs_only(self):
         """Exit 0; report.md, report.json and the figures under --out; no Mimic run, no new or
         changed file in the store (no emulator fitted, nothing recomputed into it)."""
         self.assertEqual(self.status, 0, self.stderr)
-        self.assertEqual(self.runs_logged(), self.runs_before)
-        self.assertEqual(self.store_digest(), self.store_before)
+        self.assertEqual(self.runs_after, self.runs_before)
+        self.assertEqual(self.store_after, self.store_before)
         self.assertIn("wrote", self.stdout)
         self.assertTrue((self.out / "report.json").is_file())
+
+    def test_the_recorded_validation_block_is_stated_in_the_region_and_benchmark_sections(self):
+        """The fixture's region and benchmark were made under a fit with no criterion: each
+        records ``not judged`` and the report states it once per section."""
+        for path in (self.region / "region.json", self.benchmark):
+            self.assertEqual(
+                self.json_of(path)["validation"], {"status": "not judged", "records": []}
+            )
+        lines = [l for l in self.markdown.splitlines() if l.startswith("Emulator validation: ")]
+        self.assertEqual(len(lines), 2)
+        for line in lines:
+            self.assertIn("not judged", line)
+
+    def test_a_document_without_the_block_renders_its_sections_as_before(self):
+        """The region and benchmark sections rendered from the loaded documents, and again with
+        ``validation`` removed from each: they differ by that line (and the blank after it)."""
+        inputs = report_module.load_inputs(
+            self.spec_path, self.root, self.fit_path, region=self.region, benchmark=self.benchmark
+        )
+        inputs.sources.add("settings", Path("report.json"), b"", "settings")
+
+        def rendered():
+            w = report_module.Writer(inputs.sources)
+            report_module._region_section(w, inputs)
+            report_module._benchmark_section(w, inputs, [])
+            return w.lines
+
+        with_block = rendered()
+        dict.__delitem__(inputs.region, "validation")
+        dict.__delitem__(inputs.benchmark, "validation")
+        without = rendered()
+        at = [i for i, line in enumerate(with_block) if line.startswith("Emulator validation: ")]
+        self.assertEqual(
+            [line for i, line in enumerate(with_block) if i not in at and i - 1 not in at], without
+        )
+
+    def region_section(self, change=None, without=()):
+        """The region section rendered from the loaded region, its ``change`` block set to
+        ``change`` and ``without`` (top-level names, or ``volume.<name>``) removed."""
+        inputs = report_module.load_inputs(
+            self.spec_path, self.root, self.fit_path, region=self.region
+        )
+        inputs.sources.add("settings", Path("report.json"), b"", "settings")
+        if change is not None:
+            dict.__setitem__(inputs.region, "change", change)
+        for name in without:
+            holder = dict.__getitem__(inputs.region, "volume") if "." in name else inputs.region
+            dict.__delitem__(holder, name.split(".")[-1])
+        w = report_module.Writer(inputs.sources)
+        report_module._region_section(w, inputs)
+        return "\n".join(w.lines)
+
+    def test_the_region_section_states_the_interval_scope_and_the_stored_stop_rule(self):
+        """The scope is printed for any region, one stored before it was recorded included (no
+        ``interval_scope``, no ``warnings`` renders without error); the stop-rule line only when
+        the change block records ``stop_below``."""
+        stored_format = self.region_section(without=("warnings", "volume.interval_scope"))
+        self.assertIn("sampling only, this emulator", stored_format)
+        self.assertNotIn("Stopping rule", stored_format)
+        unruled = {"relative_change": 0.5, "stop_below": None, "stop_met": None}
+        self.assertNotIn("Stopping rule", self.region_section(change=unruled))
+        for met, text in ((True, "met"), (False, "not met"), (None, "undetermined")):
+            ruled = {**unruled, "stop_below": 0.1, "stop_met": met}
+            self.assertIn(
+                f"Stopping rule (change below 0.1 [region]): {text}",
+                self.region_section(change=ruled),
+            )
+
+    def test_a_region_warning_is_printed_and_a_malformed_field_is_refused(self):
+        """The stored warnings are printed as lines (an absent field prints none); a field that
+        is not a list of strings is refused naming it."""
+        inputs = report_module.load_inputs(
+            self.spec_path, self.root, self.fit_path, region=self.region
+        )
+        inputs.sources.add("settings", Path("report.json"), b"", "settings")
+        dict.__setitem__(inputs.region, "warnings", ["only two columns"])
+        w = report_module.Writer(inputs.sources)
+        report_module._region_section(w, inputs)
+        self.assertIn("Warning: `only two columns`", w.lines)
+        dict.__setitem__(inputs.region, "warnings", 7)
+        with self.assertRaisesRegex(report_module.ReportError, "warnings"):
+            report_module._region_section(report_module.Writer(inputs.sources), inputs)
+
+    def test_the_benchmark_and_the_report_classify_the_stored_posterior_alike(self):
+        """For the stored posterior, the benchmark's classes (:func:`benchmark.posterior_classes`)
+        and the report's (:func:`report.posterior_classes` on the summary its loader keeps, as the
+        parameter table reads them) are equal on every field for every searched parameter: both
+        classify the one summary :func:`posterior.read_posterior` returns."""
+        spec = load_calibration_spec(self.spec_path, self.root)
+        fit = load_fit_definition(self.fit_path, spec)
+        with StoreLock(self.store):
+            _, posterior = benchmark_module.load_region_inputs(
+                self.region, spec, fit, self.emulator
+            )
+        searched = spec.parameters.searched
+        _, bench = base_module.posterior_classes(posterior, searched, 0.7, 0.5)
+        inputs = report_module.load_inputs(
+            self.spec_path, self.root, self.fit_path, region=self.region
+        )
+        report = report_module.posterior_classes(inputs.summary, 0.7, 0.5)
+        self.assertEqual([c.name for c in bench], [parameter.name for parameter in searched])
+        for cls in bench:
+            self.assertEqual(report[cls.name], cls)
 
     def test_the_parameter_table_holds_the_fixture_values(self):
         """Each searched parameter's row: its description and reason from the fixture ranges
@@ -443,18 +309,44 @@ class TestKnownGood(ReportCase):
                 self.markdown,
             )
 
-    def test_the_sensitivity_tables(self):
-        """A section per statistic; the first row of smf_z0's table as the file holds it."""
+    def test_the_sensitivity_matrix_has_a_row_per_parameter_and_a_cell_by_largest_range(self):
+        """One column per statistic; a parameter's cell is its column of largest range, written as
+        the stored file holds it; every searched parameter is a row or named in the quiet line; no
+        per-statistic table, and the section points at the Markdown beside the analysis."""
         document = self.json_of(self.sensitivity)
-        for statistic in document["statistics"]:
-            self.assertIn(f"### `{statistic['name']}` (`{statistic['kind']}`)", self.markdown)
-        column = document["statistics"][0]["columns"][0]
-        entry = column["inputs"][0]
-        self.assertIn(
-            f"| `{column['label']}` | `{entry['input']}` | {cell(entry['first'], 'sensitivity')} | "
-            f"{cell(entry['total'], 'sensitivity')} |",
-            self.markdown,
+        lines = self.markdown.splitlines()
+        [header] = [line for line in lines if line.startswith("| parameter | module |")]
+        self.assertEqual(
+            header,
+            "| parameter | module | "
+            + " | ".join(f"`{s['name']}` (`{s['range_units']}`)" for s in document["statistics"])
+            + " |",
         )
+        table = lines[lines.index(header) + 2 :]
+        rows = [line[2:-2].split(" | ") for line in table[: table.index("")]]
+        quiet = next((l for l in lines if l.startswith("No effect above")), "")
+        shown = [row[0].strip("`") for row in rows]
+        named = re.findall(r"`([^`]+)`", quiet)
+        self.assertEqual(
+            sorted(shown + named), sorted(p.name for p in self.spec.parameters.searched)
+        )
+        statistic = document["statistics"][0]
+        drawn = 0
+        for row in rows:
+            for found, cell_text in zip(document["statistics"], row[2:], strict=True):
+                best = max(
+                    (entry["range"], column["label"])
+                    for column in found["columns"]
+                    for entry in column["inputs"]
+                    if entry["input"] == f"u_{row[0].strip('`')}"
+                )
+                if cell_text != "-":
+                    drawn += 1
+                    self.assertTrue(cell_text.startswith(f"{cell(best[0], 'sensitivity')} "))
+                    self.assertIn(f"at `{best[1]}`", cell_text)
+        self.assertGreater(drawn, 0)
+        self.assertNotIn(f"### `{statistic['name']}`", self.markdown)
+        self.assertIn(self.sensitivity.with_suffix(".md").name, self.markdown)
 
     def test_the_region(self):
         region = self.json_of(self.region / "region.json")
@@ -538,7 +430,8 @@ class TestKnownGood(ReportCase):
         agreement = document["agreement"]
         self.assertEqual(document["constrained"], [])
         self.assertIn(
-            f"x the lowest): the scores agree {'yes' if agreement['scores_agree'] else 'no'}.",
+            "x the start-batch bests' spread): the scores agree "
+            f"{'yes' if agreement['scores_agree'] else 'no'}.",
             self.markdown,
         )
         self.assertIn(
@@ -563,15 +456,108 @@ class TestKnownGood(ReportCase):
         self.assertNotIn("posterior draws", self.markdown)
         self.assertEqual((self.out / "report.md").read_bytes().decode("utf-8"), self.markdown)
 
+    def confirm_section(self, document: dict) -> list:
+        """The confirmation section rendered from ``document`` in place of the stored one."""
+        inputs = report_module.load_inputs(self.spec_path, self.root, self.fit_path)
+        inputs.sources.add("confirm", Path("confirm.json"), b"", "confirm")
+        inputs.confirm = report_module.Record(document, self.confirm)
+        w = report_module.Writer(inputs.sources)
+        report_module._confirm_section(w, inputs)
+        return w.lines
+
     def test_the_confirmation(self):
+        """The statistics' floored count and largest difference in each unit, each column's three
+        differences and flag, and both scores, as the file holds them."""
         document = self.json_of(self.confirm)
         for entry in document["statistics"]:
+            largest = "".join(
+                f"{cell(entry[value], 'confirm')} | "
+                f"{'—' if entry[column] is None else '`' + entry[column] + '`'} | "
+                for value, column in (
+                    ("largest_abs_difference_sigma", "largest_column"),
+                    ("largest_abs_difference", "largest_difference_column"),
+                    ("largest_abs_difference_obs_sigma", "largest_obs_sigma_column"),
+                )
+            )
             self.assertIn(
                 f"| `{entry['statistic']}` | {cell(entry['columns'], 'confirm')} | "
-                f"{cell(entry['compared'], 'confirm')} | "
-                f"{cell(entry['largest_abs_difference_sigma'], 'confirm')} |",
+                f"{cell(entry['compared'], 'confirm')} | {cell(entry['floored'], 'confirm')} | "
+                f"{largest}".rstrip(),
                 self.markdown,
             )
+        for column in document["columns"]:
+            self.assertIn(
+                f"| {cell(column['difference'], 'confirm')} | "
+                f"{cell(column['difference_sigma'], 'confirm')} | "
+                f"{cell(column['difference_obs_sigma'], 'confirm')} | ",
+                self.markdown,
+            )
+        totals = document["scores"]
+        self.assertIn(
+            f"spec box {cell(totals['spec_box']['total'], 'confirm')}, "
+            f"box {cell(totals['box']['total'], 'confirm')}.",
+            self.markdown,
+        )
+
+    def test_a_confirmation_stored_before_the_scores_renders_as_it_did(self):
+        """A file with no ``fit``, ``scores``, ``rule_version`` or ``difference`` fields prints the
+        statistics table with its original columns, the column table of the sigma-unit difference
+        and no score."""
+        document = self.json_of(self.confirm)
+        for key in ("fit", "scores", "rule_version"):
+            del document[key]
+        for entry in document["statistics"]:
+            for key in ("floored", "largest_abs_difference", "largest_difference_column"):
+                del entry[key]
+            del entry["largest_abs_difference_obs_sigma"], entry["largest_obs_sigma_column"]
+        for column in document["columns"]:
+            del column["difference"], column["difference_obs_sigma"]
+        lines = self.confirm_section(document)
+        tables = [line for line in lines if line.startswith("|")]
+        [first, *_] = document["statistics"]
+        self.assertEqual(
+            tables[0], "| statistic | columns | compared | largest abs difference | at |"
+        )
+        self.assertEqual(
+            tables[2],
+            f"| `{first['statistic']}` | {cell(first['columns'], 'confirm')} | "
+            f"{cell(first['compared'], 'confirm')} | "
+            f"{cell(first['largest_abs_difference_sigma'], 'confirm')} | "
+            f"{'—' if first['largest_column'] is None else '`' + first['largest_column'] + '`'} |",
+        )
+        self.assertIn("| column | y (spec box) | y (box) | larger sigma | difference |", tables)
+        self.assertTrue(any("Differences in units of the larger noise sigma." in x for x in lines))
+        self.assertFalse(any("Score under" in line for line in lines))
+
+    def test_the_scored_tables_name_each_unit(self):
+        """A scored file's statistics table names the unit of every largest difference."""
+        tables = [x for x in self.confirm_section(self.json_of(self.confirm)) if x[:1] == "|"]
+        self.assertEqual(
+            tables[0],
+            "| statistic | columns | compared | floored | largest abs difference (sigma) | at | "
+            "largest abs difference (output units) | at | "
+            "largest abs difference (obs sigma) | at |",
+        )
+
+    def test_known_bad_a_confirmation_of_another_fit_is_refused(self):
+        """A confirmation that records another fit definition than the report's is refused,
+        naming the confirmation's ``fit.identity``."""
+        document = self.json_of(self.confirm)
+        document["fit"]["identity"] = "0" * 64
+        with self.assertRaises(report_module.ReportError) as raised:
+            self.confirm_section(document)
+        self.assertIn("fit.identity", str(raised.exception))
+        self.assertIn("0" * 64, str(raised.exception))
+
+    def test_known_bad_a_floored_flag_that_is_not_a_boolean_is_refused(self):
+        """Either run's ``floored`` flag that is not true or false is refused naming the field
+        (not read by truthiness: the text "false" is true to Python)."""
+        for run in ("spec_box", "box"):
+            document = self.json_of(self.confirm)
+            document["columns"][0][run]["floored"] = "false"
+            with self.subTest(run=run), self.assertRaises(report_module.ReportError) as raised:
+                self.confirm_section(document)
+            self.assertIn(f"columns.0.{run}.floored", str(raised.exception))
 
     def test_every_figure_is_written_and_non_empty(self):
         """The corner figure, one per fitted statistic, one per held-back statistic: PNG files,
@@ -605,12 +591,12 @@ class TestKnownGood(ReportCase):
 
 
 class TestTracing(ReportCase):
-    """The Campaign Manager's ruling on the citation form."""
+    """The citation form: a tag after every number, each tag resolved and cited."""
 
     def test_every_number_is_followed_by_a_tag_the_sources_table_resolves(self):
-        """Condition (2), its first part: no number without a tag, and every tag outside code
-        spans (where labels such as ``[9.5, 9.6)`` live) resolved by the Sources table; condition
-        (1): each tag listed once; condition (3): every listed tag cited by some number."""
+        """No number without a tag, and every tag outside code spans (where labels such as
+        ``[9.5, 9.6)`` live) resolved by the Sources table; each tag listed once; every listed tag
+        cited by some number."""
         self.assertEqual(untraced(self.markdown, self.free_text()), [])
         sources, rows = sources_of(self.markdown)
         self.assertEqual(rows, len(sources), "a tag is listed twice")
@@ -656,6 +642,60 @@ class TestTracing(ReportCase):
         self.assertEqual(len(untraced("width 0.7.")), 1)
 
 
+class TestLimitSentence(ReportCase):
+    def copy_with(self, path: Path, edit) -> Path:
+        """A copy of ``path``'s directory (same name, outside the store) with ``edit`` applied to
+        its JSON document."""
+        directory = tmp_path(self) / path.parent.name
+        shutil.copytree(path.parent, directory)
+        document = self.json_of(path)
+        edit(document)
+        (directory / path.name).write_text(json.dumps(document))
+        return directory / path.name
+
+    def test_the_limit_sentence_names_each_limit_its_sense_and_status(self):
+        """Senses written into copies of the stored benchmark and check: smf_z0's first column
+        ``upper`` at residual 0 (satisfied), its second ``lower`` at -1.5 (violated); the check's
+        two snap063 points (rows 0 and 1, one label) ``upper`` at 2 (violated) and 0 (satisfied),
+        each named with its row. The fixture's own two-sided report has no such sentence."""
+
+        def benchmark(document):
+            first, second = document["best"]["score_breakdown"]["columns"]
+            first.update(sense="upper", residual=0.0)
+            second.update(sense="lower", residual=-1.5)
+
+        def check(document):
+            first, second, _ = document["check"]["statistics"][0]["points"]
+            first.update(sense="upper", residual=2.0)
+            second.update(sense="upper", residual=0.0)
+
+        columns = self.json_of(self.benchmark)["best"]["score_breakdown"]["columns"]
+        names = [f"`{c['statistic']} {c['label']}`" for c in columns]
+        out = tmp_path(self) / "report"
+        status, _, err = self.report_main(
+            out,
+            "--benchmark",
+            str(self.copy_with(self.benchmark, benchmark)),
+            "--check",
+            str(self.copy_with(self.check, check)),
+        )
+        self.assertEqual(status, 0, err)
+        markdown = (out / "report.md").read_text()
+        self.assertIn(
+            f"Limits (one-sided targets): {names[0]} upper, satisfied (residual "
+            f"{cell(0.0, 'benchmark')}); {names[1]} lower, violated (residual "
+            f"{cell(-1.5, 'benchmark')}).",
+            markdown,
+        )
+        self.assertIn(
+            f"Limits (one-sided targets): `sfrd snap063 row 0` upper, violated (residual "
+            f"{cell(2.0, 'check')}); `sfrd snap063 row 1` upper, satisfied (residual "
+            f"{cell(0.0, 'check')}).",
+            markdown,
+        )
+        self.assertNotIn("Limits (one-sided targets)", self.markdown)
+
+
 class TestRefusals(ReportCase):
     def assert_refused(self, *arguments, fit=None, fragment=""):
         out = tmp_path(self) / "report"
@@ -668,15 +708,17 @@ class TestRefusals(ReportCase):
     def test_known_bad_an_output_of_another_fit_definition_is_refused(self):
         """The region and the benchmark were written under the fit definition with sigma_disc
         100; a report under the one with 50 (another identity) refuses each, naming the file."""
-        err = self.assert_refused(
-            "--region", str(self.region), fit=self.other_fit_path, fragment="records fit definition"
+        self.assert_refused(
+            "--region",
+            str(self.region),
+            fit=self.other_fit_path,
+            fragment=f"{self.region / 'region.json'}: fit_definition.identity",
         )
-        self.assertIn("region.json", err)
         err = self.assert_refused(
             "--benchmark",
             str(self.benchmark),
             fit=self.other_fit_path,
-            fragment="records fit definition",
+            fragment="fit definition",
         )
         self.assertIn("benchmark.json", err)
 
@@ -688,7 +730,7 @@ class TestRefusals(ReportCase):
         shutil.copytree(self.region, copy)
         (copy / "region.npz").write_bytes(b"altered")
         self.assert_refused("--region", str(copy), fragment="SHA-256")
-        self.assert_refused("--confirm", str(self.confirm), fragment="give --benchmark")
+        self.assert_refused("--confirm", str(self.confirm), fragment="--benchmark")
         check = json.loads(self.check.read_text())
         check["run"] = "0" * 64
         other = tmp_path(self) / "check.json"
@@ -698,64 +740,110 @@ class TestRefusals(ReportCase):
             str(self.benchmark),
             "--check",
             str(other),
-            fragment="the benchmark's best run",
+            fragment="0" * 64,
         )
         self.assert_refused("--width-threshold", "1.5", fragment="--width-threshold")
         status, _, err = self.report_main(self.out, "--region", str(self.region))
         self.assertEqual(status, 1)
-        self.assertIn("exists", err)
+        self.assertIn(str(self.out), err)
 
-    def test_known_bad_a_benchmark_of_another_format_version_is_refused(self):
-        """The fixture's ``benchmark.json`` is format 3 (each search's polish starts and polishes)
-        and is read (the report above); the same file stamped 1 (the layout before the polish) or
-        4 is refused, exit 1, naming the version and the ones the report reads. ``check.json``
-        and the confirmation still carry format 1: their layouts did not change."""
+    def test_known_bad_a_refused_benchmark_file_is_refused_by_every_reader(self):
+        """One table of faults in a ``benchmark.json`` (unreadable, not JSON, not an object, a
+        format version other than the int 3, another spec file, other searched parameters, no
+        best key). Each row is refused naming the field at fault by ``check`` and ``confirm``
+        (``BenchmarkError``) and ``report`` (``ReportError``), and exits 1 through ``cli.main``
+        for the three commands."""
+
+        def edited(change):
+            def make(document):
+                change(document)
+                return json.dumps(document).encode()
+
+            return make
+
+        def stamp(version):
+            return edited(lambda d: d.update(format_version=version))
+
+        def bad_key(key):
+            return edited(lambda d: d["best"].update(key=key))
+
+        rows = (
+            ("unreadable", None, "unreadable"),
+            ("not JSON", lambda document: b"{", "not a readable benchmark.json"),
+            ("not an object", lambda document: b"[1]", "not a JSON object"),
+            *[(f"format {v!r}", stamp(v), "format_version") for v in (2, 4, "3", True)],
+            ("no format", edited(lambda d: d.pop("format_version")), "format_version"),
+            ("other spec", edited(lambda d: d["spec"].update(sha256="0" * 64)), "spec.sha256"),
+            ("other searched", edited(lambda d: d.update(searched=["other"])), "searched"),
+            ("no key", edited(lambda d: d["best"].pop("key")), "best.key"),
+            ("short key", bad_key("a" * 63), "best.key"),
+            ("upper-case key", bad_key("A" * 64), "best.key"),
+        )
+        check_path = tmp_path(self) / "check.yaml"
+        check_path.write_text(yaml.safe_dump(CHECK, sort_keys=False))
         document = self.json_of(self.benchmark)
-        self.assertEqual(document["format_version"], 3)
-        self.assertEqual([len(swarm["polishes"]) for swarm in document["swarms"]], [1, 1, 1])
-        self.assertEqual(self.json_of(self.check)["format_version"], 1)
-        self.assertEqual(self.json_of(self.confirm)["format_version"], 1)
-        for version in (1, 4):
-            with self.subTest(version=version):
-                document["format_version"] = version
-                old = tmp_path(self) / "benchmark.json"
-                old.write_text(json.dumps(document, indent=2) + "\n")
-                self.assert_refused(
+        inputs = SimpleNamespace(spec=self.spec)
+        for name, make, fragment in rows:
+            path = tmp_path(self) / f"{name}.json"
+            if make is not None:
+                path.write_bytes(make(json.loads(json.dumps(document))))
+            readers = (
+                (
+                    "check",
+                    lambda path=path: check_module.check_command(
+                        self.spec_path, self.root, check_path, benchmark_file=path
+                    ),
+                    base_module.BenchmarkError,
+                ),
+                (
+                    "confirm",
+                    lambda path=path: confirm_module.read_benchmark_best(path, self.spec),
+                    base_module.BenchmarkError,
+                ),
+                (
+                    "report",
+                    lambda path=path: report_inputs._load_benchmark(inputs, path),
+                    report_module.ReportError,
+                ),
+            )
+            for command, read, error in readers:
+                with self.subTest(row=name, reader=command):
+                    with self.assertRaises(error) as raised:
+                        read()
+                    self.assertIs(type(raised.exception), error)
+                    self.assertIn(fragment, str(raised.exception))
+            out = tmp_path(self) / f"out-{name}"
+            commands = (
+                ("check", "--check", str(check_path), "--benchmark", str(path)),
+                ("confirm", "--fit", str(self.fit_path), "--benchmark", str(path), "--box", "0,7"),
+                (
+                    "report",
+                    "--fit",
+                    str(self.fit_path),
+                    "--out",
+                    str(out),
                     "--benchmark",
-                    str(old),
-                    fragment=f"records format version {version}, not 2 or 3 (benchmark.json",
-                )
+                    str(path),
+                ),
+            )
+            for argv in commands:
+                with self.subTest(row=name, exit=argv[0]):
+                    status, _, err = self.main(argv[0], "--spec", str(self.spec_path), *argv[1:])
+                    self.assertEqual(status, 1, err)
+                    self.assertIn(fragment, err)
 
-    def test_a_benchmark_of_format_2_is_read_and_reported(self):
-        """The fixture's benchmark rewritten in format 2's layout (:func:`common.as_format_2`; its
-        field paths those of a real format-2 file, :data:`common.BENCHMARK_FORMAT_2`) is read and
-        reported (exit 0) with the region and the held-back check of its best run, its best
-        placed by its phase and generation as format 2 records it, and every number the
-        benchmark section cites the format-3 file's."""
-        document = self.json_of(self.benchmark)
-        old = as_format_2(document)
-        self.assertEqual(layout_differences(old, self.json_of(BENCHMARK_FORMAT_2)), [])
-        path = tmp_path(self) / "benchmark.json"
-        path.write_text(json.dumps(old, indent=2) + "\n")
-        out = tmp_path(self) / "report"
-        status, _, err = self.report_main(
-            out, "--region", str(self.region), "--benchmark", str(path), "--check", str(self.check)
-        )
-        self.assertEqual(status, 0, err)
-        markdown = (out / "report.md").read_text()
-        best = old["best"]
-        self.assertIn(
-            f"(swarm seed {cell(best['seed'], 'benchmark')}, `{best['phase']}` generation "
-            f"{cell(best['generation'], 'benchmark')}, SubSteps",
-            markdown,
-        )
-        self.assertIn(f"**{best['label']}**, score {cell(best['score'], 'benchmark')}", markdown)
+    def test_known_good_one_best_key_for_check_confirm_and_report(self):
+        """The format-3 file the suite's own benchmark run wrote is read by ``check``, ``confirm``
+        and ``report`` and gives the same best key in all three."""
+        key = self.json_of(self.benchmark)["best"]["key"]
+        self.assertEqual(self.json_of(self.check)["run"], key)
+        self.assertEqual(confirm_module.read_benchmark_best(self.benchmark, self.spec).key, key)
+        self.assertIn(key, self.markdown)
 
     def test_a_polish_best_is_placed_by_its_start_batch_and_role(self):
         """A format-3 file whose best is a polish point (the fixture's, its best replaced by its
         first polish evaluation, with that point's own fields): the report names its start,
-        batch and role, as a polish point has no generation; the same point as format 2 records
-        a polish point (a generation, no start) is placed by its generation."""
+        batch and role, as a polish point has no generation."""
         document = self.json_of(self.benchmark)
         swarm = document["swarms"][0]
         point = next(p for p in swarm["history"] if p["phase"] == "polish")
@@ -775,17 +863,115 @@ class TestRefusals(ReportCase):
             markdown,
         )
         self.assertNotIn("`polish` generation", markdown)
-        old = as_format_2(document)
-        path.write_text(json.dumps(old, indent=2) + "\n")
-        out = tmp_path(self) / "report-2"
+
+    def test_the_face_line_is_printed_only_when_the_benchmark_records_it(self):
+        """``best.on_face`` names the parameters on a face of the search box on one line, says
+        none is when none is, and a file without it prints no face line."""
+        names = [parameter.name for parameter in self.spec.parameters.searched]
+        cases = {
+            "both faces": (dict.fromkeys(names) | {names[0]: "lower", names[1]: "upper"}, True),
+            "no face": (dict.fromkeys(names), True),
+            "not recorded": (None, False),
+        }
+        for label, (on_face, recorded) in cases.items():
+            with self.subTest(label):
+                document = self.json_of(self.benchmark)
+                if on_face is None:
+                    del document["best"]["on_face"]
+                    del document["settings"]["search"]["domain"]
+                else:
+                    document["best"]["on_face"] = on_face
+                path = tmp_path(self) / "benchmark.json"
+                path.write_text(json.dumps(document, indent=2) + "\n")
+                out = tmp_path(self) / "report"
+                status, _, err = self.report_main(
+                    out, "--region", str(self.region), "--benchmark", str(path)
+                )
+                self.assertEqual(status, 0, err)
+                lines = [
+                    line
+                    for line in (out / "report.md").read_text().splitlines()
+                    if "face of the search box" in line
+                ]
+                self.assertEqual(len(lines), 1 if recorded else 0)
+                if label == "both faces":
+                    self.assertIn(f"`{names[0]}` (lower), `{names[1]}` (upper)", lines[0])
+
+    def test_the_null_control_and_verdict_are_printed_only_when_the_benchmark_records_them(self):
+        """A benchmark of the earliest layout (no ``verdict``, ``agreement.null`` or
+        ``posterior.convergence``) prints no null-control paragraph; a current one prints the
+        null's best scores and spread, the scores' rule, the verdict and the vacuous flag; one
+        written under the absolute score rule (a margin and fraction, a null judged by them)
+        prints that rule and whether the null's scores agreed, as recorded."""
+        document = self.json_of(self.benchmark)
+        null, verdict = document["agreement"]["null"], document["verdict"]
+        scores = ", ".join(cell(score, "benchmark") for score in null["best_scores"])
+        paragraphs, agreements = {}, {}
+        for label in ("current", "absolute", "previous"):
+            if label == "absolute":
+                agreement = document["agreement"]
+                del agreement["score_null_fraction"]
+                agreement.update(score_margin=2.0, score_fraction=0.05)
+                agreement["null"].update(allowed=2.5, scores_agree=False)
+            if label == "previous":
+                del document["verdict"], document["agreement"]["null"]
+                del document["agreement"]["vacuous"], document["posterior"]["convergence"]
+            path = tmp_path(self) / f"{label}.json"
+            path.write_text(json.dumps(document, indent=2) + "\n")
+            out = tmp_path(self) / f"report-{label}"
+            status, _, err = self.report_main(
+                out, "--region", str(self.region), "--benchmark", str(path)
+            )
+            self.assertEqual(status, 0, err)
+            lines = (out / "report.md").read_text().splitlines()
+            paragraphs[label] = [line for line in lines if line.startswith("Null control")]
+            [agreements[label]] = [line for line in lines if line.startswith("Agreement: ")]
+        self.assertEqual(paragraphs["previous"], [])
+        for label in ("current", "absolute"):
+            [line] = paragraphs[label]
+            self.assertIn(f"best scores {scores}; spread", line)
+            self.assertIn(f"the searches `{verdict['searches']}`", line)
+            self.assertIn(f"vacuous {'yes' if verdict['vacuous'] else 'no'}", line)
+        self.assertNotIn("the null's scores agree", paragraphs["current"][0])
+        self.assertIn("x the start-batch bests' spread", agreements["current"])
+        self.assertIn("the null's scores agree no", paragraphs["absolute"][0])
+        self.assertIn("x the lowest", agreements["absolute"])
+
+    def test_known_bad_a_null_on_face_is_refused(self):
+        """A stored ``best.on_face`` that is not an object of lower, upper or null is refused,
+        exit 1, naming the field; nothing is written."""
+        document = self.json_of(self.benchmark)
+        document["best"]["on_face"] = None
+        path = tmp_path(self) / "benchmark.json"
+        path.write_text(json.dumps(document, indent=2) + "\n")
+        out = tmp_path(self) / "report"
         status, _, err = self.report_main(
             out, "--region", str(self.region), "--benchmark", str(path)
         )
-        self.assertEqual(status, 0, err)
-        self.assertIn(
-            f"`polish` generation {cell(old['best']['generation'], 'benchmark')}",
-            (out / "report.md").read_text(),
-        )
+        self.assertEqual(status, 1, err)
+        self.assertIn("best.on_face", err)
+        self.assertFalse(out.exists())
+
+    def test_known_bad_a_malformed_null_control_is_refused(self):
+        """``agreement.null`` that is not an object, or whose ``best_scores`` is not a list, is
+        refused, exit 1, naming the field; nothing is written."""
+        cases = {
+            "agreement.null": lambda null: False,
+            "agreement.null.best_scores": lambda null: {**null, "best_scores": 6.84},
+        }
+        for field, malformed in cases.items():
+            with self.subTest(field):
+                document = self.json_of(self.benchmark)
+                document["agreement"]["null"] = malformed(document["agreement"]["null"])
+                path = tmp_path(self) / "benchmark.json"
+                path.write_text(json.dumps(document, indent=2) + "\n")
+                out = tmp_path(self) / "report"
+                status, _, err = self.report_main(
+                    out, "--region", str(self.region), "--benchmark", str(path)
+                )
+                self.assertEqual(status, 1, err)
+                self.assertIn(field, err)
+                self.assertFalse(out.exists())
 
     def region_copy(self, name: str, change=None, chain=None) -> Path:
         """A copy of the region directory whose ``posterior.json`` is changed by ``change`` (a
@@ -827,65 +1013,11 @@ class TestRefusals(ReportCase):
         ):
             with self.subTest(case=name):
                 copy = self.region_copy(name, change, chain)
-                err = self.assert_refused(
+                self.assert_refused(
                     "--region",
                     str(copy),
-                    fragment=(
-                        f"{copy / 'posterior.json'}: a posterior of format version {found}, not 2"
-                    ),
+                    fragment=f"{copy / 'posterior.json'}: a posterior of format version {found}",
                 )
-                self.assertIn(
-                    "refit the emulator and compute a new region with --posterior (a written "
-                    "region is never replaced, and the old posterior's emulator is refused at "
-                    "load)",
-                    err,
-                )
-
-    def test_known_bad_the_format_2_layout_is_checked(self):
-        """Format 2 with a chain of the searched parameters only, another inert coordinate or
-        column, and summary rows that are not the searched parameters in their order then the
-        inert one (its row missing, an extra row, two rows swapped, or the last not marked
-        inert): each refused, exit 1, nothing written."""
-        names = [parameter.name for parameter in self.spec.parameters.searched]
-        stored = np.load(self.region / "posterior-draws.npz")["chain"]
-
-        def rows(change):
-            def apply(document):
-                change(document["summary"]["parameters"])
-
-            return apply
-
-        def missing(entries):
-            entries.pop()
-
-        def extra(entries):
-            entries.append(dict(entries[-1], name="Extra"))
-
-        def swapped(entries):
-            entries[0], entries[1] = entries[1], entries[0]
-
-        def unmarked(entries):
-            entries[-1]["inert"] = False
-
-        def other_inert(document):
-            document["inert"]["name"] = "NotInert"
-
-        def other_column(document):
-            document["inert"]["column"] = 0
-
-        cases = (
-            ("narrow", None, stored[:, :, : len(names)], "and the inert coordinate"),
-            ("other-inert", other_inert, None, "records inert coordinate 'NotInert'"),
-            ("other-column", other_column, None, "records inert coordinate's column 0"),
-            ("missing", rows(missing), None, "summary.parameters rows"),
-            ("extra", rows(extra), None, "summary.parameters rows"),
-            ("swapped", rows(swapped), None, "summary.parameters rows"),
-            ("unmarked", rows(unmarked), None, "summary.parameters rows"),
-        )
-        for name, change, chain, fragment in cases:
-            with self.subTest(case=name):
-                copy = self.region_copy(name, change, chain)
-                self.assert_refused("--region", str(copy), fragment=fragment)
 
     def test_the_posterior_line_names_each_shortfall_by_its_reason(self):
         """The posterior's shortfalls rewritten to name every kind a shortfall can: the report's
@@ -923,9 +1055,9 @@ class TestRefusals(ReportCase):
         self.assertEqual(untraced(markdown, self.free_text()), [])
 
         for name, kinds, fragment in (
-            ("unknown-kind", ["x"], "'x' is not a shortfall kind"),
-            ("empty-kinds", [], "[] is not a non-empty list of shortfall kinds"),
-            ("string-kinds", "ess", "'ess' is not a non-empty list of shortfall kinds"),
+            ("unknown-kind", ["x"], "'x'"),
+            ("empty-kinds", [], "[]"),
+            ("string-kinds", "ess", "'ess'"),
         ):
 
             def change(document, kinds=kinds):
@@ -939,26 +1071,61 @@ class TestRefusals(ReportCase):
                 )
                 self.assertIn("convergence.shortfall.0.kinds", err)
 
-    def test_known_bad_a_field_missing_and_a_locked_store(self):
-        """A benchmark.json without its agreement block is not of the layout the report reads
-        (exit 1, naming the file); a locked store refuses the report before anything is read."""
+    def test_known_bad_a_field_missing(self):
+        """A benchmark.json without its agreement block, or with a score that is not a number, is
+        not of the layout the report reads (exit 1, naming the file)."""
         document = json.loads(self.benchmark.read_text())
         del document["agreement"]
         other = tmp_path(self) / "benchmark.json"
         other.write_text(json.dumps(document))
-        err = self.assert_refused("--benchmark", str(other), fragment="no such field")
-        self.assertIn(f"{other}: agreement", err)
+        self.assert_refused("--benchmark", str(other), fragment=f"{other}: agreement")
         document = json.loads(self.benchmark.read_text())
         document["best"]["score"] = "high"
         other.write_text(json.dumps(document))
-        err = self.assert_refused("--benchmark", str(other), fragment="is not a number")
+        err = self.assert_refused("--benchmark", str(other), fragment="'high'")
         self.assertIn(str(other), err)
-        lock = self.store / LOCK_NAME
-        lock.write_text("held by the test\n")
+
+    def test_known_good_a_report_while_another_command_holds_the_lock(self):
+        """The report reads without the store lock: made while the lock is held, it is written
+        and the lock is left as it was."""
+        out = tmp_path(self) / "report"
+        with StoreLock(self.store) as lock:
+            held = lock.path.read_bytes()
+            status, _, err = self.report_main(out, "--region", str(self.region))
+            self.assertEqual(lock.path.read_bytes(), held)
+        self.assertEqual(status, 0, err)
+        self.assertTrue((out / "report.md").is_file())
+
+    def test_known_good_and_bad_a_store_named_by_the_override(self):
+        """The store moved aside, so the spec's own ``store:`` does not exist: ``report`` with
+        ``--store`` naming the moved store succeeds under the unchanged spec file, and without it
+        refuses (``ReportError``, exit 1) naming the spec's store directory."""
+        moved = tmp_path(self) / "moved-store"
+        region = moved / self.region.relative_to(self.store)
+        self.store.rename(moved)
         try:
-            self.assert_refused("--region", str(self.region), fragment=LOCK_NAME)
+            out = tmp_path(self) / "report"
+            status, _, err = self.report_main(out, "--region", str(region))
+            self.assertEqual(status, 1, err)
+            self.assertIn(str(self.store), err)
+            self.assertFalse(out.exists())
+            status, _, err = self.main(
+                "--store",
+                str(moved),
+                "report",
+                "--spec",
+                str(self.spec_path),
+                "--fit",
+                str(self.fit_path),
+                "--out",
+                str(out),
+                "--region",
+                str(region),
+            )
+            self.assertEqual(status, 0, err)
+            self.assertTrue((out / "report.json").is_file())
         finally:
-            lock.unlink()
+            moved.rename(self.store)
 
     def test_known_bad_an_out_inside_the_store(self):
         """--out inside the store (its root, a new directory under it, one under runs/) is
@@ -972,13 +1139,26 @@ class TestRefusals(ReportCase):
         self.assertFalse((self.store / "runs" / "report").exists())
         self.assertEqual(self.store_digest(), before)
 
+    def test_known_bad_an_out_in_another_spelling_of_the_store(self):
+        """On a case-insensitive volume, --out under the store's name in upper case is the store:
+        refused, nothing written there."""
+        spelled = self.store.with_name(self.store.name.upper())
+        if not spelled.exists():
+            self.skipTest("the test volume is case-sensitive: no other spelling of the store")
+        before = self.store_digest()
+        status, _, err = self.report_main(spelled / "report", "--region", str(self.region))
+        self.assertEqual(status, 1, err)
+        self.assertIn("inside the store", err)
+        self.assertFalse((self.store / "report").exists())
+        self.assertEqual(self.store_digest(), before)
+
     def test_known_bad_a_sensitivity_elsewhere_or_of_another_emulator(self):
         """A copy of the sensitivity analysis outside the store; one under another emulator's
         directory of the store, recording that emulator (refused against the region's and the
         benchmark's emulator); a benchmark of another region or posterior than the one given."""
         copy = tmp_path(self) / self.sensitivity.name
         shutil.copyfile(self.sensitivity, copy)
-        self.assert_refused("--sensitivity", str(copy), fragment="not under")
+        self.assert_refused("--sensitivity", str(copy), fragment=str(copy))
         other_id = "e" * 64
         directory = self.store / "emulators" / other_id
         directory.mkdir()
@@ -1089,11 +1269,24 @@ class TestRefusals(ReportCase):
         self.assertIn("| 0.012 [spec] to 0.05 [spec] | `linear` |", markdown)
         self.assertEqual(untraced(markdown, self.free_text()), [])
 
+    def test_known_bad_a_region_of_other_spec_bytes_than_the_report_cites(self):
+        """The region is checked against the spec bytes the report registers and cites, not the
+        file read again: with those bytes edited after the spec is loaded (the file on disk still
+        the one the region records), the region is refused, exit 1, naming its spec.sha256."""
+        read = report_inputs._read
+
+        def edited(path, what):
+            data = read(path, what)
+            return data + b"\n# edited\n" if what == "spec" else data
+
+        with mock.patch.object(report_inputs, "_read", edited):
+            self.assert_refused("--region", str(self.region), fragment="region.json: spec.sha256")
+
     def test_known_bad_a_spec_changed_since_the_outputs(self):
         original = self.spec_path.read_bytes()
         try:
             self.spec_path.write_bytes(original + b"\n# edited\n")
-            self.assert_refused("--region", str(self.region), fragment="records spec SHA-256")
+            self.assert_refused("--region", str(self.region), fragment="region.json: spec.sha256")
         finally:
             self.spec_path.write_bytes(original)
 
@@ -1130,21 +1323,47 @@ class TestRefusals(ReportCase):
 class TestFigures(ReportCase):
     def test_a_multi_row_column_plots_each_row_as_a_held_back_point(self):
         """The held-back figure of sfrd: one target point per matched row (snapshot 63's rows 0
-        and 1 apart, snapshot 58's row 1), each labelled held back, and one model point per
-        column."""
+        and 1 apart, snapshot 58's row 1) and one model point per column; the legend holds one
+        entry for the held-back points and one for the run."""
         statistic = self.json_of(self.check)["check"]["statistics"][0]
         figure = heldback_figure(self.spec, statistic)
         [ax] = figure.axes
-        labels = [container.get_label() for container in ax.containers]
-        held = [label for label in labels if label.startswith("held back:")]
+        held = [c for c in ax.containers if "held back" in c.get_label()]
+        self.assertEqual(len(held), 3)
+        xs = [c.lines[0].get_xdata()[0] for c in held]
+        self.assertEqual(len(set(xs)), 3, "every row is drawn at its own x")
         self.assertEqual(
-            held,
-            ["held back: snap063 row 0", "held back: snap063 row 1", "held back: snap058 row 1"],
+            [t.get_text() for t in ax.get_legend().get_texts()],
+            ["held back: every matched row", "run (noise sigma)"],
         )
-        xs = [ax.containers[labels.index(label)].lines[0].get_xdata()[0] for label in held]
-        self.assertNotEqual(xs[0], xs[1], "two rows of one column are drawn apart")
         [model] = [c for c in ax.containers if c.get_label().startswith("run")]
         self.assertEqual(len(model.lines[0].get_xdata()), 2)
+
+
+def corner_inputs(*grids):
+    """Three parameters (pairs 0-1, 0-2, 1-2) and one 2 x 2 grid of fractions per pair."""
+    names = [SimpleNamespace(name=name) for name in "ABC"]
+    return SimpleNamespace(
+        spec=SimpleNamespace(parameters=SimpleNamespace(searched=names)),
+        region_npz={"pairs": np.array([[0, 1], [0, 2], [1, 2]]), "grid_fraction": np.array(grids)},
+    )
+
+
+class TestCornerScale(unittest.TestCase):
+    def limits(self, *grids):
+        figure = corner_figure(corner_inputs(*grids))
+        return {ax.images[0].get_clim() for ax in figure.axes if ax.get_visible() and ax.images}
+
+    def test_the_scale_runs_to_the_largest_finite_fraction_of_every_grid(self):
+        nan = float("nan")
+        grids = ([[0.0, 0.1], [0.05, nan]], [[0.25, 0.0], [0.0, 0.0]], [[nan, 0.2], [0.0, 0.0]])
+        self.assertEqual(self.limits(*grids), {(0.0, 0.25)})
+
+    def test_the_scale_is_unit_when_no_finite_fraction_is_positive_or_all_are_one(self):
+        zeros, nans = [[0.0, 0.0], [0.0, 0.0]], [[math.nan] * 2] * 2
+        ones = [[1.0, 1.0], [1.0, 1.0]]
+        for grid in (zeros, nans, ones):
+            self.assertEqual(self.limits(grid, grid, grid), {(0.0, 1.0)})
 
 
 class TestHelpers(unittest.TestCase):
@@ -1160,22 +1379,50 @@ class TestHelpers(unittest.TestCase):
         self.assertEqual(shipped_cdf(draws, [0.0]), [0.0])
         self.assertEqual(shipped_cdf(draws, [1.0]), [1.0])
 
+    def test_the_validation_line_tells_records_apart_and_is_absent_without_a_block(self):
+        path = Path("document.json")
+
+        def line_of(file, sha256, marginal, verdict="pass", **block):
+            record = {"file": file, "sha256": sha256, "marginal": marginal, "verdict": verdict}
+            status = {"status": "passed", "records": [record], **block}
+            [line, blank] = report_module._validation_line(report_module.Record(status, path))
+            self.assertEqual(blank, "")
+            return line
+
+        first = line_of("b.json", "a" * 64, False)
+        marginal = line_of("b.json", "a" * 64, True)
+        edited = line_of("b.json", "c" * 64, False)
+        self.assertEqual(len({first, marginal, edited}), 3)
+        self.assertIn("marginal", marginal)
+        self.assertNotIn("marginal", first)
+        self.assertIn("b.json", first)
+        self.assertIn("a" * 12, first)
+        self.assertIn("c" * 12, edited)
+        overridden = line_of("b.json", "a" * 64, False, "fail", status="overridden", reason="why")
+        for text in ("overridden", "why", "fail"):
+            self.assertIn(text, overridden)
+        with self.assertRaises(report_module.ReportError) as caught:
+            line_of("b.json", None, False)
+        self.assertIn("sha256", str(caught.exception))
+        self.assertIn(str(path), str(caught.exception))
+        campaign = report_module.Record({"volume": {}}, path)
+        self.assertEqual(report_module._validation_line(campaign.get("validation")), [])
+
     def test_number_format(self):
         self.assertEqual(_format(3), "3")
         self.assertEqual(_format(0.123456789), "0.123457")
         self.assertEqual(_format(None), NOT_FINITE)
         self.assertEqual(_format(math.inf), NOT_FINITE)
-        with self.assertRaises(TypeError):
-            _format("3")
-        with self.assertRaises(TypeError):
-            _format(True)
+        for value in ("3", True):
+            with self.assertRaisesRegex(TypeError, re.escape(repr(value))):
+                _format(value)
 
 
 def posterior_record(r_ab: float, r_az: float = 0.9) -> report_module.Record:
     """``posterior.json`` with the fields the parameter table reads: three linear parameters A, B,
     C on [0, 1], then the inert coordinate Z (marked), each with 68% and 90% intervals, and the
     correlation r(A, B) = ``r_ab``, r(A, C) = 0.1, r(B, C) = 0, r(A, Z) = ``r_az`` (a strong
-    inert correlation planted), r(B, Z) = r(C, Z) = 0."""
+    inert correlation planted), r(B, Z) = r(C, Z) = 0; not converged, B short."""
     intervals = [
         {"level": level, "unit": pair, "scale_coordinate": pair, "physical": pair}
         for level, pair in ((0.68, [0.4, 0.6]), (0.9, [0.3, 0.7]))
@@ -1203,24 +1450,17 @@ def posterior_record(r_ab: float, r_az: float = 0.9) -> report_module.Record:
         "r_threshold": 0.5,
         "draws": 400,
     }
-    return report_module.Record({"summary": summary}, Path("posterior.json"))
+    convergence = {"converged": False, "shortfall": [{"name": "B"}]}
+    return report_module.Record(
+        {"summary": summary, "convergence": convergence}, Path("posterior.json")
+    )
 
 
-def sensitivity_record(entries) -> report_module.Record:
-    """A sensitivity analysis of one column ``c0`` of statistic ``s`` with one input per entry
-    ``(input, acts_only_together, moves)``, the fields the report's table reads."""
+def sensitivity_record(names) -> report_module.Record:
+    """A sensitivity analysis of one column ``c0`` of statistic ``s`` with one input ``u_<name>``
+    per name, each of range 0.1 and total index 0.5: the fields the report's section reads."""
     inputs = [
-        {
-            "input": name,
-            "first": 0.0,
-            "total": 0.5,
-            "total_draws": {"sd": 0.0},
-            "acts_only_together": together,
-            "moves": moves,
-            "range": 0.1,
-            "direction": "flat",
-        }
-        for name, together, moves in entries
+        {"input": f"u_{name}", "total": 0.5, "range": 0.1, "direction": "flat"} for name in names
     ]
     document = {
         "emulator": "e" * 64,
@@ -1238,14 +1478,147 @@ def sensitivity_record(entries) -> report_module.Record:
     return report_module.Record(document, Path("sensitivity.json"))
 
 
+def fit_observing(sigmas: dict) -> SimpleNamespace:
+    """A fit stand-in whose ``observed(statistic)`` gives each masked column's sigma, by statistic
+    then label, and raises KeyError for a statistic outside ``sigmas``."""
+
+    def observed(statistic):
+        return tuple(
+            SimpleNamespace(column=SimpleNamespace(label=label), sigma=sigma)
+            for label, sigma in sigmas[statistic].items()
+        )
+
+    return SimpleNamespace(observed=observed)
+
+
+def matrix_document() -> report_module.Record:
+    """A sensitivity analysis of four statistics over the inputs ``u_A``, ``u_B`` and ``u_C``.
+    ``masked`` has two columns: c0 (A: total 0.9, range 0.1) and c1 (A: total 0.6, range 0.75; B:
+    range 0.125; C: total 1.28, range 1e-06). ``zero`` and ``outside`` have one column each
+    holding A only; ``empty`` has none."""
+
+    def entry(name, total, range_, direction):
+        return {"input": name, "total": total, "range": range_, "direction": direction}
+
+    def statistic(name, columns):
+        return {"name": name, "kind": "k", "range_units": "dex", "columns": columns}
+
+    document = {
+        "statistics": [
+            statistic(
+                "masked",
+                [
+                    {"label": "c0", "inputs": [entry("u_A", 0.9, 0.1, "increases")]},
+                    {
+                        "label": "c1",
+                        "inputs": [
+                            entry("u_A", 0.6, 0.75, "decreases"),
+                            entry("u_B", 0.2, 0.125, "flat"),
+                            entry("u_C", 1.28, 1e-06, "flat"),
+                        ],
+                    },
+                ],
+            ),
+            statistic("zero", [{"label": "z0", "inputs": [entry("u_A", 0.4, 0.5, "increases")]}]),
+            statistic("outside", [{"label": "o0", "inputs": [entry("u_A", 0.5, 2.0, "flat")]}]),
+            statistic("empty", []),
+        ]
+    }
+    return report_module.Record(document, Path("sensitivity.json"))
+
+
+class TestSensitivityMatrix(unittest.TestCase):
+    """The matrix's rows, cells and dashes, from a hand-built analysis."""
+
+    SIGMAS = {"masked": {"c0": 0.1, "c1": 0.5}, "zero": {"z0": 0.0}}
+    MODULES = {"A": ("zeta",), "B": ("eta", "zeta"), "C": ("eta",)}
+
+    def lines(self, parameters=("A", "B", "C", "D")) -> list:
+        sources = report_module.Sources(Path("store"))
+        sources.add("sensitivity", Path("sensitivity.json"), b"", "sensitivity")
+        w = report_module.Writer(sources)
+        report_module._sensitivity_matrix(
+            w, matrix_document(), fit_observing(self.SIGMAS), parameters, self.MODULES
+        )
+        return w.lines
+
+    def test_known_good_rows_by_module_cells_by_range_and_the_quiet_parameters(self):
+        """Rows run by first module (eta: B; zeta: A); C, whose index 1.28 comes with a range
+        under a hundredth of the largest, and D, which no column holds, are not rows and are named
+        below the table. A's masked cell is column c1, not c0: its range 0.75 beats 0.1 although
+        its total 0.6 does not beat 0.9; 0.75 over sigma_obs 0.5 is 1.5. B's is 0.125 over 0.5."""
+        lines = self.lines()
+        rows = [line[2:-2].split(" | ") for line in lines if line.startswith("| ")]
+        self.assertEqual(
+            rows[0],
+            [
+                "parameter",
+                "module",
+                *(f"`{n}` (`dex`)" for n in ("masked", "zero", "outside", "empty")),
+            ],
+        )
+        self.assertEqual(
+            rows[1:],
+            [
+                [
+                    "`B`",
+                    "`eta`, `zeta`",
+                    "0.125 [sensitivity] flat at `c1` "
+                    "(0.25 [sensitivity] sigma_obs; T 0.2 [sensitivity])",
+                    "-",
+                    "-",
+                    "-",
+                ],
+                [
+                    "`A`",
+                    "`zeta`",
+                    "0.75 [sensitivity] decreases at `c1` "
+                    "(1.5 [sensitivity] sigma_obs; T 0.6 [sensitivity])",
+                    "0.5 [sensitivity] increases at `z0` (T 0.4 [sensitivity])",
+                    "2 [sensitivity] flat at `o0` (T 0.5 [sensitivity])",
+                    "-",
+                ],
+            ],
+        )
+        [quiet] = [line for line in lines if line.startswith("No effect above")]
+        self.assertEqual(re.findall(r"`([^`]+)`", quiet), ["C", "D"])
+
+    def test_the_section_groups_by_the_package_modules_and_points_at_the_full_tables(self):
+        """The section reads the spec's package: A is declared by module m, Z by none (last, under
+        ungrouped); no per-statistic table follows; the Markdown beside the analysis is named."""
+        root = tmp_path(self)
+        info = root / "models" / "pkg" / "modules" / "m" / "module_info.yaml"
+        info.parent.mkdir(parents=True)
+        info.write_text("module:\n  name: m\n  dependencies:\n    parameters: [A]\n")
+        spec = SimpleNamespace(
+            parameters=SimpleNamespace(
+                searched=(SimpleNamespace(name="Z"), SimpleNamespace(name="A"))
+            ),
+            repo_root=root,
+            model="pkg",
+        )
+        sources = report_module.Sources(Path("store"))
+        sources.add("sensitivity", Path("sensitivity.json"), b"", "sensitivity")
+        w = report_module.Writer(sources)
+        inputs = SimpleNamespace(
+            sensitivity=sensitivity_record(["A", "Z"]), spec=spec, fit=fit_observing({})
+        )
+        report_module._sensitivity_section(w, inputs)
+        rows = [line[2:-2].split(" | ") for line in w.lines if line.startswith("| ")]
+        self.assertEqual(
+            [row[:2] for row in rows],
+            [["parameter", "module"], ["`A`", "`m`"], ["`Z`", "ungrouped"]],
+        )
+        self.assertFalse([line for line in w.lines if line.startswith("### ")])
+        self.assertTrue(any("sensitivity.md`" in line for line in w.lines))
+
+
 class TestDerivedFields(unittest.TestCase):
     """The fields the report derives rather than copies, each through the report's own code. Read
     from report.py: the parameter table's *degenerate* cell (``_parameters_section``: the summary
-    rebuilt from ``posterior.json`` by ``summary_of``, then ``posterior.classify`` at the report's
-    thresholds, then the flag, ``max abs r`` and partners written into one cell) and the
-    sensitivity table's *role* (``_sensitivity_section``: "acts only together" when the entry's
-    ``acts_only_together`` flag is set, else "moves it" when ``moves`` is, else empty). Every
-    other field of those tables is a value copied from its file."""
+    rebuilt from ``posterior.json`` by ``posterior.summary_of``, then ``posterior.classify`` at the
+    report's thresholds, then the flag, ``max abs r`` and partners written into one cell). Every
+    other field of that table is a value copied from its file."""
 
     def writer(self) -> report_module.Writer:
         sources = report_module.Sources(Path("store"))
@@ -1264,9 +1637,11 @@ class TestDerivedFields(unittest.TestCase):
             held_fixed=(),
             inert_control=SimpleNamespace(name="Z", range=(0.0, 1.0), scale="linear"),
         )
+        record = posterior_record(r_ab)
         inputs = SimpleNamespace(
             spec=spec,
-            posterior=posterior_record(r_ab),
+            posterior=record,
+            summary=posterior_module.summary_of(record, record.path),
             region=report_module.Record(
                 {"ranges": [], "settings": {"inert": 0.5}}, Path("region.json")
             ),
@@ -1281,16 +1656,8 @@ class TestDerivedFields(unittest.TestCase):
             cells[name] = row[2:-2].split(" | ")[-1]
         [row] = [line for line in w.lines if line.startswith("| `Z` (inert coordinate) |")]
         cells["Z"] = row[2:-2].split(" | ")[-1]
+        self.lines = w.lines
         return cells
-
-    def roles(self, entries) -> dict:
-        """Each input's role cell of the sensitivity table, by input."""
-        w = self.writer()
-        report_module._sensitivity_section(
-            w, SimpleNamespace(sensitivity=sensitivity_record(entries))
-        )
-        rows = [line[2:-2].split(" | ") for line in w.lines if line.startswith("| `c0` |")]
-        return {cells[1].strip("`"): cells[5] for cells in rows}
 
     def test_known_good_degenerate_partner_and_max_abs_r(self):
         """r(A, B) 0.8 > 0.5: A is degenerate with partner B, its max |r| max(0.8, 0.1) = 0.8 (its
@@ -1313,12 +1680,18 @@ class TestDerivedFields(unittest.TestCase):
         self.assertEqual(cells["A"], "no (max abs r 0.4 [posterior])")
         self.assertEqual(cells["B"], "no (max abs r 0.4 [posterior])")
 
+    def test_the_posteriors_convergence_stands_above_the_table(self):
+        self.degenerate_cells(0.8)
+        line = "Posterior converged: no (short: `B`; these intervals and flags are not final)."
+        [row] = [i for i, text in enumerate(self.lines) if text.startswith("| `A` |")]
+        self.assertLess(self.lines.index(line), row)
+
     def test_known_good_the_report_and_the_benchmark_classify_alike(self):
         """One posterior with a strong inert correlation planted (Z = A + small noise, r about
-        0.99): the report's classes (:func:`report.posterior_classes`, on the summary the
-        posterior records, inert row included) and the benchmark's
-        (:func:`benchmark.posterior_classes`, on the draws' searched columns) are the same for A,
-        B and C, flags, partners and values, and neither pairs a searched parameter with Z."""
+        0.99), its summary rebuilt from its document: the report's classes
+        (:func:`report.posterior_classes`, inert row included) and the benchmark's
+        (:func:`benchmark.posterior_classes`, the searched rows only) are equal for A, B and C on
+        every field, and neither pairs a searched parameter with Z."""
         rng = np.random.default_rng(31)
         a, b = rng.random((400, 8)), rng.random((400, 8))
         c = np.clip(0.5 * a + 0.5 * rng.random((400, 8)), 0, 1)
@@ -1329,52 +1702,24 @@ class TestDerivedFields(unittest.TestCase):
         ) + (
             SimpleNamespace(name="Z", scale="log", range=(0.1, 10.0)),
         )
-        levels = (0.68, 0.9, 0.9974)
         summary = posterior_module.summarise(
-            posterior_module.Draws(chain, parameters, None, inert=True), levels
+            posterior_module.Draws(chain, parameters, None, inert=True), (0.68, 0.9, 0.9974)
         )
         self.assertGreater(summary.correlation[0, 3], 0.95)
         document = json.loads(json.dumps({"summary": summary.as_json()}))
-        record = report_module.Record(document, Path("posterior.json"))
-        report_classes = report_module.posterior_classes(record, 0.7, 0.5)
-        stored = SimpleNamespace(chain=chain[:, :, :3], levels=levels)
-        _, bench_classes = benchmark_module.posterior_classes(stored, parameters[:3], 0.7, 0.5)
+        rebuilt = posterior_module.summary_of(document, "posterior.json")
+        report_classes = report_module.posterior_classes(rebuilt, 0.7, 0.5)
+        stored = SimpleNamespace(summary=rebuilt, path="posterior.json")
+        _, bench_classes = base_module.posterior_classes(stored, parameters[:3], 0.7, 0.5)
         self.assertEqual([c.name for c in bench_classes], ["A", "B", "C"])
         for cls in bench_classes:
-            other = report_classes[cls.name]
-            self.assertEqual(
-                (other.constrained, other.degenerate, other.partners, other.inert),
-                (cls.constrained, cls.degenerate, cls.partners, False),
-            )
-            assert_close = math.isclose(other.max_abs_r, cls.max_abs_r, rel_tol=1e-12)
-            self.assertTrue(assert_close, (other.max_abs_r, cls.max_abs_r))
-            self.assertEqual(other.width, cls.width)
-            self.assertNotIn("Z", other.partners)
+            self.assertEqual(report_classes[cls.name], cls)
+            self.assertNotIn("Z", cls.partners)
         self.assertTrue(report_classes["A"].degenerate)  # with C, r about 0.7
         self.assertEqual(report_classes["A"].partners, ("C",))
         z_class = report_classes["Z"]
         self.assertEqual((z_class.inert, z_class.degenerate), (True, True))
         self.assertIn("A", z_class.partners)
-
-    def test_known_bad_a_summary_whose_rows_break_the_layout(self):
-        """:func:`report.check_summary_rows` accepts exactly the searched names then the inert
-        one, marked; the inert row missing, an extra row or a swapped order is refused."""
-        record = posterior_record(0.4)
-        report_module.check_summary_rows(record, ["A", "B", "C"], "Z")
-        for searched, inert in ((["A", "B", "C", "Z"], "Y"), (["B", "A", "C"], "Z"), (["A"], "Z")):
-            with self.assertRaisesRegex(report_module.ReportError, "summary.parameters rows"):
-                report_module.check_summary_rows(record, searched, inert)
-
-    def test_known_good_an_input_acting_only_together_shows_that_role(self):
-        """An input acting only together also moves the column (its total is at least its total
-        minus first-order, 0.05): the role shown is "acts only together", not "moves it"."""
-        roles = self.roles([("x1", True, True)])
-        self.assertEqual(roles, {"x1": "acts only together"})
-
-    def test_known_bad_a_mover_alone_is_not_shown_acting_only_together(self):
-        """The same entry without the flag shows "moves it", and one with neither flag no role."""
-        roles = self.roles([("x2", False, True), ("x3", False, False)])
-        self.assertEqual(roles, {"x2": "moves it", "x3": ""})
 
 
 if __name__ == "__main__":

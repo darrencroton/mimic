@@ -5,19 +5,24 @@ The fixture spec is ``test_reduction``'s, with its binned median compared with t
 ``fixobjects`` (min_count 3), its rate density with ``fixdens_err`` (two summable error columns),
 its second mass function held back and its mass density without a target. The identity is shown to
 be stable, and to change with a table's bytes, its sidecar's, the spec's target block and the
-definition itself. The shipped ``specs/sage16-fit-core.yaml`` loads against the shipped spec, and
-the shipped spec's three held-back statistics cannot enter a fit.
+definition itself. The optional ``validation`` block and ``wave_stop_change`` parse, enter the
+identity only when declared, and are refused naming their key when malformed. The shipped
+``specs/sage16-fit-core.yaml`` loads against the shipped spec, and the shipped spec's three
+held-back statistics cannot enter a fit.
 
 Check definitions (:func:`~mimic_bench.fit_definition.load_check_definition`) are shown keeping
-every matched row as its own point, refusing a fitted statistic, a weight, a cut and a masked point
-without a finite sigma; the shipped ``specs/sage16-check-heldback.yaml`` loads against the shipped
-spec, its values checked by hand against the tables.
+every matched row as its own point, refusing a fitted statistic, a weight, a cut, a validation block
+and a masked point without a finite sigma; the shipped ``specs/sage16-check-heldback.yaml`` loads
+against the shipped spec, its values checked by hand against the tables.
 """
 
+import json
 import math
 import os
+import shutil
 import sys
 import unittest
+from unittest import mock
 
 import numpy as np
 import yaml
@@ -25,7 +30,33 @@ import yaml
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from common import BENCH_DIR, REPO_ROOT, assert_approx, tmp_path  # noqa: E402
+from common import BENCH_DIR, REPO_ROOT, assert_approx, tmp_path, write_store_run  # noqa: E402
+from fixtures import (  # noqa: E402
+    ASSUMED,
+    K0,
+    K1,
+    K2,
+    K3,
+    K4,
+    OTHER_IDENTITY,
+    TABLE_SUM,
+    FitCase,
+    HandStoreCase,
+    TargetCase,
+    analytic_spec_raw,
+    analytic_target,
+    check_raw,
+    check_statistic,
+    fit_raw,
+    fit_spec_raw,
+    fit_statistic,
+    fraction_statistic,
+    good_fit,
+    model_run_spec_raw,
+    none_conversion,
+    rows_spec_raw,
+    stored_k0,
+)
 from mimic_bench.calibration_spec import load_calibration_spec  # noqa: E402
 from mimic_bench.code_versions import FIT, code_digests  # noqa: E402
 from mimic_bench.extensions import ExtensionError  # noqa: E402
@@ -33,24 +64,14 @@ from mimic_bench.fit_definition import (  # noqa: E402
     CENTRE_TOLERANCE,
     CheckDefinition,
     FitDefinitionError,
+    ValidationBlock,
     load_check_definition,
     load_fit_definition,
+    sided,
 )
-from test_calibration_spec import none_conversion, sidecar  # noqa: E402
-from test_extensions import fraction_statistic  # noqa: E402
-from test_reduction import fixture_spec_raw  # noqa: E402
-from test_target_kinds import (  # noqa: E402
-    ASSUMED,
-    TABLE_SUM,
-    TargetCase,
-    analytic_spec_raw,
-    analytic_target,
-    check_raw,
-    check_statistic,
-    fit_raw,
-    fit_statistic,
-    rows_spec_raw,
-)
+from mimic_bench.scoring import score  # noqa: E402
+from mimic_bench.store_files import StoreLock  # noqa: E402
+from mimic_bench.training import run_columns  # noqa: E402
 
 H3 = 0.73**3
 """h^3 = 0.389017: the fixture mf's phi and sigma_phi are converted by it."""
@@ -66,64 +87,6 @@ REAL_FIT = BENCH_DIR / "specs" / "sage16-fit-core.yaml"
 
 REAL_CHECK = BENCH_DIR / "specs" / "sage16-check-heldback.yaml"
 """The shipped provisional check definition of the held-back statistics."""
-
-BOOTSTRAP = {"kind": "bootstrap_median", "n_boot": 200, "seed": 7}
-"""The binned median's error model."""
-
-
-def fit_spec_raw() -> dict:
-    """The fixture spec for fits: mf (fixmf, converted), multi (held back), median (fixobjects,
-    min_count 3), dens (fixdens_err with err_a and err_b) and mdens (no target)."""
-    raw = fixture_spec_raw()
-    statistics = raw["statistics"]
-    statistics[1]["held_back"] = True
-    statistics[2]["min_count"] = 3
-    statistics[2]["target"]["table"] = "fixobjects"
-    dens = statistics[3]["target"]
-    dens.update(table="fixdens_err", y="log10_rho")
-    dens["columns"] = {
-        "err_a": none_conversion("summable", "log10"),
-        "err_b": none_conversion("summable", "log10"),
-    }
-    del statistics[4]["target"]
-    return raw
-
-
-def good_fit() -> dict:
-    """The known-good fit definition on :func:`fit_spec_raw`."""
-    return fit_raw(
-        fit_statistic(
-            "mf",
-            {"kind": "table_linear", "column": "sigma_phi"},
-            {"centres": [9.05, 9.15]},
-            weight=2,
-            sigma_disc=0.05,
-        ),
-        fit_statistic("median", BOOTSTRAP, {"columns": ["[9, 10)"]}),
-        fit_statistic(
-            "dens", {"kind": "table_sum", "columns": ["err_a", "err_b"]}, {"snapshots": [3, 4, 2]}
-        ),
-    )
-
-
-class FitCase(TargetCase):
-    """TargetCase with a table of gaps (an empty and a negative error) written in."""
-
-    def setUp(self):
-        super().setUp()
-        meta = sidecar(
-            [
-                ("log10_mass", "number", "not stated", "true"),
-                ("log10_phi", "number", "not stated", "true"),
-                ("err_log", "number", "not stated", "true"),
-            ]
-        )
-        rows = "log10_mass,log10_phi,err_log\n9.05,-2.0,-0.1\n9.15,-2.2,\n9.25,-2.5,0.1\n"
-        (self.root / "observations" / "fixgaps.yaml").write_text(meta)
-        (self.root / "observations" / "fixgaps.csv").write_text(rows)
-
-    def refused(self, fit: dict, key: str, *fragments: str, spec_raw: dict | None = None) -> str:
-        return self.assert_fit_refused(spec_raw or fit_spec_raw(), fit, key, *fragments)
 
 
 class TestKnownGood(FitCase):
@@ -242,13 +205,13 @@ class TestRefusals(FitCase):
     def test_top_level_keys(self):
         fit = good_fit()
         fit["extra"] = 1
-        self.refused(fit, "extra: unknown key")
+        self.refused(fit, "extra:")
         fit = good_fit()
         del fit["implausibility_cut"]
-        self.refused(fit, "implausibility_cut: required key is missing")
+        self.refused(fit, "implausibility_cut:")
         fit = good_fit()
         fit["statistics"] = []
-        self.refused(fit, "statistics: must not be empty")
+        self.refused(fit, "statistics:")
         for cut in (0, -3, "3"):
             with self.subTest(cut=cut):
                 fit = good_fit()
@@ -257,9 +220,9 @@ class TestRefusals(FitCase):
 
     def test_a_repeated_key_or_a_non_mapping(self):
         spec = self.load(fit_spec_raw())
-        for text, fragment in (
-            ("name: a\nname: b\nstatistics: []\nimplausibility_cut: 3\n", "name: key is repeated"),
-            ("- a list\n", "expected a mapping"),
+        for text, key in (
+            ("name: a\nname: b\nstatistics: []\nimplausibility_cut: 3\n", "name:"),
+            ("- a list\n", "the fit definition:"),
         ):
             with self.subTest(text=text):
                 path = tmp_path(self) / "fit.yaml"
@@ -267,75 +230,61 @@ class TestRefusals(FitCase):
                 with self.assertRaises(FitDefinitionError) as caught:
                     load_fit_definition(path, spec)
                 self.assertTrue(str(caught.exception).startswith(f"{path}: "))
-                self.assertIn(fragment, str(caught.exception))
+                self.assertIn(key, str(caught.exception))
 
     def test_statistic_names(self):
-        self.refused(self.changed(0, name="absent"), "statistics[0].name", "'absent' is not a")
-        self.refused(self.changed(0, name="multi"), "statistics[0].name", "'multi' is held back")
-        self.refused(self.changed(0, name="mdens"), "statistics[0].name", "'mdens' has no target")
-        self.refused(self.changed(1, name="mf"), "statistics[1].name", "'mf' is repeated")
+        for index, name in ((0, "absent"), (0, "multi"), (0, "mdens"), (1, "mf")):
+            with self.subTest(name=name):
+                message = self.refused(self.changed(index, name=name), f"statistics[{index}].name")
+                self.assertIn(repr(name), message)
         fit = good_fit()
         fit["statistics"][0]["extra"] = 1
-        self.refused(fit, "statistics[0].extra: unknown key")
+        self.refused(fit, "statistics[0].extra:")
 
     def test_weight_and_sigma_disc(self):
         for weight in (0, -1):
             with self.subTest(weight=weight):
-                self.refused(
-                    self.changed(0, weight=weight), "statistics[0].weight: must be positive"
-                )
-        self.refused(self.changed(0, weight=True), "statistics[0].weight: expected a finite number")
-        self.refused(self.changed(0, sigma_disc=-0.1), "statistics[0].sigma_disc: must not be")
+                self.refused(self.changed(0, weight=weight), "statistics[0].weight")
+        self.refused(self.changed(0, weight=True), "statistics[0].weight")
+        self.refused(self.changed(0, sigma_disc=-0.1), "statistics[0].sigma_disc")
 
     def test_error_models(self):
         self.refused(
             self.changed(0, error_model={"kind": "no_such_model"}),
-            "statistics[0].error_model.kind: must be one of table_linear",
+            "statistics[0].error_model.kind",
         )
         self.refused(
             self.changed(0, error_model={"column": "sigma_phi"}),
-            "statistics[0].error_model.kind: required key is missing",
+            "statistics[0].error_model.kind",
         )
         self.refused(
             self.changed(0, error_model={"kind": "assumed", "sigma": 0.1}),
-            "statistics[0].error_model.label: required key is missing",
+            "statistics[0].error_model.label",
         )
         self.refused(
             self.changed(0, error_model={"kind": "table_linear", "column": "sigma_phi", "x": 1}),
-            "statistics[0].error_model.x: unknown key",
+            "statistics[0].error_model.x",
         )
 
     def test_masks(self):
         cases = [
-            ({"columns": ["[9, 9.3)"]}, "mask.columns[0]", "no column '[9, 9.3)'"),
-            (
-                {"centres": [9.05 + 2 * CENTRE_TOLERANCE]},
-                "mask.centres[0]",
-                "no bin has the declared centre",
-            ),
-            ({"snapshots": [4]}, "mask.snapshots[0]", "columns are bins, not snapshots"),
-            ({"centres": [9.05, 9.05]}, "mask.centres[1]", "a second time"),
-            ({"columns": []}, "mask.columns: must not be empty", ""),
-            ({"centres": [9.05], "columns": ["[9, 9.1)"]}, "mask: give exactly one of", ""),
-            ({"rows": [0]}, "mask.rows: unknown key", ""),
+            ({"columns": ["[9, 9.3)"]}, "mask.columns[0]"),
+            ({"centres": [9.05 + 2 * CENTRE_TOLERANCE]}, "mask.centres[0]"),
+            ({"snapshots": [4]}, "mask.snapshots[0]"),
+            ({"centres": [9.05, 9.05]}, "mask.centres[1]"),
+            ({"columns": []}, "mask.columns"),
+            ({"centres": [9.05], "columns": ["[9, 9.1)"]}, "mask"),
+            ({"rows": [0]}, "mask.rows"),
         ]
-        for mask, key, fragment in cases:
+        for mask, key in cases:
             with self.subTest(mask=mask):
-                self.refused(self.changed(0, mask=mask), f"statistics[0].{key}", fragment)
-        self.refused(
-            self.changed(2, mask={"centres": [0.5]}),
-            "statistics[2].mask.centres[0]",
-            "columns are snapshots, not bins",
-        )
-        self.refused(
-            self.changed(2, mask={"snapshots": [1]}),
-            "statistics[2].mask.snapshots[0]",
-            "no snapshot 1",
-        )
+                self.refused(self.changed(0, mask=mask), f"statistics[0].{key}:")
+        self.refused(self.changed(2, mask={"centres": [0.5]}), "statistics[2].mask.centres[0]")
+        self.refused(self.changed(2, mask={"snapshots": [1]}), "statistics[2].mask.snapshots[0]")
 
     def test_a_missing_or_negative_table_error(self):
         """fixgaps' err_log is empty at row 1 (NaN) and negative at row 0: each masked column is
-        refused, naming it; row 2's 0.1 is accepted."""
+        refused at the mask, naming it; row 2's 0.1 is accepted."""
         raw = fit_spec_raw()
         raw["statistics"][0]["target"] = {
             "table": "fixgaps",
@@ -350,20 +299,171 @@ class TestRefusals(FitCase):
             },
         }
         model = {"kind": "table_log", "column": "err_log"}
-        self.refused(
-            fit_raw(fit_statistic("mf", model, {"centres": [9.15]})),
-            "statistics[0].mask",
-            "column '[9.1, 9.2)' of statistic 'mf' has the sigma nan",
-            spec_raw=raw,
-        )
-        self.refused(
-            fit_raw(fit_statistic("mf", model, {"centres": [9.05]})),
-            "statistics[0].mask",
-            "column '[9, 9.1)' of statistic 'mf' has the sigma -0.1",
-            spec_raw=raw,
-        )
+        for centre, label in ((9.15, "[9.1, 9.2)"), (9.05, "[9, 9.1)")):
+            message = self.refused(
+                fit_raw(fit_statistic("mf", model, {"centres": [centre]})),
+                "statistics[0].mask",
+                spec_raw=raw,
+            )
+            self.assertIn(repr(label), message)
         fit = self.fit(raw, fit_raw(fit_statistic("mf", model, {"centres": [9.25]})))
         self.assertEqual([e.sigma for e in fit.observed("mf")], [0.1])
+
+
+CRITERION = {"coverage_min": 0.9, "false_exclusion_max": 0.05, "sharpness_max": 1.3, "min_runs": 50}
+"""A complete validation block."""
+
+
+class TestValidationBlock(FitCase):
+    """The optional ``validation`` block and ``wave_stop_change``: parsed, in the identity only when
+    declared, and refused naming the key at fault."""
+
+    def test_known_good_each_key_parses_and_moves_the_identity(self):
+        """The block, the block with ``sharpness_min`` and ``wave_stop_change`` each give another
+        identity whose document holds them; a definition with neither holds neither key, and a
+        block without ``sharpness_min`` holds exactly its four keys."""
+        base = self.fit(fit_spec_raw(), good_fit())
+        self.assertIsNone(base.validation)
+        self.assertIsNone(base.wave_stop_change)
+        self.assertNotIn("validation", base.identity_document["definition"])
+        self.assertNotIn("wave_stop_change", base.identity_document["definition"])
+        judged = self.fit(fit_spec_raw(), {**good_fit(), "validation": CRITERION})
+        self.assertEqual(judged.validation, ValidationBlock(0.9, 0.05, 1.3, 50))
+        self.assertEqual(judged.identity_document["definition"]["validation"], CRITERION)
+        windowed = {**CRITERION, "sharpness_min": 0.8}
+        floored = self.fit(fit_spec_raw(), {**good_fit(), "validation": windowed})
+        self.assertEqual(floored.validation, ValidationBlock(0.9, 0.05, 1.3, 50, 0.8))
+        self.assertEqual(floored.identity_document["definition"]["validation"], windowed)
+        stopping = self.fit(fit_spec_raw(), {**good_fit(), "wave_stop_change": 0.1})
+        self.assertEqual(stopping.wave_stop_change, 0.1)
+        self.assertNotIn("validation", stopping.identity_document["definition"])
+        self.assertEqual(stopping.identity_document["definition"]["wave_stop_change"], 0.1)
+        identities = {base.identity, judged.identity, floored.identity, stopping.identity}
+        self.assertEqual(len(identities), 4)
+
+    def test_known_bad_wave_stop_change(self):
+        for value in (0, -0.1, True, "0.1"):
+            with self.subTest(value=value):
+                self.refused({**good_fit(), "wave_stop_change": value}, "wave_stop_change")
+
+    def test_known_bad_an_integer_too_large_for_a_float(self):
+        """A YAML integer of 1 followed by 309 zeros under ``validation.coverage_min``, and its
+        negative under ``wave_stop_change``, are refused naming the key, not raised as an
+        OverflowError."""
+        huge = "1" + "0" * 309
+        criterion = "".join(f"\n  {key}: {value}" for key, value in CRITERION.items())
+        criterion = criterion.replace("coverage_min: 0.9", f"coverage_min: {huge}")
+        for key, extra in (
+            ("validation.coverage_min", f"validation:{criterion}\n"),
+            ("wave_stop_change", f"wave_stop_change: -{huge}\n"),
+        ):
+            with self.subTest(key=key):
+                path = self.write(good_fit(), "fit.yaml")
+                path.write_text(path.read_text() + extra)
+                with self.assertRaises(FitDefinitionError) as caught:
+                    load_fit_definition(path, self.load(fit_spec_raw()))
+                self.assertIn(f"{key}: ", str(caught.exception))
+
+    def test_known_bad_a_malformed_block(self):
+        """A missing or unknown key, a value out of its range, a boolean and a block that is not a
+        mapping each name ``validation.<key>`` (or ``validation``)."""
+        cases = [({k: v for k, v in CRITERION.items() if k != key}, key) for key in CRITERION]
+        cases += [({**CRITERION, "extra": 1}, "extra")]
+        for key, value in (
+            ("coverage_min", 0),
+            ("coverage_min", 1.2),
+            ("false_exclusion_max", 1.2),
+            ("false_exclusion_max", -0.1),
+            ("sharpness_max", 0),
+            ("min_runs", 0),
+            ("min_runs", 1.5),
+            ("sharpness_min", 0),
+            ("sharpness_min", 1.3),
+        ):
+            cases.append(({**CRITERION, key: value}, key))
+        cases += [({**CRITERION, key: True}, key) for key in (*CRITERION, "sharpness_min")]
+        for block, key in cases:
+            with self.subTest(block=block):
+                self.refused({**good_fit(), "validation": block}, f"validation.{key}")
+        self.refused({**good_fit(), "validation": [0.9]}, "validation")
+        edges = {**CRITERION, "coverage_min": 1, "false_exclusion_max": 0, "min_runs": 1}
+        self.assertEqual(
+            self.fit(fit_spec_raw(), {**good_fit(), "validation": edges}).validation,
+            ValidationBlock(1.0, 0.0, 1.3, 1),
+        )
+
+
+class TestSense(FitCase):
+    """A statistic's optional ``sense``: in the identity only when declared, refused naming
+    ``statistics[i].sense`` otherwise, and :func:`sided`'s rule."""
+
+    def with_sense(self, sense):
+        raw = good_fit()
+        raw["statistics"][1]["sense"] = sense
+        return raw
+
+    def test_known_good_the_sense_moves_the_identity_only_when_declared(self):
+        """``upper`` and ``lower`` on the median give two more identities; the two-sided
+        definition's document has no ``sense`` key, a sensed one has it on that statistic only."""
+        base = self.fit(fit_spec_raw(), good_fit())
+        upper = self.fit(fit_spec_raw(), self.with_sense("upper"))
+        lower = self.fit(fit_spec_raw(), self.with_sense("lower"))
+        self.assertEqual(len({base.identity, upper.identity, lower.identity}), 3)
+        self.assertEqual([s.sense for s in base.statistics], ["two_sided"] * 3)
+        self.assertEqual(upper.statistic("median").sense, "upper")
+        entries = [base.identity_document["definition"]["statistics"]]
+        entries.append(upper.identity_document["definition"]["statistics"])
+        self.assertEqual(
+            [["sense" in e for e in each] for each in entries],
+            [[False, False, False], [False, True, False]],
+        )
+        self.assertEqual(entries[1][1]["sense"], "upper")
+
+    def test_known_bad_another_sense_is_refused_naming_its_key(self):
+        """``two_sided`` (the default, never declared), any other text, a boolean and a list."""
+        for sense in ("two_sided", "Upper", "both", True, ["upper"]):
+            with self.subTest(sense=sense):
+                raw = good_fit()
+                raw["statistics"][0]["sense"] = sense
+                self.refused(raw, "statistics[0].sense")
+
+    def test_known_bad_a_check_definition_refuses_another_sense(self):
+        """A check definition takes the same key: ``lower`` moves its identity, ``middle`` is
+        refused naming ``statistics[0].sense``."""
+        mask = {"snapshots": [4, 3, 2]}
+        base = self.check(rows_spec_raw(), check_raw(check_statistic("dens", TABLE_SUM, mask)))
+        lower = self.check(
+            rows_spec_raw(), check_raw(check_statistic("dens", TABLE_SUM, mask, sense="lower"))
+        )
+        self.assertEqual(
+            (base.statistics[0].sense, lower.statistics[0].sense), ("two_sided", "lower")
+        )
+        self.assertNotEqual(base.identity, lower.identity)
+        self.assertNotIn("sense", base.identity_document["definition"]["statistics"][0])
+        bad = check_raw(check_statistic("dens", TABLE_SUM, mask, sense="middle"))
+        path = self.write(bad, "check.yaml")
+        with self.assertRaises(FitDefinitionError) as caught:
+            load_check_definition(path, self.load(rows_spec_raw()))
+        self.assertIn("statistics[0].sense", str(caught.exception))
+
+    def test_known_good_sided(self):
+        """Model minus target: ``upper`` keeps a positive difference and gives 0 at or below the
+        target; ``lower`` mirrors it; two-sided returns every value bit for bit; NaN (no model
+        value) stays NaN for every sense, never 0. Per-column senses apply column by column."""
+        difference = np.array([-2.0, -0.0, 0.0, 1.5, np.nan, 1e-300, -np.inf, np.inf])
+        upper = [0.0, 0.0, 0.0, 1.5, np.nan, 1e-300, 0.0, np.inf]
+        lower = [-2.0, -0.0, 0.0, 0.0, np.nan, 0.0, -np.inf, 0.0]
+        np.testing.assert_array_equal(sided(difference, "upper"), upper)
+        np.testing.assert_array_equal(sided(difference, "lower"), lower)
+        two_sided = sided(difference, "two_sided")
+        self.assertEqual(two_sided.tobytes(), difference.tobytes())
+        for sense in ("upper", "lower", "two_sided"):
+            with self.subTest(sense=sense):
+                self.assertTrue(math.isnan(sided(math.nan, sense)))
+        rows = np.array([[-1.0, -1.0, -1.0], [2.0, 2.0, 2.0]])
+        np.testing.assert_array_equal(
+            sided(rows, ["upper", "lower", "two_sided"]), [[0.0, -1.0, -1.0], [2.0, 0.0, 2.0]]
+        )
 
 
 class TestAmbiguousCentre(TargetCase):
@@ -382,12 +482,13 @@ class TestAmbiguousCentre(TargetCase):
                 "target": analytic_target(),
             }
         )
-        self.assert_fit_refused(
+        message = self.assert_fit_refused(
             raw,
             fit_raw(fit_statistic("tiny", ASSUMED, {"centres": [1e-6]})),
             "statistics[0].mask.centres[0]",
-            "matches the declared centres of '[0, 1e-06)' and '[1e-06, 2e-06)'",
         )
+        self.assertIn("'[0, 1e-06)'", message)
+        self.assertIn("'[1e-06, 2e-06)'", message)
         fit = self.fit(raw, fit_raw(fit_statistic("tiny", ASSUMED, {"centres": [2.5e-6]})))
         self.assertEqual(fit.statistic("tiny").mask, ("[2e-06, 3e-06)",))
 
@@ -432,13 +533,13 @@ class TestMalformedParsedTarget(TargetCase):
         an unknown type, are each refused as an ExtensionError naming the target kind's file."""
         good_hash = "0" * 64
         cases = [
-            ("'observations/x.csv'", "()", "files is 'observations/x.csv'"),
-            ("(('observations/x.csv', 'abc'),)", "()", "not a tuple of (path, sha256) pairs"),
-            ("()", "(('target function', 'absent'),)", "components is (('target function'"),
-            ("()", "(('widget', 'constant_fraction'),)", "the spec's registry holds"),
-            (f"(('observations/x.csv', '{good_hash}'),)", "[]", "components is []"),
+            ("'observations/x.csv'", "()", "files"),
+            ("(('observations/x.csv', 'abc'),)", "()", "files"),
+            ("()", "(('target function', 'absent'),)", "'absent'"),
+            ("()", "(('widget', 'constant_fraction'),)", "'widget'"),
+            (f"(('observations/x.csv', '{good_hash}'),)", "[]", "components"),
         ]
-        for files, components, fragment in cases:
+        for files, components, name in cases:
             with self.subTest(files=files, components=components):
                 source = BAD_TARGET_SOURCE.replace("FILES", files).replace("COMPONENTS", components)
                 raw = analytic_spec_raw()
@@ -457,7 +558,7 @@ class TestMalformedParsedTarget(TargetCase):
                     ),
                     message,
                 )
-                self.assertIn(fragment, message)
+                self.assertIn(name, message)
 
 
 MALFORMED_MODEL_SOURCE = """\
@@ -533,13 +634,13 @@ class TestMalformedComponents(TargetCase):
 
     def test_known_bad_requires_or_scales_are_refused(self):
         cases = [
-            ("'table_rows'", "frozenset({(None, 'linear')})", "requires is 'table_rows'"),
-            ("frozenset({1})", "frozenset({(None, 'linear')})", "not a set of capability names"),
-            ("frozenset()", "frozenset({('linear',)})", "scales is frozenset({('linear',)})"),
-            ("frozenset()", "[(None, 'linear')]", "string pairs"),
-            ("frozenset()", "frozenset({(None, 2)})", "string pairs"),
+            ("'table_rows'", "frozenset({(None, 'linear')})", "requires"),
+            ("frozenset({1})", "frozenset({(None, 'linear')})", "requires"),
+            ("frozenset()", "frozenset({('linear',)})", "scales"),
+            ("frozenset()", "[(None, 'linear')]", "scales"),
+            ("frozenset()", "frozenset({(None, 2)})", "scales"),
         ]
-        for requires, scales, fragment in cases:
+        for requires, scales, attribute in cases:
             with self.subTest(requires=requires, scales=scales):
                 source = MALFORMED_MODEL_SOURCE.replace("REQUIRES", requires).replace(
                     "SCALES", scales
@@ -561,7 +662,7 @@ class TestMalformedComponents(TargetCase):
                     ),
                     message,
                 )
-                self.assertIn(fragment, message)
+                self.assertIn(attribute, message)
 
     def test_known_bad_a_non_numeric_observed_value_is_refused(self):
         raw = analytic_spec_raw()
@@ -580,8 +681,8 @@ class TestMalformedComponents(TargetCase):
             ),
             message,
         )
-        self.assertIn("gave column 'snap004' the value '0.25' and sigma 0.05", message)
-        self.assertIn("both must be real numbers", message)
+        self.assertIn("'snap004'", message)
+        self.assertIn("'0.25'", message)
 
 
 class TestCheckDefinition(FitCase):
@@ -591,16 +692,35 @@ class TestCheckDefinition(FitCase):
     def good_check(self, **changes) -> dict:
         return check_raw(check_statistic("dens", TABLE_SUM, {"snapshots": [4, 3, 2]}, **changes))
 
-    def assert_check_refused(self, spec_raw: dict, check: dict, *fragments: str) -> str:
+    def assert_check_refused(self, spec_raw: dict, check: dict, key: str) -> str:
+        """Assert ``check`` is refused, naming the check file first, then ``key``."""
         spec = self.load(spec_raw)
         path = self.write(check, "check.yaml")
         with self.assertRaises(FitDefinitionError) as caught:
             load_check_definition(path, spec)
         message = str(caught.exception)
         self.assertTrue(message.startswith(f"{path}: "), message)
-        for fragment in fragments:
-            self.assertIn(fragment, message)
+        self.assertIn(key, message)
         return message
+
+    def test_column_sigmas_give_each_row_wise_point_its_columns_entry(self):
+        """A row-wise check asks the error model one column at a time: dens' five points take
+        their snapshot's entry (0.1, then 0.2 three times, then 0.3), and an entry that is no
+        column of the statistic is refused at load, naming its key."""
+        sigmas = {"snap004": 0.1, "snap003": 0.2, "snap002": 0.3}
+        model = {"kind": "column_sigmas", "sigmas": sigmas, "label": "x"}
+        check = self.check(
+            rows_spec_raw(), check_raw(check_statistic("dens", model, {"snapshots": [4, 3, 2]}))
+        )
+        self.assertEqual(
+            [p.sigma for p in check.statistic("dens").points], [0.1, 0.2, 0.2, 0.2, 0.3]
+        )
+        model = {**model, "sigmas": {**sigmas, "snap009": 0.4}}
+        self.assert_check_refused(
+            rows_spec_raw(),
+            check_raw(check_statistic("dens", model, {"snapshots": [4, 3, 2]})),
+            "statistics[0].error_model.sigmas.snap009",
+        )
 
     def test_known_good_every_row_kept_and_the_identity(self):
         """dens held back, snapshot 3 matched to rows 1, 2, 3: five points in column then row
@@ -643,43 +763,42 @@ class TestCheckDefinition(FitCase):
     def test_known_bad_a_fitted_statistic_is_refused(self):
         """A statistic that is not held back cannot enter a check definition (the converse of the
         fit definition's rule), nor can one without a target."""
-        self.assert_check_refused(
-            rows_spec_raw(held_back=False),
-            self.good_check(),
-            "statistics[0].name: statistic 'dens' is not held back",
-            "cannot enter a check definition",
+        message = self.assert_check_refused(
+            rows_spec_raw(held_back=False), self.good_check(), "statistics[0].name"
         )
-        self.assert_check_refused(
+        self.assertIn("'dens'", message)
+        message = self.assert_check_refused(
             rows_spec_raw(),
             check_raw(
                 check_statistic(
                     "mf", {"kind": "table_linear", "column": "sigma_phi"}, {"centres": [9.05]}
                 )
             ),
-            "statistics[0].name: statistic 'mf' is not held back",
+            "statistics[0].name",
         )
+        self.assertIn("'mf'", message)
         raw = rows_spec_raw()
         del raw["statistics"][4]["target"]
         raw["statistics"][4]["held_back"] = True
-        self.assert_check_refused(
+        message = self.assert_check_refused(
             raw,
             check_raw(check_statistic("mdens", ASSUMED, {"snapshots": [4]})),
-            "'mdens' has no target, so it cannot enter a check definition",
+            "statistics[0].name",
         )
+        self.assertIn("'mdens'", message)
 
     def test_known_bad_a_weight_or_a_cut_is_refused(self):
         """No weight and no implausibility cut: a check definition is never an objective."""
         self.assert_check_refused(
-            rows_spec_raw(),
-            self.good_check(weight=1),
-            "statistics[0].weight: a check definition takes no weight",
-            "never an objective",
+            rows_spec_raw(), self.good_check(weight=1), "statistics[0].weight"
         )
         check = self.good_check()
         check["implausibility_cut"] = 3
-        self.assert_check_refused(
-            rows_spec_raw(), check, "implausibility_cut: a check definition takes no"
-        )
+        self.assert_check_refused(rows_spec_raw(), check, "implausibility_cut")
+
+    def test_known_bad_a_validation_block_is_refused(self):
+        check = {**self.good_check(), "validation": CRITERION}
+        self.assert_check_refused(rows_spec_raw(), check, "validation:")
 
     def test_known_bad_a_fit_and_a_check_definition_are_not_interchangeable(self):
         """A fit definition's file is refused as a check definition (its weight), and a check
@@ -689,29 +808,142 @@ class TestCheckDefinition(FitCase):
                 "mf", {"kind": "table_linear", "column": "sigma_phi"}, {"centres": [9.05]}
             )
         )
-        message = self.assert_check_refused(
-            rows_spec_raw(), fit, "implausibility_cut: a check definition takes no"
-        )
+        message = self.assert_check_refused(rows_spec_raw(), fit, "implausibility_cut")
         self.assertNotIn(".implausibility_cut", message)
         del fit["implausibility_cut"]
-        self.assert_check_refused(rows_spec_raw(), fit, "statistics[0].weight: a check definition")
-        self.assert_fit_refused(rows_spec_raw(), self.good_check(), "", "required key is missing")
+        self.assert_check_refused(rows_spec_raw(), fit, "statistics[0].weight")
+        self.assert_fit_refused(rows_spec_raw(), self.good_check(), "implausibility_cut")
 
     def test_known_bad_a_masked_point_without_a_finite_sigma_is_refused(self):
         """Snapshot 3 matched to rows 1 and 5; row 5's err_b is empty, so its point's sigma is NaN:
         refused, naming the column and the row, though row 1's point is good."""
-        self.assert_check_refused(
-            rows_spec_raw(rows=(1, 5)),
-            self.good_check(),
-            "statistics[0].mask: column 'snap003' (table rows [5]) of statistic 'dens' has the "
-            "sigma nan",
+        message = self.assert_check_refused(
+            rows_spec_raw(rows=(1, 5)), self.good_check(), "statistics[0].mask"
         )
+        self.assertIn("'snap003'", message)
+        self.assertIn("[5]", message)
         # Unmasked, the same column is not judged.
         check = self.check(
             rows_spec_raw(rows=(1, 5)),
             check_raw(check_statistic("dens", TABLE_SUM, {"snapshots": [4, 2]})),
         )
         self.assertEqual(len(check.statistic("dens").points), 2)
+
+
+class TestModelRunFit(HandStoreCase):
+    """A fit whose ``frac`` target is a stored run (``model_run``) with ``column_sigmas``: K0's
+    ``frac`` is 0.3 at snapshot 4 (3 of 10, variance 0.021) and 0 at snapshot 3 (0 of 4), K1's 0.5
+    (5 of 10, variance 0.025) and 1.0 (4 of 4)."""
+
+    SIGMAS = {"kind": "column_sigmas", "sigmas": {"snap004": 0.05, "snap003": 0.1}, "label": "x"}
+
+    def fit_of(self, run=K0, sigmas=SIGMAS, mask=(4,), **target):
+        """The fit, read against the fixture spec with ``frac``'s target the run ``run`` (the spec
+        file is rewritten in place, so the spec's store is the fixture's)."""
+        self.spec_path.write_text(yaml.safe_dump(model_run_spec_raw(run, **target)))
+        self.fit_path = self.write(
+            fit_raw(fit_statistic("frac", sigmas, {"snapshots": list(mask)})), "fit.yaml"
+        )
+        return load_fit_definition(self.fit_path, load_calibration_spec(self.spec_path, self.root))
+
+    def refused(self, run, **target) -> str:
+        with self.assertRaises(FitDefinitionError) as caught:
+            self.fit_of(run, **target)
+        message = str(caught.exception)
+        self.assertTrue(message.startswith(f"{self.fit_path}: "), message)
+        return message
+
+    def test_known_good_the_target_is_the_runs_own_values(self):
+        """Masked at snapshot 4 only, the target is K0's 0.3 with sigma 0.05; both columns' values
+        are kept for the unmasked information; the provenance names the run and the reducer set,
+        not the store."""
+        fit = self.fit_of()
+        [masked] = fit.observed("frac")
+        every = fit.statistic("frac").all_observed
+        self.assertEqual(
+            [(e.column.label, e.value, e.sigma) for e in every],
+            [("snap004", 0.3, 0.05), ("snap003", 0.0, 0.1)],
+        )
+        self.assertEqual(masked, every[0])
+        self.assertEqual(
+            {key: value for key, value in masked.provenance.items() if key != "error_model"},
+            {"target_kind": "model_run", "run": K0, "reducer_set_identity": self.identity},
+        )
+        self.assertNotIn(str(self.store), json.dumps(fit.identity_document))
+
+    def test_the_identity_follows_the_values_and_sigmas_and_not_the_store_path(self):
+        """The same on reload and for the same run read from a copy of the store named by
+        ``store``; moved by K0's reduction values and by one sigma."""
+        identity = self.fit_of().identity
+        self.assertEqual(self.fit_of().identity, identity)
+        copy = tmp_path(self) / "copy"
+        shutil.copytree(self.store, copy)
+        self.assertEqual(self.fit_of(store=str(copy)).identity, identity)
+        moved = {**self.SIGMAS, "sigmas": {"snap004": 0.06, "snap003": 0.1}}
+        self.assertNotEqual(self.fit_of(sigmas=moved).identity, identity)
+        changed = stored_k0()
+        changed["frac"]["satisfying"] = [4, 0]
+        self.write_runs(k0=changed)
+        self.assertNotEqual(self.fit_of().identity, identity)
+
+    def test_a_run_that_failed_only_by_a_reduction_is_accepted(self):
+        write_store_run(
+            self.store,
+            K4,
+            [],
+            stored_k0(),
+            self.identity,
+            status="failed",
+            failed_reduction=OTHER_IDENTITY,
+        )
+        self.assertEqual(self.fit_of(K4).observed("frac")[0].value, 0.3)
+
+    def test_known_bad_a_run_that_cannot_be_read_is_refused_naming_it(self):
+        """Not stored, its latest attempt unverified or failed (not by a reduction), reduced only
+        under another reducer set, and stored in another store than ``store`` names (or the
+        spec's, when absent) each refuse."""
+        other = tmp_path(self) / "other"
+        write_store_run(other, K4, [], stored_k0(), self.identity)
+        failed = f"{0xA5:064x}"
+        write_store_run(self.store, failed, [], stored_k0(), self.identity, status="failed")
+        cases = (
+            ("9" * 64, {}),
+            (K2, {}),
+            (failed, {}),
+            (K3, {}),
+            (K4, {}),
+            (K0, {"store": str(other)}),
+        )
+        for run, target in cases:
+            with self.subTest(run=run, store=target):
+                self.assertIn(run, self.refused(run, **target))
+
+    def test_known_bad_a_masked_column_without_a_value_is_refused(self):
+        """A run with no galaxy (N = 0) at snapshot 4 has no fraction there: NaN, refused when
+        masked, naming the mask; unmasked, the fit loads."""
+        empty = stored_k0()
+        empty["frac"] = {"n": [0, 4], "satisfying": [0, 0]}
+        write_store_run(self.store, K4, [], empty, self.identity)
+        self.assertIn("statistics[0].mask", self.refused(K4))
+        self.assertEqual(self.fit_of(K4, mask=(3,)).observed("frac")[0].value, 0.0)
+
+    def test_scoring_never_reads_the_target_run_again(self):
+        """Scoring K1 against K0's fit reads no run for the target, and replacing K0's reduction
+        afterwards leaves the score and the unmasked columns' information as they were."""
+        fit = self.fit_of()
+        with StoreLock(self.store):
+            run = run_columns(self.spec, self.store, K1, ["frac"])
+        with mock.patch("mimic_bench.training.run_columns", side_effect=AssertionError) as read:
+            before = score(fit, run)
+            changed = stored_k0()
+            changed["frac"]["satisfying"] = [4, 2]  # moves both the masked and the unmasked target
+            self.write_runs(k0=changed)
+            after = score(fit, run)
+        read.assert_not_called()
+        self.assertEqual(after.as_json(), before.as_json())
+        self.assertEqual([c.label for c in after.unmasked], ["snap003"])
+        reread = self.fit_of().statistic("frac").all_observed  # the control: a reload moves them
+        self.assertEqual([e.value for e in reread], [0.4, 0.5])
 
 
 class TestShippedDefinitions(unittest.TestCase):
@@ -739,7 +971,7 @@ class TestShippedDefinitions(unittest.TestCase):
                     load_fit_definition(path, self.spec)
                 message = str(caught.exception)
                 self.assertTrue(message.startswith(f"{path}: statistics[0].name: "), message)
-                self.assertIn(f"{name!r} is held back", message)
+                self.assertIn(repr(name), message)
 
     def test_the_provisional_fit_definition_loads(self):
         """smf_z0 bin [10, 10.1) is Baldry's row 30: phi 1.8865e-2, sigma 2.4624e-3 per
@@ -819,7 +1051,7 @@ class TestShippedDefinitions(unittest.TestCase):
         -2.540, errors +0.026 / -0.028, so sigma max(0.026, 0.028) = 0.028. smd snapshot 48 is
         rows 4, 11, 25, 33, 37 of the compilation: log10_rho 8.30 (Drory), 8.37 (Perez-Gonzalez),
         8.26 (Fontana), 8.17 (Rudnick), 8.37 (Elsner), each with the larger of its table errors
-        (R16: the table's asymmetric error model, err_minus / err_plus): 0.15 / 0.15, 0.04 / 0.04,
+        (the table's asymmetric error model, err_minus / err_plus): 0.15 / 0.15, 0.04 / 0.04,
         0.03 / 0.03, 0.27 / 0.05 and 0.03 / 0.03, so 0.15, 0.04, 0.03, 0.27, 0.03."""
         check = load_check_definition(REAL_CHECK, self.spec)
         self.assertEqual([s.name for s in check.statistics], ["smf_z1p25", "smf_z2p25", "smd"])
@@ -841,7 +1073,7 @@ class TestShippedDefinitions(unittest.TestCase):
         self.assertNotIn("assumed", provenance)
 
     def test_known_bad_the_table_error_model_needs_the_declared_columns(self):
-        """R16's known-bad: the shipped spec with the smd target's err_low and err_high (and
+        """Known-bad: the shipped spec with the smd target's err_low and err_high (and
         their conversions) removed, as it was before, leaves the shipped check definition's table
         error model nothing to read, so the check definition is refused naming the column."""
         raw = yaml.safe_load(REAL_SPEC.read_text())

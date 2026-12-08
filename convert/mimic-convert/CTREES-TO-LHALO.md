@@ -2,7 +2,7 @@
 
 **Purpose**: The manual for `ctrees_to_lhalo.py`, the script that converts Consistent-Trees ASCII merger trees (`tree_*.dat` with `forests.list` and `locations.dat`) into L-Halo binary files the way sage-model's `convert_trees_to_lhalo` did, with exactly two deliberate differences. Given the particle mass sage-model was run with, the output is byte-identical to sage-model's in every field the two differences do not touch, which is a property to check by comparison rather than to assume; `Len` follows `--particle-mass`.
 
-The script is standalone. It does not use or change the other converter modules in this directory, any simulation package or any dataset; it opens its inputs read-only and writes only the output files it is asked for. It needs Python 3.12+ and `numpy` (both in `mimic_venv`), and it never starts subprocesses or worker pools: parallelism comes from running several processes over disjoint ranges of output files.
+The script is standalone. It does not use or change the other converter modules in this directory, any simulation package or any dataset; it opens its inputs read-only and writes only the output files it is asked for. It needs Python 3.12 and `numpy` (both in `mimic_venv`), and it never starts subprocesses or worker pools: parallelism comes from running several processes over disjoint ranges of output files.
 
 ## What it reproduces
 

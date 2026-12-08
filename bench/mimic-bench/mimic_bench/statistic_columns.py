@@ -2,9 +2,9 @@
 
 Each is a column transform (:class:`mimic_bench.component_contracts.ColumnTransform`) registered by
 :func:`register` under the name of the built-in statistic kind it serves
-(:mod:`mimic_bench.statistic_kinds`), which :mod:`mimic_bench.builtin_components` calls for every
-spec load. This file is not hashed into the reducer-set identity, so a change to a variance formula
-never forces a new Mimic run; it is hashed into the training identity (:mod:`mimic_bench.training`).
+(:mod:`mimic_bench.statistic_kinds`). This file is code of the training identity, not of the
+reducer-set identity (:mod:`mimic_bench.code_versions`), so a change to a variance formula never
+forces a new Mimic run.
 
 The transforms, per column (``LOG10E`` is log10(e) = 0.4342944819032518):
 
@@ -14,19 +14,18 @@ The transforms, per column (``LOG10E`` is log10(e) = 0.4342944819032518):
   (:data:`mimic_bench.component_contracts.FLOORED_COLUMNS`), an empty bin's ``y`` is ``log10(1 /
   (volume x width))``, log10 phi with the count floored at 1, the volume as passed and the width
   from the stored ``edges`` (its variance is already the count-floored one); with no volume
-  passed the empty bins stay NaN;
+  passed the empty bins stay NaN; its counts (:data:`mimic_bench.component_contracts.COUNTS`)
+  are the stored ``counts``;
 * the binned median: ``y`` = the stored median (already log10) where the bin's count is at least
   the statistic's ``min_count``, else NaN; ``variance = (MEDIAN_EFFICIENCY (p84 - p16) / 2)^2 /
   count``, the asymptotic variance of a median, the half-width of the central 68% (the stored 16th
-  and 84th percentiles, in the same log10 space) standing for the scatter, NaN where ``y`` is;
+  and 84th percentiles, in the same log10 space) standing for the scatter, NaN where ``y`` is; its
+  counts are the stored ``count``;
 * the density: ``y = log10 density`` where the stored raw sum is positive, else NaN; ``variance =
   LOG10E^2 sum_sq / sum^2``, the Poisson variance of a sum of galaxy contributions carried into
-  log10 (the ratio is free of the volume), NaN where ``y`` is.
+  log10 (the ratio is free of the volume), NaN where ``y`` is; it has no counts.
 
 The core (:mod:`mimic_bench.training`) floors every variance and counts what it floored.
-
-Usage:
-    register(registry)  # through mimic_bench.builtin_components
 """
 
 from __future__ import annotations
@@ -43,7 +42,7 @@ LOG10E = math.log10(math.e)
 
 MEDIAN_EFFICIENCY = 1.2533
 """sqrt(pi / 2) to four places: the standard error of a median is this times the scatter over
-sqrt(count) for a normal distribution (as the n03 probe used it)."""
+sqrt(count) for a normal distribution."""
 
 
 def _columns(
@@ -57,8 +56,8 @@ def _columns(
 
 
 class MassFunctionColumns:
-    """log10 phi and its Poisson variance per bin, and the empty bins floored at a count of 1
-    (see the module docstring)."""
+    """log10 phi and its Poisson variance per bin, the empty bins floored at a count of 1, and the
+    counts (see the module docstring)."""
 
     @staticmethod
     def _values(reduction: Mapping[str, Any], count: int):
@@ -95,9 +94,14 @@ class MassFunctionColumns:
             y[empty] = np.log10(1.0 / (volume * width[empty]))
         return _columns(target_columns, y, variance)
 
+    def counts(
+        self, definition: Any, reduction: Mapping[str, Any], target_columns: tuple
+    ) -> list[float]:
+        return stored_floats(reduction["counts"], len(target_columns)).tolist()
+
 
 class BinnedMedianColumns:
-    """The median and its asymptotic variance per bin (see the module docstring)."""
+    """The median and its asymptotic variance per bin, and its count (see the module docstring)."""
 
     def columns(
         self, definition: Any, reduction: Mapping[str, Any], target_columns: tuple
@@ -114,6 +118,11 @@ class BinnedMedianColumns:
             enough
         ]
         return _columns(target_columns, y, variance)
+
+    def counts(
+        self, definition: Any, reduction: Mapping[str, Any], target_columns: tuple
+    ) -> list[float]:
+        return stored_floats(reduction["count"], len(target_columns)).tolist()
 
 
 class DensityColumns:

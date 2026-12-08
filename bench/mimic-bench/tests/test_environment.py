@@ -8,6 +8,7 @@ working directory. Known-bad controls: git that is missing or fails, a package t
 threadpoolctl or a build configuration that raises: each gives ``None``, never an exception.
 """
 
+import contextlib
 import json
 import os
 import platform
@@ -26,8 +27,10 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import mimic_bench.environment as environment_module  # noqa: E402
 from common import tmp_path  # noqa: E402
 from mimic_bench import __version__  # noqa: E402
+from mimic_bench.code_versions import CODE_TABLE  # noqa: E402
 from mimic_bench.environment import (  # noqa: E402
     LIBRARIES,
+    OUTSIDE_HELPERS,
     PACKAGE_DIRECTORY,
     _compute_environment,
     _reset_cache,
@@ -164,7 +167,15 @@ class TestGitState(CacheIsolated):
         # never takes the index lock or rewrites the index.
         self.assertEqual(
             status[3:],
-            ["--no-optional-locks", "status", "--porcelain", "--untracked-files=all", "--", "."],
+            [
+                "--no-optional-locks",
+                "status",
+                "--porcelain",
+                "--untracked-files=all",
+                "--",
+                ".",
+                *(f":(top){path}" for path in OUTSIDE_HELPERS),
+            ],
         )
 
     def test_an_untracked_or_modified_file_is_a_local_change(self):
@@ -179,71 +190,162 @@ class TestGitState(CacheIsolated):
         self.assertEqual(len(calls), 1)
 
 
+class TestHelperChanges(CacheIsolated):
+    """In a temporary git repository laid out as the checkout is, an edit of any of the three
+    hashed helpers outside the package is a local change, and a clean tree is not."""
+
+    def git(self, root, *arguments):
+        subprocess.run(
+            [
+                "git",
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@example.org",
+                "-c",
+                "commit.gpgsign=false",
+                *arguments,
+            ],
+            cwd=root,
+            check=True,
+            capture_output=True,
+        )
+
+    def test_the_helpers_are_the_code_tables_files_outside_the_package(self):
+        """The list the status covers is the hashed files outside ``bench/mimic-bench/``, as
+        ``CODE_TABLE`` names them (so a mistyped or dropped path cannot change code and test
+        together)."""
+        outside = {row.path for row in CODE_TABLE if not row.path.startswith("bench/mimic-bench/")}
+        self.assertEqual(set(OUTSIDE_HELPERS), outside)
+
+    def test_an_edit_of_each_helper_outside_the_package_is_a_local_change(self):
+        root = tmp_path(self)
+        package = root / "bench" / "mimic-bench"
+        (package / "mimic_bench").mkdir(parents=True)
+        (package / "mimic_bench" / "__init__.py").write_text("")
+        for relative in OUTSIDE_HELPERS:
+            (root / relative).parent.mkdir(parents=True, exist_ok=True)
+            (root / relative).write_text("original\n")
+        try:
+            self.git(root, "init", "-q")
+            self.git(root, "add", ".")
+            self.git(root, "commit", "-q", "-m", "start")
+        except (OSError, subprocess.CalledProcessError):
+            self.skipTest("git is unavailable or cannot commit here")
+        with mock.patch.object(environment_module, "PACKAGE_DIRECTORY", package):
+            self.assertIs(_compute_environment()["bench"]["local_changes"], False)
+            for relative in OUTSIDE_HELPERS:
+                with self.subTest(helper=relative):
+                    (root / relative).write_text("edited\n")
+                    self.assertIs(_compute_environment()["bench"]["local_changes"], True)
+                    self.git(root, "checkout", "--", relative)
+            self.assertIs(_compute_environment()["bench"]["local_changes"], False)
+
+
 class TestFailingSources(CacheIsolated):
     """Known-bad: every source that fails is recorded as None, and nothing raises."""
 
-    def test_a_git_that_fails_gives_none(self):
-        failures = (
-            OSError("git not found"),
-            subprocess.CalledProcessError(128, ["git"]),
-            subprocess.TimeoutExpired(["git"], 30.0),
-            RuntimeError("anything else"),
-        )
-        for failure in failures:
-            with self.subTest(failure=type(failure).__name__):
-                with mock.patch("subprocess.run", side_effect=failure):
-                    record = _compute_environment()
-                bench = record["bench"]
-                self.assertEqual((bench["commit"], bench["local_changes"]), (None, None))
-                self.assertEqual(bench["version"], __version__)
-                json.dumps(record, allow_nan=False)
-
-    def test_an_absent_package_gives_none(self):
-        for failure in (metadata.PackageNotFoundError("absent"), RuntimeError("broken")):
-            with self.subTest(failure=type(failure).__name__):
-                with mock.patch("importlib.metadata.version", side_effect=failure):
-                    record = _compute_environment()
-                self.assertEqual(record["libraries"], dict.fromkeys(LIBRARIES))
-
-    def test_one_absent_package_leaves_the_others(self):
-        real = metadata.version
-
-        def version(name):
-            if name == "matplotlib":
-                raise metadata.PackageNotFoundError(name)
-            return real(name)
-
-        with mock.patch("importlib.metadata.version", version):
-            libraries = _compute_environment()["libraries"]
-        self.assertIsNone(libraries["matplotlib"])
-        self.assertEqual(libraries["numpy"], real("numpy"))
-
-    def test_threadpoolctl_and_build_configurations_that_fail_give_none(self):
+    def test_each_failing_source_gives_none_and_the_others_are_kept(self):
         import numpy
         import scipy
         import threadpoolctl
 
+        real_version = metadata.version
+
+        def one_absent(name):
+            if name == "matplotlib":
+                raise metadata.PackageNotFoundError(name)
+            return real_version(name)
+
+        def git_is_none(record):
+            bench = record["bench"]
+            self.assertEqual((bench["commit"], bench["local_changes"]), (None, None))
+            self.assertEqual(bench["version"], __version__)
+            json.dumps(record, allow_nan=False)
+
+        def libraries_are_none(record):
+            self.assertEqual(record["libraries"], dict.fromkeys(LIBRARIES))
+
+        def only_matplotlib_is_none(record):
+            self.assertIsNone(record["libraries"]["matplotlib"])
+            self.assertEqual(record["libraries"]["numpy"], real_version("numpy"))
+
+        def blas_lapack_is_none(record):
+            self.assertIsNone(record["blas_lapack"]["loaded"])
+            self.assertEqual(record["blas_lapack"]["built_against"], {"numpy": None, "scipy": None})
+
+        def numpy_lapack_is_none(record):
+            built = record["blas_lapack"]["built_against"]["numpy"]
+            self.assertEqual(
+                built, {"blas": {"name": "openblas", "version": "0.3"}, "lapack": None}
+            )
+
+        def loaded_is_none(record):
+            self.assertIsNone(record["blas_lapack"]["loaded"])
+
         broken = mock.Mock(side_effect=RuntimeError("unreadable"))
-        with (
-            mock.patch.object(threadpoolctl, "threadpool_info", broken),
-            mock.patch.object(numpy, "show_config", broken),
-            mock.patch.object(scipy, "show_config", broken),
-        ):
-            record = _compute_environment()
-        self.assertIsNone(record["blas_lapack"]["loaded"])
-        self.assertEqual(record["blas_lapack"]["built_against"], {"numpy": None, "scipy": None})
-
-    def test_a_build_configuration_of_another_shape_gives_none_per_api(self):
-        import numpy
-
-        shape = {"Build Dependencies": {"blas": {"name": "openblas", "version": "0.3"}}}
-        with mock.patch.object(numpy, "show_config", lambda mode: shape):
-            built = _compute_environment()["blas_lapack"]["built_against"]["numpy"]
-        self.assertEqual(built, {"blas": {"name": "openblas", "version": "0.3"}, "lapack": None})
-
-    def test_an_absent_threadpoolctl_gives_none(self):
-        with mock.patch.dict(sys.modules, {"threadpoolctl": None}):
-            self.assertIsNone(_compute_environment()["blas_lapack"]["loaded"])
+        other_shape = {"Build Dependencies": {"blas": {"name": "openblas", "version": "0.3"}}}
+        rows = {
+            "git not found": (
+                [mock.patch("subprocess.run", side_effect=OSError("git not found"))],
+                git_is_none,
+            ),
+            "git exits non-zero": (
+                [
+                    mock.patch(
+                        "subprocess.run", side_effect=subprocess.CalledProcessError(128, "git")
+                    )
+                ],
+                git_is_none,
+            ),
+            "git times out": (
+                [mock.patch("subprocess.run", side_effect=subprocess.TimeoutExpired("git", 30.0))],
+                git_is_none,
+            ),
+            "git fails otherwise": (
+                [mock.patch("subprocess.run", side_effect=RuntimeError("anything else"))],
+                git_is_none,
+            ),
+            "every package absent": (
+                [
+                    mock.patch(
+                        "importlib.metadata.version", side_effect=metadata.PackageNotFoundError
+                    )
+                ],
+                libraries_are_none,
+            ),
+            "every package broken": (
+                [mock.patch("importlib.metadata.version", side_effect=RuntimeError("broken"))],
+                libraries_are_none,
+            ),
+            "one package absent": (
+                [mock.patch("importlib.metadata.version", one_absent)],
+                only_matplotlib_is_none,
+            ),
+            "threadpoolctl and build configurations fail": (
+                [
+                    mock.patch.object(threadpoolctl, "threadpool_info", broken),
+                    mock.patch.object(numpy, "show_config", broken),
+                    mock.patch.object(scipy, "show_config", broken),
+                ],
+                blas_lapack_is_none,
+            ),
+            "a build configuration of another shape": (
+                [mock.patch.object(numpy, "show_config", lambda mode: other_shape)],
+                numpy_lapack_is_none,
+            ),
+            "threadpoolctl absent": (
+                [mock.patch.dict(sys.modules, {"threadpoolctl": None})],
+                loaded_is_none,
+            ),
+        }
+        for label, (patches, check) in rows.items():
+            with self.subTest(label):
+                with contextlib.ExitStack() as stack:
+                    for patch in patches:
+                        stack.enter_context(patch)
+                    record = _compute_environment()
+                check(record)
 
 
 class TestCache(CacheIsolated):

@@ -1,85 +1,40 @@
 """The report: ``report.md``, its figures and ``report.json``, from a calibration's stored outputs.
 
-What it reads. The calibration spec and a fit definition (loaded as every command loads them), and
-any of the stored outputs the earlier commands wrote: n07's sensitivity analysis
-(``<store>/emulators/<id>/sensitivity-ss<N>-<hash>.json``), a region directory written by ``region
---posterior`` (``region.json``, ``region.npz``, ``posterior.json``, ``posterior-draws.npz``), a
-``benchmark.json``, a ``check.json`` and a confirmation (``confirm-<h>.json``). It fits no
-emulator, runs no Mimic and recomputes no region, posterior, score or check: every number it
-writes is a value one of those files holds, or one computed from a stored file by a stated rule
+It reads the calibration spec, a fit definition and any stored outputs the earlier commands wrote (a
+sensitivity analysis, a region directory with its posterior, a benchmark, a check, a confirmation).
+It fits no emulator, runs no Mimic and recomputes no region, posterior, score or check: every number
+it writes is a value one of those files holds, or one computed from a stored file by a stated rule
 (each parameter's two flags by :func:`mimic_bench.posterior.classify` on the summary
-``posterior.json`` records, and the posterior CDF at the shipped value from the stored draws).
+``posterior.json`` records, and the posterior CDF at the shipped value from the stored draws, which
+may be thinned). Its inputs are read and checked by :func:`mimic_bench.report_inputs.load_inputs`,
+whose refusals (:class:`ReportError`) come before anything is written. Use is described in
+``README.md``, *Commands* (``report``).
 
-What it refuses (:class:`ReportError`, exit 1), before writing anything: an input whose
-identities do not match the spec and the fit definition (the spec file's SHA-256, the fit
-definition's identity, the spec's current reducer-set identity and searched parameters, as each
-file records them); a region directory without its four files, or whose ``region.npz`` or
-``posterior-draws.npz`` is not the file its JSON records by SHA-256, or whose posterior is of
-another format version than :data:`mimic_bench.posterior.FORMAT_VERSION` (checked before any
-other of its fields; refit the emulator and compute a new region with ``--posterior``), records
-another ``region.json`` or another inert coordinate, or whose summary's rows are not the searched
-parameters in their order then the inert coordinate; a benchmark of a layout other than
-:data:`mimic_bench.benchmark.READABLE_BENCHMARK_FORMATS` (2 and 3, whose fields the report reads
-mean the same; a format-3 best made by a polish is placed by its start, batch and role, having no
-generation), or of another region, posterior or emulator than the region given; a sensitivity
-analysis that is not under the store's directory of the emulator it records
-(``<store>/emulators/<id>/``), or is of another emulator than the region's or the benchmark's, or
-of other inputs; a check of another run than the benchmark's best; a confirmation without
-``--benchmark`` or of another benchmark file or best run; a file that is unreadable or not of the
-layout its command writes (a missing field, or a value that is not a number or a flag where the
-report reads one: every field of an input is read through :class:`Record`, so only those are
-refused, and a fault in the report's own code or in rendering is an error, exit 2); an ``--out``
-that exists or lies inside the store (the store's files are written holding its lock, the report
-without it); a width threshold outside (0, 1]; a store that does not exist or is locked.
-
-The report (``report.md``), in order: the inputs; the parameter table (every searched parameter
-with its description and reason from the package's ``parameter_ranges.yaml``, its searched range
-and scale, and, from the posterior, its 68% and 90% intervals, its non-implausible minimum and
-maximum, its 90% width as a fraction of its searched range in its scale coordinate and its two
-flags, *constrained* (that fraction at most ``--width-threshold``) and *degenerate* (``|r|`` above
-the ``r_threshold``, 0.5, with another searched parameter; a parameter may be both); then, last
-and marked, the inert coordinate the posterior samples (no run file carries it), judged against
-the searched parameters, its region cell stating the region's conditioned value, since the region's
-ranges are judged there; then every run-file key
-held at the template's value, switches included); where the shipped parameter values sit (their
-``I`` per column and second-largest ``I`` as ``region`` recorded them, and each parameter's
-posterior CDF at its shipped value, the fraction of stored draws below it); the sensitivity tables
-per statistic; the region (its volume fraction and interval, the denominators, the dropped
-columns, the best attainable point of an empty region, and a corner figure of the 2-D
-non-implausible fractions); the benchmark (its label, score breakdown, consistency, agreement
-values and one figure per fitted statistic, the best run against the target with error bars);
-the held-back check (its residuals and chi^2 per point with the sigmas and noise variance they
-rest on, and one figure per held-back statistic, every matched table row its own point, marked
-held back); and the confirmation's comparison. The benchmark's agreement verdict rests on its own
+The parameter table gives every searched parameter two flags: *constrained* (its 90% width as a
+fraction of its searched range, in its scale coordinate, at most ``--width-threshold``) and
+*degenerate* (``|r|`` above the ``r_threshold``, 0.5, with another searched parameter); a parameter
+may be both. The inert coordinate the posterior samples is the last row, marked, with the region's
+conditioned value in its region cell. The benchmark's agreement verdict rests on its own
 classification, made with the thresholds ``benchmark.json`` records: the report prints them, cited
-``[benchmark]``, beside the verdict, names the parameters the benchmark judged constrained (or
-says it judged none), and says so when those thresholds differ from the report's own, which the
-parameter table uses. It prints rather than refuses: the report takes no ``--r-threshold``, so a
-benchmark judged with another one could otherwise never be reported.
+``[benchmark]``, beside the verdict, names the parameters the benchmark judged constrained, and
+says so when those thresholds differ from the report's own, which the parameter table uses (it
+prints rather than refuses, because the report takes no ``--r-threshold``).
 
-Tracing (the Campaign Manager's ruling on the citation form). Every number in ``report.md`` is
-written as ``<value> [<tag>]``, the tag naming the one file it comes from; the *Sources* table at
-the top resolves each tag to that file's path, relative to the spec's store (every stored output
-lives under it; the spec, the run-file template, ``parameter_ranges.yaml`` and the fit definition
-are repository files, reached by ``../`` paths), and its SHA-256. Tags are unique, each names one
-file, and the table lists only the files some number cites (:class:`Sources`). The thresholds the
-command was given are written to ``report.json`` beside ``report.md`` (with every input's path and
-SHA-256 and the identities they rest on), which the tag ``[settings]`` names. Text that is not a
-number (names, labels such as ``[9.5, 9.6)``, keys and hashes) is written in code spans, so the
-numbers outside them are exactly the cited values. A figure is not a number: its caption names the
-file it is drawn from without a tag (``region.npz``, which holds no number of the text, is then
-not listed; ``report.json`` lists every input read).
+Tracing. Every number in ``report.md`` is written as ``<value> [<tag>]``, the tag naming the one
+file it comes from; the *Sources* table at the top resolves each tag to that file's path, relative
+to the spec's store (the spec, the run-file template, ``parameter_ranges.yaml`` and the fit
+definition are repository files, reached by ``../`` paths), and its SHA-256. Tags are unique, each
+names one file, and the table lists only the files some number cites (:class:`Sources`). The
+thresholds the command was given are written to ``report.json`` beside ``report.md``, which the tag
+``[settings]`` names. Text that is not a number (names, labels such as ``[9.5, 9.6)``, keys and
+hashes) is written in code spans, so the numbers outside them are exactly the cited values. A
+figure is not a number: its caption says what it is drawn from, without a tag.
 
-The output directory. ``--out`` must not exist: a report is never written over another (another
-file may cite it). Everything is computed and every figure rendered in memory first, holding the
-store lock while the inputs are read and with it released afterwards; then the directory is
-created and ``figures/*.png``, ``report.json`` and ``report.md`` are written.
-
-Figures are drawn with matplotlib's Agg canvas (``matplotlib.figure.Figure`` and
-``FigureCanvasAgg``; no pyplot state, no interactive backend), imported when a figure is drawn.
-
-Usage:
-    report_command(spec_path, repo_root, fit_path, out=Path("report"), region=Path("regions/..."))
+Everything is computed and every figure rendered in memory first; then the output directory is
+created and ``figures/*.png``, ``report.json`` and ``report.md`` are written. The store lock is not
+taken: every input is a file written once, published whole by a rename and cross-checked against
+the SHA-256 the files resting on it record, so a report can be made while another command runs and
+on a read-only store. Figures are drawn on matplotlib's Agg canvas, imported when a figure is drawn.
 """
 
 from __future__ import annotations
@@ -87,39 +42,38 @@ from __future__ import annotations
 import io
 import json
 import math
-import os
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Mapping, Sequence
 
 import numpy as np
-from mimic_bench.benchmark import READABLE_BENCHMARK_FORMATS
-from mimic_bench.calibration_spec import CalibrationSpec, load_calibration_spec
+from mimic_bench.calibration_spec import CalibrationSpec
 from mimic_bench.component_contracts import target_columns
-from mimic_bench.fit_definition import FitDefinition, load_fit_definition
-from mimic_bench.multi_emulator import EMULATORS
+from mimic_bench.fit_definition import FitDefinition
+from mimic_bench.metadata import read_parameter_modules
 from mimic_bench.posterior import (
     ESS_SHORT,
     LENGTH_SHORT,
-    POSTERIOR_JSON,
-    POSTERIOR_NPZ,
     RHAT_SHORT,
     RHAT_UNAVAILABLE,
     WINDOW_SHORT,
-    Interval,
     ParameterClass,
-    ParameterSummary,
     Summary,
     classify,
-    refuse_format,
 )
-from mimic_bench.provenance import sha256_bytes
-from mimic_bench.reduction import reducer_set_identity
-from mimic_bench.region import REGION_JSON, REGION_NPZ
-from mimic_bench.statistics import StatisticError, load_mimic_helpers
-from mimic_bench.store import StoreLock
-from mimic_bench.training import input_names
+from mimic_bench.region import VOLUME_INTERVAL_SCOPE
+from mimic_bench.report_inputs import (
+    DEFAULT_WIDTH_THRESHOLD,
+    LEVELS,
+    Inputs,
+    Record,
+    RecordList,
+    ReportError,
+    Sources,
+    is_numeric,
+    load_inputs,
+)
 
 FORMAT_VERSION = 1
 
@@ -127,107 +81,8 @@ REPORT_MD = "report.md"
 REPORT_JSON = "report.json"
 FIGURES = "figures"
 
-DEFAULT_WIDTH_THRESHOLD = 0.70
-"""D4 item 6(a): a parameter is constrained when its 90% width is at most this fraction."""
-
-DEFAULT_R_THRESHOLD = 0.5
-"""A parameter is degenerate when ``|r|`` with another parameter exceeds this."""
-
-LEVELS = (0.68, 0.90)
-"""The posterior interval levels the parameter table shows."""
-
-TAG_PATTERN = re.compile(r"\[([a-z][a-z0-9.-]*)\]")
-"""A source tag as it follows a number: ``[region]``, ``[region.npz]``."""
-
 NOT_FINITE = "not finite"
 """How a value a file records as JSON null (a non-finite number) is written."""
-
-
-class ReportError(ValueError):
-    """A report that cannot be made as asked: a refused input (exit 1)."""
-
-
-# Records read from the input files.
-
-
-def _wrap(value: Any, path: Path, trail: tuple[str, ...]) -> Any:
-    if isinstance(value, dict) and not isinstance(value, Record):
-        return Record(value, path, trail)
-    if isinstance(value, list) and not isinstance(value, RecordList):
-        return RecordList(value, path, trail)
-    return value
-
-
-class Record(dict):
-    """A JSON object read from an input file. A missing field is a refused input
-    (:class:`ReportError`) naming the file and the field; nested objects and arrays come back as
-    :class:`Record` and :class:`RecordList`, so every field access on an input is checked and
-    nothing else (a fault in the report's own code or in rendering stays an error, exit 2)."""
-
-    def __init__(self, data: Mapping[str, Any], path: Path, trail: tuple[str, ...] = ()) -> None:
-        super().__init__(data)
-        self.path = Path(path)
-        self.trail = trail
-
-    def where(self, key: Any = None) -> str:
-        """``<file>: <field path>``."""
-        trail = self.trail if key is None else (*self.trail, str(key))
-        return f"{self.path}: {'.'.join(trail) or 'the document'}"
-
-    def __getitem__(self, key: Any) -> Any:
-        try:
-            value = super().__getitem__(key)
-        except KeyError:
-            raise ReportError(f"{self.where(key)}: no such field") from None
-        return _wrap(value, self.path, (*self.trail, str(key)))
-
-    def get(self, key: Any, default: Any = None) -> Any:
-        return _wrap(super().get(key, default), self.path, (*self.trail, str(key)))
-
-    def number(self, key: Any) -> float:
-        """The field as a finite or non-finite float (JSON null as NaN).
-
-        Raises:
-            ReportError: If it is missing or not a number.
-        """
-        value = self[key]
-        if value is None:
-            return math.nan
-        if not _is_number(value):
-            raise ReportError(f"{self.where(key)}: {value!r} is not a number")
-        return float(value)
-
-    def flag(self, key: Any) -> bool:
-        """The field as true or false.
-
-        Raises:
-            ReportError: If it is missing or not a boolean.
-        """
-        value = self[key]
-        if not isinstance(value, bool):
-            raise ReportError(f"{self.where(key)}: {value!r} is not true or false")
-        return value
-
-
-class RecordList(list):
-    """A JSON array read from an input file (see :class:`Record`)."""
-
-    def __init__(self, data: Sequence[Any], path: Path, trail: tuple[str, ...] = ()) -> None:
-        super().__init__(data)
-        self.path = Path(path)
-        self.trail = trail
-
-    def __getitem__(self, index: Any) -> Any:
-        try:
-            value = super().__getitem__(index)
-        except (IndexError, TypeError):
-            trail = ".".join(self.trail)
-            raise ReportError(f"{self.path}: {trail}: no item {index!r}") from None
-        return _wrap(value, self.path, (*self.trail, str(index)))
-
-    def __iter__(self):
-        for index, value in enumerate(super().__iter__()):
-            yield _wrap(value, self.path, (*self.trail, str(index)))
 
 
 def _records(value: Any, where: str) -> RecordList:
@@ -241,77 +96,6 @@ def _records(value: Any, where: str) -> RecordList:
     return value
 
 
-# Sources and citations.
-
-
-@dataclass(frozen=True)
-class Source:
-    """One file numbers are cited from.
-
-    Attributes:
-        tag: Its tag, unique within the report.
-        path: The file.
-        sha256: Its SHA-256, of the bytes read.
-        what: What it is, for the Sources table.
-    """
-
-    tag: str
-    path: Path
-    sha256: str
-    what: str
-
-
-class Sources:
-    """The report's source files, by tag: each tag names one file, and only the cited ones are
-    listed (:meth:`listed`)."""
-
-    def __init__(self, store: Path) -> None:
-        self.store = Path(store)
-        self._sources: dict[str, Source] = {}
-        self._cited: set[str] = set()
-
-    def add(self, tag: str, path: Path, data: bytes, what: str) -> None:
-        """Register ``path`` (whose bytes were ``data``) under ``tag``.
-
-        Raises:
-            ValueError: If ``tag`` is not a tag or is registered for another file.
-        """
-        if not TAG_PATTERN.fullmatch(f"[{tag}]"):
-            raise ValueError(f"{tag!r} is not a source tag")
-        source = Source(tag, Path(path), sha256_bytes(data), what)
-        known = self._sources.get(tag)
-        if known is not None and known.path.resolve() != source.path.resolve():
-            raise ValueError(f"tag [{tag}] already names {known.path}")
-        self._sources[tag] = source
-
-    def path(self, tag: str) -> Path:
-        """The file registered under ``tag``."""
-        return self._sources[tag].path
-
-    def relative(self, tag: str) -> str:
-        """The file's path relative to the store."""
-        return os.path.relpath(self._sources[tag].path.resolve(), self.store.resolve())
-
-    def cite(self, tag: str) -> str:
-        """``[tag]``, marking the file cited.
-
-        Raises:
-            KeyError: If no file is registered under ``tag``.
-        """
-        if tag not in self._sources:
-            raise KeyError(f"no source tagged [{tag}]")
-        self._cited.add(tag)
-        return f"[{tag}]"
-
-    def listed(self) -> list[Source]:
-        """The cited sources, in registration order."""
-        return [source for tag, source in self._sources.items() if tag in self._cited]
-
-
-def _is_number(value: Any) -> bool:
-    return isinstance(value, (int, float, np.integer, np.floating)) and not isinstance(value, bool)
-
-
 def _format(value: Any) -> str:
     """A number as the report writes it: an integer as is, a float to 6 significant digits, a
     non-finite one (or JSON null) as :data:`NOT_FINITE`.
@@ -321,7 +105,7 @@ def _format(value: Any) -> str:
     """
     if value is None:
         return NOT_FINITE
-    if not _is_number(value):
+    if not is_numeric(value):
         raise TypeError(f"{value!r} is not a number")
     if isinstance(value, (int, np.integer)):
         return str(int(value))
@@ -389,530 +173,17 @@ class Writer:
         return "\n".join(self.lines).rstrip("\n") + "\n"
 
 
-# Reading the inputs.
-
-
-def _read(path: Path, what: str) -> bytes:
-    try:
-        return Path(path).read_bytes()
-    except OSError as exc:
-        raise ReportError(f"{path}: cannot read the {what} ({exc.strerror})") from exc
-
-
-def _read_json(path: Path, what: str) -> tuple[Record, bytes]:
-    data = _read(path, what)
-    try:
-        document = json.loads(data.decode("utf-8"))
-    except (UnicodeDecodeError, ValueError) as exc:
-        raise ReportError(f"{path}: not a readable {what} ({exc})") from exc
-    if not isinstance(document, dict):
-        raise ReportError(f"{path}: not a {what}")
-    return Record(document, Path(path)), data
-
-
-def _get(document: Mapping[str, Any], path: Path, *keys: str) -> Any:
-    """``document[k1][k2]...``, refusing a missing field.
-
-    Raises:
-        ReportError: Naming the file and the field.
-    """
-    value: Any = document
-    for key in keys:
-        if not isinstance(value, Mapping) or key not in value:
-            raise ReportError(f"{path}: no field {'.'.join(keys)}")
-        value = value[key]
-    return value
-
-
-def _expect(path: Path, what: str, recorded: Any, expected: Any, against: str) -> None:
-    if recorded != expected:
-        raise ReportError(f"{path}: records {what} {recorded!r}, not {expected!r} ({against})")
-
-
-@dataclass
-class Inputs:
-    """The loaded and checked inputs (see the module docstring)."""
-
-    spec: CalibrationSpec
-    fit: FitDefinition
-    spec_sha256: str
-    reducer_identity: str
-    width_threshold: float
-    r_threshold: float
-    sources: Sources
-    region: dict[str, Any] | None = None
-    region_npz: dict[str, np.ndarray] | None = None
-    posterior: dict[str, Any] | None = None
-    draws: np.ndarray | None = field(default=None, repr=False)
-    sensitivity: dict[str, Any] | None = None
-    benchmark: dict[str, Any] | None = None
-    check: dict[str, Any] | None = None
-    confirm: dict[str, Any] | None = None
-    files: dict[str, tuple[Path, str]] = field(default_factory=dict)
-
-    def register(self, tag: str, path: Path, data: bytes, what: str) -> None:
-        self.sources.add(tag, path, data, what)
-        self.files[tag] = (Path(path), sha256_bytes(data))
-
-
-def check_width_threshold(value: Any) -> float:
-    """The width threshold, a finite number in (0, 1].
-
-    Raises:
-        ReportError: Otherwise.
-    """
-    if not _is_number(value) or not (math.isfinite(value) and 0.0 < value <= 1.0):
-        raise ReportError(f"--width-threshold {value!r} is not a number in (0, 1]")
-    return float(value)
-
-
-def check_out(out: Path, store: Path) -> None:
-    """Refuse an ``--out`` that exists or resolves inside the store (the store's files are the
-    commands' own, written holding its lock; the report writes without it).
-
-    Raises:
-        ReportError: Naming the directory.
-    """
-    if out.exists():
-        raise ReportError(f"{out}: exists; a report is never written over another")
-    resolved, root = out.resolve(), store.resolve()
-    if resolved == root or root in resolved.parents:
-        raise ReportError(f"{out}: inside the store {root}; write the report outside the store")
-
-
-def _current_reducer_identity(spec: CalibrationSpec) -> str:
-    try:
-        return reducer_set_identity(spec, load_mimic_helpers(spec.repo_root))
-    except StatisticError as exc:
-        raise ReportError(str(exc)) from exc
-
-
-def _check_common(inputs: Inputs, path: Path, document: Mapping[str, Any], *, fit: bool) -> None:
-    """The spec file's SHA-256, the reducer-set identity and (with ``fit``) the fit identity."""
-    spec_where = f"the spec file {inputs.spec.source}"
-    _expect(
-        path, "spec SHA-256", _get(document, path, "spec", "sha256"), inputs.spec_sha256, spec_where
-    )
-    _expect(
-        path,
-        "reducer set",
-        _get(document, path, "reducer_set_identity"),
-        inputs.reducer_identity,
-        "the spec's current reducer-set identity",
-    )
-    if fit:
-        _expect(
-            path,
-            "fit definition",
-            _get(document, path, "fit_definition", "identity"),
-            inputs.fit.identity,
-            f"the fit definition {inputs.fit.source}",
-        )
-
-
-def _load_npz(path: Path, data: bytes, names: Sequence[str]) -> dict[str, np.ndarray]:
-    try:
-        with np.load(io.BytesIO(data)) as npz:
-            return {name: np.asarray(npz[name]) for name in names}
-    except (OSError, ValueError, KeyError) as exc:
-        raise ReportError(f"{path}: not a readable archive with {list(names)} ({exc})") from exc
-
-
-def _load_region(inputs: Inputs, directory: Path) -> None:
-    directory = Path(directory)
-    files = (REGION_JSON, REGION_NPZ, POSTERIOR_JSON, POSTERIOR_NPZ)
-    absent = [name for name in files if not (directory / name).is_file()]
-    if absent:
-        raise ReportError(
-            f"{directory}: no {', '.join(absent)}; the report reads a region directory with the "
-            "posterior `region --posterior` writes beside region.json"
-        )
-    names = [parameter.name for parameter in inputs.spec.parameters.searched]
-    path = directory / REGION_JSON
-    region, data = _read_json(path, "region record")
-    _check_common(inputs, path, region, fit=True)
-    _expect(path, "searched parameters", _get(region, path, "searched"), names, "the spec's")
-    inputs.register("region", path, data, "region.json: the region (region)")
-    npz_path = directory / REGION_NPZ
-    npz = _read(npz_path, "region archive")
-    _expect(
-        npz_path,
-        "SHA-256",
-        sha256_bytes(npz),
-        _get(region, path, "npz", "sha256"),
-        f"the one {path.name} records",
-    )
-    inputs.register("region.npz", npz_path, npz, "region.npz: the pair grids (region)")
-    inputs.region = region
-    inputs.region_npz = _load_npz(npz_path, npz, ("pairs", "grid_fraction"))
-    pairs, grids = inputs.region_npz["pairs"], inputs.region_npz["grid_fraction"]
-    count = len(names)
-    if (
-        pairs.ndim != 2
-        or pairs.shape[1:] != (2,)
-        or grids.ndim != 3
-        or grids.shape[0] != pairs.shape[0]
-        or (pairs.size and (pairs.min() < 0 or pairs.max() >= count))
-    ):
-        raise ReportError(
-            f"{npz_path}: pairs of shape {pairs.shape} and grids of shape {grids.shape} are not "
-            f"the pair grids of {count} parameters"
-        )
-
-    posterior_path = directory / POSTERIOR_JSON
-    posterior, posterior_data = _read_json(posterior_path, "posterior record")
-    refuse_format(posterior, posterior_path, ReportError)
-    _check_common(inputs, posterior_path, posterior, fit=True)
-    _expect(
-        posterior_path,
-        "region SHA-256",
-        _get(posterior, posterior_path, "region", "sha256"),
-        sha256_bytes(data),
-        f"the SHA-256 of {path}",
-    )
-    _expect(
-        posterior_path,
-        "searched parameters",
-        _get(posterior, posterior_path, "searched"),
-        names,
-        "the spec's",
-    )
-    inert = inputs.spec.inert_control.name
-    _expect(
-        posterior_path,
-        "inert coordinate",
-        _get(posterior, posterior_path, "inert", "name"),
-        inert,
-        "the spec's inert control",
-    )
-    _expect(
-        posterior_path,
-        "inert coordinate's column",
-        _get(posterior, posterior_path, "inert", "column"),
-        len(names),
-        "the chain's last, after the searched parameters",
-    )
-    levels = _get(posterior, posterior_path, "levels")
-    for level in LEVELS:
-        if not isinstance(levels, list) or not any(
-            _is_number(v) and math.isclose(v, level, abs_tol=1e-12) for v in levels
-        ):
-            raise ReportError(f"{posterior_path}: levels {levels!r} lack {level:g}")
-    inputs.register(
-        "posterior",
-        posterior_path,
-        posterior_data,
-        "posterior.json: the posterior's summary (region --posterior)",
-    )
-    draws_path = directory / POSTERIOR_NPZ
-    draws = _read(draws_path, "posterior draws")
-    _expect(
-        draws_path,
-        "SHA-256",
-        sha256_bytes(draws),
-        _get(posterior, posterior_path, "npz", "sha256"),
-        f"the one {posterior_path.name} records",
-    )
-    chain = _load_npz(draws_path, draws, ("chain",))["chain"].astype(np.float64)
-    if chain.ndim != 3 or chain.shape[2] != len(names) + 1 or chain.shape[0] * chain.shape[1] < 1:
-        raise ReportError(
-            f"{draws_path}: a chain of shape {chain.shape} is not draws of the "
-            f"{len(names)} searched parameters and the inert coordinate"
-        )
-    inputs.register("draws", draws_path, draws, "posterior-draws.npz: the retained draws")
-    inputs.posterior = posterior
-    # The searched columns only: the last, the inert coordinate, has no shipped value.
-    inputs.draws = chain[:, :, : len(names)].reshape(-1, len(names))
-
-
-def _load_sensitivity(inputs: Inputs, path: Path) -> None:
-    document, data = _read_json(path, "sensitivity record")
-    _expect(
-        path,
-        "reducer set",
-        _get(document, path, "reducer_set_identity"),
-        inputs.reducer_identity,
-        "the spec's current reducer-set identity",
-    )
-    free = list(input_names(inputs.spec))
-    recorded = _get(document, path, "free_inputs")
-    conditioned = list(_get(document, path, "conditioned"))
-    if sorted([*recorded, *conditioned]) != sorted(free):
-        raise ReportError(
-            f"{path}: the analysis's inputs {recorded + conditioned} are not the " f"spec's {free}"
-        )
-    emulator = _get(document, path, "emulator")
-    held = (Path(inputs.spec.store) / EMULATORS / str(emulator)).resolve()
-    if not held.is_dir() or Path(path).resolve().parent != held:
-        raise ReportError(
-            f"{path}: not under {held}, the store's directory of the emulator it records "
-            f"({emulator}); the report reads the store's own sensitivity analyses"
-        )
-    for other, what in ((inputs.region, "region"), (inputs.benchmark, "benchmark")):
-        if other is not None:
-            _expect(path, "emulator", emulator, other.get("emulator"), f"the {what}'s emulator")
-    inputs.register("sensitivity", path, data, "the emulator's sensitivity analysis (sensitivity)")
-    inputs.sensitivity = document
-
-
-def _load_benchmark(inputs: Inputs, path: Path) -> None:
-    document, data = _read_json(path, "benchmark record")
-    version = document.get("format_version")
-    if (
-        isinstance(version, bool)
-        or not isinstance(version, int)
-        or version not in READABLE_BENCHMARK_FORMATS
-    ):
-        readable = " or ".join(str(v) for v in READABLE_BENCHMARK_FORMATS)
-        raise ReportError(
-            f"{path}: records format version {version!r}, not {readable} (benchmark.json's "
-            "layouts the report reads)"
-        )
-    _check_common(inputs, path, document, fit=True)
-    names = [parameter.name for parameter in inputs.spec.parameters.searched]
-    _expect(path, "searched parameters", _get(document, path, "searched"), names, "the spec's")
-    if inputs.region is not None:
-        region_tag, posterior_tag = inputs.files["region"], inputs.files["posterior"]
-        _expect(
-            path,
-            "region SHA-256",
-            _get(document, path, "region", "sha256"),
-            region_tag[1],
-            f"the SHA-256 of {region_tag[0]}",
-        )
-        _expect(
-            path,
-            "posterior SHA-256",
-            _get(document, path, "posterior", "sha256"),
-            posterior_tag[1],
-            f"the SHA-256 of {posterior_tag[0]}",
-        )
-        _expect(
-            path,
-            "emulator",
-            _get(document, path, "emulator"),
-            inputs.region["emulator"],
-            "the region's emulator",
-        )
-    key = _get(document, path, "best", "key")
-    if not isinstance(key, str):
-        raise ReportError(f"{path}: records no best run key")
-    inputs.register("benchmark", path, data, "benchmark.json: the swarms' best run (benchmark)")
-    inputs.benchmark = document
-
-
-def _load_check(inputs: Inputs, path: Path) -> None:
-    document, data = _read_json(path, "check record")
-    _check_common(inputs, path, document, fit=False)
-    run = _get(document, path, "run")
-    if inputs.benchmark is not None:
-        _expect(path, "run", run, inputs.benchmark["best"]["key"], "the benchmark's best run")
-    _get(document, path, "check", "statistics")
-    inputs.register("check", path, data, "check.json: the held-back check (check)")
-    inputs.check = document
-
-
-def _load_confirm(inputs: Inputs, path: Path) -> None:
-    if inputs.benchmark is None:
-        raise ReportError(
-            f"{path}: a confirmation is reported with the benchmark it confirms; "
-            "give --benchmark"
-        )
-    document, data = _read_json(path, "confirmation record")
-    _expect(
-        path,
-        "spec SHA-256",
-        _get(document, path, "spec", "sha256"),
-        inputs.spec_sha256,
-        f"the spec file {inputs.spec.source}",
-    )
-    benchmark_path, benchmark_sha256 = inputs.files["benchmark"]
-    _expect(
-        path,
-        "benchmark SHA-256",
-        _get(document, path, "benchmark", "sha256"),
-        benchmark_sha256,
-        f"the SHA-256 of {benchmark_path}",
-    )
-    _expect(
-        path,
-        "spec-box run",
-        _get(document, path, "runs", "spec_box", "key"),
-        inputs.benchmark["best"]["key"],
-        "the benchmark's best run",
-    )
-    _expect(
-        path,
-        "spec-box reducer set",
-        _get(document, path, "runs", "spec_box", "reducer_set_identity"),
-        inputs.reducer_identity,
-        "the spec's current reducer-set identity",
-    )
-    inputs.register("confirm", path, data, "the confirmation on another box (confirm)")
-    inputs.confirm = document
-
-
-def load_inputs(
-    spec_path: Path,
-    repo_root: Path,
-    fit_path: Path,
-    *,
-    sensitivity: Path | None = None,
-    region: Path | None = None,
-    benchmark: Path | None = None,
-    check: Path | None = None,
-    confirm: Path | None = None,
-    width_threshold: float = DEFAULT_WIDTH_THRESHOLD,
-    r_threshold: float = DEFAULT_R_THRESHOLD,
-    out: Path | None = None,
-) -> Inputs:
-    """Load the spec and fit definition, then read and check every stored output given, holding
-    the store lock while the outputs are read (see the module docstring).
-
-    Raises:
-        ReportError: For every refusal of the module docstring.
-        CalibrationSpecError, FitDefinitionError, ExtensionError, MetadataError: As the spec and
-            fit definition are loaded.
-        StoreLockedError: If the store is locked.
-    """
-    width_threshold = check_width_threshold(width_threshold)
-    spec = load_calibration_spec(Path(spec_path), Path(repo_root))
-    fit = load_fit_definition(Path(fit_path), spec)
-    if not Path(spec.store).is_dir():
-        raise ReportError(f"store {spec.store} does not exist")
-    if out is not None:
-        check_out(Path(out), Path(spec.store))
-    sources = Sources(spec.store)
-    spec_data = _read(spec.source, "spec")
-    inputs = Inputs(
-        spec=spec,
-        fit=fit,
-        spec_sha256=sha256_bytes(spec_data),
-        reducer_identity=_current_reducer_identity(spec),
-        width_threshold=width_threshold,
-        r_threshold=float(r_threshold),
-        sources=sources,
-    )
-    inputs.register("spec", spec.source, spec_data, "the calibration spec")
-    inputs.register(
-        "template",
-        spec.template,
-        _read(spec.template, "template"),
-        "the run-file template (the held values)",
-    )
-    ranges = spec.repo_root / "models" / spec.model / "parameter_ranges.yaml"
-    inputs.register(
-        "ranges",
-        ranges,
-        _read(ranges, "parameter ranges"),
-        "the package's parameter ranges (descriptions, reasons, ranges)",
-    )
-    inputs.register("fit", fit.source, _read(fit.source, "fit definition"), "the fit definition")
-    with StoreLock(spec.store):
-        if region is not None:
-            _load_region(inputs, Path(region))
-        if benchmark is not None:
-            _load_benchmark(inputs, Path(benchmark))
-        if sensitivity is not None:
-            _load_sensitivity(inputs, Path(sensitivity))
-        if check is not None:
-            _load_check(inputs, Path(check))
-        if confirm is not None:
-            _load_confirm(inputs, Path(confirm))
-    return inputs
-
-
 # Values computed from stored files.
 
 
-def summary_of(posterior: Mapping[str, Any]) -> Summary:
-    """The :class:`~mimic_bench.posterior.Summary` ``posterior.json`` records (its intervals and
-    correlation matrix; the histograms are not needed), for :func:`classify`.
-
-    Raises:
-        ReportError: If a value the summary needs is not a number (a missing field is refused by
-            the :class:`Record` it is read from).
-    """
-    try:
-        return _summary_of(posterior)
-    except (TypeError, ValueError) as exc:
-        if isinstance(exc, ReportError):
-            raise
-        where = getattr(posterior, "path", "posterior.json")
-        raise ReportError(
-            f"{where}: summary: not numbers where the report reads them ({exc})"
-        ) from exc
-
-
-def _summary_of(posterior: Mapping[str, Any]) -> Summary:
-    summary = posterior["summary"]
-    parameters = []
-    for entry in summary["parameters"]:
-        intervals = tuple(
-            Interval(
-                float(i["level"]),
-                tuple(float(v) for v in i["unit"]),
-                tuple(float(v) for v in i["scale_coordinate"]),
-                tuple(float(v) for v in i["physical"]),
-            )
-            for i in entry["intervals"]
-        )
-        point = (math.nan, math.nan, math.nan)
-        parameters.append(
-            ParameterSummary(
-                entry["name"],
-                entry["scale"],
-                tuple(entry["searched_range"]),
-                intervals,
-                point,
-                point,
-                None,
-                inert=entry.flag("inert"),
-            )
-        )
-    r = np.array(
-        [[math.nan if v is None else float(v) for v in row] for row in summary["correlation"]["r"]]
-    )
-    return Summary(
-        levels=tuple(float(v) for v in summary["levels"]),
-        parameters=tuple(parameters),
-        correlation=r,
-        r_threshold=float(summary["r_threshold"]),
-        strong_pairs=(),
-        pairs=(),
-        histograms=np.zeros((0, 0, 0)),
-        draws=int(summary["draws"]),
-    )
-
-
-def check_summary_rows(posterior: Record, searched: Sequence[str], inert: str) -> None:
-    """Refuse a summary whose parameter rows are not exactly the searched parameters in their
-    order, then the inert coordinate, last and marked as such (and no other row marked).
-
-    Raises:
-        ReportError: Naming the rows found and the rows expected.
-    """
-    rows = posterior["summary"]["parameters"]
-    found = [(entry["name"], entry.flag("inert")) for entry in rows]
-    expected = [*((name, False) for name in searched), (inert, True)]
-    if found != expected:
-        raise ReportError(
-            f"{posterior.path}: summary.parameters rows {found} (name, inert), not the searched "
-            f"parameters {list(searched)} in their order then the inert coordinate {inert!r}, "
-            "marked inert"
-        )
-
-
 def posterior_classes(
-    posterior: Record, width_threshold: float, r_threshold: float
+    summary: Summary, width_threshold: float, r_threshold: float
 ) -> dict[str, ParameterClass]:
     """Each summary row's classification by name (:func:`mimic_bench.posterior.classify` on the
-    summary ``posterior.json`` records): a searched parameter judged against the other searched
-    parameters only, as the benchmark judges it, and the inert coordinate against the searched
-    parameters."""
-    return {
-        entry.name: entry for entry in classify(summary_of(posterior), width_threshold, r_threshold)
-    }
+    summary ``posterior.json`` records, as :func:`mimic_bench.posterior.read_posterior` returns
+    it): a searched parameter judged against the other searched parameters only, as the benchmark
+    judges it, and the inert coordinate against the searched parameters."""
+    return {entry.name: entry for entry in classify(summary, width_threshold, r_threshold)}
 
 
 def shipped_cdf(draws: np.ndarray, shipped_unit: Sequence[float]) -> list[float]:
@@ -967,9 +238,7 @@ def _parameters_section(w: Writer, inputs: Inputs) -> None:
     header = ["parameter", "description", "reason", "searched range", "scale"]
     inert = spec.inert_control
     if posterior is not None:
-        names = [parameter.name for parameter in spec.parameters.searched]
-        check_summary_rows(posterior, names, inert.name)
-        classes = posterior_classes(posterior, inputs.width_threshold, inputs.r_threshold)
+        classes = posterior_classes(inputs.summary, inputs.width_threshold, inputs.r_threshold)
         entries = {e["name"]: e for e in posterior["summary"]["parameters"]}
         for entry in inputs.region["ranges"] or ():
             nonimp[entry["name"]] = entry
@@ -985,6 +254,14 @@ def _parameters_section(w: Writer, inputs: Inputs) -> None:
             "against it. The non-implausible min-max is the region's, judged with the inert "
             "coordinate at the region's value; the posterior, which samples it, can reach beyond "
             "it. Intervals and ranges are in physical units.",
+            "",
+        )
+        convergence = posterior["convergence"]
+        short = ", ".join(_code(entry["name"]) for entry in convergence["shortfall"])
+        w.add(
+            f"Posterior converged: {w.flag(convergence, 'converged')}"
+            + (f" (short: {short}; these intervals and flags are not final)" if short else "")
+            + ".",
             "",
         )
         header += [
@@ -1048,7 +325,7 @@ def _parameters_section(w: Writer, inputs: Inputs) -> None:
     w.add("### Held at the template's value", "")
     held_rows = []
     for held in spec.held_fixed:
-        value = w.n(held.value, "template") if _is_number(held.value) else _code(held.value)
+        value = w.n(held.value, "template") if is_numeric(held.value) else _code(held.value)
         held_rows.append([_code(held.key), value, held.reason])
     w.table(["run-file key", "value", "why held"], held_rows)
 
@@ -1081,9 +358,112 @@ def _shipped_section(w: Writer, inputs: Inputs) -> None:
     )
 
 
+UNGROUPED = "ungrouped"
+"""The matrix's group for a searched parameter no module declares."""
+
+NEGLIGIBLE = 0.01
+"""A parameter's effect on a statistic is negligible when its range is under this fraction of the
+largest range any parameter has on that statistic."""
+
+
+def _sensitivity_matrix(
+    w: Writer,
+    document: Record,
+    fit: FitDefinition,
+    parameters: Sequence[str],
+    modules: Mapping[str, Sequence[str]],
+) -> None:
+    """The sensitivity matrix: a row per searched parameter, a column per statistic.
+
+    The parameters run by their first module, then in ``parameters`` order, those no module
+    declares last; the second column names each one's modules. A cell is the parameter's largest
+    effect on the statistic: of the statistic's columns that have the parameter's input
+    ``u_<name>``, the one with the largest main-effect range, written with that range, its
+    direction, the column's label and, in the same parentheses, the range as a multiple of the
+    column's sigma_obs (for a column the fit masks) and the input's total index there. A cell is a
+    dash when the range is under :data:`NEGLIGIBLE` of the largest any parameter has on the
+    statistic, or no column has the input. A parameter with nothing but dashes is left out of the
+    table and named in one line below it.
+    """
+    order = sorted(
+        range(len(parameters)),
+        key=lambda i: (parameters[i] not in modules, modules.get(parameters[i], ("",))[0], i),
+    )
+    names = [parameters[i] for i in order]
+    statistics = list(document["statistics"])
+    best: list[dict[str, tuple[float, Record, Record]]] = []
+    sigmas: list[dict[str, float]] = []
+    for statistic in statistics:
+        found: dict[str, tuple[float, Record, Record]] = {}
+        for name in names:
+            candidates = [
+                (entry.number("range"), column, entry)
+                for column in statistic["columns"]
+                for entry in column["inputs"]
+                if entry["input"] == f"u_{name}" and math.isfinite(entry.number("range"))
+            ]
+            if candidates:
+                found[name] = max(candidates, key=lambda item: item[0])
+        leader = max((item[0] for item in found.values()), default=0.0)
+        best.append(
+            {n: item for n, item in found.items() if item[0] > 0 and item[0] >= NEGLIGIBLE * leader}
+        )
+        try:
+            sigmas.append({o.column.label: o.sigma for o in fit.observed(statistic["name"])})
+        except KeyError:  # a statistic outside the fit
+            sigmas.append({})
+    shown = [n for n in names if any(n in effects for effects in best)]
+    rows = []
+    for name in shown:
+        row = [
+            _code(name),
+            ", ".join(_code(m) for m in modules[name]) if name in modules else UNGROUPED,
+        ]
+        for effects, sigma_of in zip(best, sigmas, strict=True):
+            if name not in effects:
+                row.append("-")
+                continue
+            range_, column, entry = effects[name]
+            sigma = sigma_of.get(column["label"], 0.0)
+            detail = [f"{w.n(range_ / sigma, 'sensitivity')} sigma_obs"] if sigma > 0 else []
+            detail.append(f"T {w.n(entry['total'], 'sensitivity')}")
+            row.append(
+                f"{w.n(range_, 'sensitivity')} {entry['direction']} at {_code(column['label'])} "
+                f"({'; '.join(detail)})"
+            )
+        rows.append(row)
+    w.add(
+        "Each cell is the parameter's largest effect on the statistic: the range of its main "
+        "effect over the searched interval, in the unit in the heading, the direction of the "
+        "change and the statistic's column it is largest at; in parentheses, that range as a "
+        "multiple of the column's sigma_obs (for a column the fit masks) and T, the parameter's "
+        "total index at that column. A dash marks a range under a hundredth of the largest any "
+        "parameter has on the statistic. The parameters are grouped by the modules that declare "
+        f"them, each under every module that does, and {UNGROUPED} when none does.",
+        "",
+    )
+    w.table(
+        [
+            "parameter",
+            "module",
+            *(f"{_code(s['name'])} ({_code(s['range_units'])})" for s in statistics),
+        ],
+        rows,
+    )
+    quiet = [n for n in names if n not in shown]
+    if quiet:
+        w.add(
+            "No effect above a hundredth of the largest on any statistic: "
+            + ", ".join(_code(n) for n in quiet)
+            + ".",
+            "",
+        )
+
+
 def _sensitivity_section(w: Writer, inputs: Inputs) -> None:
     document = inputs.sensitivity
     settings = document["settings"]
+    full = Path(w.sources.relative("sensitivity")).with_suffix(".md")
     w.add(
         "## Sensitivity",
         "",
@@ -1093,47 +473,63 @@ def _sensitivity_section(w: Writer, inputs: Inputs) -> None:
         f"{w.n(settings['draws'], 'sensitivity')} emulator draws (of the latent function). "
         "Inert inputs: "
         + (", ".join(_code(name) for name in document["inert_inputs"]) or "none")
-        + ".",
+        + ". Every column's first-order and total indices, role and spread over the draws are in "
+        f"{_code(full)}, beside the analysis.",
         "",
     )
-    for statistic in document["statistics"]:
-        w.add(f"### {_code(statistic['name'])} ({_code(statistic['kind'])})", "")
-        if not statistic["columns"]:
-            w.add("No supported column.", "")
-            continue
-        rows = []
-        for column in statistic["columns"]:
-            for entry in column["inputs"]:
-                role = (
-                    "acts only together"
-                    if entry["acts_only_together"]
-                    else "moves it" if entry["moves"] else ""
-                )
-                rows.append(
-                    [
-                        _code(column["label"]),
-                        _code(entry["input"]),
-                        w.n(entry["first"], "sensitivity"),
-                        w.n(entry["total"], "sensitivity"),
-                        w.n(entry["total_draws"]["sd"], "sensitivity"),
-                        role,
-                        w.n(entry["range"], "sensitivity"),
-                        entry["direction"],
-                    ]
-                )
-        w.table(
-            [
-                "column",
-                "input",
-                "first",
-                "total",
-                "total sd (draws)",
-                "role",
-                f"range ({statistic['range_units']})",
-                "direction",
-            ],
-            rows,
-        )
+    spec = inputs.spec
+    _sensitivity_matrix(
+        w,
+        document,
+        inputs.fit,
+        [parameter.name for parameter in spec.parameters.searched],
+        read_parameter_modules(Path(spec.repo_root) / "models" / spec.model),
+    )
+
+
+def _validation_line(record: Record | None) -> list[str]:
+    """The emulator validation a document records, as one line (empty for a document without it)."""
+    if record is None:
+        return []
+
+    def described(entry: Record) -> str:
+        digest = entry["sha256"]
+        if not isinstance(digest, str):
+            raise ReportError(f"{entry.where('sha256')}: {digest!r} is not a string")
+        marginal = " (marginal)" if entry.flag("marginal") else ""
+        return f"{_code(entry['file'])} {entry['verdict']}{marginal} sha256 {_code(digest[:12])}"
+
+    found = ", ".join(described(entry) for entry in record["records"])
+    reason = f" ({record['reason']})" if "reason" in record else ""
+    return [f"Emulator validation: {record['status']}{reason}; records: {found or 'none'}.", ""]
+
+
+def _change_line(w: Writer, change: Any) -> list[str]:
+    """The stored stopping-rule line of a region's change block, or nothing when it records none."""
+    if not isinstance(change, Record) or change.get("stop_below") is None:
+        return []
+    if change.get("stop_met") is None:
+        met = "undetermined (the volume intervals do not settle it)"
+    else:
+        met = "met" if change.flag("stop_met") else "not met"
+    return [
+        f"Stopping rule (change below {w.n(change['stop_below'], 'region')}): {met}.",
+        "",
+    ]
+
+
+def _warnings(region: Record) -> list[str]:
+    """A region's stored warnings (none when it records none).
+
+    Raises:
+        ReportError: If ``warnings`` is present and not a list of strings.
+    """
+    warnings = region.get("warnings")
+    if warnings is None:
+        return []
+    if not isinstance(warnings, list) or not all(isinstance(entry, str) for entry in warnings):
+        raise ReportError(f"{region.where('warnings')}: {warnings!r} is not a list of strings")
+    return list(warnings)
 
 
 def _region_section(w: Writer, inputs: Inputs) -> None:
@@ -1149,8 +545,11 @@ def _region_section(w: Writer, inputs: Inputs) -> None:
         f"Volume fraction {w.n(volume['fraction'], 'region')} "
         f"({w.n(volume['non_implausible'], 'region')} of {w.n(volume['sample'], 'region')} "
         f"points), interval {w.pair(volume['interval'], 'region')} "
-        f"({_code(volume['interval_method'])}).",
+        f"({_code(volume['interval_method'])}; {VOLUME_INTERVAL_SCOPE}).",
         "",
+        *_change_line(w, region.get("change")),
+        *[line for warning in _warnings(region) for line in (f"Warning: {_code(warning)}", "")],
+        *_validation_line(region.get("validation")),
         f"Denominators: declared columns {w.n(columns['declared'], 'region')}, emulated "
         f"{w.n(columns['emulated'], 'region')}, usable {w.n(columns['usable'], 'region')}.",
         "",
@@ -1233,13 +632,45 @@ def _figure_name(prefix: str, statistic: str) -> str:
     return f"{prefix}-{re.sub(r'[^A-Za-z0-9_.-]', '_', statistic)}.png"
 
 
+def _limits(
+    w: Writer, entries: Sequence[Record], tag: str, statistic: str | None = None
+) -> list[str]:
+    """The sentence naming each entry that carries ``sense`` (a scored column, or a checked point
+    of ``statistic``, with its table rows when it records them, so points sharing a label are told
+    apart), its sense and whether it is satisfied (residual 0) or violated, its residual cited from
+    ``tag``; none without one.
+
+    Raises:
+        ReportError: If a ``sense`` is not ``upper`` or ``lower``.
+    """
+    parts = []
+    for entry in entries:
+        if "sense" not in entry:
+            continue
+        if entry["sense"] not in ("upper", "lower"):
+            raise ReportError(f"{entry.where('sense')}: {entry['sense']!r} is not upper or lower")
+        residual = entry.number("residual")
+        if math.isnan(residual):
+            status = "no model value"
+        else:
+            verdict = "satisfied" if residual == 0 else "violated"
+            status = f"{verdict} (residual {w.n(residual, tag)})"
+        column = f"{statistic or entry['statistic']} {entry['label']}"
+        rows = entry.get("rows") if statistic is not None else None
+        if rows is not None:
+            rows = _records(rows, entry.where("rows"))
+            column += f" row{'s' if len(rows) > 1 else ''} {', '.join(str(r) for r in rows)}"
+        parts.append(f"{_code(column)} {entry['sense']}, {status}")
+    return [f"Limits (one-sided targets): {'; '.join(parts)}.", ""] if parts else []
+
+
 def _benchmark_section(w: Writer, inputs: Inputs, figures: list[str]) -> None:
     document = inputs.benchmark
     best = document["best"]
     breakdown, consistency = best["score_breakdown"], best["consistency"]
     names = [parameter.name for parameter in inputs.spec.parameters.searched]
-    if best["phase"] == "polish" and document["format_version"] != 2:
-        # A polish point of format 3 has no generation: its start, batch and role place it.
+    if best["phase"] == "polish":
+        # A polish point has no generation: its start, batch and role place it.
         made = (
             f"{_code(best['phase'])} start {w.n(best['start'], 'benchmark')} batch "
             f"{w.n(best['batch'], 'benchmark')} ({_code(best['role'])})"
@@ -1254,6 +685,7 @@ def _benchmark_section(w: Writer, inputs: Inputs, figures: list[str]) -> None:
         f"**{best['label']}**, score {w.n(best['score'], 'benchmark')}; failed runs "
         f"{w.n(document['failed_runs']['count'], 'benchmark')}.",
         "",
+        *_validation_line(document.get("validation")),
     )
     w.table(
         ["parameter", "best value"],
@@ -1303,6 +735,7 @@ def _benchmark_section(w: Writer, inputs: Inputs, figures: list[str]) -> None:
                 for c in breakdown["columns"]
             ],
         )
+        w.add(*_limits(w, breakdown["columns"], "benchmark"))
     if consistency is not None:
         w.add(
             f"Consistency (the run's real values against the cut "
@@ -1311,17 +744,64 @@ def _benchmark_section(w: Writer, inputs: Inputs, figures: list[str]) -> None:
             f"{w.n(consistency['second_largest'], 'benchmark')}: {consistency['label']}.",
             "",
         )
+    if "on_face" in best:
+        on_face = best.get("on_face")
+        if not isinstance(on_face, dict) or any(
+            face not in ("lower", "upper", None) for face in on_face.values()
+        ):
+            raise ReportError(
+                f"{best.where('on_face')}: {on_face!r} is not an object of lower, upper or null"
+            )
+        on_faces = [f"{_code(name)} ({face})" for name, face in on_face.items() if face]
+        w.add(
+            (
+                f"On a face of the search box: {', '.join(on_faces)}."
+                if on_faces
+                else "No parameter of the best run is on a face of the search box."
+            ),
+            "",
+        )
     agreement = document["agreement"]
+    # A benchmark written under the absolute score rule records its margin and fraction instead.
+    relative = "score_null_fraction" in agreement
+    rule = (
+        f"{w.n(agreement['score_null_fraction'], 'benchmark')} x the start-batch bests' spread"
+        if relative
+        else f"margin {w.n(agreement['score_margin'], 'benchmark')} + fraction "
+        f"{w.n(agreement['score_fraction'], 'benchmark')} x the lowest"
+    )
     w.add(
         "Agreement: best scores "
         + ", ".join(w.n(v, "benchmark") for v in agreement["best_scores"])
         + f"; spread {w.n(agreement['spread'], 'benchmark')} against "
-        f"{w.n(agreement['allowed'], 'benchmark')} (margin "
-        f"{w.n(agreement['score_margin'], 'benchmark')} + fraction "
-        f"{w.n(agreement['score_fraction'], 'benchmark')} x the lowest): the scores agree "
+        f"{w.n(agreement['allowed'], 'benchmark')} ({rule}): the scores agree "
         f"{w.flag(agreement, 'scores_agree')}.",
         "",
     )
+    verdict, null = document.get("verdict"), agreement.get("null")
+    if null is not None and not isinstance(null, Record):
+        raise ReportError(f"{agreement.where('null')}: {null!r} is not an object")
+    if verdict is not None and null is not None:
+        best_scores = _records(null["best_scores"], null.where("best_scores"))
+        differ = _records(verdict["differ"], verdict.where("differ"))
+        reason = verdict["vacuous_reason"]
+        what, judged = "each search's start-batch best", ""
+        if not relative:
+            what = f"the same rule on {what}"
+            judged = (
+                f" against {w.n(null['allowed'], 'benchmark')}: the null's scores agree "
+                f"{w.flag(null, 'scores_agree')}"
+            )
+        w.add(
+            f"Null control ({what}): best scores "
+            + ", ".join(w.n(v, "benchmark") for v in best_scores)
+            + f"; spread {w.n(null['spread'], 'benchmark')}{judged}. Verdict: the searches "
+            f"{_code(verdict['searches'])}"
+            + (f" in {', '.join(_code(name) for name in differ)}" if differ else "")
+            + f"; vacuous {w.flag(verdict, 'vacuous')}"
+            + (f" ({reason})." if reason else "."),
+            "",
+        )
     settings = document["settings"]
     width, r = settings.number("width_threshold"), settings.number("r_threshold")
     constrained = _records(document["constrained"], document.where("constrained"))
@@ -1436,6 +916,7 @@ def _check_section(w: Writer, inputs: Inputs, figures: list[str]) -> None:
                 for p in statistic["points"]
             ],
         )
+        w.add(*_limits(w, statistic["points"], "check", statistic["statistic"]))
         name = _figure_name("heldback", statistic["statistic"])
         figures.append(name)
         w.add(
@@ -1446,8 +927,27 @@ def _check_section(w: Writer, inputs: Inputs, figures: list[str]) -> None:
 
 
 def _confirm_section(w: Writer, inputs: Inputs) -> None:
+    """The confirmation section.
+
+    Raises:
+        ReportError: If the file records a fit definition other than the report's, or a floored
+            flag that is not true or false.
+    """
     document = inputs.confirm
+    if "fit" in document and document["fit"]["identity"] != inputs.fit.identity:
+        raise ReportError(
+            f"{document.where('fit')}.identity: {document['fit']['identity']!r} is not the "
+            f"report's fit definition {inputs.fit.identity}"
+        )
     spec_box, box = document["spec_box"], document["box"]
+    scored = "scores" in document  # a file with the fit's scores and the three units
+    units = (
+        "Differences in the column's output units, in units of the larger noise sigma and in "
+        "units of the fit's observational sigma; a column floored in either run is listed but "
+        "left out of its statistic's summary."
+        if scored
+        else "Differences in units of the larger noise sigma."
+    )
     w.add(
         "## The confirmation",
         "",
@@ -1456,35 +956,56 @@ def _confirm_section(w: Writer, inputs: Inputs) -> None:
         "spec's box "
         f"{w.pair([spec_box['first_file'], spec_box['last_file']], 'confirm')} (volume "
         f"{w.n(spec_box['volume_mpc3_h3'], 'confirm')} {_code('(Mpc/h)^3')}); run "
-        f"{_code(document['runs']['box']['key'])}. Differences in units of the larger noise sigma.",
+        f"{_code(document['runs']['box']['key'])}. {units}",
         "",
     )
-    w.table(
-        ["statistic", "columns", "compared", "largest abs difference", "at"],
-        [
-            [
-                _code(s["statistic"]),
-                w.n(s["columns"], "confirm"),
-                w.n(s["compared"], "confirm"),
-                w.n(s["largest_abs_difference_sigma"], "confirm"),
-                "—" if s["largest_column"] is None else _code(s["largest_column"]),
-            ]
-            for s in document["statistics"]
-        ],
-    )
-    w.table(
-        ["column", "y (spec box)", "y (box)", "larger sigma", "difference"],
-        [
-            [
-                _code(f"{c['statistic']} {c['label']}"),
-                w.n(c["spec_box"]["y"], "confirm"),
-                w.n(c["box"]["y"], "confirm"),
-                w.n(c["larger_sigma"], "confirm"),
-                w.n(c["difference_sigma"], "confirm"),
-            ]
-            for c in document["columns"]
-        ],
-    )
+    if scored:
+        scores = document["scores"]
+        w.add(
+            f"Score under the fit {_code(document['fit']['name'])}: spec box "
+            f"{w.n(scores['spec_box']['total'], 'confirm')}, box "
+            f"{w.n(scores['box']['total'], 'confirm')}.",
+            "",
+        )
+    header = ["statistic", "columns", "compared"] + ["floored"] * scored
+    header += ["largest abs difference (sigma)" if scored else "largest abs difference", "at"]
+    largest = [("largest_abs_difference_sigma", "largest_column")]
+    if scored:
+        header += ["largest abs difference (output units)", "at"]
+        header += ["largest abs difference (obs sigma)", "at"]
+        largest += [
+            ("largest_abs_difference", "largest_difference_column"),
+            ("largest_abs_difference_obs_sigma", "largest_obs_sigma_column"),
+        ]
+    rows = []
+    for s in document["statistics"]:
+        row = [_code(s["statistic"]), w.n(s["columns"], "confirm"), w.n(s["compared"], "confirm")]
+        if scored:
+            row.append(w.n(s["floored"], "confirm"))
+        for value, column in largest:
+            row += [w.n(s[value], "confirm"), "—" if s[column] is None else _code(s[column])]
+        rows.append(row)
+    w.table(header, rows)
+    header = ["column", "y (spec box)", "y (box)", "larger sigma", "difference"]
+    header += ["difference (sigma)", "difference (obs sigma)", "floored"] if scored else []
+    rows = []
+    for c in document["columns"]:
+        row = [
+            _code(f"{c['statistic']} {c['label']}"),
+            w.n(c["spec_box"]["y"], "confirm"),
+            w.n(c["box"]["y"], "confirm"),
+            w.n(c["larger_sigma"], "confirm"),
+        ]
+        if scored:
+            row.append(w.n(c["difference"], "confirm"))
+            row.append(w.n(c["difference_sigma"], "confirm"))
+            row.append(w.n(c["difference_obs_sigma"], "confirm"))
+            spec_floored, box_floored = c["spec_box"].flag("floored"), c["box"].flag("floored")
+            row.append(_flag(spec_floored or box_floored))
+        else:
+            row.append(w.n(c["difference_sigma"], "confirm"))
+        rows.append(row)
+    w.table(header, rows)
 
 
 def _sources_section(sources: Sources) -> list[str]:
@@ -1626,12 +1147,16 @@ def render(figure: Any) -> bytes:
 
 def corner_figure(inputs: Inputs):
     """The 2-D non-implausible fraction of every parameter pair (``region.npz``'s grids), the
-    lower triangle of a corner plot, the first parameter of a pair on the x axis."""
+    lower triangle of a corner plot, the first parameter of a pair on the x axis. The colour scale
+    runs from 0 to the largest finite fraction of any grid, shared by every panel (to 1 when none
+    is positive)."""
     names = [parameter.name for parameter in inputs.spec.parameters.searched]
     pairs = [tuple(int(v) for v in pair) for pair in inputs.region_npz["pairs"]]
     grids = np.asarray(inputs.region_npz["grid_fraction"], dtype=np.float64)
     if grids.shape[0] != len(pairs):
         raise ValueError(f"{len(pairs)} pairs but {grids.shape[0]} grids")
+    finite = grids[np.isfinite(grids)]
+    top = float(finite.max()) if finite.size and finite.max() > 0 else 1.0
     size = max(len(names) - 1, 1)
     figure = _new_figure(2.0 * size + 1.5, 2.0 * size + 1.0)
     axes = figure.subplots(size, size, squeeze=False)
@@ -1646,7 +1171,7 @@ def corner_figure(inputs: Inputs):
             origin="lower",
             extent=(0, 1, 0, 1),
             vmin=0.0,
-            vmax=1.0,
+            vmax=top,
             cmap="viridis",
             aspect="auto",
         )
@@ -1696,17 +1221,17 @@ def _at(positions: Mapping[str, float], label: Any, where: str) -> float:
 
 
 def _sd(variance: Any) -> float:
-    return math.sqrt(variance) if _is_number(variance) and variance >= 0 else 0.0
+    return math.sqrt(variance) if is_numeric(variance) and variance >= 0 else 0.0
 
 
 def _error(value: Any) -> float:
     """An error bar's half-length: a finite non-negative number, else no bar (0)."""
-    ok = _is_number(value) and math.isfinite(value) and value >= 0
+    ok = is_numeric(value) and math.isfinite(value) and value >= 0
     return float(value) if ok else 0.0
 
 
 def _y(value: Any) -> float:
-    return float(value) if _is_number(value) else math.nan
+    return float(value) if is_numeric(value) else math.nan
 
 
 def benchmark_figure(inputs: Inputs, statistic: str):
@@ -1775,7 +1300,7 @@ def benchmark_figure(inputs: Inputs, statistic: str):
 def heldback_figure(spec: CalibrationSpec, statistic: Mapping[str, Any]):
     """One held-back statistic of a check: the run's value (with its noise sigma) at each column
     and every observed point, each matched table row its own point (offset slightly along x so
-    rows of one column stay apart), each labelled as a held-back row."""
+    rows of one column stay apart), the points sharing one legend entry."""
     name = statistic["statistic"]
     where = str(getattr(statistic, "path", "the check"))
     positions, axis = _positions(spec, name, where)
@@ -1786,19 +1311,19 @@ def heldback_figure(spec: CalibrationSpec, statistic: Mapping[str, Any]):
     by_label: dict[str, list[Mapping[str, Any]]] = {}
     for point in points:
         by_label.setdefault(point["label"], []).append(point)
+    first = True
     for label, group in by_label.items():
         for k, point in enumerate(group):
             offset = 0.01 * span * (k - (len(group) - 1) / 2.0)
-            rows = point["rows"]
-            row_text = ",".join(str(r) for r in rows) if isinstance(rows, list) else "?"
             ax.errorbar(
                 [_at(positions, label, where) + offset],
                 [_y(point["target"])],
                 yerr=[_error(point["sigma_obs"])],
                 fmt="D",
                 color="C3",
-                label=f"held back: {label} row {row_text}",
+                label="held back: every matched row" if first else "_held back",
             )
+            first = False
     model = [(_at(positions, label, where), group[0]) for label, group in by_label.items()]
     ax.errorbar(
         [x for x, _ in model],
@@ -1857,8 +1382,8 @@ def report_command(
 
     Raises:
         ReportError: For every refusal of the module docstring (exit 1).
-        CalibrationSpecError, FitDefinitionError, ExtensionError, MetadataError,
-        StoreLockedError: As :func:`load_inputs` (exit 1).
+        CalibrationSpecError, FitDefinitionError, ExtensionError, MetadataError: As
+            :func:`load_inputs` (exit 1).
     """
     out = Path(out)
     if out.exists():

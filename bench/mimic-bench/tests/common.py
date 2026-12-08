@@ -1,7 +1,8 @@
 """Shared helpers of the bench's unittest suite: paths, the test calibration spec, Mimic roots.
 
 Helper module, not a test module. Test modules put the package directory on ``sys.path`` and
-import what they need from here. It holds what a shared fixture module would:
+import what they need from here and from ``fixtures.py`` (the case classes and the spec and fit
+builders that several modules share), never from one another. This module holds:
 
 * :data:`BENCH_DIR` is ``bench/mimic-bench`` (where the shipped specs live); :data:`REPO_ROOT` is
   the Mimic repository the bench lives in; :data:`MINI_STORE_SPEC` is the test calibration spec,
@@ -10,40 +11,50 @@ import what they need from here. It holds what a shared fixture module would:
   or the tree files of a calibration spec's box are absent; :func:`fake_mimic_root` builds a
   stand-in Mimic root carrying a calibration spec's files (:func:`add_calibration_files`) for the
   tests that must run without them; :func:`fake_calibration_mimic_script` is a ``./mimic`` for it
-  that writes a synthetic verified output (:func:`run_fake_mimic`).
+  that writes a synthetic verified output (:func:`run_fake_mimic`); :func:`rebuild_fake_mimic`
+  makes it another binary with the same output.
+* :func:`in_process_mimic` runs such a fake in the calling thread instead of as a subprocess (a
+  process start costs more than the run), for the classes that launch it hundreds of times;
+  :func:`real_mimic` restores the real runner for a test that sleeps, signals or checks process
+  groups.
 * :func:`use_horizontal_fixture` points a fake root's simulation at a copy of the committed
   ``horizontal_hdf5`` fixture (:data:`HORIZONTAL_FIXTURE`), for the tree-file and input-hash tests.
 * :func:`assert_approx` compares numbers to a relative and an absolute tolerance, whichever is
   larger.
 * :func:`write_synthetic_output` writes a Mimic HDF5 output (master file, ``RunProperties`` and
   ``metadata/output_schema.json``) in the layout Mimic's ``hdf5_reader`` reads.
-* :func:`tmp_path` and :func:`module_tmp_path` give a temporary directory removed at the end of
-  the test, the class or the module.
+* :func:`tmp_path`, :func:`class_tmp_path`, :func:`module_tmp_path` and :func:`process_tmp_path`
+  give a temporary directory removed at the end of the test, the class, the module or the test
+  process.
 * :func:`write_store_design` and :func:`write_store_run` write a calibration run store by hand (a
   design set's CSV; a run's ``record.json`` and its reduction under a reducer-set identity), for
   the tests that read a store without running anything; :func:`malform_record` rewrites a
   stored record's ``attempts`` into one of the shapes no reader can read
   (:data:`MALFORMED_ATTEMPTS`).
+* :func:`summary_counts` and :func:`summary_lines` read the counts off the ``run`` command's
+  summary line, so a test compares numbers and the line can be reworded in one place.
+* :func:`run_named_set` runs one stored or spec set through the run store, as the ``run`` command
+  does, and returns what it did with the set.
+* :func:`minimise` runs a :class:`~mimic_bench.swarm.Swarm` to its result, each generation
+  scored by one call of an objective.
 * :func:`save_fixture_emulator` fits an emulator of a spec's inputs to analytic functions of them
   and saves it in the spec's store, for the tests that need a stored emulator with known inputs.
-* :data:`BENCHMARK_FORMAT_2` is a real ``benchmark.json`` of format 2, written by the benchmark
-  before format 3 (its histories cut to one swarm point and one polish point each, and the spec's
-  and fit definition's ``source`` respelled ``/path/to/spec.yaml`` and ``/path/to/fit.yaml`` in
-  place of the writer's temporary directory; every other field as written), whose layout
-  :func:`key_paths` reads and :func:`layout_differences` compares; :func:`as_format_2` rewrites a
-  format-3 document in that layout, so the readers' acceptance of format 2 is tested on a file of
-  the identities a test's own store holds.
 """
 
-import copy
+import atexit
 import hashlib
+import io
 import json
 import os
+import re
 import shutil
 import sys
 import tempfile
+import traceback
 import unittest
 from pathlib import Path
+from typing import TextIO
+from unittest import mock
 
 import h5py
 import numpy as np
@@ -51,8 +62,18 @@ import yaml
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from mimic_bench.capture import CaptureError, TreeLayoutError, tree_files  # noqa: E402
+from mimic_bench.calibration_spec import STORE_ENV  # noqa: E402
+
+os.environ.pop(STORE_ENV, None)  # an exported store override must not redirect the suite
+
+from mimic_bench.capture import (  # noqa: E402
+    CaptureError,
+    CaptureRunner,
+    TreeLayoutError,
+    tree_files,
+)
 from mimic_bench.statistics import HELPER_DIRECTORY, HELPER_MODULES  # noqa: E402
+from mimic_bench.swarm import Swarm, SwarmResult  # noqa: E402
 
 BENCH_DIR = Path(__file__).resolve().parents[1]
 """``bench/mimic-bench``: the bench's own directory."""
@@ -62,9 +83,6 @@ REPO_ROOT = Path(__file__).resolve().parents[3]
 
 MINI_STORE_SPEC = Path(__file__).resolve().parent / "specs" / "mini-store-test.yaml"
 """The test calibration spec: sage16 on mini-Millennium files 0-7, ``smf_z0`` and ``sfrd``."""
-
-BENCHMARK_FORMAT_2 = Path(__file__).resolve().parent / "benchmark_format_2.json"
-"""A real ``benchmark.json`` of format 2 (see the module docstring)."""
 
 HORIZONTAL_FIXTURE = REPO_ROOT / "simulations/micro-uchuu-horizontal/_tests/data/worked_graph"
 """The committed ``horizontal_hdf5`` fixture: ``snapshot_000.h5`` to ``snapshot_004.h5``, the
@@ -254,8 +272,14 @@ def _fake_galaxies(seed: int, scale: float, count: int = 400) -> np.ndarray:
     return galaxies
 
 
-def run_fake_mimic(arguments: list[str]) -> int:
-    """Act as ``./mimic -q <run file>`` in a fake root (the working directory): write an output.
+def run_fake_mimic(
+    arguments: list[str], root: Path | None = None, out: TextIO | None = None
+) -> int:
+    """Act as ``./mimic -q <run file>`` in a fake ``root``: write an output.
+
+    ``root`` defaults to the working directory and ``out`` (where the log line goes) to standard
+    output, as the subprocess entry uses them; the in-process runner (:func:`in_process_mimic`)
+    passes both, so a run changes no process-global state and runs in a thread pool.
 
     The output is what a verified Mimic run writes, in Mimic's layout
     (:func:`write_synthetic_output`): a master file with ``RunProperties`` (``ModelName``,
@@ -269,9 +293,12 @@ def run_fake_mimic(arguments: list[str]) -> int:
 
     The text of :data:`FAKE_MIMIC_MODE`, when present, selects a fault: ``exit1`` (exit 1, no
     output), ``unverified`` (a wrong parameter MD5), ``bad_unit`` (an unsupported unit label, so
-    the reduction is refused), ``commit=<text>`` (that git commit recorded), ``version=<text>``
-    (that version recorded, the commit unchanged), ``touch_tree``
-    (append a byte to the first tree file of the box) or ``sleep`` (sleep 60 s first). A mode
+    the reduction is refused), ``touch_tree`` (append a byte to the first tree file of the box),
+    ``shift_sfr`` (one galaxy's star formation rate at the last snapshot raised by 1 Msun/yr, so
+    one star formation rate density value moves), ``sleep`` (sleep 60 s first) or ``smooth`` (not
+    a fault: every run draws the same galaxies and scales their star formation rates by
+    ``SfrEfficiency / 0.05``, so the star formation rate density is a smooth function of that one
+    parameter, which an emulator can learn and a planted truth can be recovered from). A mode
     ``<fault>@<text>`` applies the fault only to a run whose run file's path contains ``<text>``
     (a run key: the store writes ``runs/<key>/run.yaml``), and no fault to any other run, so one
     run of a command can fail or hang while the others verify.
@@ -279,7 +306,7 @@ def run_fake_mimic(arguments: list[str]) -> int:
     run_file = Path(arguments[-1])
     data = run_file.read_bytes()
     document = yaml.load(data.decode("utf-8"), Loader=yaml.BaseLoader)
-    root = Path.cwd()
+    root = Path.cwd() if root is None else Path(root)
     mode_path = root / FAKE_MIMIC_MODE
     mode = mode_path.read_text().strip() if mode_path.exists() else ""
     fault, _, target = mode.partition("@")
@@ -287,7 +314,9 @@ def run_fake_mimic(arguments: list[str]) -> int:
         mode = fault if target in str(run_file) else ""
     with (root / FAKE_MIMIC_RUNS).open("a") as log:
         log.write(f"{run_file}\n")
-    print(f"fake mimic: {run_file} (mode {mode or 'none'})")
+    print(
+        f"fake mimic: {run_file} (mode {mode or 'none'})", file=sys.stdout if out is None else out
+    )
     if mode == "sleep":
         import time
 
@@ -302,10 +331,15 @@ def run_fake_mimic(arguments: list[str]) -> int:
             tree.write(b"x")
     parameters = document["modules"]["parameters"]
     digest = hashlib.md5(json.dumps(parameters, sort_keys=True).encode(), usedforsecurity=False)
-    seed = int(digest.hexdigest()[:8], 16)
+    seed = 0 if mode == "smooth" else int(digest.hexdigest()[:8], 16)
     scale = 1.0 + (seed % 1000) / 1000.0
     snapshots = [int(snapshot) for snapshot in document["output"]["snapshot_list"]]
     arrays = {snapshot: _fake_galaxies(seed + snapshot, scale) for snapshot in snapshots}
+    if mode == "smooth":
+        for galaxies in arrays.values():
+            galaxies["StarFormationRate"] *= float(parameters["SfrEfficiency"]) / 0.05
+    if mode == "shift_sfr":
+        arrays[max(snapshots)]["StarFormationRate"][0] += 1.0
     units = dict(FAKE_UNITS)
     if mode == "bad_unit":
         units["StellarMass"] = "furlongs"
@@ -334,15 +368,83 @@ def run_fake_mimic(arguments: list[str]) -> int:
     checksum = hashlib.md5(data, usedforsecurity=False).hexdigest()
     if mode == "unverified":
         checksum = "f" * 32
-    commit = mode.partition("=")[2] if mode.startswith("commit=") else FAKE_COMMIT
-    version = mode.partition("=")[2] if mode.startswith("version=") else FAKE_VERSION
     version_info = {
-        "version": version,
-        "git_commit": commit,
+        "version": FAKE_VERSION,
+        "git_commit": FAKE_COMMIT,
         "parameters": {"file_path": str(run_file), "parameter_md5_checksum": checksum},
     }
     (output / "metadata" / "version_info.json").write_text(json.dumps(version_info, indent=2))
     return 0
+
+
+def rebuild_fake_mimic(root: Path, tag: str = "rebuilt") -> str:
+    """Make ``root``'s fake ``./mimic`` another binary with the same output (a comment line
+    ``# <tag>`` appended), as a rebuild that changes nothing; return its SHA-256."""
+    executable = Path(root) / "mimic"
+    executable.write_text(executable.read_text() + f"# {tag}\n")
+    return hashlib.sha256(executable.read_bytes()).hexdigest()
+
+
+FAKE_MARKER = b"from common import run_fake_mimic"
+"""The text every fake ``./mimic`` script holds (:func:`fake_calibration_mimic_script` and the
+fixed script of the golden tests); any other executable is launched for real."""
+
+_REAL_START = CaptureRunner.start
+
+
+class _FinishedRun:
+    """A stand-in for a finished ``Popen``: ``returncode`` and a ``wait`` that returns it."""
+
+    def __init__(self, returncode: int) -> None:
+        self.returncode = returncode
+
+    def wait(self, timeout: float | None = None) -> int:
+        return self.returncode
+
+
+def _start_in_process(runner: CaptureRunner, arguments, **options):
+    """:meth:`CaptureRunner.start` that runs a fake ``./mimic`` in the calling thread.
+
+    A halted runner returns ``None`` first, under its lock, as the real one does. A root whose
+    ``./mimic`` is not a fake (its first 4 KiB lack :data:`FAKE_MARKER`) goes to the real start.
+    The run is never registered in the runner's running set, so ``halt`` cannot signal it; its log
+    line and an exception's traceback go to the ``stdout`` option, and an exception gives return
+    code 1, as a subprocess's traceback does.
+
+    Raises:
+        RuntimeError: If the root's mode file names ``sleep`` (a run that sleeps needs a real
+            process: use :func:`real_mimic`).
+    """
+    with runner._lock:
+        if runner.reason is not None:
+            return None
+    root = Path(options["cwd"])
+    with (root / arguments[0]).open("rb") as handle:
+        if FAKE_MARKER not in handle.read(4096):
+            return _REAL_START(runner, arguments, **options)
+    mode_path = root / FAKE_MIMIC_MODE
+    if mode_path.exists() and mode_path.read_text().strip().partition("@")[0] == "sleep":
+        raise RuntimeError(f"{mode_path}: a sleeping fake run needs the real runner (real_mimic)")
+    log = io.StringIO()
+    try:
+        returncode = run_fake_mimic(list(arguments[1:]), root, log)
+    except Exception:
+        log.write(traceback.format_exc())
+        returncode = 1
+    options["stdout"].write(log.getvalue().encode())
+    return _FinishedRun(returncode)
+
+
+def in_process_mimic():
+    """A context manager (``self.enterContext``, ``cls.enterClassContext``) under which a fake
+    ``./mimic`` runs in-process (:func:`_start_in_process`), saving the subprocess start."""
+    return mock.patch.object(CaptureRunner, "start", _start_in_process)
+
+
+def real_mimic():
+    """A context manager that restores the real runner inside :func:`in_process_mimic`, for a test
+    that sleeps, signals or checks process groups."""
+    return mock.patch.object(CaptureRunner, "start", _REAL_START)
 
 
 def _new_directory() -> tuple[tempfile.TemporaryDirectory, Path]:
@@ -369,6 +471,14 @@ def module_tmp_path() -> Path:
     """A temporary directory removed when the test module finishes (in setUpModule)."""
     directory, path = _new_directory()
     unittest.addModuleCleanup(directory.cleanup)
+    return path
+
+
+def process_tmp_path() -> Path:
+    """A temporary directory removed when the test process exits: for a fixture built once and
+    shared by every test module that needs it."""
+    directory, path = _new_directory()
+    atexit.register(directory.cleanup)
     return path
 
 
@@ -404,6 +514,23 @@ def assert_approx(actual, expected, *, rel_tol=None, abs_tol=None) -> None:
             f"tolerance {tolerance[index] if tolerance.ndim else tolerance}; "
             f"{int(bad.sum())} of {bad.size} elements differ)"
         )
+
+
+def write_synthetic_store(store: Path, count: int) -> list[str]:
+    """Write ``count`` synthetic run keys under ``<store>/runs/`` (each a record, a run file, a log
+    and a reduction, holding only their own path) and two design files, for tests that need a
+    store's layout and not its content; return the keys, sorted."""
+    keys = sorted(hashlib.sha256(str(index).encode()).hexdigest() for index in range(count))
+    for key in keys:
+        directory = Path(store) / "runs" / key
+        (directory / "reductions").mkdir(parents=True)
+        for name in ("record.json", "run.yaml", "mimic.log", "reductions/r.json"):
+            (directory / name).write_text(f"{key}/{name}\n")
+    designs = Path(store) / "designs"
+    designs.mkdir(parents=True, exist_ok=True)
+    for name in ("s.csv", "s.json"):
+        (designs / name).write_text(f"{name}\n")
+    return keys
 
 
 def write_synthetic_output(
@@ -466,11 +593,12 @@ def write_synthetic_output(
 
 
 def write_store_design(store: Path, spec, set_name: str) -> list:
-    """Write ``<store>/designs/<set>.csv``, the design the spec builds for ``set_name``, as the
-    ``run`` command stores it; return its rows."""
+    """Write ``<store>/designs/<set>.csv`` alone, the design the spec builds for ``set_name``
+    under design mapping 1 (the mapping a CSV without its JSON is read as), as the ``run`` command
+    stored it before mappings were versioned; return its rows."""
     from mimic_bench.design import sobol_design, sobol_design_text
 
-    design = sobol_design(spec, set_name)
+    design = sobol_design(spec, set_name, mapping=1)
     path = Path(store) / "designs" / f"{set_name}.csv"
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(sobol_design_text(design))
@@ -482,7 +610,8 @@ def write_proposed_design(spec, set_name: str, points, seed: int = 0, provenance
     ``points`` (:func:`mimic_bench.design.proposed_design`, inert draw seeded by ``seed``), with
     ``provenance`` (a fixed test record when None); return the stored design."""
     from mimic_bench.design import proposed_design
-    from mimic_bench.store import StoreLock, store_proposed_design
+    from mimic_bench.store_designs import store_proposed_design
+    from mimic_bench.store_files import StoreLock
 
     design = proposed_design(spec, set_name, points, seed)
     if provenance is None:
@@ -598,7 +727,6 @@ def save_fixture_emulator(
     from mimic_bench.component_contracts import TargetColumn
     from mimic_bench.multi_emulator import FitSettings, fit_emulator, save_emulator
     from mimic_bench.reduction import reducer_set_identity
-    from mimic_bench.statistics import load_mimic_helpers
     from mimic_bench.training import TrainingData, input_names
     from scipy.stats import qmc
 
@@ -611,7 +739,7 @@ def save_fixture_emulator(
         [functions[name](values) + rng.normal(0.0, noise_sd, points) for name in names]
     )
     if reducer_identity is None:
-        reducer_identity = reducer_set_identity(spec, load_mimic_helpers(spec.repo_root))
+        reducer_identity = reducer_set_identity(spec)
     data = TrainingData(
         sets=("fixture",),
         inputs=inputs,
@@ -634,90 +762,39 @@ def save_fixture_emulator(
     return save_emulator(fit_emulator(data, FitSettings(restarts=1, seed=seed)), spec.store)
 
 
-def key_paths(value, prefix: str = "") -> set:
-    """Every field path of a JSON value, a list's items merged under ``[]`` (the path
-    ``<list>[]`` itself present when the list has an item): its layout."""
-    paths = set()
-    if isinstance(value, dict):
-        for key, item in value.items():
-            path = f"{prefix}.{key}" if prefix else key
-            paths.add(path)
-            paths |= key_paths(item, path)
-    elif isinstance(value, list):
-        for item in value:
-            paths.add(f"{prefix}[]")
-            paths |= key_paths(item, f"{prefix}[]")
-    return paths
+def run_named_set(spec, set_name: str, *, keep: int | None = None, **options):
+    """Run the set ``set_name`` (a spec set or a stored proposed set) alone through
+    :func:`mimic_bench.store.run_round`, as the ``run`` command does, with ``keep`` as its
+    ``--keep`` and ``options`` passed on; return the set's :class:`~mimic_bench.store.SetRun`."""
+    from mimic_bench.store import RoundSet, run_round
+
+    return run_round(spec, [RoundSet(set_name, keep=keep)], **options).sets[set_name]
 
 
-COPIED_FIELDS = ("region.settings", "region.training", "posterior.settings")
-"""The fields of ``benchmark.json`` copied whole from its input files (their content is the
-inputs', not the benchmark's layout)."""
+SUMMARY_LINE = re.compile(
+    r"reused (\d+), reduced from kept output (\d+), run (\d+), failed (\d+), "
+    r"skipped failed (\d+)"
+)
+"""The ``run`` command's closing line, the one place a test reads its wording."""
 
 
-def layout_differences(document: dict, other: dict) -> list:
-    """The field paths (:func:`key_paths`) one ``benchmark.json`` document has and the other has
-    not, leaving out what is not the writer's layout: the fields copied from its inputs
-    (:data:`COPIED_FIELDS`) and the items of a list that is empty in the document without them."""
-    ours, theirs = key_paths(document), key_paths(other)
-
-    def kept(path: str, paths: set) -> bool:
-        if any(path == f or path.startswith(f + ".") for f in COPIED_FIELDS):
-            return False
-        lists = [path[: i + 2] for i in range(len(path)) if path.startswith("[]", i)]
-        return all(item in paths for item in lists)
-
-    return sorted(p for p in ours - theirs if kept(p, theirs)) + sorted(
-        p for p in theirs - ours if kept(p, ours)
-    )
+def summary_lines(out: str) -> list[dict[str, int]]:
+    """The counts on each summary line of ``out`` (:data:`SUMMARY_LINE`), in order: ``reused``,
+    ``reduced`` (from kept output), ``run``, ``failed`` and ``skipped`` (failed)."""
+    names = ("reused", "reduced", "run", "failed", "skipped")
+    return [dict(zip(names, map(int, found))) for found in SUMMARY_LINE.findall(out)]
 
 
-def as_format_2(document: dict) -> dict:
-    """A format-3 ``benchmark.json`` document rewritten in format 2's layout (that of
-    :data:`BENCHMARK_FORMAT_2`): ``format_version`` 2; the settings' ``search`` and ``polish``
-    replaced by ``polish_iterations``; each point (the bests and the histories) without ``start``,
-    ``batch`` and ``role``, a polish point's ``generation`` the swarm's last plus its iteration
-    (format 2's rule, here 1 + 1 for the one-iteration polishes the tests write); each search's
-    polish starts, shortfall, polishes, best source and polish hash replaced by one ``polish``
-    record of format 2's fields, filled from its first polish. Every field the readers read (the
-    best's key, unit, physical values, seed, phase, SubSteps, label and score breakdown; the
-    searched parameters; the identities, hashes and thresholds) is kept as written."""
-    old = copy.deepcopy(document)
-    old["format_version"] = 2
-    settings = old["settings"]
-    polish = settings.pop("polish")
-    settings.pop("search")
-    settings["polish_iterations"] = polish["max_iterations"]
+def summary_counts(out: str) -> dict[str, int]:
+    """The counts on the one summary line of ``out``."""
+    [counts] = summary_lines(out)
+    return counts
 
-    def point(entry: dict, generations: int) -> dict:
-        entry = dict(entry)
-        for name in ("start", "batch", "role"):
-            entry.pop(name)
-        if entry["generation"] is None:
-            entry["generation"] = generations + 1
-        return entry
 
-    swarms = old["swarms"]
-    old["best"] = point(old["best"], swarms[0]["generations"])
-    for swarm in swarms:
-        generations = swarm["generations"]
-        polishes = swarm.pop("polishes")
-        for name in ("polish_starts", "polish_shortfall", "best_from", "polish_sha256_12"):
-            swarm.pop(name)
-        first = polishes[0] if polishes else None
-        history = swarm.pop("history")
-        swarm["best"] = point(swarm["best"], generations)
-        swarm["polish"] = {
-            "iterations_asked": polish["max_iterations"],
-            "iterations": len(first["iterations"]) if first else 0,
-            "accepted_steps": 0,
-            "final_mu": 0.001,
-            "stop": "iterations",
-            "frozen": [],
-            "sets": first["sets"] if first else [],
-            "inert_seeds": first["inert_seeds"] if first else [],
-            "evaluations": first["evaluations"] if first else 0,
-            "runs_made": first["runs"] if first else 0,
-        }
-        swarm["history"] = [point(entry, generations) for entry in history]
-    return old
+def minimise(objective, bounds, size, generations, starts, seed) -> SwarmResult:
+    """A :class:`~mimic_bench.swarm.Swarm` run to its result, each generation's points scored by
+    one call ``objective(points)``."""
+    swarm = Swarm(bounds, size, generations, starts, seed)
+    while (X := swarm.ask()) is not None:
+        swarm.tell(objective(X.copy()))
+    return swarm.result()

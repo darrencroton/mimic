@@ -1,43 +1,24 @@
 """The environment record: the bench's own state and the libraries of the process that ran it.
 
-:func:`environment` returns a JSON-able mapping describing the process, recorded beside what it
-writes: the run store adds it to each stored reduction under the key ``environment``
-(:mod:`mimic_bench.store`) and :func:`mimic_bench.multi_emulator.save_emulator` writes it as an
-emulator directory's ``environment.json``. Its keys:
-
-* ``bench``: ``name`` and ``version`` (:data:`mimic_bench.__version__`), ``commit`` (the HEAD of
-  the git repository the package lives in) and ``local_changes`` (whether ``git status
-  --porcelain --untracked-files=all`` reports anything under ``bench/mimic-bench/``, an untracked
-  file included). Git runs against the package's own directory (``git -C``
-  :data:`PACKAGE_DIRECTORY`), never the working directory. Both are ``None`` when git is
-  unavailable or fails, or the package's files are not tracked (no commit then describes them).
-* ``libraries``: the installed version of each distribution of :data:`LIBRARIES`, read with
-  :func:`importlib.metadata.version` (``None`` for one not installed). ``joblib`` is
-  scikit-learn's dependency, not pinned by the bench; ``threadpoolctl`` and ``matplotlib`` are
-  optional here. None of the three is imported to read its version, and ``threadpoolctl`` is
-  imported only inside a guard to list the loaded libraries.
-* ``blas_lapack``: ``loaded``, the BLAS libraries ``threadpoolctl.threadpool_info()`` finds
-  loaded in the process (``internal_api``, ``version`` and ``filepath`` of each; it does not see
-  every vendor library), and ``built_against``, per ``numpy`` and ``scipy``, the ``blas`` and
-  ``lapack`` dependencies (``name`` and ``version``) their ``show_config(mode="dicts")``
-  reports. ``filepath`` is the library's absolute path on the machine that wrote the record,
-  which is accepted: it says which library file was used.
-* ``python``: the interpreter's ``version`` and ``implementation``, and the ``platform``.
+:func:`environment` returns a JSON-able mapping recorded beside what the process writes: the run
+store adds it to each stored reduction under ``environment``, and
+:func:`mimic_bench.multi_emulator.save_emulator` writes it as an emulator directory's
+``environment.json``. Its keys are ``bench`` (``name``, ``version``, the ``commit`` of the git
+repository the package lives in, and ``local_changes``: whether ``git status`` reports anything
+under ``bench/mimic-bench/`` or in one of the helpers in :data:`OUTSIDE_HELPERS`, an untracked file
+included), ``libraries`` (the installed version of each of :data:`LIBRARIES`, read without importing
+it), ``blas_lapack`` (the BLAS libraries ``threadpoolctl`` finds loaded, and the BLAS and LAPACK
+that numpy and scipy were built against) and ``python``. Git runs against the package's own
+directory, never the working directory; ``commit`` and ``local_changes`` are ``None`` when git is
+unavailable or the package's files are not tracked.
 
 The record is provenance only: nothing reads it back, compares it or refuses on it. A field that
-cannot be read (git missing or failing, a distribution absent, a build configuration of another
-shape, an error from threadpoolctl) is recorded as ``None``; :func:`environment` never raises.
+cannot be read is recorded as ``None``, and :func:`environment` never raises.
 
-It is computed once per process, by the first call, and cached: the run store reduces many runs,
-in the worker threads of its ``ThreadPoolExecutor``, so the cache is filled under a lock and
-every caller gets the same object, which callers must not mutate. Because it is computed once,
-``local_changes`` describes the package when the process first asked, not later edits.
-:func:`_compute_environment` computes a fresh record and :func:`_reset_cache` clears the cache
-(both for the tests, which must not depend on a warm cache or on test order).
-
-Usage:
-    record = environment()
-    print(record["bench"]["commit"], record["libraries"]["numpy"])
+It is computed once per process, by the first call, and cached under a lock (the run store reduces
+in worker threads); every caller gets the same object, which callers must not mutate. So
+``local_changes`` describes the package when the process first asked. :func:`_reset_cache` clears
+the cache, for tests that must not depend on a warm one.
 """
 
 from __future__ import annotations
@@ -56,6 +37,14 @@ PACKAGE_NAME = "mimic_bench"
 
 PACKAGE_DIRECTORY = Path(__file__).resolve().parents[1]
 """``bench/mimic-bench``: the directory git runs in, and whose changes ``local_changes`` reports."""
+
+OUTSIDE_HELPERS = (
+    "plot/mimic-plot/hdf5_reader.py",
+    "plot/mimic-plot/output_schema.py",
+    "observations/mimic_observations.py",
+)
+"""The helpers outside the package that the reducer set hashes, by path from the repository's top:
+an edit to one is a local change too."""
 
 LIBRARIES = (
     "numpy",
@@ -77,11 +66,8 @@ _CACHED: dict[str, Any] | None = None
 
 
 def environment() -> dict[str, Any]:
-    """Return this process's environment record (see the module docstring), computed once.
-
-    The first call computes it under a lock; every call returns that same object, which the
-    caller must not mutate. Never raises.
-    """
+    """This process's environment record, computed once and shared (see the module docstring); never
+    raises."""
     global _CACHED
     with _LOCK:
         if _CACHED is None:
@@ -143,7 +129,13 @@ def _bench() -> dict[str, Any]:
         commit = _git("rev-parse", "HEAD").strip()
         # A global option, before the subcommand: recording provenance never rewrites the index.
         status = _git(
-            "--no-optional-locks", "status", "--porcelain", "--untracked-files=all", "--", "."
+            "--no-optional-locks",
+            "status",
+            "--porcelain",
+            "--untracked-files=all",
+            "--",
+            ".",
+            *(f":(top){path}" for path in OUTSIDE_HELPERS),
         )
     except Exception:  # provenance only: git missing or failing records None
         return {**identity, "commit": None, "local_changes": None}

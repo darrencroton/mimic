@@ -1,108 +1,63 @@
-"""The built-in target kinds: ``table``, a statistic compared with an observation table, and
-``analytic``, a statistic compared with a registered function's prediction.
+"""The built-in target kinds: ``table``, a statistic compared with an observation table,
+``analytic``, a statistic compared with a registered function's prediction, and ``model_run``, a
+statistic compared with a stored run's own values.
 
-A target kind (:class:`mimic_bench.component_contracts.TargetKind`) is registered by
-:func:`register`, which :mod:`mimic_bench.builtin_components` calls for every spec load. ``table``
-is the default target kind: a ``target`` block without ``kind`` is a table.
+Each is a target kind (:class:`mimic_bench.component_contracts.TargetKind`) registered by
+:func:`register`. ``table`` is the default target kind: a ``target`` block without ``kind`` is a
+table. The keys of each target block, the conversions and the witnesses are the manual's
+(``README.md``, *The built-in target kinds*).
 
 The ``table`` target
 --------------------
 
-The ``table`` target reads ``observations/<table>.csv`` and its sidecar with
-``mimic_observations.read_table`` and is driven by the statistic's
-:class:`~mimic_bench.extensions.TargetNeeds`, never by its kind's name:
+It reads ``observations/<table>.csv`` and its sidecar with ``mimic_observations.read_table`` and is
+driven by the statistic's :class:`~mimic_bench.extensions.TargetNeeds`, never by its kind's name.
+For ``bins`` with ``one_per_column`` the declared edges are checked against the table's bin centres
+to :data:`BIN_TOLERANCE` in the table's own coordinates; a ``snapshots`` layout with ``objects`` is
+refused. The declared edges reach model coordinates through the ``x`` conversion at the
+simulation's ``hubble_h`` (a conversion that is not a log10 one cannot convert log10 edges and is
+refused). Each conversion is checked in two layers, in this order: against the column's sidecar
+``h_power``, then by its witness, recomputed at the simulation's ``hubble_h`` and refused unless it
+agrees to :data:`WITNESS_TOLERANCE` (absolute for a log function, relative for a linear one).
 
-* the roles: a ``bins`` layout names ``x`` (the bin coordinate) and ``y``; a ``snapshots`` layout
-  names only ``y`` and matches its rows to each snapshot through ``matches``, which only it takes.
-  Either may name ``err``, or ``err_low`` and ``err_high`` together, and selects the rows of one
-  sample of a table holding several with ``label_column`` and ``label`` (to
-  :data:`LABEL_TOLERANCE`);
-* the rows: for ``bins`` with ``one_per_column``, the declared edges are checked against the
-  table's bin centres (sorted ascending): the inner edges are the midpoints of adjacent centres,
-  the outer edges mirror the nearest centre by half its gap, and each bin holds exactly one centre,
-  all to :data:`BIN_TOLERANCE` in the table's own coordinates (every conversion is an affine and
-  increasing map, so the same holds after it); for ``bins`` with ``objects`` the table holds one
-  row per object; for ``snapshots`` with ``one_per_column`` each snapshot's ``matches`` entry names
-  its rows, each row's ``[z_min, z_max]`` holding the snapshot's redshift unless the match carries
-  its own ``window`` holding both. A ``snapshots`` layout with ``objects`` is refused;
-* the comparison window: ``comparison_window: [z_low, z_high]`` must hold every snapshot's
-  redshift;
-* the conversions: ``conversion`` gives one entry per role named, and no other. Each entry is
-  ``{function, h_power, table_h?, imf_shift_dex?, note?}`` with a function of
-  :data:`CONVERSION_FUNCTIONS` but ``none``, or ``{function: none, note, scale}``. Every value or
-  error role (``y``, ``err``, ``err_low``, ``err_high``) and every further column has a scale
-  (:attr:`Conversion.scale`): ``linear`` for ``convert_density``, ``log10`` for
-  ``convert_log_density`` or ``convert_log_mass``, and, for ``none``, the required ``scale:
-  linear | log10``. The coordinate role ``x`` takes no ``scale``. An error column (``err``,
-  ``err_low``, ``err_high`` or a ``columns`` entry) is a difference of values, which a log
-  function's shift (:data:`LOG_FUNCTIONS`) does not convert, so one given a log function is
-  refused; ``none`` and ``convert_density`` are accepted;
-* further columns: the optional ``columns: {<column>: <conversion entry>}`` declares further table
-  columns (error columns an error model reads), each converted as a role is, ``scale`` required
-  for ``none``; a column already named by a role is refused;
-* the model coordinate: the declared edges go through the ``x`` conversion at the simulation's
-  ``hubble_h`` (a ``none`` conversion leaves them as declared; a conversion that is not a log10
-  one cannot convert log10 edges and is refused).
+A table holding one row per column provides ``table_rows``; one holding one row per object provides
+``table_objects``. Its ``observed`` gives, per target column:
 
-Each conversion is checked in two layers, in this order:
-
-1. the sidecar check: a conversion whose ``h_power`` differs from the column's numeric sidecar
-   ``h_power``, or ``function: none`` on a column whose sidecar ``h_power`` is a non-zero number,
-   is refused;
-2. the witnesses: for every converted column, one table cell with its expected converted value,
-   which the loader recomputes at the simulation's ``hubble_h`` and refuses unless it agrees to
-   :data:`WITNESS_TOLERANCE` (absolute for a log function, relative for a linear one).
-
-``function: none`` takes only a ``note`` and, for a value or error column, the required
-``scale`` (``x`` takes none); ``convert_density`` takes no IMF shift; ``table_h`` is required when
-the sidecar does not state one; a witness of a ``none`` column, or a second witness of one column,
-is refused.
-
-What it provides and observes. A table target holding one row per column provides
-``table_rows``; one holding one row per object provides ``table_objects`` (a statistic whose rows
-are objects gives its definition ``min_count``, which the target reads when it is parsed). Its
-``observed`` gives, per target column:
-
-* one row per column: the converted ``y`` cell of the column's row: for a bin, the row (of the rows
-  the statistic uses) whose coordinate, in the declared coordinates, falls in the bin's declared
-  edges ``[lo, hi)`` (the last bin closed, as the reducers bin), which the edge check at parse
-  makes exactly one; for a snapshot, the rows of its match. A column matched to no row or to
-  several has no single value: NaN, with a note;
+* one row per column: the converted ``y`` cell of the column's row: for a bin, the row whose
+  coordinate falls in the bin's declared edges ``[lo, hi)`` (the last bin closed, as the reducers
+  bin); for a snapshot, the rows of its match. A column matched to no row or to several has no
+  single value: NaN, with a note;
 * one row per object: the median of the converted ``y`` of the objects whose converted ``x`` falls
   in the bin of the model-space edges (``mimic_observations.binned_median``, as the model side
   bins), NaN where the bin holds fewer than ``min_count``.
 
-It also has the optional ``observed_rows`` capability
-(:data:`~mimic_bench.component_contracts.OBSERVED_ROWS`), which a held-back check uses: per column,
-one observed value per matched row, each computed exactly as for a column matched to that row alone
-(the one-row path above with the match narrowed to the row), its provenance naming the row; a table
-of objects gives one point per bin, its ``observed`` value. So a snapshot matched to several rows
-gives several points, never one combined value.
-
-A ``linear`` value goes to a ``log10`` output space by log10, a non-positive value giving NaN
-(counted, and reported in :attr:`~mimic_bench.component_contracts.Observed.notes`); a value whose
-scale is the output space's is left as it is; a ``log10`` value with a ``linear`` output space is
-refused (:class:`~mimic_bench.component_contracts.ObservedError`). The provenance names the kind,
-the table and every key of the target block as parsed, and each column's rows.
+Its optional ``observed_rows`` (:data:`~mimic_bench.component_contracts.OBSERVED_ROWS`) gives one
+observed value per matched row, each computed as for a column matched to that row alone, so a
+snapshot matched to several rows gives several points, never one combined value. A ``linear``
+value goes to a ``log10`` output space by log10, a non-positive value giving NaN (counted in
+:attr:`~mimic_bench.component_contracts.Observed.notes`); a value whose scale is the output
+space's is left as it is; a ``log10`` value with a ``linear`` output space is refused
+(:class:`~mimic_bench.component_contracts.ObservedError`).
 
 The ``analytic`` target
 -----------------------
 
-``{kind: analytic, function, params, label, note}``, all required: ``function`` names a target
-function registered in the spec's registry (by an extension file's ``register``; an unregistered
-name is refused); ``params`` maps each of its keyword parameters (an identifier other than
-``centres``, ``snapshots`` and ``redshifts``) to a finite number, a string or a boolean; ``label``
-names the result (a fitting formula, a theoretical prediction) and ``note`` says where it comes
-from, each one line. The function is called as ``function(centres, snapshots, redshifts,
-**params)`` (:class:`~mimic_bench.component_contracts.TargetFunction`) with the statistic's
-model-space column centres, or None for snapshot columns, its snapshots and their redshifts, and
-returns one value per column in the statistic's output space. A statistic with an analytic target
-declares its edges in model coordinates: ``model_coordinate`` is the identity. ``analytic``
-provides no capability, so only an error model requiring none (an assumed error, its declared
-tolerance) can serve it. Its provenance is the function, its params, the label and the note.
+``function`` names a target function in the spec's registry
+(:class:`~mimic_bench.component_contracts.TargetFunction`), called with the target's ``params``.
+``model_coordinate`` is the identity, and ``analytic`` provides no capability, so only an error
+model requiring none can serve it.
 
-Usage:
-    register(registry)  # through mimic_bench.builtin_components
+The ``model_run`` target
+------------------------
+
+Parsing reads no store. When the fit definition is loaded, each column's value is the run's
+training value (:func:`mimic_bench.training.run_columns`'s ``y``, not floored) under the spec's
+reducer-set identity; a run that is not usable there is refused
+(:class:`~mimic_bench.component_contracts.ObservedError`), and a column the run has no value for is
+NaN, with a note. ``model_coordinate`` is the identity, it provides no capability, and it has the
+optional :data:`~mimic_bench.component_contracts.NEEDS_SPEC` capability. Its provenance names the
+kind, the run key, the reducer-set identity and the error model, never the store's path, so a
+fit's identity follows the run's values and not where the store sits.
 """
 
 from __future__ import annotations
@@ -111,6 +66,7 @@ import dataclasses
 import hashlib
 import keyword
 import math
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Mapping
@@ -183,6 +139,9 @@ ANALYTIC_KEYS = ("function", "params", "label", "note")
 RESERVED_PARAMETERS = ("centres", "snapshots", "redshifts")
 """The arguments every target function receives, so no declared parameter may take their names."""
 
+RUN_KEY = re.compile(r"[0-9a-f]{64}")
+"""A run key: 64 lowercase hexadecimal characters."""
+
 
 @dataclass(frozen=True)
 class Conversion:
@@ -191,7 +150,6 @@ class Conversion:
     Attributes:
         role: The target key naming the column (``x``, ``y``, ``err``, ...), or
             ``columns.<column>`` for a further column.
-        column: The table column.
         function: One of :data:`CONVERSION_FUNCTIONS`.
         h_power: The column's power of h, or None for ``none``.
         table_h: The h the table's values assume (declared, or the sidecar's), or None for
@@ -217,8 +175,6 @@ class Witness:
 
     Attributes:
         row: The 0-based data row of the table.
-        column: The table column.
-        expected: The converted value the spec declares.
         actual: The value the declared conversion gives at the simulation's ``hubble_h``.
     """
 
@@ -233,7 +189,6 @@ class Match:
     """The table rows a snapshot is compared with.
 
     Attributes:
-        snapshot: The snapshot.
         rows: The 0-based data rows of the table.
         window: ``(z_low, z_high)`` when the match is an explicit exception holding both the rows'
             intervals and the snapshot's redshift, else None (each row's interval holds the
@@ -251,9 +206,6 @@ class TableTarget:
 
     Attributes:
         table: The table's stem in ``observations/``.
-        x, y, err, err_low, err_high: The table columns of each role, or None when unused.
-        label_column: The column selecting one sample of a table holding several, or None.
-        label: The value selecting it, or None.
         rows: The 0-based data rows the statistic uses (all rows when no label is given).
         comparison_window: ``(z_low, z_high)``: the redshifts a snapshot may be compared at.
         matches: For a ``snapshots`` layout, one match per snapshot, in snapshot order; empty
@@ -262,9 +214,7 @@ class TableTarget:
             column, in spec order.
         witnesses: One witness per converted column, in spec order.
         columns: The further columns ``columns:`` declares, in spec order.
-        needs: The statistic's needs, which decide what the target provides and observes.
         hubble_h: The simulation's ``hubble_h``, at which the columns are converted.
-        declared_edges: The statistic's declared bin edges, or None.
         min_count: For a table of objects, the statistic definition's ``min_count``; else None.
         cells: Every column a role or ``columns:`` names, as read (one float per data row).
         files: ``(path, sha256)`` of the table's CSV and sidecar, as read.
@@ -1040,14 +990,9 @@ class AnalyticTarget:
     """A statistic's ``analytic`` target.
 
     Attributes:
-        function: The registered target function's name.
         params: Its declared parameters, ``(name, value)`` in spec order.
-        label: What the result is (a fitting formula, a theoretical prediction).
-        note: Where it comes from.
         layout: The statistic's layout (``bins`` or ``snapshots``).
         snapshots: The statistic's snapshots, in spec order.
-        redshifts: Their redshifts.
-        callable: The target function itself.
     """
 
     function: str
@@ -1186,7 +1131,119 @@ class Analytic:
         return f"<target kind {self.name}>"
 
 
-TARGET_KINDS = (Table(), Analytic())
+@dataclass(frozen=True)
+class ModelRunTarget:
+    """A statistic's ``model_run`` target.
+
+    Attributes:
+        store: The absolute directory of the run store holding it, or None for the spec's own.
+    """
+
+    run: str
+    store: Path | None
+
+    @property
+    def table_columns(self) -> dict[str, TableColumn]:
+        """None: a model-run target reads no table."""
+        return {}
+
+    @property
+    def files(self) -> tuple[tuple[str, str], ...]:
+        """None: a model-run target reads no file when it is parsed."""
+        return ()
+
+    @property
+    def components(self) -> tuple[tuple[str, str], ...]:
+        """None: a model-run target calls no other registered component."""
+        return ()
+
+
+class ModelRun:
+    """The ``model_run`` target kind (see the module docstring)."""
+
+    name = "model_run"
+    default = False
+    needs_spec = True
+
+    def parse(
+        self,
+        entry: Mapping[str, Any],
+        needs: TargetNeeds,
+        definition: Any,
+        ctx: TargetParseContext,
+    ) -> ModelRunTarget:
+        """Validate a ``model_run`` target block (its keys but ``kind``); no store is read."""
+        ctx.check_keys(entry, ("run",), ("store",))
+        run = ctx.text(entry["run"], "run")
+        if not RUN_KEY.fullmatch(run):
+            ctx.refuse(
+                "run", f"must be a run key of 64 lowercase hexadecimal characters, found {run!r}"
+            )
+        store = None
+        if "store" in entry:
+            store = Path(ctx.text(entry["store"], "store"))
+            if not store.is_absolute():
+                ctx.refuse("store", f"must be an absolute directory, found {str(store)!r}")
+        return ModelRunTarget(run, store)
+
+    def provides(self, target: ModelRunTarget) -> frozenset[str]:
+        """None: a model-run target hands an error model no data."""
+        return frozenset()
+
+    def model_coordinate(
+        self, target: ModelRunTarget, values: tuple[float, ...], ctx: CoordinateContext
+    ) -> tuple[float, ...]:
+        """The identity: a model-run target's edges are declared in model coordinates."""
+        return tuple(float(value) for value in values)
+
+    def observed(
+        self,
+        target: ModelRunTarget,
+        target_columns: tuple[TargetColumn, ...],
+        error_model: ErrorModelUse,
+        *,
+        spec: Any,
+    ) -> Observed:
+        """Per target column: the run's training value, its sigma and the provenance.
+
+        Raises:
+            ObservedError: If the run cannot be read (not stored, its latest attempt not passed,
+                no reduction under the spec's reducer-set identity).
+        """
+        from mimic_bench.training import TrainingError, run_columns
+
+        columns = tuple(target_columns)
+        try:
+            run = run_columns(spec, target.store or spec.store, target.run, [columns[0].statistic])
+        except TrainingError as exc:
+            raise ObservedError(f"model run {target.run}: {exc}") from exc
+        values = run.statistics[columns[0].statistic]
+        sigma = error_model.sigma({}, columns)
+        provenance = {
+            "target_kind": self.name,
+            "run": target.run,
+            "reducer_set_identity": run.reducer_set_identity,
+            "error_model": error_model.provenance,
+        }
+        return Observed(
+            tuple(
+                ObservedColumn(
+                    column=column,
+                    value=float(value.y),
+                    sigma=float(sigma[index]),
+                    provenance=provenance,
+                    note=None if math.isfinite(value.y) else "the model run has no value here",
+                )
+                for index, (column, value) in enumerate(zip(columns, values, strict=True))
+            ),
+            (),
+        )
+
+    def __repr__(self) -> str:
+        return f"<target kind {self.name}>"
+
+
+TARGET_KINDS = (Table(), Analytic(), ModelRun())
 """The built-in target kinds, in the order they are registered."""
 
 

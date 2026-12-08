@@ -1,15 +1,11 @@
 """Mimic's own reader and unit conversion, imported from the checkout, and a run's unit labels.
 
-:func:`load_mimic_helpers` reads Mimic's ``hdf5_reader`` and ``output_schema`` from
-``<mimic-root>/plot/mimic-plot``, hashes those bytes and executes them, so the recorded SHA-256 is
-that of the code that ran and nothing is written in the checkout; neither the reader nor the
-conversion is reimplemented. :func:`property_unit` gives the unit label a finished run's
-``metadata/output_schema.json`` records for a galaxy property. The reduction
-(:mod:`mimic_bench.reduction`) reads runs and converts units through both.
-
-Usage:
-    helpers = load_mimic_helpers(mimic_root)
-    unit = property_unit(output_directory, "Prop")
+:func:`load_mimic_helpers` executes Mimic's ``hdf5_reader`` and ``output_schema`` from
+``<mimic-root>/plot/mimic-plot`` and writes nothing in the checkout; neither the reader nor the
+conversion is reimplemented. :attr:`MimicHelpers.sha256` is the hash of the bytes it executed,
+while the reducer-set identity carries the frozen table digests of the two helper files
+(:mod:`mimic_bench.code_versions`). :func:`property_unit` gives the unit label a finished run's
+``metadata/output_schema.json`` records for a galaxy property.
 """
 
 from __future__ import annotations
@@ -41,9 +37,6 @@ class MimicHelpers:
     """Mimic's own reader and unit conversion, and the files they were imported from.
 
     Attributes:
-        hdf5_reader: The imported ``hdf5_reader`` module.
-        output_schema: The imported ``output_schema`` module.
-        paths: The source file of each helper module, by module name.
         sha256: The SHA-256 of the bytes each module was executed from, by module name.
     """
 

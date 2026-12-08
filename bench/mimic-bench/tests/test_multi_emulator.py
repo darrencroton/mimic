@@ -33,6 +33,7 @@ import io
 import json
 import math
 import os
+import re
 import signal
 import sys
 import threading
@@ -49,6 +50,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import mimic_bench.cli as cli  # noqa: E402
 import mimic_bench.multi_emulator as multi_emulator  # noqa: E402
 from common import assert_approx, tmp_path  # noqa: E402
+from fixtures import COLUMNS_FILE, HandStoreCase, analytic_spec_raw, stored_k0  # noqa: E402
 from mimic_bench.component_contracts import TargetColumn  # noqa: E402
 from mimic_bench.environment import _reset_cache, environment  # noqa: E402
 from mimic_bench.multi_emulator import (  # noqa: E402
@@ -57,10 +59,9 @@ from mimic_bench.multi_emulator import (  # noqa: E402
     EMULATORS,
     ENVIRONMENT_JSON,
     LAMBDA_MAX,
-    LAMBDA_MIN,
-    LOWER,
     SOLVED,
     TOO_FEW_ROWS,
+    UNDETERMINED,
     UPPER,
     EmulatorError,
     FitSettings,
@@ -71,14 +72,13 @@ from mimic_bench.multi_emulator import (  # noqa: E402
     load_emulator,
     save_emulator,
 )
-from mimic_bench.store import LOCK_NAME  # noqa: E402
+from mimic_bench.statistic_columns import LOG10E  # noqa: E402
+from mimic_bench.store_files import LOCK_NAME  # noqa: E402
 from mimic_bench.training import VARIANCE_FLOOR, TrainingData, TrainingRun  # noqa: E402
 from mimic_bench.validation import compute_measures  # noqa: E402
 from sklearn.exceptions import ConvergenceWarning  # noqa: E402
 from sklearn.gaussian_process import GaussianProcessRegressor  # noqa: E402
 from sklearn.gaussian_process.kernels import ConstantKernel, Matern, WhiteKernel  # noqa: E402
-from test_target_kinds import COLUMNS_FILE, analytic_spec_raw  # noqa: E402
-from test_training import StoreCase, stored_k0  # noqa: E402
 
 NOISE_SD = 0.05
 """The known-good control's noise standard deviation (and the known-bad's: not raised)."""
@@ -211,13 +211,14 @@ class TestPrediction(AnalyticCase):
     def test_known_bad_inputs_are_refused(self):
         """An unknown conditioned input, points of the wrong width, a non-finite value, and an
         unsupported column are refused."""
-        with self.assertRaises(EmulatorError):
+        with self.assertRaisesRegex(EmulatorError, "x9"):
             self.emulator.predict(self.held, {"x9": 0.5})
-        with self.assertRaises(EmulatorError):
+        with self.assertRaisesRegex(EmulatorError, re.escape("(n, 2)")):
             self.emulator.predict(self.held, {"x2": 0.5})
-        with self.assertRaises(EmulatorError):
+        self.emulator.predict(np.full((1, 3), 0.5))  # the width is right: only the NaN refuses
+        with self.assertRaisesRegex(EmulatorError, "finite"):
             self.emulator.predict(np.full((1, 3), np.nan))
-        with self.assertRaises(EmulatorError):
+        with self.assertRaisesRegex(EmulatorError, "f9"):
             self.emulator.predict(self.held, columns=[("analytic", "f9")])
 
 
@@ -291,18 +292,22 @@ class TestSaveLoad(AnalyticCase):
             model["sha256"],
         )
 
-    def assert_refused_before_unpickling(self, fragment: str):
+    def assert_refused_before_unpickling(self, *keys: str):
+        """``load_emulator`` raises EmulatorError naming every key, without unpickling."""
+
         def never(*args, **kwargs):
             raise AssertionError("joblib.load called on a refused emulator")
 
         with mock.patch.object(multi_emulator.joblib, "load", never):
-            with self.assertRaisesRegex(EmulatorError, fragment):
+            with self.assertRaises(EmulatorError) as raised:
                 load_emulator(self.store, self.identity)
+        for key in keys:
+            self.assertIn(key, str(raised.exception))
 
     def test_known_bad_a_tampered_model_file_is_refused(self):
         path = self.directory / "model-0000.joblib"
         path.write_bytes(path.read_bytes() + b"\0")
-        self.assert_refused_before_unpickling("model file has been altered")
+        self.assert_refused_before_unpickling(str(path))
 
     def test_known_bad_a_tampered_record_matching_the_model_is_refused(self):
         """A model file replaced, its recorded hash edited to match: the record's SHA-256 is no
@@ -316,7 +321,7 @@ class TestSaveLoad(AnalyticCase):
         document = json.loads(record.read_text())
         document["models"][0]["sha256"] = hashlib.sha256(data).hexdigest()
         record.write_text(json.dumps(document, indent=2, sort_keys=True) + "\n")
-        self.assert_refused_before_unpickling("record has been altered")
+        self.assert_refused_before_unpickling(str(record))
 
     def test_known_bad_a_model_changed_after_verification_is_refused(self):
         """A model file whose bytes change between the hash check and the read that unpickles it
@@ -326,9 +331,9 @@ class TestSaveLoad(AnalyticCase):
         path = self.directory / "model-0000.joblib"
         path.write_bytes(path.read_bytes() + b"\0")
         with mock.patch.object(
-            multi_emulator, "_file_sha256", lambda model_path: recorded[model_path.name]
+            multi_emulator, "sha256_file", lambda model_path: recorded[model_path.name]
         ):
-            self.assert_refused_before_unpickling("changed after it was verified")
+            self.assert_refused_before_unpickling(str(path))
 
     def test_known_bad_a_record_of_another_format_version_is_refused(self):
         """A record of format version 2 (written before the variance calibration; stored under
@@ -347,10 +352,10 @@ class TestSaveLoad(AnalyticCase):
         old = self.store / EMULATORS / identity
         old.mkdir()
         (old / EMULATOR_JSON).write_bytes(text)
-        with self.assertRaisesRegex(
-            EmulatorError, "record format version 2, but this instrument reads version 3"
-        ):
+        with self.assertRaises(EmulatorError) as raised:
             load_emulator(self.store, identity)
+        self.assertIn(str(old / EMULATOR_JSON), str(raised.exception))
+        self.assertIn("version 2", str(raised.exception))
 
     def test_leftover_temporary_directories_are_reported_not_removed(self):
         """A .tmp-* directory left by a killed save is reported by the next save and kept."""
@@ -360,7 +365,6 @@ class TestSaveLoad(AnalyticCase):
         self.assertEqual(save_emulator(self.emulator, self.store, messages.append), self.identity)
         self.assertEqual(len(messages), 1)
         self.assertIn(str(leftover), messages[0])
-        self.assertIn("may be removed by hand", messages[0])
         self.assertTrue(leftover.is_dir())
 
     def test_known_bad_a_library_version_mismatch_is_refused(self):
@@ -371,7 +375,9 @@ class TestSaveLoad(AnalyticCase):
     def test_known_bad_ids_and_names(self):
         """A malformed id, an unknown id, an upper-case spelling and a disallowed file name."""
         for identity in ("nothex", "0" * 64, self.identity.upper()):
-            with self.subTest(identity=identity), self.assertRaises(EmulatorError):
+            with self.subTest(identity=identity), self.assertRaisesRegex(
+                EmulatorError, re.escape(identity)
+            ):
                 load_emulator(self.store, identity)
 
     def test_saving_the_same_fit_again_keeps_one_copy(self):
@@ -484,7 +490,7 @@ class TestSettingsAndWarnings(AnalyticCase):
         FitSettings(seed=0)
         FitSettings(seed=2**32 - 1)
         for seed in (-1, 2**32, True):
-            with self.subTest(seed=seed), self.assertRaises(EmulatorError):
+            with self.subTest(seed=seed), self.assertRaisesRegex(EmulatorError, f"seed.*{seed}"):
                 FitSettings(seed=seed)
 
     def test_workers_are_recorded_beside_the_settings(self):
@@ -799,11 +805,20 @@ class TestBracketRule(unittest.TestCase):
         assert_approx(f_at_1, float(np.mean(e**2 / s2)), rel_tol=1e-12)
         self.assertTrue(np.all(kept))
 
-    def test_known_bad_residuals_too_small_give_lower(self):
-        """e = 0.01, s^2 = 1, V = 0.01: f(LAMBDA_MIN) = 1e-4 / 0.011 <= 1."""
-        rows = np.ones(self.ROWS)
-        scale, flag, _, _ = fit_variance_scale(0.01 * rows, rows, 0.01 * rows, 1.0)
-        self.assertEqual((scale, flag), (LAMBDA_MIN, LOWER))
+    def test_counting_noise_leaves_the_scale_undetermined(self):
+        """A Poisson count over 240 runs of three inputs, log10 of its mean 2.5 + (x0 - 0.5) +
+        0.6 sin(3 x1) - 0.4 (x2 - 0.5)^2 (124 to 3,801 objects), trained as log10 of the count with
+        the variance LOG10E^2 / count. The counting variance dominates the residuals, so f hardly
+        depends on the scale, and at this seed f(LAMBDA_MIN) <= 1 (a bound would put the emulator's
+        sd 30 times below the fitted one): the scale stays 1, flagged undetermined."""
+        X = qmc.Sobol(3, scramble=True, rng=0).random(256)[:240]
+        rng = np.random.default_rng(100)
+        log_mean = 2.5 + (X[:, 0] - 0.5) + 0.6 * np.sin(3 * X[:, 1]) - 0.4 * (X[:, 2] - 0.5) ** 2
+        counts = rng.poisson(10**log_mean)
+        self.assertEqual((counts.min(), counts.max()), (124, 3801))
+        data = run_data(X, np.log10(counts), LOG10E**2 / counts, ["a"] * 240)
+        model = fit_emulator(data, FitSettings(restarts=0)).models[0]
+        self.assertEqual((model.scale, model.calibration.flag), (1.0, UNDETERMINED))
 
     def test_known_bad_residuals_too_large_give_upper(self):
         """e = 100, s^2 = 1, V = 0.01: f(LAMBDA_MAX) = 1e4 / 1000.01 >= 1."""
@@ -850,8 +865,9 @@ class TestBracketRule(unittest.TestCase):
     def test_known_bad_an_unlisted_calibration_set_is_refused(self):
         X = qmc.Sobol(3, scramble=True, rng=2).random(8)
         data = run_data(X, analytic(X)[:, :1], np.full((8, 1), 1e-4), ["old"] * 8)
-        with self.assertRaisesRegex(EmulatorError, "'other' is not one of the training sets"):
+        with self.assertRaises(EmulatorError) as raised:
             fit_emulator(data, FitSettings(restarts=0), calibrate_set="other")
+        self.assertIn("--calibrate-set 'other'", str(raised.exception))
 
 
 SUB_LOW, SUB_SIDE = 0.55, 0.39
@@ -1008,7 +1024,7 @@ class TestSubBoxWave(unittest.TestCase):
         np.testing.assert_array_equal(after.nugget, before.nugget)
 
 
-class TestEmulateCommand(StoreCase):
+class TestEmulateCommand(HandStoreCase):
     """``mimic-bench.py emulate`` on test_training's fixture store."""
 
     def main(self, *arguments):
@@ -1032,15 +1048,15 @@ class TestEmulateCommand(StoreCase):
         self.assertIn("mf [9.2, 9.3): constant", out)
         self.assertIn("dens snap002: sparse", out)
         self.assertIn("frac snap003: 3 variance(s) floored", out)
-        self.assertIn("excluded b b-0000: no reduction under the reducer-set identity", out)
+        self.assertIn("excluded b b-0000", out)
         self.assertEqual(len(emulator.models), 14 - 4)  # 3 + 3 + 2 + 3 + 1 + 2 columns
         self.assertFalse((self.store / LOCK_NAME).exists())
 
     def test_known_bad_refused_inputs_exit_1(self):
         for arguments, fragment in (
-            (("--train", "zz"), "not one of the spec's sets"),
-            (("--train", "a,a"), "more than once"),
-            (("--train", ""), "cannot name a file"),
+            (("--train", "zz"), "'zz'"),
+            (("--train", "a,a"), "'a'"),
+            (("--train", ""), "''"),
         ):
             with self.subTest(arguments=arguments):
                 status, _, err = self.main(*arguments)
@@ -1066,8 +1082,8 @@ class TestEmulateCommand(StoreCase):
                     self.assertEqual(entry["calibrated_nugget"], entry["nugget"])
                 self.assertIn(f"variance scales (fitted on set '{name}'", out)
                 self.assertIn(
-                    "  multi: median 1, range [1, 1] over 3 column(s); solved 0, lower 0, upper 0, "
-                    "too_few_rows 3",
+                    "  multi: median 1, range [1, 1] over 3 column(s); solved 0, undetermined 0, "
+                    "upper 0, too_few_rows 3",
                     out,
                 )
 
@@ -1079,7 +1095,8 @@ class TestEmulateCommand(StoreCase):
         ):
             status, out, err = self.main("--train", "a", "--calibrate-set", "b")
         self.assertEqual(status, 1, err)
-        self.assertIn("--calibrate-set 'b' is not one of the training sets ['a']", err)
+        self.assertIn("--calibrate-set 'b'", err)
+        self.assertIn("['a']", err)
         self.assertNotIn("fitted", out)
         self.assertFalse((self.store / EMULATORS).exists())
         self.assertFalse((self.store / LOCK_NAME).exists())
@@ -1090,7 +1107,8 @@ class TestEmulateCommand(StoreCase):
         self.write_runs(k1=stored_k0())
         status, _, err = self.main("--train", "a", "--restarts", "0")
         self.assertEqual(status, 1, err)
-        self.assertIn("no column of the training data is supported", err)
+        self.assertIn("unsupported", err)
+        self.assertFalse((self.store / EMULATORS).exists())
 
     def test_known_bad_a_store_that_does_not_exist_exits_1(self):
         raw = analytic_spec_raw()
@@ -1098,12 +1116,130 @@ class TestEmulateCommand(StoreCase):
         self.spec_path = self.write(raw, "spec.yaml")
         status, _, err = self.main("--train", "a")
         self.assertEqual(status, 1)
-        self.assertIn("the spec's run store does not exist", err)
+        self.assertIn("no-such-store", err)
+
+    def test_a_default_fit_records_no_options_and_a_non_default_one_records_them(self):
+        """``_training_record`` of default data has the keys it always had; ``--min-finite-
+        fraction`` is recorded under ``training.options`` and the emulator re-reads as it."""
+        keys = {"identity", "sets", "runs", "keys", "excluded", "code"}
+        self.assertEqual(set(multi_emulator._training_record(self.data())), keys)
+        status, out, err = self.main(
+            "--train", "a,b", "--restarts", "0", "--min-finite-fraction", "0.3"
+        )
+        self.assertEqual(status, 0, err)
+        identity = out.split("emulator ")[1].split()[0]
+        record = json.loads((self.store / EMULATORS / identity / EMULATOR_JSON).read_text())
+        self.assertEqual(record["training"]["options"], {"min_finite_fraction": 0.3})
+        self.assertEqual(set(record["training"]) - {"options"}, keys)
+        self.assertNotIn("dens snap002: sparse", out)
+
+    def test_known_bad_a_refused_fraction_exits_1(self):
+        for value in ("0", "1.2", "nan", "abc"):
+            with self.subTest(value=value):
+                status, out, err = self.main("--train", "a", "--min-finite-fraction", value)
+                self.assertEqual(status, 1, err)
+                self.assertIn("--min-finite-fraction", err)
+                self.assertFalse((self.store / EMULATORS).exists())
+
+    def test_known_bad_the_fraction_with_emulator_is_the_form_error(self):
+        for value in ("0.5", "abc"):
+            with self.subTest(value=value):
+                status, _, err = self.main("--emulator", "0" * 64, "--min-finite-fraction", value)
+                self.assertEqual(status, 1, err)
+                self.assertIn("--min-finite-fraction", err)
+                self.assertIn("--train", err)
+
+    def saved_record(self, out: str) -> tuple[str, dict]:
+        """The id and ``emulator.json`` of the emulator ``out`` reports saved."""
+        identity = out.split("emulator ")[1].split()[0]
+        return identity, json.loads((self.store / EMULATORS / identity / EMULATOR_JSON).read_text())
+
+    def test_known_good_a_floored_fit_records_and_prints_its_floored_columns(self):
+        """K1's empty mf [9.1, 9.2) is floored in one row: the rule and the column are printed and
+        recorded with the option; without the flag neither is printed or recorded."""
+        self.write_floor_runs()
+        rule = "empty bins trained as count-floored upper bounds"
+        status, out, err = self.main("--train", "a,b", "--restarts", "0", "--floor-empty")
+        self.assertEqual(status, 0, err)
+        self.assertIn(f"{rule}: log10(1 / (volume x width)), the variance of one object\n", out)
+        self.assertIn("\n  mf [9.1, 9.2): 1 empty value(s) floored\n", out)
+        _, record = self.saved_record(out)
+        self.assertEqual(record["training"]["options"], {"floor_empty": True})
+        self.assertEqual(
+            record["training"]["count_floored"],
+            [{"statistic": "mf", "label": "[9.1, 9.2)", "count": 1}],
+        )
+        status, out, err = self.main("--train", "a,b", "--restarts", "0")
+        self.assertEqual(status, 0, err)
+        self.assertNotIn(rule, out)
+        self.assertNotIn("empty value(s) floored", out)
+        self.assertNotIn("count_floored", self.saved_record(out)[1]["training"])
+
+    def test_both_options_are_recorded_in_one_mapping(self):
+        self.write_floor_runs()
+        status, out, err = self.main(
+            "--train", "a,b", "--restarts", "0", "--floor-empty", "--min-finite-fraction", "0.3"
+        )
+        self.assertEqual(status, 0, err)
+        self.assertEqual(
+            self.saved_record(out)[1]["training"]["options"],
+            {"min_finite_fraction": 0.3, "floor_empty": True},
+        )
+
+    def test_a_floored_emulator_is_accepted_and_reads_as_stale_without_the_option(self):
+        """emulator_training re-reads with the recorded option (identity equal); the same sets
+        read without it give another identity."""
+        from mimic_bench.region import emulator_training
+        from mimic_bench.training import training_data
+
+        self.write_floor_runs()
+        status, out, err = self.main("--train", "a,b", "--restarts", "0", "--floor-empty")
+        self.assertEqual(status, 0, err)
+        identity, record = self.saved_record(out)
+        emulator = load_emulator(self.store, identity)
+        self.assertEqual(
+            emulator_training(self.spec, self.store, emulator).identity,
+            record["training"]["identity"],
+        )
+        self.assertNotEqual(
+            training_data(self.spec, self.store, ["a", "b"]).identity,
+            record["training"]["identity"],
+        )
+
+    def test_the_count_read_out_on_four_rows(self):
+        """mf [9, 9.1) holds 0, 3, 5 and 8 objects: finite fraction 0.75 (3 of 4 rows), minimum 0,
+        median 4; dens snap002 has no counts; mf [9.2, 9.3), finite in every row, holds 1 object in
+        each, below FEW_OBJECTS, so it is listed too. Known-bad: with the threshold at 1, its
+        minimum of 1 is not below it and it is not listed."""
+        self.write_four_runs()
+        status, out, err = self.main("--train", "a", "--restarts", "0")
+        self.assertEqual(status, 0, err)
+        self.assertIn(
+            "\n  mf [9, 9.1): finite fraction 0.75 (3 of 4 rows); count minimum 0, median 4\n", out
+        )
+        self.assertIn(
+            "\n  dens snap002: finite fraction 0.5 (2 of 4 rows); no count recorded\n", out
+        )
+        rare = "\n  mf [9.2, 9.3): finite fraction 1 (4 of 4 rows); count minimum 1, median 1\n"
+        self.assertIn(rare, out)
+        with mock.patch.object(multi_emulator, "FEW_OBJECTS", 1):
+            status, out, err = self.main("--train", "a", "--restarts", "0")
+        self.assertEqual(status, 0, err)
+        self.assertNotIn(rare, out)
+        self.assertIn("\n  mf [9, 9.1): finite fraction 0.75", out)
+
+    def test_known_bad_floor_empty_with_emulator_is_the_form_error(self):
+        status, _, err = self.main("--emulator", "0" * 64, "--floor-empty")
+        self.assertEqual(status, 1, err)
+        self.assertIn("--floor-empty", err)
+        self.assertIn("--train", err)
 
     def test_known_bad_an_out_of_range_seed_exits_1(self):
         status, _, err = self.main("--train", "a", "--seed", str(2**32))
         self.assertEqual(status, 1)
-        self.assertIn("seed must be an integer in [0, 4294967295]", err)
+        self.assertIn("seed", err)
+        self.assertIn(str(2**32), err)
+        self.assertFalse((self.store / EMULATORS).exists())
 
     def lock_during_fit(self, release_after_s: float | None):
         """Patch fit_emulator to fit, then take the store lock as another command would, and
@@ -1131,9 +1267,6 @@ class TestEmulateCommand(StoreCase):
         self.assertEqual(status, 0, err)
         self.assertIn("waiting for the store lock", out)
         self.assertIn("host: elsewhere, pid: 4242", out)
-        self.assertIn(
-            "stale lock, which the instrument never removes), remove the lock by hand", out
-        )
         identity = out.split("emulator ")[1].split()[0]
         self.assertEqual(load_emulator(self.store, identity).identity, identity)
         self.assertFalse((self.store / LOCK_NAME).exists())
@@ -1152,8 +1285,7 @@ class TestEmulateCommand(StoreCase):
                     with mock.patch.object(multi_emulator, "_sleep", interrupting_sleep):
                         status, out, err = self.main("--train", "a", "--restarts", "0")
                 self.assertEqual(status, 2, err)
-                self.assertIn(f"interrupted ({signum.name})", err)
-                self.assertIn("the fitted emulator was not saved", err)
+                self.assertIn(signum.name, err)
                 self.assertIn("waiting for the store lock", out)
                 self.assertFalse((self.store / EMULATORS).exists())
                 self.assertTrue((self.store / LOCK_NAME).exists())
@@ -1174,8 +1306,8 @@ class TestEmulateCommand(StoreCase):
             status, out, err = self.main("--train", "a", "--restarts", "0")
         self.assertEqual(status, 2, err)
         identity = out.split("emulator ")[1].split()[0]
-        self.assertIn("interrupted (SIGTERM) while saving; the save finished", err)
-        self.assertIn(f"emulator {identity} was saved", err)
+        self.assertIn("SIGTERM", err)
+        self.assertIn(identity, err)
         self.assertEqual(load_emulator(self.store, identity).identity, identity)
         self.assertFalse((self.store / LOCK_NAME).exists())
         self.assertEqual(signal.getsignal(signal.SIGTERM), before)
@@ -1184,7 +1316,7 @@ class TestEmulateCommand(StoreCase):
         (self.store / LOCK_NAME).write_text("host: elsewhere\n")
         status, _, err = self.main("--train", "a")
         self.assertEqual(status, 1)
-        self.assertIn("the store is locked", err)
+        self.assertIn(str(self.store / LOCK_NAME), err)
 
     def test_usage_mistakes_exit_2(self):
         for arguments in (("--train", "a", "--workers", "0"), ("--train", "a", "--restarts", "-1")):

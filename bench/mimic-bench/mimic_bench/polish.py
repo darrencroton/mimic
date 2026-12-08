@@ -50,12 +50,7 @@ def sum_of_squares(residuals: np.ndarray) -> np.ndarray:
     return np.where(finite, np.sum(safe * safe, axis=1), math.inf)
 
 
-# ------------------------------------------------------------------------------------------------
-# The trust-region regression polish (TRR): a trust-region Gauss-Newton on the residuals whose
-# linear model is a least-squares regression over the polish's own evaluations near its iterate,
-# driven through an ask/tell interface. Its steps, constants and stop rules are stated in
-# :class:`TrustRegionPolish`.
-# ------------------------------------------------------------------------------------------------
+# -- the trust-region regression polish (TRR), stated in TrustRegionPolish -----------------------
 TRR_METHOD = "trr"
 """The trust-region regression polish's method name, as a record or a settings hash names it."""
 
@@ -169,10 +164,6 @@ a non-finite residual; a repair batch of new points none of which has a value; a
 non-finite coefficient (a guard: a fit on valued evaluations only is finite, so this stop means
 something other than valued evaluations reached the fit, and the step is refused)."""
 
-TRR_KINDS = ("start", "repair", "ladder")
-"""The batches a trust-region regression polish evaluates: the start's re-read, a repair batch and a
-ladder batch."""
-
 _EIGEN_RCOND = 1e-12
 """Eigenvalues of ``M^T M`` below this fraction of the largest are treated as zero when the
 unconstrained Gauss-Newton step is formed (its minimum-norm solution), a numerical guard: such a
@@ -185,14 +176,10 @@ so the step's length meets the radius to rounding."""
 
 @dataclass(frozen=True)
 class TrrBatch:
-    """A batch a :class:`TrustRegionPolish` asks to be evaluated.
-
-    Attributes:
-        number: The batch's number, 1 for the start's re-read and one more for each later batch.
-        iteration: The iteration that asked for it (0 for the start).
-        kind: One of :data:`TRR_KINDS`.
-        points: The points, shape (n, dimensions), in the box's coordinates.
-    """
+    """A batch a :class:`TrustRegionPolish` asks to be evaluated: its ``number`` (1 for the start's
+    re-read, one more for each later batch), the ``iteration`` that asked for it (0 for the start),
+    its ``kind`` (``start``, ``repair`` or ``ladder``) and its ``points``, shape (n, dimensions), in
+    the box's coordinates."""
 
     number: int
     iteration: int
@@ -202,18 +189,14 @@ class TrrBatch:
 
 @dataclass(frozen=True)
 class TrrEvaluation:
-    """One evaluated point of a trust-region regression polish.
+    """One evaluated point of a trust-region regression polish, in the box's coordinates.
 
     Attributes:
-        batch: Its batch's number.
-        iteration: Its iteration (0 for the start).
-        kind: One of :data:`TRR_KINDS`.
-        point: The point, in the box's coordinates.
-        score: ``sum_j r_j^2`` (``+inf`` when a residual is not finite: the point has no value).
+        score: ``sum_j r_j^2``; ``+inf`` when a residual is not finite (the point has no value).
         rung: For a ladder point, the index of the first rung (shortest first) whose trial it is;
             otherwise None.
-        reused: Whether the caller said it already held this point's run (not counted toward the
-            runs cap).
+        reused: Whether the caller said it already held this point's run, which is not counted
+            toward the runs cap.
     """
 
     batch: int
@@ -227,27 +210,17 @@ class TrrEvaluation:
 
 @dataclass(frozen=True)
 class TrrIteration:
-    """One completed iteration of a trust-region regression polish.
+    """One completed iteration of a trust-region regression polish, numbered from 1, with the
+    trust radius it used (``delta``) and the one after it (``delta_next``). ``ladder`` counts the
+    ladder points it evaluated after de-duplication, ``source`` says where the new lowest point
+    came from (``repair``, ``ladder`` or None), ``score`` is the lowest score after it.
 
     Attributes:
-        iteration: Its number, from 1.
-        delta: The trust radius it used.
-        delta_next: The trust radius after it.
-        poised: Whether its model's fit set was poised.
-        valued_fit: The valued evaluations its model was fitted on.
-        repair: The repair points it evaluated (0 when none was needed, or every one was a
-            duplicate).
-        rungs: Its ladder's radii.
+        repair: The repair points it evaluated; 0 when none was needed or every one was a
+            duplicate.
         on_sphere: Per rung, whether the model's step lay on that rung's sphere (the constrained
             solution) rather than inside it.
-        ladder: The ladder points it evaluated (after de-duplication).
-        held: The face dimensions it held.
-        predicted_top: The model's predicted decrease of the sum of squares at the top rung.
-        improved: Whether the iteration lowered the polish's lowest score.
-        gain: The decrease it realised (0 when it did not improve).
-        source: Where the new lowest point came from: ``repair``, ``ladder``, or None.
-        rung: For a ladder improvement, the rung's index; otherwise None.
-        score: The lowest score after it.
+        gain: The decrease of the lowest score it realised; 0 when it did not improve.
         runs: The runs counted toward the runs cap after it.
         projected_gradient: ``2 M^T r`` at its base, with held and zero-width dimensions zero, in
             the scaled box (per unit of a dimension's width).
@@ -275,20 +248,16 @@ class TrrIteration:
 
 @dataclass(frozen=True)
 class TrrStop:
-    """Why and where a trust-region regression polish stopped.
+    """Why and where a trust-region regression polish stopped: the ``reason`` (one of
+    :data:`TRR_STOP_REASONS`), the state of the iteration it stopped in, and the realised
+    decreases of the last (at most three) completed iterations.
 
     Attributes:
-        reason: One of :data:`TRR_STOP_REASONS`.
         converged: Whether ``reason`` is one of :data:`TRR_CONVERGED`.
-        delta: The trust radius of the iteration it stopped in.
-        predicted_top: The model's predicted decrease at the top rung in that iteration (None when
-            the polish stopped before a ladder was formed).
-        last_gains: The realised decreases of the last (at most three) completed iterations.
-        poised: Whether the fit set was poised when it stopped.
-        valued_fit: The valued evaluations in the fit set when it stopped.
-        held: The face dimensions held when it stopped.
-        projected_gradient: As :attr:`TrrIteration.projected_gradient` (None when no model was
-            formed).
+        predicted_top: The model's predicted decrease at the top rung in that iteration; None when
+            the polish stopped before a ladder was formed.
+        projected_gradient: As :attr:`TrrIteration.projected_gradient`; None when no model was
+            formed.
     """
 
     reason: str
@@ -304,17 +273,10 @@ class TrrStop:
 
 @dataclass(frozen=True)
 class TrrResult:
-    """What a trust-region regression polish gives when it has stopped.
-
-    Attributes:
-        evaluations: Every evaluated point, in evaluation order (batch, then row).
-        best: The evaluation with the lowest score, the earliest on a tie.
-        iterations: Every completed iteration's record.
-        stop: The stop record.
-        runs: The runs counted toward the runs cap.
-        batches: The batches evaluated.
-        delta: The trust radius after the last completed iteration.
-    """
+    """What a trust-region regression polish gives when it has stopped: every evaluated point in
+    evaluation order (batch, then row), the ``best`` (the lowest score, the earliest on a tie),
+    every completed iteration's record, the stop record, the ``runs`` counted toward the runs cap,
+    the ``batches`` evaluated and the trust radius ``delta`` after the last completed iteration."""
 
     evaluations: tuple[TrrEvaluation, ...] = field(repr=False)
     best: TrrEvaluation

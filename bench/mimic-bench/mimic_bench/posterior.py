@@ -1,123 +1,76 @@
 """The posterior of a fit definition on a saved emulator, inside its non-implausible region.
 
+Use is described in ``README.md``, *Commands* (``region --posterior``), and the stored files' fields
+in ``REFERENCE.md``.
+
 Likelihood (:func:`log_likelihood`). At a parameter point x, over the usable columns k of the fit
 definition (:func:`mimic_bench.region.usable_columns`)::
 
     log L(x) = -1/2 sum_k [ w_s(k) (E_k(x) - z_k)^2 / S_k(x) + ln S_k(x) ]
     S_k(x)   = var_emu_k(x) + nugget_k + V_k(x) + sigma_obs_k^2 + sigma_disc_k^2
 
-with the terms of the implausibility's denominator (:mod:`mimic_bench.region`) and ``w_s(k)`` the
-weight of column k's statistic. The weight multiplies the chi^2 term only, as design entry D4
-states; the ``ln S_k`` term is kept, unweighted, because ``var_emu_k`` and ``V_k`` depend on x (a
-Gaussian's normalisation is not a constant here), and the constant ``-1/2 ln 2 pi`` per column is
-dropped. ``V_k(x)`` is the noise variance of the training run nearest to x
-(:data:`mimic_bench.region.NEAREST_RUN_NOTE`), so ``S_k``, and so the likelihood, are piecewise
-constant in ``V_k``, with a jump wherever the nearest run changes (:data:`PIECEWISE_NOTE`).
+``S_k`` is the denominator of the implausibility (:mod:`mimic_bench.region`) and ``w_s(k)`` the
+weight of column k's statistic. The weight multiplies the chi^2 term only. The ``ln S_k`` term is
+kept, unweighted, because ``var_emu_k`` and ``V_k`` depend on x; the constant ``-1/2 ln 2 pi`` per
+column is dropped. ``V_k(x)`` is the noise variance of the training run nearest to x, so the
+likelihood has a jump wherever the nearest run changes (:data:`PIECEWISE_NOTE`). A statistic may
+declare a ``sense`` (``upper`` or ``lower``, a limit; :func:`mimic_bench.fit_definition.sided`):
+its columns have the censored term ``w_s(k) ln Phi(d_k)`` in place of the bracket, ``Phi`` the
+standard normal CDF and ``d_k`` the standardised distance on the satisfied side
+(:data:`CENSORED_NOTE`), so a limit's term does not favour a smaller ``S_k``.
 
-The sampled coordinates. The chain samples the searched parameters' unit coordinates and, last,
-the inert coordinate's (the emulator's last input, a design coordinate no run file carries;
-:func:`mimic_bench.training.input_names`), so the posterior reports how much the emulator
-constrains an input that changes nothing in the model. SubSteps is conditioned at the region's
-value.
-
-Prior (:func:`log_prior`). Flat in the sampled unit coordinates: in each searched parameter's,
-which are linear in its scale coordinate, so flat in log10 of the value for a ``log`` parameter and
-in the value for a ``linear`` one, and in the inert coordinate's on its unit range [0, 1]
-(:data:`PRIOR_NOTE`): ``0`` inside the sampled unit box where the point is non-implausible (its
-second-largest ``I`` below the fit definition's cut, evaluated directly at the point with its
-sampled inert value), ``-inf`` elsewhere. When the region is empty the prior is the whole box, and
-every output flags it. The region itself (:class:`mimic_bench.region.Region`: its sample, ranges
-and bounding box) is judged with the inert coordinate at the region's value, so the posterior's
-draws can reach searched coordinates outside the region's ranges and bounding box
+Prior (:func:`log_prior`). Flat in the sampled coordinates: each searched parameter's unit
+coordinate, linear in its scale coordinate (flat in log10 of the value for a ``log`` parameter), and
+the inert coordinate's on [0, 1] (the emulator's last input, a design coordinate no run file
+carries, so its posterior width shows how much the emulator, not the model, makes of it;
+:func:`mimic_bench.training.input_names`). The value is ``0`` inside the unit box where the point is
+non-implausible (second-largest ``I`` below the fit definition's cut, with the point's own inert
+value and SubSteps at the region's), ``-inf`` elsewhere, and ``0`` throughout the box when the
+region is empty (:data:`PRIOR_NOTE`). A limit's ``I`` takes the one-sided residual
+(:func:`mimic_bench.fit_definition.sided`). Because the region is judged with the inert coordinate
+at its own value, draws can reach searched coordinates outside the region's ranges and bounding box
 (:data:`REACH_NOTE`). The likelihood and the prior share one emulator prediction per point
 (:class:`LogPosterior`).
 
-Sampler (:func:`stretch_sampler`). The affine-invariant ensemble sampler with the stretch move
-(Goodman and Weare 2010, scale ``a`` = :data:`STRETCH_SCALE`), the walkers updated in two halves,
-each half moved against the other, in the unit cube of the sampled coordinates. The number of
-walkers defaults to :data:`WALKERS_PER_DIMENSION` times the sampled coordinates. The starts
+Sampler (:func:`ensemble_sampler`). An ensemble sampler with the differential-evolution move (ter
+Braak 2006; :data:`MOVE`), the walkers updated in two halves, each moved along the difference of
+two walkers of the other, in the unit cube of the sampled coordinates. The starts
 (:func:`choose_starts`) take their searched coordinates from distinct points of the region's sample
-(non-implausible ones, or any when the region is empty) and their inert coordinate from a uniform
-draw, redrawn up to :data:`INERT_START_TRIES` times while the start has no posterior density, then
-the region's value; a posterior where fewer than half the starts keep a drawn inert value is
-refused, since the stretch move moves walkers only along lines between walkers and starts that
-share one inert value would never leave it. It runs in chunks of :data:`CHUNK_STEPS` steps,
-checking for convergence at the end of a chunk, at geometrically spaced steps
-(:data:`CHECK_FACTOR`), until every sampled coordinate converges and the retained draws reach a
-minimum, or a step limit (:data:`DEFAULT_MAX_STEPS`) is reached; the first ``burn_fraction`` of
-the steps (default half) is discarded as burn-in, and a shortfall is reported per coordinate,
-naming each condition it misses, never raised. A coordinate converges when its window is found,
-its effective sample size reaches a target, the retained chain is at least
-:data:`MIN_CHAIN_TAUS` (50) times its ``tau``, and its split R-hat is at most :data:`RHAT_MAX`
-(1.1; an unavailable one is a shortfall): the ESS target alone is met at about 18 ``tau`` with 56
-walkers. The split R-hat is a second guard, independent of ``tau``: it compares the walkers and
-the halves of each walker, so it also catches walkers that keep to separate modes and a mean
-drifting within every walker, which a ``tau`` estimate can miss.
+and their inert coordinate from a uniform draw, redrawn while the start has no posterior density,
+then the region's value; fewer than half the starts keeping a drawn value is refused, because
+starts that share one inert value would leave it only by the move's small added noise. The chain
+stops when every coordinate converges and the retained draws reach a minimum (checks at
+:data:`CHECK_RULE`), or at the step limit; the first ``burn_fraction`` of the steps is burn-in. A
+coordinate that misses a condition is a :class:`Shortfall`, reported and never raised.
 
-Cost. A chain stops at the first check after about ``100 x tau_max`` steps (50 ``tau_max``
-retained), where ``tau_max`` is the largest ``tau`` (the ESS target binds first only below 20
-walkers at the default target of 1,000), up to about a quarter more from the checks' spacing, and
-never before the retained draws reach the minimum: at 56 walkers the default 200,000 retained
-draws need at least about 7,143 steps, whatever ``tau``. One that runs to the default limit of
-300,000 steps holds them all in memory (at 4 x 14 = 56 walkers, 300,000 x 56 x 14 x 8 bytes,
-about 1.9 GB) and retains 150,000; ``posterior-draws.npz`` stores the retained chain thinned to
-at most :data:`MAX_STORED_STEPS` steps (30,000 x 56 x 14 x 8 bytes, about 190 MB).
+Effective sample size (:func:`autocorrelation`). ESS = retained draws (steps times walkers) /
+``tau``, ``tau`` from the walker-averaged autocorrelation function of :func:`_walker_acf` with
+Sokal's automatic window (``c`` = :data:`WINDOW_C`); when no lag satisfies the window rule, ``tau``
+is a lower bound and a shortfall, as it is when any walker never moves. One ensemble mean is
+subtracted from every moving walker: centring each walker on its own mean removes the part of a slow
+excursion that the walker's mean absorbs, which biases ``tau`` low unless the chain is many ``tau``
+long (on stationary AR(1) walkers, 56 of ``tau`` 39, about 0.64 of the true ``tau`` at a retained
+chain of 18 ``tau``, where this estimator gives about 0.97, and 1.00 at 100 ``tau``).
 
-Effective sample size (:func:`autocorrelation`). Per coordinate, the autocorrelation function of
-each moving walker's retained chain with one mean subtracted from every walker, the ensemble mean
-(over the moving walkers and retained steps), each walker's autocorrelation normalised by the
-pooled variance (the lag-0 term averaged over the moving walkers), then averaged over all the
-walkers, a walker that never moves counting as fully correlated (``rho(t) = 1`` at every lag), so
-``rho(0) = 1``. ``tau(M) = 1 + 2 sum_{t=1}^{M} rho(t)``, with Sokal's automatic window: the
-smallest ``M >= c tau(M)``, ``c`` = :data:`WINDOW_C`. When no lag satisfies it the window is the
-chain's last lag and ``tau`` is a lower bound, reported as a shortfall. A coordinate in which any
-walker never moves is always a shortfall: its window is treated as not found, whatever lag
-satisfies the rule (a moving walker's pooled term can exceed 1 in size, so a still walker's floor
-of ``1 / walkers`` can neither be relied on to keep the window out of reach nor to keep ``tau``
-from falling). ESS = retained draws (steps times walkers) / ``tau``.
-Centring each walker on its own mean instead removes the part of the walker's slow excursion that
-its own mean absorbs, which biases ``tau`` low unless the chain is many ``tau`` long: on
-stationary AR(1) walkers (56, ``tau`` 39) it gives about 0.64 of the true ``tau`` at a retained
-chain of 18 ``tau``, where this estimator gives about 0.97 (and 1.00 at 100 ``tau``). Beside
-``tau``, two conditions of convergence: each coordinate's split R-hat (:func:`split_rhat`) over
-the two halves of every walker's retained chain, and the retained steps as a multiple of ``tau``.
+Summaries (:func:`summarise`, :func:`classify`). Per sampled coordinate: central intervals at the
+declared levels, the posterior mean and the mode of a 1-D kernel density, each in the unit
+coordinate, the scale coordinate and physical units. The mean and mode are computed in the scale
+coordinate and mapped to physical units, so for a ``log`` parameter the physical "mean" is 10 to
+the mean of log10, the geometric mean. An interval's width is a fraction of the range in the scale
+coordinate (its width in the unit coordinate).
 
-Summaries (:func:`summarise`, :func:`classify`). Per sampled coordinate (the inert one under the
-spec's ``inert_control`` name, on its declared scale and range, and marked as the inert
-coordinate), in its unit coordinate, its scale coordinate and physical units: central intervals at
-the declared levels, the posterior mean and the mode of a 1-D kernel density (both computed in the
-scale coordinate and mapped to physical units: for a ``log`` parameter the physical "mean" is 10 to
-the mean of log10, the geometric mean), the region's non-implausible min-max (none for the inert
-coordinate, which the region conditions), and each interval's width as a fraction of the range in
-the scale coordinate (the width in the unit coordinate); the pairwise Pearson ``r`` with the pairs
-above a threshold; the draws' 2-D histograms on the region's :data:`mimic_bench.region.GRID` grid;
-with a truth, each coordinate's CDF value ``q`` (the fraction of draws below it) on the whole chain
-and on each half of the retained steps, each placed below, inside or above bounds passed in, and a
-split-half verdict: ``agree`` when the halves are placed alike, ``split`` otherwise (a truth need
-not give the inert coordinate, whose row then has none). :func:`classify` flags each coordinate
-``constrained`` (its 90% width at most a threshold of its range) and ``degenerate`` (``|r|`` above
-a threshold with another), the values beside each; a searched parameter is judged against the
-other searched parameters only, so the inert coordinate never makes one degenerate, and the inert
-coordinate against the searched parameters.
-
-Files. ``region --posterior`` (:func:`mimic_bench.region.region_command`) computes the posterior in
-the call that writes the region and writes ``posterior.json`` and ``posterior-draws.npz`` beside
-``region.json`` (:func:`write_posterior`); like a region, a written posterior is never replaced.
-``posterior.json`` (format :data:`FORMAT_VERSION`) records the region file's SHA-256, the
-identities the region rests on, the settings and seeds, the likelihood's and prior's statements,
-the sampler's convergence and every summary; ``searched`` lists the searched parameters, ``inert``
-the inert coordinate's name and its column in the chain, and ``sampled`` both, in the chain's
-order. ``posterior-draws.npz`` holds the retained chain (unit coordinates: the searched parameters
-in their order, then the inert coordinate) and its log posterior, thinned to every k-th retained
-step when the retained chain is longer than :data:`MAX_STORED_STEPS` (``k`` recorded as
-``convergence.stored_thinning``), and the pair histograms, and its SHA-256 is in
-``posterior.json``. Every reader refuses another format version
-(:func:`refuse_format`).
+Files. ``posterior.json`` (format :data:`FORMAT_VERSION`; :func:`write_posterior`) lies beside
+``region.json``; ``searched`` lists the searched parameters, ``inert`` the inert coordinate's name
+and its column in the chain, and ``sampled`` both, in the chain's order. ``posterior-draws.npz``
+holds the retained chain (unit coordinates, in that order), thinned to every k-th retained step when
+longer than :data:`MAX_STORED_STEPS` (``k`` is ``convergence.stored_thinning``); the summaries and
+diagnostics use the whole retained chain, so the stored draws give start points, never widths.
+:func:`read_posterior` is the one reader of a written posterior.
 
 Usage:
     prior = prior_region(emulator, training, fit, result)
     starts = choose_starts(prior, result, n_walkers, seed)
-    chain = stretch_sampler(LogPosterior(prior), starts.unit, n_walkers, seed)
+    chain = ensemble_sampler(LogPosterior(prior), starts.unit, n_walkers, seed)
     draws = Draws(chain.chain, sampled_parameters(spec), result.ranges, inert=True)
     summary = summarise(draws, DEFAULT_LEVELS)
     classify(summary, 0.70, 0.5)
@@ -135,7 +88,7 @@ from typing import Any, Callable, Mapping, Sequence
 import numpy as np
 import scipy
 import yaml
-from mimic_bench.fit_definition import FitDefinition
+from mimic_bench.fit_definition import TWO_SIDED, FitDefinition
 from mimic_bench.provenance import sha256_bytes
 from mimic_bench.region import (
     GRID,
@@ -145,21 +98,23 @@ from mimic_bench.region import (
     NoiseLookup,
     ParameterRange,
     Region,
+    RegionRecord,
     UsableColumns,
+    _evaluate,
     _ranked,
     _unit_of,
     refuse_check_definition,
     searched_inputs,
     usable_columns,
 )
-from mimic_bench.store import _write_atomic
+from mimic_bench.store_files import field_at, read_json_object, write_atomic
 from mimic_bench.training import TrainingData
 from scipy.signal import fftconvolve
+from scipy.special import log_ndtr
 
 FORMAT_VERSION = 2
 """The version of ``posterior.json``'s layout. Format 2 samples the inert coordinate as the chain's
-last column; format 1 conditioned it at the region's value. A reader refuses any other version
-(:func:`refuse_format`)."""
+last column; format 1 conditioned it at the region's value."""
 
 FORMAT_REMEDY = (
     "refit the emulator and compute a new region with --posterior (a written region is never "
@@ -170,8 +125,21 @@ FORMAT_REMEDY = (
 POSTERIOR_JSON = "posterior.json"
 POSTERIOR_NPZ = "posterior-draws.npz"
 
-STRETCH_SCALE = 2.0
-"""The stretch move's scale ``a`` (Goodman and Weare 2010)."""
+MOVE = "differential_evolution"
+"""The sampler's move, recorded in ``settings.move``. A posterior written before it records
+``settings.stretch_scale`` instead (the stretch move of Goodman and Weare 2010, scale 2); every
+reader still reads it."""
+
+DE_SCALE = 2.38
+"""The differential-evolution move's ``gamma`` is ``DE_SCALE / sqrt(2 D)`` for ``D`` sampled
+coordinates (ter Braak 2006)."""
+
+DE_JITTER = 1e-2
+"""The relative sd of the Gaussian jitter of each proposal's ``gamma``."""
+
+DE_NOISE = 1e-5
+"""The sd, in unit coordinates, of the Gaussian added to each proposal, so the walkers' differences
+need not span every direction."""
 
 WALKERS_PER_DIMENSION = 4
 """The default walkers per sampled coordinate (the searched parameters and the inert one)."""
@@ -183,17 +151,9 @@ DEFAULT_MIN_DRAWS = 200_000
 """The default minimum of retained draws (steps after burn-in times walkers)."""
 
 DEFAULT_MAX_STEPS = 300_000
-"""The default step limit (each step moves every walker once). Every step counts and the first
-half is burned (:data:`DEFAULT_BURN`), so a retained chain of :data:`MIN_CHAIN_TAUS` (50) ``tau``
-needs ``2 x 50 tau = 100 tau`` steps: 300,000 steps cover a largest ``tau`` up to 3,000 (a
-largest ``tau`` of 1,722 needs about 172,000 steps, one of 2,657 about 266,000). At 56 walkers
-the ESS target of 1,000 needs only about ``2 x 1,000 tau / 56``, 36 ``tau`` of steps, so the
-chain length binds first; the chain also stops no earlier than the minimum of retained draws
-allows (at 56 walkers, 200,000 retained draws need at least about 7,143 steps, whatever
-``tau``). A chain that runs to the limit holds 300,000 steps x 56 walkers x 14 coordinates x 8
-bytes, about 1.9 GB, in memory, and stores its 150,000 retained steps thinned to at most
-:data:`MAX_STORED_STEPS` (every 5th; about 190 MB of draws at 56 walkers and 14
-coordinates)."""
+"""The default step limit (each step moves every walker once). The first half is burned
+(:data:`DEFAULT_BURN`), so a retained chain of :data:`MIN_CHAIN_TAUS` ``tau`` needs ``2 x 50 tau``
+steps: 300,000 steps cover a largest ``tau`` up to 3,000."""
 
 DEFAULT_BURN = 0.5
 """The default burn-in: the first half of the steps."""
@@ -202,27 +162,21 @@ CHUNK_STEPS = 500
 """The steps run at a time; a convergence check falls only at the end of a chunk."""
 
 CHECK_FACTOR = 1.25
-"""The spacing of the convergence checks: the first after the first chunk, each later one at the
-end of the first chunk at least ``CHECK_FACTOR`` times the steps of the last check and at least
-one chunk after it, and one at the step limit (a scheduled check within one chunk of the limit is
-skipped, so no two checks are closer than a chunk). Each check re-analyses the whole retained chain,
-so geometric spacing keeps their total work a small multiple of the last one's."""
+"""The spacing of the convergence checks (:data:`CHECK_RULE`). Each check re-analyses the whole
+retained chain, so geometric spacing keeps their total work a small multiple of the last one's."""
 
 MIN_CHAIN_TAUS = 50
-"""The shortest retained chain, in units of the largest ``tau``, that can be declared converged:
-an ESS target alone is met at about 18 ``tau`` with 56 walkers, too short a chain to trust its own
-``tau``."""
+"""The shortest retained chain, in units of ``tau``, that can be declared converged: the ESS target
+alone is met at about 18 ``tau`` with 56 walkers, too short a chain to trust its own ``tau``."""
 
 RHAT_MAX = 1.1
 """The largest split R-hat (:func:`split_rhat`) a converged chain may have: a guard against
 walkers that never mix (each keeping to its own mode, or a mean still drifting), not a statement
-of precision. An unavailable R-hat (a half-sequence that never moves) is a shortfall too."""
+of precision. An unavailable R-hat is a shortfall too."""
 
 MAX_STORED_STEPS = 30_000
-"""The most retained steps ``posterior-draws.npz`` stores: a longer retained chain is stored
-thinned to every k-th step, ``k = ceil(retained steps / MAX_STORED_STEPS)``, its log posterior
-taking the same steps (:attr:`Chain.stored_thinning`). The summaries, intervals and diagnostics
-are computed on the whole retained chain."""
+"""The most retained steps ``posterior-draws.npz`` stores: a longer chain is stored thinned to every
+k-th step, ``k = ceil(retained steps / MAX_STORED_STEPS)`` (:attr:`Chain.stored_thinning`)."""
 
 CHECK_RULE = (
     "a check after the first chunk, then at the end of the first chunk at least check_factor x "
@@ -236,7 +190,7 @@ WINDOW_C = 5.0
 
 DEFAULT_LEVELS = (0.68, 0.90, 0.9974)
 """The default central-interval levels: 68%, 90% and a containment level (0.9974 is a rounded
-placeholder; a caller passes its own, for example ``1 - 0.10 / 39``)."""
+placeholder; a caller passes its own)."""
 
 CONSTRAINED_LEVEL = 0.90
 """The level whose width :func:`classify` compares with its threshold."""
@@ -249,11 +203,10 @@ KDE_BINS = 1024
 
 INERT_START_TRIES = 20
 """How many times a start's inert coordinate is redrawn while the start has no posterior density,
-before it takes the region's value. A draw that lands in the prior's support with probability
-``p`` fails all ``1 + 20`` draws with probability ``(1 - p)^21``, below 1% for ``p >= 0.2``: a
-start falls back only where less than about a fifth of the inert range is admissible at its
-searched coordinates. Each redraw predicts only the starts still without density, a cost
-negligible beside the sampler's."""
+before it takes the region's value. A start whose draws land in the prior's support with
+probability ``p`` fails all ``1 + 20`` draws with probability ``(1 - p)^21``, below 1% for
+``p >= 0.2``, so it falls back only where less than about a fifth of the inert range is admissible
+at its searched coordinates."""
 
 LIKELIHOOD_NOTE = (
     "log L = -1/2 sum_k [w_s (E_k - z_k)^2 / S_k + ln S_k], S_k = var_emu_k + nugget_k + V_k + "
@@ -262,6 +215,17 @@ LIKELIHOOD_NOTE = (
     "and V_k depend on x; the constant -1/2 ln 2 pi per column is dropped"
 )
 """The statement of the likelihood every output carries."""
+
+CENSORED_NOTE = (
+    "a column of a statistic with a sense is a limit, and its term is censored: w_s ln Phi(d_k) "
+    "in place of the two-sided term, Phi the standard normal CDF and d_k = (z_k - E_k) / sqrt(S_k) "
+    "for upper (the model must not exceed the target), (E_k - z_k) / sqrt(S_k) for lower, so it "
+    "depends on the standardised distance alone, is near 0 well inside the limit and falls about "
+    "as -w_s d_k^2 / 2 beyond it; the prior's I takes a limit's one-sided residual, max(E - z, 0) "
+    "for upper and min(E - z, 0) for lower"
+)
+"""The statement of the likelihood's limits, which a posterior's ``likelihood`` gains when one of
+its statistics has a sense."""
 
 PIECEWISE_NOTE = (
     "V_k(x) is the noise variance of the nearest training run, so S_k, and so the likelihood, is "
@@ -311,10 +275,7 @@ BELOW, INSIDE, ABOVE = "below", "inside", "above"
 
 
 class PosteriorError(ValueError):
-    """A posterior that cannot be made as asked: settings out of range, too few distinct starts,
-    a start with no posterior density, fewer than half the starts keeping a drawn inert
-    coordinate, or a truth file that is unreadable or does not give every searched parameter a
-    value in its range. A refused input (exit 1)."""
+    """A posterior that cannot be made as asked: refused settings, starts or truth."""
 
 
 def sampled_dimension(spec: Any) -> int:
@@ -323,18 +284,13 @@ def sampled_dimension(spec: Any) -> int:
 
 
 def sampled_parameters(spec: Any) -> tuple[Any, ...]:
-    """The sampled coordinates' declarations (``name``, ``scale``, ``range``), in the chain's
-    order: the searched parameters, then the spec's inert control."""
+    """The sampled coordinates' declarations (``name``, ``scale``, ``range``), in chain order."""
     return (*spec.parameters.searched, spec.inert_control)
 
 
 def refuse_format(document: Any, path: Any, error: type[ValueError]) -> None:
-    """Refuse a ``posterior.json`` of another layout than :data:`FORMAT_VERSION`, checked before
-    any other field is read.
-
-    Raises:
-        error: Naming the file, the version found and the remedy (:data:`FORMAT_REMEDY`).
-    """
+    """Refuse a ``posterior.json`` of another layout than :data:`FORMAT_VERSION`, before reading
+    any other field; ``error`` names the file, the version found and :data:`FORMAT_REMEDY`."""
     found = document.get("format_version") if isinstance(document, Mapping) else None
     if type(found) is not int or found != FORMAT_VERSION:
         raise error(
@@ -359,12 +315,7 @@ def column_weights(fit: FitDefinition, columns: UsableColumns) -> np.ndarray:
 
 @dataclass(frozen=True)
 class Terms:
-    """What one emulator prediction gives at a set of points.
-
-    Attributes:
-        log_likelihood: ``log L`` per point.
-        second: The second-largest ``I`` per point (the largest with one usable column).
-    """
+    """``log L`` and the second-largest ``I`` (the largest with one usable column) per point."""
 
     log_likelihood: np.ndarray = field(repr=False)
     second: np.ndarray = field(repr=False)
@@ -377,31 +328,29 @@ def _terms(
     weights: np.ndarray,
     X: np.ndarray,
 ) -> Terms:
-    """``log L`` and the second-largest ``I`` at points ``X`` of the emulator's input space, from
-    one prediction (``I`` exactly as :func:`mimic_bench.region.implausibility` computes it)."""
-    X = np.asarray(X, dtype=np.float64)
-    names = [column.name for column in columns.columns]
-    prediction = emulator.predict(X, None, names)
-    _, V = lookup.nearest(X)
-    target = np.array([column.target for column in columns.columns])
-    sigma = np.array([c.sigma_obs**2 + c.sigma_disc**2 for c in columns.columns])
-    total = prediction.var_emu + prediction.nugget[None, :] + V + sigma[None, :]
-    residual = prediction.mean - target[None, :]
-    I = np.abs(residual) / np.sqrt(total)
-    if not np.all(np.isfinite(I)):
-        raise RuntimeError("an implausibility is not finite (a non-finite prediction or variance)")
-    chi2 = residual**2 / total
-    log_likelihood = -0.5 * np.sum(weights[None, :] * chi2 + np.log(total), axis=1)
+    """``log L`` and the second-largest ``I`` at points ``X``, from one prediction.
+
+    ``I`` is as :func:`mimic_bench.region.implausibility` computes it (a limit's from the one-sided
+    residual). ``log L`` is ``-1/2`` times the sum over the columns of ``w (E - z)^2 / S + ln S``
+    for a two-sided column and of ``-2 w ln Phi(d)`` for a limit (:data:`CENSORED_NOTE`).
+
+    Raises:
+        RuntimeError: If a predicted mean or a total variance is not finite.
+    """
+    I, _, difference, total = _evaluate(emulator, lookup, columns, X)
+    senses = np.array([column.sense for column in columns.columns])
+    terms = weights * (difference**2 / total) + np.log(total)
+    if np.any(senses != TWO_SIDED):
+        # d: the standardised distance on the satisfied side (below z for upper, above for lower).
+        d = np.where(senses == "upper", -1.0, 1.0) * difference / np.sqrt(total)
+        terms = np.where(senses == TWO_SIDED, terms, -2.0 * weights * log_ndtr(d))
     _, second, _, _ = _ranked(I)
-    return Terms(log_likelihood, second)
+    return Terms(-0.5 * np.sum(terms, axis=1), second)
 
 
 def log_likelihood(emulator: Any, training: TrainingData, fit: FitDefinition, X: Any) -> np.ndarray:
     """``log L`` at points ``X`` of the emulator's input space (with ``u_SubSteps`` when it is an
-    input, and the inert coordinate), over the usable columns (see the module docstring: the
-    weight multiplies the chi^2 term only, the ``ln S_k`` term is kept unweighted because
-    ``var_emu_k`` and ``V_k`` depend on x, and ``V_k`` from the nearest training run makes the
-    likelihood piecewise constant in ``V_k``, jumping between runs' cells).
+    input, and the inert coordinate), over the usable columns (see the module docstring).
 
     Raises:
         PosteriorError: If ``fit`` is a check definition.
@@ -416,20 +365,12 @@ def log_likelihood(emulator: Any, training: TrainingData, fit: FitDefinition, X:
 
 @dataclass(frozen=True)
 class PriorRegion:
-    """The prior's support and what evaluates it: the sampled unit box (the searched parameters
-    and the inert coordinate) restricted to the non-implausible points of ``fit`` on ``emulator``,
-    each judged at its own inert value, at the region's SubSteps (:func:`prior_region`).
+    """The prior's support and what evaluates it (:func:`prior_region`).
+
+    The support is the sampled unit box restricted to the non-implausible points of ``fit`` on
+    ``emulator``, each judged at its own inert value, at the region's SubSteps.
 
     Attributes:
-        emulator, training, fit: What the region was computed from.
-        columns: The usable columns.
-        lookup: Their nearest-run noise lookup.
-        weights: Each usable column's statistic weight.
-        cut: The fit definition's implausibility cut.
-        empty: Whether the region is empty (the prior is then the whole box).
-        conditioned: The conditioned inputs with their unit values (``u_SubSteps`` when it is an
-            input; never the inert coordinate, which is sampled).
-        searched: The searched parameters' indices among the emulator's inputs.
         sampled: The sampled coordinates' indices among the emulator's inputs, in the chain's
             order: ``searched``, then the inert coordinate's (the last input).
     """
@@ -448,7 +389,7 @@ class PriorRegion:
 
     @property
     def dimension(self) -> int:
-        """The number of sampled coordinates (the searched parameters and the inert one)."""
+        """The number of sampled coordinates."""
         return len(self.sampled)
 
     @property
@@ -460,15 +401,14 @@ class PriorRegion:
 def prior_region(
     emulator: Any, training: TrainingData, fit: FitDefinition, result: Region
 ) -> PriorRegion:
-    """The prior of ``result``, a region of ``fit`` on ``emulator`` (its cut, its conditioned
-    SubSteps, and whether it is empty); the inert coordinate the region conditions is sampled.
+    """The prior of ``result``, a region of ``fit`` on ``emulator``; the inert coordinate the region
+    conditions is sampled.
 
     Raises:
         PosteriorError: If ``fit`` is a check definition.
         RegionError: If no masked column is usable.
         RuntimeError: If the emulator's last input is not the spec's inert control, or its free
-            inputs are not the searched parameters and the inert coordinate (the region refuses
-            such an emulator first).
+            inputs are not the searched parameters and the inert coordinate.
     """
     refuse_check_definition(fit, "the posterior's prior", PosteriorError)
     inputs = tuple(emulator.inputs)
@@ -515,12 +455,9 @@ def _in_box(unit: np.ndarray) -> np.ndarray:
 
 
 def log_prior(region: PriorRegion, X: Any) -> np.ndarray:
-    """The log prior at points ``X`` of the emulator's input space: 0 inside the sampled unit box
-    (the searched parameters and the inert coordinate) where the second-largest ``I`` is below the
-    cut (evaluated directly at each point, its inert value included; the whole box when the region
-    is empty, :attr:`PriorRegion.empty`), ``-inf`` elsewhere. Flat in the unit coordinates, which
-    are linear in each parameter's scale coordinate: flat in log10 of the value for a ``log``
-    parameter, and in the inert coordinate on [0, 1] (:data:`PRIOR_NOTE`)."""
+    """The log prior at points ``X`` of the emulator's input space (:data:`PRIOR_NOTE`): 0 inside
+    the sampled unit box where the second-largest ``I`` is below the cut (the whole box when the
+    region is empty), ``-inf`` elsewhere."""
     X = np.atleast_2d(np.asarray(X, dtype=np.float64))
     values = np.full(X.shape[0], -np.inf)
     inside = _in_box(X[:, list(region.sampled)])
@@ -532,16 +469,9 @@ def log_prior(region: PriorRegion, X: Any) -> np.ndarray:
 
 class LogPosterior:
     """``log L + log prior`` at points of the sampled unit cube (one column per
-    :attr:`PriorRegion.sampled` coordinate: the searched parameters, then the inert coordinate;
-    SubSteps conditioned as the region was), from one emulator prediction per point inside the
-    box; a point outside it is ``-inf`` without a prediction. Counts the points it predicts
-    (:attr:`evaluations`).
-
-    Attributes:
-        region: The prior.
-        sampled: The sampled coordinates' indices among the emulator's inputs (the region's).
-        evaluations: The points predicted so far.
-    """
+    :attr:`PriorRegion.sampled` coordinate), from one emulator prediction per point inside the box;
+    a point outside it is ``-inf`` without a prediction. ``evaluations`` counts the points
+    predicted."""
 
     def __init__(self, region: PriorRegion) -> None:
         self.region = region
@@ -570,11 +500,7 @@ class Autocorrelation:
 
     Attributes:
         tau: The integrated autocorrelation time (NaN for a chain of fewer than 2 steps).
-        window: Sokal's window ``M``.
-        window_found: Whether some lag satisfied ``M >= c tau(M)`` (else ``tau`` is a lower
-            bound).
-        draws: The draws (steps times walkers).
-        c: The window constant.
+        draws: Steps times walkers.
     """
 
     tau: np.ndarray
@@ -584,21 +510,31 @@ class Autocorrelation:
     c: float
 
     @property
+    def _usable(self) -> np.ndarray:
+        """Where ``tau`` is finite and positive (an anti-correlated chain can estimate zero or
+        less)."""
+        return np.isfinite(self.tau) & (self.tau > 0)
+
+    @property
     def ess(self) -> np.ndarray:
-        """Draws / ``tau`` per parameter (0 where ``tau`` is not finite)."""
-        with np.errstate(invalid="ignore", divide="ignore"):
-            return np.where(np.isfinite(self.tau), self.draws / self.tau, 0.0)
+        """Draws / ``tau`` per parameter (0 where ``tau`` is not finite and positive)."""
+        return np.where(self._usable, self.draws / np.where(self._usable, self.tau, 1.0), 0.0)
+
+    def chain_taus(self, steps: int) -> np.ndarray:
+        """``steps`` / ``tau`` per parameter (NaN where ``tau`` is not finite and positive)."""
+        return np.where(self._usable, steps / np.where(self._usable, self.tau, 1.0), np.nan)
 
 
 def _walker_acf(x: np.ndarray) -> np.ndarray:
-    """The walker-averaged autocorrelation function of ``x`` (steps, walkers): every moving walker
-    centred on the ensemble mean (over the moving walkers and steps) and its autocorrelation
-    normalised by the pooled variance (the lag-0 term averaged over the moving walkers), then
-    averaged over all the walkers. A walker that never moves counts as fully correlated: its term
-    is 1 at every lag (so is every walker's when none moves). The still walkers are kept out of
-    the mean and the pooled variance, so the average is 1 at lag 0 and never below the moving
-    walkers' own average at any lag, and does not depend on where a still walker sits; the
-    coordinate is still a shortfall (:func:`autocorrelation`)."""
+    """The walker-averaged autocorrelation function of ``x`` (steps, walkers).
+
+    Every moving walker is centred on the ensemble mean (over the moving walkers and steps) and its
+    autocorrelation normalised by the pooled variance (the lag-0 term averaged over the moving
+    walkers), then averaged over all the walkers. A walker that never moves counts as fully
+    correlated: its term is 1 at every lag (so is every walker's when none moves). The still
+    walkers are kept out of the mean and the pooled variance, so the average is 1 at lag 0, never
+    below the moving walkers' own average at any lag, and independent of where a still walker sits.
+    """
     steps = x.shape[0]
     moving = ~np.all(x == x[0], axis=0)
     normalised = np.ones_like(x)
@@ -612,10 +548,9 @@ def _walker_acf(x: np.ndarray) -> np.ndarray:
 
 
 def autocorrelation(chain: Any, c: float = WINDOW_C) -> Autocorrelation:
-    """Each parameter's integrated autocorrelation time from the walker-averaged autocorrelation
-    with Sokal's automatic window (see the module docstring), and the draws it rests on. A
-    parameter in which any walker never moves has its window reported as not found (so it is a
-    shortfall), with ``tau`` at the lag the rule selects.
+    """Each parameter's integrated autocorrelation time, with Sokal's automatic window (see the
+    module docstring). A parameter in which any walker never moves has its window reported as not
+    found, with ``tau`` at the lag the rule selects.
 
     Args:
         chain: Shape (steps, walkers, parameters), or (steps, walkers) for one parameter.
@@ -642,18 +577,16 @@ def autocorrelation(chain: Any, c: float = WINDOW_C) -> Autocorrelation:
 
 def split_rhat(chain: Any) -> np.ndarray:
     """Each parameter's split potential scale reduction factor (Gelman et al. 2013, sec. 11.4)
-    over the two halves of every walker's chain, a diagnostic.
+    over the two halves of every walker's chain.
 
     Each walker's ``n = steps // 2`` first and ``n`` last steps are two sequences (the middle step
     of an odd chain in neither), so ``m = 2 x walkers`` sequences of ``n``: with ``W`` the mean of
     the sequences' variances and ``B / n`` the variance of their means, ``R = sqrt(((n - 1) / n W
     + B / n) / W)``. Splitting each walker makes a mean that drifts within every walker raise
-    ``R``, as walkers that disagree do. A sequence that never moves is judged on the draws as
-    given; each sequence's variance is taken on its draws less its own first draw (a shift that
-    never turns a move into none, and is exact for draws within a factor of 2 of one another),
-    and the sequences' means after the parameter is centred on its overall mean, so a narrow
-    parameter far from zero keeps the precision of its spread. One parameter at a time, so no
-    whole-chain copy is made.
+    ``R``, as walkers that disagree do. Each sequence's variance is taken on its draws less its own
+    first draw, and the sequences' means after the parameter is centred on its overall mean, so a
+    narrow parameter far from zero keeps the precision of its spread. One parameter at a time, so
+    no whole-chain copy is made.
 
     Args:
         chain: Shape (steps, walkers, parameters), or (steps, walkers) for one parameter.
@@ -686,10 +619,9 @@ ESS_SHORT = "ess"
 LENGTH_SHORT = "chain_length"
 RHAT_SHORT = "rhat"
 RHAT_UNAVAILABLE = "rhat_unavailable"
-"""The conditions a coordinate's shortfall can name (:attr:`Shortfall.kinds`): ``tau`` not
-settled (no Sokal window within the chain, or a walker that never moves), the ESS below its
-target, the retained chain shorter than :data:`MIN_CHAIN_TAUS` ``tau``, the split R-hat above
-:data:`RHAT_MAX`, and the split R-hat unavailable."""
+"""The conditions a shortfall can name (:attr:`Shortfall.kinds`): ``tau`` not settled, the ESS
+below its target, the retained chain shorter than :data:`MIN_CHAIN_TAUS` ``tau``, the split R-hat
+above :data:`RHAT_MAX`, and the split R-hat unavailable."""
 
 
 @dataclass(frozen=True)
@@ -697,15 +629,10 @@ class Shortfall:
     """One sampled coordinate's shortfall: every convergence condition it does not meet.
 
     Attributes:
-        index: The coordinate's column in the chain.
-        ess: Its ESS.
-        tau: Its ``tau``.
-        window_found: Whether its window was found (:class:`Autocorrelation`).
         kinds: The conditions unmet, in the order of :data:`WINDOW_SHORT`, :data:`ESS_SHORT`
             (never with the window's: an unsettled ``tau`` gives no ESS to judge),
             :data:`LENGTH_SHORT`, and :data:`RHAT_SHORT` or :data:`RHAT_UNAVAILABLE`.
-        chain_taus: The retained steps over ``tau`` (NaN when not judged or ``tau`` is not
-            finite).
+        chain_taus: The retained steps over ``tau`` (NaN when not judged).
         rhat: The split R-hat (NaN when not judged or unavailable).
     """
 
@@ -718,7 +645,7 @@ class Shortfall:
     rhat: float = math.nan
 
     def reason(self, target: int) -> str:
-        """Each unmet condition by its own reason, joined by ``; ``."""
+        """Each unmet condition's reason, joined by ``; ``."""
         texts = []
         for kind in self.kinds:
             if kind == WINDOW_SHORT:
@@ -751,16 +678,14 @@ def shortfalls(
     rhat: Any = None,
     steps: int | None = None,
 ) -> tuple[Shortfall, ...]:
-    """The coordinates that do not meet the convergence conditions, each with every condition it
-    misses (:attr:`Shortfall.kinds`): its window not found, or its ESS below ``target``; with
-    ``steps`` (the retained steps), a chain shorter than :data:`MIN_CHAIN_TAUS` times its ``tau``;
-    with ``rhat`` (each coordinate's split R-hat, :func:`split_rhat`), an R-hat above
-    :data:`RHAT_MAX` or unavailable (NaN). The sampler passes both; without them only the
-    first two conditions are judged."""
+    """The coordinates that miss a convergence condition, each with every condition it misses.
+
+    The window and the ESS are always judged; the chain length only with ``steps`` (the retained
+    steps) and the split R-hat only with ``rhat`` (:func:`split_rhat`). The sampler passes both.
+    """
     ess = correlation.ess
     dimension = ess.size
-    with np.errstate(invalid="ignore", divide="ignore"):
-        chain_taus = np.full(dimension, np.nan) if steps is None else steps / correlation.tau
+    chain_taus = np.full(dimension, np.nan) if steps is None else correlation.chain_taus(steps)
     rhats = np.full(dimension, np.nan) if rhat is None else np.asarray(rhat, dtype=np.float64)
     entries = []
     for d in range(dimension):
@@ -796,15 +721,9 @@ class SamplerSettings:
     """The sampler's declared settings.
 
     Attributes:
-        walkers: The walkers (None: :data:`WALKERS_PER_DIMENSION` times the sampled
-            coordinates).
-        ess: The ESS target per sampled coordinate.
-        min_draws: The minimum of retained draws.
-        max_steps: The step limit.
+        walkers: None for :data:`WALKERS_PER_DIMENSION` times the sampled coordinates.
         burn_fraction: The fraction of steps discarded as burn-in, in [0, 1).
         seed: The sampler's seed (also the starts' choice), 0 to 2**32 - 1.
-        chunk: The steps run at a time; a convergence check falls only at the end of a chunk
-            (spaced geometrically, :data:`CHECK_FACTOR`).
     """
 
     walkers: int | None = None
@@ -820,20 +739,19 @@ class SamplerSettings:
         return WALKERS_PER_DIMENSION * dimension if self.walkers is None else self.walkers
 
     def check(self, dimension: int) -> None:
-        """Refuse settings out of range for ``dimension`` sampled coordinates (the searched
-        parameters and the inert one, :func:`sampled_dimension`).
+        """Refuse settings out of range for ``dimension`` sampled coordinates.
 
         Raises:
-            PosteriorError: For a walker count below twice the sampled coordinates, a target,
+            PosteriorError: For a walker count below twice the sampled coordinates or 4, a target,
                 minimum, step limit or chunk below 1, a burn-in fraction outside [0, 1) or a seed
                 outside [0, 2**32 - 1].
         """
         walkers = self.walkers_for(dimension)
-        if _not_int(walkers) or walkers < 2 * dimension:
+        if _not_int(walkers) or walkers < max(2 * dimension, 4):
             raise PosteriorError(
                 f"--walkers must be an integer of at least twice the {dimension} sampled "
                 f"coordinate(s) ({2 * dimension}: the searched parameters and the inert "
-                f"coordinate), found {walkers!r}"
+                f"coordinate) and at least 4 (two in each half), found {walkers!r}"
             )
         for label, value in (
             ("--ess", self.ess),
@@ -875,7 +793,10 @@ class SamplerSettings:
             "min_chain_taus": MIN_CHAIN_TAUS,
             "rhat_max": RHAT_MAX,
             "max_stored_steps": MAX_STORED_STEPS,
-            "stretch_scale": STRETCH_SCALE,
+            "move": MOVE,
+            "de_scale": DE_SCALE,
+            "de_jitter": DE_JITTER,
+            "de_noise": DE_NOISE,
             "window_c": WINDOW_C,
         }
 
@@ -886,20 +807,14 @@ def _not_int(value: Any) -> bool:
 
 @dataclass(frozen=True)
 class Chain:
-    """What :func:`stretch_sampler` returns.
+    """What :func:`ensemble_sampler` returns.
 
     Attributes:
         chain: The retained steps, shape (steps, walkers, parameters), unit coordinates.
         log_prob: Their log posterior, shape (steps, walkers).
-        steps: The steps taken in all.
-        burn: The steps discarded as burn-in.
-        accepted: The fraction of proposals accepted, over every step.
-        autocorrelation: The retained chain's autocorrelation (:func:`autocorrelation`).
-        shortfalls: The coordinates short of a convergence condition (:func:`shortfalls`).
-        settings: The settings it ran with.
-        stopped: Why it stopped: ``converged`` or ``max_steps``.
-        rhat: The retained chain's split R-hat per coordinate (:func:`split_rhat`), as the last
-            check computed it (None: computed from ``chain`` when needed).
+        steps: The steps taken in all, burn-in included.
+        projected: The steps the stop rule was projected to need at the last check
+            (:func:`projected_steps`).
     """
 
     chain: np.ndarray = field(repr=False)
@@ -912,6 +827,7 @@ class Chain:
     settings: SamplerSettings
     stopped: str
     rhat: np.ndarray | None = field(default=None, repr=False)
+    projected: int | None = None
 
     @property
     def draws(self) -> int:
@@ -925,46 +841,76 @@ class Chain:
 
     @property
     def converged(self) -> bool:
-        """No coordinate is short (each one's window found, its ESS at the target, the retained
-        chain at least :data:`MIN_CHAIN_TAUS` times its ``tau`` and its split R-hat at most
-        :data:`RHAT_MAX`) and the retained draws reach the minimum."""
+        """No coordinate is short and the retained draws reach the minimum."""
         return not self.shortfalls and not self.draws_short
 
     @property
     def stored_thinning(self) -> int:
-        """``k``: ``posterior-draws.npz`` stores every k-th retained step, at most
-        :data:`MAX_STORED_STEPS` of them (1 for a retained chain no longer)."""
+        """``k``: ``posterior-draws.npz`` stores every k-th retained step (1 for a chain of at
+        most :data:`MAX_STORED_STEPS`)."""
         return max(1, math.ceil(self.chain.shape[0] / MAX_STORED_STEPS))
 
 
-def stretch_sampler(
+def projected_steps(
+    correlation: Autocorrelation, settings: SamplerSettings, walkers: int
+) -> int | None:
+    """The steps the stop rule is projected to need from the current ``tau`` estimates: the
+    retained steps that give every coordinate :data:`MIN_CHAIN_TAUS` ``tau`` and the ESS target and
+    the minimum draws, over the retained fraction; None when no ``tau`` is finite and positive. A
+    ``tau`` whose window is not found is a lower bound, and so is the projection."""
+    tau = correlation.tau[correlation._usable]
+    if tau.size == 0:
+        return None
+    longest = float(tau.max())
+    retained = max(MIN_CHAIN_TAUS * longest, settings.ess * longest / walkers)
+    retained = max(retained, settings.min_draws / walkers)
+    return int(math.ceil(retained / (1.0 - settings.burn_fraction)))
+
+
+def progress_line(
+    steps: int, correlation: Autocorrelation, retained: int, projected: int | None
+) -> str:
+    """One convergence check's progress: the steps run, the largest ``tau`` estimate, the shortest
+    retained chain in ``tau`` and the steps the stop rule is projected to need."""
+    usable = correlation._usable
+    if not usable.any():
+        return f"posterior: {steps} steps; no tau estimate yet"
+    bound = "" if correlation.window_found[usable].all() else ", a lower bound"
+    shortest = float(np.nanmin(correlation.chain_taus(retained)))
+    return (
+        f"posterior: {steps} steps; largest tau {float(correlation.tau[usable].max()):.4g}{bound}; "
+        f"shortest chain {shortest:.3g} tau; projected need about {projected} steps"
+    )
+
+
+def ensemble_sampler(
     log_prob: Callable[[np.ndarray], np.ndarray],
     start: Any,
     n_walkers: int | None = None,
     seed: int = 0,
     settings: SamplerSettings | None = None,
+    report: Callable[[str], None] | None = None,
 ) -> Chain:
-    """Sample ``log_prob`` (vectorised: points, shape (n, D), to values, shape (n,)) with the
-    affine-invariant stretch move, from ``start`` (one distinct point per walker), until a check
-    finds every coordinate converged (:func:`shortfalls` with the split R-hat and the retained
-    steps: its window found, its ESS at ``settings.ess``, the retained chain at least
-    :data:`MIN_CHAIN_TAUS` times its ``tau``, its split R-hat at most :data:`RHAT_MAX`) and the
-    retained draws at ``settings.min_draws``, or ``settings.max_steps`` steps (see the module
-    docstring). The checks are spaced geometrically (:data:`CHECK_FACTOR`), none within one chunk
-    of the step limit but the limit's own, and each analyses the retained steps in place, a view
-    of the chain, never a copy of it.
+    """Sample ``log_prob`` with the differential-evolution move until every coordinate has
+    converged and the retained draws reach ``settings.min_draws``, or ``settings.max_steps`` steps
+    are taken (see the module docstring). Each check analyses the retained steps in place, a view
+    of the chain, never a copy of it, and, with ``report``, prints one progress line.
 
-    Each step moves the first half of the walkers, each against a walker of the second half drawn
-    uniformly, by ``Y = X_j + z (X_k - X_j)`` with ``z`` drawn from ``g(z) ~ 1 / sqrt(z)`` on [1/a,
-    a], accepted with probability ``min(1, z^(D-1) p(Y) / p(X_k))``; then the second half against
-    the first, updated.
+    Each step moves the first half of the walkers, each by ``Y = X_k + gamma (X_i - X_j) + e``
+    with ``X_i`` and ``X_j`` two distinct walkers of the second half drawn uniformly, ``gamma`` =
+    :data:`DE_SCALE` / sqrt(2 D) times ``1 + DE_JITTER N(0, 1)`` and ``e`` Gaussian of sd
+    :data:`DE_NOISE` in each coordinate, accepted with probability ``min(1, p(Y) / p(X_k))`` (the
+    proposal is symmetric: the pair (j, i) proposes the way back); then the second half against the
+    first, updated. A half never proposes from its own walkers, so each half's update leaves the
+    posterior invariant given the other's.
 
     Args:
-        log_prob: The log posterior.
-        start: The walkers' starts, shape (walkers, D).
+        log_prob: The log posterior, vectorised: points of shape (n, D) to values of shape (n,).
+        start: The walkers' starts, shape (walkers, D), one distinct point per walker.
         n_walkers: The walkers (``len(start)`` when None; it must equal it).
         seed: The seed (overrides ``settings.seed``).
         settings: The ESS target, minimum draws, step limit, burn-in fraction and chunk.
+        report: Where each check's progress line goes (none when None).
 
     Raises:
         PosteriorError: If the settings are refused, the starts are not ``n_walkers`` distinct
@@ -987,7 +933,7 @@ def stretch_sampler(
             f"{int(np.sum(~np.isfinite(current)))} start(s) have no posterior density"
         )
     halves = (np.arange(walkers // 2), np.arange(walkers // 2, walkers))
-    a = STRETCH_SCALE
+    gamma = DE_SCALE / math.sqrt(2.0 * dimension)
     # The chain and its log posterior, in buffers allocated for the first check and grown
     # geometrically (to at least twice their size, or the next check's steps, never beyond the
     # step limit) when full: memory follows the steps run, a buffer is copied only when it grows,
@@ -1006,13 +952,15 @@ def stretch_sampler(
             log_values = _grown(log_values, capacity, steps)
         for step in range(steps, steps + length):
             for moving, partners in (halves, halves[::-1]):
-                z = ((a - 1.0) * rng.random(moving.size) + 1.0) ** 2 / a
-                partner = position[partners[rng.integers(partners.size, size=moving.size)]]
-                proposal = partner + z[:, None] * (position[moving] - partner)
+                n = moving.size
+                i = rng.integers(partners.size, size=n)
+                j = (i + 1 + rng.integers(partners.size - 1, size=n)) % partners.size
+                scale = gamma * (1.0 + DE_JITTER * rng.standard_normal(n))
+                difference = position[partners[i]] - position[partners[j]]
+                proposal = position[moving] + scale[:, None] * difference
+                proposal += DE_NOISE * rng.standard_normal((n, dimension))
                 new = np.asarray(log_prob(proposal), dtype=np.float64)
-                with np.errstate(invalid="ignore"):
-                    ratio = (dimension - 1) * np.log(z) + new - current[moving]
-                accept = np.log(rng.random(moving.size)) < ratio
+                accept = np.log(rng.random(n)) < new - current[moving]
                 position[moving[accept]] = proposal[accept]
                 current[moving[accept]] = new[accept]
                 accepted += int(accept.sum())
@@ -1029,6 +977,9 @@ def stretch_sampler(
         rhat = split_rhat(retained)
         short = shortfalls(correlation, settings.ess, rhat, retained.shape[0])
         enough = retained.shape[0] * walkers >= settings.min_draws
+        projected = projected_steps(correlation, settings, walkers)
+        if report is not None:
+            report(progress_line(steps, correlation, retained.shape[0], projected))
         if (not short and enough) or steps >= settings.max_steps:
             stopped = "converged" if not short and enough else "max_steps"
             return Chain(
@@ -1042,6 +993,7 @@ def stretch_sampler(
                 settings=settings,
                 stopped=stopped,
                 rhat=rhat,
+                projected=projected,
             )
         # Release the check's view, so a buffer replaced when it next grows is freed at once.
         del retained
@@ -1062,11 +1014,6 @@ class Starts:
     Attributes:
         unit: Shape (walkers, sampled coordinates), unit coordinates: each start's searched
             parameters (a distinct point of the region's sample), then its inert coordinate.
-        drawn: Per start, whether its inert coordinate is a uniform draw (False: no draw gave it
-            a posterior density, and it took the region's value).
-        region_inert: The region's inert value, the fallback.
-        empty: Whether the region is empty (the starts are then points of its whole sample).
-        tries: The redraws allowed per start (:data:`INERT_START_TRIES`).
     """
 
     unit: np.ndarray = field(repr=False)
@@ -1102,18 +1049,16 @@ class Starts:
 
 
 def choose_starts(region: PriorRegion, result: Region, n_walkers: int, seed: int) -> Starts:
-    """``n_walkers`` starts with a finite posterior density: each start's searched coordinates a
-    distinct point of the region's sample (its non-implausible points, or every point when the
-    region is empty), drawn in a random order by ``seed`` (its
-    :class:`numpy.random.SeedSequence`'s first spawned stream, so the order is independent of the
-    sampler's ``default_rng(seed)``), and its inert coordinate drawn uniformly on [0, 1] from the
-    second spawned stream, redrawn up to :data:`INERT_START_TRIES` times while the start has no
-    posterior density, then the region's value (``result.inert``, where a non-implausible point
-    is inside the prior by construction). The draws are reproducible for a given seed.
+    """``n_walkers`` starts with a finite posterior density, reproducible for a given ``seed``.
 
-    The stretch move moves walkers only along lines between walkers, so starts that share one
-    inert value would never leave it: fewer than half the starts keeping a drawn value is refused
-    rather than sampling a collapsed coordinate.
+    Each start's searched coordinates are a distinct point of the region's sample (its
+    non-implausible points, or every point when the region is empty), taken in a random order from
+    the first stream spawned from ``numpy.random.SeedSequence(seed)``, so the order is independent
+    of the sampler's ``default_rng(seed)``. Its inert coordinate is drawn uniformly on [0, 1] from
+    the second spawned stream, redrawn up to :data:`INERT_START_TRIES` times while the start has no
+    posterior density, then the region's value (``result.inert``, where a non-implausible point is
+    inside the prior by construction). Fewer than half the starts keeping a drawn value is refused
+    rather than sampling a collapsed coordinate (see the module docstring).
 
     Raises:
         PosteriorError: If fewer distinct candidates than walkers are left (naming a larger
@@ -1177,9 +1122,9 @@ def choose_starts(region: PriorRegion, result: Region, n_walkers: int, seed: int
         raise PosteriorError(
             f"only {kept} of the {n_walkers} walkers' starts keep a drawn inert coordinate "
             f"({starts.fell_back} fell back to the region's value {result.inert:g} after "
-            f"{1 + INERT_START_TRIES} draws each), fewer than half: the stretch move moves "
-            "walkers only along lines between walkers, so starts sharing one inert value would "
-            "never leave it. The posterior density is finite over little of the inert "
+            f"{1 + INERT_START_TRIES} draws each), fewer than half: the move proposes along "
+            "differences between walkers, so starts sharing one inert value would barely leave "
+            "it. The posterior density is finite over little of the inert "
             "coordinate's range, so the emulator responds to an input no run file carries: "
             "check it (sensitivity) and refit it (emulate) before computing a new region with "
             "--posterior"
@@ -1196,12 +1141,6 @@ class Draws:
 
     Attributes:
         chain: Shape (steps, walkers, parameters), unit coordinates, in step order.
-        parameters: The sampled coordinates (``name``, ``scale``, ``range``), in column order:
-            the searched parameters, then, with ``inert``, the inert control
-            (:func:`sampled_parameters`).
-        ranges: The region's non-implausible ranges (None when the region is empty).
-        inert: Whether the last column is the inert coordinate (its summary row is marked, and a
-            truth need not give it).
     """
 
     chain: np.ndarray = field(repr=False)
@@ -1229,7 +1168,7 @@ def _physical_of_scale(value: float, scale: str) -> float:
 
 @dataclass(frozen=True)
 class Interval:
-    """A central interval at one level, in the unit coordinate, the scale coordinate and physical
+    """A central interval at one level in the unit coordinate, the scale coordinate and physical
     units; ``width`` is its unit width, the fraction of the searched range in the scale
     coordinate."""
 
@@ -1254,7 +1193,7 @@ class Interval:
 
 @dataclass(frozen=True)
 class TruthCheck:
-    """A truth's CDF values: ``q`` on the whole chain and each half, each placed below, inside or
+    """A truth's CDF values ``q`` on the whole chain and each half, each placed below, inside or
     above ``bounds``, and the split-half verdict (:data:`AGREE` or :data:`SPLIT`)."""
 
     physical: float
@@ -1343,16 +1282,10 @@ class Summary:
     """What :func:`summarise` returns.
 
     Attributes:
-        levels: The interval levels.
-        parameters: Each parameter's summary, in column order.
-        correlation: The Pearson ``r`` matrix.
-        r_threshold: The ``|r|`` above which a pair is listed.
         strong_pairs: ``(i, j, r)`` for every pair ``i < j`` with ``|r| > r_threshold``.
         pairs: The parameter pairs ``(i, j)``, ``i < j``, of the histograms.
         histograms: The draws per cell of each pair's ``GRID`` x ``GRID`` grid of the unit square,
             shape (pairs, GRID, GRID), the first index the pair's first parameter.
-        draws: The draws summarised.
-        split_bounds: The bounds the truth's ``q`` is placed against, or None without a truth.
     """
 
     levels: tuple[float, ...]
@@ -1371,7 +1304,7 @@ class Summary:
 
     @property
     def inert_index(self) -> int | None:
-        """The inert coordinate's row (the last), or None when the summary has none."""
+        """The inert coordinate's row (the last), or None."""
         rows = [d for d, entry in enumerate(self.parameters) if entry.inert]
         return rows[0] if rows else None
 
@@ -1401,11 +1334,7 @@ class Summary:
 
 
 def check_levels(levels: Sequence[float]) -> tuple[float, ...]:
-    """The levels, each in (0, 1), distinct, in increasing order.
-
-    Raises:
-        PosteriorError: Otherwise.
-    """
+    """The levels, sorted; each must lie in (0, 1) and be distinct, else :class:`PosteriorError`."""
     values = tuple(float(level) for level in levels)
     if not values or any(not (math.isfinite(v) and 0.0 < v < 1.0) for v in values):
         raise PosteriorError(f"interval levels must lie in (0, 1), found {list(levels)}")
@@ -1454,8 +1383,6 @@ def summarise(
     """The posterior's summary (see the module docstring).
 
     Args:
-        draws: The retained draws.
-        levels: The central-interval levels.
         truth: Each parameter's planted value in physical units (the inert coordinate's
             optional), or None.
         r_threshold: The ``|r|`` above which a pair is listed.
@@ -1537,10 +1464,15 @@ def summarise(
         for i, j in pairs
         if np.isfinite(correlation[i, j]) and abs(correlation[i, j]) > r_threshold
     )
-    cells = np.minimum((samples * GRID).astype(np.int64), GRID - 1)
+    # One uint8 column of cells per coordinate (GRID < 256: a draw at exactly 1.0 gives GRID,
+    # which would wrap), so no temporary the size of the whole chain is made; a pair's flat cell
+    # index needs uint16.
+    cells = [
+        np.minimum((samples[:, d] * GRID).astype(np.uint8), GRID - 1) for d in range(dimension)
+    ]
     histograms = np.zeros((len(pairs), GRID, GRID), dtype=np.int64)
     for p, (i, j) in enumerate(pairs):
-        flat = cells[:, i] * GRID + cells[:, j]
+        flat = cells[i].astype(np.uint16) * GRID + cells[j]
         histograms[p] = np.bincount(flat, minlength=GRID * GRID).reshape(GRID, GRID)
     return Summary(
         levels=levels,
@@ -1560,17 +1492,9 @@ class ParameterClass:
     """One coordinate's classification (:func:`classify`), the values beside each flag.
 
     Attributes:
-        name: The parameter (or the inert coordinate).
         constrained: Its 90% width is at most ``width_threshold`` of its range.
         width: That width, as a fraction of the range in the scale coordinate.
-        width_threshold: The threshold.
         degenerate: ``|r|`` with a parameter it is judged against is above ``r_threshold``.
-        max_abs_r: Its largest ``|r|`` with those (NaN when there are none).
-        partners: Those with which ``|r|`` is above the threshold.
-        r_threshold: The threshold.
-        inert: Whether it is the inert coordinate (judged against the searched parameters; a
-            searched parameter is judged against the other searched parameters only).
-        abs_r: ``(name, |r|)`` with each parameter it is judged against, in their order.
     """
 
     name: str
@@ -1603,13 +1527,10 @@ def classify(
     summary: Summary, width_threshold: float, r_threshold: float
 ) -> tuple[ParameterClass, ...]:
     """Per summary row, two separate flags: ``constrained`` (its 90% interval's width at most
-    ``width_threshold`` of its range in its scale coordinate; the benchmark's and the report's
-    default is 0.70) and
-    ``degenerate`` (``|r| > r_threshold`` with a parameter it is judged against), the values
-    beside each. A searched parameter is judged against the other searched parameters only (the
-    searched rows' correlation submatrix), so the inert coordinate never makes one degenerate and
-    a summary without it classifies the searched parameters alike; the inert coordinate is judged
-    against the searched parameters, and its ``|r|`` with each is in :attr:`ParameterClass.abs_r`.
+    ``width_threshold`` of its range in its scale coordinate) and ``degenerate`` (``|r| >
+    r_threshold`` with a parameter it is judged against), the values beside each. A searched
+    parameter is judged against the other searched parameters only, so the inert coordinate never
+    makes one degenerate; the inert coordinate is judged against the searched parameters.
 
     Raises:
         PosteriorError: If the summary has no 90% interval.
@@ -1650,8 +1571,8 @@ def check_truth(
     truth: Mapping[str, Any], parameters: Sequence[Any], inert: Any | None = None
 ) -> list[float | None]:
     """Each parameter's planted value's unit coordinate, then, with ``inert`` (the inert
-    control's declaration), the inert coordinate's, or None when the truth does not give it (it
-    is optional: no run file carries it, so a truth planted in runs has no value for it).
+    control's declaration), the inert coordinate's, or None when the truth does not give it (it is
+    optional: no run file carries it).
 
     Raises:
         PosteriorError: If a searched parameter has no value, a name is neither a searched
@@ -1688,14 +1609,21 @@ def check_truth(
     return units
 
 
+TRUTH_SUBSTEPS = "run.SubSteps"
+"""The optional truth-file key of the SubSteps the planted run was made at; the dot keeps it apart
+from every parameter name (a template's ``modules.parameters`` key)."""
+
+
 def read_truth(
     path: Path, parameters: Sequence[Any], inert: Any | None = None
-) -> tuple[dict[str, float], str]:
-    """A truth file (YAML or JSON: a mapping of each searched parameter, and optionally the inert
-    coordinate ``inert``, to its planted value in physical units) and its SHA-256.
+) -> tuple[dict[str, float], str, int | None]:
+    """A truth file (YAML or JSON: each searched parameter, and optionally the inert coordinate
+    ``inert``, to its planted value in physical units, and optionally :data:`TRUTH_SUBSTEPS`), its
+    SHA-256 and its SubSteps (None when it gives none).
 
     Raises:
-        PosteriorError: If the file is unreadable or its truth is refused (:func:`check_truth`).
+        PosteriorError: If the file is unreadable, its truth is refused (:func:`check_truth`) or
+            its SubSteps is not an integer of at least 1.
     """
     path = Path(path)
     try:
@@ -1703,6 +1631,11 @@ def read_truth(
         document = yaml.safe_load(data.decode("utf-8"))
     except (OSError, UnicodeDecodeError, yaml.YAMLError) as exc:
         raise PosteriorError(f"{path}: not a readable truth file ({exc})") from exc
+    substeps = document.pop(TRUTH_SUBSTEPS, None) if isinstance(document, dict) else None
+    if substeps is not None and (type(substeps) is not int or substeps < 1):
+        raise PosteriorError(
+            f"{path}: {TRUTH_SUBSTEPS}: {substeps!r} is not an integer of at least 1"
+        )
     try:
         check_truth(document, parameters, inert)
     except PosteriorError as exc:
@@ -1710,18 +1643,14 @@ def read_truth(
     values = {parameter.name: float(document[parameter.name]) for parameter in parameters}
     if inert is not None and inert.name in document:
         values[inert.name] = float(document[inert.name])
-    return values, sha256_bytes(data)
+    return values, sha256_bytes(data), substeps
 
 
 # The files.
 
 
 def refuse_written(directory: Path) -> None:
-    """Refuse a directory whose ``posterior.json`` is already written (never replaced).
-
-    Raises:
-        PosteriorError: Naming the file.
-    """
+    """Refuse a directory whose ``posterior.json`` is already written (never replaced)."""
     path = Path(directory) / POSTERIOR_JSON
     if path.exists():
         raise PosteriorError(
@@ -1732,9 +1661,8 @@ def refuse_written(directory: Path) -> None:
 
 def posterior_npz_bytes(chain: Chain, summary: Summary) -> bytes:
     """``posterior-draws.npz``: the retained chain (unit coordinates) and its log posterior, both
-    thinned to the same every k-th retained step (:attr:`Chain.stored_thinning`, at most
-    :data:`MAX_STORED_STEPS` steps), the pairs and their histograms (computed on the whole
-    retained chain)."""
+    thinned to the same every k-th step (:attr:`Chain.stored_thinning`), the pairs and their
+    histograms (computed on the whole retained chain)."""
     k = chain.stored_thinning
     buffer = io.BytesIO()
     np.savez(
@@ -1754,18 +1682,19 @@ def _finite_or_none(value: float) -> float | None:
 def convergence_json(
     chain: Chain, names: Sequence[str], inert: int | None = None
 ) -> dict[str, Any]:
-    """The sampler's run and convergence, per sampled coordinate (``names``, in the chain's
-    order; ``inert`` the inert coordinate's column, marked), with any shortfall and the conditions
-    it names (``kinds``). ``retained_steps`` and ``retained_draws`` describe the whole retained
-    chain, on which every figure is computed; ``stored_thinning`` is the ``k`` of the every k-th
-    step ``posterior-draws.npz`` stores."""
+    """The sampler's run and convergence, per sampled coordinate (``names``, in the chain's order;
+    ``inert`` the inert coordinate's column), with any shortfall and the conditions it names.
+
+    ``retained_steps`` and ``retained_draws`` describe the whole retained chain, on which every
+    figure is computed; ``stored_thinning`` is the ``k`` of the every k-th step
+    ``posterior-draws.npz`` stores.
+    """
     correlation = chain.autocorrelation
     ess = correlation.ess
     target = chain.settings.ess
     retained = int(chain.chain.shape[0])
     rhat = split_rhat(chain.chain) if chain.rhat is None else chain.rhat
-    with np.errstate(invalid="ignore", divide="ignore"):
-        chain_taus = retained / correlation.tau
+    chain_taus = correlation.chain_taus(retained)
     return {
         "estimator": (
             "tau: the integrated autocorrelation time of the walker-averaged autocorrelation "
@@ -1826,12 +1755,14 @@ def posterior_document(
     npz_sha256: str,
     wall_seconds: float,
 ) -> dict[str, Any]:
-    """``posterior.json``'s content: the identities the region rests on (copied from its
-    document, beside its file's SHA-256), the settings and seeds, the statements, the convergence
-    and the summary. ``searched`` lists the searched parameters; ``inert`` names the inert
-    coordinate and its column in the chain (the last); ``sampled`` lists both in the chain's
-    order; ``conditioned`` holds only what the posterior conditions (SubSteps when it is an
-    input).
+    """``posterior.json``'s content (see the module docstring): the identities the region rests on
+    (copied from its document, beside its file's SHA-256), the settings and seeds, the statements,
+    the convergence and the summary.
+
+    ``conditioned`` holds only what the posterior conditions (SubSteps when it is an input).
+    ``settings`` holds ``senses``, the sense of each statistic whose usable columns the likelihood
+    used, and ``likelihood`` gains :data:`CENSORED_NOTE`, only when one of those statistics has a
+    sense.
 
     Raises:
         RuntimeError: If the summary's last row is not its one inert row (an internal failure:
@@ -1843,6 +1774,10 @@ def posterior_document(
         raise RuntimeError(
             f"the summary's rows {list(names)} do not end in the one inert coordinate"
         )
+    settings = chain.settings.as_json(len(names))
+    senses = {c.column.statistic: c.sense for c in prior.columns.columns if c.sense != TWO_SIDED}
+    if senses:
+        settings["senses"] = senses
     return {
         "format_version": FORMAT_VERSION,
         "region": {"file": str(region_path), "sha256": region_sha256},
@@ -1862,10 +1797,10 @@ def posterior_document(
             "note": INERT_NOTE,
         },
         "sampled": list(names),
-        "settings": chain.settings.as_json(len(names)),
+        "settings": settings,
         "levels": list(summary.levels),
         "libraries": {"numpy": np.__version__, "scipy": scipy.__version__},
-        "likelihood": LIKELIHOOD_NOTE,
+        "likelihood": f"{LIKELIHOOD_NOTE}. {CENSORED_NOTE}" if senses else LIKELIHOOD_NOTE,
         "likelihood_noise": PIECEWISE_NOTE,
         "noise_approximation": NEAREST_RUN_NOTE,
         "weights": [
@@ -1890,18 +1825,302 @@ def posterior_document(
 
 
 def write_posterior(directory: Path, document: Mapping[str, Any], npz: bytes) -> Path:
-    """Write ``posterior-draws.npz`` then ``posterior.json`` atomically (the caller holds the store
-    lock); return ``posterior.json``'s path.
+    """Write ``posterior-draws.npz`` then ``posterior.json``, each atomically (the caller holds
+    the store lock); return ``posterior.json``'s path.
 
     Raises:
         PosteriorError: If ``posterior.json`` is already written.
     """
     refuse_written(directory)
-    _write_atomic(Path(directory) / POSTERIOR_NPZ, npz)
+    write_atomic(Path(directory) / POSTERIOR_NPZ, npz)
     path = Path(directory) / POSTERIOR_JSON
     data = (json.dumps(document, indent=2, allow_nan=False) + "\n").encode("utf-8")
-    _write_atomic(path, data)
+    write_atomic(path, data)
     return path
+
+
+# Reading a written posterior.
+
+
+@dataclass(frozen=True)
+class PosteriorRecord:
+    """A written posterior, read and checked by :func:`read_posterior`.
+
+    Attributes:
+        chain: The stored chain without its inert column, shape (steps, walkers, searched
+            parameters), unit coordinates. It may be thinned (:data:`MAX_STORED_STEPS`), so it
+            gives start points, never widths.
+        full: The whole stored chain, shape (steps, walkers, sampled coordinates): ``chain`` and the
+            inert column.
+    """
+
+    path: Path
+    sha256: str
+    document: Mapping[str, Any]
+    draws_path: Path
+    draws_sha256: str
+    chain: np.ndarray = field(repr=False)
+    full: np.ndarray = field(repr=False)
+    levels: tuple[float, ...]
+    summary: Summary
+    data: bytes = field(repr=False)
+    draws: bytes = field(repr=False)
+
+    @property
+    def samples(self) -> np.ndarray:
+        """The stored draws' searched coordinates, shape (steps x walkers, searched parameters)."""
+        return self.chain.reshape(-1, self.chain.shape[-1])
+
+
+def _number(value: Any) -> float:
+    """A JSON number (not a bool) as a float, else a ``TypeError``."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise TypeError(f"{value!r} is not a number")
+    return float(value)
+
+
+def _pair(values: Any) -> tuple[float, float]:
+    """A JSON list of two numbers as a pair of floats, else a ``TypeError``."""
+    if not isinstance(values, list) or len(values) != 2:
+        raise TypeError(f"{values!r} is not a pair of numbers")
+    return _number(values[0]), _number(values[1])
+
+
+def _correlation(value: Any) -> float:
+    """A recorded Pearson ``r``: null (a non-finite ``r``) as NaN, else a number, else a
+    ``TypeError``."""
+    return math.nan if value is None else _number(value)
+
+
+def summary_of(
+    document: Mapping[str, Any], where: Any, error: type[ValueError] = PosteriorError
+) -> Summary:
+    """The :class:`Summary` a ``posterior.json`` document records, for :func:`classify`.
+
+    It holds the levels, rows (name, scale, searched range, intervals, the inert flag), correlation
+    matrix (a null entry, a non-finite ``r``, as NaN), ``r_threshold`` and draws; the points, the
+    region's ranges, the truths, the strong pairs and the histograms are not rebuilt.
+
+    Raises:
+        error: Naming ``where`` and the field (``summary.parameters[i].intervals[j]``,
+            ``summary.correlation.r`` and so on) if a field it reads is missing or not a number
+            (a pair not two numbers), or the correlation matrix is not one row and one column per
+            summary row.
+    """
+    at = "summary"
+    try:
+        recorded = document["summary"]
+        parameters = []
+        for p, entry in enumerate(recorded["parameters"]):
+            at = f"summary.parameters[{p}]"
+            intervals = []
+            for i, interval in enumerate(entry["intervals"]):
+                at = f"summary.parameters[{p}].intervals[{i}]"
+                intervals.append(
+                    Interval(
+                        _number(interval["level"]),
+                        _pair(interval["unit"]),
+                        _pair(interval["scale_coordinate"]),
+                        _pair(interval["physical"]),
+                    )
+                )
+            at = f"summary.parameters[{p}]"
+            point = (math.nan, math.nan, math.nan)
+            inert = entry["inert"]
+            if not isinstance(inert, bool):
+                raise TypeError(f"inert {inert!r} is not true or false")
+            parameters.append(
+                ParameterSummary(
+                    str(entry["name"]),
+                    str(entry["scale"]),
+                    _pair(entry["searched_range"]),
+                    tuple(intervals),
+                    point,
+                    point,
+                    None,
+                    inert=inert,
+                )
+            )
+        at = "summary.correlation.r"
+        rows = recorded["correlation"]["r"]
+        r = np.array([[_correlation(v) for v in row] for row in rows], dtype=float)
+        if r.shape != (len(parameters), len(parameters)):
+            raise ValueError(f"correlation.r of shape {r.shape} for {len(parameters)} rows")
+        at = "summary"
+        draws = recorded["draws"]
+        if isinstance(draws, bool) or not isinstance(draws, int):
+            raise TypeError(f"draws {draws!r} is not an integer")
+        return Summary(
+            levels=tuple(_number(level) for level in recorded["levels"]),
+            parameters=tuple(parameters),
+            correlation=r,
+            r_threshold=_number(recorded["r_threshold"]),
+            strong_pairs=(),
+            pairs=(),
+            histograms=np.zeros((0, 0, 0)),
+            draws=draws,
+        )
+    except (KeyError, TypeError, ValueError) as exc:
+        raise error(f"{where}: {at}: not the summary a posterior records ({exc!r})") from exc
+
+
+def check_summary_rows(
+    document: Mapping[str, Any],
+    where: Any,
+    searched: Sequence[str],
+    inert: str,
+    error: type[ValueError] = PosteriorError,
+) -> None:
+    """Refuse a ``posterior.json`` document whose summary rows are not exactly the searched
+    parameters in their order, then the inert coordinate, last and the only row marked inert."""
+    try:
+        found = [(entry["name"], entry["inert"]) for entry in document["summary"]["parameters"]]
+    except (KeyError, TypeError) as exc:
+        raise error(f"{where}: summary.parameters: not summary rows ({exc!r})") from exc
+    expected = [*((name, False) for name in searched), (inert, True)]
+    if found != expected or not all(isinstance(flag, bool) for _, flag in found):
+        raise error(
+            f"{where}: summary.parameters rows {found} (name, inert), not the searched "
+            f"parameters {list(searched)} in their order then the inert coordinate {inert!r}, "
+            "marked inert"
+        )
+
+
+def searched_summary(summary: Summary) -> Summary:
+    """``summary`` without its inert row and column (the searched parameters' rows and correlation
+    submatrix)."""
+    keep = [d for d, entry in enumerate(summary.parameters) if not entry.inert]
+    return replace(
+        summary,
+        parameters=tuple(summary.parameters[d] for d in keep),
+        correlation=summary.correlation[np.ix_(keep, keep)],
+    )
+
+
+def read_posterior(
+    directory: Path,
+    region: RegionRecord,
+    spec: Any,
+    fit: FitDefinition,
+    *,
+    reducer_identity: str | None = None,
+    error: type[ValueError] = PosteriorError,
+) -> PosteriorRecord:
+    """The posterior written beside ``region`` (:func:`mimic_bench.region.read_region_directory`),
+    read once (UTF-8) and checked; the caller holds the store lock.
+
+    The checks, in order: the format version (:func:`refuse_format`); the spec file's SHA-256 (the
+    region's), the fit identity, the reducer-set identity (when given), the region file's SHA-256,
+    the searched parameters (the region's), the inert coordinate's name (the spec's) and column
+    (the last), and the levels (:func:`check_levels`); the summary's rows
+    (:func:`check_summary_rows`) and values (:func:`summary_of`), each row's scale and searched
+    range against the spec's sampled coordinate (:func:`sampled_parameters`); the draws file's
+    SHA-256; and its chain's shape: at least 2 steps of points of the searched parameters and the
+    inert coordinate. The levels a consumer needs are its own check. The scales and ranges are
+    checked because they come from the model's ranges file, which the spec's SHA-256 does not
+    cover; the other values the writer computed (the intervals, the chain's points) are not checked
+    again.
+
+    Raises:
+        error: Naming the file and the field at fault.
+    """
+    directory = Path(directory)
+    path = directory / POSTERIOR_JSON
+    where = str(path)
+    document, data = read_json_object(path, "posterior record", error)
+    refuse_format(document, path, error)
+    keys = (
+        "spec.sha256",
+        "fit_definition.identity",
+        "reducer_set_identity",
+        "region.sha256",
+        "npz.sha256",
+        "searched",
+        "inert.name",
+        "inert.column",
+        "levels",
+    )
+    (
+        recorded_spec,
+        recorded_fit,
+        recorded_reducer,
+        recorded_region,
+        draws_sha256,
+        searched,
+        inert_name,
+        inert_column,
+        recorded_levels,
+    ) = (field_at(document, key, where, error) for key in keys)
+    try:
+        levels = tuple(_number(level) for level in recorded_levels)
+        check_levels(levels)
+    except (TypeError, PosteriorError) as exc:
+        raise error(f"{where}: levels {recorded_levels!r}: {exc}") from exc
+    names = list(region.names)
+    inert = spec.inert_control.name
+    for key, recorded, expected, against in (
+        ("spec.sha256", recorded_spec, region.document["spec"]["sha256"], f"{spec.source}'s"),
+        ("fit_definition.identity", recorded_fit, fit.identity, f"the fit {fit.source}"),
+        ("reducer_set_identity", recorded_reducer, reducer_identity, "the spec's reducer set now"),
+        ("region.sha256", recorded_region, region.sha256, f"the SHA-256 of {region.path}"),
+        ("searched", searched, names, "the region's searched parameters"),
+        ("inert.name", inert_name, inert, "the spec's inert control"),
+        ("inert.column", inert_column, len(names), "the chain's last, after the searched"),
+    ):
+        if expected is not None and recorded != expected:
+            raise error(f"{where}: {key} {recorded!r}, not {expected!r} ({against})")
+    check_summary_rows(document, where, names, inert, error)
+    summary = summary_of(document, where, error)
+    for p, (row, parameter) in enumerate(
+        zip(summary.parameters, sampled_parameters(spec), strict=True)
+    ):
+        for key, recorded, expected in (
+            ("scale", row.scale, parameter.scale),
+            ("searched_range", row.bounds, tuple(map(float, parameter.range))),
+        ):
+            if recorded != expected:
+                raise error(
+                    f"{where}: summary.parameters[{p}].{key} {recorded!r}, not {expected!r} "
+                    f"(the spec's {parameter.name})"
+                )
+    draws_path = directory / POSTERIOR_NPZ
+    try:
+        draws = draws_path.read_bytes()
+    except OSError as exc:
+        raise error(f"{draws_path}: unreadable ({exc.strerror})") from exc
+    if sha256_bytes(draws) != draws_sha256:
+        raise error(
+            f"{draws_path}: SHA-256 {sha256_bytes(draws)}, not {draws_sha256} ({path.name}'s "
+            "npz.sha256)"
+        )
+    try:
+        with np.load(io.BytesIO(draws)) as npz:
+            chain = np.asarray(npz["chain"], dtype=np.float64)
+    except (OSError, ValueError, KeyError) as exc:
+        raise error(f"{draws_path}: no readable chain ({exc})") from exc
+    if (
+        chain.ndim != 3
+        or chain.shape[2] != len(names) + 1
+        or chain.shape[0] < 2
+        or chain.shape[1] < 1
+    ):
+        raise error(
+            f"{draws_path}: chain of shape {chain.shape} is not at least 2 steps of points of the "
+            f"{len(names)} searched parameters and the inert coordinate"
+        )
+    return PosteriorRecord(
+        path,
+        sha256_bytes(data),
+        document,
+        draws_path,
+        draws_sha256,
+        chain[:, :, : len(names)],
+        chain,
+        levels,
+        summary,
+        data,
+        draws,
+    )
 
 
 def report_posterior(
@@ -1911,9 +2130,8 @@ def report_posterior(
     report: Callable,
     starts: Starts | None = None,
 ) -> None:
-    """Print the posterior: the sampler's run, the starts' inert draws, each sampled coordinate's
-    ESS, split R-hat and intervals (the inert one marked), any shortfall, the strong pairs and,
-    with a truth, its ``q`` on the whole chain and both halves."""
+    """Print the posterior through ``report``: the run, the starts, each coordinate's diagnostics
+    and intervals, any shortfall, the strong pairs and, with a truth, its ``q``."""
     settings = chain.settings
     names = summary.names
     report(
@@ -1933,7 +2151,7 @@ def report_posterior(
         )
     report(f"levels: {', '.join(f'{level:g}' for level in summary.levels)}")
     ess = chain.autocorrelation.ess
-    rhat = split_rhat(chain.chain)
+    rhat = split_rhat(chain.chain) if chain.rhat is None else chain.rhat
     for d, entry in enumerate(summary.parameters):
         intervals = "; ".join(
             f"{i.level:g} [{i.physical[0]:.6g}, {i.physical[1]:.6g}] (width {i.width:.3f})"
@@ -1946,7 +2164,10 @@ def report_posterior(
             f"{rhat_text}; mean {entry.mean[2]:.6g}, mode {entry.mode[2]:.6g}; {intervals}"
         )
     if chain.converged:
-        report("ESS target and minimum draws reached for every sampled coordinate")
+        report(
+            "window found, ESS target, chain length, split R-hat and minimum draws reached for "
+            "every sampled coordinate"
+        )
     else:
         if chain.draws_short:
             report(
@@ -1954,6 +2175,13 @@ def report_posterior(
             )
         for entry in chain.shortfalls:
             report(f"shortfall: {names[entry.index]}: {entry.reason(settings.ess)}")
+        if chain.stopped == "max_steps":
+            need = "an unknown number of" if chain.projected is None else f"about {chain.projected}"
+            report(
+                f"not converged at the step limit {settings.max_steps}: the stop rule is projected "
+                f"to need {need} steps. This directory cannot be extended: compute a new region "
+                "with another --seed and a larger --max-steps"
+            )
     pairs = ", ".join(f"{names[i]}-{names[j]} r = {r:+.3f}" for i, j, r in summary.strong_pairs)
     report(f"pairs with |r| > {summary.r_threshold:g}: {pairs or 'none'}")
     for entry in summary.parameters:

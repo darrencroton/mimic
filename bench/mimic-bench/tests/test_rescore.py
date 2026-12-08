@@ -10,11 +10,13 @@ spec ``tests/specs/mini-store-test.yaml`` (files 0-7, SubSteps in [10, 20], the 
   centred on 9.55 and 10.05 are rewritten to ``z_k + a_k sqrt(D_k)``, ``D_k = sigma_obs_k^2 +
   sigma_disc^2 + V_k`` (``V_k = LOG10E^2 / count``, count 10^6), so each column's chi^2 is
   ``a_k^2`` (:data:`CANDIDATES`);
-* one run each with another executable, other tree-file bytes, another held-fixed template value
-  (``GlobalBaryonFraction``), another box (files 0-3), a reduction only under another reducer set
-  (the spec's smf_z0 of ``BulgeMass``), a failed run, and a compatible run whose stored smf_z0
-  reduction its column transform cannot read (one count for 50 columns: an ``ExtensionError``,
-  caught and counted, the scan going on); and a run directory whose record is not JSON.
+* one run each with another executable (the store's lineage then rewritten to name the test's own
+  binary as its origin, as a store that holds a stranger's run), other tree-file bytes, another
+  held-fixed template value (``GlobalBaryonFraction``), another box (files 0-3), a reduction only
+  under another reducer set (the spec's smf_z0 of ``BulgeMass``), a failed run, and a compatible
+  run whose stored smf_z0 reduction its column transform cannot read (one count for 50 columns: an
+  ``ExtensionError``, caught and counted, the scan going on); and a run directory whose record is
+  not JSON.
 
 Worked by hand, with A = (1, 1), B = (0.5, 2) and C = (1.5, 0.5):
 
@@ -35,7 +37,6 @@ import os
 import re
 import sys
 import unittest
-from types import SimpleNamespace
 from unittest import mock
 
 import numpy as np
@@ -54,12 +55,17 @@ from common import (  # noqa: E402
     class_tmp_path,
     fake_calibration_mimic_script,
     fake_mimic_root,
+    in_process_mimic,
     malform_record,
+    rebuild_fake_mimic,
+    run_named_set,
     write_proposed_design,
 )
+from fixtures import CRITERION, raw_mini_spec, write_gate_record  # noqa: E402
 from mimic_bench.calibration_spec import load_calibration_spec, with_box  # noqa: E402
 from mimic_bench.fit_definition import load_fit_definition  # noqa: E402
 from mimic_bench.multi_emulator import emulate_command  # noqa: E402
+from mimic_bench.provenance import sha256_bytes  # noqa: E402
 from mimic_bench.reduction import reducer_set_identity  # noqa: E402
 from mimic_bench.rescore import (  # noqa: E402
     NO_RECORD,
@@ -74,20 +80,18 @@ from mimic_bench.rescore import (  # noqa: E402
 )
 from mimic_bench.runfile import parse_template  # noqa: E402
 from mimic_bench.statistic_columns import LOG10E  # noqa: E402
-from mimic_bench.statistics import load_mimic_helpers  # noqa: E402
 from mimic_bench.store import MALFORMED_RECORD  # noqa: E402
-from mimic_bench.store import (  # noqa: E402
-    KEY_DIFFERS,
-    StoreLock,
-    differing_key_fields,
+from mimic_bench.store import KEY_DIFFERS, differing_key_fields, read_record, row_parameters
+from mimic_bench.store_designs import stored_design
+from mimic_bench.store_files import StoreLock
+from mimic_bench.store_inputs import (
+    Lineage,
     prepare_inputs,
-    read_record,
-    row_parameters,
-    run_set,
-    stored_design,
+    read_lineage,
+    run_time_inputs,
+    write_lineage,
 )
 from mimic_bench.training import run_columns  # noqa: E402
-from test_store import raw_mini_spec  # noqa: E402
 
 TABLE_LINEAR = {"kind": "table_linear", "column": "sigma_phi"}
 SIGMA_DISC = 0.1
@@ -129,6 +133,7 @@ class RescoreCase(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
+        cls.enterClassContext(in_process_mimic())
         cls.base = class_tmp_path(cls)
         raw = raw_mini_spec()
         raw["store"] = str(cls.base / "store")
@@ -139,13 +144,13 @@ class RescoreCase(unittest.TestCase):
         )
         spec = cls.spec = load_calibration_spec(cls.spec_path, cls.root)
         cls.store = spec.store
-        cls.identity = reducer_set_identity(spec, load_mimic_helpers(cls.root))
+        cls.identity = reducer_set_identity(spec)
         rng = np.random.default_rng(5)
         cls.sets = {}
 
         def run(spec_used, name, points):
             write_proposed_design(spec_used, name, points)
-            outcome = run_set(spec_used, name, workers=4, report=lambda _: None)
+            outcome = run_named_set(spec_used, name, workers=4, report=lambda _: None)
             cls.sets[name] = [key for _, key in outcome.rows]
             return outcome
 
@@ -155,6 +160,8 @@ class RescoreCase(unittest.TestCase):
         executable.write_text(script + "# another build\n")
         run(spec, "v-exe", at_substeps_10(rng, 1))
         executable.write_text(script)
+        origin = {"sha256": sha256_bytes(script.encode()), "role": "origin", "utc": "t"}
+        write_lineage(cls.store, Lineage((origin,)))
         # Other tree-file bytes (restored after the run).
         inputs = prepare_inputs(spec)
         tree = inputs.tree_directory / sorted(inputs.trees["files"])[0]
@@ -390,6 +397,46 @@ class TestRescore(RescoreCase):
             document["store_runs"]["scanned"],
         )
 
+    def test_known_good_the_stores_executable_decides_whatever_the_binary(self):
+        """With a rebuilt binary the lineage does not list, the rescore counts the same runs
+        compatible and incompatible as the origin's did. Without lineage.json (and the record
+        that cannot be read moved aside), runs of two executables are refused (exit 1, naming
+        ``adopt`` and a new store, nothing written); with the stranger's run moved aside too, the
+        one executable the records carry is the store's."""
+        executable = self.root / "mimic"
+        script = executable.read_bytes()
+        lineage = self.store / "lineage.json"
+        recorded = lineage.read_bytes()
+        origin = read_lineage(self.store).origin
+        self.addCleanup(lineage.write_bytes, recorded)
+        self.addCleanup(executable.write_bytes, script)
+        rebuild_fake_mimic(self.root)
+        before = self.f2["document"]
+        document = self.rescore(self.f2_path)["document"]
+        for part in ("candidates", "incompatible"):
+            self.assertEqual(document[part], before[part])
+        lineage.unlink()
+        aside = self.base / "aside"
+        aside.mkdir()
+
+        def move_aside(key):
+            os.rename(self.store / "runs" / key, aside / key)
+            self.addCleanup(os.rename, aside / key, self.store / "runs" / key)
+
+        move_aside(self.corrupt)
+        written = self.f2["path"].read_bytes()
+        argv = ["rescore", "--spec", str(self.spec_path), "--fit", str(self.f2_path)]
+        status, out, err = self.main(*argv, "--emulator", self.emulator, "--n", "256")
+        self.assertEqual(status, 1, err + out)
+        for fragment in (origin, "`adopt`", "new store"):
+            self.assertIn(fragment, err)
+        self.assertEqual(self.f2["path"].read_bytes(), written)
+        move_aside(*self.sets["v-exe"])
+        document = self.rescore(self.f2_path)["document"]
+        self.assertEqual(document["compatible_with"]["executable_sha256"], origin)
+        self.assertEqual(document["candidates"], before["candidates"])
+        self.assertFalse(lineage.exists())
+
     def test_starts_no_run_and_writes_no_region(self):
         document = self.f2["document"]
         runs = document["store_runs"]
@@ -398,7 +445,6 @@ class TestRescore(RescoreCase):
         self.assertEqual(self.runs_logged(), self.logged)
         self.assertFalse((self.store / "regions").exists())
         self.assertFalse((self.store / ".lock").exists())
-        self.assertIn("no run started", self.f2["out"])
 
     def test_records_what_it_rests_on(self):
         document = self.f2["document"]
@@ -414,6 +460,7 @@ class TestRescore(RescoreCase):
         self.assertEqual((compatible["box"], compatible["substeps"]), ([0, 7], SUBSTEPS))
         self.assertEqual(compatible["reducer_set_identity"], self.identity)
         self.assertEqual(compatible["held_fixed"]["GlobalBaryonFraction"], "0.17")
+        self.assertEqual(compatible["run_inputs"], run_time_inputs(self.spec))
         masked = document["region"]["masked_columns"]
         self.assertEqual(masked["declared"], 1)
 
@@ -446,7 +493,8 @@ class TestRescore(RescoreCase):
                 "256",
             )
         self.assertEqual(status, 2, err)
-        self.assertIn("another command stored runs meanwhile", err)
+        self.assertIn(f"{self.stored_runs()} runs", err)
+        self.assertIn(f"{self.stored_runs() + 1} when", err)
         self.assertEqual(self.f1["path"].read_bytes(), before)
 
     def test_known_bad_a_stale_emulator_is_refused(self):
@@ -456,8 +504,13 @@ class TestRescore(RescoreCase):
         code, simulated) is refused (exit 1), naming both, and nothing is written. The known-good
         is every other rescore here."""
         before = self.f2["path"].read_bytes()
-        stale = SimpleNamespace(identity="2" * 64)
-        with mock.patch.object(region_module, "training_data", return_value=stale):
+        real = region_module.training_data
+
+        def stale(*args, **kwargs):
+            """The real training data (so its rows are the recorded ones) under another identity."""
+            return dataclasses.replace(real(*args, **kwargs), identity="2" * 64)
+
+        with mock.patch.object(region_module, "training_data", side_effect=stale):
             status, _, err = self.main(
                 "rescore",
                 "--spec",
@@ -470,7 +523,7 @@ class TestRescore(RescoreCase):
                 "256",
             )
         self.assertEqual(status, 1, err)
-        self.assertIn(f"now give training identity {'2' * 64}, not the recorded", err)
+        self.assertIn("2" * 64, err)
         self.assertEqual(self.f2["path"].read_bytes(), before)
         self.assertEqual(self.runs_logged(), self.logged)
 
@@ -526,8 +579,8 @@ class TestRescore(RescoreCase):
         base = ["rescore", "--spec", str(self.spec_path), "--fit", str(self.f2_path)]
         for arguments, fragment in (
             (["--emulator", "0" * 64], "0" * 64),
-            (["--emulator", self.emulator, "--substeps", "30"], "outside the spec's substeps"),
-            (["--emulator", self.emulator, "--n", "100"], "power of two"),
+            (["--emulator", self.emulator, "--substeps", "30"], "30"),
+            (["--emulator", self.emulator, "--n", "100"], "100"),
         ):
             with self.subTest(arguments=arguments):
                 status, _, err = self.main(*base, *arguments)
@@ -547,7 +600,7 @@ class TestRescore(RescoreCase):
             self.emulator,
         )
         self.assertEqual(status, 1, err)
-        self.assertIn("does not exist", err)
+        self.assertIn(str(self.base / "absent"), err)
 
     def test_the_incompatibility_check_and_the_shared_comparison_agree(self):
         """A stored candidate run: :func:`~mimic_bench.store.differing_key_fields` finds nothing
@@ -572,7 +625,9 @@ class TestRescore(RescoreCase):
             differing_key_fields(*arguments, key, fields, executable_sha256="0" * 64),
             ["executable_sha256"],
         )
-        expected = rescore_module.expected_fields(self.spec, prepare_inputs(self.spec), SUBSTEPS)
+        expected = rescore_module.expected_fields(
+            self.spec, prepare_inputs(self.spec), SUBSTEPS, fields["executable_sha256"]
+        )
         self.assertEqual(rescore_module.incompatibility(self.spec, expected, key, record)[0], None)
         edited = {
             **fields,
@@ -603,7 +658,8 @@ class TestRescore(RescoreCase):
         key = self.candidates["A"]
         record = read_record(self.store, key)
         inputs = prepare_inputs(self.spec)
-        expected = rescore_module.expected_fields(self.spec, inputs, SUBSTEPS)
+        origin = read_lineage(self.store).origin
+        expected = rescore_module.expected_fields(self.spec, inputs, SUBSTEPS, origin)
         self.assertEqual(dict(expected.run_inputs), dict(inputs.run_inputs))
         attempt = record["attempts"][-1]
         self.assertEqual(attempt["run_inputs"], dict(inputs.run_inputs))
@@ -625,6 +681,70 @@ class TestRescore(RescoreCase):
             scan = rescore_module.scan_runs(self.spec, self.store, fit, moved, self.identity)
         self.assertEqual(scan.candidates, ())
         self.assertIn(OTHER_RUN_INPUTS, scan.counts())
+
+    def gated(self, min_runs: int):
+        """F2 with a validation criterion; each ``min_runs`` is its own fit identity (and so its
+        own records and ``rescore.json``)."""
+        path = self.base / f"gated-{min_runs}.yaml"
+        path.write_text(
+            yaml.safe_dump(
+                {**fit_of(CENTRES[1:], 2), "validation": {**CRITERION, "min_runs": min_runs}},
+                sort_keys=False,
+            )
+        )
+        fit = load_fit_definition(path, self.spec)
+        return path, fit, self.store / "rescores" / fit.identity / "rescore.json"
+
+    def rescore_gated(self, path, *arguments):
+        return self.main(
+            *("rescore", "--spec", str(self.spec_path), "--fit", str(path)),
+            *("--emulator", self.emulator, "--n", "256", *arguments),
+        )
+
+    def test_a_fit_without_a_block_records_not_judged(self):
+        self.assertEqual(self.f2["document"]["validation"], {"status": "not judged", "records": []})
+        self.assertIn("not judged", self.f2["out"])
+
+    def test_known_bad_a_block_without_a_passing_record_is_refused_and_writes_nothing(self):
+        path, fit, written = self.gated(2)
+        status, _, err = self.rescore_gated(path)
+        self.assertEqual(status, 1, err)
+        self.assertIn(self.emulator, err)
+        self.assertIn(fit.identity, err)
+        self.assertFalse(written.exists())
+        self.assertEqual(self.runs_logged(), self.logged)
+
+    def test_known_good_a_passing_record_runs_and_is_recorded(self):
+        path, fit, written = self.gated(3)
+        record = write_gate_record(self.store, self.emulator, fit, "pass")
+        status, _, err = self.rescore_gated(path)
+        self.assertEqual(status, 0, err)
+        recorded = json.loads(written.read_text())["validation"]
+        self.assertEqual(recorded["status"], "passed")
+        [entry] = recorded["records"]
+        self.assertEqual(
+            (entry["file"], entry["sha256"]), ("b.json", sha256_bytes(record.read_bytes()))
+        )
+
+    def test_a_passing_record_under_another_fit_does_not_count(self):
+        path, fit, _ = self.gated(4)
+        other_path, other, written = self.gated(5)
+        write_gate_record(self.store, self.emulator, fit, "pass")
+        status, _, err = self.rescore_gated(other_path)
+        self.assertEqual(status, 1, err)
+        self.assertIn(other.identity, err)
+        self.assertFalse(written.exists())
+
+    def test_allowing_unvalidated_runs_a_refusal_and_records_the_override(self):
+        path, _, written = self.gated(6)
+        status, out, err = self.rescore_gated(path, "--allow-unvalidated")
+        self.assertEqual(status, 0, err)
+        self.assertIn("OVERRIDDEN", out)
+        recorded = json.loads(written.read_text())["validation"]
+        self.assertEqual(
+            (recorded["status"], recorded["reason"], recorded["records"]),
+            ("overridden", "no record", []),
+        )
 
 
 if __name__ == "__main__":

@@ -14,12 +14,13 @@ the fixture store's reduction file names and records, which carry the reducer-se
 reducer-set bump also re-records its literals (:data:`REDUCER_SET_BUMP_NOTE`).
 
 The guard recomputes each row's source fingerprint (:func:`source_fingerprint`) from the file in
-the repository and fails, naming the file, its identities and both remedies, when the table does
-not record it; a copy with a constant altered fails it, a copy with its docstring, a comment and
-its layout changed passes it. The golden outputs pin, per identity and code version, the SHA-256 of
-what the identity's code computes on fixed fixtures, rounded to :data:`SIGNIFICANT_DIGITS`
-significant digits: the reductions of a fake-Mimic run, the training data of a hand-written store,
-and a fit definition's observed values and sigmas.
+the repository and fails, naming the file, its identities and both remedies, when
+:data:`FINGERPRINTS`, this file's record of them, does not hold it; a copy with a constant altered
+fails it, a copy with its docstring, a comment and its layout changed passes it. The golden
+outputs pin, per identity and code version, the SHA-256 of what the identity's code computes on
+fixed fixtures, rounded to :data:`SIGNIFICANT_DIGITS` significant digits: the reductions of a
+fake-Mimic run, the training data of a hand-written store, and a fit definition's observed values
+and sigmas.
 """
 
 import ast
@@ -55,7 +56,7 @@ from common import (  # noqa: E402
     fake_mimic_root,
     tmp_path,
 )
-from mimic_bench.benchmark import scoring_code_sha256  # noqa: E402
+from fixtures import HandStoreCase, fit_spec_raw, good_fit  # noqa: E402
 from mimic_bench.calibration_spec import load_calibration_spec  # noqa: E402
 from mimic_bench.code_versions import (  # noqa: E402
     CODE_TABLE,
@@ -69,10 +70,8 @@ from mimic_bench.code_versions import (  # noqa: E402
 from mimic_bench.error_models import TableLinear  # noqa: E402
 from mimic_bench.fit_definition import load_check_definition, load_fit_definition  # noqa: E402
 from mimic_bench.reduction import read_run_info, reduce_run, reducer_set_identity  # noqa: E402
-from mimic_bench.statistics import load_mimic_helpers  # noqa: E402
+from mimic_bench.scoring import scoring_code_sha256  # noqa: E402
 from mimic_bench.training import column_id, training_identity  # noqa: E402
-from test_fit_definition import fit_spec_raw, good_fit  # noqa: E402
-from test_training import StoreCase  # noqa: E402
 
 SPECS = BENCH_DIR / "specs"
 SAGE16_SPEC = SPECS / "sage16-calibration.yaml"
@@ -136,8 +135,27 @@ FIT_CODE = [
 ]
 """The fit-definition code mapping of a fit without extension files, sorted by name."""
 
+FINGERPRINTS = {
+    "reducers.py": "8ea1a221dd037e53e0cb1248c50e2db0574c1daadf9d9fef3cb3d66d21256ba3",
+    "reduction.py": "b225f96ef8e30656bc88f2fba80f51bd22abd8ac184a6b21ad757f4c6a7b03b9",
+    "statistics.py": "047270ca9c9ccc72d0b934a486140373a1cb364ceeebf28910ddc235af5711aa",
+    "mimic_observations.py": "0b3bd917dd5577eb540e793d303436c6799a674bfbee393f5dcfc6428856f577",
+    "statistic_kinds.py": "2c2e38d649fe06e651d6fd487c094dde9356ea2c61b917d7c2959b3e0be8b642",
+    "extensions.py": "e32c92bf348140d548d428d6d0259d39efc6f51eb90e0fd4b9c34eddafb75cda",
+    "mimic:hdf5_reader.py": "9cbfa784242e2873f385100b3703a9679db3d1fa7688a7f787c07bf76cef7560",
+    "mimic:output_schema.py": "4f7b6683c34fd6eecba75cbc57e2f3fca01bfd869118a0be7fffc386da675b1b",
+    "statistic_columns.py": "748d2ab6ac9921cace5253be960f4dd8f22d6d8e865f8e852181f3bda13077ef",
+    "training.py": "058e5f6ff2436aee839967f3d84ee4568adbb6cc73e7a0c21050550aa22fd851",
+    "component_contracts.py": "e07555d5ba38a1e14b5c343cdfbb2086a5a9aa9ad616f4c654dc77ad03ad25af",
+    "fit_definition.py": "795e8c26b68328e7462dfff808c4f366b509042f595600416761c6e822e617e4",
+    "target_kinds.py": "d3896379d48d1a501203b21876d8d56a2dfd8b0cedb95f4afac84522f873664c",
+    "error_models.py": "dd5164328276eb89644725bc1c6264fc36efaa21cd99f79e210e70ed9d0b6c2b",
+}
+"""Each listed file's source fingerprint (:func:`source_fingerprint`) as it stands now, by its
+label in ``code_versions.CODE_TABLE``: the guard's record, which nothing in the package reads."""
+
 GOLDEN_OUTPUTS = {
-    REDUCER_SET: {1: "918d1a3aac1ca666d2d3968b5f7cea3d20675c87b79b9927fe2da31e57cb1b96"},
+    REDUCER_SET: {1: "38bd8ea775431b9e05473802739e907919d560f542b0e300dd742149480ff09d"},
     TRAINING: {1: "c9e1283c1cc9c95e343bf77d7cbd5fef9badace8cb3a637d830ed6c7f79a459d"},
     FIT: {1: "2b37f03b72e2a2fbae8d838fe7463d25c1056cf62d654922c635555c8b574d9f"},
 }
@@ -154,9 +172,10 @@ against the new fixtures or library: if its output moves the same way, the move 
 current version's entry is re-recorded without a bump."""
 
 REDUCER_SET_BUMP_NOTE = (
-    "A reducer_set bump also re-records test_store.py's TestRunSetUnchanged literals "
-    "(RUN_SET_FILES, and RUN_SET_RESULTS_SHA256 if a summary moves), since the stored reduction "
-    "file names carry the reducer-set identity."
+    "A reducer_set bump also re-records test_store.py's TestRunSetUnchanged literals: the "
+    "reduction file names and the record.json digests in RUN_SET_FILES, and "
+    "RUN_SET_RESULTS_SHA256, since the stored reduction file names carry the reducer-set identity "
+    "and each result summary's planned_with holds it."
 )
 """Part of the remedy of a reducer-set bump that lies outside this file."""
 
@@ -174,6 +193,17 @@ GOLDEN_MEDIAN = {
 }
 """A binned median without a target, added to the test spec so all three built-in statistic kinds
 reach the reducer-set golden output."""
+
+GOLDEN_SELECTED = {
+    "name": "sfrd_selected",
+    "kind": "density",
+    "property": "StarFormationRate",
+    "snapshots": [63, 58],
+    "select": [{"property": "Type", "in": [0, 1]}],
+}
+"""A density without a target over the galaxies of Type 0 or 1, added to the test spec so the
+selection (a clause matching more than one value, a mask per snapshot) reaches the reducer-set
+golden output."""
 
 GOLDEN_PARAMETERS = {"SfrEfficiency": 0.05, "FeedbackReheatingEpsilon": 3.0}
 """The fixed run file's parameters, from which the fake Mimic seeds its galaxies."""
@@ -215,10 +245,11 @@ def golden_failure(identity: str, digest: str, golden=GOLDEN_OUTPUTS) -> str | N
     recorded = golden[identity].get(version)
     if recorded == digest:
         return None
+    note = f" {REDUCER_SET_BUMP_NOTE}" if identity == REDUCER_SET else ""
     if recorded is None:
         return (
             f"{identity}: GOLDEN_OUTPUTS has no entry for code version {version}; add "
-            f"{version}: {digest!r}"
+            f"{version}: {digest!r}" + note
         )
     return (
         f"{identity}: at code version {version} the golden output is {digest}, but GOLDEN_OUTPUTS "
@@ -228,8 +259,7 @@ def golden_failure(identity: str, digest: str, golden=GOLDEN_OUTPUTS) -> str | N
         "the output rests on (tests/common.py, test_training.py, test_fit_definition.py and the "
         "fixtures they build on, the Sobol design) or a pinned library (numpy, scipy) changed, run "
         "the previous commit's identity code against the new fixtures or library: if its output "
-        f"moves the same way, it is drift, so re-record entry {version} without a bump."
-        + (f" {REDUCER_SET_BUMP_NOTE}" if identity == REDUCER_SET else "")
+        f"moves the same way, it is drift, so re-record entry {version} without a bump." + note
     )
 
 
@@ -250,15 +280,17 @@ def source_fingerprint(source: str) -> str:
 
 
 def fingerprint_failure(row: CodeFile, root: Path) -> str | None:
-    """Why the file of ``row`` under ``root`` does not have the fingerprint the table records, or
-    None when it does."""
+    """Why the file of ``row`` under ``root`` does not have the fingerprint :data:`FINGERPRINTS`
+    records, or None when it does."""
     found = source_fingerprint((root / row.path).read_text(encoding="utf-8"))
-    if found == row.fingerprint:
+    recorded = FINGERPRINTS[row.label]
+    if found == recorded:
         return None
     versions = " and ".join(f"CODE_VERSIONS[{name!r}]" for name in row.identities)
     return (
-        f"{row.path}: its source fingerprint is {found}, but code_versions.py records "
-        f"{row.fingerprint}. It is code of these identities: {', '.join(row.identities)}. If the "
+        f"{row.path}: its source fingerprint is {found}, but FINGERPRINTS in "
+        f"test_code_versions.py records {recorded}. It is code of these identities: "
+        f"{', '.join(row.identities)}. If the "
         "edit would give a different stored reduction, column or score, or a different identity "
         "document, for the same inputs, "
         f"bump {versions} for each identity whose output it moves, add the next GOLDEN_OUTPUTS "
@@ -281,10 +313,9 @@ class TestStoredIdentities(unittest.TestCase):
         cls.fit = load_fit_definition(SAGE16_FIT, cls.spec)
 
     def test_reducer_set_identity_of_the_shipped_sage16_spec(self):
-        helpers = load_mimic_helpers(REPO_ROOT)
-        code = reduction.code_sha256(self.spec, helpers)
+        code = reduction.code_sha256(self.spec)
         self.assertEqual(list(code.items()), REDUCER_SET_CODE)
-        self.assertEqual(reducer_set_identity(self.spec, helpers), REDUCER_SET_IDENTITY)
+        self.assertEqual(reducer_set_identity(self.spec), REDUCER_SET_IDENTITY)
 
     def test_fit_identity_of_the_shipped_sage16_fit(self):
         self.assertEqual(list(self.fit.identity_document["code"].items()), FIT_CODE)
@@ -320,7 +351,6 @@ class TestStoredIdentities(unittest.TestCase):
     def test_no_identity_function_reads_a_listed_file(self):
         """Known-good: the recorder sees the fit definition's own files read. The identity
         functions open none of the fourteen files, and the replaced mappings are gone."""
-        helpers = load_mimic_helpers(REPO_ROOT)
         listed = {(REPO_ROOT / row.path).resolve() for row in CODE_TABLE}
         opened = []
         real_open = io.open
@@ -331,7 +361,7 @@ class TestStoredIdentities(unittest.TestCase):
             return real_open(file, *arguments, **keywords)
 
         with mock.patch("builtins.open", recording_open), mock.patch("io.open", recording_open):
-            reducer_set_identity(self.spec, helpers)
+            reducer_set_identity(self.spec)
             training.code_sha256(self.spec, self.spec.statistics)
             load_fit_definition(SAGE16_FIT, self.spec)
         self.assertIn(SAGE16_FIT.resolve(), opened)
@@ -346,6 +376,7 @@ class TestTable(unittest.TestCase):
     def test_the_table_holds_the_fourteen_files(self):
         self.assertEqual(len(CODE_TABLE), 14)
         self.assertEqual(len({row.path for row in CODE_TABLE}), 14)
+        self.assertEqual(set(FINGERPRINTS), {row.label for row in CODE_TABLE})
         for row in CODE_TABLE:
             with self.subTest(path=row.path):
                 self.assertTrue((REPO_ROOT / row.path).is_file())
@@ -356,7 +387,7 @@ class TestTable(unittest.TestCase):
                 self.assertEqual(sorted(rows), sorted(code))
 
     def test_every_fingerprint_is_recorded(self):
-        """The guard: each file's source fingerprint is the one the table records."""
+        """The guard: each file's source fingerprint is the one :data:`FINGERPRINTS` records."""
         failures = [
             failure for row in CODE_TABLE if (failure := fingerprint_failure(row, REPO_ROOT))
         ]
@@ -394,6 +425,7 @@ class TestTable(unittest.TestCase):
                     self.assertIn(f"CODE_VERSIONS[{identity!r}]", failure)
                 self.assertIn("bump", failure)
                 self.assertIn("record the new fingerprint only", failure)
+                self.assertEqual(REDUCER_SET_BUMP_NOTE in failure, REDUCER_SET in identities)
 
     def test_known_good_a_docstring_comment_and_layout_edit_passes_the_guard(self):
         """The module docstring reworded, a comment added and a constant laid out over three
@@ -411,7 +443,7 @@ class TestTable(unittest.TestCase):
         self.assertIsNone(fingerprint_failure(row, root))
 
 
-class TestGoldenOutputs(StoreCase):
+class TestGoldenOutputs(HandStoreCase):
     """What each identity's code computes on fixed fixtures, pinned per code version.
 
     The reducer set: :func:`reduce_run` of a fake-Mimic run of a fixed run file under the test
@@ -428,7 +460,7 @@ class TestGoldenOutputs(StoreCase):
         """The fake Mimic run on a fixed run file: the spec it is reduced under, and its output."""
         root = fake_mimic_root(directory, fake_calibration_mimic_script())
         raw = yaml.safe_load(MINI_STORE_SPEC.read_text())
-        raw["statistics"].append(dict(GOLDEN_MEDIAN))
+        raw["statistics"] += [dict(GOLDEN_MEDIAN), dict(GOLDEN_SELECTED)]
         raw["store"] = str(directory / "store")
         spec_path = directory / "spec.yaml"
         spec_path.write_text(yaml.safe_dump(raw, sort_keys=False))
@@ -526,6 +558,9 @@ class TestGoldenOutputs(StoreCase):
                     after = self.outputs()
                 self.assertNotEqual(after[identity], before[identity])
                 self.assertIsNotNone(golden_failure(identity, after[identity]))
+                for golden in (GOLDEN_OUTPUTS, {identity: {}}):
+                    failure = golden_failure(identity, after[identity], golden)
+                    self.assertEqual(REDUCER_SET_BUMP_NOTE in failure, identity == REDUCER_SET)
                 version = CODE_VERSIONS[identity] + 1
                 bumped = {
                     **GOLDEN_OUTPUTS,
@@ -540,7 +575,7 @@ class TestVersionBumps(unittest.TestCase):
 
     def identities(self) -> dict[str, str]:
         spec = load_calibration_spec(SAGE16_SPEC, REPO_ROOT)
-        reducer_identity = reducer_set_identity(spec, load_mimic_helpers(REPO_ROOT))
+        reducer_identity = reducer_set_identity(spec)
         code = training.code_sha256(spec, spec.statistics)
         fit = load_fit_definition(SAGE16_FIT, spec)
         return {
@@ -554,7 +589,7 @@ class TestVersionBumps(unittest.TestCase):
     def mappings(self) -> dict[str, dict]:
         spec = load_calibration_spec(SAGE16_SPEC, REPO_ROOT)
         return {
-            REDUCER_SET: reduction.code_sha256(spec, load_mimic_helpers(REPO_ROOT)),
+            REDUCER_SET: reduction.code_sha256(spec),
             TRAINING: training.code_sha256(spec, spec.statistics),
             FIT: dict(load_fit_definition(SAGE16_FIT, spec).identity_document["code"]),
         }

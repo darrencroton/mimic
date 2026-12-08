@@ -1,37 +1,29 @@
 """The built-in error models: how a statistic's target columns get their sigma.
 
 Each is an error model (:class:`mimic_bench.component_contracts.ErrorModel`) registered by
-:func:`register`, which :mod:`mimic_bench.builtin_components` calls for every spec load. A fit
-definition names one per statistic (``error_model: {kind, ...}``); the core checks that the
-statistic's target provides every capability the model ``requires`` and that the scale of the
-table cells it reads, paired with the statistic's output scale, is one of its ``scales``. Nothing
-outside this module decides compatibility by a model's name.
+:func:`register`; the core decides compatibility from its ``requires`` and ``scales``, never by its
+name. The keys of each model are the manual's (``README.md``, *Fit and check definitions*); what
+each computes:
 
-The models and their keys, all required:
-
-* ``table_linear`` ``{column}``: requires ``table_rows``; a linear table error (its declared
-  conversion's scale ``linear``), converted as the column's conversion declares. To a ``log10``
-  output space it is the symmetric log error ``sigma / (value ln 10)``, on the converted linear
-  value of the same row (so the value column must be linear too); to a ``linear`` output space it
-  is the converted sigma itself;
-* ``table_log`` ``{column}``: requires ``table_rows``; a ``log10`` table error, used as the table
-  gives it, for a ``log10`` output space;
-* ``table_log_asymmetric`` ``{low, high}``: requires ``table_rows``; a pair of ``log10`` table
-  errors (normally the columns of ``err_low`` and ``err_high``), positive magnitudes (a negative
-  cell is refused, naming its column and row), of which the larger, per column, is used, as its
-  provenance records;
-* ``table_sum`` ``{columns: [...]}``: requires ``table_rows``; components of a ``log10`` error that
-  the source table's header states are summable, added linearly (their plain sum), for a ``log10``
-  output space; a negative component cell is refused, naming its column and row;
-* ``bootstrap_median`` ``{n_boot, seed}``: requires ``table_objects``; for a table of objects, the
-  standard error of each bin's median: the standard deviation (``ddof=1``) of ``n_boot`` bootstrap
-  medians from ``mimic_observations.binned_median`` on the table's converted x and ``log10`` y,
-  binned on the model-space edges with the statistic's ``min_count`` (NaN where a bin holds fewer),
-  from ``numpy.random.default_rng(seed)``; for a ``log10`` output space;
-* ``assumed`` ``{sigma, label}``: requires nothing and accepts any scale; an assumed error in the
-  statistic's output space (``sigma`` finite and positive), the same for every column, labelled
-  assumed (``assumed: true`` and its ``label`` in its provenance, so in every report): the declared
-  tolerance of an analytic target, or an error a table does not give.
+* ``table_linear``: a linear table error converted as the column's conversion declares. To a
+  ``log10`` output space it is the symmetric log error ``sigma / (value ln 10)``, on the converted
+  linear value of the same row (so the value column must be linear too); to a ``linear`` output
+  space it is the converted sigma itself;
+* ``table_log``: a ``log10`` table error, used as the table gives it, for a ``log10`` output space;
+* ``table_log_asymmetric``: of a pair of ``log10`` table errors (positive magnitudes; a negative
+  cell is refused, naming its column and row), the larger, per column, as its provenance records;
+* ``table_sum``: components of a ``log10`` error that the source table's header states are
+  summable, added linearly (their plain sum); a negative component cell is refused;
+* ``bootstrap_median``: for a table of objects, the standard error of each bin's median: the
+  standard deviation (``ddof=1``) of ``n_boot`` bootstrap medians from
+  ``mimic_observations.binned_median`` on the table's converted x and ``log10`` y, binned on the
+  model-space edges with the statistic's ``min_count`` (NaN where a bin holds fewer), from
+  ``numpy.random.default_rng(seed)``;
+* ``assumed``: an assumed error in the statistic's output space, the same for every column, labelled
+  assumed (``assumed: true`` and its ``label`` in its provenance, so in every report);
+* ``column_sigmas``: one sigma per column, ``sigmas`` mapping each masked column's label to a finite
+  number of at least zero in the statistic's output space. An entry whose label is no column of the
+  statistic is refused when the definition is read; a column without an entry has a NaN sigma.
 
 A column a model names must be one the target declares, through an error role (``err``,
 ``err_low``, ``err_high``) or the table target's ``columns:``; the statistic's coordinate (role
@@ -39,9 +31,6 @@ A column a model names must be one the target declares, through an error role (`
 y as its objects, as it must); the columns one model reads share one scale. A table error column
 matched to several rows, or an empty cell, gives a NaN sigma, which a fit definition refuses for a
 masked column.
-
-Usage:
-    register(registry)  # through mimic_bench.builtin_components
 """
 
 from __future__ import annotations
@@ -76,8 +65,6 @@ class TableErrorModel:
     Attributes:
         columns: The table columns it reads, in the order its keys name them.
         table_scale: Their common scale.
-        output_scale: The statistic's output scale.
-        provenance: How its sigma is made (see the module docstring).
     """
 
     columns: tuple[str, ...]
@@ -93,8 +80,6 @@ class BootstrapModel:
     Attributes:
         n_boot: The bootstrap medians per bin (at least 2).
         seed: The seed of the one generator drawn from in bin order.
-        table_scale: The scale of the table's y.
-        provenance: Its parameters.
     """
 
     n_boot: int
@@ -109,9 +94,7 @@ class AssumedModel:
 
     Attributes:
         sigma: The assumed error, in the statistic's output space.
-        label: What it is.
         table_scale: None: it reads no table.
-        provenance: ``assumed: true``, its sigma and label.
     """
 
     sigma: float
@@ -436,6 +419,73 @@ class Assumed:
         return f"<error model {self.name}>"
 
 
+@dataclass(frozen=True)
+class ColumnSigmasModel:
+    """A parsed ``column_sigmas`` error.
+
+    Attributes:
+        sigmas: Each named column's label and sigma, in the statistic's output space, in spec
+            order.
+        table_scale: None: it reads no table.
+    """
+
+    sigmas: tuple[tuple[str, float], ...]
+    label: str
+    table_scale: None
+    provenance: Mapping[str, Any] = field(compare=False)
+
+
+class ColumnSigmas:
+    """``column_sigmas`` (see the module docstring)."""
+
+    name = "column_sigmas"
+    requires = frozenset()
+    scales = Assumed.scales
+
+    def parse(
+        self, entry: Mapping[str, Any], target: Any, ctx: ErrorModelParseContext
+    ) -> ColumnSigmasModel:
+        ctx.check_keys(entry, ("sigmas", "label"))
+        raw = entry["sigmas"]
+        if not isinstance(raw, Mapping) or not raw:
+            ctx.refuse("sigmas", "must be a non-empty mapping of column labels to sigmas")
+        sigmas = []
+        for label, value in raw.items():
+            key = f"sigmas.{label}"
+            if not isinstance(label, str):
+                ctx.refuse("sigmas", f"a column label must be text, found {label!r}")
+            if label not in ctx.column_labels:
+                ctx.refuse(
+                    key,
+                    f"{label!r} is no column of the statistic (columns: "
+                    f"{', '.join(ctx.column_labels)})",
+                )
+            sigma = ctx.number(value, key)
+            if sigma < 0:
+                ctx.refuse(key, f"must not be negative, found {sigma!r}")
+            sigmas.append((label, sigma))
+        label = ctx.one_line(entry["label"], "label")
+        return ColumnSigmasModel(
+            sigmas=tuple(sigmas),
+            label=label,
+            table_scale=None,
+            provenance={"column_sigmas": True, "sigmas": dict(sigmas), "label": label},
+        )
+
+    def sigma(
+        self,
+        model: ColumnSigmasModel,
+        data: Mapping[str, Any],
+        target_columns: tuple[TargetColumn, ...],
+    ) -> np.ndarray:
+        """Each given column's entry, NaN where it has none."""
+        given = dict(model.sigmas)
+        return np.array([given.get(column.label, math.nan) for column in target_columns])
+
+    def __repr__(self) -> str:
+        return f"<error model {self.name}>"
+
+
 ERROR_MODELS = (
     TableLinear(),
     TableLog(),
@@ -443,6 +493,7 @@ ERROR_MODELS = (
     TableSum(),
     BootstrapMedian(),
     Assumed(),
+    ColumnSigmas(),
 )
 """The built-in error models, in the order they are registered."""
 

@@ -1,31 +1,9 @@
 """Run verification, tree files and the run process group: what the run store checks with.
 
-The run store (:mod:`mimic_bench.store`) runs ``./mimic`` through :class:`CaptureRunner`, checks
-each finished run with :func:`verify_run`, and checks the tree files a run reads before and after
-each command with :func:`tree_files` and :func:`tree_state`.
-
-:func:`verify_run` verifies a run from what it recorded, because Mimic accepts a run file with a
-misspelled key: the exit status, the completion marker and the MD5 of the run file Mimic records
-in it, the ``RunProperties/Parameters`` names and values, the model, simulation, file range and
-``SubSteps`` and a snapshot's group.
-
-:func:`tree_files` names the tree files a run reads by ``input.tree_type``, compared
-case-insensitively as Mimic does: for ``lhalo_binary``, a per-file reader that skips a missing
-file with a warning, every tree file of the run's range; for ``horizontal_hdf5``, every snapshot
-file the reader opens (``snapshot_NNN.h5`` for each snapshot of the scale-factor list, but not the
-``forests.h5`` sidecar, which it never opens). The caller checks and hashes them. Any other
-``tree_type`` (``consistent_trees_ascii``, ``consistent_trees_hdf5``, ``lhalo_hdf5`` or one the
-bench does not know) is refused (:class:`TreeLayoutError`), because no derivation of its file set
-exists, so its bytes could not reach a run's key. :func:`tree_state` records the tree directory,
-resolved, and each file's size and modification time, so a later look can tell whether they
-changed.
-
-:class:`CaptureRunner` starts each ``./mimic`` in its own process group and, on SIGINT or SIGTERM,
-starts no more and terminates every group it started.
-
-Usage:
-    directory, names = tree_files(mimic_root, input_section)
-    verification = verify_run(output_directory, exit_status, expected)
+:class:`CaptureRunner` starts each ``./mimic`` in its own process group; :func:`verify_run` checks a
+finished run from what it recorded, because Mimic accepts a run file with a misspelled key;
+:func:`tree_files` and :func:`tree_state` name the tree files a run reads and record their state, so
+the store can check them before and after each command.
 """
 
 from __future__ import annotations
@@ -48,51 +26,33 @@ EXECUTABLE = "mimic"
 
 PER_FILE_TREE_TYPE = "lhalo_binary"
 """The ``input.tree_type`` whose reader reads one ``<tree_name>.<n>`` file per number and skips a
-missing file with a warning, and whose files the bench checks. Mimic's file extension for it is
-empty."""
+missing file with a warning; Mimic's file extension for it is empty."""
 
 HORIZONTAL_TREE_TYPE = "horizontal_hdf5"
-"""The ``input.tree_type`` whose reader opens one ``snapshot_NNN.h5`` file under
-``simulation_dir`` per snapshot of the scale-factor list (``snap < snapshot_count``, the count of
-the list's scale factors), and stops with a fatal error when one is missing. The dataset's
-``forests.h5`` is a provenance sidecar the reader never opens, so it is not among the files."""
+"""The ``input.tree_type`` whose reader opens one ``snapshot_NNN.h5`` file under ``simulation_dir``
+per scale factor of the list and stops when one is missing. The dataset's ``forests.h5`` sidecar is
+never opened, so it is not among the files."""
 
 HORIZONTAL_TREE_NAME = "snapshot_%03d.h5"
-"""The one ``input.tree_name`` Mimic accepts for :data:`HORIZONTAL_TREE_TYPE`: the reader's fixed
-file-name convention (``HORIZONTAL_READER_TREE_NAME``), which Mimic refuses any other value of."""
+"""The one ``input.tree_name`` Mimic accepts for :data:`HORIZONTAL_TREE_TYPE`."""
 
 COMPLETION_MARKER = Path("metadata") / "version_info.json"
 """Written last by a successful run, relative to its output directory."""
 
 
 class CaptureError(ValueError):
-    """A run's tree files that cannot be named from readable inputs: a missing ``input`` key, a
-    file range that is not two integers, or a scale-factor list that cannot be read or lists no
-    scale factor. Reported with exit status 2."""
+    """A run's tree files that cannot be named from readable inputs; reported with exit status 2."""
 
 
 class TreeLayoutError(ValueError):
-    """A ``tree_type`` whose tree files the bench cannot name (every type but ``lhalo_binary`` and
-    ``horizontal_hdf5``), or a ``horizontal_hdf5`` ``tree_name`` other than
-    :data:`HORIZONTAL_TREE_NAME`. A refused input (exit 1)."""
+    """A ``tree_type`` whose tree files the bench cannot name, or a ``horizontal_hdf5``
+    ``tree_name`` other than :data:`HORIZONTAL_TREE_NAME`; a refused input (exit 1)."""
 
 
 @dataclass(frozen=True)
 class ExpectedRun:
-    """What a verified run must have recorded.
-
-    Attributes:
-        parameter_names: The template's ``modules.parameters`` names, in order.
-        parameter_values: The text each parameter carried in the run file, by name.
-        model: The run file's ``model.name``.
-        simulation: The run file's ``simulation.name``.
-        first_file: The run file's first tree file.
-        last_file: The run file's last tree file.
-        substeps: The run file's ``SubSteps``.
-        snapshot: A snapshot whose group the master file must hold.
-        output_filename: The run file's ``output.output_filename``.
-        run_file_md5: The MD5 of the run file's bytes, which Mimic records.
-    """
+    """What a verified run must have recorded: the run file's values, ``snapshot`` (a snapshot whose
+    group the master file must hold) and ``run_file_md5``, the MD5 of the run file's bytes."""
 
     parameter_names: tuple[str, ...]
     parameter_values: Mapping[str, str]
@@ -108,16 +68,9 @@ class ExpectedRun:
 
 @dataclass(frozen=True)
 class Verification:
-    """The outcome of :func:`verify_run`.
-
-    Attributes:
-        verified: True only when every check held.
-        failures: One message per check that failed.
-        version: The Mimic version the run reported, when it reported one.
-        commit: The Mimic commit the run reported, when it reported one.
-        box_size: The run's ``BoxSize``, when readable.
-        hubble_h: The run's ``Hubble_h``, when readable.
-    """
+    """The outcome of :func:`verify_run`: ``verified`` only when every check held, one message per
+    failed check, and the version, commit, ``BoxSize`` and ``Hubble_h`` the run reported where
+    readable."""
 
     verified: bool
     failures: tuple[str, ...]
@@ -136,28 +89,23 @@ def _integer_text(text: Any, path: str) -> int:
 
 
 def tree_files(mimic_root: Path, input_section: Mapping[str, Any]) -> tuple[Path, list[str]]:
-    """Return the directory and names of the tree files a run reads, as Mimic names them.
+    """The directory and names of the tree files a run reads, as Mimic names them.
 
-    ``tree_type`` is compared case-insensitively, as Mimic does. ``lhalo_binary`` is a per-file
-    reader: it reads ``<simulation_dir>/<tree_name>.<n>`` for n from ``first_file`` to
-    ``last_file``, skipping a missing file with a warning, so those names are returned for the
-    caller to check. ``horizontal_hdf5`` reads ``<simulation_dir>/snapshot_NNN.h5`` for each
-    snapshot NNN from 0 below the number of scale factors in ``snapshot_list_file`` (relative to
-    the Mimic root; blank lines and lines starting with ``#`` are skipped, as the spec loader
-    reads the list), whatever ``first_file`` and ``last_file`` say, and stops when one is missing;
-    those names are returned, and its ``forests.h5`` sidecar, which the reader never opens, is
-    not. Any other ``tree_type`` is refused: no derivation of its file set exists, so its bytes
-    could not be checked or hashed. A relative ``simulation_dir`` is relative to the Mimic root,
-    the runs' working directory.
+    ``tree_type`` is compared case-insensitively, as Mimic does. ``lhalo_binary`` reads
+    ``<simulation_dir>/<tree_name>.<n>`` for n from ``first_file`` to ``last_file``;
+    ``horizontal_hdf5`` reads ``snapshot_NNN.h5`` for each scale factor in ``snapshot_list_file``
+    (blank lines and lines starting with ``#`` skipped), whatever ``first_file`` and ``last_file``
+    say. Any other ``tree_type`` is refused: no derivation of its file set exists, so its bytes
+    could not be checked or hashed. A relative ``simulation_dir`` is relative to the Mimic root, the
+    runs' working directory.
 
     Args:
-        mimic_root: The Mimic checkout.
         input_section: The run's ``input`` keys: the simulation's ``simulation_info.yaml``
             values, with the run file's over them.
 
     Raises:
-        TreeLayoutError: If the ``tree_type`` is neither ``lhalo_binary`` nor ``horizontal_hdf5``
-            (naming it), or a ``horizontal_hdf5`` ``tree_name`` is not
+        TreeLayoutError: If the ``tree_type`` is neither ``lhalo_binary`` nor
+            ``horizontal_hdf5``, or a ``horizontal_hdf5`` ``tree_name`` is not
             :data:`HORIZONTAL_TREE_NAME`.
         CaptureError: If a key is missing; for ``lhalo_binary``, if the file range is not two
             integers; for ``horizontal_hdf5``, if the scale-factor list cannot be read or lists
@@ -194,9 +142,8 @@ def tree_files(mimic_root: Path, input_section: Mapping[str, Any]) -> tuple[Path
 
 
 def _scale_factor_count(path: Path) -> int:
-    """The number of scale factors a scale-factor list holds: its lines that are neither blank
-    nor start with ``#`` (after surrounding whitespace is stripped), as the spec loader counts
-    them.
+    """The number of scale factors a list holds: its lines that are neither blank nor start with
+    ``#``, as the spec loader counts them.
 
     Raises:
         CaptureError: If the list cannot be read as UTF-8 text or holds no scale factor.
@@ -212,8 +159,8 @@ def _scale_factor_count(path: Path) -> int:
 
 
 def tree_state(directory: Path, names: Sequence[str]) -> dict[str, Any]:
-    """Return what the tree files are now: the directory with every link resolved, and per file
-    name its ``[size in bytes, modification time in ns]``, or ``None`` when it is not a file."""
+    """What the tree files are now: the directory with every link resolved, and per file name its
+    ``[size in bytes, modification time in ns]``, or ``None`` when it is not a file."""
     files: dict[str, list[int] | None] = {}
     for name in names:
         try:
@@ -226,7 +173,7 @@ def tree_state(directory: Path, names: Sequence[str]) -> dict[str, Any]:
 
 
 def _attribute(attributes: h5py.AttributeManager, name: str) -> Any:
-    """Return a ``RunProperties`` attribute as a Python scalar (bytes decoded), or KeyError."""
+    """A ``RunProperties`` attribute as a Python scalar (bytes decoded), or KeyError."""
     value = attributes[name]
     if isinstance(value, np.ndarray):
         if value.size != 1:
@@ -240,10 +187,8 @@ def _attribute(attributes: h5py.AttributeManager, name: str) -> Any:
 
 
 def _values_match(recorded: str, carried: str) -> bool:
-    """True when a recorded parameter value parses to the float the run file carried.
-
-    A carried value that is not a number must be recorded as the same text.
-    """
+    """Whether a recorded parameter value parses to the float the run file carried; a carried value
+    that is not a number must be recorded as the same text."""
     try:
         carried_float = float(carried)
     except ValueError:
@@ -261,19 +206,16 @@ def verify_run(
 
     A run is verified only when all hold: exit status 0; ``metadata/version_info.json`` exists and
     its ``parameters.parameter_md5_checksum`` is the MD5 of the run file written (so Mimic read
-    those bytes); the master file's ``RunProperties/Parameters`` has exactly the expected
-    parameter names in order, each value parsing to the float the run file carried;
-    ``ModelName``, ``SimulationName``, ``FirstFile``, ``LastFile`` and ``SubSteps`` equal the
-    expected ones; and the expected snapshot's group is present.
+    those bytes); the master file's ``RunProperties/Parameters`` has exactly the expected parameter
+    names in order, each value parsing to the float the run file carried; ``ModelName``,
+    ``SimulationName``, ``FirstFile``, ``LastFile`` and ``SubSteps`` equal the expected ones; and
+    the expected snapshot's group is present.
 
     Args:
-        output_directory: The run's output directory.
         exit_status: The run's exit status, or None when it did not finish.
-        expected: What the run must have recorded.
 
     Returns:
-        The verification, with every failed check listed and, where readable, the version,
-        commit, ``BoxSize`` and ``Hubble_h`` the run reported.
+        The verification, with every failed check listed.
     """
     output_directory = Path(output_directory)
     failures: list[str] = []
@@ -340,8 +282,8 @@ class CaptureRunner:
 
     Each process gets its own process group, so :meth:`halt` with ``kill`` terminates whatever it
     started too. Once halted, :meth:`start` starts nothing; the lock makes "check, then start"
-    atomic against a halt. The lock is re-entrant because :meth:`halt` runs in a signal handler,
-    which may interrupt the main thread inside :meth:`halt` itself.
+    atomic against a halt, and is re-entrant because :meth:`halt` runs in a signal handler, which
+    may interrupt the main thread inside :meth:`halt` itself.
     """
 
     def __init__(self) -> None:
@@ -366,11 +308,10 @@ class CaptureRunner:
             self._running.discard(process)
 
     def halt(self, reason: str, *, kill: bool) -> None:
-        """Start no more runs; with ``kill``, also terminate every running process group.
+        """Start no more runs; with ``kill``, also terminate every running process group and mark
+        the runner interrupted.
 
-        Args:
-            reason: Why, recorded on every run not started (the first reason given stands).
-            kill: True for an interrupt, which also marks the runner interrupted.
+        ``reason`` is recorded on every run not started; the first reason given stands.
         """
         with self._lock:
             self.reason = self.reason or reason

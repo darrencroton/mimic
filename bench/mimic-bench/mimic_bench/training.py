@@ -1,100 +1,64 @@
 """Training data for the emulator: a store's verified, reduced runs as inputs, outputs and noise.
 
 :func:`training_data` reads, for the named design sets of a calibration spec, every run the store
-holds reduced under the spec's reducer-set identity and returns:
+holds reduced under the spec's reducer-set identity and returns a :class:`TrainingData`: the inputs
+``X``, one row per design row (:func:`input_names`); the outputs ``Y`` and noise variances ``V``,
+one column per :class:`Column` each statistic's column transform returns, in spec order; what was
+excluded, unsupported or floored; and the training identity. This module reads the store and
+changes nothing in it; the caller holds the store lock.
 
-* the inputs ``X``, one row per design row: the unit-cube coordinates of the searched parameters
-  (the design's ``u_<name>`` columns, in metadata order), ``u_SubSteps`` when the spec varies
-  SubSteps, and the inert coordinate, in that order (:func:`input_names`);
-* the outputs ``Y`` and noise variances ``V``, one column per :class:`Column` that each
-  statistic's column transform returns (resolved through ``spec.registry``; this module never
-  names a statistic kind), in spec order and the transform's column order;
-* each column's metadata (a :class:`~mimic_bench.component_contracts.TargetColumn`: label,
-  statistic, group, centre, snapshot), each row's run key, set and row id, the runs excluded with
-  their reasons, the columns supported and unsupported with their reasons, the variances floored
-  per column, and the training identity.
+Rows and runs. The design rows are read through the store's resolver
+(:func:`mimic_bench.store_designs.stored_design`) and mapped to runs through each run record's
+``(set, row id)`` list. A run key excludes the inert coordinate, so several design rows may share
+one run, each with its own X row. A run is usable for a row when:
 
-Rows and runs. The design rows are read from ``<store>/designs/<set>.csv`` through the store's
-resolver (:func:`mimic_bench.store.stored_design`): a spec set's must equal the design the spec
-builds, and a proposed set's must pass the resolver's checks. They are mapped to runs through
-each ``<store>/runs/<key>/record.json``'s ``(set, row id)`` list
-(:func:`mimic_bench.store.read_record`). A run key excludes the inert coordinate, so several design
-rows may share one run: each gives its own X row (its own inert coordinate) with the run's outputs.
-A run is usable for a row only when it is the run the current spec and template plan for it: its
-record's ``key_fields`` are those :func:`mimic_bench.store.differing_key_fields` rebuilds from the
-spec, the run-file template (read once per call) and the design row, apart from the executable's
-and the inputs' SHA-256, which are taken from the record. A run that differs is stale: it neither
-trains nor counts among the usable runs of its rows, and a row whose runs are all stale is excluded
-with :data:`STALE_RUN`, naming the key fields that differ. A record whose ``key_fields`` give none
-of the run file's fields (only a hand-written record has none) is not checked. A run whose latest
-attempt records run-time inputs other than the current ones
-(:func:`mimic_bench.store.changed_run_inputs` against :func:`mimic_bench.store.run_time_inputs`,
-read only when a record holds them) is stale too, the reason naming each changed role as
-``run-time input <role>``; a run that records none is not checked. When several usable
-runs still list a row, it is excluded, the reason naming the key fields in which they differ; when
-they differ in ``executable_sha256`` or ``inputs_sha256`` (the two hashes training does not bind)
-the refusal says runs of two executables or inputs are not combined and the remedy is a new store,
-not new runs, since a re-run in the same store reuses the existing key. A template that cannot be
-read or cannot carry the spec's runs, when a record is checked, is a :class:`TrainingError`.
-A run is usable for training when its latest attempt passed Mimic's checks (the store's reuse
-rule: ``verified``, or ``failed`` only by a reduction) and it holds a reduction under the spec's
-reducer-set identity (a run reduced under another reducer set is never mixed in). A row is trained
-on when exactly one usable run lists it; other runs listing it that are not usable (a failed,
-unverified or unreduced record of an earlier attempt or executable) do not stand in its way. A row
-is excluded, with its reason, when no stored run lists it, when two or more usable runs do (two
-executables' runs of one row: which to train on is not the instrument's to guess), or when none of
-the runs listing it is usable: the store's ``malformed run record: <path>`` reason when a record
-listing it holds attempts that cannot be read (:func:`mimic_bench.store.malformed_record`: such a
-run is a failed run, named, never a crash), else ``unverified`` when none passed Mimic's checks,
-otherwise no reduction under the reducer-set identity. When no row is usable, the refusal counts the
-exclusions by reason and says what the operator can do. The rows trained on must all be the runs of
-one executable: when their runs' records (``key_fields.executable_sha256``) name more than one, the
-request is refused (:class:`TrainingError`), naming each executable SHA-256 and its count of runs,
-since an emulator fitted across executables would mix two models; the one executable is
-:attr:`TrainingData.executable_sha256`. This module reads the store and changes nothing in it; the
-caller holds the store lock (:mod:`mimic_bench.multi_emulator`).
+* it is the run the current spec and template plan for the row: its record's ``key_fields`` are
+  those :func:`mimic_bench.store.differing_key_fields` rebuilds, apart from the executable's and
+  the inputs' SHA-256 (a record giving none of the run file's fields is not checked), and its
+  latest attempt records no run-time inputs other than the current ones
+  (:func:`mimic_bench.store_inputs.changed_run_inputs`). A run that is not is stale: it neither
+  trains nor counts among the row's usable runs;
+* its latest attempt passed Mimic's checks (the store's reuse rule: ``verified``, or ``failed``
+  only by a reduction); a record whose attempts cannot be read is a failed run, never a crash;
+* it holds a reduction under the spec's reducer-set identity.
+
+A row is trained on when exactly one usable run lists it, and is otherwise excluded with its
+reason (:class:`ExcludedRun`); two usable runs of one row are never chosen between. When they
+differ in ``executable_sha256`` or ``inputs_sha256``, the remedy is a new store, not new runs: the
+older run stays in the store and still lists the row. The rows trained on must share one
+executable and one inputs hash, or the request is refused (:class:`TrainingError`), since an
+emulator fitted across them would mix two models; that executable, the store's canonical one, is
+:attr:`TrainingData.executable_sha256`, and the inputs hash is :attr:`TrainingData.inputs_sha256`.
 
 Columns. A column transform returns, for one run, one column per target column of its statistic
-(:func:`mimic_bench.component_contracts.target_columns`), in the same order with the same labels:
-the core refuses any other answer, or a value that is neither finite nor NaN (an infinity), as a
-broken component (:class:`~mimic_bench.extensions.ExtensionError`, naming the transform and the
-column), and refuses a statistic whose kind has no transform (:class:`TrainingError`, naming it).
-Where a value is NaN its
-variance is set to NaN (it is not used); where a value is finite its variance must be finite and
-non-negative, and is floored at :data:`VARIANCE_FLOOR` (output units squared), the number floored
-counted per column.
+(:func:`mimic_bench.component_contracts.target_columns`), in the same order with the same labels;
+any other answer, or an infinite value, is a broken component
+(:class:`~mimic_bench.extensions.ExtensionError`). Where a value is NaN its variance is NaN; where
+it is finite its variance must be finite and non-negative, and is floored at
+:data:`VARIANCE_FLOOR`.
 
-Support. A column is supported when it is finite in at least :data:`MIN_FINITE_FRACTION` of the
-training rows and its finite values have a standard deviation (population, ddof 0) of at least
-:data:`MIN_STANDARD_DEVIATION`; otherwise it is listed as unsupported with the reason ``sparse``
-(checked first) or ``constant``, never silently dropped. With ``columns=`` a fixed list (a held-out
-set read for a stored emulator's columns), exactly those columns are read, the variance floor
-applied, and no support screening done.
+Support. A column is supported when it is finite in at least ``options.min_finite_fraction`` of the
+training rows and its finite values have a population standard deviation of at least
+:data:`MIN_STANDARD_DEVIATION`; otherwise it is listed as ``sparse`` (checked first) or
+``constant``, never silently dropped. With a fixed ``columns=`` list exactly those columns are
+read, and none is screened.
 
-One run. :func:`run_columns` reads any stored run's columns (whether or not a row of a named set
-lists it), refusing a run that did not pass Mimic's checks or has no reduction under the spec's
-reducer set; beside each statistic's columns it gives, when the column transform has the optional
-``floored_columns`` capability (:data:`~mimic_bench.component_contracts.FLOORED_COLUMNS`), the
-columns with each empty one floored, passing the volume the reduction document records for the
-statistic under its top-level ``definition``. Scores and consistency labels read runs through it
-(:mod:`mimic_bench.benchmark`); training never uses the floored columns.
+:func:`run_columns` reads any stored run's columns, whether or not a row of a named set lists it,
+with each statistic's floored columns where its transform has the optional ``floored_columns``
+capability (:data:`~mimic_bench.component_contracts.FLOORED_COLUMNS`). By default an empty bin is
+NaN in ``Y``; with ``options.floor_empty`` (``emulate --floor-empty``), a statistic with that
+capability whose volume the reduction records takes each value ``columns`` leaves NaN from
+``floored_columns``: an empty mass-function bin trains on ``log10(1 / (volume x width))`` with the
+variance of one object, an upper bound rather than a measurement. With ``read_counts`` and no fixed
+column list, :attr:`TrainingData.counts` is read through the transform's optional ``counts``
+capability (:data:`~mimic_bench.component_contracts.COUNTS`), checked as ``columns`` is.
 
-Identity. The training identity is the SHA-256 of the canonical JSON of the reducer-set identity;
-the code mapping (:func:`code_sha256`): the frozen SHA-256 of ``statistic_columns.py``,
-``training.py`` and ``component_contracts.py`` from the table of :mod:`mimic_bench.code_versions`
-(never read from the files), with the training code version when that is above 1, and the SHA-256
-of each extension file that registered a column transform the spec's statistics use, hashed as the
-spec was loaded; and the SHA-256 of ``X``, ``Y`` and ``V`` as little-endian float64 bytes with the
-column labels (:func:`data_sha256`). So a changed column (through ``Y`` and ``V``, whatever code
-changed it), a changed transform extension file, a bump of the training code version or a changed
-stored value changes it, while none of them changes the reducer-set identity. The version governs
-only the code mapping's part: an edit to one of the three files enters the mapping only through a
-bump, which the bump rule asks for when the edit changes a column.
-
-Usage:
-    with StoreLock(spec.store):
-        data = training_data(spec, spec.store, ["train"])
-    data.X, data.Y, data.V, data.columns, data.supported, data.identity
+Identity. The training identity is the SHA-256 of the canonical JSON of the reducer-set identity,
+the code mapping (:func:`code_sha256`) and :func:`data_sha256` of ``X``, ``Y`` and ``V``. A changed
+column changes it through the data, whatever code changed it; an edit to a code file of the frozen
+table of :mod:`mimic_bench.code_versions` enters the mapping only through a bump of the training
+version. The options that differ from the defaults (:meth:`TrainingOptions.non_default`) enter as
+one ``options`` mapping, absent when every option is default.
 """
 
 from __future__ import annotations
@@ -102,7 +66,7 @@ from __future__ import annotations
 import hashlib
 import json
 import math
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields
 from pathlib import Path
 from typing import Any, Callable, Mapping, Sequence
 
@@ -110,6 +74,7 @@ import numpy as np
 from mimic_bench.calibration_spec import CalibrationSpec, Statistic
 from mimic_bench.code_versions import TRAINING, code_digests
 from mimic_bench.component_contracts import (
+    COUNTS,
     FLOORED_COLUMNS,
     Column,
     TargetColumn,
@@ -121,26 +86,21 @@ from mimic_bench.extensions import COLUMN_TRANSFORM, ExtensionError
 from mimic_bench.provenance import sha256_bytes
 from mimic_bench.reduction import reducer_set_identity
 from mimic_bench.runfile import RunFileError, check_calibration_template, parse_template
-from mimic_bench.statistics import StatisticError, load_mimic_helpers
 from mimic_bench.store import (
     FAILED,
     MALFORMED_RECORD,
     RECORD,
     REDUCTIONS,
     RUN_FILE_FIELDS,
-    RUNS,
     VERIFIED,
-    SpecSetNotStoredError,
-    StoreError,
-    changed_run_inputs,
-    check_set_name,
     differing_key_fields,
     malformed_record,
     read_record,
     row_parameters,
-    run_time_inputs,
-    stored_design,
 )
+from mimic_bench.store_designs import SpecSetNotStoredError, check_set_name, stored_design
+from mimic_bench.store_files import RUNS, StoreError
+from mimic_bench.store_inputs import changed_run_inputs, run_time_inputs
 
 VARIANCE_FLOOR = 1e-10
 """The smallest noise variance a training value carries, in output units squared."""
@@ -152,7 +112,7 @@ MIN_STANDARD_DEVIATION = 1e-12
 """The smallest standard deviation of a supported column's finite training values."""
 
 SPARSE = "sparse"
-"""Unsupported: finite in fewer than :data:`MIN_FINITE_FRACTION` of the training rows."""
+"""Unsupported: finite in fewer than ``min_finite_fraction`` of the training rows."""
 
 CONSTANT = "constant"
 """Unsupported: its finite training values vary by less than :data:`MIN_STANDARD_DEVIATION`."""
@@ -179,14 +139,59 @@ class TrainingError(ValueError):
 
 
 @dataclass(frozen=True)
-class TrainingRun:
-    """One row of ``X``: the design row and the run whose outputs it carries.
+class TrainingOptions:
+    """The settings of how training data is read that are not the store's or the spec's.
 
     Attributes:
-        key: The run key.
-        set: The design set.
-        row_id: The design row's id.
+        min_finite_fraction: The fraction of the training rows in which a column must be finite to
+            be supported, in (0, 1] (``--min-finite-fraction``), stored as a float so that 1 and
+            1.0 are one setting; applied only when no fixed column list is given.
+        floor_empty: Whether a value its transform leaves empty is trained on as floored
+            (``--floor-empty``; see the module docstring).
+
+    Raises:
+        TrainingError: If ``min_finite_fraction`` is not a number in (0, 1] (NaN, infinity and a
+            boolean included), or ``floor_empty`` is not a boolean.
     """
+
+    min_finite_fraction: float = MIN_FINITE_FRACTION
+    floor_empty: bool = False
+
+    def __post_init__(self) -> None:
+        value = self.min_finite_fraction
+        # The range check compares the original value (a huge int, NaN and infinity all fail it),
+        # so nothing is converted to float before it is known to be in range.
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or not 0 < value <= 1:
+            raise TrainingError(
+                f"--min-finite-fraction: must be a number in (0, 1], found {value!r}"
+            )
+        object.__setattr__(self, "min_finite_fraction", float(value))
+        if not isinstance(self.floor_empty, bool):
+            raise TrainingError(f"--floor-empty: must be a boolean, found {self.floor_empty!r}")
+
+    def non_default(self) -> dict[str, Any]:
+        """The options that differ from the defaults, by name (empty when none does): what the
+        training identity hashes and an emulator records."""
+        return {
+            item.name: getattr(self, item.name)
+            for item in fields(self)
+            if getattr(self, item.name) != item.default
+        }
+
+    @classmethod
+    def from_recorded(cls, recorded: Mapping[str, Any] | None) -> TrainingOptions:
+        """The options of a :meth:`non_default` mapping; None (an emulator that records none) is
+        the defaults."""
+        return cls(**(recorded or {}))
+
+
+DEFAULT_OPTIONS = TrainingOptions()
+"""The default options: every option at its default."""
+
+
+@dataclass(frozen=True)
+class TrainingRun:
+    """One row of ``X``: the design row and the run whose outputs it carries."""
 
     key: str
     set: str
@@ -198,8 +203,6 @@ class ExcludedRun:
     """A design row left out of the training data.
 
     Attributes:
-        set: The design set.
-        row_id: The design row's id.
         keys: The run keys behind the reason: the usable runs for :data:`SEVERAL_RUNS`, else
             every run that lists the row (none for :data:`NO_RUN`).
         reason: :data:`NO_RUN`; :data:`SEVERAL_RUNS`, with ``(differ in <fields>)`` naming the key
@@ -222,9 +225,7 @@ class Unsupported:
     """A column the emulator does not fit.
 
     Attributes:
-        column: The column.
         reason: :data:`SPARSE` or :data:`CONSTANT`.
-        finite_fraction: The fraction of training rows in which it is finite.
     """
 
     column: TargetColumn
@@ -244,18 +245,19 @@ class TrainingData:
         V: The noise variances, the same shape, NaN where ``Y`` is, floored elsewhere.
         columns: Each column's metadata, in ``Y``'s column order.
         runs: Each row's run key, set and row id, in ``X``'s row order.
-        excluded: The design rows excluded, with their reasons.
         supported: Whether each column is supported (all True for a fixed column list).
-        unsupported: The unsupported columns with their reasons.
         floored: How many variances were raised to :data:`VARIANCE_FLOOR`, per column.
-        reducer_set_identity: The spec's reducer-set identity, under which the runs were reduced.
-        code: The training identity's code mapping (:func:`code_sha256`): each code file's frozen
-            SHA-256 from :mod:`mimic_bench.code_versions` and each transform extension file's, by
-            name.
-        identity: The training identity.
+        code: The training identity's code mapping (:func:`code_sha256`).
         executable_sha256: The one executable SHA-256 the rows' runs were made by, as their
             records' ``key_fields`` give it; None when they give none (a record written by hand,
             or data not read from a store).
+        inputs_sha256: The one ``inputs_sha256`` (the tree files and scale-factor list) the rows'
+            runs were planned under, likewise None when their records give none.
+        count_floored: Per column, the rows whose value ``options.floor_empty`` floored (empty
+            for data not read by :func:`training_data`).
+        counts: Per column, ``(finite fraction before flooring, minimum count, median count)``
+            over the rows, a count NaN where none is recorded; empty unless read with
+            ``read_counts`` and no fixed column list.
     """
 
     sets: tuple[str, ...]
@@ -273,6 +275,10 @@ class TrainingData:
     code: Mapping[str, str]
     identity: str
     executable_sha256: str | None = None
+    options: TrainingOptions = DEFAULT_OPTIONS
+    count_floored: tuple[int, ...] = ()
+    counts: tuple[tuple[float, float, float], ...] = ()
+    inputs_sha256: str | None = None
 
     @property
     def keys(self) -> tuple[str, ...]:
@@ -296,10 +302,10 @@ def input_names(spec: CalibrationSpec) -> tuple[str, ...]:
 
 
 def _stored_design(spec: CalibrationSpec, store: Path, set_name: str) -> SobolDesign:
-    """A set's stored design through the store's resolver (:func:`mimic_bench.store.stored_design`):
-    a spec set's must equal the one the spec builds, a proposed set's must pass the resolver's
-    checks. A spec set's design that is not stored or differs is a :class:`TrainingError`, as it
-    always was; every other refusal stays the resolver's
+    """A set's stored design through the store's resolver
+    (:func:`mimic_bench.store_designs.stored_design`): a spec set's must equal the one the spec
+    builds, a proposed set's must pass the resolver's checks. A spec set's design that is not
+    stored or differs is a :class:`TrainingError`; every other refusal stays the resolver's
     :class:`~mimic_bench.design.SobolDesignError`."""
     check_set_name(spec, set_name)
     try:
@@ -355,38 +361,50 @@ def _usability(store: Path, key: str, identity: str) -> tuple[str | None, dict |
     return None, _reduction(store, key, identity)
 
 
-def _executable_of(store: Path, key: str) -> str | None:
-    """The executable SHA-256 a stored run's record gives (``key_fields.executable_sha256``), or
-    None when it gives none."""
+def _key_fields_of(store: Path, key: str) -> dict:
+    """A stored run's record's ``key_fields`` (empty when it gives none)."""
     fields = (read_record(store, key) or {}).get("key_fields")
-    executable = fields.get("executable_sha256") if isinstance(fields, dict) else None
-    return executable if isinstance(executable, str) else None
+    return fields if isinstance(fields, dict) else {}
 
 
-def _one_executable(store: Path, keys: Sequence[str], sets: Sequence[str]) -> str | None:
-    """The one executable SHA-256 of the runs ``keys`` (None when their records give none).
+def _one_origin(
+    store: Path, keys: Sequence[str], sets: Sequence[str]
+) -> tuple[str | None, str | None]:
+    """The one executable SHA-256 and the one ``inputs_sha256`` of the runs ``keys`` (None for
+    either when their records give none), once their records are checked to give one of each.
 
     Raises:
-        TrainingError: If the runs' records give more than one, naming each with its count of
-            runs (a run whose record gives none counted as ``unrecorded``).
+        TrainingError: If the runs' records give more than one value of either field, naming the
+            field and each value with its count of runs (a run whose record gives none counted
+            as ``unrecorded``).
     """
-    counts: dict[str | None, int] = {}
-    for key in keys:
-        executable = _executable_of(store, key)
-        counts[executable] = counts.get(executable, 0) + 1
-    if len(counts) <= 1:
-        return next(iter(counts), None)
-    listed = ", ".join(
-        f"{executable or 'unrecorded'}: {count} run(s)"
-        for executable, count in sorted(counts.items(), key=lambda item: (-item[1], item[0] or ""))
-    )
-    raise TrainingError(
-        f"{store}: the usable runs of set(s) {list(sets)} were made by {len(counts)} executables "
-        f"(executable SHA-256 {listed}); an emulator is trained on one executable's runs, so the "
-        "request is refused: train on sets run by one executable. Runs of two executables are "
-        "not combined, and the remedy is a new store (a different `store` in the spec) run with "
-        "one executable, not new runs in this one"
-    )
+    fields = {key: _key_fields_of(store, key) for key in keys}
+    found = {}
+    for name, made in (
+        ("executable_sha256", "by {} executables"),
+        ("inputs_sha256", "from {} inputs hashes"),
+    ):
+        counts: dict[str | None, int] = {}
+        for key in keys:
+            value = fields[key].get(name)
+            value = value if isinstance(value, str) else None
+            counts[value] = counts.get(value, 0) + 1
+        found[name] = next(iter(counts), None)
+        if len(counts) <= 1:
+            continue
+        listed = ", ".join(
+            f"{value or 'unrecorded'}: {count} run(s)"
+            for value, count in sorted(counts.items(), key=lambda item: (-item[1], item[0] or ""))
+        )
+        raise TrainingError(
+            f"{store}: the usable runs of set(s) {list(sets)} were made "
+            f"{made.format(len(counts))} ({name} {listed}); an emulator is trained on runs of one "
+            "executable and one set of tree files, so the request is refused. Such runs are not "
+            "combined, and the remedy is a new store (a different `store` in the spec), not new "
+            "runs in this one: `adopt` joins a rebuilt binary to a store, but not runs already "
+            "keyed under another executable"
+        )
+    return found["executable_sha256"], found["inputs_sha256"]
 
 
 def _unusable_reason(statuses: Sequence[str | None]) -> str:
@@ -526,7 +544,9 @@ def _no_usable_row(
         remedy = (
             "Runs of two executables or two inputs hashes are not combined, and a re-run in this "
             "store leaves the older run listing the row: the remedy is to run the requested sets "
-            "in a new store (a different `store` in the spec), not new runs in this one"
+            "in a new store (a different `store` in the spec), not new runs in this one (`adopt` "
+            "joins a rebuilt binary to a store, but not runs already keyed under another "
+            "executable)"
         )
     else:
         remedy = (
@@ -705,10 +725,18 @@ def data_sha256(
     return digest.hexdigest()
 
 
-def training_identity(reducer_identity: str, code: Mapping[str, str], data: str) -> str:
+def training_identity(
+    reducer_identity: str,
+    code: Mapping[str, str],
+    data: str,
+    options: TrainingOptions = DEFAULT_OPTIONS,
+) -> str:
     """The training identity: the SHA-256 of the canonical JSON of the reducer-set identity, the
-    code files' SHA-256s and the data's SHA-256 (:func:`data_sha256`)."""
+    code files' SHA-256s, the data's SHA-256 (:func:`data_sha256`) and, only when any is not
+    default, the options (:meth:`TrainingOptions.non_default`)."""
     document = {"reducer_set_identity": reducer_identity, "code": dict(code), "data": data}
+    if options.non_default():
+        document["options"] = options.non_default()
     return sha256_bytes(canonical_json(document).encode("utf-8"))
 
 
@@ -719,17 +747,13 @@ def code_sha256(spec: CalibrationSpec, statistics: Sequence[Statistic]) -> dict[
     (what the training identity hashes as its code; a score of a run rests on the same files). No
     code file is read.
     """
-    return _code_sha256(spec, statistics)
-
-
-def _code_sha256(spec: CalibrationSpec, statistics: Sequence[Statistic]) -> dict[str, str]:
     digests = code_digests(TRAINING)
     digests.update(_transform_extension_hashes(spec, statistics))
     return digests
 
 
 def _support(
-    Y: np.ndarray, columns: Sequence[TargetColumn]
+    Y: np.ndarray, columns: Sequence[TargetColumn], min_finite_fraction: float
 ) -> tuple[tuple[bool, ...], tuple[Unsupported, ...]]:
     """Screen each column for support (see the module docstring)."""
     supported = []
@@ -739,7 +763,7 @@ def _support(
         values = Y[:, index]
         finite = values[np.isfinite(values)]
         fraction = finite.size / rows if rows else 0.0
-        if fraction < MIN_FINITE_FRACTION:
+        if fraction < min_finite_fraction:
             reason = SPARSE
         elif float(np.std(finite)) < MIN_STANDARD_DEVIATION:
             reason = CONSTANT
@@ -757,6 +781,8 @@ def training_data(
     sets: Sequence[str],
     *,
     columns: Sequence[tuple[str, str]] | None = None,
+    options: TrainingOptions = DEFAULT_OPTIONS,
+    read_counts: bool = False,
 ) -> TrainingData:
     """Read a store's verified runs of the named design sets, reduced under the spec's reducer
     set, as training data (see the module docstring).
@@ -767,6 +793,9 @@ def training_data(
         sets: The design sets, at least one, none repeated.
         columns: A fixed list of ``(statistic, label)`` columns to read, with no support
             screening; None reads every column of every statistic and screens them.
+        options: How the data is read (:class:`TrainingOptions`); a non-default one is part of the
+            training identity.
+        read_counts: Whether to fill :attr:`TrainingData.counts` (only when ``columns`` is None).
 
     Returns:
         The :class:`TrainingData`.
@@ -777,10 +806,11 @@ def training_data(
             unknown, a stored reduction is unreadable, the run-file template cannot be used to
             check the stored runs, the current run-time inputs cannot be read when a stored run
             records its own, no row has a usable run, or the rows' runs were made by more than
-            one executable.
+            one executable, or a recorded volume read for ``options.floor_empty`` is not a finite
+            positive number.
         SobolDesignError: If a set name is not one safe path component, or neither the spec's
             nor a stored proposed set that the resolver accepts.
-        ExtensionError: If a column transform breaks its contract.
+        ExtensionError: If a column transform breaks its contract (its counts' included).
     """
     store = Path(store)
     sets = tuple(sets)
@@ -789,10 +819,7 @@ def training_data(
     repeated = sorted({name for name in sets if sets.count(name) > 1})
     if repeated:
         raise TrainingError(f"{spec.source}: design set(s) {repeated} named more than once")
-    try:
-        reducer_identity = reducer_set_identity(spec, load_mimic_helpers(spec.repo_root))
-    except StatisticError as exc:
-        raise TrainingError(str(exc)) from exc
+    reducer_identity = reducer_set_identity(spec)
 
     statistics = list(spec.statistics)
     requested = None
@@ -841,7 +868,8 @@ def training_data(
     x_rows: list[list[float]] = []
     runs: list[TrainingRun] = []
     excluded: list[ExcludedRun] = []
-    outputs: dict[str, tuple[np.ndarray, np.ndarray]] = {}
+    outputs: dict[str, tuple[np.ndarray, ...]] = {}
+    read_counts = read_counts and requested is None
     usability: dict[str, tuple[str | None, dict | None]] = {}
     for set_name in sets:
         design = _stored_design(spec, store, set_name)
@@ -863,7 +891,18 @@ def training_data(
                 if key not in usability:
                     usability[key] = _usability(store, key, reducer_identity)
                     if usability[key][1] is not None:
-                        outputs[key] = _run_outputs(spec, statistics, selected, usability[key][1])
+                        outputs[key] = _run_outputs(
+                            spec,
+                            statistics,
+                            selected,
+                            usability[key][1],
+                            floor_where=(
+                                str(store / RUNS / key / REDUCTIONS / f"{reducer_identity}.json")
+                                if options.floor_empty
+                                else None
+                            ),
+                            read_counts=read_counts,
+                        )
             usable = tuple(key for key in current if usability[key][1] is not None)
             if len(usable) == 1:
                 x_rows.append([float(row.value(name)) for name in names])
@@ -873,20 +912,31 @@ def training_data(
             excluded.append(ExcludedRun(set_name, row.row_id, listed, reason))
     if not runs:
         raise _no_usable_row(store, spec, sets, reducer_identity, excluded)
-    executable = _one_executable(store, tuple(dict.fromkeys(run.key for run in runs)), sets)
+    executable, inputs_sha256 = _one_origin(
+        store, tuple(dict.fromkeys(run.key for run in runs)), sets
+    )
     X = np.asarray(x_rows, dtype=np.float64)
     Y = np.vstack([outputs[run.key][0] for run in runs])
     V = np.vstack([outputs[run.key][1] for run in runs])
+    floored_by_option = np.vstack([outputs[run.key][2] for run in runs])
     V[~np.isfinite(Y)] = np.nan
     low = np.isfinite(Y) & (V < VARIANCE_FLOOR)
     floored = tuple(int(count) for count in low.sum(axis=0))
     V[low] = VARIANCE_FLOOR
     if requested is None:
-        supported, unsupported = _support(Y, selected)
+        supported, unsupported = _support(Y, selected, options.min_finite_fraction)
     else:
         supported, unsupported = tuple(True for _ in selected), ()
-    code = _code_sha256(spec, statistics)
-    identity = training_identity(reducer_identity, code, data_sha256(X, Y, V, selected))
+    counts: tuple[tuple[float, float, float], ...] = ()
+    if read_counts:
+        finite = (np.isfinite(Y) & ~floored_by_option).sum(axis=0) / Y.shape[0]
+        count = np.vstack([outputs[run.key][3] for run in runs])
+        counts = tuple(
+            (float(fraction), *_count_range(count[:, index]))
+            for index, fraction in enumerate(finite)
+        )
+    code = code_sha256(spec, statistics)
+    identity = training_identity(reducer_identity, code, data_sha256(X, Y, V, selected), options)
     return TrainingData(
         sets=sets,
         inputs=names,
@@ -903,7 +953,20 @@ def training_data(
         code=code,
         identity=identity,
         executable_sha256=executable,
+        options=options,
+        count_floored=tuple(int(n) for n in floored_by_option.sum(axis=0)),
+        counts=counts,
+        inputs_sha256=inputs_sha256,
     )
+
+
+def _count_range(counts: np.ndarray) -> tuple[float, float]:
+    """The minimum and median of a column's counts over the rows, ignoring NaN; NaN for both
+    when every count is NaN."""
+    known = counts[~np.isnan(counts)]
+    if not known.size:
+        return math.nan, math.nan
+    return float(known.min()), float(np.median(known))
 
 
 def _run_outputs(
@@ -911,21 +974,83 @@ def _run_outputs(
     statistics: Sequence[Statistic],
     selected: Sequence[TargetColumn],
     reduction: Mapping[str, Any],
-) -> tuple[np.ndarray, np.ndarray]:
-    """One run's values and variances in the order of ``selected``."""
-    values: dict[tuple[str, str], tuple[float, float]] = {}
+    *,
+    floor_where: str | None = None,
+    read_counts: bool = False,
+) -> tuple[np.ndarray, ...]:
+    """One run's values, variances, whether each value was floored and its count (NaN where
+    none is recorded, or where not ``read_counts``), in the order of ``selected``. With
+    ``floor_where`` (the reduction file's path, which a refused volume names) each value
+    ``columns`` leaves NaN is taken from ``floored_columns`` when the transform has it and the
+    reduction records the statistic's volume."""
+    values: dict[tuple[str, str], tuple[float, float, bool, float]] = {}
     stored = reduction["statistics"]
+    volumes = {} if floor_where is None else _recorded_volumes(reduction, floor_where)
     for statistic in statistics:
         if statistic.name not in stored or not isinstance(stored[statistic.name], dict):
             raise TrainingError(
                 f"reduction {reduction.get('identity')}: no stored result for statistic "
                 f"{statistic.name!r}"
             )
-        for column in statistic_columns_of(spec, statistic, stored[statistic.name]):
-            values[column_id(column)] = (column.y, column.variance)
-    y = np.array([values[column_id(column)][0] for column in selected], dtype=np.float64)
-    v = np.array([values[column_id(column)][1] for column in selected], dtype=np.float64)
-    return y, v
+        columns = statistic_columns_of(spec, statistic, stored[statistic.name])
+        floored: Sequence[Column | None] = [None] * len(columns)
+        if volumes.get(statistic.name) is not None:
+            answer = statistic_floored_columns_of(
+                spec, statistic, stored[statistic.name], volumes[statistic.name]
+            )
+            floored = floored if answer is None else answer
+        counts = _statistic_counts(spec, statistic, stored[statistic.name]) if read_counts else None
+        for index, (column, floor) in enumerate(zip(columns, floored, strict=True)):
+            count = math.nan if counts is None else counts[index]
+            if math.isnan(column.y) and floor is not None and math.isfinite(floor.y):
+                values[column_id(column)] = (floor.y, floor.variance, True, count)
+            else:
+                values[column_id(column)] = (column.y, column.variance, False, count)
+    return tuple(
+        np.array([values[column_id(column)][part] for column in selected], dtype=dtype)
+        for part, dtype in enumerate((np.float64, np.float64, bool, np.float64))
+    )
+
+
+def _statistic_counts(
+    spec: CalibrationSpec, statistic: Statistic, reduction: Mapping[str, Any]
+) -> list[float] | None:
+    """One run's count of objects behind each column of one statistic, through its column
+    transform's optional ``counts`` capability (:data:`~mimic_bench.component_contracts.COUNTS`);
+    None when the transform lacks it.
+
+    Raises:
+        ExtensionError: If ``counts()`` raises, or gives other than one non-negative number or NaN
+            per target column; naming the statistic and the transform's source.
+    """
+    entry = spec.registry.entry(COLUMN_TRANSFORM, statistic.kind)
+    method = getattr(entry.component, COUNTS, None)
+    if method is None:
+        return None
+    where = f"statistic {statistic.name!r}: column transform of {statistic.kind!r} ({entry.source})"
+    expected = target_columns(statistic)
+    try:
+        answer = list(method(statistic.definition, reduction, expected))
+    except (KeyboardInterrupt, MemoryError):
+        raise
+    except BaseException as exc:  # a transform's own fault, refused as a broken component
+        raise ExtensionError(f"{where}: {COUNTS}() raised {type(exc).__name__}: {exc}") from exc
+    if len(answer) != len(expected):
+        raise ExtensionError(
+            f"{where}: gave {len(answer)} counts for the statistic's {len(expected)} target "
+            "columns"
+        )
+    for value, target in zip(answer, expected, strict=True):
+        if (
+            isinstance(value, bool)
+            or not isinstance(value, (int, float, np.integer, np.floating))
+            or not (math.isnan(value) or (math.isfinite(value) and value >= 0))
+        ):
+            raise ExtensionError(
+                f"{where}: column {target.label!r} count {value!r}; a count is a non-negative "
+                "number, or NaN where it is unknown"
+            )
+    return [float(value) for value in answer]
 
 
 @dataclass(frozen=True)
@@ -933,8 +1058,6 @@ class RunColumns:
     """One stored run's columns (:func:`run_columns`).
 
     Attributes:
-        key: The run key.
-        reducer_set_identity: The reducer-set identity its reduction was read under.
         statistics: Per statistic name, its columns (``columns()``), in the target columns'
             order: the run's values (NaN where it has none) and noise variances as the transform
             gives them (not yet floored at :data:`VARIANCE_FLOOR`).
@@ -1014,10 +1137,7 @@ def run_columns(
     if unknown:
         raise TrainingError(f"{spec.source}: statistic(s) {unknown} are not the spec's")
     if reducer_identity is None:
-        try:
-            reducer_identity = reducer_set_identity(spec, load_mimic_helpers(spec.repo_root))
-        except StatisticError as exc:
-            raise TrainingError(str(exc)) from exc
+        reducer_identity = reducer_set_identity(spec)
     record = read_record(store, key)
     if record is None:
         raise TrainingError(f"{store}: no stored run {key}")
