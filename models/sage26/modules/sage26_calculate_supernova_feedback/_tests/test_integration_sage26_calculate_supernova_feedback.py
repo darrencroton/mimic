@@ -102,6 +102,9 @@ def feedback_params(epsilon, eta):
         "StarFormingDiskFactor": 3.0,
         "EnergySN": 1.0e51,
         "EtaSN": 5.0e-3,
+        "ReionizationOn": 1,
+        "SupernovaRecipeOn": 1,
+        "DarkSAGEMode": 0,
         "FeedbackReheatingEpsilon": epsilon,
         "FeedbackEjectionEfficiency": eta,
         "FIREmodeOn": 0,  # required by the SN module (the fixed-epsilon feedback)

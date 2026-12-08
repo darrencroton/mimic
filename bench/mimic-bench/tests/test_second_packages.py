@@ -76,6 +76,11 @@ SAGE26_SWITCHES = (
     "FIREmodeOn",
     "AGNrecipe",
     "BulgeSizeOn",
+    "ReionizationOn",
+    "SupernovaRecipeOn",
+    "DiskInstabilityOn",
+    "DarkSAGEMode",
+    "DustySAGEMode",
 )
 """The sage26 flags and choices, and its single-valued settings (``models/sage26/README.md``)."""
 
@@ -136,10 +141,10 @@ class TestSage26Ranges(unittest.TestCase):
         cls.sage26 = read_parameter_ranges(REPO_ROOT / "models/sage26", SAGE26_TEMPLATE)
 
     def test_every_continuous_interval_parameter_and_nothing_else(self):
-        """32 template parameters: 21 ranged (each a number), 11 switches or single values."""
+        """37 template parameters: 21 ranged (each a number), 16 switches or single values."""
         parameters = template_parameters(SAGE26_TEMPLATE)
         ranged = [record.name for record in self.sage26]
-        self.assertEqual(len(parameters), 32)
+        self.assertEqual(len(parameters), 37)
         self.assertEqual(len(ranged), 21)
         self.assertEqual(sorted(ranged + list(SAGE26_SWITCHES)), sorted(parameters))
         self.assertEqual(ranged, [name for name in parameters if name in ranged])  # file order

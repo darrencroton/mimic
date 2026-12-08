@@ -59,6 +59,11 @@ switches:
   FIREmodeOn: 1
   AGNrecipe: 2
   BulgeSizeOn: 3
+  ReionizationOn: 1
+  SupernovaRecipeOn: 1
+  DiskInstabilityOn: 1
+  DarkSAGEMode: 0
+  DustySAGEMode: 0
 
 # --- What each run is reduced to, and compared with ------------------------------------------
 # Bin edges are in each table's own coordinates; conversions bring the table to the

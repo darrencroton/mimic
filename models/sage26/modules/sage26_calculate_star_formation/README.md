@@ -38,6 +38,7 @@ Both laws use the star-forming radius `reff = StarFormingDiskFactor * DiskScaleR
 - `StarFormingDiskFactor`: the number of disk scale radii over which stars form; required, within [0, 10]; the run files hold 3.0.
 - `SFprescription`: required, 0 (Croton et al. 2006) or 1 (Blitz & Rosolowsky 2006, the run files' value).
 - `H2RadialIntegrationOn` (1), `H2RadialNBins` (25), `H2RadialRMaxFactor` (5.0): the radial integration, required and accepted only at these values (the single-slab branch is not supported); the integration runs over 25 bins out to 5 disk scale radii.
+- `H2DepletionMode`: optional, absent meaning SAGE26's default 0, the only supported value; 1 to 5 and every other value are refused at initialisation naming the parameter and the value (the molecular depletion-time laws are not implemented).
 
 A missing key, or a value outside the accepted ones (also when `SFprescription` is 0), fails initialisation naming the parameter.
 

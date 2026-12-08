@@ -35,6 +35,7 @@
 #include "module_system/parameter_helpers.h"
 #include "module_system/physical_constants.h"
 #include "shared/sage_fire_feedback_physics.h"
+#include "shared/sage_physics_switches.h"
 #include "shared/sage_sf_feedback_physics.h"
 #include "shared/time_parity.h"
 
@@ -63,6 +64,22 @@ static double eta_sn_code;
 // ============================================================================
 
 int sage26_calculate_supernova_feedback_init(void) {
+  /* Required, no default: a missing key fails here */
+  int supernova_recipe_on;
+  LOAD_PARAM_INT("SupernovaRecipeOn", supernova_recipe_on);
+  if (mimic_sage_validate_module_switch("sage26_calculate_supernova_feedback", "SupernovaRecipeOn",
+                                        supernova_recipe_on, "supernova feedback", "") != 0) {
+    return -1;
+  }
+  /* Optional: absent means SAGE26's default 0, the only supported value */
+  int karpov_mode_on = 0;
+  if (model_has_param("KarpovModeOn")) {
+    LOAD_PARAM_INT("KarpovModeOn", karpov_mode_on);
+  }
+  if (mimic_sage_validate_switch_off("sage26_calculate_supernova_feedback", "KarpovModeOn",
+                                     karpov_mode_on, "the Karpov et al. feedback model") != 0) {
+    return -1;
+  }
   LOAD_PARAM_DOUBLE("FeedbackReheatingEpsilon", FEEDBACK_REHEATING_EPSILON);
   if (mimic_sage_validate_feedback_reheating_epsilon("sage26_calculate_supernova_feedback",
                                                      FEEDBACK_REHEATING_EPSILON) != 0) {

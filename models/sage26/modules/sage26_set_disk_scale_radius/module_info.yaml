@@ -20,6 +20,7 @@ module:
       - MergerBulgeRadius
       - InstabilityBulgeRadius
     parameters:
+      - DarkSAGEMode      # required: 0, the only supported value
       - BulgeSizeOn
 
   tests:

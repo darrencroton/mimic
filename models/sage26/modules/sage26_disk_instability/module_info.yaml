@@ -25,6 +25,7 @@ module:
       - DiskScaleRadius
       - UnstableDiskGasFraction
     parameters:
+      - DiskInstabilityOn  # required: 1 (0 is switched off by leaving this module out)
       - StarFormingDiskFactor
       - BulgeSizeOn
 

@@ -95,6 +95,9 @@ FULL_PIPELINE_PARAMS = {
     # The burst
     "EnergySN": 1.0e51,
     "EtaSN": 5.0e-3,
+    "ReionizationOn": 1,
+    "DiskInstabilityOn": 1,
+    "DarkSAGEMode": 0,
     "FeedbackReheatingEpsilon": 3.0,
     "FeedbackEjectionEfficiency": 0.5,
     "RecycleFraction": 0.43,

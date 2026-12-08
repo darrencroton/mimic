@@ -67,6 +67,12 @@ static inline void set_test_model_parameters(void) {
       {"GlobalBaryonFraction", "0.17"},
       {"Reionization_z0", "8.0"},
       {"Reionization_zr", "7.0"},
+      /* Switches with one supported value */
+      {"ReionizationOn", "1"},
+      {"SupernovaRecipeOn", "1"},
+      {"DiskInstabilityOn", "1"},
+      {"DarkSAGEMode", "0"},
+      {"DustySAGEMode", "0"},
       /* Cooling & AGN feedback */
       {"RadioModeEfficiency", "0.01"},
       {"AGNrecipe", "2"}, /* Bondi: the package accepts only 0 and 2 */
@@ -114,6 +120,11 @@ static const struct {
     {"GlobalBaryonFraction", "0.17"},
     {"Reionization_z0", "8.0"},
     {"Reionization_zr", "7.0"},
+    {"ReionizationOn", "1"},
+    {"SupernovaRecipeOn", "1"},
+    {"DiskInstabilityOn", "1"},
+    {"DarkSAGEMode", "0"},
+    {"DustySAGEMode", "0"},
     {"CGMrecipeOn", "1"},
     {"MShockMsun", "6.0e11"},
     {"EnhancedStarFormationOn", "1"},

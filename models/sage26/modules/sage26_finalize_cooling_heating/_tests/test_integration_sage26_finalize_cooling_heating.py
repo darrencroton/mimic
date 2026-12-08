@@ -61,6 +61,7 @@ MODEL_PARAMS = {
     "GlobalBaryonFraction": 0.17,
     "Reionization_z0": 8.0,
     "Reionization_zr": 7.0,
+    "ReionizationOn": 1,
     "AGNrecipe": 2,
     "RadioModeEfficiency": 0.08,
     "CGMrecipeOn": 0,  # required by the infall modules (the CGM recipe off)

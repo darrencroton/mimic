@@ -91,8 +91,8 @@ struct MimicSageHaloConcentrationLocals {
  * @brief Refuse a ConcentrationOn the package does not support, naming the parameter
  *
  * The package supports SAGE26's modes 0 (off) and 3 (the Vmax/Vvir inversion). Mode 1 (the
- * Ishiyama et al. 2021 table) and mode 2 (Vmax/Vvir for every Type) are not supported; there is
- * no fallback default.
+ * Ishiyama et al. 2021 table), mode 2 (Vmax/Vvir for every Type) and mode 4 (DarkSage's
+ * concentration) are not supported; there is no fallback default.
  *
  * @param module_name  The calling module, for the error message
  * @param value        The loaded ConcentrationOn
@@ -102,7 +102,8 @@ static inline int mimic_sage_validate_concentration_on(const char *module_name, 
   if (value != MIMIC_SAGE_CONCENTRATION_OFF && value != MIMIC_SAGE_CONCENTRATION_VMAX_VVIR) {
     ERROR_LOG("%s: ConcentrationOn = %d is not supported: the package supports only 0 (no "
               "concentration) and 3 (the Vmax/Vvir inversion); "
-              "modes 1 (Ishiyama et al. 2021 table) and 2 are not supported",
+              "modes 1 (Ishiyama et al. 2021 table), 2 and 4 (DarkSage's concentration) are not "
+              "supported",
               module_name, value);
     return -1;
   }

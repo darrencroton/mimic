@@ -89,6 +89,7 @@ modules:
 
   parameters:
     # Reionisation
+    ReionizationOn: 1                   # Reionization (1 only; 0 is switched off by leaving sage26_reionization out)
     GlobalBaryonFraction: 0.17          # Cosmic baryon fraction (Planck 2018)
     Reionization_z0: 8.0                # Redshift at which the filtering mass peaks
     Reionization_zr: 7.0                # Redshift at which reionization completes
@@ -116,6 +117,7 @@ modules:
     # Supernova Feedback
     EnergySN: 1.0e51                    # Energy per supernova [erg]
     EtaSN: 5.0e-3                       # Supernovae per solar mass of stars formed
+    SupernovaRecipeOn: 1                # Supernova feedback (1 only; 0 is switched off by leaving sage26_calculate_supernova_feedback out)
     FeedbackReheatingEpsilon: 2.9       # Reheating efficiency
     FeedbackEjectionEfficiency: 0.3     # Ejection efficiency
     FIREmodeOn: 1                       # SN feedback (0=fixed efficiency, 1=FIRE mass loading)
@@ -143,3 +145,8 @@ modules:
 
     # Bulge Sizes
     BulgeSizeOn: 3                      # Bulge sizes (0=none, 3=Tonini et al. 2016)
+
+    # Disk instability, radially resolved discs and dust
+    DiskInstabilityOn: 1                # Disk instability (1 only; 0 is switched off by leaving sage26_disk_instability out)
+    DarkSAGEMode: 0                     # Radially resolved discs (0 only)
+    DustySAGEMode: 0                    # Dust (0 only)

@@ -18,7 +18,7 @@ The run files configure SAGE26's default physics. By subsystem:
 - **Halo concentration, `ConcentrationOn 3`:** each new FoF central's NFW (Navarro, Frenk & White 1997) concentration, inverted from `Vmax/Vvir` at progenitor joining, from the infall-frozen velocities of a galaxy that was a satellite. `Concentration` is an output only: no other module reads it.
 - **Feedback-free bursts, `EnhancedStarFormationOn 1`:** once per snapshot every galaxy is classified as a feedback-free-burst row (`FFBRegime` 1) with the probability of the Li et al. (2024) sigmoid about their threshold halo mass. An FFB row forms its stars from the cold gas at efficiency `EnhancedSFEfficiency` over the disk's dynamical time, with FIRE feedback and no disk instability, in place of the ordinary star-formation chain.
 
-The package does not implement SAGE26's other options. Each value below is refused at initialisation with an error naming the parameter, by the modules that read it:
+The package does not implement SAGE26's other options. Each value below is refused at initialisation with an error naming the parameter and the value, by the modules that read it:
 
 | Parameter | Refused values | SAGE26 option not supported |
 |---|---|---|
@@ -27,9 +27,16 @@ The package does not implement SAGE26's other options. Each value below is refus
 | `H2RadialIntegrationOn`, `H2RadialNBins`, `H2RadialRMaxFactor` | anything but 1, 25 and 5.0 respectively | The single-slab molecular fraction and other integration grids |
 | `StarburstColdGasOn` | anything but 1 | Bursts fuelled by the molecular gas |
 | `BulgeSizeOn` | anything but 0 and 3 | Modes 1 and 2 |
-| `ConcentrationOn` | anything but 0 and 3 | Mode 1 (the lookup table) and mode 2 (`Vmax/Vvir` for every galaxy) |
+| `ConcentrationOn` | anything but 0 and 3 | Mode 1 (the lookup table), mode 2 (`Vmax/Vvir` for every galaxy) and mode 4 (DarkSage's concentration) |
 | `EnhancedStarFormationOn` | anything but 0 and 1 | Mode 2, the acceleration criterion |
 | `FIREmodeOn` | 0 when `EnhancedStarFormationOn` is 1 (by `sage26_ffb_star_formation`) | The fixed-efficiency feedback of feedback-free bursts |
+| `ReionizationOn`, `SupernovaRecipeOn`, `DiskInstabilityOn` | anything but 1 | Switching the physics off by the parameter: the package switches it off by leaving `sage26_reionization`, `sage26_calculate_supernova_feedback` or `sage26_disk_instability` out of the run file, together with the key (a key no module reads is refused); the refusal of 0 says so |
+| `KarpovModeOn` | anything but 0 | The Karpov et al. supernova feedback model |
+| `H2DepletionMode` | anything but 0 | The molecular depletion-time star-formation laws 1 to 5 |
+| `DarkSAGEMode` | anything but 0 | The radially resolved discs, modes 1 to 3 |
+| `DustySAGEMode` | anything but 0 | The dust modes 1 and 2 |
+
+A parameter that only one of these refused modes reads (`H2DiskAreaOption`, `ConcentrationScatter`, `DustSNIIYields`, `DustSNIaYields`, `DustBinaryFraction`, `DustGrowthMaxDtoZ`) is not a package parameter: a run file that carries one is refused, naming the key, as is any key no configured module reads.
 
 SAGE26's adaptive substep count has no package parameter: see [Notes on Behaviour](#notes-on-behaviour).
 
@@ -88,10 +95,11 @@ Modules refuse a missing or misplaced partner at initialisation, naming it (each
 
 ## Parameters
 
-Every key below is required by each module that reads it, with no default: a missing key fails initialisation. The one exception is `MergerTimeFactor`, which is optional and defaults to 2.0. Every run file holds the same parameters with the same values, SAGE26's defaults. No parameter goes through the core's unit conversion (the package has no `parameter_units.yaml`); the modules that read `MShockMsun` convert it to 1e10 Msun/h themselves. The accepted values are those every reading module enforces; a range check does not refuse a NaN, except for `MShockMsun`, `EnhancedSFEfficiency` and `H2RadialRMaxFactor`.
+Every key below is required by each module that reads it, with no default: a missing key fails initialisation. The exceptions are `MergerTimeFactor`, which is optional and defaults to 2.0, and `KarpovModeOn` and `H2DepletionMode`, which are optional, default to 0 (SAGE26's defaults) and are written into no run file. Every run file holds the same parameters with the same values, SAGE26's defaults. No parameter goes through the core's unit conversion (the package has no `parameter_units.yaml`); the modules that read `MShockMsun` convert it to 1e10 Msun/h themselves. The accepted values are those every reading module enforces; a range check does not refuse a NaN, except for `MShockMsun`, `EnhancedSFEfficiency` and `H2RadialRMaxFactor`.
 
 | Parameter | Units | Value | Accepted values | Meaning |
 |---|---|---|---|---|
+| `ReionizationOn` | flag | 1 | 1 | Reionization; 0 is refused: reionization is switched off by leaving `sage26_reionization`, `ReionizationOn`, `Reionization_z0` and `Reionization_zr` out of the run file |
 | `GlobalBaryonFraction` | dimensionless | 0.17 | (0, 1] | Cosmic baryon fraction, which reionization suppresses in low-mass halos |
 | `Reionization_z0` | dimensionless | 8.0 | finite, above -1 and above `Reionization_zr` | Redshift at which the reionization filtering mass peaks; read by `sage26_reionization` |
 | `Reionization_zr` | dimensionless | 7.0 | finite, above -1 and below `Reionization_z0` | Redshift at which reionization completes; read by `sage26_reionization` |
@@ -106,9 +114,12 @@ Every key below is required by each module that reads it, with no default: a mis
 | `H2RadialIntegrationOn` | flag | 1 | 1 | Radial integration of the molecular fraction |
 | `H2RadialNBins` | count | 25 | 25 | Radial bins of the integration |
 | `H2RadialRMaxFactor` | dimensionless | 5.0 | 5.0 | Outer radius of the integration, in disk scale radii |
+| `H2DepletionMode` | flag | optional, 0 | 0 | SAGE26's molecular depletion-time laws, read by `sage26_calculate_star_formation`; 1 to 5 and other values are refused |
 | `StarburstColdGasOn` | flag | 1 | 1 | Bursts consume the cold gas |
 | `EnergySN` | erg | 1.0e51 | positive and finite | Energy released per supernova; read by `sage26_calculate_supernova_feedback`, `sage26_ffb_star_formation` and `sage26_starburst_feedback`, which form SAGE26's `EnergySNcode` from it |
 | `EtaSN` | dimensionless | 5.0e-3 | positive and finite | Supernovae per solar mass of stars formed; read by the same three modules, which form SAGE26's `EtaSNcode` from it |
+| `SupernovaRecipeOn` | flag | 1 | 1 | Supernova feedback, read by `sage26_calculate_supernova_feedback`; 0 is refused: it is switched off by leaving that module and `SupernovaRecipeOn` out of the run file |
+| `KarpovModeOn` | flag | optional, 0 | 0 | SAGE26's Karpov et al. supernova feedback model, read by `sage26_calculate_supernova_feedback`; 1 and other values are refused |
 | `FeedbackReheatingEpsilon` | dimensionless | 2.9 | finite and ≥ 0 | Supernova reheating efficiency |
 | `FeedbackEjectionEfficiency` | dimensionless | 0.3 | [0, 10] | Supernova ejection efficiency |
 | `FIREmodeOn` | flag | 1 | 0 or 1; 0 is refused when `EnhancedStarFormationOn` is 1 and `sage26_ffb_star_formation` is configured | 1: FIRE feedback on the disk path and in every burst; 0: fixed-efficiency feedback |
@@ -124,6 +135,9 @@ Every key below is required by each module that reads it, with no default: a mis
 | `ThresholdSatDisruption` | dimensionless | 1.0 | (0, 1000] | `Mvir`-to-baryonic mass-ratio threshold of a satellite's merger or disruption |
 | `MergerTimeFactor` | dimensionless | 2.0 | optional, default 2.0; (0, 1000] | Scaling of the dynamical-friction merger clock |
 | `BulgeSizeOn` | flag | 3 | 0 or 3 | 3: Tonini et al. (2016) merger and instability bulges; 0: no bulge sizes |
+| `DiskInstabilityOn` | flag | 1 | 1 | Disk instability, read by `sage26_disk_instability`; 0 is refused: it is switched off by leaving that module and `DiskInstabilityOn` out of the run file |
+| `DarkSAGEMode` | flag | 0 | 0 | SAGE26's radially resolved discs, read by `sage26_set_disk_scale_radius`; 1 to 3 and other values are refused |
+| `DustySAGEMode` | flag | 0 | 0 | SAGE26's dust, read by `sage26_apply_metal_enrichment`; 1, 2 and other values are refused |
 
 ## Output Contract
 

@@ -50,6 +50,10 @@ MERGER_MODEL_PARAMS = {
     "StarFormingDiskFactor": 3.0,
     "EnergySN": 1.0e51,
     "EtaSN": 5.0e-3,
+    "ReionizationOn": 1,
+    "SupernovaRecipeOn": 1,
+    "DiskInstabilityOn": 1,
+    "DarkSAGEMode": 0,
     "FeedbackReheatingEpsilon": 3.0,
     "FeedbackEjectionEfficiency": 0.3,
     "FIREmodeOn": 0,  # required by the SN module, the fixed-epsilon feedback
@@ -175,12 +179,12 @@ BOUND_PHASES = build_phase_config(
     starburst_consumer=False, galaxy_physics=BOUND_GALAXY_PHYSICS_MODULES
 )
 # Mimic refuses a parameter no configured module reads: the metal-yield keys belong to modules
-# the bound pipeline omits (the burst module, the metal enrichment), and so does the cold-gas
-# burst switch
+# the bound pipeline omits (the burst module, the metal enrichment), and so do the cold-gas burst
+# switch and the disk-instability switch (the disk-instability module)
 BOUND_MODEL_PARAMS = {
     name: value
     for name, value in MERGER_MODEL_PARAMS.items()
-    if name not in ("Yield", "FracZleaveDisk", "StarburstColdGasOn")
+    if name not in ("Yield", "FracZleaveDisk", "StarburstColdGasOn", "DiskInstabilityOn")
 }
 
 # SAGE26's never-merged timestamp, -1

@@ -30,6 +30,7 @@ module:
       - H2RadialIntegrationOn
       - H2RadialNBins
       - H2RadialRMaxFactor
+      - H2DepletionMode   # optional: absent means 0, the only supported value
 
   tests:
     unit: _tests/test_unit_sage26_calculate_star_formation.c

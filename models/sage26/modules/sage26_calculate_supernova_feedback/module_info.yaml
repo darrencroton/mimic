@@ -22,6 +22,8 @@ module:
       - SupernovaEjectedMass
       - MassLoading
     parameters:
+      - SupernovaRecipeOn  # required: 1 (0 is switched off by leaving this module out)
+      - KarpovModeOn       # optional: absent means 0, the only supported value
       - EnergySN        # required: finite, > 0
       - EtaSN           # required: finite, > 0
       - FeedbackReheatingEpsilon

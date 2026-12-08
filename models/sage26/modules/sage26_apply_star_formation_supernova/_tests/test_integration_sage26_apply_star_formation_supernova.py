@@ -88,6 +88,10 @@ PIPELINE_PARAMS = {
     # Feedback, recycling and yield
     "EnergySN": 1.0e51,
     "EtaSN": 5.0e-3,
+    "ReionizationOn": 1,
+    "SupernovaRecipeOn": 1,
+    "DarkSAGEMode": 0,
+    "DustySAGEMode": 0,
     "FeedbackReheatingEpsilon": 3.0,
     "FeedbackEjectionEfficiency": 0.3,
     "FIREmodeOn": 0,
@@ -157,6 +161,11 @@ RUN_FILE_PARAMS = {
     "StarburstColdGasOn": 1,
     "EnergySN": 1.0e51,
     "EtaSN": 5.0e-3,
+    "ReionizationOn": 1,
+    "SupernovaRecipeOn": 1,
+    "DiskInstabilityOn": 1,
+    "DarkSAGEMode": 0,
+    "DustySAGEMode": 0,
     "FeedbackReheatingEpsilon": 2.9,
     "FeedbackEjectionEfficiency": 0.3,
     "FIREmodeOn": 1,
@@ -172,6 +181,11 @@ RUN_FILE_PARAMS = {
     "ThresholdSatDisruption": 1.0,
     "MergerTimeFactor": 2.0,
     "BulgeSizeOn": 3,
+}
+
+# The same without SupernovaRecipeOn, which only the calculator reads
+NO_CALCULATOR_PARAMS = {
+    name: value for name, value in RUN_FILE_PARAMS.items() if name != "SupernovaRecipeOn"
 }
 
 
@@ -340,7 +354,7 @@ def test_cold_gas_cap_without_supernova_calculator():
     run = RUNS.run(
         "no_calculator_cap",
         phase_config=NO_CALCULATOR_PHASES,
-        model_params=RUN_FILE_PARAMS,
+        model_params=NO_CALCULATOR_PARAMS,
         substeps=1,
         snapshot_list=snapshot_list,
     )

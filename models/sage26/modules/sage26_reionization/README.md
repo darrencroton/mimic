@@ -23,9 +23,11 @@ The Gnedin (2000) filtering-mass model with the Kravtsov et al. (2004) Appendix 
 
 ## Parameters
 
+- `ReionizationOn` (required, 1): SAGE26's switch. The package switches reionization off by leaving this module out of the run file together with `ReionizationOn`, `Reionization_z0` and `Reionization_zr`, so a 0 is refused, naming the parameter and the value and saying so; any other value is refused too.
 - `GlobalBaryonFraction` (required, in (0, 1]): the cosmic baryon fraction. The shipped run files use 0.17.
+- `Reionization_z0` (required, 8.0 in the run files) and `Reionization_zr` (required, 7.0): the redshifts at which reionization begins and completes, as above.
 
-The reionization redshifts are fixed at 8.0 and 7.0 and are not parameters; configuring the module is the switch that SAGE26's `ReionizationOn` provides. The module also reads the core's cosmology (`Omega`, `OmegaLambda`, `Hubble`, `G`) and the snapshot redshift.
+The module also reads the core's cosmology (`Omega`, `OmegaLambda`, `Hubble`, `G`) and the snapshot redshift.
 
 ## Tests
 

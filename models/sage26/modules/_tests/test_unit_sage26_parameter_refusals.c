@@ -167,7 +167,8 @@ READERS(SFR_EFFICIENCY, M(calculate_star_formation));
 READERS(STAR_FORMING_DISK_FACTOR, M(ffb_star_formation), M(calculate_star_formation),
         M(disk_instability), M(starburst_feedback));
 READERS(SF_PRESCRIPTION, M(ffb_star_formation), M(calculate_star_formation),
-        M(apply_star_formation_supernova), M(quasar_mode), M(starburst_feedback));
+        M(apply_star_formation_supernova), M(quasar_mode), M(starburst_feedback),
+        M(resolve_mergers_and_disruption));
 READERS(H2_RADIAL, M(calculate_star_formation));
 READERS(STARBURST_COLD_GAS, M(starburst_feedback));
 READERS(REHEATING_EPSILON, M(ffb_star_formation), M(calculate_supernova_feedback),
@@ -188,6 +189,13 @@ READERS(MERGER_TIME_FACTOR, M(initialise_merger_clock));
 READERS(CONCENTRATION_ON, M(set_halo_concentration));
 READERS(ENHANCED_STAR_FORMATION, M(determine_ffb_regime), M(ffb_star_formation));
 READERS(ENHANCED_SF_EFFICIENCY, M(ffb_star_formation));
+READERS(REIONIZATION_ON, M(reionization));
+READERS(SUPERNOVA_RECIPE_ON, M(calculate_supernova_feedback));
+READERS(DISK_INSTABILITY_ON, M(disk_instability));
+READERS(KARPOV_MODE_ON, M(calculate_supernova_feedback));
+READERS(H2_DEPLETION_MODE, M(calculate_star_formation));
+READERS(DARK_SAGE_MODE, M(set_disk_scale_radius));
+READERS(DUSTY_SAGE_MODE, M(apply_metal_enrichment));
 
 static const struct parameter_case REFUSALS[] = {
     /* Cosmic baryon fraction, (0, 1] */
@@ -215,6 +223,7 @@ static const struct parameter_case REFUSALS[] = {
     /* CGM recipe, 0 or 1 */
     {"CGMrecipeOn", NULL, NULL, NULL, CGM_RECIPE_ON},
     {"CGMrecipeOn", "2", NULL, NULL, CGM_RECIPE_ON},
+    {"CGMrecipeOn", "3", NULL, NULL, CGM_RECIPE_ON},
     {"CGMrecipeOn", "-1", NULL, NULL, CGM_RECIPE_ON},
     {"MShockMsun", NULL, NULL, NULL, MSHOCK_MSUN},
     {"MShockMsun", "0.0", NULL, NULL, MSHOCK_MSUN},
@@ -229,6 +238,7 @@ static const struct parameter_case REFUSALS[] = {
     {"AGNrecipe", NULL, NULL, NULL, AGN_RECIPE},
     {"AGNrecipe", "1", NULL, NULL, AGN_RECIPE},
     {"AGNrecipe", "3", NULL, NULL, AGN_RECIPE},
+    {"AGNrecipe", "4", NULL, NULL, AGN_RECIPE},
     {"AGNrecipe", "-1", NULL, NULL, AGN_RECIPE},
     {"RadioModeEfficiency", NULL, NULL, NULL, RADIO_MODE_EFFICIENCY},
     {"RadioModeEfficiency", "-0.1", NULL, NULL, RADIO_MODE_EFFICIENCY},
@@ -261,6 +271,9 @@ static const struct parameter_case REFUSALS[] = {
     {"SFprescription", NULL, NULL, NULL, SF_PRESCRIPTION},
     {"SFprescription", "2", NULL, NULL, SF_PRESCRIPTION},
     {"SFprescription", "3", NULL, NULL, SF_PRESCRIPTION},
+    {"SFprescription", "4", NULL, NULL, SF_PRESCRIPTION},
+    {"SFprescription", "5", NULL, NULL, SF_PRESCRIPTION},
+    {"SFprescription", "6", NULL, NULL, SF_PRESCRIPTION},
     {"SFprescription", "7", NULL, NULL, SF_PRESCRIPTION},
     {"SFprescription", "-1", NULL, NULL, SF_PRESCRIPTION},
     {"H2RadialIntegrationOn", NULL, NULL, NULL, H2_RADIAL},
@@ -301,6 +314,7 @@ static const struct parameter_case REFUSALS[] = {
     {"FeedbackEjectionEfficiency", "50.0", NULL, NULL, EJECTION_ABOVE_10},
     {"FIREmodeOn", NULL, NULL, NULL, FIRE_MODE},
     {"FIREmodeOn", "2", NULL, NULL, FIRE_MODE},
+    {"FIREmodeOn", "3", NULL, NULL, FIRE_MODE},
     {"FIREmodeOn", "-1", NULL, NULL, FIRE_MODE},
     {"FIREmodeOn", "0", NULL, NULL, FFB_REQUIRES_FIRE},
 
@@ -329,14 +343,53 @@ static const struct parameter_case REFUSALS[] = {
     {"ConcentrationOn", NULL, NULL, NULL, CONCENTRATION_ON},
     {"ConcentrationOn", "1", NULL, NULL, CONCENTRATION_ON},
     {"ConcentrationOn", "2", NULL, NULL, CONCENTRATION_ON},
+    {"ConcentrationOn", "4", NULL, NULL, CONCENTRATION_ON},
     {"ConcentrationOn", "-1", NULL, NULL, CONCENTRATION_ON},
     {"EnhancedStarFormationOn", NULL, NULL, NULL, ENHANCED_STAR_FORMATION},
     {"EnhancedStarFormationOn", "2", NULL, NULL, ENHANCED_STAR_FORMATION},
+    {"EnhancedStarFormationOn", "3", NULL, NULL, ENHANCED_STAR_FORMATION},
     {"EnhancedStarFormationOn", "-1", NULL, NULL, ENHANCED_STAR_FORMATION},
     {"EnhancedSFEfficiency", NULL, NULL, NULL, ENHANCED_SF_EFFICIENCY},
     {"EnhancedSFEfficiency", "-0.1", NULL, NULL, ENHANCED_SF_EFFICIENCY},
     {"EnhancedSFEfficiency", "1.5", NULL, NULL, ENHANCED_SF_EFFICIENCY},
     {"EnhancedSFEfficiency", "nan", NULL, NULL, ENHANCED_SF_EFFICIENCY},
+
+    /* The switches with one supported value. ReionizationOn, SupernovaRecipeOn and
+     * DiskInstabilityOn accept only 1; KarpovModeOn and H2DepletionMode are optional and accept
+     * only 0; DarkSAGEMode and DustySAGEMode are required and accept only 0 */
+    {"ReionizationOn", NULL, NULL, NULL, REIONIZATION_ON},
+    {"ReionizationOn", "0", NULL, NULL, REIONIZATION_ON},
+    {"ReionizationOn", "2", NULL, NULL, REIONIZATION_ON},
+    {"ReionizationOn", "-1", NULL, NULL, REIONIZATION_ON},
+    {"SupernovaRecipeOn", NULL, NULL, NULL, SUPERNOVA_RECIPE_ON},
+    {"SupernovaRecipeOn", "0", NULL, NULL, SUPERNOVA_RECIPE_ON},
+    {"SupernovaRecipeOn", "2", NULL, NULL, SUPERNOVA_RECIPE_ON},
+    {"SupernovaRecipeOn", "-1", NULL, NULL, SUPERNOVA_RECIPE_ON},
+    {"DiskInstabilityOn", NULL, NULL, NULL, DISK_INSTABILITY_ON},
+    {"DiskInstabilityOn", "0", NULL, NULL, DISK_INSTABILITY_ON},
+    {"DiskInstabilityOn", "2", NULL, NULL, DISK_INSTABILITY_ON},
+    {"DiskInstabilityOn", "-1", NULL, NULL, DISK_INSTABILITY_ON},
+    {"KarpovModeOn", "1", NULL, NULL, KARPOV_MODE_ON},
+    {"KarpovModeOn", "2", NULL, NULL, KARPOV_MODE_ON},
+    {"KarpovModeOn", "-1", NULL, NULL, KARPOV_MODE_ON},
+    {"H2DepletionMode", "1", NULL, NULL, H2_DEPLETION_MODE},
+    {"H2DepletionMode", "2", NULL, NULL, H2_DEPLETION_MODE},
+    {"H2DepletionMode", "3", NULL, NULL, H2_DEPLETION_MODE},
+    {"H2DepletionMode", "4", NULL, NULL, H2_DEPLETION_MODE},
+    {"H2DepletionMode", "5", NULL, NULL, H2_DEPLETION_MODE},
+    {"H2DepletionMode", "6", NULL, NULL, H2_DEPLETION_MODE},
+    {"H2DepletionMode", "-1", NULL, NULL, H2_DEPLETION_MODE},
+    {"DarkSAGEMode", NULL, NULL, NULL, DARK_SAGE_MODE},
+    {"DarkSAGEMode", "1", NULL, NULL, DARK_SAGE_MODE},
+    {"DarkSAGEMode", "2", NULL, NULL, DARK_SAGE_MODE},
+    {"DarkSAGEMode", "3", NULL, NULL, DARK_SAGE_MODE},
+    {"DarkSAGEMode", "4", NULL, NULL, DARK_SAGE_MODE},
+    {"DarkSAGEMode", "-1", NULL, NULL, DARK_SAGE_MODE},
+    {"DustySAGEMode", NULL, NULL, NULL, DUSTY_SAGE_MODE},
+    {"DustySAGEMode", "1", NULL, NULL, DUSTY_SAGE_MODE},
+    {"DustySAGEMode", "2", NULL, NULL, DUSTY_SAGE_MODE},
+    {"DustySAGEMode", "3", NULL, NULL, DUSTY_SAGE_MODE},
+    {"DustySAGEMode", "-1", NULL, NULL, DUSTY_SAGE_MODE},
 };
 
 /* Configurations that must initialise: the unchanged defaults, each supported switch value, the
@@ -351,6 +404,22 @@ static const struct parameter_case ACCEPTED[] = {
     {"AGNrecipe", "0", NULL, NULL, NULL},
     {"BulgeSizeOn", "0", NULL, NULL, NULL},
     {"MergerTimeFactor", NULL, NULL, NULL, NULL},
+    {"ReionizationOn", "1", NULL, NULL, NULL},
+    {"SupernovaRecipeOn", "1", NULL, NULL, NULL},
+    {"DiskInstabilityOn", "1", NULL, NULL, NULL},
+    {"KarpovModeOn", "0", NULL, NULL, NULL},
+    {"H2DepletionMode", "0", NULL, NULL, NULL},
+    {"DarkSAGEMode", "0", NULL, NULL, NULL},
+    {"DustySAGEMode", "0", NULL, NULL, NULL},
+    {"CGMrecipeOn", "1", NULL, NULL, NULL},
+    {"EnhancedStarFormationOn", "1", NULL, NULL, NULL},
+    {"ConcentrationOn", "3", NULL, NULL, NULL},
+    {"SFprescription", "1", NULL, NULL, NULL},
+    {"FIREmodeOn", "1", NULL, NULL, NULL},
+    {"AGNrecipe", "2", NULL, NULL, NULL},
+    {"BulgeSizeOn", "3", NULL, NULL, NULL},
+    {"StarburstColdGasOn", "1", NULL, NULL, NULL},
+    {"H2RadialIntegrationOn", "1", NULL, NULL, NULL},
     {"GlobalBaryonFraction", "1.0", NULL, NULL, NULL},
     {"Reionization_z0", "20.0", NULL, NULL, NULL},
     {"Reionization_zr", "-0.5", NULL, NULL, NULL},
@@ -382,19 +451,27 @@ static void free_pipeline(void) {
   test_free_post_timestep();
 }
 
-/** @brief Set a run-file parameter to `value`, or remove it when `value` is NULL */
+/**
+ * @brief Set a run-file parameter to `value`, or remove it when `value` is NULL; a key the run file
+ *        does not carry (an optional one) is added
+ */
 static void change_parameter(const char *key, const char *value) {
   int kept = 0;
+  int found = 0;
   for (int i = 0; i < MimicConfig.NumModelParams; i++) {
     if (strcmp(MimicConfig.ModelParams[i].param_name, key) == 0) {
       if (value == NULL) {
         continue;
       }
       snprintf(MimicConfig.ModelParams[i].value, MAX_STRING_LEN, "%s", value);
+      found = 1;
     }
     MimicConfig.ModelParams[kept++] = MimicConfig.ModelParams[i];
   }
   MimicConfig.NumModelParams = kept;
+  if (!found && value != NULL) {
+    sage26_test_append_model_parameter(key, value);
+  }
 }
 
 /** @brief Configure the complete default pipeline and parameters, then apply a row's changes */
@@ -478,13 +555,32 @@ static void describe(const struct parameter_case *row, char *out, const size_t s
 /**
  * @brief Whether a refusal of `row` names the value as well as the key
  *
- * Checked for the four parameters whose messages state both ("EnergySN = -1e+51"): the value is
- * printed with %g, as the validators print it; a nan or inf, which the run-file loader refuses
- * first, is quoted as read. A missing key has no value to name.
+ * Checked for the supernova and reionization parameters and for every switch, whose messages
+ * state both ("EnergySN = -1e+51", "SFprescription = 7"): the value is printed with %g, as the
+ * validators print it; a nan or inf, which the run-file loader refuses first, is quoted as read.
+ * A missing key has no value to name.
  */
 static int names_value(const struct parameter_case *row, const char *log) {
-  static const char *const VALUE_NAMING[] = {"EnergySN", "EtaSN", "Reionization_z0",
-                                             "Reionization_zr"};
+  static const char *const VALUE_NAMING[] = {"EnergySN",
+                                             "EtaSN",
+                                             "Reionization_z0",
+                                             "Reionization_zr",
+                                             "SFprescription",
+                                             "AGNrecipe",
+                                             "CGMrecipeOn",
+                                             "FIREmodeOn",
+                                             "EnhancedStarFormationOn",
+                                             "ConcentrationOn",
+                                             "BulgeSizeOn",
+                                             "StarburstColdGasOn",
+                                             "H2RadialIntegrationOn",
+                                             "ReionizationOn",
+                                             "SupernovaRecipeOn",
+                                             "DiskInstabilityOn",
+                                             "KarpovModeOn",
+                                             "H2DepletionMode",
+                                             "DarkSAGEMode",
+                                             "DustySAGEMode"};
   if (row->value == NULL) {
     return 1;
   }
@@ -499,6 +595,36 @@ static int names_value(const struct parameter_case *row, const char *log) {
        * the text it read */
       snprintf(expected, sizeof(expected), "'%s'", row->value);
       return !isfinite(strtod(row->value, NULL)) && strstr(log, expected) != NULL;
+    }
+  }
+  return 1;
+}
+
+/**
+ * @brief Whether the refusal of a module switch set to 0 names the module to remove and the key
+ *        that goes with it
+ *
+ * ReionizationOn, SupernovaRecipeOn and DiskInstabilityOn at 0 are refused with the way the
+ * physics is switched off: remove the reading module and the key from the run file. Every other
+ * row passes.
+ */
+static int names_removal(const struct parameter_case *row, const char *log) {
+  static const struct {
+    const char *key;
+    const char *module;
+  } REMOVAL[] = {{"ReionizationOn", "sage26_reionization"},
+                 {"SupernovaRecipeOn", "sage26_calculate_supernova_feedback"},
+                 {"DiskInstabilityOn", "sage26_disk_instability"}};
+  if (row->value == NULL || strcmp(row->value, "0") != 0) {
+    return 1;
+  }
+  for (size_t i = 0; i < COUNT(REMOVAL); i++) {
+    if (strcmp(row->key, REMOVAL[i].key) == 0) {
+      char expected[160];
+      snprintf(expected, sizeof(expected),
+               "removing %s from the run file's modules together with %s", REMOVAL[i].module,
+               REMOVAL[i].key);
+      return strstr(log, expected) != NULL;
     }
   }
   return 1;
@@ -525,6 +651,8 @@ int test_parameter_refusals(void) {
     TEST_ASSERT(strstr(log, row->key) != NULL, message);
     snprintf(message, sizeof(message), "%s: the error must name the value", label);
     TEST_ASSERT(names_value(row, log), message);
+    snprintf(message, sizeof(message), "%s: the error must name the module to remove", label);
+    TEST_ASSERT(names_removal(row, log), message);
     char refuser[160];
     snprintf(refuser, sizeof(refuser), "Module '%s' initialization failed", row->readers[0]);
     snprintf(message, sizeof(message), "%s: the first reader, %s, must refuse it", label,
@@ -546,6 +674,9 @@ int test_parameter_refusals(void) {
       snprintf(message, sizeof(message), "%s: %s's error must name the value", label,
                row->readers[k]);
       TEST_ASSERT(names_value(row, log), message);
+      snprintf(message, sizeof(message), "%s: %s's error must name the module to remove", label,
+               row->readers[k]);
+      TEST_ASSERT(names_removal(row, log), message);
     }
   }
   return TEST_PASS;

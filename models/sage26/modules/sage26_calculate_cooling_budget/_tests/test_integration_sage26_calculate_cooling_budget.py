@@ -57,6 +57,7 @@ BUDGET_PARAMS = {
     "GlobalBaryonFraction": 0.17,
     "Reionization_z0": 8.0,
     "Reionization_zr": 7.0,
+    "ReionizationOn": 1,
     "CGMrecipeOn": 0,
 }
 

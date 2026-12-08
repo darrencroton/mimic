@@ -36,6 +36,7 @@
 #include "shared/sage_constants.h"
 #include "shared/sage_h2_physics.h"
 #include "shared/sage_hi_physics.h"
+#include "shared/sage_physics_switches.h"
 #include "shared/time_parity.h"
 #include "module_system/parameter_helpers.h"
 
@@ -132,6 +133,15 @@ static double sfr_br06(struct GalaxyData *gal, const float vvir, const double hu
 // ============================================================================
 
 int sage26_calculate_star_formation_init(void) {
+  /* Optional: absent means SAGE26's default 0, the only supported value */
+  int h2_depletion_mode = 0;
+  if (model_has_param("H2DepletionMode")) {
+    LOAD_PARAM_INT("H2DepletionMode", h2_depletion_mode);
+  }
+  if (mimic_sage_validate_switch_off("sage26_calculate_star_formation", "H2DepletionMode",
+                                     h2_depletion_mode, "a molecular depletion-time law") != 0) {
+    return -1;
+  }
   LOAD_AND_VALIDATE_RANGE_INCLUSIVE("SfrEfficiency", SFR_EFFICIENCY, 0.0, 1.0,
                                     "star formation efficiency");
   LOAD_AND_VALIDATE_RANGE_INCLUSIVE("StarFormingDiskFactor", STAR_FORMING_DISK_FACTOR, 0.0, 10.0,

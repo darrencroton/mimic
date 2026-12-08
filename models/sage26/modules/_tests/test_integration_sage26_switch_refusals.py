@@ -1,0 +1,194 @@
+#!/usr/bin/env python3
+"""
+Integration test of the sage26 physics switches that act through the run file's contents.
+
+Three switches select physics that a run file switches off by leaving a module out:
+ReionizationOn (sage26_reionization), SupernovaRecipeOn (sage26_calculate_supernova_feedback)
+and DiskInstabilityOn (sage26_disk_instability). Each accepts only 1, and its refusal of 0 says
+to remove the module and the key. Mimic refuses a run file key that no configured module reads,
+in main() and not in any module's init(), so these cases run the binary on the package's
+mini-Millennium run file, redirected to a temporary output directory and to its first tree file.
+
+Six parameters that only a mode the package refuses would read (H2DiskAreaOption,
+ConcentrationScatter, DustSNIIYields, DustSNIaYields, DustBinaryFraction, DustGrowthMaxDtoZ) are
+not package parameters, so a run file that carries one is refused naming it.
+
+Test cases:
+    - test_module_left_out_with_key_kept_is_refused: each module removed, its switch kept, the run
+      is refused naming the switch as read by no module
+    - test_module_and_key_removed_starts: each module removed with its switch (and for
+      sage26_reionization the two redshifts only it reads), the run starts and completes
+    - test_reionization_removed_without_its_redshifts_is_refused: removing sage26_reionization and
+      ReionizationOn but not Reionization_z0 and Reionization_zr is refused naming the redshift
+    - test_switch_zero_refusal_names_the_removal: each switch at 0 with its module present is
+      refused with a message that names the module to remove and the key that goes with it
+    - test_parameter_of_a_refused_mode_is_refused: each of the six parameters is refused naming
+      the key
+"""
+
+import copy
+import shutil
+import sys
+import tempfile
+from pathlib import Path
+
+import yaml
+
+REPO_ROOT = Path(__file__).resolve().parents[4]
+sys.path.insert(0, str(REPO_ROOT / "tests"))
+
+from framework import (
+    MIMIC_EXE,
+    TestNotApplicable,
+    TestSkipped,
+    check_no_memory_leaks,
+    compiled_model,
+    compiled_simulation,
+    run_mimic,
+    run_test_suite,
+    shipped_run_file,
+)
+
+# switch -> (module it is read by, the other run-file keys only that module reads)
+MODULE_SWITCHES = {
+    "ReionizationOn": ("sage26_reionization", ("Reionization_z0", "Reionization_zr")),
+    "SupernovaRecipeOn": ("sage26_calculate_supernova_feedback", ()),
+    "DiskInstabilityOn": ("sage26_disk_instability", ()),
+}
+
+# parameters only a refused mode reads, with the value SAGE26's default run file gives them
+REFUSED_MODE_PARAMETERS = {
+    "H2DiskAreaOption": 0,
+    "ConcentrationScatter": 0.0,
+    "DustSNIIYields": 0,
+    "DustSNIaYields": 0,
+    "DustBinaryFraction": 0.0,
+    "DustGrowthMaxDtoZ": 0.0,
+}
+
+TEMP_DIRS = []
+
+
+def require_pair():
+    """SKIP outside sage26; NA off mini-millennium, whose run file these cases edit."""
+    if compiled_model() != "sage26":
+        raise TestSkipped(f"model-local sage26 test run under MODEL={compiled_model()}")
+    if compiled_simulation() != "mini-millennium":
+        raise TestNotApplicable(
+            f"selected pair (sage26, {compiled_simulation()}): the cases edit the "
+            "mini-millennium run file"
+        )
+    if not MIMIC_EXE.exists():
+        raise TestSkipped("Mimic not built")
+
+
+def edited_run(name, remove_modules=(), remove_keys=(), set_keys=None):
+    """Run Mimic on the package's mini-Millennium run file with the edits; return its result."""
+    with open(shipped_run_file(), encoding="utf-8") as handle:
+        document = yaml.safe_load(handle)
+    document = copy.deepcopy(document)
+
+    temp_dir = Path(tempfile.mkdtemp(prefix=f"sage26_switch_{name}_"))
+    TEMP_DIRS.append(temp_dir)
+    document["output"]["output_directory"] = str(temp_dir / "output")
+    document["input"] = {"first_file": 0, "last_file": 0}
+
+    def without(entries):
+        return [entry for entry in entries if next(iter(entry)) not in remove_modules]
+
+    modules = document["modules"]
+    modules["pre_timestep"] = without(modules["pre_timestep"])
+    for phase in modules["phases"]:
+        modules["phases"][phase] = without(modules["phases"][phase])
+    modules["post_timestep"] = without(modules["post_timestep"])
+    parameters = modules["parameters"]
+    for key in remove_keys:
+        del parameters[key]
+    parameters.update(set_keys or {})
+
+    param_file = temp_dir / f"{name}.yaml"
+    with open(param_file, "w", encoding="utf-8") as handle:
+        yaml.safe_dump(document, handle, sort_keys=False)
+    returncode, stdout, stderr = run_mimic(param_file)
+    return returncode, stdout + stderr
+
+
+def test_module_left_out_with_key_kept_is_refused():
+    """Each module removed with its switch kept: refused, the switch named as read by no module."""
+    require_pair()
+    for switch, (module, _own_keys) in MODULE_SWITCHES.items():
+        returncode, output = edited_run(f"keep_{switch}", remove_modules=(module,))
+        assert returncode != 0, f"{module} left out with {switch} kept must be refused"
+        assert (
+            f"'{switch}' is not read by any configured module" in output
+        ), f"the refusal must name {switch} as read by no module:\n{output[-1500:]}"
+
+
+def test_module_and_key_removed_starts():
+    """Each module removed with its switch: the run starts and completes (the physics is off)."""
+    require_pair()
+    for switch, (module, own_keys) in MODULE_SWITCHES.items():
+        returncode, output = edited_run(
+            f"remove_{switch}", remove_modules=(module,), remove_keys=(switch, *own_keys)
+        )
+        assert returncode == 0, f"{module} and {switch} removed must start:\n{output[-1500:]}"
+        assert "Mimic completed successfully" in output
+        assert check_no_memory_leaks(output), f"{module} removed: mimic reported a memory leak"
+
+
+def test_reionization_removed_without_its_redshifts_is_refused():
+    """sage26_reionization and ReionizationOn removed, its redshifts kept: refused, named."""
+    require_pair()
+    returncode, output = edited_run(
+        "remove_reionization_keep_redshifts",
+        remove_modules=("sage26_reionization",),
+        remove_keys=("ReionizationOn",),
+    )
+    assert returncode != 0, "the redshifts only sage26_reionization reads must not be accepted"
+    for key in ("Reionization_z0", "Reionization_zr"):
+        assert f"'{key}' is not read by any configured module" in output, output[-1500:]
+
+
+def test_switch_zero_refusal_names_the_removal():
+    """Each switch at 0 with its module present: refused, naming the module and the key to remove."""
+    require_pair()
+    for switch, (module, _own_keys) in MODULE_SWITCHES.items():
+        returncode, output = edited_run(f"zero_{switch}", set_keys={switch: 0})
+        assert returncode != 0, f"{switch} = 0 must be refused"
+        assert f"{module}: {switch} = 0 is not supported" in output, output[-1500:]
+        assert (
+            f"removing {module} from the run file's modules together with {switch}" in output
+        ), output[-1500:]
+
+
+def test_parameter_of_a_refused_mode_is_refused():
+    """A run file carrying a parameter only a refused mode reads is refused, naming the key."""
+    require_pair()
+    for key, value in REFUSED_MODE_PARAMETERS.items():
+        returncode, output = edited_run(f"carries_{key}", set_keys={key: value})
+        assert returncode != 0, f"a run file carrying {key} must be refused"
+        assert (
+            f"'{key}' is not read by any configured module" in output
+        ), f"the refusal must name {key}:\n{output[-1500:]}"
+
+
+def main():
+    """Run this file's tests via the shared framework runner."""
+    try:
+        return run_test_suite(
+            [
+                test_module_left_out_with_key_kept_is_refused,
+                test_module_and_key_removed_starts,
+                test_reionization_removed_without_its_redshifts_is_refused,
+                test_switch_zero_refusal_names_the_removal,
+                test_parameter_of_a_refused_mode_is_refused,
+            ],
+            "sage26 Physics Switch Refusals (test_integration_sage26_switch_refusals.py)",
+        )
+    finally:
+        for temp_dir in TEMP_DIRS:
+            shutil.rmtree(temp_dir, ignore_errors=True)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
