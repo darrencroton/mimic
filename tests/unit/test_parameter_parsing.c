@@ -409,19 +409,62 @@ static int write_output_chunking_fixture(char *path, size_t path_size, const cha
 }
 
 /**
+ * @brief   Copy the compiled simulation package's snapshot list path into @p path.
+ *
+ * Reads input.snapshot_list_file from simulations/<MIMIC_COMPILED_SIMULATION>/
+ * simulation_info.yaml, the list a test build's per-snapshot properties are sized
+ * from, so a run file that names it is never longer than the compiled length.
+ *
+ * @return  0 on success, -1 if the file cannot be read or declares no list
+ */
+static int compiled_snapshot_list_path(char *path, size_t path_size) {
+  char info_path[MAX_STRING_LEN];
+  char line[1024];
+  const char *key = "snapshot_list_file:";
+  int found = -1;
+
+  snprintf(info_path, sizeof(info_path), "simulations/%s/simulation_info.yaml",
+           MIMIC_COMPILED_SIMULATION);
+  FILE *fp = fopen(info_path, "r");
+  if (fp == NULL) {
+    return -1;
+  }
+  while (found != 0 && fgets(line, sizeof(line), fp) != NULL) {
+    const char *cursor = line;
+    while (*cursor == ' ' || *cursor == '\t') {
+      cursor++;
+    }
+    if (strncmp(cursor, key, strlen(key)) != 0) {
+      continue;
+    }
+    cursor += strlen(key);
+    while (*cursor == ' ' || *cursor == '\t') {
+      cursor++;
+    }
+    size_t len = strcspn(cursor, " \t\r\n#");
+    if (len > 0 && len < path_size) {
+      snprintf(path, path_size, "%.*s", (int)len, cursor);
+      found = 0;
+    }
+  }
+  fclose(fp);
+  return found;
+}
+
+/**
  * @brief   Write a fixture that splices a fixed simulation config into the run file.
  *
- * The substituted simulation config always points at mini-millennium's 64-entry
- * a_list (valid output.snapshot_list range [0, 63]), regardless of which package
- * is selected. The source run file is the generated core test input, whose
- * output.snapshot_list is inherited from the selected package's own a_list count
- * (e.g. `[49]` for a 50-horizontal package, `[63]` for a 64-snapshot one) — kept
- * as-is it can exceed the substituted config's valid range and hit the
- * output.snapshot_list FATAL. The copy therefore drops the inherited
- * snapshot_list and writes an explicit one within range; it also drops any
- * inherited tree_type/tree_name (the run file does not carry these today, since
- * they come from the simulation config being replaced, but dropping them keeps
- * the fixture self-consistent if that ever changes).
+ * The substituted simulation config points at the compiled package's own
+ * snapshot list (compiled_snapshot_list_path()), since a test build refuses at
+ * start-up a list longer than its per-snapshot properties; its other input keys
+ * are fixed mini-millennium values, which this test does not read. The source
+ * run file is the generated core test input, whose output.snapshot_list is
+ * inherited from the selected package's own a_list count. The copy drops the
+ * inherited snapshot_list and writes [0], which is within range for any
+ * non-empty list; it also drops any inherited tree_type/tree_name (the run file
+ * does not carry these today, since they come from the simulation config being
+ * replaced, but dropping them keeps the fixture self-consistent if that ever
+ * changes).
  *
  * output.target_file_size_mb is set to 5000 MB rather than 4096 MB so the
  * "simulation default" case is distinguishable from MIMIC_DEFAULT_TARGET_FILE_SIZE
@@ -438,7 +481,11 @@ static int write_simulation_output_fixture(char *run_path, size_t run_path_size,
   int injected_run_override = 0;
   int injected_snapshot_list = 0;
   int skipping_output_snapshot_list = 0;
+  char snapshot_list_path[MAX_STRING_LEN];
 
+  if (compiled_snapshot_list_path(snapshot_list_path, sizeof(snapshot_list_path)) != 0) {
+    return -1;
+  }
   if (mkdir("archive", 0777) != 0 && errno != EEXIST) {
     return -1;
   }
@@ -452,31 +499,33 @@ static int write_simulation_output_fixture(char *run_path, size_t run_path_size,
   if (dst == NULL) {
     return -1;
   }
-  fprintf(dst, "input:\n"
-               "  first_file: 0\n"
-               "  last_file: 0\n"
-               "  tree_name: trees_063\n"
-               "  tree_type: lhalo_binary\n"
-               "  simulation_dir: simulations/mini-millennium/snapshots\n"
-               "  snapshot_list_file: simulations/mini-millennium/mini-millennium.a_list\n"
-               "\n"
-               "output:\n"
-               "  target_file_size_mb: 5000\n"
-               "  forests_per_file: 2468\n"
-               "\n"
-               "simulation:\n"
-               "  cosmology:\n"
-               "    omega_matter: 0.25\n"
-               "    omega_lambda: 0.75\n"
-               "    hubble_h: 0.73\n"
-               "  box_size:\n"
-               "    value: 62.5\n"
-               "    units: Mpc/h\n"
-               "    h_convention: carried\n"
-               "  particle_mass:\n"
-               "    value: 0.0860657\n"
-               "    units: 1e10 Msun/h\n"
-               "    h_convention: carried\n");
+  fprintf(dst,
+          "input:\n"
+          "  first_file: 0\n"
+          "  last_file: 0\n"
+          "  tree_name: trees_063\n"
+          "  tree_type: lhalo_binary\n"
+          "  simulation_dir: simulations/mini-millennium/snapshots\n"
+          "  snapshot_list_file: %s\n"
+          "\n"
+          "output:\n"
+          "  target_file_size_mb: 5000\n"
+          "  forests_per_file: 2468\n"
+          "\n"
+          "simulation:\n"
+          "  cosmology:\n"
+          "    omega_matter: 0.25\n"
+          "    omega_lambda: 0.75\n"
+          "    hubble_h: 0.73\n"
+          "  box_size:\n"
+          "    value: 62.5\n"
+          "    units: Mpc/h\n"
+          "    h_convention: carried\n"
+          "  particle_mass:\n"
+          "    value: 0.0860657\n"
+          "    units: 1e10 Msun/h\n"
+          "    h_convention: carried\n",
+          snapshot_list_path);
   fclose(dst);
 
   snprintf(run_path, run_path_size, "archive/test-fixtures/test_run_simulation_output_%s.yaml",
@@ -521,10 +570,9 @@ static int write_simulation_output_fixture(char *run_path, size_t run_path_size,
     fputs(line, dst);
 
     if (!injected_snapshot_list && is_output_section_header(line)) {
-      /* The substituted simulation config's a_list has 64 entries (valid
-         range [0, 63]); 63 is always in range regardless of which package's
-         own a_list count was inherited above. */
-      fputs("  snapshot_list:\n  - 63\n", dst);
+      /* Snapshot 0 is in range for the compiled package's own list, whatever
+         its length. */
+      fputs("  snapshot_list:\n  - 0\n", dst);
       injected_snapshot_list = 1;
     }
     if (include_run_override && !injected_run_override && is_output_section_header(line)) {

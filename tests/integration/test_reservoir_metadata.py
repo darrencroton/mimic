@@ -516,17 +516,25 @@ def _scientific_check_zeros():
 
 
 def _check_fixture_output(output_dir, files, loader):
-    """Assert the fixture fields are last in the schema and zero, in range and zero-exempt."""
+    """Assert the fixture fields are last in the schema and the records, and the seven
+    reservoir fields among them are zero, in range and zero-exempt.
+
+    The fixture output fields are every test-fixture property written to output, in
+    declaration order: the seven RateFixture* reservoir fields, then the per-snapshot array
+    TestFixtureHistory. Together they follow every model property.
+    """
+    fixture_names = fixture_output_field_names()
+    reservoir_names = tuple(name for name in fixture_names if name.startswith("RateFixture"))
     assert (
-        fixture_output_field_names() == FIXTURE_FIELDS
-    ), f"harness fixture names {fixture_output_field_names()} differ from {FIXTURE_FIELDS}"
+        reservoir_names == FIXTURE_FIELDS
+    ), f"harness RateFixture names {reservoir_names} differ from {FIXTURE_FIELDS}"
 
     schema = json.loads((output_dir / "metadata" / "output_schema.json").read_text())
-    tail = schema["fields"][-len(FIXTURE_FIELDS) :]
+    tail = schema["fields"][-len(fixture_names) :]
     assert (
-        tuple(field["name"] for field in tail) == FIXTURE_FIELDS
+        tuple(field["name"] for field in tail) == fixture_names
     ), f"the schema's last fields are {[field['name'] for field in tail]}"
-    for field in tail:
+    for field in (field for field in tail if field["name"] in FIXTURE_FIELDS):
         assert field["c_type"] == "double", f"{field['name']}: c_type {field['c_type']}"
         assert field["units"] == "1e10 Msun/h", f"{field['name']}: units {field['units']}"
         assert field["description"].startswith(
@@ -548,8 +556,8 @@ def _check_fixture_output(output_dir, files, loader):
     for path in files:
         halos, _metadata = loader(path)
         assert (
-            halos.dtype.names[-len(FIXTURE_FIELDS) :] == FIXTURE_FIELDS
-        ), f"{path.name}: last fields {halos.dtype.names[-len(FIXTURE_FIELDS):]}"
+            halos.dtype.names[-len(fixture_names) :] == fixture_names
+        ), f"{path.name}: last fields {halos.dtype.names[-len(fixture_names):]}"
         rows += len(halos)
         for name in FIXTURE_FIELDS:
             values = halos[name]
@@ -571,11 +579,15 @@ def _check_fixture_output(output_dir, files, loader):
         flagged = sorted(set(zeros) & set(FIXTURE_FIELDS))
         assert not flagged, f"{path.name}: core zero-value check flags {flagged}"
     assert rows > 0, f"no rows in {output_dir}: the checks above saw nothing"
-    print(f"  {len(files)} file(s), {rows} rows: the seven fixture fields are last, 0 and in range")
+    print(
+        f"  {len(files)} file(s), {rows} rows: the {len(fixture_names)} fixture fields are last; "
+        f"the seven reservoir fields are 0 and in range"
+    )
 
 
 def test_fixture_fields_in_binary_output():
-    """Binary output of an empty pipeline carries the seven fixture fields, all zero."""
+    """Binary output of an empty pipeline carries the fixture fields last, the seven reservoir
+    fields all zero."""
     _require_test_build()
     not_applicable_if_selected_package_is_horizontal("binary galaxy output")
     run = RUNS.run("reservoir_fixture_binary", output_format="binary")
@@ -585,7 +597,8 @@ def test_fixture_fields_in_binary_output():
 
 
 def test_fixture_fields_in_hdf5_output():
-    """HDF5 output of an empty pipeline carries the seven fixture fields, all zero."""
+    """HDF5 output of an empty pipeline carries the fixture fields last, the seven reservoir
+    fields all zero."""
     _require_test_build()
     run = RUNS.run("reservoir_fixture_hdf5", output_format="hdf5")
     if run.returncode != 0:

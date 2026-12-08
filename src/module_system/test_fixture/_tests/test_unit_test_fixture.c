@@ -18,6 +18,11 @@
  *   tests/unit/test_record_creation.c)
  * - The optional TestFixtureCreatedContent parameter: absent, zero and positive are accepted,
  *   negative and non-finite refused
+ * - The optional TestFixtureWriteHistory parameter: absent, 0 and 1 are accepted, any other
+ *   value refused; with 1 the FoF callback writes s + 1 into element s of TestFixtureHistory on
+ *   every Type 0 row and nowhere else, idempotently, and refuses a snapshot outside the array;
+ *   absent, and in the snapshot callback, the array is not written (the created-record write is
+ *   exercised through a real run by tests/integration/test_snapshot_array_properties.py)
  * - No memory leaks
  */
 
@@ -40,6 +45,9 @@
 /* Snapshot-family callback of this dual-mode fixture (test_fixture.c) */
 extern int test_fixture_process_snapshot(const struct SnapshotContext *ctx,
                                          const struct Halo *halos, int64_t count);
+
+/* FoF-family callback of the same fixture (test_fixture.c) */
+extern int test_fixture_process(struct ModuleContext *ctx, struct Halo *halos, int ngal);
 
 /* Test statistics (required for TEST_RUN macro) */
 static int passed = 0;
@@ -345,6 +353,158 @@ int test_created_content_parameter_is_validated(void) {
   return TEST_PASS;
 }
 
+/* Test fixture: initialise test_fixture in pre_timestep with TestFixtureWriteHistory set to
+ * @p value (NULL leaves it absent); returns module_system_init()'s result */
+static int init_with_write_history(const char *value) {
+  reset_config();
+  init_memory_system(0);
+  ensure_modules_registered();
+  set_test_fixture_params(0.5, 0);
+  if (value != NULL) {
+    const int idx = MimicConfig.NumModelParams++;
+    strcpy(MimicConfig.ModelParams[idx].param_name, "TestFixtureWriteHistory");
+    snprintf(MimicConfig.ModelParams[idx].value, MAX_STRING_LEN, "%s", value);
+  }
+  test_pre_timestep_add("test_fixture", PROCESSING_MODE_FULL_HALO);
+  MimicConfig.SubSteps = 1;
+  return module_system_init();
+}
+
+/* Number of elements of @p history that differ from 0 */
+static int nonzero_elements(const float *history) {
+  int n = 0;
+  for (int k = 0; k < MIMIC_SNAPSHOT_ARRAY_LENGTH; k++) {
+    n += history[k] != 0.0f;
+  }
+  return n;
+}
+
+/**
+ * @test    test_write_history_parameter_is_validated
+ * @brief   TestFixtureWriteHistory may be absent; when present it must be 0 or 1
+ *
+ * Expected: init succeeds without the parameter and with 0 or 1, and fails with 2 and -1
+ */
+int test_write_history_parameter_is_validated(void) {
+  const char *values[] = {NULL, "0", "1", "2", "-1"};
+  const int expected[] = {0, 0, 0, -1, -1};
+
+  for (int v = 0; v < 5; v++) {
+    /* ===== EXECUTE ===== */
+    const int result = init_with_write_history(values[v]);
+
+    /* ===== VALIDATE ===== */
+    TEST_ASSERT_EQUAL(result, expected[v], "init accepts an absent value, 0 or 1 only");
+
+    /* ===== CLEANUP ===== */
+    module_system_cleanup();
+    check_memory_leaks();
+  }
+
+  return TEST_PASS;
+}
+
+/**
+ * @test    test_history_written_on_type0_rows
+ * @brief   With TestFixtureWriteHistory = 1 the FoF callback writes s + 1 into element s of
+ *          every Type 0 row only, the same value on a repeated call, and refuses a snapshot
+ *          outside the array; the snapshot callback leaves the array alone
+ *
+ * Expected: the Type 0 row holds exactly one non-zero element, s + 1 at s, after two calls;
+ * the Type 1 row holds none; snapshot MIMIC_SNAPSHOT_ARRAY_LENGTH and -1 return -1 and write
+ * nothing
+ */
+int test_history_written_on_type0_rows(void) {
+  /* ===== SETUP ===== */
+  TEST_ASSERT(init_with_write_history("1") == 0, "init with TestFixtureWriteHistory = 1");
+
+  struct Halo halos[2];
+  struct GalaxyData galaxies[2];
+  memset(halos, 0, sizeof(halos));
+  memset(galaxies, 0, sizeof(galaxies));
+  halos[0].Type = 0;
+  halos[1].Type = 1;
+  halos[0].galaxy = &galaxies[0];
+  halos[1].galaxy = &galaxies[1];
+  const int s = MIMIC_SNAPSHOT_ARRAY_LENGTH - 1;
+  struct ModuleContext ctx;
+  memset(&ctx, 0, sizeof(ctx));
+  ctx.snapshot_number = s;
+  ctx.num_substeps = 1;
+  ctx.params = &MimicConfig;
+
+  /* ===== EXECUTE ===== */
+  const int first = test_fixture_process(&ctx, halos, 2);
+  const int second = test_fixture_process(&ctx, halos, 2);
+
+  /* ===== VALIDATE ===== */
+  TEST_ASSERT(first == 0 && second == 0, "FoF callback should succeed");
+  TEST_ASSERT(galaxies[0].TestFixtureHistory[s] == (float)(s + 1),
+              "Type 0 row holds s + 1 at element s");
+  TEST_ASSERT_EQUAL(nonzero_elements(galaxies[0].TestFixtureHistory), 1,
+                    "Type 0 row holds no other non-zero element");
+  TEST_ASSERT_EQUAL(nonzero_elements(galaxies[1].TestFixtureHistory), 0,
+                    "Type 1 row is not written");
+
+  /* A snapshot outside [0, MIMIC_SNAPSHOT_ARRAY_LENGTH) is refused before any write */
+  memset(galaxies, 0, sizeof(galaxies));
+  ctx.snapshot_number = MIMIC_SNAPSHOT_ARRAY_LENGTH;
+  TEST_ASSERT_EQUAL(test_fixture_process(&ctx, halos, 2), -1, "snapshot past the array refused");
+  ctx.snapshot_number = -1;
+  TEST_ASSERT_EQUAL(test_fixture_process(&ctx, halos, 2), -1, "negative snapshot refused");
+  TEST_ASSERT_EQUAL(nonzero_elements(galaxies[0].TestFixtureHistory), 0,
+                    "a refused call writes nothing");
+
+  /* The snapshot callback writes TestDummyProperty only */
+  struct SnapshotContext snap_ctx = {
+      .snapshot_number = 0, .redshift = 0.5, .time = 1.0, .params = &MimicConfig};
+  TEST_ASSERT(test_fixture_process_snapshot(&snap_ctx, halos, 2) == 0, "snapshot callback");
+  TEST_ASSERT_EQUAL(nonzero_elements(galaxies[0].TestFixtureHistory), 0,
+                    "the snapshot callback does not write the array");
+
+  /* ===== CLEANUP ===== */
+  module_system_cleanup();
+  check_memory_leaks();
+
+  return TEST_PASS;
+}
+
+/**
+ * @test    test_history_not_written_by_default
+ * @brief   Without TestFixtureWriteHistory the FoF callback leaves every element at 0
+ *
+ * Expected: a Type 0 row's TestFixtureHistory is all zero after a call at snapshot 0
+ */
+int test_history_not_written_by_default(void) {
+  /* ===== SETUP ===== */
+  TEST_ASSERT(init_with_write_history(NULL) == 0, "init without TestFixtureWriteHistory");
+
+  struct Halo halo;
+  struct GalaxyData galaxy;
+  memset(&halo, 0, sizeof(halo));
+  memset(&galaxy, 0, sizeof(galaxy));
+  halo.Type = 0;
+  halo.galaxy = &galaxy;
+  struct ModuleContext ctx;
+  memset(&ctx, 0, sizeof(ctx));
+  ctx.num_substeps = 1;
+  ctx.params = &MimicConfig;
+
+  /* ===== EXECUTE ===== */
+  const int result = test_fixture_process(&ctx, &halo, 1);
+
+  /* ===== VALIDATE ===== */
+  TEST_ASSERT(result == 0, "FoF callback should succeed");
+  TEST_ASSERT(galaxy.TestDummyProperty == 0.5f, "the callback ran on the Type 0 row");
+  TEST_ASSERT_EQUAL(nonzero_elements(galaxy.TestFixtureHistory), 0, "array left at 0");
+
+  /* ===== CLEANUP ===== */
+  module_system_cleanup();
+  check_memory_leaks();
+
+  return TEST_PASS;
+}
+
 /**
  * @brief   Main test runner
  */
@@ -364,6 +524,9 @@ int main(void) {
   TEST_RUN(test_snapshot_callback);
   TEST_RUN(test_create_records_parameter_is_optional);
   TEST_RUN(test_created_content_parameter_is_validated);
+  TEST_RUN(test_write_history_parameter_is_validated);
+  TEST_RUN(test_history_written_on_type0_rows);
+  TEST_RUN(test_history_not_written_by_default);
 
   /* Print summary */
   TEST_SUMMARY();

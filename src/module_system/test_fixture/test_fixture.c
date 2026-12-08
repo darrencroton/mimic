@@ -24,6 +24,12 @@
  * record holds no fixture content), which is a discrete change to the conserved
  * total rate_fixture_mass and is declared as such in module_info.yaml.
  *
+ * With the optional TestFixtureWriteHistory parameter set to 1, the FoF
+ * callback also writes the per-snapshot array TestFixtureHistory: s + 1 into
+ * element s of every Type 0 row it visits at snapshot s, and -(s + 1) into
+ * element s of every record it creates there. Absent or 0, the array keeps its
+ * initial value of 0 in every element.
+ *
  * Vision Principle #1: Physics-Agnostic Core Infrastructure
  * - Infrastructure tests MUST use this fixture, not production modules
  * - This prevents production module changes from breaking infrastructure tests
@@ -73,6 +79,15 @@ static int CREATE_RECORDS = 0;
  * the parameter existed is unchanged.
  */
 static double CREATED_CONTENT = 0.0;
+
+/**
+ * @brief   Whether the FoF callback writes TestFixtureHistory
+ *
+ * Read from the optional TestFixtureWriteHistory parameter; absent or 0 writes
+ * nothing, so every configuration written before the parameter existed is
+ * unchanged, and 1 writes. Any other value fails init().
+ */
+static int WRITE_HISTORY = 0;
 
 /**
  * @brief   Execution counter for tracking module calls
@@ -135,12 +150,25 @@ int test_fixture_init(void) {
     }
   }
 
+  WRITE_HISTORY = 0;
+  if (model_has_param("TestFixtureWriteHistory")) {
+    if (model_get_int("TestFixtureWriteHistory", &WRITE_HISTORY) != 0) {
+      ERROR_LOG("Failed to read TestFixtureWriteHistory from model_parameters");
+      return -1;
+    }
+    if (WRITE_HISTORY != 0 && WRITE_HISTORY != 1) {
+      ERROR_LOG("TestFixtureWriteHistory = %d must be 0 or 1", WRITE_HISTORY);
+      return -1;
+    }
+  }
+
   INFO_LOG("Test fixture module initialized");
   INFO_LOG("  ⚠️  WARNING: Testing infrastructure only - NOT FOR PRODUCTION");
   INFO_LOG("  DummyParameter = %.3f", DUMMY_PARAMETER);
   INFO_LOG("  EnableLogging = %d", ENABLE_LOGGING);
   INFO_LOG("  CreateRecords = %d", CREATE_RECORDS);
   INFO_LOG("  CreatedContent = %.3f", CREATED_CONTENT);
+  INFO_LOG("  WriteHistory = %d", WRITE_HISTORY);
 
   return 0;
 }
@@ -157,6 +185,14 @@ int test_fixture_init(void) {
  *   (zero unless TestFixtureCreatedContent is set), and logs one
  *   TEST_FIXTURE_CREATE line per host (regardless of EnableLogging). Only rows
  *   present when the call began are hosts.
+ * - When WRITE_HISTORY is 1, writes s + 1 into element s of TestFixtureHistory
+ *   on every Type 0 row, before creating any record for it, and -(s + 1) into
+ *   element s of every record it creates, where s is ctx->snapshot_number. The
+ *   row's write is idempotent, so a call per substep writes the same value. A
+ *   created record starts from init_galaxy_defaults() (all elements 0) and is a
+ *   Type 2 orphan this callback never visits again, so its one non-zero element
+ *   stays as written and is inherited with the record. A snapshot outside
+ *   [0, MIMIC_SNAPSHOT_ARRAY_LENGTH) fails the call.
  *
  * This validates the module system can execute modules and access properties.
  *
@@ -169,7 +205,8 @@ int test_fixture_init(void) {
  * @param   ctx     Module execution context (provides redshift, time, params)
  * @param   halos   Array of halos in the FOF group (the FoF workspace)
  * @param   ngal    Number of halos in the array
- * @return  0 on success, -1 on error (including a refused creation)
+ * @return  0 on success, -1 on error (including a refused creation and a
+ *          snapshot outside TestFixtureHistory when WRITE_HISTORY is 1)
  */
 int test_fixture_process(struct ModuleContext *ctx, struct Halo *halos, int ngal) {
   if (halos == NULL || ngal <= 0) {
@@ -177,6 +214,13 @@ int test_fixture_process(struct ModuleContext *ctx, struct Halo *halos, int ngal
   }
 
   execution_count++;
+
+  const int snapshot = ctx->snapshot_number;
+  if (WRITE_HISTORY && (snapshot < 0 || snapshot >= MIMIC_SNAPSHOT_ARRAY_LENGTH)) {
+    ERROR_LOG("test_fixture: snapshot %d is outside TestFixtureHistory's %d elements", snapshot,
+              MIMIC_SNAPSHOT_ARRAY_LENGTH);
+    return -1;
+  }
 
   if (ENABLE_LOGGING) {
     // Log detailed execution information for test validation
@@ -209,6 +253,10 @@ int test_fixture_process(struct ModuleContext *ctx, struct Halo *halos, int ngal
       DEBUG_LOG("  Halo %d: Set TestDummyProperty = %.3f", i, DUMMY_PARAMETER);
     }
 
+    if (WRITE_HISTORY) {
+      halos[i].galaxy->TestFixtureHistory[snapshot] = (float)(snapshot + 1);
+    }
+
     for (int n = 0; n < CREATE_RECORDS; n++) {
       struct Halo *created = NULL;
       if (module_create_record(ctx, i, &created) < 0) {
@@ -219,6 +267,9 @@ int test_fixture_process(struct ModuleContext *ctx, struct Halo *halos, int ngal
       created->galaxy->TestDummyProperty = (float)DUMMY_PARAMETER;
       created->galaxy->RateFixtureHot = CREATED_CONTENT;
       created->galaxy->RateFixtureCold = CREATED_CONTENT;
+      if (WRITE_HISTORY) {
+        created->galaxy->TestFixtureHistory[snapshot] = -(float)(snapshot + 1);
+      }
     }
     if (CREATE_RECORDS > 0) {
       INFO_LOG("TEST_FIXTURE_CREATE: host=%lld created=%d", halos[i].UniqueGalaxyID,

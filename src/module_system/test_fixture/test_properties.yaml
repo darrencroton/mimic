@@ -17,6 +17,12 @@
 # in the total rate_fixture_tracer, and one observer. They are written to output
 # so the standard comparators and range checks see them; a pipeline that does
 # not touch them writes 0, which every range and sentinel list here admits.
+#
+# TestFixtureHistory is the per-snapshot array fixture: one float per snapshot of
+# the compiled simulation's snapshot list, written to output, so every test build
+# of every package declares a per-snapshot property and compiles the start-up
+# guard on the run's snapshot list. test_fixture writes it only when its
+# TestFixtureWriteHistory parameter is 1; otherwise every element stays 0.
 
 galaxy_properties:
 
@@ -114,3 +120,12 @@ galaxy_properties:
     range: [0.0, 100000.0]
     sentinels: [0.0]  # A row the rate fixture has not reached holds none
     reservoir: {kind: observer}
+
+  - name: TestFixtureHistory
+    type: float_per_snapshot
+    units: dimensionless
+    description: Per-snapshot array fixture, written only with TestFixtureWriteHistory = 1 (TEST BUILDS ONLY)
+    output: true
+    init_source: default
+    init_value: 0.0
+    output_source: galaxy_property

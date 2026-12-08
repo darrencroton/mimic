@@ -100,6 +100,37 @@ void set_units(void) {
 }
 
 /**
+ * @brief   Decides whether a run's snapshot list is longer than the per-snapshot arrays
+ *
+ * A per-snapshot galaxy property holds one element per entry of the compiled
+ * simulation's snapshot list, so a run whose list has more entries would index
+ * past the end of every such array. A shorter list is accepted: the elements past
+ * the run's last snapshot keep their initial value.
+ *
+ * @param   snapshot_count   Entries in the run's snapshot list
+ * @param   array_length     Elements of each per-snapshot property (MIMIC_SNAPSHOT_ARRAY_LENGTH)
+ * @param   list_path        The run's snapshot list, for the message
+ * @param   message          Receives the refusal, naming both counts and the path
+ * @param   message_size     Size of @p message in bytes
+ * @return  Non-zero when the list is longer than the arrays (the run is refused), else 0
+ */
+int snapshot_list_exceeds_array_length(int snapshot_count, int array_length, const char *list_path,
+                                       char *message, size_t message_size) {
+  if (snapshot_count <= array_length) {
+    return 0;
+  }
+  if (message != NULL && message_size > 0) {
+    snprintf(message, message_size,
+             "Snapshot list '%s' has %d entries, more than the %d elements of this build's "
+             "per-snapshot galaxy properties (MIMIC_SNAPSHOT_ARRAY_LENGTH, the entries of the "
+             "compiled simulation's snapshot list); use a list of at most %d entries or build for "
+             "a simulation package whose list is as long",
+             list_path, snapshot_count, array_length, array_length);
+  }
+  return 1;
+}
+
+/**
  * @brief   Reads the list of snapshot scale factors from a file
  *
  * This function loads the list of snapshot scale factors (a) from the
@@ -109,7 +140,9 @@ void set_units(void) {
  * 2. Stores it in the MimicConfig.AA array
  * 3. Counts the total number of snapshots
  *
- * If the file cannot be read, the function terminates with a fatal error.
+ * If the file cannot be read, the function terminates with a fatal error. In a
+ * build that declares per-snapshot galaxy properties (MIMIC_SNAPSHOT_ARRAY_LENGTH is
+ * defined), a list with more entries than their length is refused the same way.
  */
 void read_snap_list(void) {
   FILE *fd;
@@ -175,6 +208,16 @@ void read_snap_list(void) {
   if (MimicConfig.Snaplistlen == 0) {
     FATAL_ERROR("Snapshot scale-factor list '%s' is empty", fname);
   }
+
+#ifdef MIMIC_SNAPSHOT_ARRAY_LENGTH
+  {
+    char refusal[2 * MAX_STRING_LEN];
+    if (snapshot_list_exceeds_array_length(MimicConfig.Snaplistlen, MIMIC_SNAPSHOT_ARRAY_LENGTH,
+                                           fname, refusal, sizeof(refusal))) {
+      FATAL_ERROR("%s", refusal);
+    }
+  }
+#endif
 
   MimicConfig.LastSnapshotNr = MimicConfig.Snaplistlen - 1;
   MimicConfig.MAXSNAPS = MimicConfig.Snaplistlen;

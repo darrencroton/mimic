@@ -51,6 +51,7 @@ module:
       - TestDummyProperty
       - RateFixtureHot
       - RateFixtureCold
+      - TestFixtureHistory
 
     # All parameters read by this module
     parameters:
@@ -58,6 +59,7 @@ module:
       - TestFixtureEnableLogging
       - TestFixtureCreateRecords  # optional: absent means 0 (no record creation)
       - TestFixtureCreatedContent  # optional: absent means 0 (created records hold no content)
+      - TestFixtureWriteHistory  # optional: absent means 0 (TestFixtureHistory is not written)
 
   # ===========================================================================
   # Tests
