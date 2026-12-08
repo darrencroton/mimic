@@ -970,13 +970,14 @@ def attach_output_conversions(
 # ==============================================================================
 
 
-def compute_yaml_hash(snapshot_array: Optional[SnapshotArrayLength] = None) -> str:
+def compute_yaml_hash(snapshot_array: Optional[SnapshotArrayLength]) -> str:
     """Compute MD5 hash of property-generation inputs for validation.
 
     Args:
         snapshot_array: The build's resolved per-snapshot length, or None when it
             declares no per-snapshot property. When given, its terms
-            (snapshot_arrays.update_source_hash) follow the property files.
+            (snapshot_arrays.update_source_hash) follow the property files. It has
+            no default, so no caller gets the no-array hash by leaving it out.
     """
     md5 = hashlib.md5()
 

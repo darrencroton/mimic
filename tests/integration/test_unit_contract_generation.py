@@ -647,8 +647,9 @@ def _c_block(code, opening):
 
 
 def test_per_snapshot_property_emits_every_artefact():
-    # One table row per base type. Every emission the design lists is pinned to
-    # its text, so dropping or changing any of them fails the row that names it.
+    # One table row per base type. Every artefact generated for a per-snapshot
+    # property is pinned to its text, so dropping or changing any of them fails the
+    # row that names it.
     for case in _PER_SNAPSHOT_CASES:
         row = case["type"]
         files = _generate_all(
@@ -817,8 +818,8 @@ def _expect_refusal(expected_fragments, row, call, *args):
 
 
 def test_per_snapshot_refused_keys_and_values_are_named():
-    # Each row adds one key or value the design refuses; the refusal names the
-    # property and the key.
+    # Each row adds one key or value a per-snapshot property may not declare; the
+    # refusal names the property and the key.
     rows = [
         ({"init_repeat": True}, "'init_repeat'"),
         ({"init_repeat": False}, "'init_repeat'"),
@@ -1116,42 +1117,35 @@ def _base_md5(paths, generator_path):
 
 
 def test_snapshot_list_length_joins_the_hash_of_both_scripts():
-    # With a per-snapshot property declared, a list of another length changes the
-    # hash of both scripts, and re-reading the same list gives the same hash.
+    # With a per-snapshot property declared, rewriting one snapshot list (same path)
+    # with another number of entries changes the hash of both scripts, so the change
+    # comes from the length term alone; re-reading the list unchanged, or rewriting it
+    # with other values but the same number of entries, gives the same hash.
     with tempfile.TemporaryDirectory(prefix="mimic_snap_hash_") as tmp:
         tmp_path = Path(tmp)
         galaxy_file = _write_galaxy_file(tmp_path / "model_properties.yaml", "float_per_snapshot")
-        long_root = _write_simulation(
-            tmp_path / "long", tmp_path / "long.a_list", _scale_factors(64)
+        list_path = tmp_path / "simulation.a_list"
+        root = _write_simulation(tmp_path / "sim", list_path, _scale_factors(64))
+        first = snapshot_arrays.resolve_for_build([galaxy_file], root)
+        reread = snapshot_arrays.resolve_for_build([galaxy_file], root)
+        _write_simulation(
+            tmp_path / "sim", list_path, "".join(f"{(i + 1) / 70:.6f}\n" for i in range(64))
         )
-        short_root = _write_simulation(
-            tmp_path / "short", tmp_path / "short.a_list", _scale_factors(50)
-        )
-        long_array = snapshot_arrays.resolve_for_build([galaxy_file], long_root)
-        short_array = snapshot_arrays.resolve_for_build([galaxy_file], short_root)
-        assert (long_array.length, short_array.length) == (64, 50)
+        same_count = snapshot_arrays.resolve_for_build([galaxy_file], root)
+        _write_simulation(tmp_path / "sim", list_path, _scale_factors(65))
+        longer = snapshot_arrays.resolve_for_build([galaxy_file], root)
+        assert (first.length, same_count.length, longer.length) == (64, 64, 65)
+        assert first.snapshot_list == longer.snapshot_list == list_path
 
         for label, compute in (
             ("generate_properties", generate_properties.compute_yaml_hash),
             ("check_generated", check_generated.compute_property_yaml_hash),
         ):
-            long_hash = compute(long_array)
-            assert compute(short_array) != long_hash, label
-            assert compute(snapshot_arrays.resolve_for_build([galaxy_file], long_root)) == (
-                long_hash
-            ), label
-            assert compute(None) != long_hash, label
-
-        # Same count from a list with other values: the length, not the bytes, is hashed.
-        same_count_root = _write_simulation(
-            tmp_path / "long",
-            tmp_path / "long.a_list",
-            "".join(f"{(i + 1) / 70:.6f}\n" for i in range(64)),
-        )
-        same_count = snapshot_arrays.resolve_for_build([galaxy_file], same_count_root)
-        assert generate_properties.compute_yaml_hash(same_count) == (
-            generate_properties.compute_yaml_hash(long_array)
-        )
+            first_hash = compute(first)
+            assert compute(longer) != first_hash, f"{label}: a 65-entry list must change the hash"
+            assert compute(reread) == first_hash, f"{label}: re-reading the list must not"
+            assert compute(same_count) == first_hash, f"{label}: other values, same count"
+            assert compute(None) != first_hash, f"{label}: no array declared"
 
 
 def test_hash_terms_are_the_base_terms_when_no_array_is_declared():

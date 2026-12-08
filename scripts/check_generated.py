@@ -90,12 +90,13 @@ def property_snapshot_array() -> Optional[SnapshotArrayLength]:
     return resolve_for_build(GALAXY_PROPERTY_YAML_FILES, simulation_root())
 
 
-def compute_property_yaml_hash(snapshot_array: Optional[SnapshotArrayLength] = None) -> str:
+def compute_property_yaml_hash(snapshot_array: Optional[SnapshotArrayLength]) -> str:
     """Compute MD5 hash of property-generation inputs (same logic as generator).
 
     Args:
         snapshot_array: The resolved per-snapshot length, from
-            property_snapshot_array(); None adds no per-snapshot term.
+            property_snapshot_array(); None adds no per-snapshot term. It has
+            no default, so no caller gets the no-array hash by leaving it out.
     """
     md5 = hashlib.md5()
 
