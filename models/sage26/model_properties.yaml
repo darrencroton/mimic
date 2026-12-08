@@ -249,6 +249,32 @@ galaxy_properties:
     range: [0.0, 1.0]  # Typically << galaxy mass
     sentinels: [0.0]  # Zero if no quasar-mode accretion
 
+  - name: RadioModeBHaccretionMass
+    type: float
+    units: 1e10 Msun/h
+    description: Black hole mass accreted in radio mode from the hot gas since the previous snapshot, after the cap that limits the heating to the cooling
+    notes: Accumulated by the hot recipe's radio-mode AGN call (shared/sage_cooling_physics.h, mimic_sage_do_agn_heating_hot), through sage26_radio_mode_heating with CGMrecipeOn 0 and sage26_regime_aware_cooling with CGMrecipeOn 1; the CGM recipe has no radio mode. The same mass BlackHoleMass gains. An output diagnostic no recipe reads. Reset for every inherited galaxy each snapshot (init_repeat).
+    output: true
+    init_source: default
+    init_value: 0.0
+    init_repeat: true  # Reset each snapshot
+    output_source: galaxy_property
+    range: [0.0, 1.0]  # Typically << galaxy mass
+    sentinels: [0.0]  # Zero if no radio-mode accretion
+
+  - name: RadioModeBHaccretionMassUncapped
+    type: float
+    units: 1e10 Msun/h
+    description: Radio-mode black hole accretion since the previous snapshot after the Eddington and hot-gas caps but before the cap that limits the heating to the cooling (the Bondi rate times RadioModeEfficiency and the substep)
+    notes: Accumulated beside RadioModeBHaccretionMass by the same call; at least as large as it, larger wherever the heating cap binds. A diagnostic no recipe reads; the black hole grows by RadioModeBHaccretionMass only. Reset for every inherited galaxy each snapshot (init_repeat).
+    output: true
+    init_source: default
+    init_value: 0.0
+    init_repeat: true  # Reset each snapshot
+    output_source: galaxy_property
+    range: [0.0, 1.0]  # Typically << galaxy mass
+    sentinels: [0.0]  # Zero if no radio-mode accretion
+
   # =============================================================================
   # ENERGY & FEEDBACK
   # =============================================================================
@@ -342,11 +368,12 @@ galaxy_properties:
   - name: Rheat
     type: float
     units: Mpc/h
-    description: Heating radius from past AGN feedback events
+    description: Heating radius from past radio-mode AGN heating of the hot gas; it only grows, and is not capped at Rvir, so it can exceed Rvir, up to the cooling radius
+    notes: Set by the hot recipe's radio-mode AGN call (the ratchet to (heating / cooling) * rcool, at most rcool); the CGM recipe neither reads nor writes it, so a CGM-regime galaxy keeps the value it has.
     output: true
     init_source: default
     init_value: 0.0
-    range: [0.0, 10.0]  # Comparable to virial radius
+    range: [0.0, 10.0]  # Up to the cooling radius, which can exceed Rvir
     sentinels: [0.0]  # Can be zero if no AGN heating has occurred
 
   - name: SupernovaOutflowRate
@@ -534,7 +561,7 @@ galaxy_properties:
     type: float
     units: 1e10 Msun/h
     description: Gas mass in the circumgalactic medium (CGM), the hot-phase reservoir of CGM-regime halos
-    notes: Filled only with CGMrecipeOn 1 (the run files' value); with CGMrecipeOn 0 nothing adds to it and it stays 0. The central's migration in sage26_prepare_infall_budget, infall, stripping, reincorporation, the supernova commits (ordinary, burst and feedback-free-burst), the quasar wind and disruption deposit into or take from it by Regime, and sage26_regime_aware_cooling cools it and, in its CGM radio-mode heating (AGNrecipeOn > 0), accretes from it onto the black hole. A merger in sage26_resolve_mergers_and_disruption moves the satellite's CGMgas and MetalsCGMgas to the target whatever either galaxy's Regime
+    notes: Filled only with CGMrecipeOn 1 (the run files' value); with CGMrecipeOn 0 nothing adds to it and it stays 0. The central's migration in sage26_prepare_infall_budget, infall, stripping, reincorporation, the supernova commits (ordinary, burst and feedback-free-burst), the quasar wind and disruption deposit into or take from it by Regime, and sage26_regime_aware_cooling cools it, with no radio-mode accretion from it. A merger in sage26_resolve_mergers_and_disruption moves the satellite's CGMgas and MetalsCGMgas to the target whatever either galaxy's Regime
     output: true
     init_source: default
     init_value: 0.0
@@ -556,9 +583,9 @@ galaxy_properties:
 
   - name: tcool
     type: float
-    units: Internal
-    description: Cooling-time diagnostic - the hot recipe's float(Rvir/Vvir) * 1e10/Hubble_h * SEC_PER_GIGAYEAR/UnitTime_in_s (not Gyr), or with CGMrecipeOn 1 the CGM recipe's time in h^2 Gyr or 0 after the CGM reset; -1 until first set
-    notes: Unit is Internal because neither path stores a time in Gyr, whatever SAGE26's labels say - the hot path stores the expression in the description and the CGM path h^2 times the cooling time in Gyr. With CGMrecipeOn 0 sage26_calculate_cooling_budget resets it to 0 on every call and then writes the hot-path value before the recipe's early returns. With CGMrecipeOn 1 sage26_regime_aware_cooling runs SAGE26's regime-aware recipe - a Regime 0 galaxy takes the CGM value when its CGM gas passes the Vvir and lambda guards, keeps its earlier value when that gas fails either guard and is reset to 0 when it has none; any other Regime takes the hot value, falling back to the CGM value or the reset only when the hot diagnostics are invalid
+    units: Gyr/h
+    description: Cooling-time diagnostic in Gyr/h - the hot recipe's halo dynamical time float(Rvir/Vvir) * UnitTime_in_s/SEC_PER_GIGAYEAR, or with CGMrecipeOn 1 the CGM recipe's cooling time with the same conversion or 0 after the CGM reset; -1 until first set
+    notes: The hot path stores h times its time in Gyr, as the label says; the CGM path's cooling time carries h^2, so its value is h^2 times the cooling time in Gyr. With CGMrecipeOn 0 sage26_calculate_cooling_budget resets it to 0 on every call and then writes the hot-path value before the recipe's early returns. With CGMrecipeOn 1 sage26_regime_aware_cooling runs SAGE26's regime-aware recipe - a Regime 0 galaxy takes the CGM value when its CGM gas passes the Vvir and lambda guards, keeps its earlier value when that gas fails either guard and is reset to 0 when it has none; any other Regime takes the hot value, falling back to the CGM value or the reset only when the hot diagnostics are invalid
     output: true
     init_source: default
     init_value: -1.0
@@ -566,9 +593,9 @@ galaxy_properties:
 
   - name: tff
     type: float
-    units: Internal
-    description: Free-fall diagnostic - the hot recipe's sqrt(2) float(Rvir/Vvir) * 1e10/Hubble_h * SEC_PER_GIGAYEAR/UnitTime_in_s (not Gyr), or with CGMrecipeOn 1 the CGM recipe's in Gyr/h, or -1 (reset, restored hot); -1 until first set
-    notes: Unit is Internal because neither path stores a time in Gyr, whatever SAGE26's labels say - the hot path stores the expression in the description and the CGM path h times the free-fall time in Gyr. With CGMrecipeOn 0 sage26_calculate_cooling_budget writes it on the hot path but, unlike tcool, does not reset it at the start of a call, so an outer-guard failure leaves it stale. With CGMrecipeOn 1 sage26_regime_aware_cooling writes the hot or CGM value, sets -1 where it resets the CGM diagnostics and ends a hot-regime galaxy whose hot call left Vvir > 0 and tcool > 0 at -1, even after CGM cooling; CGM gas that fails either CGM guard leaves it stale
+    units: Gyr/h
+    description: Free-fall diagnostic in Gyr/h - the hot recipe's sqrt(2) float(Rvir/Vvir) * UnitTime_in_s/SEC_PER_GIGAYEAR, or with CGMrecipeOn 1 the CGM recipe's free-fall time with the same conversion, or -1 (reset, restored hot); -1 until first set
+    notes: Both paths store h times the free-fall time in Gyr, as the label says. With CGMrecipeOn 0 sage26_calculate_cooling_budget writes it on the hot path but, unlike tcool, does not reset it at the start of a call, so an outer-guard failure leaves it stale. With CGMrecipeOn 1 sage26_regime_aware_cooling writes the hot or CGM value, sets -1 where it resets the CGM diagnostics and ends a hot-regime galaxy whose hot call left Vvir > 0 and tcool > 0 at -1, even after CGM cooling; CGM gas that fails either CGM guard leaves it stale
     output: true
     init_source: default
     init_value: -1.0

@@ -15,7 +15,7 @@ Test cases:
   - test_diagnostics_follow_hot_gas: tcool is positive exactly where a galaxy has hot gas and a
     virial velocity, tff is sqrt(2) tcool, and RcoolToRvir is positive there
   - test_tcool_unit_conversion_on_orphans: for Type 2 orphans (whose Rvir and Vvir never change)
-    tcool is Rvir / Vvir times SAGE26's mass-rate conversion factor
+    tcool is Rvir / Vvir converted to Gyr/h
 
 NOTE: sage26_calculate_cooling_budget requires CGMrecipeOn, set to 0 (the CGM recipe off).
 """
@@ -34,9 +34,7 @@ from framework import (
     SharedRuns,
     TestSkipped,
     check_no_memory_leaks,
-    default_run_file,
     load_binary_halos,
-    read_param_file,
     run_test_suite,
 )
 
@@ -58,14 +56,11 @@ BUDGET_CHAIN = {
 BUDGET_PARAMS = {"GlobalBaryonFraction": 0.17, "CGMrecipeOn": 0}
 
 
-# SAGE26's tcool conversion: 1e10 / Hubble_h * SEC_PER_GIGAYEAR / UnitTime_in_s with
-# SEC_PER_GIGAYEAR 3.155e16 and UnitTime_in_s 3.08568e19 (Mpc/h over km/s); a mass-rate factor
-# applied to a time, as SAGE26 does, so tcool is not a time in Gyr. Hubble_h is the selected
-# simulation's (0.73 for mini-Millennium, 0.6774 for micro-Uchuu), as the module reads it.
+# The hot recipe's tcool in Gyr/h: the code time unit, UnitTime_in_s 3.08568e19 (Mpc/h over
+# km/s, carrying 1/h), over SEC_PER_GIGAYEAR 3.155e16. It does not depend on the simulation.
 def tcool_conversion():
-    """SAGE26's tcool mass-rate factor for the selected simulation's Hubble_h."""
-    hubble_h = float(read_param_file(default_run_file())["Hubble_h"])
-    return 1.0e10 / hubble_h * 3.155e16 / 3.08568e19
+    """The factor taking the hot recipe's code-unit tcool to Gyr/h."""
+    return 3.08568e19 / 3.155e16
 
 
 def budget_chain_galaxies():
@@ -101,7 +96,7 @@ def test_diagnostics_follow_hot_gas():
 
 
 def test_tcool_unit_conversion_on_orphans():
-    """tcool is Rvir / Vvir times SAGE26's conversion factor.
+    """tcool is Rvir / Vvir converted to Gyr/h.
 
     A Type 2 orphan keeps the Rvir and Vvir its last halo had, so the output values are the ones
     the budget used. A central's or satellite's output Rvir and Vvir need not equal the values

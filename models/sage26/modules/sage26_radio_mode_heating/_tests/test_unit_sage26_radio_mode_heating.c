@@ -2,8 +2,8 @@
  * @file    test_unit_sage26_radio_mode_heating.c
  * @brief   Unit tests for sage26_radio_mode_heating module
  *
- * Validates: the classic (CGMrecipeOn 0) radio-mode AGN call and the CGMrecipeOn 1 radio AGN
- * helpers
+ * Validates: the classic (CGMrecipeOn 0) radio-mode AGN call and the CGMrecipeOn 1 saturation of
+ * the shared AGN helper
  *
  * On the default CGMrecipeOn 1 pipeline this module writes nothing (its cooling budget carries no
  * cooling mass), so these tests are the only protection of the classic path. Expected values are
@@ -17,12 +17,14 @@
  *   - test_radio_accretion_rows: a table over the Rheat suppression (partial, complete, held
  *     ratchet), the heating cap, the reservoir cap, the hot-gas metals debit, Vvir 0, the
  *     efficiency, AGNrecipe 0 and the zero cooling, hot gas and black hole guards, each asserting
- *     the black hole, hot pair, cooling mass, Rheat and Heating
+ *     the black hole, hot pair, cooling mass, Rheat, Heating and the two radio-mode accretion
+ *     outputs
  *   - test_orphan_galaxy_processed: Type 2 galaxies are processed like centrals (SAGE parity)
  *   - test_module_initialization: module_system_init accepts the module's placement
  *   - test_cgm_on_saturation_either_side: the CGMrecipeOn 1 saturation Rheat >= 0.99 Rcool
- *   - test_cgm_on_rheat_caps: the Rvir caps of the hot and CGM calls
- *   - test_cgm_agn_recaps_to_post_accretion_cgm: the CGM call re-caps to the post-accretion CGM
+ *
+ * The hot call's uncapped Rheat and its accretion outputs are also asserted directly on the shared
+ * helper by shared/_tests/test_unit_sage_cooling_physics.c.
  *
  * The AGNrecipe refusals (1 and 3) are asserted, with diagnostics, by
  * test_unit_sage26_parameter_refusals.c.
@@ -288,7 +290,9 @@ int test_bondi_uses_carried_x(void) {
  * chain: Bondi rate below the Eddington rate, accreted = rate dt capped by the hot gas, the
  * heating coefficient (1.34e5 / Vvir)^2 = 448900 at Vvir 200, the cap of the heating to the
  * suppressed cooling mass, the suppression (1 - Rheat / Rcool) CoolingGas, the Rheat ratchet
- * (AGNheating / suppressed) Rcool and Heating += 0.5 AGNheating Vvir^2.
+ * (AGNheating / suppressed) Rcool and Heating += 0.5 AGNheating Vvir^2. The accretion after the
+ * heating cap is booked in RadioModeBHaccretionMass, the one before it in
+ * RadioModeBHaccretionMassUncapped; they differ only where the heating cap binds.
  */
 struct accretion_row {
   const char *name;
@@ -302,7 +306,8 @@ struct accretion_row {
   double x; /**< the carried CoolingX */
   double rheat;
   /* the galaxy afterwards */
-  double accreted;      /**< black hole growth, and the hot gas and its metals drawn */
+  double accreted; /**< black hole growth, and the hot gas and its metals drawn */
+  double uncapped; /**< RadioModeBHaccretionMassUncapped: the accretion before the heating cap */
   double cooling_after; /**< CoolingGas */
   double rheat_after;
   double heating_after; /**< Heating, undivided */
@@ -321,56 +326,59 @@ int test_radio_accretion_rows(void) {
   static const struct accretion_row rows[] = {
       /* Below every cap, no earlier heating: AGNheating = 448900 * accreted = 0.27293, and Rheat
        * ratchets to 0.27293 / 1.0 * 0.05 */
-      {"bondi_below_caps", 0.08, 2, 200.0, 10.0, 0.01, 1.0, 1.0e-3, 0.0, 6.079985388e-7, 1.0,
-       0.01364652719, 5458.610881},
+      {"bondi_below_caps", 0.08, 2, 200.0, 10.0, 0.01, 1.0, 1.0e-3, 0.0, 6.079985388e-7,
+       6.079985388e-7, 1.0, 0.01364652719, 5458.610881},
       /* Rheat 0.01 suppresses the mass to 0.8; twice the x doubles the accretion and the ratchet
        * (0.54586 / 0.8 * 0.05) raises Rheat past 0.01 */
-      {"rheat_raised", 0.08, 2, 200.0, 10.0, 0.01, 1.0, 2.0e-3, 0.01, 1.215997078e-6, 0.8,
-       0.03411631659, 10917.22176},
+      {"rheat_raised", 0.08, 2, 200.0, 10.0, 0.01, 1.0, 2.0e-3, 0.01, 1.215997078e-6,
+       1.215997078e-6, 0.8, 0.03411631659, 10917.22176},
       /* Rheat 0.025 is half of Rcool: the mass is halved, and the ratchet (0.27293 / 0.5 * 0.05)
        * raises Rheat */
-      {"rheat_half", 0.08, 2, 200.0, 10.0, 0.01, 1.0, 1.0e-3, 0.025, 6.079985388e-7, 0.5,
-       0.02729305439, 5458.610881},
+      {"rheat_half", 0.08, 2, 200.0, 10.0, 0.01, 1.0, 1.0e-3, 0.025, 6.079985388e-7, 6.079985388e-7,
+       0.5, 0.02729305439, 5458.610881},
       /* A large cooling mass, 100, suppressed to 50: the ratchet value 0.54586 / 50 * 0.05 is
        * below the Rheat already held, which stays; the Heating still accumulates */
-      {"rheat_held", 0.08, 2, 200.0, 10.0, 0.01, 100.0, 2.0e-3, 0.025, 1.215997078e-6, 50.0, 0.025,
-       10917.22176},
+      {"rheat_held", 0.08, 2, 200.0, 10.0, 0.01, 100.0, 2.0e-3, 0.025, 1.215997078e-6,
+       1.215997078e-6, 50.0, 0.025, 10917.22176},
       /* Rheat at and above Rcool suppresses the cooling mass completely: nothing is left to heat,
-       * so the heating cap leaves no accretion */
-      {"rheat_equals_rcool", 0.08, 2, 200.0, 10.0, 0.01, 1.0, 1.0e-3, 0.05, 0.0, 0.0, 0.05, 0.0},
-      {"rheat_above_rcool", 0.08, 2, 200.0, 10.0, 0.01, 1.0, 1.0e-3, 0.06, 0.0, 0.0, 0.06, 0.0},
+       * so the heating cap leaves no accretion, while the uncapped accretion is the Bondi one */
+      {"rheat_equals_rcool", 0.08, 2, 200.0, 10.0, 0.01, 1.0, 1.0e-3, 0.05, 0.0, 6.079985388e-7,
+       0.0, 0.05, 0.0},
+      {"rheat_above_rcool", 0.08, 2, 200.0, 10.0, 0.01, 1.0, 1.0e-3, 0.06, 0.0, 6.079985388e-7, 0.0,
+       0.06, 0.0},
       /* The heating cap: 0.125 of cooling mass would be exceeded by the 0.27293 of heating, so
-       * the accretion falls to 0.125 / 448900, the heating to 0.125 (Heating 0.5 0.125 200^2)
-       * and Rheat to Rcool */
-      {"heating_cap", 0.08, 2, 200.0, 10.0, 0.01, 0.125, 1.0e-3, 0.0, 0.125 / 448900.0, 0.125, 0.05,
-       2500.0},
+       * the accretion falls to 0.125 / 448900 from the uncapped Bondi 6.08e-7, the heating to
+       * 0.125 (Heating 0.5 0.125 200^2) and Rheat to Rcool */
+      {"heating_cap", 0.08, 2, 200.0, 10.0, 0.01, 0.125, 1.0e-3, 0.0, 0.125 / 448900.0,
+       6.079985388e-7, 0.125, 0.05, 2500.0},
       /* The reservoir cap: only 1e-7 of hot gas against 6.08e-7 of accretion, so the black hole
        * takes the float 1e-7, the reservoir and its metals are emptied, and AGNheating =
        * 448900 * 1e-7 = 0.04489 */
-      {"reservoir_cap", 0.08, 2, 200.0, 1.0e-7, 0.01, 1.0, 1.0e-3, 0.0, 1.000000012e-7, 1.0,
-       0.002244499978, 897.8000105},
+      {"reservoir_cap", 0.08, 2, 200.0, 1.0e-7, 0.01, 1.0, 1.0e-3, 0.0, 1.000000012e-7,
+       1.000000012e-7, 1.0, 0.002244499978, 897.8000105},
       /* The metals debit: a black hole of 1 accretes 6.08e-5 of hot gas at metallicity 0.02, so
        * MetalsHotGas falls by 1.216e-6 (a float step at 0.02 is 1.9e-9) */
-      {"metals_debit", 0.08, 2, 200.0, 1.0, 1.0, 100.0, 1.0e-3, 0.0, 6.079985524e-5, 100.0,
-       0.01364652812, 545861.1003},
+      {"metals_debit", 0.08, 2, 200.0, 1.0, 1.0, 100.0, 1.0e-3, 0.0, 6.079985524e-5, 6.079985524e-5,
+       100.0, 0.01364652812, 545861.1003},
       /* Vvir 0 forms no heating coefficient, so the accretion is not heating-capped and nothing
        * is heated */
-      {"vvir_zero", 0.08, 2, 0.0, 10.0, 0.01, 1.0, 1.0e-3, 0.0, 6.079985388e-7, 1.0, 0.0, 0.0},
+      {"vvir_zero", 0.08, 2, 0.0, 10.0, 0.01, 1.0, 1.0e-3, 0.0, 6.079985388e-7, 6.079985388e-7, 1.0,
+       0.0, 0.0},
       /* The accretion is linear in the efficiency (the 0.08 rows above are the middle) */
-      {"efficiency_half", 0.04, 2, 200.0, 10.0, 0.01, 1.0, 1.0e-3, 0.0, 3.039992694e-7, 1.0,
-       0.006823263597, 2729.305441},
-      {"efficiency_double", 0.16, 2, 200.0, 10.0, 0.01, 1.0, 1.0e-3, 0.0, 1.215997078e-6, 1.0,
-       0.02729305439, 10917.22176},
-      {"efficiency_zero", 0.0, 2, 200.0, 10.0, 0.01, 1.0, 1.0e-3, 0.0, 0.0, 1.0, 0.0, 0.0},
+      {"efficiency_half", 0.04, 2, 200.0, 10.0, 0.01, 1.0, 1.0e-3, 0.0, 3.039992694e-7,
+       3.039992694e-7, 1.0, 0.006823263597, 2729.305441},
+      {"efficiency_double", 0.16, 2, 200.0, 10.0, 0.01, 1.0, 1.0e-3, 0.0, 1.215997078e-6,
+       1.215997078e-6, 1.0, 0.02729305439, 10917.22176},
+      {"efficiency_zero", 0.0, 2, 200.0, 10.0, 0.01, 1.0, 1.0e-3, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0},
       /* AGNrecipe 0 returns before touching anything: the mass is not suppressed (0.6 would be
        * the suppressed value at Rheat 0.02), Rheat stays and nothing accretes */
-      {"agn_off", 0.08, 0, 200.0, 10.0, 0.01, 1.0, 1.0e-3, 0.02, 0.0, 1.0, 0.02, 0.0},
+      {"agn_off", 0.08, 0, 200.0, 10.0, 0.01, 1.0, 1.0e-3, 0.02, 0.0, 0.0, 1.0, 0.02, 0.0},
       /* The guards: no cooling mass leaves the galaxy as it was; no hot gas or no black hole
        * accretes nothing, but the mass is still suppressed (1 - 0.02 / 0.05 = 0.6) and Rheat is
        * not ratcheted */
-      {"zero_cooling", 0.08, 2, 200.0, 10.0, 0.01, 0.0, 1.0e-3, 0.02, 0.0, 0.0, 0.02, 0.0},
-      {"zero_hot_gas", 0.08, 2, 200.0, 0.0, 0.01, 1.0, 1.0e-3, 0.02, 0.0, 0.6, 0.02, 0.0},
-      {"zero_black_hole", 0.08, 2, 200.0, 10.0, 0.0, 1.0, 1.0e-3, 0.02, 0.0, 0.6, 0.02, 0.0},
+      {"zero_cooling", 0.08, 2, 200.0, 10.0, 0.01, 0.0, 1.0e-3, 0.02, 0.0, 0.0, 0.0, 0.02, 0.0},
+      {"zero_hot_gas", 0.08, 2, 200.0, 0.0, 0.01, 1.0, 1.0e-3, 0.02, 0.0, 0.0, 0.6, 0.02, 0.0},
+      {"zero_black_hole", 0.08, 2, 200.0, 10.0, 0.0, 1.0, 1.0e-3, 0.02, 0.0, 0.0, 0.6, 0.02, 0.0},
   };
 
   init_memory_system(0);
@@ -406,6 +414,11 @@ int test_radio_accretion_rows(void) {
                "heating radius");
     ROW_ASSERT(fabs(gal.Heating - r->heating_after) <= 1.0e-6 * r->heating_after, r,
                "Heating energy");
+    ROW_ASSERT(fabs(gal.RadioModeBHaccretionMass - acc) <= 2.0 * FLT_EPSILON * acc, r,
+               "RadioModeBHaccretionMass: the accretion after the heating cap");
+    ROW_ASSERT(fabs(gal.RadioModeBHaccretionMassUncapped - r->uncapped) <=
+                   2.0 * FLT_EPSILON * r->uncapped,
+               r, "RadioModeBHaccretionMassUncapped: the accretion before the heating cap");
 
     sage26_radio_mode_heating_cleanup();
   }
@@ -513,7 +526,7 @@ int test_module_initialization(void) {
 // THE CGMrecipeOn 1 RADIO AGN (shared/sage_cooling_physics.h)
 // ============================================================================
 //
-// Behavioural tests of the CGM-on AGN helpers. Each expectation is a literal chosen so the result
+// Behavioural tests of the CGM-on AGN helper. Each expectation is a literal chosen so the result
 // is exact, or SAGE26's expression written inline, never a call of the helper under test.
 
 /** @brief A galaxy for the AGN helper tests (Millennium units, Bondi accretion) */
@@ -530,9 +543,7 @@ static void setup_agn_helper_galaxy(struct Halo *halo, struct GalaxyData *gal) {
   halo->Vvir = 200.0;
   gal->HotGas = 10.0f;
   gal->MetalsHotGas = 0.1f;
-  gal->CGMgas = 1.0f;
-  gal->MetalsCGMgas = 0.01f;
-  gal->BlackHoleMass = 0.0f; /* no accretion: only the suppression and the caps act */
+  gal->BlackHoleMass = 0.0f; /* no accretion: only the suppression acts */
 }
 
 /** @brief The largest float strictly below, and the smallest float at or above, 0.99 * rcool */
@@ -554,8 +565,8 @@ static void saturation_pair(const double rcool, float *below, float *at) {
  * @brief   The CGMrecipeOn 1 saturation Rheat >= 0.99 * rcool
  *
  * Expected: Rheat the largest float below 0.99 * rcool suppresses the mass to
- * (1 - Rheat / rcool) * m, in both calls; the smallest float at or above zeroes it with
- * CGMrecipeOn 1 but not with CGMrecipeOn 0 (the classic call).
+ * (1 - Rheat / rcool) * m; the smallest float at or above zeroes it with CGMrecipeOn 1 but not
+ * with CGMrecipeOn 0 (the classic call).
  */
 int test_cgm_on_saturation_either_side(void) {
   struct Halo halo;
@@ -581,95 +592,6 @@ int test_cgm_on_saturation_either_side(void) {
   gal.Rheat = at;
   ret = mimic_sage_do_agn_heating_hot(&halo, &MimicConfig, 2, 0.08, 0, dt, m, 1.0, rcool, &al);
   TEST_ASSERT(ret == (1.0 - at / rcool) * m, "hot, CGMrecipeOn 0: no saturation");
-
-  setup_agn_helper_galaxy(&halo, &gal);
-  halo.Rvir = 1.0; /* keep the CGM call's Rvir cap out of the way */
-  gal.Rheat = below;
-  ret = mimic_sage_do_agn_heating_cgm(&halo, &MimicConfig, 2, 0.08, 1, dt, m, 1.0, rcool, &al);
-  TEST_ASSERT(ret == (1.0 - below / rcool) * m, "CGM: below 0.99 suppresses");
-  setup_agn_helper_galaxy(&halo, &gal);
-  halo.Rvir = 1.0;
-  gal.Rheat = at;
-  ret = mimic_sage_do_agn_heating_cgm(&halo, &MimicConfig, 2, 0.08, 1, dt, m, 1.0, rcool, &al);
-  TEST_ASSERT(ret == 0.0 && al.saturated == 1, "CGM: at 0.99 zeroes");
-  return TEST_PASS;
-}
-
-/**
- * @test    test_cgm_on_rheat_caps
- * @brief   The Rvir caps: the hot call's outside its positive-reservoir block, the CGM call's
- * inside
- *
- * Expected: with HotGas 0 and Rheat 0.3 > Rvir 0.1 the hot call caps Rheat to the float Rvir with
- * CGMrecipeOn 1 and leaves it with 0; with CGMgas positive and Rheat above Rvir the
- * CGM call caps it, and with CGMgas 0 it does not reach the cap.
- */
-int test_cgm_on_rheat_caps(void) {
-  struct Halo halo;
-  struct GalaxyData gal;
-  struct MimicSageAgnLocals al;
-  reset_config();
-
-  setup_agn_helper_galaxy(&halo, &gal);
-  gal.HotGas = 0.0f;
-  gal.Rheat = 0.3f;
-  (void)mimic_sage_do_agn_heating_hot(&halo, &MimicConfig, 2, 0.08, 1, 1.0e-4, 0.5, 1.0, 0.5, &al);
-  TEST_ASSERT(al.reservoir_positive == 0 && gal.Rheat == 0.1f && al.rheat_capped == 1,
-              "hot: capped to Rvir without a reservoir");
-  setup_agn_helper_galaxy(&halo, &gal);
-  gal.HotGas = 0.0f;
-  gal.Rheat = 0.3f;
-  (void)mimic_sage_do_agn_heating_hot(&halo, &MimicConfig, 2, 0.08, 0, 1.0e-4, 0.5, 1.0, 0.5, &al);
-  TEST_ASSERT(gal.Rheat == 0.3f, "hot, CGMrecipeOn 0: no cap");
-
-  setup_agn_helper_galaxy(&halo, &gal);
-  gal.Rheat = 0.3f;
-  (void)mimic_sage_do_agn_heating_cgm(&halo, &MimicConfig, 2, 0.08, 1, 1.0e-4, 0.5, 1.0, 0.1, &al);
-  TEST_ASSERT(gal.Rheat == 0.1f && al.rheat_capped == 1, "CGM: capped inside the block");
-  setup_agn_helper_galaxy(&halo, &gal);
-  gal.CGMgas = 0.0f;
-  gal.Rheat = 0.3f;
-  (void)mimic_sage_do_agn_heating_cgm(&halo, &MimicConfig, 2, 0.08, 1, 1.0e-4, 0.5, 1.0, 0.1, &al);
-  TEST_ASSERT(gal.Rheat == 0.3f && al.rheat_capped == 0, "CGM: no reservoir, no cap");
-  return TEST_PASS;
-}
-
-/**
- * @test    test_cgm_agn_recaps_to_post_accretion_cgm
- * @brief   The CGM AGN re-caps the returned mass to the CGMgas left after accretion
- *
- * Expected: m = CGMgas = 1, Rheat 0 (no suppression), a black hole of mass 1 at Vvir 1e5 km/s
- * accretes from the CGM, so the returned mass is the post-accretion CGMgas, below 1; the CGM pair
- * loses the accretion with its metallicity and the heating is not subtracted.
- */
-int test_cgm_agn_recaps_to_post_accretion_cgm(void) {
-  struct Halo halo;
-  struct GalaxyData gal;
-  struct MimicSageAgnLocals al;
-  reset_config();
-  setup_agn_helper_galaxy(&halo, &gal);
-  halo.Vvir = 1.0e5;
-  gal.BlackHoleMass = 1.0f;
-  gal.Rheat = 0.0f;
-  const double ret =
-      mimic_sage_do_agn_heating_cgm(&halo, &MimicConfig, 2, 0.08, 1, 0.01, 1.0, 1.0, 0.1, &al);
-  /* SAGE26's chain, inline: Bondi rate, Eddington cap, reservoir cap, AGNcoeff, heating cap */
-  const double bh = 1.0f, vv = 1.0e5f, m = 1.0, x = 1.0, dt = 0.01;
-  double rate = (2.5 * M_PI * 43.007077856420629) * (0.375 * 0.6 * x) * bh * 0.08;
-  const double edd = (1.3e38 * bh * 1e10 / 0.73) / (1.989e53 / 3.08568e19) / (0.1 * 9.0e10);
-  if (rate > edd)
-    rate = edd;
-  double acc = rate * dt;
-  if (acc > (double)1.0f)
-    acc = 1.0f;
-  const double coeff = (1.34e5 / vv) * (1.34e5 / vv);
-  if (coeff * acc > m && coeff > 0.0)
-    acc = m / coeff;
-  TEST_ASSERT(al.accreted == acc && acc > 0.0, "AGNaccreted from the inline accretion");
-  TEST_ASSERT(gal.CGMgas < 1.0f, "the accretion drains the CGM");
-  TEST_ASSERT(ret == (double)gal.CGMgas && al.recapped == 1, "re-capped to the post-accretion CGM");
-  TEST_ASSERT(gal.CGMgas == (float)(1.0f - acc), "CGMgas -= AGNaccreted");
-  TEST_ASSERT(gal.HotGas == 10.0f, "the hot pair is not touched");
   return TEST_PASS;
 }
 
@@ -702,12 +624,10 @@ int main(void) {
   TEST_RUN(test_module_initialization);
 
   printf("\n");
-  printf("CGMrecipeOn 1 radio AGN (shared helpers)\n");
+  printf("CGMrecipeOn 1 radio AGN (shared helper)\n");
   printf("------------------------------------------------------------\n");
 
   TEST_RUN(test_cgm_on_saturation_either_side);
-  TEST_RUN(test_cgm_on_rheat_caps);
-  TEST_RUN(test_cgm_agn_recaps_to_post_accretion_cgm);
 
   /* Print summary and return result */
   TEST_SUMMARY();

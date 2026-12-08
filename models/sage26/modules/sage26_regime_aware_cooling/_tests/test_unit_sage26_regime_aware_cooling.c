@@ -13,11 +13,12 @@
  *   - test_stream_rates_stored_raw: the streams' float stores reach mdot_cool_raw and
  *     mdot_stream_raw, with the stream fraction cut off (Mvir above the shock mass) and with the
  *     logistic fraction of a halo below it
- *   - test_hot_agn_before_cgm_cooling: the hot AGN's heating radius is what the CGM AGN reads
+ *   - test_residual_cgm_cooling_has_no_agn: in a hot-regime halo the hot AGN raises Rheat past
+ *     Rvir and the residual CGM gas still cools unsuppressed, with no AGN call
  *   - test_cgm_applied_before_hot: CGM then hot application, each capped
  *   - test_hot_apply_fresh_cap: the hot application is capped to the post-AGN HotGas
- *   - test_cgm_apply_after_cgm_agn: with the CGM AGN on, the CGM application moves the CGM pair
- *     as that AGN left it, with its own metallicity
+ *   - test_cgm_regime_cooling_ignores_black_hole: a CGM-regime galaxy cools as if it had no black
+ *     hole, and its black hole, Rheat, Heating and radio-mode accretion are left
  *   - test_equality_metals: no "move all metals" branch at equality; metals above the
  *     proportional split
  *   - test_diagnostics_reset_survival_restoration: every diagnostic path
@@ -152,10 +153,10 @@ static float expected_rate(const double mass, const double dt) {
   return (dt > 0.0) ? (float)((mass / dt) * 1.0e10 / T_HUBBLE * 3.155e16 / T_UNIT_TIME) : 0.0f;
 }
 
-/** @brief The hot recipe's tcool diagnostic, inline */
+/** @brief The hot recipe's tcool diagnostic in Gyr/h, inline */
 static float expected_hot_tcool(const float rvir, const float vvir) {
   const double tcool = rvir / vvir; /* a float division stored in a double */
-  return (float)((tcool * 1.0e10 / T_HUBBLE * 3.155e16 / T_UNIT_TIME));
+  return (float)(tcool * T_UNIT_TIME / 3.155e16);
 }
 
 /** @brief The hot recipe's uncapped rcool, inline */
@@ -191,10 +192,10 @@ static double expected_f_stream(const float mvir) {
   return 1.0 / (1.0 + pow(10.0, log10(ratio) / 0.15));
 }
 
-/** @brief The CGM recipe's tcool and tff diagnostics, inline */
-static void expected_cgm_diagnostics(const float cgm, const float zcgm, const float mvir,
-                                     const float rvir, const float vvir, float *tcool_out,
-                                     float *tff_out) {
+/** @brief The CGM recipe's tcool and tff diagnostics and its post-cap mass over dt, inline */
+static void expected_cgm_chain(const float cgm, const float zcgm, const float mvir,
+                               const float rvir, const float vvir, const double dt,
+                               float *tcool_out, float *tff_out, double *mass_out) {
   const double temp = 35.9 * vvir * vvir;
   const double lambda = get_metaldependent_cooling_rate(log10(temp), log10(zcgm / cgm));
   double x = PROTONMASS * BOLTZMANN * temp / lambda;
@@ -209,6 +210,18 @@ static void expected_cgm_diagnostics(const float cgm, const float zcgm, const fl
   const double tff = sqrt(2.0 * rvir / g_accel);
   *tcool_out = (float)(tcool * T_UNIT_TIME / 3.155e16);
   *tff_out = (float)(tff * T_UNIT_TIME / 3.155e16);
+  double mass = (cgm / (tcool + tff)) * dt;
+  if (mass > cgm)
+    mass = cgm;
+  *mass_out = mass;
+}
+
+/** @brief The CGM recipe's tcool and tff diagnostics, inline */
+static void expected_cgm_diagnostics(const float cgm, const float zcgm, const float mvir,
+                                     const float rvir, const float vvir, float *tcool_out,
+                                     float *tff_out) {
+  double mass;
+  expected_cgm_chain(cgm, zcgm, mvir, rvir, vvir, 1.0, tcool_out, tff_out, &mass);
 }
 
 /** @brief The transaction's model parameters (all four keys it reads) */
@@ -347,21 +360,20 @@ int test_stream_rates_stored_raw(void) {
 }
 
 /**
- * @test    test_hot_agn_before_cgm_cooling
- * @brief   The CGM AGN reads the heating radius the hot AGN changed
+ * @test    test_residual_cgm_cooling_has_no_agn
+ * @brief   The residual CGM gas of a hot-regime halo cools with no AGN call
  *
- * A hot-regime central with dense hot gas and a large black hole: the hot recipe's rcool exceeds
- * Rvir, the hot AGN's heating is capped to the cooling mass, so its ratchet sets Rheat = rcool, and
- * the CGMrecipeOn 1 cap sets Rheat = Rvir. The CGM recipe then pins rcool to Rvir. Its AGN gate
- * sees the positive post-cap mass, so the CGM AGN is called; its suppression then zeroes the mass,
- * as Rheat >= rcool; the accretion's heating cap then binds against the zero mass and sets the
- * accretion to 0 / AGNcoeff = 0, so the CGM pair is not drawn from and nothing is applied.
+ * A hot-regime central with dense hot gas and a black hole of 1: the hot recipe's rcool exceeds
+ * Rvir, the hot AGN's heating is capped to the cooling mass, so its ratchet sets Rheat = rcool,
+ * above Rvir, as no cap applies. The residual CGM gas then cools in bulk with no AGN: no
+ * suppression by that Rheat (which, measured against an rcool of Rvir, would zero it), and no
+ * accretion from the CGM pair.
  *
- * Expected: RcoolToRvir > 1 (the precondition), Rheat equal to the float Rvir, CGMgas and
- * MetalsCGMgas exactly as they were, the black hole grown. Run in the other order the CGM AGN
- * would read Rheat 0 and cool CGM gas.
+ * Expected: RcoolToRvir > 1 (the precondition); Rheat the float of the hot rcool written inline,
+ * above Rvir; the CGM mass applied and drawn from CGMgas equal to the Carr et al. mass written
+ * inline; the black hole grown by exactly the hot AGN's booked radio-mode accretion.
  */
-int test_hot_agn_before_cgm_cooling(void) {
+int test_residual_cgm_cooling_has_no_agn(void) {
   TEST_ASSERT(load_tables() == 0, "cooling tables load");
   struct Halo halo;
   struct GalaxyData gal;
@@ -372,15 +384,31 @@ int test_hot_agn_before_cgm_cooling(void) {
   gal.MetalsCGMgas = 0.01f;
   gal.BlackHoleMass = 1.0f;
   gal.Rheat = 0.0f;
+  const double dt = 1.0e-3;
+  struct Sage26RegimeAwareCoolingTrace t;
 
-  TEST_ASSERT(sage26_regime_aware_cooling_run(&halo, &MimicConfig, TEST_SNAPSHOT, &AGN_BONDI,
-                                              1.0e-3, NULL) == 0,
-              "the transaction succeeds");
-  TEST_ASSERT(gal.RcoolToRvir > 1.0f, "precondition: the hot rcool exceeds Rvir");
-  TEST_ASSERT(gal.Rheat == 0.2f, "the hot AGN set Rheat to the float Rvir");
-  TEST_ASSERT(gal.CGMgas == 1.0f && gal.MetalsCGMgas == 0.01f,
-              "the CGM AGN read that Rheat: no CGM gas cooled or accreted");
-  TEST_ASSERT(gal.BlackHoleMass > 1.0f, "the hot AGN grew the black hole");
+  TEST_ASSERT(
+      sage26_regime_aware_cooling_run(&halo, &MimicConfig, TEST_SNAPSHOT, &AGN_BONDI, dt, &t) == 0,
+      "the transaction succeeds");
+  const double hot_rcool = expected_hot_rcool(50.0f, 0.5f, 0.2f, 150.0f);
+  TEST_ASSERT(gal.RcoolToRvir > 1.0f && hot_rcool > 0.2f, "precondition: the hot rcool > Rvir");
+  TEST_ASSERT(gal.Rheat == (float)hot_rcool && gal.Rheat > 0.2f,
+              "the hot AGN ratchets Rheat to rcool, above Rvir");
+
+  float tcool, tff;
+  double cgm_mass;
+  expected_cgm_chain(1.0f, 0.01f, 100.0f, 0.2f, 150.0f, dt, &tcool, &tff, &cgm_mass);
+  TEST_ASSERT(cgm_mass > 0.0 && cgm_mass < 1.0, "precondition: a positive, uncapped CGM mass");
+  TEST_ASSERT(t.cgm_returned == cgm_mass && t.cgm_applied == cgm_mass,
+              "the residual CGM mass is unsuppressed");
+  float cgm_left = opaque(1.0f);
+  cgm_left -= cgm_mass;
+  TEST_ASSERT(gal.CGMgas == cgm_left, "CGMgas loses only the cooled mass: no CGM accretion");
+  float bh = opaque(1.0f);
+  bh += t.hot_agn.accreted;
+  TEST_ASSERT(t.hot_agn.accreted > 0.0 && gal.BlackHoleMass == bh &&
+                  gal.RadioModeBHaccretionMass == (float)t.hot_agn.accreted,
+              "the black hole grows by the hot AGN's accretion alone");
   sage26_calculate_cooling_budget_cleanup();
   return TEST_PASS;
 }
@@ -464,129 +492,72 @@ int test_hot_apply_fresh_cap(void) {
 }
 
 /**
- * @test    test_cgm_apply_after_cgm_agn
- * @brief   The CGM application uses the CGM pair as the CGM AGN left it
+ * @test    test_cgm_regime_cooling_ignores_black_hole
+ * @brief   A CGM-regime galaxy cools as if it had no black hole
  *
- * A Regime 0 central with CGMgas 5 and metals 0.3 (metallicity 0.06, not a fixed fraction of the
- * gas moved), no hot gas, Rheat 0 (no suppression), a black hole of 0.1 and AGNrecipe 2 (Bondi),
- * dt 1e12. The CGM recipe caps its mass to CGMgas; the Bondi and Eddington rates over that dt
- * exceed the reservoir, so the accretion is capped to it and then by the heating cap to
- * mass / AGNcoeff, a few 1e-6 of the gas, drawn from CGMgas and its metals at their metallicity;
- * the returned mass is re-capped to the post-accretion CGMgas, so the application moves exactly
- * the post-AGN pair, with the post-AGN metallicity, leaving CGMgas 0 and a metal residual of
- * rounding size.
+ * A Regime 0 central with CGMgas 5 and metals 0.3, no hot gas, a black hole of 0.1 that Bondi
+ * accretion (AGNrecipe 2) would grow, and Rheat 0.05, which, measured against an rcool of Rvir
+ * 0.2, would suppress the cooling to three quarters. The CGM recipe has no AGN call.
  *
- * Expected: ColdGas, MetalsColdGas, CGMgas, MetalsCGMgas, BlackHoleMass, Rheat and CoolingRate as
- * SAGE26's statements written inline give them (every input read through opaque()). Preconditions
- * assert that the pre-AGN metallicity, the hot pair's metallicity (0: no hot gas) and the pre-AGN
- * CGMgas would each give a different end state.
+ * Expected: the CGM pair moves to the cold pair by the Carr et al. mass written inline, at the
+ * CGM metallicity, with Cooling and CoolingRate of that mass; BlackHoleMass, Rheat, Heating and
+ * the radio-mode accretion outputs keep their values; and the galaxy ends byte for byte as the
+ * same galaxy does with AGNrecipe 0, and as it does without a black hole (apart from that mass).
  */
-int test_cgm_apply_after_cgm_agn(void) {
+int test_cgm_regime_cooling_ignores_black_hole(void) {
   TEST_ASSERT(load_tables() == 0, "cooling tables load");
   struct Halo halo;
   struct GalaxyData gal;
+  const double dt = 1.0e-3;
   setup_galaxy(&halo, &gal, 0);
   gal.HotGas = 0.0f;
   gal.MetalsHotGas = 0.0f;
   gal.CGMgas = 5.0f;
   gal.MetalsCGMgas = 0.3f;
-  gal.ColdGas = 1.0f;
-  gal.MetalsColdGas = 0.01f;
   gal.BlackHoleMass = 0.1f;
-  gal.Rheat = 0.0f;
-  const double dt = 1.0e12;
+  gal.Rheat = 0.05f;
+  struct GalaxyData start; /* copied with memcpy, padding included, for the byte comparisons */
+  memcpy(&start, &gal, sizeof(start));
   TEST_ASSERT(sage26_regime_aware_cooling_run(&halo, &MimicConfig, TEST_SNAPSHOT, &AGN_BONDI, dt,
                                               NULL) == 0,
               "the transaction succeeds");
 
-  /* SAGE26's float inputs, read at run time */
-  const float mvir = opaque(100.0f), rvir = opaque(0.2f), vvir = opaque(150.0f);
-  float cgm = opaque(5.0f), zcgm = opaque(0.3f), bh = opaque(0.1f), rheat = opaque(0.0f);
-  float cold = opaque(1.0f), zcold = opaque(0.01f);
-  const double efficiency = 0.08;
+  float tcool, tff;
+  double m;
+  expected_cgm_chain(5.0f, 0.3f, 100.0f, 0.2f, 150.0f, dt, &tcool, &tff, &m);
+  TEST_ASSERT(m > 0.0 && m < 5.0, "precondition: a positive, uncapped CGM mass");
+  const double z = (double)opaque(0.3f) / opaque(5.0f);
+  float cgm = opaque(5.0f), zcgm = opaque(0.3f), cold = opaque(1.0f), zcold = opaque(0.01f);
+  cold += m;
+  zcold += z * m;
+  cgm -= m;
+  zcgm -= z * m;
+  TEST_ASSERT(gal.ColdGas == cold && gal.MetalsColdGas == zcold, "the cold pair gains the mass");
+  TEST_ASSERT(gal.CGMgas == cgm && gal.MetalsCGMgas == zcgm, "the CGM pair loses only that mass");
+  const float vvir = opaque(150.0f);
+  TEST_ASSERT(gal.Cooling == 2.0 + 0.5 * m * vvir * vvir && gal.CoolingRate == expected_rate(m, dt),
+              "Cooling and CoolingRate of the unsuppressed mass");
+  TEST_ASSERT(gal.BlackHoleMass == 0.1f && gal.Rheat == 0.05f && gal.Heating == 3.0,
+              "the black hole, Rheat and Heating are untouched");
+  TEST_ASSERT(gal.RadioModeBHaccretionMass == 0.0f && gal.RadioModeBHaccretionMassUncapped == 0.0f,
+              "no radio-mode accretion is booked");
 
-  /* cooling_recipe_cgm up to the AGN step */
-  const double temp = 35.9 * vvir * vvir;
-  const double lambda = get_metaldependent_cooling_rate(log10(temp), log10(zcgm / cgm));
-  double x = PROTONMASS * BOLTZMANN * temp / lambda;
-  x /= (T_UNIT_DENSITY * T_UNIT_TIME);
-  const double alpha = 1.4, r0 = 0.1 * rvir, ratio = 10.0;
-  const double I_M = (pow(ratio, 3.0 - alpha) - 1.0) / (3.0 - alpha);
-  const double I_cool = (pow(ratio, 3.0 - 2.0 * alpha) - 1.0) / (3.0 - 2.0 * alpha);
-  const double rho0 = cgm / (4.0 * M_PI * r0 * r0 * r0 * I_M);
-  const double rho_eff = rho0 * (I_cool / I_M);
-  const double tcool = (x / rho_eff) * (1.5 * 0.59);
-  const double g_accel = T_G * mvir / (rvir * rvir);
-  const double tff = sqrt(2.0 * rvir / g_accel);
-  const double rcool = rvir;
-  double cooling = (cgm / (tcool + tff)) * dt;
-  TEST_ASSERT(cooling > cgm, "precondition: the CGM recipe caps its mass to CGMgas");
-  cooling = cgm;
-
-  /* do_AGN_heating_cgm with agn_accretion_compute's Bondi branch */
-  if (rheat < rcool && !(rheat >= 0.99 * rcool)) {
-    cooling = (1.0 - rheat / rcool) * cooling;
-  } else {
-    cooling = 0.0;
-  }
-  const double bh_mass = bh;
-  double rate = (2.5 * M_PI * T_G) * (0.375 * 0.6 * x) * bh_mass * efficiency;
-  const double edd =
-      (1.3e38 * bh_mass * 1e10 / T_HUBBLE) / (T_UNIT_ENERGY / T_UNIT_TIME) / (0.1 * 9.0e10);
-  if (rate > edd)
-    rate = edd;
-  double accreted = rate * dt;
-  if (accreted > cgm)
-    accreted = cgm;
-  double heating = 0.0;
-  const double vvir_d = vvir;
-  if (vvir_d > 0.0) {
-    const double coeff = (1.34e5 / vvir_d) * (1.34e5 / vvir_d);
-    heating = coeff * accreted;
-    if (heating > cooling && coeff > 0.0) {
-      accreted = cooling / coeff;
-      heating = cooling;
-    }
-  }
-  const double z_pre = (cgm > 0.0 && zcgm > 0.0) ? fmin((double)zcgm / cgm, 1.0) : 0.0;
-  const float cgm_pre = cgm;
-  bh += accreted;
-  cgm -= accreted;
-  zcgm -= z_pre * accreted;
-  if (rheat < rcool && cooling > 0.0) {
-    const double rheat_new = (heating / cooling) * rcool;
-    if (rheat_new > rheat)
-      rheat = rheat_new;
-  }
-  if (rheat > rvir)
-    rheat = rvir;
-  if (cooling > cgm)
-    cooling = cgm;
-  TEST_ASSERT(accreted > 0.0 && cgm < cgm_pre && cooling == (double)cgm,
-              "precondition: the AGN drew CGM gas and the returned mass is the post-AGN CGMgas");
-
-  /* the CGM application */
-  if (cooling > cgm)
-    cooling = cgm;
-  const double z_post = (cgm > 0.0 && zcgm > 0.0) ? fmin((double)zcgm / cgm, 1.0) : 0.0;
-  const float zcgm_post_agn = zcgm;
-  cold += cooling;
-  zcold += z_post * cooling;
-  cgm -= cooling;
-  zcgm -= z_post * cooling;
-
-  /* What the pre-AGN metallicity would leave */
-  float zcgm_with_pre_z = zcgm_post_agn;
-  zcgm_with_pre_z -= z_pre * cooling;
-  TEST_ASSERT(zcgm_with_pre_z != zcgm, "precondition: the pre-AGN metallicity leaves other metals");
-  TEST_ASSERT(z_post > 0.0, "precondition: the hot pair's metallicity (0) credits other metals");
-
-  TEST_ASSERT(gal.CGMgas == cgm && cgm == 0.0f, "the application empties the post-AGN CGMgas");
-  TEST_ASSERT(gal.MetalsCGMgas == zcgm, "the CGM metals debited at the post-AGN metallicity");
-  TEST_ASSERT(gal.ColdGas == cold, "ColdGas gains the post-AGN CGM mass");
-  TEST_ASSERT(gal.MetalsColdGas == zcold, "MetalsColdGas gains the CGM pair's metals");
-  TEST_ASSERT(gal.BlackHoleMass == bh && gal.Rheat == rheat, "the CGM AGN's accretion and Rheat");
-  TEST_ASSERT(gal.CoolingRate == expected_rate(cooling, dt), "CoolingRate of the applied mass");
+  struct GalaxyData off;
+  memcpy(&off, &start, sizeof(off));
+  halo.galaxy = &off;
+  TEST_ASSERT(
+      sage26_regime_aware_cooling_run(&halo, &MimicConfig, TEST_SNAPSHOT, &AGN_OFF, dt, NULL) == 0,
+      "the transaction succeeds with AGNrecipe 0");
+  TEST_ASSERT(memcmp(&off, &gal, sizeof(gal)) == 0, "the same galaxy as with AGNrecipe 0");
+  struct GalaxyData no_bh;
+  memcpy(&no_bh, &start, sizeof(no_bh));
+  no_bh.BlackHoleMass = 0.0f;
+  halo.galaxy = &no_bh;
+  TEST_ASSERT(sage26_regime_aware_cooling_run(&halo, &MimicConfig, TEST_SNAPSHOT, &AGN_BONDI, dt,
+                                              NULL) == 0,
+              "the transaction succeeds without a black hole");
+  no_bh.BlackHoleMass = 0.1f;
+  TEST_ASSERT(memcmp(&no_bh, &gal, sizeof(gal)) == 0, "the same galaxy as without a black hole");
   sage26_calculate_cooling_budget_cleanup();
   return TEST_PASS;
 }
@@ -870,10 +841,10 @@ int main(void) {
   TEST_RUN(test_cgm_recipe_off_writes_nothing);
   TEST_RUN(test_mdot_reset_and_rate_overwrite);
   TEST_RUN(test_stream_rates_stored_raw);
-  TEST_RUN(test_hot_agn_before_cgm_cooling);
+  TEST_RUN(test_residual_cgm_cooling_has_no_agn);
   TEST_RUN(test_cgm_applied_before_hot);
   TEST_RUN(test_hot_apply_fresh_cap);
-  TEST_RUN(test_cgm_apply_after_cgm_agn);
+  TEST_RUN(test_cgm_regime_cooling_ignores_black_hole);
   TEST_RUN(test_equality_metals);
   TEST_RUN(test_diagnostics_reset_survival_restoration);
   TEST_RUN(test_initial_boundary_matches_classic);
