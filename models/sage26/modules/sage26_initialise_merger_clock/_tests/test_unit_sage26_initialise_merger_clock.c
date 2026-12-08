@@ -20,8 +20,9 @@
  *     and the infall state afterwards: a central's reset, a kept or re-estimated satellite
  *     clock (strict > 999), the orphan transitions, an untouched orphan, and the rows without
  *     the recorder (previous Type -1)
- *   - test_history_reset: the six SFR histories are zeroed for a row that stays a
- *     Type 0 or 1 and kept for a new or old orphan
+ *   - test_history_reset: the six SFR histories are zeroed for every carried row, whatever its
+ *     previous and new Type: an orphan that stays an orphan, a Type 1 that becomes an orphan,
+ *     a Type 0 that stays a Type 0, and the rest
  *   - test_missing_central: a satellite needing a clock without a Type 0 is an error
  *   - test_empty_and_null_rows: empty FoFs succeed, a row without a galaxy is skipped and leaves
  *     its neighbours as they were, a NULL context fails
@@ -331,12 +332,12 @@ static int histories_state(struct GalaxyData *galaxy) {
 
 /**
  * @test    test_history_reset
- * @brief   The histories are zeroed exactly for the rows SAGE26 resets
+ * @brief   The histories are zeroed for every carried row, whatever its previous and new Type
  *
- * SAGE26 zeroes the six histories only on the first-occupied update of a galaxy that
- * was a Type 0 or 1, the rows that stay a Type 0 or 1; a galaxy that becomes an orphan keeps
- * them, and a Type 2 is copied unchanged. The reset reads the new Type alone, so a run without
- * the recorder (PreviousType -1) resets the same rows.
+ * Every row starts the snapshot with zero histories: a Type 2 that stays a Type 2, a Type 1 or a
+ * Type 0 that becomes a Type 2, a Type 0 that stays a Type 0 and the rows that stay or become a
+ * Type 1. The reset does not read the previous Type, so a run without the recorder
+ * (PreviousType -1) resets the same rows. A row skipped for a missing galaxy is not touched.
  */
 static int test_history_reset(void) {
   TEST_ASSERT(init_clock(NULL) == 0, "init succeeds");
@@ -344,16 +345,18 @@ static int test_history_reset(void) {
   const struct {
     int type;
     int previous_type;
-    int zeroed;
     const char *what;
   } cases[] = {
-      {1, 0, 1, "a Type 0 that becomes a Type 1 is reset"},
-      {1, 1, 1, "a Type 1 that stays a Type 1 is reset"},
-      {2, 0, 0, "a Type 0 that becomes an orphan keeps its histories"},
-      {2, 1, 0, "a Type 1 that becomes an orphan keeps its histories"},
-      {2, 2, 0, "an orphan that stays an orphan keeps its histories"},
-      {1, -1, 1, "without the recorder a Type 1 is still reset"},
-      {2, -1, 0, "without the recorder an orphan still keeps its histories"},
+      {0, 0, "a Type 0 that stays a Type 0 is reset"},
+      {0, 1, "a Type 1 that becomes a Type 0 is reset"},
+      {1, 0, "a Type 0 that becomes a Type 1 is reset"},
+      {1, 1, "a Type 1 that stays a Type 1 is reset"},
+      {2, 0, "a Type 0 that becomes an orphan is reset"},
+      {2, 1, "a Type 1 that becomes an orphan is reset"},
+      {2, 2, "an orphan that stays an orphan is reset"},
+      {2, 3, "a row that was Type 3 and is an orphan is reset"},
+      {1, -1, "without the recorder a Type 1 is still reset"},
+      {2, -1, "without the recorder an orphan is still reset"},
   };
   for (size_t k = 0; k < sizeof(cases) / sizeof(cases[0]); k++) {
     struct Halo rows[2];
@@ -363,7 +366,7 @@ static int test_history_reset(void) {
     fill_histories(&galaxies[1]);
     TEST_ASSERT(sage26_initialise_merger_clock_process(&ctx, rows, 2) == 0, "process succeeds");
     TEST_ASSERT(histories_state(&galaxies[0]) == 1, "the FoF central (Type 0 from 0) is reset");
-    TEST_ASSERT(histories_state(&galaxies[1]) == (cases[k].zeroed ? 1 : 0), cases[k].what);
+    TEST_ASSERT(histories_state(&galaxies[1]) == 1, cases[k].what);
   }
   finish_clock();
   return TEST_PASS;

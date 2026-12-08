@@ -33,7 +33,7 @@ The histories are six package-private float arrays of ten bins: the disk and bul
 
 The averaging is SAGE26's HDF5-writer arithmetic, `mimic_sage_average_sfr_histories` (`shared/sage_sfr_history.h`): each rate is the sum over the bins of the element converted to Msun/yr, divided by the substep count (10 if it is zero); each metallicity is the sum, over bins whose sampled gas is positive, of metals over gas, divided by the smaller of the substep count and 10. The results are written as they are, with no `output_convert`.
 
-The histories carry over between snapshots. `sage26_initialise_merger_clock` zeroes them at joining for a galaxy that stays a Type 0 or 1; an orphan keeps its histories, and `sage26_resolve_mergers_and_disruption` moves them in mergers. This module reads them and does not change them.
+The histories carry over between snapshots. `sage26_initialise_merger_clock` zeroes them at joining for every carried galaxy, an orphan included, and `sage26_resolve_mergers_and_disruption` moves them in mergers. This module reads them and does not change them.
 
 ## Tests
 

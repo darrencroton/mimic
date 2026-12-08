@@ -31,7 +31,7 @@ struct Sage26FfbStarFormationTrace {
   enum Sage26FfbPath path;
   double dt;             /**< the substep interval dT / num_substeps */
   int bin;               /**< the substep's history bin */
-  double redshift;       /**< ZZ of the row's stored SnapNum */
+  double redshift;       /**< ZZ of the snapshot being evolved to */
   double reff;           /**< StarFormingDiskFactor * DiskScaleRadius */
   double tdyn;           /**< reff / Vvir, or 0 */
   int nonfinite_guard;   /**< ColdGas, Vvir, reff or tdyn NaN or infinite */

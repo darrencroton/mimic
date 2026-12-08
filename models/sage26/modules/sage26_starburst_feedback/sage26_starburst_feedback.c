@@ -6,7 +6,7 @@
  * mimic_apply_collisional_starburst (shared/sage_starburst_physics.h), which owns SAGE26's whole
  * sequence: the bursting fraction, the burst gas, the reheating and the ejection from the burst
  * host's own Vvir (fixed-epsilon with FIREmodeOn 0; with FIREmodeOn 1 the FIRE scaling from the
- * host's float Vvir and the redshift of its stored snapshot, the capped loading without a
+ * host's float Vvir and the redshift of the snapshot being evolved to, the capped loading without a
  * MassLoading write and the energy-based ejection), the bulge history sampling, the
  * star-formation commit, the locked stars into the bulge and the selected channel (the
  * instability channel followed by its incremental bulge radius, BulgeSizeOn 3), the feedback
@@ -26,8 +26,8 @@
  *
  * FIREmodeOn is a required parameter, 0 or 1, refused otherwise. This module builds the burst
  * parameter bundle, so it passes FIREmodeOn and the run's redshift table to every burst it runs:
- * the instability's, the merger's and the recheck's. A FIREmodeOn 1 burst whose host's stored
- * SnapNum lies outside the redshift table is refused and process() returns -1.
+ * the instability's, the merger's and the recheck's. A FIREmodeOn 1 burst whose current
+ * snapshot lies outside the redshift table is refused and process() returns -1.
  *
  * CGMrecipeOn is a required parameter too, 0 or 1, refused otherwise; the bundle carries it to
  * every burst's feedback commit and yield, which route to the FoF central's CGM pair with
@@ -294,8 +294,8 @@ int sage26_starburst_feedback_process(struct ModuleContext *ctx, struct Halo *ha
       .bulge_size = {BULGE_SIZE_ON, ctx->params != NULL ? ctx->params->Hubble_h : 0.0},
       /* SAGE26's run_params->SFprescription */
       .sf_prescription = SF_PRESCRIPTION,
-      /* SAGE26's run_params->FIREmodeOn and ZZ, which every burst's FIRE budget reads with its
-       * host's stored SnapNum */
+      /* SAGE26's run_params->FIREmodeOn and ZZ, which every burst's FIRE budget reads with the
+       * snapshot being evolved to */
       .fire_mode_on = FIRE_MODE_ON,
       .redshift_config = ctx->params,
       /* SAGE26's run_params->CGMrecipeOn, which every burst's feedback and yield and the recheck's

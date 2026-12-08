@@ -32,14 +32,19 @@
  *   positive velocity, and MassLoading written before the renormalisation, also with no stars
  * - test_fire_energy_ejection: the energy coupling's cap, the energy-based ejection, the
  *   narrowing of the double halo Vvir to SAGE26's float, and no ejection for Vvir <= 0
- * - test_fire_stored_snapshot_refused: a stored SnapNum of -1 or of the table size reaching the
- *   FIRE helper is an error naming the SnapNum and the table size, and writes nothing
+ * - test_fire_snapshot_refused: a snapshot being evolved to of -1 or of the table size reaching
+ *   the FIRE helper is an error naming the snapshot and the table size, and writes nothing, though
+ *   the galaxy's stored SnapNum is inside the table
  * - test_fire_initial_boundary_skipped: the initial-boundary state (stored SnapNum -1, dT 0) is
  *   skipped before the redshift lookup and writes nothing
  *
+ * Every FIRE case gives the galaxy a stored SnapNum one behind the snapshot being evolved to
+ * (ctx->snapshot_number), whose table entry has another redshift, so a reading of the stored
+ * snapshot changes the expected value and fails the case.
+ *
  * Feedback-free bursts:
  * - test_ffb_row_bypassed: a row whose FFBRegime is 1 leaves itself and its FoF central bytewise
- *   unchanged, with FIREmodeOn 0 and with FIREmodeOn 1 on a stored SnapNum the redshift lookup
+ *   unchanged, with FIREmodeOn 0 and with FIREmodeOn 1 on a snapshot the redshift lookup
  *   refuses (the bypass precedes the lookup and the time guard); the same row with FFBRegime 0
  *   gets SAGE26's fixed-epsilon reheating and the refusal with FIREmodeOn 1
  *
@@ -88,6 +93,10 @@ static struct ModulePhaseConfig sn_substep_phase;
 static double energy_sn_code_test;
 static double eta_sn_code_test;
 
+/** The snapshot being evolved to, which setup_module_context gives every context */
+#define DEFAULT_TEST_SNAPSHOT 63
+static int test_snapshot = DEFAULT_TEST_SNAPSHOT;
+
 // ============================================================================
 // TEST FIXTURES AND HELPERS
 // ============================================================================
@@ -109,7 +118,7 @@ static void setup_module_context(struct ModuleContext *ctx, struct Halo *central
   ctx->params = &MimicConfig;
   ctx->redshift = 0.0;
   ctx->time = 13.8; /* Gyr */
-  ctx->snapshot_number = 63;
+  ctx->snapshot_number = test_snapshot;
   ctx->substep_number = 0;
   ctx->num_substeps = 1;
 }
@@ -133,7 +142,8 @@ static void setup_test_halo(struct Halo *halo, struct GalaxyData *galaxy, int ty
   halo->Type = type;
   halo->Mvir = mvir;
   halo->Vvir = vvir;
-  halo->SnapNum = 63;
+  test_snapshot = DEFAULT_TEST_SNAPSHOT;
+  halo->SnapNum = DEFAULT_TEST_SNAPSHOT - 1; /* the stored snapshot: its redshift is not read */
   halo->galaxy = galaxy;
 
   galaxy->ColdGas = cold_gas;
@@ -595,7 +605,8 @@ int test_fire_on_versus_off(void) {
     struct Halo halo;
     struct GalaxyData gal;
     setup_test_halo(&halo, &gal, 1, 10.0, vvir, cold_gas, stars);
-    halo.SnapNum = snap;
+    test_snapshot = snap;
+    halo.SnapNum = snap - 1;
     gal.MassLoading = 7.5f; /* stale */
     TEST_ASSERT(fire_process_captured(&halo, &log) == 0, "process must succeed");
     reheated[fire] = gal.SupernovaReheatedMass;
@@ -737,7 +748,6 @@ int test_fire_helpers_independent_expectations(void) {
   struct Halo halo;
   struct GalaxyData gal;
   setup_test_halo(&halo, &gal, 0, 100.0, 120.0, 100.0, 1.0);
-  halo.SnapNum = 63;
   gal.MassLoading = 7.5f;
   TEST_ASSERT(fire_process_captured(&halo, &log) == 0, "process must succeed");
   {
@@ -762,7 +772,8 @@ int test_fire_helpers_independent_expectations(void) {
    * 32), so scaling 16, eta_raw 48 above 2 * esn / 120^2 and the coupling 0.3 * 16 above 2 */
   MimicConfig.ZZ[10] = 15.0;
   setup_test_halo(&halo, &gal, 0, 100.0, 120.0, 100.0, 1.0);
-  halo.SnapNum = 10;
+  test_snapshot = 10;
+  halo.SnapNum = 9;
   gal.MassLoading = 7.5f;
   TEST_ASSERT(fire_process_captured(&halo, &log) == 0, "process must succeed");
   {
@@ -850,7 +861,6 @@ int test_fire_reheating_cap_and_mass_loading(void) {
   struct Halo halo;
   struct GalaxyData gal;
   setup_test_halo(&halo, &gal, 0, 100.0, 80.0, 0.0, 0.0);
-  halo.SnapNum = 63;
   gal.MassLoading = 7.5f;
   TEST_ASSERT(fire_process_captured(&halo, &log) == 0, "process must succeed");
   /* 80 km/s at redshift 0: scaling (80 / 60)^-1 = 0.75 exactly, eta = 3 * 0.75 = 2.25 (uncapped) */
@@ -861,7 +871,6 @@ int test_fire_reheating_cap_and_mass_loading(void) {
 
   /* The renormalisation scales stars and reheated mass after MassLoading is written */
   setup_test_halo(&halo, &gal, 0, 100.0, 10.0, 0.05, 0.01);
-  halo.SnapNum = 63;
   TEST_ASSERT(fire_process_captured(&halo, &log) == 0, "process must succeed");
   /* Expected: SAGE26's eta_raw at 10 km/s and redshift 0, uncapped */
   const double eta10 = test_epsilon * (pow(1.0 + 0.0, 1.25) * pow(10.0 / 60.0, -3.2));
@@ -921,7 +930,8 @@ int test_fire_energy_ejection(void) {
   struct GalaxyData gal;
   const double vvir_double = 80.000001; /* not a float: narrows to 80.0000000f */
   setup_test_halo(&halo, &gal, 0, 100.0, vvir_double, 10.0, 0.01);
-  halo.SnapNum = 40;
+  test_snapshot = 40;
+  halo.SnapNum = 39;
   TEST_ASSERT(fire_process_captured(&halo, &log) == 0, "process must succeed");
   const float vf = (float)vvir_double;
   /* Expected: SAGE26's FIRE expressions written here with the float Vvir widened (80.0 exactly) and
@@ -942,7 +952,8 @@ int test_fire_energy_ejection(void) {
 
   /* A non-positive own Vvir ejects nothing and the scaling is 0 */
   setup_test_halo(&halo, &gal, 0, 100.0, 0.0, 10.0, 0.01);
-  halo.SnapNum = 40;
+  test_snapshot = 40;
+  halo.SnapNum = 39;
   gal.MassLoading = 7.5f;
   TEST_ASSERT(fire_process_captured(&halo, &log) == 0, "process must succeed");
   TEST_ASSERT(gal.SupernovaEjectedMass == 0.0 && gal.SupernovaReheatedMass == 0.0 &&
@@ -952,12 +963,14 @@ int test_fire_energy_ejection(void) {
 }
 
 /**
- * @test    test_fire_stored_snapshot_refused
- * @brief   A stored SnapNum of -1 or of the table size reaching the FIRE helper fails with an error
- *          naming the SnapNum and the table size, and writes nothing; FIREmodeOn 0 never reads it.
- *          Each halo has dT > 0, so SnapNum -1 is not the initial-boundary state the guard skips.
+ * @test    test_fire_snapshot_refused
+ * @brief   A snapshot being evolved to of -1 or of the table size reaching the FIRE helper fails
+ *          with an error naming the snapshot and the table size, and writes nothing; FIREmodeOn 0
+ *          never reads it. The galaxy's stored SnapNum (40) is inside the table, so the refusal
+ *          is of the context's snapshot. Each halo has dT > 0, so it is not the initial-boundary
+ *          state the guard skips.
  */
-int test_fire_stored_snapshot_refused(void) {
+int test_fire_snapshot_refused(void) {
   const int bad[] = {-1, 64};
   for (size_t k = 0; k < sizeof(bad) / sizeof(bad[0]); k++) {
     const char *log = "";
@@ -965,24 +978,24 @@ int test_fire_stored_snapshot_refused(void) {
     struct Halo halo;
     struct GalaxyData gal;
     setup_test_halo(&halo, &gal, 0, 100.0, 80.0, 10.0, 0.01);
-    halo.SnapNum = bad[k];
-    /* A positive interval, so SnapNum -1 is not the initial-boundary state the time guard
-     * skips and reaches the refusal */
+    test_snapshot = bad[k];
+    halo.SnapNum = 40;
     halo.dT = 0.1;
     gal.MassLoading = 7.5f;
     const struct GalaxyData before = gal;
     const int status = fire_process_captured(&halo, &log);
     char expect[64];
-    snprintf(expect, sizeof(expect), "SnapNum = %d", bad[k]);
-    printf("\n  SnapNum %d: process %d, log: %.160s", bad[k], status, log);
-    TEST_ASSERT(status != 0, "process must refuse a stored SnapNum outside the redshift table");
-    TEST_ASSERT(strstr(log, expect) != NULL, "the error must name the SnapNum");
+    snprintf(expect, sizeof(expect), "evolved to, %d,", bad[k]);
+    printf("\n  snapshot %d: process %d, log: %.160s", bad[k], status, log);
+    TEST_ASSERT(status != 0, "process must refuse a snapshot outside the redshift table");
+    TEST_ASSERT(strstr(log, expect) != NULL, "the error must name the snapshot");
     TEST_ASSERT(strstr(log, "64 entries") != NULL, "the error must name the table size");
     TEST_ASSERT(memcmp(&before, &gal, sizeof(gal)) == 0, "a refused galaxy is not written");
 
     TEST_ASSERT(fire_init("0") == 0, "init must succeed");
     setup_test_halo(&halo, &gal, 0, 100.0, 80.0, 10.0, 0.01);
-    halo.SnapNum = bad[k];
+    test_snapshot = bad[k];
+    halo.SnapNum = 40;
     TEST_ASSERT(fire_process_captured(&halo, &log) == 0,
                 "FIREmodeOn 0 never reads the redshift, so the same galaxy is processed");
   }
@@ -992,7 +1005,7 @@ int test_fire_stored_snapshot_refused(void) {
 /**
  * @test    test_fire_initial_boundary_skipped
  * @brief   With FIREmodeOn 1, a galaxy in the initial-boundary state (stored SnapNum -1, dT 0:
- *          MIMIC_OBJECT_TIME_SKIP_INITIAL) is skipped before the ZZ[SnapNum] read: process()
+ *          MIMIC_OBJECT_TIME_SKIP_INITIAL) is skipped before the ZZ read: process()
  *          succeeds, logs no refusal, and writes nothing (NewStellarMass, SupernovaReheatedMass,
  *          SupernovaEjectedMass and MassLoading keep their inputs, every other member too)
  */
@@ -1011,7 +1024,7 @@ int test_fire_initial_boundary_skipped(void) {
   const int status = fire_process_captured(&halo, &log);
   printf("\n  SnapNum -1, dT 0: process %d", status);
   TEST_ASSERT(status == 0, "the initial-boundary state is skipped, not refused");
-  TEST_ASSERT(strstr(log, "SnapNum") == NULL, "no refusal is logged");
+  TEST_ASSERT(strstr(log, "outside the redshift table") == NULL, "no refusal is logged");
   TEST_ASSERT(gal.NewStellarMass == 0.01 && gal.SupernovaReheatedMass == 0.125 &&
                   gal.SupernovaEjectedMass == 0.25 && gal.MassLoading == 7.5f,
               "the module's outputs and MassLoading keep their inputs");
@@ -1031,8 +1044,8 @@ int test_fire_initial_boundary_skipped(void) {
  * before compute_sn_feedback. The row is a
  * satellite with its own FoF central, both compared byte for byte with their inputs. With
  * FIREmodeOn 0 the FFBRegime 0 row's reheated mass is FeedbackReheatingEpsilon * stars,
- * 3.0 * 1.0 exactly, with no renormalisation (ample cold gas). With FIREmodeOn 1 a stored
- * SnapNum outside the redshift table is refused on an ordinary row and passed over,
+ * 3.0 * 1.0 exactly, with no renormalisation (ample cold gas). With FIREmodeOn 1 a snapshot
+ * outside the redshift table is refused on an ordinary row and passed over,
  * writing nothing, on an FFB row.
  */
 int test_ffb_row_bypassed(void) {
@@ -1073,10 +1086,10 @@ int test_ffb_row_bypassed(void) {
   TEST_ASSERT(memcmp(&central_gal, &central_in, sizeof(central_gal)) == 0,
               "the budget step never writes the central");
 
-  /* FIREmodeOn 1: a stored SnapNum outside the table, with a positive interval */
+  /* FIREmodeOn 1: a snapshot being evolved to outside the table, with a positive interval */
   TEST_ASSERT(fire_init("1") == 0, "init with FIREmodeOn 1 must succeed");
   memcpy(&gal, &row_in, sizeof(gal));
-  row.SnapNum = 64;
+  ctx.snapshot_number = 64;
   TEST_ASSERT(
       sage26_calculate_supernova_feedback_process(&ctx, &row, 1) == 0 &&
           memcmp(&gal, &row_in, sizeof(gal)) == 0 &&
@@ -1084,7 +1097,7 @@ int test_ffb_row_bypassed(void) {
       "FFBRegime 1: returns before the time guard and the redshift lookup, writing nothing");
   gal.FFBRegime = 0;
   TEST_ASSERT(sage26_calculate_supernova_feedback_process(&ctx, &row, 1) != 0,
-              "FFBRegime 0: the same stored SnapNum is refused");
+              "FFBRegime 0: the same snapshot is refused");
   return TEST_PASS;
 }
 
@@ -1129,7 +1142,7 @@ int main(void) {
   TEST_RUN(test_fire_high_velocity_division);
   TEST_RUN(test_fire_reheating_cap_and_mass_loading);
   TEST_RUN(test_fire_energy_ejection);
-  TEST_RUN(test_fire_stored_snapshot_refused);
+  TEST_RUN(test_fire_snapshot_refused);
   TEST_RUN(test_fire_initial_boundary_skipped);
 
   /* The feedback-free-burst bypass */

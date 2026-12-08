@@ -7,7 +7,7 @@ SAGE26's regime-aware cooling (`cooling_recipe_regime_aware`) as one by-galaxy t
 A galaxy's `Regime` is set each snapshot by [`sage26_determine_regime`](../sage26_determine_regime/README.md), which classifies halos against the shock mass, using a keyed random draw where SAGE26 uses libc `rand()`.
 
 - **CGM regime (`Regime` 0, below the shock mass).** The circumgalactic gas cools in bulk (Carr et al. 2023) when `CGMgas > 0`, followed by its AGN heating.
-- **Hot-halo regime (`Regime` 1, or any value other than 0).** When `HotGas > 0`, a fraction `f_stream` of the hot gas cools as cold streams on the cooling time, `f_stream * HotGas / tcool * dt`, and the rest by classic hot-halo cooling, `(1 - f_stream) * (HotGas / Rvir) * (rcool / (2 tcool)) * dt`, followed by the hot AGN heating. The stream fraction follows Dekel & Birnboim (2006): `f_stream = 1 / (1 + ratio^(1/0.15))` with `ratio = (3 M_* / Mvir)^(2/3) (Mvir / M_shock)^(4/3)`, `M_*` the clustering mass at the galaxy's stored snapshot redshift and `M_shock` from `MShockMsun`; streams are switched off for a halo above the shock mass once `3 M_*` reaches it. Any residual CGM then cools in bulk, with its AGN reading the black hole and heating radius the hot AGN left.
+- **Hot-halo regime (`Regime` 1, or any value other than 0).** When `HotGas > 0`, a fraction `f_stream` of the hot gas cools as cold streams on the cooling time, `f_stream * HotGas / tcool * dt`, and the rest by classic hot-halo cooling, `(1 - f_stream) * (HotGas / Rvir) * (rcool / (2 tcool)) * dt`, followed by the hot AGN heating. The stream fraction follows Dekel & Birnboim (2006): `f_stream = 1 / (1 + ratio^(1/0.15))` with `ratio = (3 M_* / Mvir)^(2/3) (Mvir / M_shock)^(4/3)`, `M_*` the clustering mass at the redshift of the snapshot being evolved to (the module context's `snapshot_number`) and `M_shock` from `MShockMsun`; streams are switched off for a halo above the shock mass once `3 M_*` reaches it. Any residual CGM then cools in bulk, with its AGN reading the black hole and heating radius the hot AGN left.
 - **Application.** The CGM cooling mass is applied, then the hot one, each capped to its reservoir as the AGN left it and moved to the cold gas with that reservoir's metallicity. `CoolingRate` is overwritten with the total applied mass per unit time.
 - **Diagnostics.** `tcool`, `tff` and `RcoolToRvir` are reset (to 0, -1 and -1) where no recipe sets them and restored to the hot values where those are valid. The hot recipe's stream and hot-halo rates, before the cap and AGN, are stored in `mdot_cool_raw` and `mdot_stream_raw`, from which `sage26_finalize_cooling_heating` writes the outputs `mdot_cool` and `mdot_stream`. `Cooling` and `Heating` accumulate inside the recipes and are normalised once per snapshot by the same finaliser.
 
@@ -17,7 +17,7 @@ Several SAGE26 behaviours are kept deliberately and marked `SAGE parity:` in the
 
 - Supported mode: `process_by_galaxy`. With `CGMrecipeOn 1`, exactly once, in the substep phase that holds the classic cooling modules (`galaxy_physics` in the shipped run files), immediately after `sage26_apply_cooling`; `init()` refuses any other placement. With `CGMrecipeOn 0` no placement is checked.
 - Every non-merged galaxy cools, Type 2 orphans included.
-- Without a positive interval (the core's snapshot-zero birth) the module writes nothing. A stored `SnapNum` outside the redshift table is refused with an error naming it, and `process()` returns -1.
+- Without a positive interval (the core's snapshot-zero birth) the module writes nothing. A snapshot outside the redshift table is refused with an error naming it, and `process()` returns -1.
 
 ## Ordering
 
@@ -26,7 +26,7 @@ Several SAGE26 behaviours are kept deliberately and marked `SAGE parity:` in the
 
 ## Properties
 
-- Reads: `HaloNr`, `SnapNum`, `dT`, `Mvir`, `Rvir`, `Vvir`, `Regime`
+- Reads: `HaloNr`, `SnapNum` (for the boundary state and error messages; the cold streams read the context's snapshot), `dT`, `Mvir`, `Rvir`, `Vvir`, `Regime`
 - Reads and writes: `HotGas`, `MetalsHotGas`, `CGMgas`, `MetalsCGMgas`, `ColdGas`, `MetalsColdGas`, `BlackHoleMass`, `Rheat`, `Cooling`, `Heating`, `tcool`, `tff`, `RcoolToRvir`, `CoolingRate`
 - Writes: `mdot_cool_raw`, `mdot_stream_raw` (package-private state, never output)
 

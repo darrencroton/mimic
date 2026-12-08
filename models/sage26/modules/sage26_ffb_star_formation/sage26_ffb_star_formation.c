@@ -433,15 +433,15 @@ int sage26_ffb_star_formation_process(struct ModuleContext *ctx, struct Halo *ha
   }
   t.dt = dt;
 
-  /* Checked before anything is written: the substep's history bin, and the redshift of the row's
-   * stored snapshot that the FFB feedback reads, refused outside the run's redshift table */
+  /* Checked before anything is written: the substep's history bin, and the redshift of the
+   * snapshot being evolved to that the FFB feedback reads, refused outside the redshift table */
   t.bin = mimic_sage_sfr_step_bin(ctx->substep_number, ctx->num_substeps);
   if (t.bin < 0) {
     ERROR_LOG("Invalid FFB disk SF history bin for halo %lld (substep %d of %d)", halo->HaloNr,
               ctx->substep_number, ctx->num_substeps);
     return -1;
   }
-  if (mimic_sage_fire_stored_redshift(ctx->params, halo->SnapNum, &t.redshift) != 0) {
+  if (mimic_sage_fire_snapshot_redshift(ctx->params, ctx->snapshot_number, &t.redshift) != 0) {
     ERROR_LOG("%s: no FFB FIRE scaling for galaxy HaloNr %lld", MODULE_NAME, halo->HaloNr);
     return -1;
   }

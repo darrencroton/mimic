@@ -11,9 +11,9 @@
  *     0.56 * ratio^0.7 for mode 0 (a merger);
  *  2. the burst stars: eburst times the host's total ColdGas, gas and stars floored at zero;
  *  3. the reheated mass: FeedbackReheatingEpsilon * stars with FIREmodeOn 0, or the capped FIRE
- *     loading (sage_fire_feedback_physics.h) from the burst host's Vvir and stored-snapshot
- *     redshift with FIREmodeOn 1; stars and reheated mass scaled down together when they exceed
- *     the burst gas;
+ *     loading (sage_fire_feedback_physics.h) from the burst host's Vvir and the current
+ *     snapshot's redshift with FIREmodeOn 1; stars and reheated mass scaled down together
+ *     when they exceed the burst gas;
  *  4. the ejected mass from the burst host's own Vvir (fixed-epsilon or, with FIREmodeOn 1,
  *     energy-based), zero for a non-positive Vvir, floored at zero;
  *  5. the bulge star-formation history sampled before any gas is consumed;
@@ -31,7 +31,7 @@
  *     central's selected metals.
  *
  * A burst always runs to its end: a zero-star burst still samples the history and runs its
- * feedback and yield with zero mass, as SAGE26 does. With FIREmodeOn 1 a stored SnapNum outside
+ * feedback and yield with zero mass, as SAGE26 does. With FIREmodeOn 1 a current snapshot outside
  * the run's redshift table is refused: that burst writes nothing and returns -1.
  *
  * The package's StarFormationRate diagnostic (stars / rate_dt) has no SAGE26 counterpart;
@@ -72,7 +72,7 @@
  * it when DiskInstabilityOn is set, and grows the black hole in its gas branch when
  * AGNrecipeOn is positive. bulge_size carries BulgeSizeOn and Hubble_h for the radius updates;
  * sf_prescription the hydrogen caps and refresh; fire_mode_on and redshift_config the FIRE
- * budget and the host's stored-snapshot redshift; cgm_recipe_on the reservoir selection. The
+ * budget and the current snapshot's redshift; cgm_recipe_on the reservoir selection. The
  * recheck's own burst receives the same bundle. A zero-initialised bundle is BulgeSizeOn 0,
  * SFprescription 0, FIREmodeOn 0 and CGMrecipeOn 0.
  */
@@ -93,8 +93,8 @@ struct MimicStarburstParams {
   struct MimicSageBulgeSize bulge_size; /**< BulgeSizeOn and Hubble_h, for the radius updates */
   int sf_prescription; /**< SFprescription (0 or 1): the commits' and BH H caps, the refresh */
   int fire_mode_on;    /**< FIREmodeOn (0 or 1): the burst's FIRE budget */
-  const struct MimicConfig *redshift_config; /**< ZZ and Snaplistlen, FIREmodeOn 1's stored-snapshot
-                                                  redshift; unread for FIREmodeOn 0 */
+  const struct MimicConfig *redshift_config; /**< ZZ and Snaplistlen, FIREmodeOn 1's current
+                                                  snapshot's redshift; unread for FIREmodeOn 0 */
   int cgm_recipe_on; /**< CGMrecipeOn (0 or 1): the feedback's, the yield's and the recheck wind's
                           pair selection */
 };
@@ -103,13 +103,13 @@ struct MimicStarburstParams {
  * @brief The FIRE budget one burst received, for tests
  *
  * fire_mode is the bundle's FIREmodeOn (-1 where the burst did not run). With FIREmodeOn 1,
- * snapnum and vvir are the host's stored SnapNum and its float Vvir widened to double, the inputs
- * the scaling read, and l holds the shared helpers' locals; otherwise snapnum is -1,
+ * snapnum and vvir are the snapshot being evolved to and the host's float Vvir widened to double,
+ * the inputs the scaling read, and l holds the shared helpers' locals; otherwise snapnum is -1,
  * vvir NaN and l not formed (NaN and -1).
  */
 struct MimicSageBurstFireRecord {
   int fire_mode;                /**< FIREmodeOn of the burst, -1 where it did not run */
-  int snapnum;                  /**< the host's stored SnapNum read for ZZ, -1 if unread */
+  int snapnum;                  /**< the current snapshot read for ZZ, -1 if unread */
   double vvir;                  /**< the host's float Vvir widened, NaN if unread */
   struct MimicSageFireLocals l; /**< the scaling, loading, coupling and energies */
 };
@@ -243,7 +243,7 @@ static inline void mimic_sage_starburst_locals_reset(struct MimicSageStarburstLo
  *                              fraction (mode 1), SAGE26's mass_ratio
  * @param host_halo             Halo of the bursting galaxy (SAGE26's merger_centralgal); its
  *                              float Vvir sets the ejection (and with FIREmodeOn 1 the scaling and
- *                              the loading cap, with its stored SnapNum's redshift), its Vmax the
+ *                              the loading cap, with the current snapshot's redshift), its Vmax the
  *                              recheck
  * @param central_halo          Halo of the FoF central (SAGE26's centralgal), which receives the
  *                              reheated and ejected gas and the escaping metals; its float Mvir
@@ -258,14 +258,14 @@ static inline void mimic_sage_starburst_locals_reset(struct MimicSageStarburstLo
  * @param sfr_dt                The substep interval, SAGE26's dt, the bulge history's denominator;
  *                              the callers validate it (SAGE26 asserts dt > 0), and a
  *                              non-positive one samples nothing
- * @param ctx                   Module context: G for the recheck, UnitVelocity_in_cm_per_s for
- *                              its wind
+ * @param ctx                   Module context: snapshot_number for the FIRE redshift, G for the
+ *                              recheck, UnitVelocity_in_cm_per_s for its wind
  * @param p                     Parameter bundle (struct MimicStarburstParams)
  * @param locals                Optional (NULL in production): receives this burst's locals,
  *                              with the hydrogen cap of the recheck's black-hole growth and the
  *                              FIRE record of the recheck's own burst
- * @return 0; -1 when a FIREmodeOn 1 burst (this one or the recheck's) refuses its host's stored
- *         SnapNum, with an error logged; this burst then writes nothing (the recheck's
+ * @return 0; -1 when a FIREmodeOn 1 burst (this one or the recheck's) refuses the current
+ *         snapshot, with an error logged; this burst then writes nothing (the recheck's
  *         refusal comes after this burst's commits)
  */
 static inline int mimic_apply_collisional_starburst(
@@ -307,9 +307,9 @@ static inline int mimic_apply_collisional_starburst(
     stars = 0.0;
   }
 
-  /* SAGE parity: the FIRE scaling reads the burst host's own float Vvir and the redshift of
-   * its stored snapshot, ZZ[SnapNum]; an out-of-range SnapNum is refused. FIREmodeOn 0 leaves
-   * it 0, unread. */
+  /* The FIRE scaling reads the burst host's own float Vvir and the redshift of the snapshot being
+   * evolved to, ZZ[ctx->snapshot_number]; a snapshot outside the redshift table is refused.
+   * FIREmodeOn 0 leaves it 0, unread. */
   const float host_vvir = (float)host_halo->Vvir;
   struct MimicSageBurstFireRecord fire_record;
   mimic_sage_burst_fire_record_reset(&fire_record);
@@ -317,12 +317,12 @@ static inline int mimic_apply_collisional_starburst(
   double fire_scaling = 0.0;
   if (p->fire_mode_on == MIMIC_SAGE_FIRE_MODE_ON) {
     double z_fire = 0.0;
-    if (mimic_sage_fire_stored_redshift(p->redshift_config, host_halo->SnapNum, &z_fire) != 0) {
+    if (mimic_sage_fire_snapshot_redshift(p->redshift_config, ctx->snapshot_number, &z_fire) != 0) {
       ERROR_LOG("collisional starburst: no FIRE scaling for the burst host, HaloNr %lld",
                 (long long)host_halo->HaloNr);
       return -1;
     }
-    fire_record.snapnum = host_halo->SnapNum;
+    fire_record.snapnum = ctx->snapshot_number;
     fire_record.vvir = host_vvir;
     fire_scaling = mimic_sage_fire_scaling(host_vvir, z_fire, &fire_record.l);
   }

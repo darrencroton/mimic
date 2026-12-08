@@ -144,7 +144,7 @@ mimic_sage_interpolate_clustering_mass(const double z, const double omega,
 
 /** @brief The cold-stream locals of one CGMrecipeOn 1 hot call */
 struct MimicSageColdStreamLocals {
-  double z;                   /**< ZZ[stored SnapNum] */
+  double z;                   /**< ZZ[snapshot], the current snapshot's redshift */
   double M_shock;             /**< MShockMsun * Hubble_h / 1e10 */
   double mass_ratio;          /**< Mvir / M_shock */
   double log_mstar;           /**< interpolate_clustering_mass(z) */
@@ -169,13 +169,13 @@ struct MimicSageColdStreamLocals {
  *
  * Dekel & Birnboim (2006) cold streams: the stream fraction is a logistic function of the halo mass
  * relative to the shock mass and the clustering mass, switched off above the shock mass once
- * f M_* reaches it. Reads the redshift of the galaxy's stored snapshot, ZZ[stored_snapnum], never
- * the current snapshot's; a stored SnapNum outside the run's redshift table is refused with an
- * error naming it, where SAGE26 reads out of bounds. HotGas, Rvir and Mvir are SAGE26's floats.
+ * f M_* reaches it. Reads the redshift of the snapshot being evolved to, ZZ[snapshot], never the
+ * galaxy's stored SnapNum; a snapshot outside the run's redshift table is refused with an error
+ * naming it. HotGas, Rvir and Mvir are SAGE26's floats.
  * The float mdot rates are returned in s->mdot_cool and s->mdot_stream; no galaxy field is written.
  *
  * @param params          Run configuration (ZZ, Snaplistlen, Omega, Hubble_h)
- * @param stored_snapnum  The galaxy's stored SnapNum
+ * @param snapshot        The snapshot being evolved to (ctx->snapshot_number)
  * @param mshock_msun     MShockMsun, the shock mass in physical Msun
  * @param mvir            SAGE26's float Mvir
  * @param hot_gas         HotGas
@@ -185,17 +185,15 @@ struct MimicSageColdStreamLocals {
  * @param dt              Substep interval
  * @param s               Output: the stream locals
  * @param cooling_out     Output: cold_stream_cooling + hot_halo_cooling
- * @return 0, or -1 when the stored SnapNum has no redshift
+ * @return 0, or -1 when the snapshot has no redshift
  */
 static inline int mimic_sage_cold_stream_cooling(
-    const struct MimicConfig *params, const int stored_snapnum, const double mshock_msun,
+    const struct MimicConfig *params, const int snapshot, const double mshock_msun,
     const float mvir, const float hot_gas, const float rvir, const double tcool, const double rcool,
     const double dt, struct MimicSageColdStreamLocals *s, double *cooling_out) {
   double z;
-  if (mimic_sage_fire_stored_redshift(params, stored_snapnum, &z) != 0) {
-    ERROR_LOG("Cold streams: SAGE26 reads ZZ[SnapNum] of the galaxy's stored snapshot; "
-              "stored SnapNum = %d has no redshift",
-              stored_snapnum);
+  if (mimic_sage_fire_snapshot_redshift(params, snapshot, &z) != 0) {
+    ERROR_LOG("Cold streams: the snapshot being evolved to, %d, has no redshift", snapshot);
     return -1;
   }
   s->z = z;
@@ -290,23 +288,25 @@ struct MimicSageHotCoolingLocals {
  * Writes tcool, tff and RcoolToRvir as SAGE26 does, including its early returns, which leave
  * RcoolToRvir untouched. Mvir, Rvir and Vvir are read as SAGE26's floats. With CGMrecipeOn 0 the
  * cooling mass is the rapid or static branch of an isothermal hot halo; with 1 it is the cold
- * streams, which read the galaxy's stored SnapNum (halo->SnapNum) and can refuse it. The streams'
+ * streams, which read the redshift of the snapshot being evolved to and can refuse it. The streams'
  * float mdot rates are returned in l->stream, never written to the galaxy. On the -1 return
  * l->path is SAGE_COOLING_PATH_NOT_EVALUATED and the stream locals are zero (the refusal is the
  * streams' first step).
  *
  * @param halo           Halo whose galaxy cools (galaxy not NULL)
  * @param params         Run configuration
+ * @param snapshot       The snapshot being evolved to (ctx->snapshot_number); read only with
+ *                       CGMrecipeOn 1
  * @param dt             Substep interval, SAGE26's deltaT / effective_steps
  * @param cgm_recipe_on  CGMrecipeOn (0 or 1)
  * @param mshock_msun    MShockMsun (read only with CGMrecipeOn 1)
  * @param l              Output: SAGE26's locals and the return path
  * @param cooling_out    Output: the post-cap, pre-suppression cooling mass (0 on early returns)
- * @return 0, or -1 when the streams refuse the stored SnapNum
+ * @return 0, or -1 when the streams refuse the snapshot
  */
 static inline int mimic_sage_hot_cooling_budget(struct Halo *halo, const struct MimicConfig *params,
-                                                const double dt, const int cgm_recipe_on,
-                                                const double mshock_msun,
+                                                const int snapshot, const double dt,
+                                                const int cgm_recipe_on, const double mshock_msun,
                                                 struct MimicSageHotCoolingLocals *l,
                                                 double *cooling_out) {
   struct GalaxyData *galaxy = halo->galaxy;
@@ -391,8 +391,8 @@ static inline int mimic_sage_hot_cooling_budget(struct Halo *halo, const struct 
       l->branch = MIMIC_SAGE_HOT_BRANCH_STATIC;
     }
   } else {
-    l->path = SAGE_COOLING_PATH_NOT_EVALUATED; /* the value a stored-SnapNum refusal leaves */
-    if (mimic_sage_cold_stream_cooling(params, halo->SnapNum, mshock_msun, (float)halo->Mvir,
+    l->path = SAGE_COOLING_PATH_NOT_EVALUATED; /* the value a snapshot refusal leaves */
+    if (mimic_sage_cold_stream_cooling(params, snapshot, mshock_msun, (float)halo->Mvir,
                                        galaxy->HotGas, rvir, tcool, rcool, dt, &l->stream,
                                        &coolingGas) != 0) {
       return -1;
@@ -903,23 +903,23 @@ struct MimicSageAgnConfig {
  * the refusal (tcool, tff and RcoolToRvir; mimic_sage_hot_cooling_budget); the caller fails the
  * run, so no later step reads them.
  *
+ * @param snapshot    The snapshot being evolved to (ctx->snapshot_number), passed to the budget
  * @param agn_locals  Optional AGN locals (may be NULL); suppressed is -1 when AGN did not run
  * @param cooling_out Output: the mass SAGE26 returns (0 on the -1 return)
- * @return 0, or -1 when the streams refuse the stored SnapNum
+ * @return 0, or -1 when the streams refuse the snapshot
  */
-static inline int mimic_sage_cooling_recipe_hot(struct Halo *halo, const struct MimicConfig *params,
-                                                const struct MimicSageAgnConfig *agn,
-                                                const int cgm_recipe_on, const double mshock_msun,
-                                                const double dt,
-                                                struct MimicSageHotCoolingLocals *l,
-                                                struct MimicSageAgnLocals *agn_locals,
-                                                double *cooling_out) {
+static inline int
+mimic_sage_cooling_recipe_hot(struct Halo *halo, const struct MimicConfig *params,
+                              const int snapshot, const struct MimicSageAgnConfig *agn,
+                              const int cgm_recipe_on, const double mshock_msun, const double dt,
+                              struct MimicSageHotCoolingLocals *l,
+                              struct MimicSageAgnLocals *agn_locals, double *cooling_out) {
   double coolingGas = 0.0;
   *cooling_out = 0.0;
   if (agn_locals != NULL)
     agn_locals->suppressed = -1;
-  if (mimic_sage_hot_cooling_budget(halo, params, dt, cgm_recipe_on, mshock_msun, l, &coolingGas) !=
-      0) {
+  if (mimic_sage_hot_cooling_budget(halo, params, snapshot, dt, cgm_recipe_on, mshock_msun, l,
+                                    &coolingGas) != 0) {
     return -1;
   }
   *cooling_out = coolingGas;

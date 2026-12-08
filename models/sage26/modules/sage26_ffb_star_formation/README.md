@@ -8,7 +8,7 @@ Forms the stars of a feedback-free-burst (FFB) galaxy, `FFBRegime` 1 as set by `
 2. `H2gas` is set to 0 and `H1gas` is the H I block of `shared/sage_hi_physics.h`.
 3. `stars = EnhancedSFEfficiency * ColdGas / tdyn * dt`, capped at `ColdGas`; a NaN or infinite input, a zero `tdyn`, or a NaN, infinite or negative result gives 0.
 4. The disk history is sampled in the substep's bin (`shared/sage_sfr_history.h`), then the stars are committed (`update_from_star_formation`, `shared/sage_sf_feedback_physics.h`, with the `SFprescription 1` hydrogen caps) and added to the `StarFormationRate` diagnostic.
-5. The FFB supernova budget (`shared/sage_ffb_feedback_physics.h`) applies the FIRE scaling from the galaxy's own `Vvir` and stored snapshot's redshift, the capped loading (stored in `MassLoading`), the renormalisation against the cold gas left after the commit, and the energy-driven ejection (Muratov et al. 2015; Hirschmann et al. 2016).
+5. The FFB supernova budget (`shared/sage_ffb_feedback_physics.h`) applies the FIRE scaling from the galaxy's own `Vvir` and the redshift of the snapshot being evolved to, the capped loading (stored in `MassLoading`), the renormalisation against the cold gas left after the commit, and the energy-driven ejection (Muratov et al. 2015; Hirschmann et al. 2016).
 6. The reheated mass, clamped to the remaining cold gas, and the ejection are committed (`update_from_feedback`) to the FoF central's reservoir selected by the central's `Regime`, at the cold gas's metallicity from before the star-formation commit.
 7. The yield is applied from the renormalised stars (`shared/sage_metal_yield_physics.h`).
 
@@ -20,7 +20,7 @@ As in SAGE26, the committed stars and history use the stars formed while the fee
 - Expected phase: a substep phase, once, immediately before `sage26_calculate_star_formation`
 - Receives one galaxy at a time and uses the FoF central for the feedback and yield
 - On an FFB galaxy `sage26_calculate_star_formation`, `sage26_calculate_supernova_feedback`, `sage26_apply_star_formation_supernova`, `sage26_disk_instability` and `sage26_apply_metal_enrichment` each write nothing, so its `UnstableDiskGasFraction` stays 0 and the by-galaxy quasar and burst entries do not act on it; merger consumers are not bypassed
-- In the core's first-snapshot boundary state (stored `SnapNum` -1, `dT` 0) the module writes nothing; any other invalid interval, or a stored `SnapNum` outside the run's redshift table, is an error. With no FoF central galaxy it writes `H2gas`, `H1gas` and the history sample and commits nothing
+- In the core's first-snapshot boundary state (stored `SnapNum` -1, `dT` 0) the module writes nothing; any other invalid interval, or a snapshot outside the run's redshift table, is an error. With no FoF central galaxy it writes `H2gas`, `H1gas` and the history sample and commits nothing
 
 ## Ordering
 
@@ -33,7 +33,7 @@ In turn, with `EnhancedStarFormationOn 1`, `sage26_determine_ffb_regime`'s `init
 
 ## Properties
 
-- Reads: `dT`, `SnapNum`, `FFBRegime`, the galaxy's own `Vvir`, `DiskScaleRadius`, `ColdGas`, `MetalsColdGas`, the FoF central's `Mvir` (for the yield) and `Regime`; `HaloNr` and `Type` in log messages only
+- Reads: `dT`, `SnapNum` (for the boundary state and log messages; the FIRE redshift is the context's snapshot), `FFBRegime`, the galaxy's own `Vvir`, `DiskScaleRadius`, `ColdGas`, `MetalsColdGas`, the FoF central's `Mvir` (for the yield) and `Regime`; `HaloNr` and `Type` in log messages only
 - Writes (FFB galaxies only): `H2gas`, `H1gas`, `ColdGas`, `MetalsColdGas`, `StellarMass`, `MetalsStellarMass`, the disk history bins (`SfrDiskBin<k>`, `SfrDiskColdGasBin<k>`, `SfrDiskColdGasMetalsBin<k>`), `StarFormationRate`, `SupernovaOutflowRate`, `MassLoading` (valid FIRE scaling only), and the FoF central's selected `HotGas`/`MetalsHotGas` or `CGMgas`/`MetalsCGMgas`, `EjectedGas` and `MetalsEjectedGas`
 
 ## Parameters

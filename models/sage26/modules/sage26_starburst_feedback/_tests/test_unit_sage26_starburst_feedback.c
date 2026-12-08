@@ -57,13 +57,14 @@
  *     SAGE26's expressions written in the test, across the scaling's guards, floor and slopes
  *     and both caps, MassLoading left unwritten
  *   - test_fire_burst_on_versus_off: the same burst with FIREmodeOn 1 and 0 (the fixed-epsilon
- *     budget), neither writing MassLoading; the burst reads its host's float Vvir, stored
- *     SnapNum and that snapshot's redshift, not its FoF central's
+ *     budget), neither writing MassLoading; the burst reads its host's float Vvir, not its FoF
+ *     central's, and the redshift of the snapshot being evolved to, not the stored snapshot's of
+ *     its host or its central
  *   - test_fire_burst_wiring_by_channel: each module channel (the merger burst, the instability
- *     burst) bursts its host with the host's own Vvir and stored SnapNum
+ *     burst) bursts its host with the host's own Vvir and the current snapshot's redshift
  *   - test_fire_burst_wiring_recheck: the post-minor-merger recheck's own burst takes the FIRE
  *     branch with the host's values
- *   - test_fire_burst_snapnum_refused: a stored SnapNum of -1 or the table size is
+ *   - test_fire_burst_snapshot_refused: a snapshot being evolved to of -1 or the table size is
  *     refused through a burst, naming it and the table size, and the burst writes nothing
  *   - test_cgm_burst_module_channels: CGMrecipeOn 1 against 0 on the same input, through the
  *     module's two channels: the feedback and the escaping yield reach the FoF central's CGM
@@ -155,10 +156,15 @@ static void init_unit_constants(void) {
                                   (MimicConfig.UnitTime_in_s * MimicConfig.UnitTime_in_s);
 }
 
+/** The snapshot being evolved to, which setup_test_context gives every context; reset to 63 */
+#define DEFAULT_SB_SNAPSHOT 63
+static int sb_snapshot = DEFAULT_SB_SNAPSHOT;
+
 /**
  * @brief   Reset global configuration state
  */
 static void reset_config(void) {
+  sb_snapshot = DEFAULT_SB_SNAPSHOT;
   memset(&MimicConfig, 0, sizeof(MimicConfig));
   init_unit_constants(); /* Always initialize unit constants after reset */
 
@@ -293,7 +299,7 @@ static void setup_test_context(struct ModuleContext *ctx, struct Halo *central_h
   ctx->substep_dt = 0.01;
   ctx->redshift = 0.0;
   ctx->time = 13.8;
-  ctx->snapshot_number = 63;
+  ctx->snapshot_number = sb_snapshot;
   ctx->substep_number = 0;
   ctx->num_substeps = 1;
   ctx->params = &MimicConfig;
@@ -1618,7 +1624,7 @@ struct sb_fire_budget {
  * SAGE parity: the high-velocity term is the division 1.0 / x, not pow(x, -1.0).
  *
  * @param vvir      The host's float Vvir
- * @param z         The redshift of the host's stored snapshot
+ * @param z         The redshift of the snapshot being evolved to
  * @param stars_in  The stars before the renormalisation (eburst * gas, floored)
  * @param gas       The burst gas
  * @param esn       The product EtaSNcode * EnergySNcode the budget reads
@@ -1672,7 +1678,7 @@ static struct sb_fire_budget sb_fire_expected(const float vvir, const double z,
 
 /**
  * @brief Give the run a 64-entry redshift table (Snaplistlen 64), each entry a distinct value
- *        ZZ[s] = (63 - s) / 10.0 + 0.05, so ZZ[40] = 2.35 and ZZ[50] = 1.35
+ *        ZZ[s] = (63 - s) / 10.0 + 0.05, so ZZ[40] = 2.35, ZZ[45] = 1.85 and ZZ[50] = 1.35
  */
 static void sb_fire_redshift_table(void) {
   MimicConfig.Snaplistlen = 64;
@@ -1702,9 +1708,14 @@ static struct MimicStarburstParams sb_fire_params(const int fire_mode_on, const 
   return p;
 }
 
+/** The snapshot being evolved to in the FIRE tests, between the stored snapshots 40 and 50 */
+#define SB_FIRE_SNAPSHOT 45
+
 /**
  * @brief A host (Type 1, Vvir 80 km/s, stored SnapNum 40) and its FoF central (Type 0, Vvir
- *        300 km/s, SnapNum 50) that differ in both: the burst must read the host's
+ *        300 km/s, stored SnapNum 50) that differ in Vvir and in stored snapshot, with the
+ *        snapshot being evolved to, 45, differing from both: the burst must read the host's Vvir
+ *        and the redshift ZZ[45]
  */
 static void sb_fire_pair(struct Halo *host, struct GalaxyData *host_gal, struct Halo *central,
                          struct GalaxyData *central_gal) {
@@ -1712,6 +1723,7 @@ static void sb_fire_pair(struct Halo *host, struct GalaxyData *host_gal, struct 
   central->SnapNum = 50;
   setup_test_galaxy(host, host_gal, 1, 30.0, 80.0, 1.0, 0.02, 2.0, 0.5, 5.0, 0.1);
   host->SnapNum = 40;
+  sb_snapshot = SB_FIRE_SNAPSHOT;
   host->Vmax = 120.0f;
   host_gal->DiskScaleRadius = 5.0f; /* a stable disk: no recheck burst */
   host_gal->MassLoading = 7.25f;    /* a stale value no burst may write */
@@ -1724,7 +1736,7 @@ static void sb_fire_pair(struct Halo *host, struct GalaxyData *host_gal, struct 
  *          scaling's guards, floor and slopes and both caps
  *
  * A mode-1 burst (fraction 0.1) of one galaxy with ColdGas 1 and ample hot gas, at a host Vvir
- * below, at and above 1 and 60 km/s, zero and negative, and a stored-snapshot redshift of 0, 2.35,
+ * below, at and above 1 and 60 km/s, zero and negative, and a current-snapshot redshift of 0, 2.35,
  * 14.09 (both caps binding at 100 km/s) and -0.5, and at 30 km/s (the coupling capped at 2 while
  * the loading is not, so the cap decides the ejection): the transaction's stars, reheated and
  * ejected mass and the FIRE scaling must equal the inline expectation bit for bit, and MassLoading
@@ -1745,7 +1757,8 @@ int test_fire_burst_budget_independent(void) {
     struct GalaxyData gal;
     setup_test_galaxy(&host, &gal, 0, 120.0, 0.0, 1.0, 0.02, 2.0, 0.5, 500.0, 1.0);
     host.Vvir = cases[k].vvir;
-    host.SnapNum = 40;
+    host.SnapNum = 39; /* the stored snapshot: not read */
+    sb_snapshot = 40;
     MimicConfig.ZZ[40] = cases[k].z;
     gal.MassLoading = 7.25f;
     struct ModuleContext ctx;
@@ -1758,7 +1771,7 @@ int test_fire_burst_budget_independent(void) {
     printf("\n  Vvir %.9g z %.4g: scaling %.17g reheated %.17g ejected %.17g", cases[k].vvir,
            cases[k].z, b.fire.l.scaling, b.reheated_mass, b.ejected_mass);
     TEST_ASSERT(status == 0, "the burst must run");
-    TEST_ASSERT(b.fire.fire_mode == 1 && b.fire.snapnum == 40, "the FIRE branch, SnapNum 40");
+    TEST_ASSERT(b.fire.fire_mode == 1 && b.fire.snapnum == 40, "the FIRE branch, snapshot 40");
     TEST_ASSERT(double_bits(b.fire.l.scaling) == double_bits(e.scaling),
                 "the FIRE scaling must equal SAGE26's expression");
     TEST_ASSERT(double_bits(b.stars) == double_bits(e.stars) &&
@@ -1776,10 +1789,10 @@ int test_fire_burst_budget_independent(void) {
  *          fixed-epsilon one (the float Vvir squared in float); neither
  *          writes MassLoading
  *
- * The host (Vvir 80 at stored SnapNum 40) and its FoF central (Vvir 300 at SnapNum 50) differ in
- * both, and the FIRE budget must be the host's: the record of the burst names the host's
- * SnapNum, float Vvir and that snapshot's redshift ZZ[40], and the central's budget would
- * differ.
+ * The host (Vvir 80) and its FoF central (Vvir 300) differ in Vvir, and the FIRE budget must be
+ * the host's: the record of the burst names the snapshot being evolved to (45), the host's float
+ * Vvir and the redshift ZZ[45], where the host's stored snapshot (40) and the central's (50) have
+ * other redshifts, and the central's Vvir would give a different budget.
  */
 int test_fire_burst_on_versus_off(void) {
   reset_config();
@@ -1803,16 +1816,21 @@ int test_fire_burst_on_versus_off(void) {
     const double stars = 0.1 * (double)1.0f;
     if (fire) {
       const struct sb_fire_budget e =
-          sb_fire_expected(80.0f, MimicConfig.ZZ[40], stars, 1.0, FIRE_TEST_ESN);
+          sb_fire_expected(80.0f, MimicConfig.ZZ[SB_FIRE_SNAPSHOT], stars, 1.0, FIRE_TEST_ESN);
       TEST_ASSERT(double_bits(b.reheated_mass) == double_bits(e.reheated) &&
                       double_bits(b.ejected_mass) == double_bits(e.ejected),
-                  "FIREmodeOn 1: SAGE26's FIRE budget with the host's values");
-      TEST_ASSERT(b.fire.fire_mode == 1 && b.fire.snapnum == 40 && b.fire.vvir == (double)80.0f,
-                  "the burst read its host's SnapNum and Vvir");
-      TEST_ASSERT(double_bits(b.fire.l.redshift) == double_bits(MimicConfig.ZZ[40]),
-                  "the burst read ZZ[40], its host's stored snapshot");
+                  "FIREmodeOn 1: SAGE26's FIRE budget with the host's Vvir");
+      TEST_ASSERT(b.fire.fire_mode == 1 && b.fire.snapnum == SB_FIRE_SNAPSHOT &&
+                      b.fire.vvir == (double)80.0f,
+                  "the burst read the current snapshot and its host's Vvir");
+      TEST_ASSERT(double_bits(b.fire.l.redshift) == double_bits(MimicConfig.ZZ[SB_FIRE_SNAPSHOT]),
+                  "the burst read ZZ[45], the snapshot being evolved to");
+      const struct sb_fire_budget stored_e =
+          sb_fire_expected(80.0f, MimicConfig.ZZ[40], stars, 1.0, FIRE_TEST_ESN);
+      TEST_ASSERT(e.reheated != stored_e.reheated,
+                  "a reading of the host's stored snapshot would differ");
       const struct sb_fire_budget central_e =
-          sb_fire_expected(300.0f, MimicConfig.ZZ[50], stars, 1.0, FIRE_TEST_ESN);
+          sb_fire_expected(300.0f, MimicConfig.ZZ[SB_FIRE_SNAPSHOT], stars, 1.0, FIRE_TEST_ESN);
       TEST_ASSERT(e.reheated != central_e.reheated, "the central's budget would differ");
     } else {
       const float v = 80.0f;
@@ -1857,11 +1875,11 @@ static double sb_fire_module_esn(void) {
 
 /**
  * @test    test_fire_burst_wiring_by_channel
- * @brief   Each module channel bursts its host with the host's own Vvir and stored SnapNum, not
- *          the FoF central's: the merger channel (process_per_event) the target, the instability
- *          channel (process_by_galaxy) the satellite. The host's SupernovaOutflowRate holds its
- *          FIRE reheated mass and the central's EjectedGas the ejection, as SAGE26's budget for
- *          the host
+ * @brief   Each module channel bursts its host with the host's own Vvir and the current
+ *          snapshot's redshift, not the FoF central's Vvir or a stored snapshot's: the merger
+ *          channel (process_per_event) the target, the instability channel (process_by_galaxy)
+ *          the satellite. The host's SupernovaOutflowRate holds its FIRE reheated mass and the
+ *          central's EjectedGas the ejection, as SAGE26's budget for the host
  */
 int test_fire_burst_wiring_by_channel(void) {
   const struct {
@@ -1888,10 +1906,12 @@ int test_fire_burst_wiring_by_channel(void) {
       eburst = 0.1;
     }
     ROW_ASSERT(sage26_starburst_feedback_process(&ctx, &host, 1) == 0, name, "the channel bursts");
-    const struct sb_fire_budget e = sb_fire_expected(
-        80.0f, MimicConfig.ZZ[40], eburst * (double)1.0f, (double)1.0f, sb_fire_module_esn());
-    const struct sb_fire_budget c = sb_fire_expected(
-        300.0f, MimicConfig.ZZ[50], eburst * (double)1.0f, (double)1.0f, sb_fire_module_esn());
+    const struct sb_fire_budget e =
+        sb_fire_expected(80.0f, MimicConfig.ZZ[SB_FIRE_SNAPSHOT], eburst * (double)1.0f,
+                         (double)1.0f, sb_fire_module_esn());
+    const struct sb_fire_budget c =
+        sb_fire_expected(300.0f, MimicConfig.ZZ[SB_FIRE_SNAPSHOT], eburst * (double)1.0f,
+                         (double)1.0f, sb_fire_module_esn());
     ROW_ASSERT(host_gal.SupernovaOutflowRate == (float)e.reheated, name,
                "the host's outflow is its own FIRE reheated mass");
     ROW_ASSERT(central_gal.EjectedGas == (float)e.ejected, name,
@@ -1907,7 +1927,7 @@ int test_fire_burst_wiring_by_channel(void) {
 /**
  * @test    test_fire_burst_wiring_recheck
  * @brief   The post-minor-merger recheck's own burst takes the FIRE branch with the host's own
- *          stored SnapNum, float Vvir and redshift, not the central's
+ *          float Vvir and the current snapshot's redshift, not the central's Vvir
  */
 int test_fire_burst_wiring_recheck(void) {
   reset_config();
@@ -1924,6 +1944,7 @@ int test_fire_burst_wiring_recheck(void) {
   struct ModuleContext ctx;
   memset(&ctx, 0, sizeof(ctx));
   ctx.params = &MimicConfig;
+  ctx.snapshot_number = SB_FIRE_SNAPSHOT;
   MimicConfig.G = 43.00707785642063;
   MimicConfig.UnitVelocity_in_cm_per_s = 1.0e5;
   const struct MimicStarburstParams params = sb_fire_params(MIMIC_SAGE_FIRE_MODE_ON, 1);
@@ -1932,25 +1953,27 @@ int test_fire_burst_wiring_recheck(void) {
                                                 &params, &b) == 0,
               "the merger burst and its recheck must run");
   TEST_ASSERT(b.instability_recheck_ran == 1, "the minor merger runs the recheck");
-  TEST_ASSERT(b.recheck_fire.fire_mode == 1 && b.recheck_fire.snapnum == 40 &&
+  TEST_ASSERT(b.recheck_fire.fire_mode == 1 && b.recheck_fire.snapnum == SB_FIRE_SNAPSHOT &&
                   b.recheck_fire.vvir == (double)140.0f,
-              "the recheck's burst took the FIRE branch with the host's SnapNum and Vvir");
-  TEST_ASSERT(double_bits(b.recheck_fire.l.redshift) == double_bits(MimicConfig.ZZ[40]),
-              "the recheck's burst read ZZ[40], the host's stored snapshot");
+              "the recheck's burst took the FIRE branch with the current snapshot and host's Vvir");
+  TEST_ASSERT(double_bits(b.recheck_fire.l.redshift) ==
+                  double_bits(MimicConfig.ZZ[SB_FIRE_SNAPSHOT]),
+              "the recheck's burst read ZZ[45], the snapshot being evolved to");
   const struct sb_fire_budget e =
-      sb_fire_expected(140.0f, MimicConfig.ZZ[40], 0.0, 0.0, FIRE_TEST_ESN);
+      sb_fire_expected(140.0f, MimicConfig.ZZ[SB_FIRE_SNAPSHOT], 0.0, 0.0, FIRE_TEST_ESN);
   TEST_ASSERT(double_bits(b.recheck_fire.l.scaling) == double_bits(e.scaling),
               "the recheck burst's scaling is SAGE26's for the host");
   return TEST_PASS;
 }
 
 /**
- * @test    test_fire_burst_snapnum_refused
- * @brief   Through a burst, a host whose stored SnapNum is -1 or the table size (64) is refused
- *          with an error naming the SnapNum and the table, and writes nothing; FIREmodeOn 0 reads
- *          no redshift and bursts; the merger channel's process() fails on the refusal
+ * @test    test_fire_burst_snapshot_refused
+ * @brief   Through a burst, a snapshot being evolved to of -1 or the table size (64) is refused
+ *          with an error naming the snapshot and the table, and writes nothing, though the
+ *          host's stored SnapNum (40) is inside the table; FIREmodeOn 0 reads no redshift and
+ *          bursts; the merger channel's process() fails on the refusal
  */
-int test_fire_burst_snapnum_refused(void) {
+int test_fire_burst_snapshot_refused(void) {
   reset_config();
   sb_fire_redshift_table();
   const int refused[] = {-1, 64};
@@ -1958,7 +1981,7 @@ int test_fire_burst_snapnum_refused(void) {
     struct Halo host, central;
     struct GalaxyData host_gal, central_gal;
     sb_fire_pair(&host, &host_gal, &central, &central_gal);
-    host.SnapNum = refused[k];
+    sb_snapshot = refused[k];
     const struct GalaxyData host_before = host_gal, central_before = central_gal;
     struct ModuleContext ctx;
     setup_test_context(&ctx, &central);
@@ -1973,10 +1996,12 @@ int test_fire_burst_snapnum_refused(void) {
       log = read_captured_log(capture);
       fclose(capture);
     }
-    printf("\n  SnapNum %d: status %d", refused[k], status);
-    TEST_ASSERT(status != 0, "an out-of-range stored SnapNum must be refused");
-    TEST_ASSERT(strstr(log, "SnapNum") != NULL && strstr(log, "64 entries") != NULL,
-                "the error must name the SnapNum and the table size");
+    printf("\n  snapshot %d: status %d", refused[k], status);
+    TEST_ASSERT(status != 0, "an out-of-range snapshot must be refused");
+    char expect[64];
+    snprintf(expect, sizeof(expect), "evolved to, %d,", refused[k]);
+    TEST_ASSERT(strstr(log, expect) != NULL && strstr(log, "64 entries") != NULL,
+                "the error must name the snapshot and the table size");
     TEST_ASSERT(memcmp(&host_before, &host_gal, sizeof(host_gal)) == 0 &&
                     memcmp(&central_before, &central_gal, sizeof(central_gal)) == 0,
                 "a refused burst writes nothing");
@@ -1990,9 +2015,9 @@ int test_fire_burst_snapnum_refused(void) {
   struct Halo target, central;
   struct GalaxyData target_gal, central_gal;
   sb_fire_pair(&target, &target_gal, &central, &central_gal);
-  target.SnapNum = -1;
   struct ModuleContext ctx;
   setup_test_context(&ctx, &central);
+  ctx.snapshot_number = -1;
   ctx.num_substeps = 10;
   struct ModuleEvent event = {.producer_module_id = MODULE_ID_SAGE26_RESOLVE_MERGERS_AND_DISRUPTION,
                               .event_id = SAGE26_RESOLVE_MERGERS_AND_DISRUPTION_EVENT_MERGER,
@@ -2320,7 +2345,7 @@ int main(void) {
   TEST_RUN(test_fire_burst_on_versus_off);
   TEST_RUN(test_fire_burst_wiring_by_channel);
   TEST_RUN(test_fire_burst_wiring_recheck);
-  TEST_RUN(test_fire_burst_snapnum_refused);
+  TEST_RUN(test_fire_burst_snapshot_refused);
 
   /* CGM routing */
   TEST_RUN(test_cgm_burst_module_channels);

@@ -353,7 +353,7 @@ galaxy_properties:
     type: float
     units: Msun/yr
     description: Supernova-reheated gas outflow rate, SAGE26's OutflowRate
-    notes: The shared feedback commit (shared/sage_sf_feedback_physics.h, SAGE26's update_from_feedback) adds the reheated mass on every disk star-formation and burst event, and sage26_finalize_cooling_heating divides the sum once per halo by the deltaT of the FoF's first galaxy, skipping merged galaxies; the output converts code mass per code time to Msun/yr. Reset for every inherited galaxy each snapshot (init_repeat), whereas SAGE26 does not reset an orphan's; mergers never move it, so that difference shows only in the orphan's own row.
+    notes: The shared feedback commit (shared/sage_sf_feedback_physics.h, SAGE26's update_from_feedback) adds the reheated mass on every disk star-formation and burst event, and sage26_finalize_cooling_heating divides each unmerged galaxy's sum by that galaxy's own dT, once per snapshot; the output converts code mass per code time to Msun/yr. Reset for every inherited galaxy each snapshot (init_repeat).
     output: true
     init_source: default
     init_value: 0.0
@@ -687,11 +687,10 @@ galaxy_properties:
   # SAGE26's six float arrays of STEPS = 10 bins, one float scalar per element
   # because the generator emits scalars only. Modules reach them only through
   # shared/sage_sfr_history.h, which maps (history, bin) to the element. SAGE26
-  # zeroes them at creation and at the first-occupied update, which runs only for a
-  # galaxy that was a Type 0 or 1 and stays one; a galaxy that becomes or stays an
-  # orphan keeps its histories and moves them in a merger in the same snapshot. So
-  # they are inherited (no init_repeat): sage26_initialise_merger_clock, the first
-  # pre_timestep module, zeroes them at joining for exactly SAGE26's rows
+  # zeroes them at creation and for every galaxy carried from a progenitor, an orphan
+  # included, so no galaxy moves last snapshot's histories in a merger. They are
+  # inherited (no init_repeat): sage26_initialise_merger_clock, the first
+  # pre_timestep module, zeroes them at joining for every carried row
   # (shared/sage_sfr_history.h mimic_sage_reset_sfr_histories).
   # sage26_finalize_sfr_histories averages them into SfrDisk, SfrBulge, SfrDiskZ
   # and SfrBulgeZ.

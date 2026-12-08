@@ -83,8 +83,8 @@ int sage26_finalize_sfr_histories_init(void) {
   }
 
   /* Dependency check: the histories are inherited (no init_repeat), and
-   * sage26_initialise_merger_clock's reset at joining is their only reset (for a galaxy that
-   * stays a Type 0 or 1, as SAGE26 resets them) */
+   * sage26_initialise_merger_clock's reset at joining, for every carried row, is their
+   * only reset */
   if (!module_configured_in_phase(CLOCK_NAME, MimicConfig.pre_timestep,
                                   MimicConfig.num_pre_timestep, PROCESSING_MODE_FULL_HALO)) {
     ERROR_LOG("%s requires %s in pre_timestep as process_full_halo — it owns the SFR-history "

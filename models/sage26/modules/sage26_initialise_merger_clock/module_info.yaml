@@ -2,7 +2,7 @@ module:
   name: sage26_initialise_merger_clock
   description: >-
     SAGE26's merger-clock, infall and history assignment of progenitor joining: zeroes the SFR
-    histories of a galaxy that stays a Type 0 or 1, resets a central's clock, records
+    histories of every carried galaxy, resets a central's clock, records
     infallStellarMass and TimeOfInfall when a central becomes a satellite, estimates the
     dynamical-friction clock (estimate_merging_time) and starts an orphan's clock at zero
 
