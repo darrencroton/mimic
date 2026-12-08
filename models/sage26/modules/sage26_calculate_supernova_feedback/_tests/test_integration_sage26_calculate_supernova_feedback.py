@@ -17,7 +17,7 @@ and SFprescription 0. Three Mimic runs, one per configuration:
 
 Test cases:
   - test_feedback_reasonable_magnitude: on every star-forming row the outflow rate is exactly
-    epsilon times the star formation rate (scaled by the rows' time intervals); no outflow without
+    epsilon times the star formation rate (both per the row's own interval); no outflow without
     star formation; the run is leak-free
   - test_edge_case_very_high_efficiency: the same exact relation at epsilon 50, which holds only
     if the renormalisation kept the reheated mass within the cold gas
@@ -134,9 +134,10 @@ def assert_outflow_relation(halos, epsilon):
 
         SupernovaOutflowRate = epsilon * StarFormationRate
 
-    (both fields share the writer conversion to Msun/yr), whatever the row's Type or dT. Were the renormalisation missing, a row whose stars and reheated mass exceed its
-    cold gas would have its reheated mass clamped by the apply step, and the relation would fail
-    there. Rows without star formation have no outflow.
+    (both fields share the writer conversion to Msun/yr), whatever the row's Type or dT. Were
+    the renormalisation missing, a row whose stars and reheated mass exceed its cold gas would
+    have its reheated mass clamped by the apply step, and the relation would fail there. Rows
+    without star formation have no outflow.
     """
     sfr = halos["StarFormationRate"].astype(np.float64)
     snfb = halos["SupernovaOutflowRate"].astype(np.float64)

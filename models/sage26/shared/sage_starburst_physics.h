@@ -12,8 +12,8 @@
  *  2. the burst stars: eburst times the host's total ColdGas, gas and stars floored at zero;
  *  3. the reheated mass: FeedbackReheatingEpsilon * stars with FIREmodeOn 0, or the capped FIRE
  *     loading (sage_fire_feedback_physics.h) from the burst host's Vvir and the current
- *     snapshot's redshift with FIREmodeOn 1; stars and reheated mass scaled down together when they
- * exceed the burst gas;
+ *     snapshot's redshift with FIREmodeOn 1; stars and reheated mass scaled down together
+ *     when they exceed the burst gas;
  *  4. the ejected mass from the burst host's own Vvir (fixed-epsilon or, with FIREmodeOn 1,
  *     energy-based), zero for a non-positive Vvir, floored at zero;
  *  5. the bulge star-formation history sampled before any gas is consumed;

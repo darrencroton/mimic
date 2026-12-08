@@ -13,9 +13,9 @@
  *   (EtaSNcode * EnergySNcode) / Vvir^2 - FeedbackReheatingEpsilon) * stars. MassLoading is not
  *   written.
  * - FIREmodeOn 1, the FIRE budgets (shared/sage_fire_feedback_physics.h): the Muratov et al.
- *   (2015) scaling from the galaxy's own Vvir and the redshift of the snapshot being evolved to;
- * the reheating loading, capped at 2 * EtaSNcode * EnergySNcode / Vvir^2 and recorded in
- *   MassLoading; the Hirschmann et al. (2016) energy-based ejection.
+ *   (2015) scaling from the galaxy's own Vvir and the redshift of the snapshot being evolved
+ *   to; the reheating loading, capped at 2 * EtaSNcode * EnergySNcode / Vvir^2 and recorded
+ *   in MassLoading; the Hirschmann et al. (2016) energy-based ejection.
  *
  * Both use the forming galaxy's own Vvir; a non-positive Vvir ejects nothing, and the ejection
  * is floored at zero. A row whose FFBRegime is 1 is left to sage26_ffb_star_formation.

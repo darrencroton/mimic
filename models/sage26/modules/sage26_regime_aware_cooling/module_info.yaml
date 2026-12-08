@@ -11,7 +11,7 @@ module:
   dependencies:
     properties:
       - HaloNr
-      - SnapNum           # read: named in the invalid-interval error message only; the cold streams read the context's snapshot
+      - SnapNum           # read: the boundary state and error messages; the cold streams read the context's snapshot
       - dT
       - Mvir
       - Rvir

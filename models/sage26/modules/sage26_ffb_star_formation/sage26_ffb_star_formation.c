@@ -433,9 +433,8 @@ int sage26_ffb_star_formation_process(struct ModuleContext *ctx, struct Halo *ha
   }
   t.dt = dt;
 
-  /* Checked before anything is written: the substep's history bin, and the redshift of the row's
-   * snapshot being evolved to that the FFB feedback reads, refused outside the run's redshift table
-   */
+  /* Checked before anything is written: the substep's history bin, and the redshift of the
+   * snapshot being evolved to that the FFB feedback reads, refused outside the redshift table */
   t.bin = mimic_sage_sfr_step_bin(ctx->substep_number, ctx->num_substeps);
   if (t.bin < 0) {
     ERROR_LOG("Invalid FFB disk SF history bin for halo %lld (substep %d of %d)", halo->HaloNr,

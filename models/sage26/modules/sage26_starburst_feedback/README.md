@@ -28,7 +28,7 @@ There is no early return on a zero trigger, cold gas or stellar mass. The packag
 
 ## Properties
 
-- Reads: `Type`, `HaloNr`, `SnapNum` (log messages only), `dT`, `Mvir`, `Vvir`, `Vmax`, `ColdGas`, `MetalsColdGas`, `StellarMass`, `MetalsStellarMass`, `BulgeMass`, `MetalsBulgeMass`, `MergerBulgeMass`, `InstabilityBulgeMass`, the three bulge radii, `HotGas`, `MetalsHotGas`, `CGMgas`, `MetalsCGMgas`, `Regime` (the FoF central's for feedback and yield, the host's for the recheck's wind), `EjectedGas`, `MetalsEjectedGas`, `BlackHoleMass`, `QuasarModeBHaccretionMass`, `DiskScaleRadius`, `UnstableDiskGasFraction`, `MergerDiskDominated`, `H2gas`, `H1gas`
+- Reads: `Type`, `HaloNr`, `SnapNum` (for the boundary state and log messages; the FIRE redshift is the context's snapshot), `dT`, `Mvir`, `Vvir`, `Vmax`, `ColdGas`, `MetalsColdGas`, `StellarMass`, `MetalsStellarMass`, `BulgeMass`, `MetalsBulgeMass`, `MergerBulgeMass`, `InstabilityBulgeMass`, the three bulge radii, `HotGas`, `MetalsHotGas`, `CGMgas`, `MetalsCGMgas`, `Regime` (the FoF central's for feedback and yield, the host's for the recheck's wind), `EjectedGas`, `MetalsEjectedGas`, `BlackHoleMass`, `QuasarModeBHaccretionMass`, `DiskScaleRadius`, `UnstableDiskGasFraction`, `MergerDiskDominated`, `H2gas`, `H1gas`
 - Writes: `ColdGas`, `MetalsColdGas`, `StellarMass`, `MetalsStellarMass`, `BulgeMass`, `MetalsBulgeMass`, `MergerBulgeMass`, `InstabilityBulgeMass`, `HotGas`, `MetalsHotGas`, `CGMgas`, `MetalsCGMgas`, `EjectedGas`, `MetalsEjectedGas`, `StarFormationRate`, `SupernovaOutflowRate`, the bulge history elements of the substep's bin, `BlackHoleMass` and `QuasarModeBHaccretionMass` (the recheck), the bulge radii (`BulgeSizeOn 3`), and `H2gas` and `H1gas` (`SFprescription 1`)
 
 ## Parameters

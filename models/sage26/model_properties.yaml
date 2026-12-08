@@ -353,7 +353,7 @@ galaxy_properties:
     type: float
     units: Msun/yr
     description: Supernova-reheated gas outflow rate, SAGE26's OutflowRate
-    notes: The shared feedback commit (shared/sage_sf_feedback_physics.h, SAGE26's update_from_feedback) adds the reheated mass on every disk star-formation and burst event, and sage26_finalize_cooling_heating divides the sum once per halo by each galaxy's own dT, skipping merged galaxies; the output converts code mass per code time to Msun/yr. Reset for every inherited galaxy each snapshot (init_repeat).
+    notes: The shared feedback commit (shared/sage_sf_feedback_physics.h, SAGE26's update_from_feedback) adds the reheated mass on every disk star-formation and burst event, and sage26_finalize_cooling_heating divides each unmerged galaxy's sum by that galaxy's own dT, once per snapshot; the output converts code mass per code time to Msun/yr. Reset for every inherited galaxy each snapshot (init_repeat).
     output: true
     init_source: default
     init_value: 0.0

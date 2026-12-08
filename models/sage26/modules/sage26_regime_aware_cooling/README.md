@@ -26,7 +26,7 @@ Several SAGE26 behaviours are kept deliberately and marked `SAGE parity:` in the
 
 ## Properties
 
-- Reads: `HaloNr`, `SnapNum` (error messages only), `dT`, `Mvir`, `Rvir`, `Vvir`, `Regime`
+- Reads: `HaloNr`, `SnapNum` (for the boundary state and error messages; the cold streams read the context's snapshot), `dT`, `Mvir`, `Rvir`, `Vvir`, `Regime`
 - Reads and writes: `HotGas`, `MetalsHotGas`, `CGMgas`, `MetalsCGMgas`, `ColdGas`, `MetalsColdGas`, `BlackHoleMass`, `Rheat`, `Cooling`, `Heating`, `tcool`, `tff`, `RcoolToRvir`, `CoolingRate`
 - Writes: `mdot_cool_raw`, `mdot_stream_raw` (package-private state, never output)
 

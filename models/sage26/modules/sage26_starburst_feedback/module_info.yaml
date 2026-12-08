@@ -14,7 +14,7 @@ module:
     properties:
       - Type
       - HaloNr
-      - SnapNum         # read: error logs only; the FIRE redshift is the context's snapshot
+      - SnapNum         # read: the boundary state and error logs; the FIRE redshift is the context's snapshot
       - dT
       - Mvir
       - Vvir

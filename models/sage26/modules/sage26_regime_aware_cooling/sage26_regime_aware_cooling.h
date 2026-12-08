@@ -71,13 +71,13 @@ struct Sage26RegimeAwareCoolingTrace {
  * CoolingRate. The raw float mdot rates go to mdot_cool_raw and mdot_stream_raw. The cooling tables
  * must be loaded (sage26_calculate_cooling_budget_init).
  *
- * @param halo    Halo whose galaxy cools (galaxy not NULL)
- * @param params  Run configuration (units, Hubble_h, G, Omega, ZZ, Snaplistlen)
- * @param snapshot The snapshot being evolved to (ctx->snapshot_number), whose redshift the cold
- *                streams read
- * @param cfg     The transaction's run quantities
- * @param dt      Substep interval, SAGE26's deltaT / effective_steps (positive)
- * @param trace   Optional trace (may be NULL)
+ * @param halo      Halo whose galaxy cools (galaxy not NULL)
+ * @param params    Run configuration (units, Hubble_h, G, Omega, ZZ, Snaplistlen)
+ * @param snapshot  The snapshot being evolved to (ctx->snapshot_number), whose redshift the cold
+ *                  streams read
+ * @param cfg       The transaction's run quantities
+ * @param dt        Substep interval, SAGE26's deltaT / effective_steps (positive)
+ * @param trace     Optional trace (may be NULL)
  * @return 0, or -1 when the hot regime's streams refuse the snapshot; the galaxy then
  *         holds the hot budget's partial diagnostic writes and the caller fails the run
  */

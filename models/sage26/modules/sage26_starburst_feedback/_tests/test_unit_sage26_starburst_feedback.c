@@ -1877,9 +1877,9 @@ static double sb_fire_module_esn(void) {
  * @test    test_fire_burst_wiring_by_channel
  * @brief   Each module channel bursts its host with the host's own Vvir and the current
  *          snapshot's redshift, not the FoF central's Vvir or a stored snapshot's: the merger
- * channel (process_per_event) the target, the instability channel (process_by_galaxy) the
- * satellite. The host's SupernovaOutflowRate holds its FIRE reheated mass and the central's
- * EjectedGas the ejection, as SAGE26's budget for the host
+ *          channel (process_per_event) the target, the instability channel (process_by_galaxy)
+ *          the satellite. The host's SupernovaOutflowRate holds its FIRE reheated mass and the
+ *          central's EjectedGas the ejection, as SAGE26's budget for the host
  */
 int test_fire_burst_wiring_by_channel(void) {
   const struct {

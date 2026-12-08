@@ -66,8 +66,8 @@ struct MimicSageFfbFeedbackLocals {
  * @brief SAGE26's compute_sn_feedback_ffb with SupernovaRecipeOn 1 and FIREmodeOn 1
  *
  * @param vvir                          The forming galaxy's own Vvir, as SAGE26's float
- * @param redshift                      ZZ of the snapshot being evolved to
- * (mimic_sage_fire_snapshot_redshift)
+ * @param redshift                      ZZ of the snapshot being evolved to, from
+ *                                      mimic_sage_fire_snapshot_redshift
  * @param cold_gas                      Its ColdGas after the star-formation commit, as the
  *                                      float it is
  * @param feedback_reheating_epsilon    FeedbackReheatingEpsilon
