@@ -809,8 +809,8 @@ class TestStoreChecks(StoreCase):
             raise KeyboardInterrupt
 
         with mock.patch.object(store_module, "_round_locked", interrupted):
-            with self.assertRaises(KeyboardInterrupt):
-                self.command()
+            status, _, err = self.command()
+        self.assertEqual((status, err), (2, "error: interrupted\n"))
         self.assertFalse((self.store / ".lock").exists())
 
     def test_sigint_stops_the_command_kills_its_runs_and_releases_the_lock(self):
