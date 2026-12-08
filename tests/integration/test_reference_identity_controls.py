@@ -2,8 +2,8 @@
 """
 Known-good and known-bad controls for the reference-identity gate's verdict functions.
 
-The reference-identity gate (``tests/manual/test_reference_identity.py``) turns two runs of real data
-into a verdict through functions whose output its receipts rest on. Each is exercised here on
+The reference-identity gate (``tests/manual/test_reference_identity.py``) turns two runs of real
+data into a verdict through functions whose output its receipts rest on. Each is exercised here on
 inputs built by the test, with the expected outcome of every case stated from how the case is
 built, never read back from the function: a known-good case must report nothing, a known-bad case
 must report exactly the errors its construction puts in (one per difference built in).
@@ -99,11 +99,12 @@ VERSION_INFO = '{"git_commit": "aaaa"}'
 VERSION_INFO_ALTERED = '{"git_commit": "bbbb"}'
 
 
-#: The path-valued ``RunProperties`` attributes, which the Mimic writer stores as fixed-width
-#: strings of ``MAX_STRING_LEN`` bytes (``src/io/output/metadata_hdf5.c``). No Mimic output writer
-#: uses a variable-length string, and the gate's path-prefix rule does not reach one:
-#: ``attribute_signature`` takes UTF-32 bytes from ``numpy.asarray(str)``, which
-#: ``attribute_text`` cannot decode.
+#: The synthetic path-valued ``RunProperties`` attributes. The Mimic writer stores its string
+#: parameters, such as ``SimulationDir``, as fixed-width strings of ``MAX_STRING_LEN`` bytes
+#: (``src/io/output/metadata_hdf5.c``); it writes no ``OutputDir``, which is a second synthetic path
+#: attribute here. No Mimic output writer uses a variable-length string, and the gate's path-prefix
+#: rule does not reach one: ``attribute_signature`` labels it ``|O:utf-8`` with a UTF-32 payload
+#: from ``numpy.asarray(str)``, and ``attribute_text`` returns no text for that label.
 PATH_ATTRIBUTES = ("SimulationDir", "OutputDir")
 PATH_ATTRIBUTE_DTYPE = "S1024"
 
@@ -132,11 +133,12 @@ def build_run(
 
     The master holds ``RunProperties`` (attributes, the ``Parameters``, ``FieldMetadata`` and
     ``EnabledModules`` datasets, a ``Version`` group with its attributes); the partition holds the
-    snapshot group ``Snap000`` with ``Galaxies`` and a non-Galaxies dataset ``Extra``. The path-valued
-    attributes (``SimulationDir``, ``OutputDir``) are fixed-width byte strings of one width
-    (``PATH_ATTRIBUTE_DTYPE``, whatever their content), as the Mimic writer stores them; every other
-    string attribute is an ordinary Python ``str``. By default no text embeds the run's own path, so two runs built alike are identical;
-    ``embed_prefix`` makes the path-valued attributes and ``metadata/run.yaml`` embed ``directory``.
+    snapshot group ``Snap000`` with ``Galaxies`` and a non-Galaxies dataset ``Extra``. The
+    path-valued attributes (``SimulationDir``, ``OutputDir``) are fixed-width byte strings of one
+    width (``PATH_ATTRIBUTE_DTYPE``, whatever their content), as the Mimic writer stores its string
+    parameters; every other string attribute is an ordinary Python ``str``. By default no text
+    embeds the run's own path, so two runs built alike are identical; ``embed_prefix`` makes the
+    path-valued attributes and ``metadata/run.yaml`` embed ``directory``.
 
     ``run_attrs`` and ``version_attrs`` set or (value None) remove attributes, ``datasets`` replaces
     ``RunProperties`` datasets (bytes), ``master_edit(handle)`` and ``partition_edit(handle)`` edit
@@ -797,14 +799,17 @@ def _run_file_repo(parent: Path) -> tuple[Path, str, str]:
     repo = parent / "repo"
     (repo / "models" / "halos-only" / "input").mkdir(parents=True)
     (repo / "models" / "sage16" / "input").mkdir(parents=True)
-    _git(repo, "init", "--quiet")
-    (repo / VERTICAL_RUN_FILE).write_text(RUN_TEXT)
-    (repo / HORIZONTAL_RUN_FILE).write_text(RUN_TEXT)
-    (repo / SAGE16_RUN_FILE).write_text("model:\n  name: sage16\n")
-    (repo / SAGE16_HORIZONTAL_RUN_FILE).write_text(RUN_TEXT + "  output_directory: output/two\n")
-    reference = _commit(repo, "reference")
-    (repo / HORIZONTAL_RUN_FILE).write_text(RUN_TEXT.replace("format: hdf5", "format: binary"))
-    return repo, reference, _commit(repo, "head")
+    with mock.patch.dict(os.environ, GIT_ENV):  # the repository never sees the ambient identity
+        _git(repo, "init", "--quiet")
+        (repo / VERTICAL_RUN_FILE).write_text(RUN_TEXT)
+        (repo / HORIZONTAL_RUN_FILE).write_text(RUN_TEXT)
+        (repo / SAGE16_RUN_FILE).write_text("model:\n  name: sage16\n")
+        (repo / SAGE16_HORIZONTAL_RUN_FILE).write_text(
+            RUN_TEXT + "  output_directory: output/two\n"
+        )
+        reference = _commit(repo, "reference")
+        (repo / HORIZONTAL_RUN_FILE).write_text(RUN_TEXT.replace("format: hdf5", "format: binary"))
+        return repo, reference, _commit(repo, "head")
 
 
 @contextlib.contextmanager
