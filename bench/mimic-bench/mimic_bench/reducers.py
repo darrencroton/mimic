@@ -17,16 +17,15 @@ An observation is brought to the same units by the conversion its spec declares 
 per (Mpc/h)^3 times h^3 is per comoving Mpc^3); a ``none`` conversion's note says what is not
 converted. The reductions store these unit texts beside their arrays.
 
-Galaxy selection, the same for every kind: every galaxy of the snapshot is passed in, central,
-satellite and orphan alike. :func:`mass_function` counts the galaxies with a positive mass and
-reports how many had zero mass; :func:`density` sums every galaxy's value, zeros included, and
-:func:`sums` gives that raw sum with the sum of the squares (the Poisson variance of a sum of
-galaxy contributions, free of the volume);
+Galaxy selection, the same for every kind: the statistic's galaxies at the snapshot are passed in
+(every galaxy, central, satellite and orphan alike, unless the statistic declares a selection).
+:func:`mass_function` counts the galaxies with a positive mass and reports how many had zero mass;
+:func:`density` sums every galaxy's value, zeros included, and :func:`sums` gives that raw sum with
+the sum of the squares (the Poisson variance of a sum of galaxy contributions, free of the volume);
 :func:`binned_median` uses the galaxies with both properties positive (a zero becomes NaN through
 :func:`log10_or_nan`), gives the median and the 16th and 84th percentiles of log y of exactly that
-set per bin, and reports how many it dropped, per bin of x when x is positive and in one total
-when it is not. A negative or non-finite value is refused by every kind
-(:class:`ReductionError`).
+set per bin, and reports how many it dropped, per bin of x when x is positive and in one total when
+it is not. A negative or non-finite value is refused by every kind (:class:`ReductionError`).
 
 Bins are ``[e_i, e_{i+1})``, the last closed on the right, as ``mimic_observations.binned_median``
 bins; a value outside ``[e_0, e_n]`` is in no bin.

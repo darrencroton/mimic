@@ -32,10 +32,11 @@ literals of ``tests/test_store.py``'s ``TestRunSetUnchanged`` (the reduction fil
 ``record.json`` digests in ``RUN_SET_FILES``, and ``RUN_SET_RESULTS_SHA256``), since the stored
 reduction file names carry the reducer-set identity.
 
-The guard. Each row also records the file's source fingerprint: the SHA-256 of ``ast.unparse`` of
+The guard. ``tests/test_code_versions.py`` records each row's source fingerprint (its
+``FINGERPRINTS``; nothing in the package reads them): the SHA-256 of ``ast.unparse`` of
 the file's parsed source with every bare string-expression statement removed (docstrings and
 attribute docstrings; comments never enter the syntax tree), so it ignores docstrings, comments and
-layout and follows every other change. ``tests/test_code_versions.py`` recomputes each fingerprint
+layout and follows every other change. The test recomputes each fingerprint
 and fails when it differs from the recorded one (the remedy is to bump the affected versions and
 record the new fingerprint, or, when the edit is not behavioural, to record the fingerprint only);
 it also pins, per identity and version, a digest of what the identity's code computes on fixed

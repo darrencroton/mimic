@@ -680,7 +680,7 @@ A campaign's script may read the store's files. Each has one reader in the packa
 | A region, posterior, sensitivity analysis, benchmark, check and confirmation read together and checked against each other | `mimic_bench.report_inputs.load_inputs` |
 | Any other JSON document the bench wrote | `mimic_bench.store_files.read_json_object` |
 
-The files' fields are in [REFERENCE.md](REFERENCE.md#stored-files). A script that only reads takes no store lock; one that writes into the store should not.
+The files' fields are in [REFERENCE.md](REFERENCE.md#stored-files). A script that only reads takes no store lock. A script should not write into the store: only the commands do.
 
 ### Extension files
 
@@ -691,7 +691,7 @@ An extension file is a Python file inside the repository that defines `register(
 - `specs/extensions/selection_fraction.py` with `selection_fraction_columns.py`: the statistic kind `selection_fraction` (the fraction of the galaxies counted that satisfy a selection, in bins of one property or per snapshot, with binomial variance), the worked example of a statistic kind.
 - `specs/extensions/double_schechter.py`: the target function used by the `sham` spec.
 
-How to write each kind of component, with its contract, where its file lives and what a change to it invalidates, is the Developer Guide's [Extending the Calibration Instrument](../../docs/DEVELOPER-GUIDE.md#extending-the-calibration-instrument). The contracts themselves are the module docstrings of `mimic_bench/extensions.py` and `mimic_bench/component_contracts.py`.
+How to write each kind of component, with its contract, where its file lives and what a change to it invalidates, is the Developer Guide's [Extending the Calibration Instrument](../../docs/DEVELOPER-GUIDE.md#extending-the-calibration-instrument). The contracts themselves are the docstrings of the Protocol classes a component implements, in `mimic_bench/extensions.py` (a statistic kind) and `mimic_bench/component_contracts.py` (a target kind, error model, target function or column transform).
 
 ## Controls and tests
 
