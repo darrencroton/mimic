@@ -446,6 +446,7 @@ def _run_compare(args: argparse.Namespace) -> int:
             out=args.out,
             b_spec=args.b_spec,
             b_fit=args.b_fit,
+            b_store=args.b_store,
             a_benchmark=args.a_benchmark,
             b_benchmark=args.b_benchmark,
             a_check=args.a_check,
@@ -1031,6 +1032,13 @@ def build_parser() -> argparse.ArgumentParser:
     compared.add_argument("--fit", type=Path, required=True, help="fit definition (YAML), side A's")
     compared.add_argument("--b-spec", type=Path, help="side B's calibration spec (default: --spec)")
     compared.add_argument("--b-fit", type=Path, help="side B's fit definition (default: --fit)")
+    compared.add_argument(
+        "--b-store",
+        type=_store_path,
+        metavar="PATH",
+        help="side B's run store, in place of its spec's `store:` and of the top-level --store "
+        f"and {STORE_ENV} (which then serve side A only)",
+    )
     for side in ("a", "b"):
         compared.add_argument(
             f"--{side}-region",

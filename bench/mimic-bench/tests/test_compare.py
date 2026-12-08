@@ -1,25 +1,27 @@
 """``compare`` (:mod:`mimic_bench.compare`): two calibrations' stored outputs set side by side,
-every number traced to its file, differences reported with noise references and never judged.
+each section traced to its files, differences reported with noise references and never judged.
 
 The stored outputs are :class:`fixtures.ReportCase`'s (``test_report``'s module docstring describes
 them), copied into a store of this module's own so the regions it adds do not change the report's
 store: the fixture's region, benchmark, held-back check and confirmation; an empty region (a fit
-whose implausibility cut no point meets); a region of another fit definition; and a region of the
-same fit sampled with another seed.
+whose implausibility cut no point meets); and a region of the same fit sampled with another seed.
+:class:`TestSecondSpec` adds a second calibration in a store of its own: a model package that holds
+one of the fixture's searched parameters and a spec that narrows another's range, under another fit.
 
 * The self-comparison, the fixture's outputs against themselves, gives every difference, shift,
   distance, Wasserstein-1 distance and total variation exactly 0 and every ratio and overlap
   exactly 1, and the comparison of an empty region with itself gives null where a ratio would be
-  0/0.
-* The pure functions are checked on synthetic arrays (a shifted sample, a shifted table, a
-  hand-worked volume interval) and ``check_comparable`` on stand-ins that differ in one thing each.
-* The refusals each exit 1 and write nothing; a thinned posterior and a second spec are read.
+  0/0. The fixture's 256 points over a 20 x 20 grid are too sparse for any pair to be judged
+  against the total-variation null.
+* The second calibration is compared over the parameters both search alike, the other two listed
+  as not compared, and what needs the same coordinates on both sides withheld.
+* The pure functions are checked on synthetic arrays (a shifted sample, a shifted table, tables
+  dense and sparse, a hand-worked volume interval) and ``check_comparable`` on stand-ins.
+* The refusals each exit 1 and write nothing; a thinned posterior is read.
 """
 
-import collections
 import hashlib
 import json
-import math
 import os
 import re
 import shutil
@@ -35,20 +37,29 @@ import yaml
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from common import class_tmp_path, module_tmp_path, tmp_path  # noqa: E402
-from fixtures import NUMBER, ReportCase, fit_of  # noqa: E402
-from mimic_bench.calibration_spec import STORE_ENV  # noqa: E402
+from common import (  # noqa: E402
+    class_tmp_path,
+    in_process_mimic,
+    module_tmp_path,
+    run_named_set,
+    tmp_path,
+    write_proposed_design,
+)
+from fixtures import NUMBER, SAVED_EMULATOR, ReportCase, fit_of  # noqa: E402
+from mimic_bench.calibration_spec import STORE_ENV, load_calibration_spec  # noqa: E402
 from mimic_bench.compare import (  # noqa: E402
     CompareError,
     check_comparable,
     compare_document,
     compare_markdown,
     compare_regions,
+    dense_enough,
     paired_volume,
     total_variation,
     tv_null,
     wasserstein1,
 )
+from mimic_bench.multi_emulator import emulate_command  # noqa: E402
 from mimic_bench.provenance import sha256_bytes  # noqa: E402
 from mimic_bench.report import load_inputs  # noqa: E402
 
@@ -56,45 +67,30 @@ _MINE: dict = {}
 """The extra attributes of :class:`CompareCase`, built by its first subclass and shared."""
 
 ZERO_KEYS = (
-    "difference tv tv_median tv_max wasserstein1 median_shift_in_a_widths unit_shift "
-    "shift_in_a_widths shift_in_b_widths score_difference distance_all "
-    "distance_constrained_in_both "
-    "chi2_per_point_difference beyond_difference largest_sigma_difference max_abs_difference "
-    "above_null"
+    "difference tv wasserstein1 median_shift_in_a_widths unit_shift shift_in_a_widths "
+    "shift_in_b_widths score_difference distance_all distance_constrained_in_both "
+    "chi2_per_point_difference beyond_difference largest_sigma_difference"
 ).split()
 """The keys whose every value is 0 in a calibration's comparison with itself."""
 
 ONE_KEYS = "ratio interval_overlap overlap physical_ratio jaccard".split()
 """The keys whose every value is 1 in a calibration's comparison with itself."""
 
+SECTIONS = "inputs parameters regions posteriors validation benchmarks checks confirmations".split()
+"""The sections of ``compare.json`` that cite their files under ``from``."""
 
-def leaves(node, trail=()):
-    """Every ``{"value", "from"}`` leaf of a document with its key trail."""
-    if isinstance(node, dict) and {"value", "from"} <= set(node):
-        yield trail, node
-    elif isinstance(node, dict):
+
+def numbers(node, trail=()):
+    """Every number of a document (``format_version`` and booleans aside) with its key trail."""
+    if isinstance(node, dict):
         for key, value in node.items():
-            yield from leaves(value, (*trail, key))
+            if key != "format_version":
+                yield from numbers(value, (*trail, key))
     elif isinstance(node, list):
         for index, value in enumerate(node):
-            yield from leaves(value, (*trail, str(index)))
-
-
-def bare_numbers(node, found=None):
-    """The numbers of a document that are not inside a leaf (``format_version`` aside)."""
-    found = [] if found is None else found
-    if not isinstance(node, (dict, list)):
-        return found
-    if isinstance(node, dict) and {"value", "from"} <= set(node):
-        return found
-    items = node.items() if isinstance(node, dict) else enumerate(node)
-    for key, value in items if isinstance(node, (dict, list)) else ():
-        if key == "format_version":
-            continue
-        if isinstance(value, (int, float)) and not isinstance(value, bool):
-            found.append((key, value))
-        bare_numbers(value, found)
-    return found
+            yield from numbers(value, (*trail, str(index)))
+    elif isinstance(node, (int, float)) and not isinstance(node, bool):
+        yield trail, node
 
 
 class CompareCase(ReportCase):
@@ -120,20 +116,21 @@ class CompareCase(ReportCase):
             yaml.safe_dump(dict(fit_of(), implausibility_cut=1e-9), sort_keys=False)
         )
         cls.empty_region = cls.region_of(cls.empty_fit_path)
-        cls.other_region = cls.region_of(cls.other_fit_path)
         cls.seed1_region = cls.region_of(cls.fit_path, "--seed", "1")
 
     @classmethod
-    def region_of(cls, fit_path, *options) -> Path:
-        """The region directory ``region --posterior`` adds to this module's store."""
-        before = set(os.listdir(cls.mine / "regions"))
+    def region_of(cls, fit_path, *options, spec=None, store=None, emulator=None) -> Path:
+        """The region directory ``region --posterior`` adds to ``store`` (this module's) with
+        ``emulator`` (the fixture's) under ``spec`` (the fixture's)."""
+        store = store or cls.mine
+        before = set(os.listdir(store / "regions")) if (store / "regions").is_dir() else set()
         cls.command(
-            "--store", str(cls.mine), "region", "--spec", str(cls.spec_path), "--fit",
-            str(fit_path), "--emulator", cls.emulator, "--n", "256", "--posterior", "--ess", "20",
-            "--min-draws", "400", "--max-steps", "60", *options,
+            "--store", str(store), "region", "--spec", str(spec or cls.spec_path), "--fit",
+            str(fit_path), "--emulator", emulator or cls.emulator, "--n", "256", "--posterior",
+            "--ess", "20", "--min-draws", "400", "--max-steps", "60", *options,
         )  # fmt: skip
-        [new] = set(os.listdir(cls.mine / "regions")) - before
-        return cls.mine / "regions" / new
+        [new] = set(os.listdir(store / "regions")) - before
+        return store / "regions" / new
 
     @classmethod
     def own(cls, path: Path) -> Path:
@@ -185,27 +182,17 @@ class CompareCase(ReportCase):
         self.assertFalse(out.exists(), "a refused comparison writes nothing")
         return err
 
-    def variant(self, name, spec_edit, posterior_edit=None) -> tuple[Path, Path]:
-        """A second spec (the store the same, its bytes not) and a copy of the fixture region
-        recorded under it, its posterior edited by ``posterior_edit``."""
-        base = tmp_path(self) / name
-        base.mkdir()
-        raw = yaml.safe_load(self.spec_path.read_text())
-        spec_edit(raw)
-        spec = base / "spec.yaml"
-        spec.write_text(yaml.safe_dump(raw, sort_keys=False))
-        copy_ = base / "region"
-        shutil.copytree(self.own(self.region), copy_)
-        region = json.loads((copy_ / "region.json").read_text())
-        region["spec"]["sha256"] = sha256_bytes(spec.read_bytes())
-        (copy_ / "region.json").write_text(json.dumps(region, indent=2) + "\n")
-        posterior = json.loads((copy_ / "posterior.json").read_text())
-        posterior["spec"] = region["spec"]
-        posterior["region"]["sha256"] = sha256_bytes((copy_ / "region.json").read_bytes())
-        if posterior_edit is not None:
-            posterior_edit(posterior)
-        (copy_ / "posterior.json").write_text(json.dumps(posterior, indent=2) + "\n")
-        return spec, copy_
+    def loaded(self, *outputs) -> list:
+        """Both sides loaded from this module's store, each with the fixture's ``outputs`` (the
+        names of ``load_inputs``' options)."""
+        files = {k: self.own(getattr(self, k)) for k in outputs}
+        with mock.patch.dict(os.environ, {STORE_ENV: str(self.mine)}):
+            return [
+                load_inputs(
+                    self.spec_path, self.root, self.fit_path, region=self.own(self.region), **files
+                )
+                for _ in "ab"
+            ]
 
 
 class TestSelfComparison(CompareCase):
@@ -218,6 +205,7 @@ class TestSelfComparison(CompareCase):
         cls.before = cls.mine_digest(), cls.runs_logged()
         cls.status, cls.stdout, cls.stderr = cls.compare(cls.out, *cls.everything())
         cls.json = cls.document(cls.out)
+        cls.markdown = (cls.out / "compare.md").read_text()
 
     def test_it_writes_both_files_and_nothing_else(self):
         self.assertEqual(self.status, 0, self.stderr)
@@ -225,74 +213,81 @@ class TestSelfComparison(CompareCase):
         self.assertEqual((self.mine_digest(), self.runs_logged()), self.before)
 
     def test_every_difference_is_0_and_every_ratio_and_overlap_1(self):
-        found = collections.Counter()
-        for trail, leaf in leaves(self.json):
+        found = set()
+        for trail, value in numbers(self.json):
             key = next(t for t in reversed(trail) if not t.isdigit())
             for keys, expected in ((ZERO_KEYS, 0.0), (ONE_KEYS, 1.0)):
-                if key in keys and leaf["value"] is not None:
-                    self.assertEqual(leaf["value"], expected, trail)
-                    found[key] += 1
+                if key in keys:
+                    self.assertEqual(value, expected, trail)
+                    found.add(key)
         self.assertEqual(sorted(found), sorted([*ZERO_KEYS, *ONE_KEYS]))
+        self.assertEqual(self.json["parameters"]["not_compared"], [])
         shape = self.json["regions"]["shape"]
-        self.assertEqual(shape["above_null"]["value"], 0)
-        self.assertEqual(shape["judged"]["value"], len(shape["pairs"]))
+        self.assertEqual((shape["judged"], shape["above_null"]), (0, None))
+        self.assertEqual(shape["not_judged"], len(shape["pairs"]))
 
     def test_the_constrained_distance_is_0_with_its_count_beside_it(self):
         benchmarks = self.json["benchmarks"]
-        self.assertIsNotNone(benchmarks["constrained_in_both"]["value"])
-        self.assertEqual(benchmarks["distance_constrained_in_both"]["value"], 0.0)
+        self.assertIsNotNone(benchmarks["constrained_in_both"])
+        self.assertEqual(benchmarks["distance_constrained_in_both"], 0.0)
+        self.assertEqual(benchmarks["withheld"], {})
 
     def test_the_volumes_are_paired_with_no_differing_point(self):
         paired = self.json["regions"]["paired"]
-        self.assertEqual(paired["jaccard"]["value"], 1.0)
-        self.assertEqual(paired["interval"], None)
+        self.assertEqual((paired["jaccard"], paired["interval"]), (1.0, None))
         self.assertIsNotNone(paired["reason"])
-        self.assertEqual(paired["jaccard"]["from"], ["a.region.npz", "b.region.npz"])
 
-    def test_each_sides_whole_recorded_agreement_block_is_carried_and_shown(self):
-        stored = json.loads(self.benchmark.read_text())["agreement"]
+    def test_each_sides_recorded_blocks_are_carried_whole_and_shown(self):
+        """The agreement and validation blocks as recorded, and each posterior's convergence and
+        lowest effective sample size."""
+        agreement = json.loads(self.benchmark.read_text())["agreement"]
+        validation = json.loads((self.region / "region.json").read_text())["validation"]
+        convergence = json.loads((self.region / "posterior.json").read_text())["convergence"]
+        lowest = min(entry["ess"] for entry in convergence["parameters"])
         for side in "ab":
-            carried = self.json["benchmarks"][f"agreement_{side}"]
-            self.assertEqual(sorted(carried), sorted(stored))
-            self.assertEqual([v["value"] for v in carried["best_scores"]], stored["best_scores"])
-            self.assertEqual(len(carried["parameters"]), len(stored["parameters"]))
-            self.assertEqual(carried["spread"]["from"], [f"{side}.benchmark"])
-            self.assertIn(f"Side {side.upper()} agreement", (self.out / "compare.md").read_text())
+            self.assertEqual(self.json["benchmarks"][f"agreement_{side}"], agreement)
+            self.assertEqual(self.json["validation"][side]["region"], validation)
+            self.assertEqual(
+                (
+                    self.json["posteriors"][side]["converged"],
+                    self.json["posteriors"][side]["lowest_ess"],
+                ),
+                (convergence["converged"], lowest),
+            )
+            self.assertIn(f"Side {side.upper()} agreement", self.markdown)
+            self.assertIn(f"{side.upper()} converged", self.markdown)
 
     def test_the_markdown_renders_the_thresholds_and_each_parameters_agreement_values(self):
         document = json.loads(json.dumps(self.json))
-        leaf = lambda value: {"value": value, "from": ["a.benchmark"]}  # noqa: E731
         block = document["benchmarks"]["agreement_a"]
         block["parameters"] = [
-            {
-                "name": "P",
-                "spread": leaf(0.123456),
-                "interval_68_width": leaf(0.654321),
-                "agree": True,
-            }
+            {"name": "P", "spread": 0.123456, "interval_68_width": 0.654321, "agree": True}
         ]
         markdown = compare_markdown(document)
-        self.assertIn(f"margin {block['score_margin']['value']:.6g}", markdown)
-        self.assertIn(f"fraction {block['score_fraction']['value']:.6g}", markdown)
+        self.assertIn(f"margin {block['score_margin']:.6g}", markdown)
+        self.assertIn(f"fraction {block['score_fraction']:.6g}", markdown)
         self.assertIn("| `P` | 0.123456 | 0.654321 | yes |", markdown)
 
-    def test_every_number_has_a_source_file_and_its_sha256(self):
+    def test_every_section_names_its_files_with_their_sha256(self):
         files = self.json["files"]
-        self.assertEqual(bare_numbers(self.json), [])
-        self.assertTrue(list(leaves(self.json)))
-        for trail, leaf in leaves(self.json):
-            self.assertTrue(leaf["from"], trail)
-            for tag in leaf["from"]:
-                recorded = files[tag]
+        for section in SECTIONS:
+            cited = self.json[section]["from"]
+            self.assertTrue(cited, section)
+            for tag, recorded in cited.items():
+                self.assertEqual(recorded, files[tag], (section, tag))
                 data = Path(recorded["file"]).read_bytes()
-                self.assertEqual(sha256_bytes(data), recorded["sha256"])
+                self.assertEqual(sha256_bytes(data), recorded["sha256"], (section, tag))
+        self.assertEqual(
+            set(self.json["regions"]["from"]),
+            {"a.region", "b.region", "a.region.npz", "b.region.npz"},
+        )
 
     def test_the_markdown_holds_no_number_the_json_lacks(self):
         def text(value):
             return str(value) if isinstance(value, int) else f"{value:.6g}"
 
-        held = {text(leaf["value"]) for _, leaf in leaves(self.json) if leaf["value"] is not None}
-        markdown = re.sub(r"`[^`]*`", " ", (self.out / "compare.md").read_text())
+        held = {text(value) for _, value in numbers(self.json)}
+        markdown = re.sub(r"`[^`]*`", " ", self.markdown)
         written = [m.group(0) for m in NUMBER.finditer(markdown)]
         self.assertTrue(written)
         self.assertEqual([n for n in written if n not in held], [])
@@ -310,14 +305,12 @@ class TestEmptyRegion(CompareCase):
         self.assertEqual(status, 0, err)
         regions = self.document(out)["regions"]
         shape = regions["shape"]
-        self.assertEqual(regions["ratio"]["value"], None)
-        self.assertEqual(regions["paired"]["jaccard"]["value"], None)
-        self.assertEqual(regions["difference"]["value"], 0.0)
+        self.assertEqual((regions["ratio"], regions["paired"]["jaccard"]), (None, None))
+        self.assertEqual(regions["difference"], 0.0)
         for key in ("tv_median", "tv_max", "above_null"):
-            self.assertEqual(shape[key]["value"], None, key)
-        self.assertEqual(shape["judged"]["value"], 0)
-        self.assertEqual(shape["not_judged"]["value"], len(shape["pairs"]))
-        self.assertEqual({p["tv"]["value"] for p in shape["pairs"]}, {None})
+            self.assertEqual(shape[key], None, key)
+        self.assertEqual((shape["judged"], shape["not_judged"]), (0, len(shape["pairs"])))
+        self.assertEqual({p["tv"] for p in shape["pairs"]}, {None})
 
 
 class TestOtherRegions(CompareCase):
@@ -335,9 +328,8 @@ class TestOtherRegions(CompareCase):
 
     def test_a_thinned_posterior_gives_the_record_s_intervals_and_the_draws_other_values(self):
         """The copy's draws are every second step and it records ``stored_thinning`` 2: the output
-        names it for that side only and marks that side's interval check informational, its
-        intervals are the record's (the same as A's), its medians and Wasserstein-1 distance those
-        of the draws.
+        names it for that side only, its intervals are the record's (the same as A's), its
+        medians and Wasserstein-1 distance those of the draws.
         """
         base = tmp_path(self) / "thinned"
         shutil.copytree(self.own(self.region), base)
@@ -353,41 +345,84 @@ class TestOtherRegions(CompareCase):
         )
         self.assertEqual(status, 0, err)
         document = self.document(out)["posteriors"]
-        self.assertEqual(document["a"]["stored_thinning"]["value"], 1)
-        self.assertEqual(document["b"]["stored_thinning"]["value"], 2)
-        self.assertEqual(
-            [document[s]["interval_check"]["informational"] for s in "ab"], [False, True]
-        )
-        a_check, b_check = (document[s]["interval_check"] for s in "ab")
-        self.assertEqual((a_check["max_abs_difference"]["value"], a_check["reason"]), (0.0, None))
-        self.assertEqual(b_check["max_abs_difference"]["value"], None)
-        self.assertIsNotNone(b_check["reason"])
+        self.assertEqual([document[s]["stored_thinning"] for s in "ab"], [1, 2])
         for row in document["coordinates"]:
             for interval in row["intervals"]:
-                self.assertEqual(interval["width_a"]["value"], interval["width_b"]["value"])
-            self.assertGreater(row["wasserstein1"]["value"], 0.0)
+                self.assertEqual(interval["width_a"], interval["width_b"])
+            self.assertGreater(row["wasserstein1"], 0.0)
 
 
 class TestSecondSpec(CompareCase):
-    def test_a_second_spec_holding_a_value_another_way_loads_and_compares(self):
-        spec, region = self.variant("held", lambda raw: raw.pop("switches"))
-        out = tmp_path(self) / "compare"
-        status, _, err = self.compare(
-            out, "--a-region", str(self.own(self.region)), "--b-region", str(region),
-            "--b-spec", str(spec),
-        )  # fmt: skip
-        self.assertEqual(status, 0, err)
-        files = self.document(out)["files"]
-        self.assertNotEqual(files["a.spec"]["sha256"], files["b.spec"]["sha256"])
-        self.assertEqual(files["b.spec"]["file"], str(spec))
+    """Side B a second calibration in a store of its own: the package ``sage16b`` holds A's last
+    searched parameter at the template's value, and B's spec narrows the first one's range; its
+    region is sampled under the other fit definition."""
 
-    def test_a_second_spec_read_under_another_fit_identity_is_refused(self):
-        spec, region = self.variant("held", lambda raw: raw.pop("switches"))
-        err = self.refused(
-            "--a-region", str(self.own(self.region)), "--b-region", str(region),
-            "--b-spec", str(spec), "--b-fit", str(self.other_fit_path),
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        base = class_tmp_path(cls)
+        names = [p.name for p in cls.spec.parameters.searched]
+        cls.narrowed, cls.held = names[0], names[-1]
+        cls.compared = names[1:-1]
+        cls.b_range = [0.02, 0.2]
+        package = cls.root / "models" / "sage16b"
+        if not package.exists():
+            ranges = yaml.safe_load((cls.root / "models/sage16/parameter_ranges.yaml").read_text())
+            for entry in ranges["parameters"]:
+                entry["searched"] = entry["searched"] and entry["name"] != cls.held
+            (package / "input").mkdir(parents=True)
+            (package / "parameter_ranges.yaml").write_text(yaml.safe_dump(ranges, sort_keys=False))
+        raw = yaml.safe_load(cls.spec_path.read_text())
+        template = yaml.safe_load((cls.root / raw["template"]).read_text())
+        template["model"]["name"] = "sage16b"
+        raw["template"] = "models/sage16b/input/sage16b_mini-millennium.yaml"
+        (cls.root / raw["template"]).write_text(yaml.safe_dump(template, sort_keys=False))
+        raw.update(model="sage16b", store=str(base / "store-b"))
+        raw["parameters"]["overrides"] = [{"name": cls.narrowed, "range": cls.b_range}]
+        cls.b_spec = base / "spec-b.yaml"
+        cls.b_spec.write_text(yaml.safe_dump(raw, sort_keys=False))
+        spec = load_calibration_spec(cls.b_spec, cls.root)
+        lines = []
+        with in_process_mimic():  # 12 searched parameters and SubSteps
+            write_proposed_design(spec, "train", np.random.default_rng(4).random((16, 13)).tolist())
+            assert run_named_set(spec, "train", workers=4, report=lambda _: None).status == 0
+            status = emulate_command(
+                cls.b_spec, cls.root, ["train"], restarts=0, report=lines.append
+            )
+            assert status == 0, lines
+        emulator = next(m.group(1) for m in map(SAVED_EMULATOR.match, lines) if m)
+        cls.b_region = cls.region_of(
+            cls.other_fit_path, spec=cls.b_spec, store=spec.store, emulator=emulator
+        )
+        cls.out = base / "compare"
+        cls.status, _, cls.stderr = cls.compare(
+            cls.out, "--a-region", str(cls.own(cls.region)), "--b-region", str(cls.b_region),
+            "--b-spec", str(cls.b_spec), "--b-fit", str(cls.other_fit_path),
+            "--b-store", str(spec.store),
         )  # fmt: skip
-        self.assertIn("fit_definition.identity", err)
+
+    def test_the_parameters_both_search_alike_are_compared_and_the_others_listed(self):
+        self.assertEqual(self.status, 0, self.stderr)
+        document = self.document(self.out)
+        parameters = document["parameters"]
+        self.assertFalse(parameters["same"])
+        self.assertEqual(parameters["compared"], self.compared)
+        listed = {row["name"]: row for row in parameters["not_compared"]}
+        self.assertEqual(
+            {name: row["why"] for name, row in listed.items()},
+            {self.narrowed: "scale or range differ", self.held: "searched in A only"},
+        )
+        self.assertEqual(listed[self.narrowed]["b"]["range"], self.b_range)
+        self.assertIsNone(listed[self.held]["b"])
+        self.assertIsNotNone(listed[self.held]["a"])
+        names = [row["name"] for row in document["posteriors"]["coordinates"]]
+        self.assertEqual(names, [*self.compared, "InertControl"])
+        self.assertTrue(document["regions"]["shape"].startswith("withheld"))
+        self.assertIn("searched parameters", document["regions"]["paired"])
+        inputs, files = document["inputs"], document["files"]
+        self.assertNotEqual(inputs["a"]["fit_identity"], inputs["b"]["fit_identity"])
+        self.assertEqual(files["b.spec"]["file"], str(self.b_spec))
+        self.assertTrue(Path(files["b.region"]["file"]).is_relative_to(self.b_region))
 
 
 class TestOtherOutputs(CompareCase):
@@ -412,13 +447,35 @@ class TestOtherOutputs(CompareCase):
         )  # fmt: skip
         self.assertEqual(status, 0, err)
         benchmarks = self.document(out)["benchmarks"]
-        self.assertIsNotNone(benchmarks["not_compared"])
+        self.assertEqual(list(benchmarks["withheld"]), ["best points"])
         for key in ("score_a", "score_difference", "distance_all", "distance_constrained_in_both"):
-            self.assertIsNone(benchmarks[key]["value"], key)
+            self.assertIsNone(benchmarks[key], key)
         for row in benchmarks["parameters"]:
             for key in ("unit_shift", "shift_in_a_widths", "shift_in_b_widths", "physical_ratio"):
-                self.assertIsNone(row[key]["value"], key)
+                self.assertIsNone(row[key], key)
             self.assertEqual([row["a_inside_b_90"], row["b_inside_a_90"]], [None, None])
+
+    def test_under_two_fit_identities_no_score_check_or_confirmation_is_differenced(self):
+        a, b = self.loaded("benchmark", "check", "confirm")
+        b.fit = SimpleNamespace(identity="another fit")
+        document = compare_document(a, b)
+        benchmarks, checks, confirmations = (
+            document[k] for k in ("benchmarks", "checks", "confirmations")
+        )
+        self.assertEqual(list(benchmarks["withheld"]), ["score difference"])
+        self.assertEqual(
+            (benchmarks["score_difference"], benchmarks["score_b"]), (None, benchmarks["score_a"])
+        )
+        self.assertEqual(
+            [list(s["withheld"]) for s in (checks, confirmations)], [["differences"]] * 2
+        )
+        for row in checks["statistics"]:
+            self.assertIsNotNone(row["chi2_per_point_b"])
+            self.assertIsNone(row["chi2_per_point_difference"])
+        for row in confirmations["statistics"]:
+            self.assertIsNotNone(row["largest_sigma_b"])
+            self.assertIsNone(row["largest_sigma_difference"])
+        self.assertIn("Withheld: score difference", compare_markdown(document))
 
     def test_checks_of_other_definitions_keep_their_values_and_give_no_differences(self):
         other = self.edited(
@@ -433,10 +490,10 @@ class TestOtherOutputs(CompareCase):
         self.assertFalse(checks["definitions"]["same"])
         self.assertEqual(checks["definitions"]["b"], "other")
         for row in checks["statistics"]:
-            self.assertIsNotNone(row["chi2_per_point_a"]["value"])
-            self.assertIsNotNone(row["chi2_per_point_b"]["value"])
-            self.assertIsNone(row["chi2_per_point_difference"]["value"])
-            self.assertIsNone(row["beyond_difference"]["value"])
+            self.assertIsNotNone(row["chi2_per_point_a"])
+            self.assertIsNotNone(row["chi2_per_point_b"])
+            self.assertIsNone(row["chi2_per_point_difference"])
+            self.assertIsNone(row["beyond_difference"])
 
     def test_confirmations_of_other_rules_keep_their_values_and_give_no_differences(self):
         other = self.edited("confirm.json", self.confirm, lambda d: d.update(rule_version=1))
@@ -449,11 +506,11 @@ class TestOtherOutputs(CompareCase):
         self.assertEqual(
             (confirmations["rules"]["same"], confirmations["boxes"]["same"]), (False, True)
         )
-        self.assertEqual(confirmations["rules"]["b"]["value"], 1)
+        self.assertEqual(confirmations["rules"]["b"], 1)
         for row in confirmations["statistics"]:
-            self.assertIsNotNone(row["largest_sigma_a"]["value"])
-            self.assertIsNotNone(row["largest_sigma_b"]["value"])
-            self.assertIsNone(row["largest_sigma_difference"]["value"])
+            self.assertIsNotNone(row["largest_sigma_a"])
+            self.assertIsNotNone(row["largest_sigma_b"])
+            self.assertIsNone(row["largest_sigma_difference"])
             self.assertIsNotNone(row["column_a"])
 
     def test_confirmations_of_equal_file_ranges_and_other_volumes_give_no_differences(self):
@@ -472,16 +529,15 @@ class TestOtherOutputs(CompareCase):
         confirmations = self.document(out)["confirmations"]
         a_box, b_box = (confirmations["boxes"][s]["box"] for s in "ab")
         self.assertEqual(
-            (a_box["first_file"]["value"], a_box["last_file"]["value"]),
-            (b_box["first_file"]["value"], b_box["last_file"]["value"]),
+            (a_box["first_file"], a_box["last_file"]), (b_box["first_file"], b_box["last_file"])
         )
-        self.assertEqual(b_box["volume_mpc3_h3"]["value"], a_box["volume_mpc3_h3"]["value"] / 8)
+        self.assertEqual(b_box["volume_mpc3_h3"], a_box["volume_mpc3_h3"] / 8)
         self.assertEqual(
             (confirmations["rules"]["same"], confirmations["boxes"]["same"]), (True, False)
         )
         for row in confirmations["statistics"]:
-            self.assertIsNotNone(row["largest_sigma_b"]["value"])
-            self.assertIsNone(row["largest_sigma_difference"]["value"])
+            self.assertIsNotNone(row["largest_sigma_b"])
+            self.assertIsNone(row["largest_sigma_difference"])
 
     def test_checks_of_other_limits_keep_the_chi_squared_difference_only(self):
         other = self.edited(
@@ -498,65 +554,34 @@ class TestOtherOutputs(CompareCase):
         self.assertTrue(checks["definitions"]["same"])
         self.assertFalse(checks["limits"]["same_sigma_limit"])
         self.assertEqual(
-            checks["limits"]["b"]["sigma_limit"]["value"],
-            checks["limits"]["a"]["sigma_limit"]["value"] + 1,
+            checks["limits"]["b"]["sigma_limit"], checks["limits"]["a"]["sigma_limit"] + 1
         )
         for row in checks["statistics"]:
-            self.assertEqual(row["chi2_per_point_difference"]["value"], 0.0)
-            self.assertIsNone(row["beyond_difference"]["value"])
-            self.assertIsNotNone(row["beyond_a"]["value"])
+            self.assertEqual(row["chi2_per_point_difference"], 0.0)
+            self.assertIsNone(row["beyond_difference"])
+            self.assertIsNotNone(row["beyond_a"])
 
     def test_a_paired_interval_of_two_loaded_regions_reaches_the_json_and_the_markdown(self):
         """The fixture's region read twice, B's non-implausible array with its first three
         non-implausible points cleared: three points only in A, so the volume difference is
         ``-3 / n`` with the Clopper-Pearson interval of 0 of 3 mapped by ``(2 p - 1) m / n``."""
-        with mock.patch.dict(os.environ, {STORE_ENV: str(self.mine)}):
-            a, b = (
-                load_inputs(self.spec_path, self.root, self.fit_path, region=self.own(self.region))
-                for _ in "ab"
-            )
+        a, b = self.loaded()
         verdicts = b.region_npz["non_implausible"].copy()
         verdicts[np.flatnonzero(verdicts)[:3]] = False
         b.region_npz["non_implausible"] = verdicts
         n = verdicts.size
         paired = compare_regions(a, b)["paired"]
         high = (2 * (1 - 0.025 ** (1 / 3)) - 1) * 3 / n
-        self.assertAlmostEqual(paired["difference"]["value"], -3 / n, delta=1e-12)
-        self.assertAlmostEqual(paired["interval"][0]["value"], -3 / n, delta=1e-12)
-        self.assertAlmostEqual(paired["interval"][1]["value"], high, delta=1e-12)
-        self.assertEqual(paired["only_a"]["value"], 3)
+        self.assertAlmostEqual(paired["difference"], -3 / n, delta=1e-12)
+        self.assertAlmostEqual(paired["interval"][0], -3 / n, delta=1e-12)
+        self.assertAlmostEqual(paired["interval"][1], high, delta=1e-12)
+        self.assertEqual(paired["only_a"], 3)
         markdown = compare_markdown(compare_document(a, b))
         self.assertIn(f"{-3 / n:.6g} to {high:.6g}", markdown)
 
 
 class TestRefusals(CompareCase):
     """Each control exits 1 for the cause it names and writes nothing."""
-
-    def test_a_different_fit_definition_identity(self):
-        err = self.refused(
-            "--a-region", str(self.own(self.region)), "--b-region", str(self.other_region),
-            "--b-fit", str(self.other_fit_path),
-        )  # fmt: skip
-        for path in (self.fit_path, self.other_fit_path):
-            self.assertIn(os.path.realpath(path), err)
-
-    def test_a_changed_searched_range(self):
-        name = self.spec.parameters.searched[0].name
-        low, high = self.spec.parameters.searched[0].range
-        narrower = [low, high - 0.1 * (high - low)]
-
-        def edit_spec(raw):
-            raw["parameters"]["overrides"] = [{"name": name, "range": narrower}]
-
-        def edit_posterior(document):
-            document["summary"]["parameters"][0]["searched_range"] = narrower
-
-        spec, region = self.variant("range", edit_spec, edit_posterior)
-        err = self.refused(
-            "--a-region", str(self.own(self.region)), "--b-region", str(region),
-            "--b-spec", str(spec),
-        )  # fmt: skip
-        self.assertIn(os.path.realpath(spec), err)
 
     def test_an_out_that_exists_or_lies_inside_a_store(self):
         region = str(self.own(self.region))
@@ -598,80 +623,49 @@ def stand_in(suffix: str) -> SimpleNamespace:
     """What :func:`check_comparable` reads of one loaded side, of a calibration of one parameter."""
     searched = [SimpleNamespace(name="p", scale="log", range=(1.0, 2.0))]
     return SimpleNamespace(
-        fit=SimpleNamespace(source=Path(f"fit-{suffix}.yaml"), identity="f"),
-        spec=SimpleNamespace(
-            source=Path(f"spec-{suffix}.yaml"), parameters=SimpleNamespace(searched=searched)
-        ),
+        spec=SimpleNamespace(parameters=SimpleNamespace(searched=searched)),
         files={
             "posterior": (Path(f"posterior-{suffix}.json"), "x"),
             "region.npz": (Path(f"region-{suffix}.npz"), "x"),
-            "benchmark": (Path(f"benchmark-{suffix}.json"), "x"),
         },
-        posterior={"sampled": ["p", "i"], "inert": {"name": "i"}},
         summary=SimpleNamespace(levels=(0.68, 0.9)),
         region_npz={"pairs": np.array([[0, 1]]), "grid_inside": np.ones((1, 2, 2))},
-        benchmark={"score_rule": "rule"},
     )
-
-
-def put(path: str, value):
-    """A function setting the attribute or key at the dotted ``path`` of a stand-in side."""
-    *head, last = path.split(".")
-
-    def change(side):
-        node = side
-        for part in head:
-            if part.isdigit():
-                node = node[int(part)]
-            else:
-                node = node[part] if isinstance(node, dict) else getattr(node, part)
-        if isinstance(node, dict):
-            node[last] = value
-        else:
-            setattr(node, last, value)
-
-    return change
 
 
 class TestComparable(unittest.TestCase):
     """:func:`check_comparable` refuses two sides that differ in the one thing each case changes,
-    naming both files, and accepts two that do not."""
+    naming both files, and accepts two that do not, and pair grids of two sides that search other
+    parameters."""
 
     CASES = (
-        ("fit definition identities", "fit-a.yaml", put("fit.identity", "g")),
-        ("searched parameters", "spec-a.yaml", put("spec.parameters.searched.0.name", "q")),
-        ("searched parameters", "spec-a.yaml", put("spec.parameters.searched.0.scale", "linear")),
-        ("searched parameters", "spec-a.yaml", put("spec.parameters.searched.0.range", (1.0, 3.0))),
-        ("sampled coordinates", "posterior-a.json", put("posterior.sampled", ["p", "j"])),
-        ("sampled coordinates", "posterior-a.json", put("posterior.inert", {"name": "j"})),
-        ("posterior levels", "posterior-a.json", put("summary.levels", (0.68, 0.95))),
-        ("score rules", "benchmark-a.json", put("benchmark.score_rule", "other")),
-        ("pair grids", "region-a.npz", put("region_npz.grid_inside", np.ones((1, 3, 3)))),
-        ("pair grids", "region-a.npz", put("region_npz.pairs", np.array([[0, 2]]))),
+        ("posterior levels", "posterior-a.json", "summary", "levels", (0.68, 0.95)),
+        ("pair grids", "region-a.npz", "region_npz", "grid_inside", np.ones((1, 3, 3))),
+        ("pair grids", "region-a.npz", "region_npz", "pairs", np.array([[0, 2]])),
     )
 
-    def test_two_alike_sides_are_comparable(self):
+    def test_two_alike_sides_and_other_grids_of_other_parameters_are_comparable(self):
         check_comparable(stand_in("a"), stand_in("b"))
+        other = stand_in("b")
+        other.spec.parameters.searched[0].range = (1.0, 3.0)
+        other.region_npz["grid_inside"] = np.ones((1, 3, 3))
+        check_comparable(stand_in("a"), other)
 
     def test_each_difference_is_refused_naming_both_files(self):
-        for what, file, change in self.CASES:
-            with self.subTest(what=what, file=file):
+        for what, file, where, key, value in self.CASES:
+            with self.subTest(what=what, key=key):
                 other = stand_in("b")
-                change(other)
+                node = getattr(other, where)
+                if isinstance(node, dict):
+                    node[key] = value
+                else:
+                    setattr(node, key, value)
                 with self.assertRaises(CompareError) as raised:
                     check_comparable(stand_in("a"), other)
                 message = str(raised.exception)
                 self.assertIn(what, message)
                 self.assertIn(file, message)
                 self.assertIn(file.replace("-a.", "-b."), message)
-
-    def test_counts_that_are_not_non_negative_integers_are_refused(self):
-        for bad in (-1.0, 0.5, math.nan):
-            with self.subTest(bad=bad):
-                side = stand_in("a")
-                side.region_npz["grid_inside"][0, 0, 0] = bad
-                with self.assertRaisesRegex(CompareError, "grid_inside"):
-                    check_comparable(side, stand_in("b"))
 
 
 class TestControls(unittest.TestCase):
@@ -694,6 +688,23 @@ class TestControls(unittest.TestCase):
         self.assertEqual(total_variation(table, table), 0.0)
         self.assertLessEqual(0.0, p95)
         self.assertIsNone(total_variation(table, np.zeros((20, 20))))
+
+    def test_a_pair_is_judged_when_each_side_averages_5_a_cell_over_the_cells_either_occupies(self):
+        def cells(count, first, last):
+            table = np.zeros(400)
+            table[first:last] = count
+            return table
+
+        cases = (
+            ("5 a cell on the same 10 cells", cells(5, 0, 10), cells(5, 0, 10), True),
+            ("B 4 a cell", cells(5, 0, 10), cells(4, 0, 10), False),
+            ("10 cells each, 20 occupied: 2.5 a cell", cells(5, 0, 10), cells(5, 10, 20), False),
+            ("10 a cell on 20 cells against 10", cells(10, 0, 20), cells(10, 0, 10), True),
+            ("no counts", np.zeros(400), np.zeros(400), False),
+        )
+        for label, a, b, judged in cases:
+            with self.subTest(label):
+                self.assertIs(dense_enough(a, b), judged)
 
     def test_the_paired_interval_equals_its_hand_value_on_six_points(self):
         """A holds points 0 to 2 and B none: three points only in A, so ``c / m`` is 0 of 3, whose
