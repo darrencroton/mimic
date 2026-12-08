@@ -160,7 +160,7 @@ def mass_function(
     """Count galaxies per bin of log10 mass and divide by volume and bin width.
 
     Args:
-        mass: Linear h-free masses (Msun) of every galaxy of the snapshot.
+        mass: Linear h-free masses (Msun) of the statistic's galaxies at the snapshot.
         edges_log: Bin edges in log10(Msun), strictly increasing.
         volume_phys: The comoving h-free volume (Mpc^3).
 
@@ -261,7 +261,7 @@ def density(values: np.ndarray, volume_phys: float) -> float:
     """The sum of every galaxy's value, zeros included, over the comoving h-free volume.
 
     Args:
-        values: Linear h-free values (Msun or Msun/yr) of every galaxy of the snapshot.
+        values: Linear h-free values (Msun or Msun/yr) of the statistic's galaxies at the snapshot.
         volume_phys: The comoving h-free volume (Mpc^3).
 
     Returns:
@@ -282,7 +282,7 @@ def sums(values: np.ndarray) -> tuple[float, float]:
     relative Poisson variance of the sum of galaxy contributions, which the volume cancels from.
 
     Args:
-        values: Linear h-free values of every galaxy of the snapshot.
+        values: Linear h-free values of the statistic's galaxies at the snapshot.
 
     Returns:
         ``(sum(values), sum(values**2))``, both 0.0 for no galaxies.
