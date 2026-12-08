@@ -29,7 +29,8 @@ store, not new runs: the older run stays in the store and still lists the row, s
 cannot clear the ambiguity (``adopt`` joins a rebuilt binary to a store, but not runs already keyed
 under another executable). The rows trained on must share one executable and one inputs hash, or
 the request is refused (:class:`TrainingError`), since an emulator fitted across them would mix two
-models; that executable, the store's canonical one, is :attr:`TrainingData.executable_sha256`.
+models; that executable, the store's canonical one, is :attr:`TrainingData.executable_sha256`,
+and the inputs hash is :attr:`TrainingData.inputs_sha256`.
 
 Columns. A column transform returns, for one run, one column per target column of its statistic
 (:func:`mimic_bench.component_contracts.target_columns`), in the same order with the same labels;
@@ -257,6 +258,8 @@ class TrainingData:
         executable_sha256: The one executable SHA-256 the rows' runs were made by, as their
             records' ``key_fields`` give it; None when they give none (a record written by hand,
             or data not read from a store).
+        inputs_sha256: The one ``inputs_sha256`` (the tree files and scale-factor list) the rows'
+            runs were planned under, likewise None when their records give none.
         count_floored: Per column, the rows whose value ``options.floor_empty`` floored (empty
             for data not read by :func:`training_data`).
         counts: Per column, ``(finite fraction before flooring, minimum count, median count)``
@@ -282,6 +285,7 @@ class TrainingData:
     options: TrainingOptions = DEFAULT_OPTIONS
     count_floored: tuple[int, ...] = ()
     counts: tuple[tuple[float, float, float], ...] = ()
+    inputs_sha256: str | None = None
 
     @property
     def keys(self) -> tuple[str, ...]:
@@ -370,9 +374,11 @@ def _key_fields_of(store: Path, key: str) -> dict:
     return fields if isinstance(fields, dict) else {}
 
 
-def _one_executable(store: Path, keys: Sequence[str], sets: Sequence[str]) -> str | None:
-    """The one executable SHA-256 of the runs ``keys`` (None when their records give none), once
-    their records are checked to give one ``executable_sha256`` and one ``inputs_sha256``.
+def _one_origin(
+    store: Path, keys: Sequence[str], sets: Sequence[str]
+) -> tuple[str | None, str | None]:
+    """The one executable SHA-256 and the one ``inputs_sha256`` of the runs ``keys`` (None for
+    either when their records give none), once their records are checked to give one of each.
 
     Raises:
         TrainingError: If the runs' records give more than one value of either field, naming the
@@ -405,7 +411,7 @@ def _one_executable(store: Path, keys: Sequence[str], sets: Sequence[str]) -> st
             "runs in this one: `adopt` joins a rebuilt binary to a store, but not runs already "
             "keyed under another executable"
         )
-    return found["executable_sha256"]
+    return found["executable_sha256"], found["inputs_sha256"]
 
 
 def _unusable_reason(statuses: Sequence[str | None]) -> str:
@@ -920,7 +926,9 @@ def training_data(
             excluded.append(ExcludedRun(set_name, row.row_id, listed, reason))
     if not runs:
         raise _no_usable_row(store, spec, sets, reducer_identity, excluded)
-    executable = _one_executable(store, tuple(dict.fromkeys(run.key for run in runs)), sets)
+    executable, inputs_sha256 = _one_origin(
+        store, tuple(dict.fromkeys(run.key for run in runs)), sets
+    )
     X = np.asarray(x_rows, dtype=np.float64)
     Y = np.vstack([outputs[run.key][0] for run in runs])
     V = np.vstack([outputs[run.key][1] for run in runs])
@@ -962,6 +970,7 @@ def training_data(
         options=options,
         count_floored=tuple(int(n) for n in floored_by_option.sum(axis=0)),
         counts=counts,
+        inputs_sha256=inputs_sha256,
     )
 
 

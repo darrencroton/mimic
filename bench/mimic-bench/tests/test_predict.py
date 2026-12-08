@@ -23,6 +23,7 @@ from pathlib import Path
 from unittest import mock
 
 import numpy as np
+import yaml
 from scipy.optimize import brentq
 from scipy.special import ndtr, ndtri
 
@@ -39,6 +40,7 @@ from common import (  # noqa: E402
 )
 from fixtures import ReportCase  # noqa: E402
 from mimic_bench.calibration_spec import STORE_ENV  # noqa: E402
+from mimic_bench.capture import tree_files  # noqa: E402
 from mimic_bench.multi_emulator import Prediction, load_emulator  # noqa: E402
 from mimic_bench.predict import (  # noqa: E402
     CENTRAL,
@@ -547,6 +549,45 @@ class TestConfirm(PredictCase):
         self.assertIn("simulation_info", err)
         self.assertEqual((self.stored_sets(), self.runs_stored(), self.runs_logged()), before)
         self.assertEqual(self.written(), [])
+
+    def test_inputs_changed_after_the_fit_refuse_every_command_that_would_start_runs(self):
+        """The emulator was trained on runs made under the tree files as they were: once one is
+        replaced, ``predict --confirm`` and ``benchmark`` are refused naming the emulator and
+        start no run; with the inputs as they were, both proceed."""
+        info = yaml.safe_load(
+            (self.root / "simulations" / self.spec.simulation / "simulation_info.yaml").read_text()
+        )["input"]
+        directory, names = tree_files(self.root, {**info, "first_file": 0, "last_file": 3})
+        tree = directory / names[0]
+        original = tree.read_bytes()
+        self.addCleanup(tree.write_bytes, original)
+        spec = ["--spec", str(self.spec_path), "--fit", str(self.fit_path)]
+        commands = {
+            "predict": lambda: self.confirmed(0),
+            "benchmark": lambda: self.main(
+                "--store", str(self.mine), "benchmark", *spec, "--emulator", self.emulator,
+                "--region", str(self.directory), "--size", "2", "--generations", "1",
+                "--starts", "1", "--polish-max-iterations", "1", "--workers", "4",
+            ),
+        }  # fmt: skip
+        for name, command in commands.items():
+            with self.subTest(command=name, inputs="changed"):
+                tree.write_bytes(original + b"\0")
+                before = (
+                    self.stored_sets(),
+                    self.runs_stored(),
+                    self.runs_logged(),
+                    self.written(),
+                )
+                status, _, err = command()
+                self.assertEqual(status, 1, err)
+                self.assertIn(self.emulator, err)
+                after = (self.stored_sets(), self.runs_stored(), self.runs_logged(), self.written())
+                self.assertEqual(after, before)
+            with self.subTest(command=name, inputs="unchanged"):
+                tree.write_bytes(original)
+                status, _, err = command()
+                self.assertEqual(status, 0, err)
 
     def test_a_failed_run_stops_the_confirmation_and_writes_nothing(self):
         mode = self.root / FAKE_MIMIC_MODE

@@ -41,14 +41,19 @@ from mimic_bench.fit_definition import load_fit_definition
 from mimic_bench.multi_emulator import MultiEmulator, Prediction, load_emulator
 from mimic_bench.posterior import PosteriorRecord, read_posterior
 from mimic_bench.reduction import reducer_set_identity
-from mimic_bench.region import REGIONS, emulator_training, read_region_directory
+from mimic_bench.region import (
+    REGIONS,
+    check_trained_inputs,
+    emulator_training,
+    read_region_directory,
+)
 from mimic_bench.searches import check_region_substeps, drawn_substeps
 from mimic_bench.sensitivity import statistic_infos
 from mimic_bench.statistics import load_mimic_helpers
 from mimic_bench.store import EXIT_OK, RUN_TIMEOUT_S, RoundSet, check_run_arguments, run_round
 from mimic_bench.store_files import StoreError, StoreLock, StoreLockedError, write_atomic
 from mimic_bench.store_inputs import INPUTS_HASH_CACHE, prepare_inputs
-from mimic_bench.training import VARIANCE_FLOOR, TrainingError, run_columns
+from mimic_bench.training import VARIANCE_FLOOR, TrainingData, TrainingError, run_columns
 from mimic_bench.validation import clustered_ratio_interval
 from scipy.special import ndtr
 
@@ -263,18 +268,24 @@ def _confirmation(
     set_name: str,
     identity: str,
     statistics: Sequence[str],
+    trained: TrainingData,
+    emulator: str,
     workers: int,
     timeout_s: float,
     report: Callable[[str], None],
 ) -> tuple[list[str], dict[str, Any], int]:
     """Run the proposed set of ``points`` (the searched unit coordinates, at the region's SubSteps)
     through :func:`run_round`, bound to the executable, inputs and run-time inputs read before it.
+    ``trained`` is the emulator's training data (``emulator`` its identity): the set is refused,
+    before any run, when the inputs read now are not the ones its runs were made under.
 
     Returns:
         Each row's run key, each key's :class:`~mimic_bench.training.RunColumns` and the number of
         runs the round started.
 
     Raises:
+        PredictError: If the emulator was trained under other inputs than the current ones
+            (exit 1).
         StoreError: If an input changed after it was read, a run was interrupted or failed, or a
             run's columns cannot be read (exit 2).
     """
@@ -292,6 +303,7 @@ def _confirmation(
     }
     with StoreLock(spec.store):
         inputs = prepare_inputs(spec, spec.store / INPUTS_HASH_CACHE)
+    check_trained_inputs(trained, inputs.inputs_sha256, PredictError, emulator)
     result = run_round(
         spec,
         [RoundSet(set_name, design, provenance)],
@@ -355,7 +367,8 @@ def predict_command(
 
     Raises:
         PredictError: For a refused input or option (exit 1), a stale emulator and the other reader
-            errors included.
+            errors included, and with ``--confirm`` an emulator trained under other inputs than the
+            current ones.
         StoreError: With ``--confirm``, for an unusable run argument, a missing executable, an input
             changed after it was read, or a run that failed or was interrupted (exit 2).
     """
@@ -379,7 +392,7 @@ def predict_command(
             directory, region, spec, fit, reducer_identity=identity, error=PredictError
         )
         emulator = load_emulator(store, region.document["emulator"])
-        emulator_training(spec, store, emulator)
+        trained = emulator_training(spec, store, emulator)
     conditioned = _conditioned(emulator, posterior)
     columns, names, unsupported = _columns(spec, emulator, statistics)
     predicted = [n for n in names if any(c[0] == n for c in columns)]
@@ -452,6 +465,8 @@ def predict_command(
             set_name,
             identity,
             predicted,
+            trained,
+            emulator.identity,
             workers,
             timeout_s,
             report,

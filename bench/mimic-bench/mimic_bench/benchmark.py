@@ -119,6 +119,7 @@ from mimic_bench.region import (
     REGION_JSON,
     RegionError,
     RegionRecord,
+    check_trained_inputs,
     emulator_training,
     read_region_directory,
 )
@@ -168,24 +169,28 @@ def check_region_reducer(region: RegionRecord, reducer_identity: str) -> None:
     _check_reducer(str(region.path), region.document.get("reducer_set_identity"), reducer_identity)
 
 
-def check_emulator_current(spec: CalibrationSpec, region: RegionRecord, emulator: Any) -> None:
+def check_emulator_current(
+    spec: CalibrationSpec, region: RegionRecord, emulator: Any, inputs_sha256: str
+) -> None:
     """Refuse a region whose emulator cannot be used under the current code and spec
     (:func:`mimic_bench.region.emulator_training`, the check a region applies when it is
     computed): a stale emulator, whose recorded training identity is not the one its recorded
     training sets give now (a :class:`~mimic_bench.region.RegionError`), or one that does not fit
     the spec now, fitted under another reducer set or with inputs that are not the spec's (a
-    :class:`~mimic_bench.sensitivity.SensitivityError`). The caller holds the store lock.
+    :class:`~mimic_bench.sensitivity.SensitivityError`), or one trained on runs made under other
+    inputs than ``inputs_sha256``, the one the benchmark's runs are planned with
+    (:func:`~mimic_bench.region.check_trained_inputs`). The caller holds the store lock.
 
     Raises:
         BenchmarkError: Naming the region, the cause in its own words (the identity and both
             values for a stale emulator; the error kept as its cause), and the remedy: refit the
             emulator and recompute the region, since new ``--seeds`` alone would reuse the
-            region.
+            region; for other inputs, both hashes and the remedy of
+            :func:`~mimic_bench.region.check_trained_inputs`.
         TrainingError, SobolDesignError: If the emulator's training sets cannot be read.
     """
     try:
-        emulator_training(spec, spec.store, emulator)
-        return
+        data = emulator_training(spec, spec.store, emulator)
     except RegionError as exc:
         cause: ValueError = exc
         why = f"the region's emulator is stale under the current code ({exc})"
@@ -195,6 +200,9 @@ def check_emulator_current(spec: CalibrationSpec, region: RegionRecord, emulator
             "the region's emulator does not fit the spec now: another reducer set or other "
             f"inputs ({exc})"
         )
+    else:
+        check_trained_inputs(data, inputs_sha256, BenchmarkError, emulator.identity)
+        return
     raise BenchmarkError(
         f"{region.path}: {why}; refit the emulator (emulate) and recompute the region with its "
         "posterior (region --posterior): new --seeds alone would reuse the stale region"
@@ -636,7 +644,9 @@ def benchmark_command(
         check_region_reducer(region, identity)
         # Read before the emulator is accepted, so an edit after that stops the rounds.
         run_inputs = run_time_inputs(spec)
-        check_emulator_current(spec, region, load_emulator(store, emulator_id))
+        check_emulator_current(
+            spec, region, load_emulator(store, emulator_id), keys["inputs_sha256"]
+        )
     keys["scoring_code_sha256"] = scoring_code_sha256(spec, fit)
     parameters = spec.parameters.searched
     size = default_size(len(parameters)) if size is None else size

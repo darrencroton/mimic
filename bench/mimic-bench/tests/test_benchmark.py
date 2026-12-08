@@ -1916,7 +1916,7 @@ class TestBenchmarkWithMimic(unittest.TestCase):
         region = write_region_directory(
             spec.store / "regions" / "fixture", spec, fit, emulator, free=BenchmarkCase.FREE
         )
-        training = SimpleNamespace(identity=BenchmarkCase.FIXTURE_TRAINING)
+        training = SimpleNamespace(identity=BenchmarkCase.FIXTURE_TRAINING, inputs_sha256=None)
         argv = ["benchmark", "--spec", str(spec_path), "--fit", str(fit_path)]
         argv += ["--emulator", emulator, "--region", str(region), "--size", "2"]
         argv += ["--generations", "1", "--starts", "1", "--polish-max-iterations", "1"]

@@ -794,6 +794,25 @@ def emulator_training(spec: CalibrationSpec, store: Path, emulator: Any) -> Trai
     return data
 
 
+def check_trained_inputs(
+    data: TrainingData, inputs_sha256: str, error: type[ValueError], emulator: str
+) -> None:
+    """Refuse an emulator trained on runs made under other inputs (tree files, scale-factor list)
+    than the ones the command would plan new runs with, since it would then run under inputs the
+    emulator, region and posterior did not learn. Training rows that record no inputs hash are
+    not compared.
+
+    Raises:
+        error: Naming both hashes, ``emulator`` and the remedy.
+    """
+    if data.inputs_sha256 is not None and data.inputs_sha256 != inputs_sha256:
+        raise error(
+            f"emulator {emulator}: its training runs were made under inputs {data.inputs_sha256}, "
+            f"but the current tree files and scale-factor list give {inputs_sha256}; refit the "
+            "emulator on runs made under the current inputs, or restore the inputs"
+        )
+
+
 @dataclass(frozen=True)
 class RegionChange:
     """The change in volume fraction between two regions (:func:`region_change`).
