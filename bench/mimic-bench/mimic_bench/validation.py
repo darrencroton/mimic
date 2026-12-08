@@ -63,9 +63,9 @@ alone. A fit with no criterion is not judged (the verdict is None).
 The record is ``<store>/emulators/<id>/validation/<fit identity>/<SET>.json`` (the full
 fit-definition identity), replaced atomically by a validation of the same set under the same fit. A
 record of an earlier format (:data:`EARLIER_FORMATS`) is read as ``not judged``. The emulator file
-records its training sets and runs but not their executable, so :func:`validate_emulator` reads
-that from the store records (:func:`_training_executable`). Commands that use an emulator state its
-validation through :func:`emulator_gate`.
+records its training sets and runs but not their executable or inputs, so :func:`validate_emulator`
+reads those from the store records (:func:`_training_origin`). Commands that use an emulator state
+its validation through :func:`emulator_gate`.
 """
 
 from __future__ import annotations
@@ -627,14 +627,17 @@ class Validation:
         }
 
 
-def _training_executable(emulator: MultiEmulator, spec: CalibrationSpec, store: Path) -> str | None:
-    """The executable SHA-256 of the runs an emulator was trained on, from their store records.
+def _training_origin(
+    emulator: MultiEmulator, spec: CalibrationSpec, store: Path
+) -> tuple[str | None, str | None]:
+    """The executable SHA-256 and the ``inputs_sha256`` (tree files and scale-factor list) of the
+    runs an emulator was trained on, from their store records.
 
     The recorded training sets are read again through :func:`mimic_bench.training.training_data`,
     and the runs that read gives (key, set and row id, in order) must be exactly the recorded
-    training runs: only then is its one executable (None when the records give none) theirs. A
-    store changed since the fit (a run added, re-run or removed) is refused rather than read for
-    another run's executable.
+    training runs: only then are its one executable and one inputs hash (None when the records give
+    none) theirs. A store changed since the fit (a run added, re-run or removed) is refused rather
+    than read for another run's origin.
 
     Raises:
         ValidationError: If the emulator records no training set or runs, its training sets can no
@@ -672,7 +675,7 @@ def _training_executable(emulator: MultiEmulator, spec: CalibrationSpec, store: 
             "was trained on and the executable of its training runs cannot be shown: the "
             "validation is refused (refit it on the store as it stands)"
         )
-    return data.executable_sha256
+    return data.executable_sha256, data.inputs_sha256
 
 
 MAX_NAMED_ROWS = 10
@@ -720,9 +723,10 @@ def validate_emulator(
     Raises:
         ValidationError: If the emulator's reducer-set identity differs from the spec's current
             one, the held-out inputs are not the emulator's, a held-out run is a training run, the
-            store no longer shows the training runs (:func:`_training_executable`), the held-out
-            runs were made by another executable than the training runs, or, when ``fit`` declares
-            no criterion, no masked column is usable (with one, that is a failed verdict).
+            store no longer shows the training runs (:func:`_training_origin`), the held-out
+            runs were made by another executable or from other inputs than the training runs, or,
+            when ``fit`` declares no criterion, no masked column is usable (with one, that is a
+            failed verdict).
         TrainingError, SobolDesignError: If the held-out set or its data is refused.
         ExtensionError: If a column transform breaks its contract.
     """
@@ -771,13 +775,20 @@ def validate_emulator(
             f"{emulator.identity}'s training runs; a held-out run is never one the emulator was "
             "fitted to, so the validation is refused"
         )
-    trained_with = _training_executable(emulator, spec, store)
+    trained_with, trained_inputs = _training_origin(emulator, spec, store)
     if data.executable_sha256 != trained_with:
         raise ValidationError(
             f"held-out set {held_out_set!r}: its runs were made by executable SHA-256 "
             f"{data.executable_sha256 or 'unrecorded'}, but emulator {emulator.identity}'s "
             f"training runs by {trained_with or 'unrecorded'}; an emulator is validated only on "
             "runs of the executable it was trained on, so the validation is refused"
+        )
+    if data.inputs_sha256 and trained_inputs and data.inputs_sha256 != trained_inputs:
+        raise ValidationError(
+            f"held-out set {held_out_set!r}: its runs were made from inputs SHA-256 "
+            f"{data.inputs_sha256}, but emulator {emulator.identity}'s training runs from "
+            f"{trained_inputs}; an emulator is validated only on runs of the tree files and "
+            "scale-factor list it was trained on, so the validation is refused"
         )
     index = {column_id(column): k for k, column in enumerate(data.columns)}
     usable = []

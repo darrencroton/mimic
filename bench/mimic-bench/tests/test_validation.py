@@ -1214,6 +1214,43 @@ class TestHeldOutExecutable(CommandCase):
         status, out, err = self.validate(identity)
         self.assertEqual(status, 0, out + err)
 
+    def test_known_bad_a_held_out_set_of_other_inputs_is_refused(self):
+        """The same executable but other tree files (``inputs_sha256``): exit 1 naming both
+        hashes, nothing written; a held-out record that gives no inputs hash is not refused."""
+        self.record(self.EXE_A, self.EXE_A)
+        identity = self.fitted()
+        runs = (
+            (K0, [("a", "a-0000"), ("a", "a-0001")], stored_k0()),
+            (K1, [("a", "a-0002")], stored_k1()),
+        )
+        for key, rows, statistics in runs:
+            write_store_run(
+                self.store,
+                key,
+                rows,
+                statistics,
+                self.identity,
+                key_fields={"executable_sha256": self.EXE_A, "inputs_sha256": "1" * 64},
+            )
+        write_store_run(
+            self.store,
+            K5,
+            [("b", "b-0001")],
+            stored_k5(),
+            self.identity,
+            key_fields={"executable_sha256": self.EXE_A, "inputs_sha256": "2" * 64},
+        )
+        status, out, err = self.validate(identity)
+        self.assertEqual(status, 1, out + err)
+        for key in ("held-out set 'b'", "1" * 64, "2" * 64):
+            self.assertIn(key, err)
+        self.assertEqual(self.records(identity), [])
+        write_store_run(
+            self.store, K5, [("b", "b-0001")], stored_k5(), self.identity, executable=self.EXE_A
+        )
+        status, out, err = self.validate(identity)
+        self.assertEqual(status, 0, out + err)
+
     def test_known_bad_a_store_rebuilt_since_the_fit_is_refused(self):
         """Trained on EXE_A's runs (K0, K1); then the executable is rebuilt and ``run --set a``
         runs every row of a again by EXE_B, a-0003 (whose K2 was unverified) included. Re-read
