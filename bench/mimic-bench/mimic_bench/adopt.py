@@ -33,7 +33,12 @@ from typing import Any, Callable, Mapping, Sequence
 
 from mimic_bench import store_files
 from mimic_bench.calibration_spec import CalibrationSpec, load_calibration_spec
-from mimic_bench.design import SUBSTEPS_DRAWN_COLUMN, SUBSTEPS_UNIT_COLUMN, proposed_design
+from mimic_bench.design import (
+    SUBSTEPS_DRAWN_COLUMN,
+    SUBSTEPS_UNIT_COLUMN,
+    SobolDesign,
+    proposed_design,
+)
 from mimic_bench.environment import environment
 from mimic_bench.extensions import COLUMN_TRANSFORM, ExtensionError
 from mimic_bench.reduction import reducer_set_identity
@@ -61,6 +66,7 @@ from mimic_bench.store_inputs import (
     LINEAGE,
     ORIGIN,
     Lineage,
+    StoreInputs,
     changed_run_inputs,
     describe_run_inputs,
     lineage_bytes,
@@ -221,23 +227,91 @@ def _adopt_locked(
     lineage is written, never after."""
     checkpoint()
     store = spec.store
-    inputs = prepare_inputs(spec, store / INPUTS_HASH_CACHE)
+    inputs, lineage, identity = _adoption_lineage(spec)
     candidate = inputs.binary_sha256
+    checkpoint()
+    evidence = _evidence(spec, inputs, *_eligible_rows(spec, inputs, identity))
+    checkpoint()
+    trial = _trial_directory(store, candidate)
+    report(
+        f"adopt {candidate[:12]} into store {store} (origin {lineage.origin[:12]}): "
+        f"{len(evidence.rows)} evidence rows of {evidence.eligible} eligible in set "
+        f"{evidence.set_name!r}, trial {trial}"
+    )
+    scratch_keys = _trial_round(spec, inputs, identity, evidence, trial, workers, timeout_s, report)
+    run_block, compared = _compare_evidence(
+        spec, store, trial, identity, evidence.rows, evidence.keys, scratch_keys, report
+    )
+    _refuse_differences(store, trial, candidate, identity, run_block, compared)
+    if candidate in lineage:
+        checkpoint()
+        report(f"adopt: {candidate[:12]} is a member of the lineage and reproduces its runs")
+        return EXIT_OK
+    first = load_record(trial, scratch_keys[0])[0]
+    member = _member(store, inputs, identity, evidence, first, compared)
+    data = lineage_bytes(Lineage((*lineage.members, member)))
+    checkpoint()  # the last: only the atomic write follows
+    write_atomic(store / LINEAGE, data)
+    # Committed: a failure to report it, or a signal now, does not undo the adoption.
+    with contextlib.suppress(Exception):
+        report(
+            f"adopt: {candidate[:12]} adopted into the store's lineage "
+            f"(origin {lineage.origin[:12]})"
+        )
+    return EXIT_OK
+
+
+@dataclass
+class _Evidence:
+    """The evidence: the chosen rows of the spec's first design set (``eligible`` rows could be
+    chosen), their stored run keys, and the proposed set ``name`` that rebuilds them."""
+
+    set_name: str
+    eligible: int
+    rows: list[Any]
+    keys: list[str]
+    name: str
+    proposed: SobolDesign
+
+    def provenance(self, store: Path) -> dict[str, Any]:
+        """The evidence's provenance: the store, the set, the rows and their stored run keys."""
+        rows = [row.row_id for row in self.rows]
+        return {"source": str(store), "set": self.set_name, "rows": rows, "keys": self.keys}
+
+
+def _adoption_lineage(spec: CalibrationSpec) -> tuple[StoreInputs, Lineage, str]:
+    """The inputs, the lineage the candidate joins (on a store with none, the origin its runs carry)
+    and the reducer-set identity.
+
+    Raises:
+        AdoptError: If the store has no lineage and holds no recorded run.
+    """
+    store = spec.store
+    inputs = prepare_inputs(spec, store / INPUTS_HASH_CACHE)
     lineage = inputs.lineage
     if lineage is None:
         counts = recorded_executables(store)
         if not counts:
             raise AdoptError(f"{store}: the store holds no recorded run to adopt the binary to")
-        origin = inferred_origin(store, candidate, adopting=True, counts=counts)
+        origin = inferred_origin(store, inputs.binary_sha256, adopting=True, counts=counts)
         lineage = Lineage(({"sha256": origin, "role": ORIGIN, "utc": store_files._utc_now()},))
         inputs = replace(inputs, lineage=lineage)
-    identity = reducer_set_identity(spec, inputs.helpers)
-    checkpoint()
+    return inputs, lineage, reducer_set_identity(spec, inputs.helpers)
 
-    # The evidence: eligible rows of the first design set, planned with the canonical hash.
+
+def _eligible_rows(
+    spec: CalibrationSpec, inputs: StoreInputs, identity: str
+) -> tuple[str, SobolDesign, dict[str, Any], list[Any]]:
+    """The first design set's name and design, its rows' planned runs (by row id, with the
+    canonical hash) and the rows ``run`` would reuse under ``identity``.
+
+    Raises:
+        AdoptError: If such a run was made under other run-time inputs, or no row is eligible.
+    """
+    store = spec.store
     set_name = spec.design.sets[0].name
     design = stored_design(spec, store, set_name)
-    planned = plan_runs(spec, inputs.template, design, lineage.origin, inputs.inputs_sha256)
+    planned = plan_runs(spec, inputs.template, design, inputs.lineage.origin, inputs.inputs_sha256)
     run_of = {row_id: entry for entry in planned for _, row_id in entry.rows}
     eligible = []
     for row in design.rows:
@@ -270,6 +344,24 @@ def _adopt_locked(
             "run keys (a changed template, tree file or scale-factor list gives new runs, which "
             "adoption does not join)"
         )
+    return set_name, design, run_of, eligible
+
+
+def _evidence(
+    spec: CalibrationSpec,
+    inputs: StoreInputs,
+    set_name: str,
+    design: SobolDesign,
+    run_of: Mapping[str, Any],
+    eligible: Sequence[Any],
+) -> _Evidence:
+    """The evidence rows chosen from ``eligible`` (:func:`evidence_rows`) and the proposed set that
+    rebuilds them, each run file the stored row's.
+
+    Raises:
+        AdoptError: If a rebuilt run file differs from the stored row's.
+    """
+    candidate = inputs.binary_sha256
     axes = [f"u_{parameter.name}" for parameter in spec.parameters.searched]
     drawn = []
     if spec.substeps is not None and spec.substeps.range is not None:
@@ -277,8 +369,6 @@ def _adopt_locked(
         drawn.append(SUBSTEPS_DRAWN_COLUMN)
     chosen = set(evidence_rows([(r.row_id, [float(r.value(a)) for a in axes]) for r in eligible]))
     rows = [row for row in eligible if row.row_id in chosen]
-
-    # The rows rebuilt as a proposed set, each run file the stored row's.
     name = f"adopt-{candidate[:12]}"
     units = [
         [float(row.value(f"u_{p.name}")) for p in spec.parameters.searched]
@@ -294,20 +384,33 @@ def _adopt_locked(
                 f"set {set_name!r} row {row.row_id} (run key {run_of[row.row_id].key}): its "
                 f"rebuilt run file differs from the stored row's, so the evidence cannot be run"
             )
+    keys = [run_of[row.row_id].key for row in rows]
+    return _Evidence(set_name, len(eligible), rows, keys, name, proposed)
 
-    checkpoint()
-    trial = _trial_directory(store, candidate)
-    report(
-        f"adopt {candidate[:12]} into store {store} (origin {lineage.origin[:12]}): {len(rows)} "
-        f"evidence rows of {len(eligible)} eligible in set {set_name!r}, trial {trial}"
-    )
+
+def _trial_round(
+    spec: CalibrationSpec,
+    inputs: StoreInputs,
+    identity: str,
+    evidence: _Evidence,
+    trial: Path,
+    workers: int,
+    timeout_s: float,
+    report: Callable[[str], None],
+) -> list[str]:
+    """Run the evidence in the trial store under the candidate and return the scratch run keys.
+
+    Raises:
+        StoreError: If an evidence run did not pass or was interrupted, or a scratch run was not
+            made by the candidate.
+    """
+    store, candidate = spec.store, inputs.binary_sha256
     if (store / INPUTS_HASH_CACHE).is_file():
         shutil.copyfile(store / INPUTS_HASH_CACHE, trial / INPUTS_HASH_CACHE)
-    keys = [run_of[row.row_id].key for row in rows]
-    provenance = {"source": str(store), "set": set_name, "rows": [r.row_id for r in rows]}
+    provenance = {**evidence.provenance(store), "candidate": candidate}
     result = run_round(
         replace(spec, store=trial),
-        [RoundSet(name, proposed, {**provenance, "keys": keys, "candidate": candidate})],
+        [RoundSet(evidence.name, evidence.proposed, provenance)],
         workers=workers,
         timeout_s=timeout_s,
         expected_planned_with={
@@ -318,7 +421,7 @@ def _adopt_locked(
         expected_run_inputs=inputs.run_inputs,
         report=lambda line: report(f"trial store: {line}"),
     )
-    ran = result.sets[name]
+    ran = result.sets[evidence.name]
     if result.interrupted or result.status != EXIT_OK:
         failed = [o.reason or o.outcome for o in result.keys.values() if o.outcome == KEY_FAILED]
         why = "interrupted" if result.interrupted else "; ".join([*result.errors, *failed])
@@ -331,25 +434,29 @@ def _adopt_locked(
                 f"{trial / RUNS / key / RECORD}: the evidence run was not made by the candidate "
                 f"{candidate[:12]}; nothing recorded"
             )
+    return scratch_keys
 
-    run_block, compared = _compare_evidence(
-        spec, store, trial, identity, rows, keys, scratch_keys, report
-    )
-    _refuse_differences(store, trial, candidate, identity, run_block, compared)
-    if candidate in lineage:
-        checkpoint()
-        report(f"adopt: {candidate[:12]} is a member of the lineage and reproduces its runs")
-        return EXIT_OK
-    first = load_record(trial, scratch_keys[0])[0] or {}
+
+def _member(
+    store: Path,
+    inputs: StoreInputs,
+    identity: str,
+    evidence: _Evidence,
+    first: Mapping[str, Any] | None,
+    compared: Mapping[str, _Compared],
+) -> dict[str, Any]:
+    """The lineage member of the adopted candidate, with its evidence and comparison; ``first`` is
+    the first scratch run's record (its commit and version)."""
+    first = first or {}
     bench = environment()
-    member = {
-        "sha256": candidate,
+    return {
+        "sha256": inputs.binary_sha256,
         "role": ADOPTED,
         "utc": store_files._utc_now(),
         "git_commit": first.get("git_commit"),
         "version": first.get("version"),
         "adoption": {
-            "evidence": {**provenance, "keys": keys},
+            "evidence": evidence.provenance(store),
             "statistics": {
                 label: {
                     "compared": entry.count,
@@ -370,16 +477,6 @@ def _adopt_locked(
             },
         },
     }
-    data = lineage_bytes(Lineage((*lineage.members, member)))
-    checkpoint()  # the last: only the atomic write follows
-    write_atomic(store / LINEAGE, data)
-    # Committed: a failure to report it, or a signal now, does not undo the adoption.
-    with contextlib.suppress(Exception):
-        report(
-            f"adopt: {candidate[:12]} adopted into the store's lineage "
-            f"(origin {lineage.origin[:12]})"
-        )
-    return EXIT_OK
 
 
 def _trial_directory(store: Path, candidate: str) -> Path:
