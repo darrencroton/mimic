@@ -34,7 +34,7 @@ Required:
 
 - C compiler (`gcc` or `clang`)
 - GNU Make
-- Python 3.12+ (the pinned `scipy` in `requirements.txt` has no wheel for older interpreters)
+- Python 3.12, the version Mimic is developed and tested on: CI runs it and `scripts/first_run.sh` prefers it. The pinned `scipy` in `requirements.txt` has no wheel for older interpreters, and newer ones are not tested.
 
 Optional:
 

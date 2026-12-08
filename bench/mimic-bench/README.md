@@ -36,7 +36,7 @@ The bench gives three answers about one model package, one simulation box and a 
 
 ## Setup
 
-**Python.** Python 3.12+ and the packages pinned in `requirements.txt` at the repository root; the bench uses `numpy`, `scipy`, `h5py`, `PyYAML`, `matplotlib`, `scikit-learn` and `threadpoolctl` (and `joblib`, scikit-learn's own dependency, which the bench does not pin). If you used `scripts/first_run.sh`, `mimic_venv` already holds them; otherwise, from the repository root:
+**Python.** Python 3.12 and the packages pinned in `requirements.txt` at the repository root; the bench uses `numpy`, `scipy`, `h5py`, `PyYAML`, `matplotlib`, `scikit-learn` and `threadpoolctl` (and `joblib`, scikit-learn's own dependency, which the bench does not pin). If you used `scripts/first_run.sh`, `mimic_venv` already holds them; otherwise, from the repository root:
 
 ```bash
 python3 -m venv mimic_venv

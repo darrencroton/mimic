@@ -6,7 +6,7 @@
 
 **Revised twice** the same day. First, after the owner asked whether the plans had intended a light, generic bench that a Campaign Manager extends: they had (see *The Lean Stance*), so F3 was re-rated from P1 to P2, F28 and F29 were added and *Contract Defects* was corrected. Second, after the owner asked for an honest view on building the deferred capabilities now: six are recommended now and the rest left (see *Build now, or leave it to the Campaign Manager?*).
 
-**After the review** (2026-12-08): the branch was pushed and draft pull request #19 opened; Linux CI is green at `90952d2a` after two test fixes (section 1); `adopt` was run on a clone of the campaign store and admits a freshly built binary (section 9).
+**After the review** (2026-12-08): the branch was pushed and draft pull request #19 opened; Linux CI is green at `90952d2a` after two test fixes (section 1); `adopt` was run on a clone of the campaign store and admits a freshly built binary (section 9). The owner then set Python 3.12 as the one version throughout, and the local environment, the setup script and the documents were brought to it (F30).
 
 **How it was done**: eleven independent area reviewers (read-only, each probing its own area by execution), one agent that used the bench cold from the manual alone on real `sage16` runs, one gate run, and the lead's verification of every P1 and every headline P2 against the code. The premise, as instructed, is that the finished result outranks the plan: a slice that met its contract is still a finding if the result is wrong, heavy or of little value. Findings marked *executed* were reproduced by a probe; *read* means traced through the code. The reviewers' full reports (`reports/`), their probe scripts and the gate logs (`scratch/`) are in the git-ignored `archive/2026-12-08-bench-programme-review/`.
 
@@ -154,7 +154,7 @@ The scopes of F14, F15 and F17 were chosen on purpose (see *The Lean Stance*). E
 | F25 | The suite takes 653 s; three documents say "about 5 min". One fixture choice costs about 190 s. | Section 5. |
 | F26 | The manual doubled and has no route for a first reader; it gives three answers where the vision gives five. | Section 6. |
 | F27 | The identity goldens reach none of what Plan 2 added to the hashed files: replacing the selection mask, the floor, the counts, `sided`, `model_run` or `column_sigmas` with a function that raises moves no golden (executed). It matters for the reducer-set identity, which holds no computed value. | One selected statistic in the reducer-set golden fixture. About 15 lines. |
-| F30 | Plan 2 was developed and tested under Python 3.14.6, the local environment's version; CI runs 3.12, which is also the documented floor. Every local "suite green" of the run was a 3.14 result, and the first 3.12 run found a test that 3.14 hides. Nothing in the repository says which version the reference environment should be. | Make the local environment 3.12, or state the reference version and run CI on both. An owner decision; small. |
+| F30 | Plan 2 was developed and tested under Python 3.14.6, the local environment's version; CI runs 3.12, which the documents gave only as a floor ("3.12+"). Every local "suite green" of the run was a 3.14 result, and the first 3.12 run found a test that 3.14 hides. | **Decided by the owner and done (2026-12-08): Python 3.12 throughout.** `mimic_venv` rebuilt on 3.12.9 with the same package versions; `scripts/first_run.sh` prefers `python3.12`; the documents state 3.12 as the one tested version. Under it locally: core suite 552, 213 and 114 passed; converter suite 1,415; bench suite 1,563; none failed or skipped. The campaign's stored emulators, built under 3.14, load under 3.12. |
 
 ### P3 worth recording
 
@@ -389,7 +389,7 @@ The record is accurate and the PM's judgement was good. Where the PM overrode th
 4. The agreement gate's relative rule (F7): what margin, relative to what. It needs a short study on the stored benchmarks before it is declared, and it should be declared before phase G.
 5. Cost before it is paid: a run-count line before `run`, `benchmark` and `plant` launch anything, and a projected step count from `region --posterior`. Recommended; small, and the unmet half of principle 5.
 6. Splitting the manual into a manual and a reference file (section 6).
-7. The reference Python version: the local environment at 3.12 to match CI, or CI on both (F30).
+7. The reference Python version (F30). **Decided 2026-12-08: Python 3.12 throughout; done.**
 
 
 

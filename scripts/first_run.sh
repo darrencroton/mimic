@@ -109,8 +109,12 @@ echo "--------------------------------------------------"
 
 cd "$REPO_ROOT"
 
-# Check Python version
-if command -v python3 &> /dev/null; then
+# Find Python. Mimic is developed and tested on Python 3.12 (CI runs it), so that
+# interpreter is used when it is installed.
+if command -v python3.12 &> /dev/null; then
+    PYTHON_CMD="python3.12"
+    PIP_CMD="pip3"
+elif command -v python3 &> /dev/null; then
     PYTHON_CMD="python3"
     PIP_CMD="pip3"
 elif command -v python &> /dev/null; then
@@ -130,6 +134,10 @@ else
 fi
 
 echo "✓ Found Python: $($PYTHON_CMD --version)"
+if ! $PYTHON_CMD -c 'import sys; sys.exit(sys.version_info[:2] != (3, 12))'; then
+    echo "  Note: Mimic is developed and tested on Python 3.12. Install it and re-run this"
+    echo "  script to get the environment CI uses."
+fi
 
 # Check if pip is available
 if ! command -v "$PIP_CMD" &> /dev/null; then

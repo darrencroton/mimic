@@ -56,7 +56,7 @@ You'll find mass functions, scaling relations, star formation histories, and mor
 
 Any other model + simulation pairing runs the same way — build with `make MODEL=<name> SIMULATION=<name>` and point `./mimic` at the matching run file. For dark-matter halo catalogues without galaxy physics, use `make MODEL=halos-only SIMULATION=mini-millennium` and `models/halos-only/input/halos-only_mini-millennium.yaml`. For `sage26`, build with `make MODEL=sage26 SIMULATION=mini-millennium` and run `./mimic models/sage26/input/sage26_mini-millennium.yaml`; its `input/` directory has a run file for every simulation `sage16` supports. The `hod` package populates halos with a halo occupation distribution, creating its satellite galaxies at run time. The `sham` package rank-matches halos to an observed stellar mass function. Both run on the horizontal fixtures and the real micro-Uchuu box, and each package's README lists its run files.
 
-**Prerequisites**: a C compiler (gcc or clang), GNU Make, and Python 3.12+ (the pinned `scipy` in `requirements.txt` needs it). HDF5 libraries are recommended (build with `make USE-HDF5=no` without them); MPI is optional for parallel runs.
+**Prerequisites**: a C compiler (gcc or clang), GNU Make, and Python 3.12, the version Mimic is developed and tested on (the pinned `scipy` in `requirements.txt` needs at least it). HDF5 libraries are recommended (build with `make USE-HDF5=no` without them); MPI is optional for parallel runs.
 
 ## Where to Go Next
 
