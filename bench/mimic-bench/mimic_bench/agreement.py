@@ -11,9 +11,9 @@ interval in the same coordinate. The searches agree when the scores and every co
 do; every value is reported beside its comparison, and :func:`tightening` states how much the
 searches narrowed each spread over the null's.
 
-The rule is conservative in one case: when the start-batch bests already agree closely (a flat
-score), the searches cannot halve their spread and the scores read "differ"; the tightening shows
-it.
+The rule is conservative in one case: when the start-batch bests already agree about as closely
+as the final scores can, the searches cannot halve their spread and the scores read "differ"; the
+tightening shows it.
 """
 
 from __future__ import annotations
