@@ -36,6 +36,7 @@ from common import (  # noqa: E402
     in_process_mimic,
     rebuild_fake_mimic,
     run_named_set,
+    summary_counts,
     tmp_path,
     write_proposed_design,
 )
@@ -143,7 +144,8 @@ class TestAdopt(AdoptCase):
         lines = []
         again = run_named_set(self.spec, "test", report=lines.append, workers=2, timeout_s=60)
         self.assertEqual(again.status, 0)
-        self.assertIn("reused 2, reduced from kept output 0, run 0", "\n".join(lines))
+        counts = summary_counts("\n".join(lines))
+        self.assertEqual((counts["reused"], counts["reduced"], counts["run"]), (2, 0, 0))
         write_proposed_design(self.spec, "fresh", [[0.25] * proposed_dimension(self.spec)])
         fresh = run_named_set(self.spec, "fresh", report=self.QUIET, workers=2, timeout_s=60)
         [(_, key)] = fresh.rows
@@ -250,7 +252,8 @@ class TestAdopt(AdoptCase):
             now[0] = "2026-03-02T00:00:00+00:00"
             status, out, err = self.adopt()
         self.assertEqual(status, 0, out + err)
-        self.assertIn("reused 0, reduced from kept output 0, run 2", out)
+        counts = summary_counts(out)
+        self.assertEqual((counts["reused"], counts["reduced"], counts["run"]), (0, 0, 2))
         self.assertEqual(len(self.trials()), 2)
         self.assertEqual({p: p.read_bytes() for p in first.rglob("*") if p.is_file()}, files)
         self.assertEqual(self.lineage_state(), before)

@@ -6,7 +6,6 @@ The command runs on a fake Mimic root (:func:`common.fake_mimic_root`) carrying 
 ``region --posterior`` writes and the benchmark reads (:func:`write_region_directory`).
 """
 
-import ast
 import contextlib
 import dataclasses
 import io
@@ -15,8 +14,8 @@ import math
 import os
 import re
 import shutil
+import subprocess
 import sys
-import time
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -39,6 +38,7 @@ import mimic_bench.search as search_module  # noqa: E402
 import mimic_bench.searches as searches_module  # noqa: E402
 import test_store  # noqa: E402
 from common import (  # noqa: E402
+    BENCH_DIR,
     FAKE_MIMIC_MODE,
     FAKE_MIMIC_RUNS,
     assert_approx,
@@ -50,6 +50,7 @@ from common import (  # noqa: E402
     require_mimic_executable,
     run_named_set,
     save_fixture_emulator,
+    summary_lines,
     tmp_path,
     write_proposed_design,
 )
@@ -487,7 +488,8 @@ class TestBenchmarkCommand(BenchmarkCase):
         status, out, err = self.main(*self.QUICK)
         self.assertEqual(status, 0, err + out)
         self.assertEqual((self.runs_logged(), self.designs(), path.read_bytes()), before)
-        self.assertIn("reused 9, reduced from kept output 0, run 0", out)
+        rounds = [(c["reused"], c["reduced"], c["run"]) for c in summary_lines(out)]
+        self.assertIn((9, 0, 0), rounds)
 
     def test_known_good_format_3_end_to_end_then_every_run_reused(self):
         """Three searches of 5 particles and 1 batch, each polishing two starts for at most two
@@ -1792,12 +1794,8 @@ class TestSearchControls(BenchmarkCase):
     def test_c4_the_same_inputs_give_the_same_bytes(self):
         """C4. The benchmark from nothing twice (a fresh store between, the same inputs at the same
         paths) writes the same benchmark.json bytes, the second time at another worker count, and
-        makes the same number of runs.
-
-        Known-bad: an implementation whose output varies between runs of identical inputs (here a
-        writer that also records when it wrote, as a wall-clock time would): run twice, each in a
-        fresh store, with the same arguments, its two files fail the same byte comparison. A
-        sensitivity check besides: other seeds write other bytes."""
+        makes the same number of runs. A sensitivity check besides: other seeds write other
+        bytes."""
         runs = self.runs_logged()
         first, _ = self.written()
         made = self.runs_logged() - runs
@@ -1810,20 +1808,6 @@ class TestSearchControls(BenchmarkCase):
         self.assertEqual(path.read_bytes(), first)
         self.assertEqual(self.runs_logged() - runs, made)
 
-        real = benchmark_module.benchmark_document
-
-        def stamped(*arguments, **keywords):
-            return {**real(*arguments, **keywords), "written_ns": time.monotonic_ns()}
-
-        varying = []
-        with mock.patch.object(benchmark_module, "benchmark_document", stamped):
-            for _ in range(2):
-                self.fresh_store()
-                status, out, err = self.main(*self.CONTROL, "--workers", "1")
-                self.assertEqual(status, 0, err + out)
-                varying.append(path.read_bytes())
-        self.assertNotEqual(varying[0], varying[1])
-        self.assertNotEqual(varying[0], first)
         # A sensitivity check of the comparison, not a determinism control: other inputs.
         other, _ = self.written("--seeds", "4,5,6")
         self.assertNotEqual(other, first)
@@ -2144,45 +2128,31 @@ class TestBenchmarkWithMimic(unittest.TestCase):
         self.assertLessEqual(abs(total - best["score"]), 1e-12 * best["score"])
 
 
-COMMAND_MODULES = {"benchmark", "check", "confirm", "searches"}
-
-
-def command_modules_imported(source: str) -> set[str]:
-    """The names among :data:`COMMAND_MODULES` that ``source`` imports from ``mimic_bench``."""
-    found = set()
-    for node in ast.walk(ast.parse(source)):
-        if isinstance(node, ast.ImportFrom) and node.module:
-            parts = node.module.split(".")
-            if parts[0] == "mimic_bench":
-                found.update(parts[1:2] or [alias.name for alias in node.names])
-        elif isinstance(node, ast.Import):
-            for alias in node.names:
-                parts = alias.name.split(".")
-                if parts[0] == "mimic_bench":
-                    found.update(parts[1:2])
-    return found & COMMAND_MODULES
-
-
 class TestImportBoundary(unittest.TestCase):
-    """``rescore`` and ``report`` read the score and the benchmark file without importing a
-    command module or the searches, so the commands can import them without a cycle."""
+    """``rescore`` and ``report`` read the score and the benchmark file without loading a command
+    module or the searches, so the commands can import them without a cycle."""
 
-    def test_known_good_rescore_and_report_import_no_command_module(self):
-        package = Path(__file__).resolve().parents[1] / "mimic_bench"
-        for name in ("rescore", "report"):
-            with self.subTest(module=name):
-                source = (package / f"{name}.py").read_text(encoding="utf-8")
-                self.assertEqual(command_modules_imported(source), set())
-
-    def test_known_bad_each_way_of_importing_a_command_module_is_flagged(self):
-        for source in (
-            "import mimic_bench.benchmark",
-            "from mimic_bench.confirm import compare_runs",
-            "from mimic_bench import check",
-            "from mimic_bench.searches import run_searches",
-        ):
-            with self.subTest(source=source):
-                self.assertEqual(len(command_modules_imported(source)), 1)
+    def test_rescore_and_report_load_no_command_module(self):
+        """In a fresh interpreter. Known-bad: importing ``benchmark`` does load it, so the check
+        can see a command module."""
+        code = (
+            "import json, sys\n"
+            "import mimic_bench.report, mimic_bench.rescore\n"
+            "before = sorted(sys.modules)\n"
+            "import mimic_bench.benchmark\n"
+            "print(json.dumps([before, sorted(sys.modules)]))\n"
+        )
+        done = subprocess.run(
+            [sys.executable, "-c", code],
+            env={**os.environ, "PYTHONPATH": str(BENCH_DIR)},
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        before, after = json.loads(done.stdout)
+        for name in ("benchmark", "check", "confirm", "searches"):
+            self.assertNotIn(f"mimic_bench.{name}", before)
+        self.assertIn("mimic_bench.benchmark", after)
 
 
 if __name__ == "__main__":

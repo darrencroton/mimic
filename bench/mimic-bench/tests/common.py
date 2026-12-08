@@ -30,6 +30,8 @@ import what they need from here. It holds what a shared fixture module would:
   the tests that read a store without running anything; :func:`malform_record` rewrites a
   stored record's ``attempts`` into one of the shapes no reader can read
   (:data:`MALFORMED_ATTEMPTS`).
+* :func:`summary_counts` and :func:`summary_lines` read the counts off the ``run`` command's
+  summary line, so a test compares numbers and the line can be reworded in one place.
 * :func:`run_named_set` runs one stored or spec set through the run store, as the ``run`` command
   does, and returns what it did with the set.
 * :func:`save_fixture_emulator` fits an emulator of a spec's inputs to analytic functions of them
@@ -41,6 +43,7 @@ import hashlib
 import io
 import json
 import os
+import re
 import shutil
 import sys
 import tempfile
@@ -761,3 +764,23 @@ def run_named_set(spec, set_name: str, *, keep: int | None = None, **options):
     from mimic_bench.store import RoundSet, run_round
 
     return run_round(spec, [RoundSet(set_name, keep=keep)], **options).sets[set_name]
+
+
+SUMMARY_LINE = re.compile(
+    r"reused (\d+), reduced from kept output (\d+), run (\d+), failed (\d+), "
+    r"skipped failed (\d+)"
+)
+"""The ``run`` command's closing line, the one place a test reads its wording."""
+
+
+def summary_lines(out: str) -> list[dict[str, int]]:
+    """The counts on each summary line of ``out`` (:data:`SUMMARY_LINE`), in order: ``reused``,
+    ``reduced`` (from kept output), ``run``, ``failed`` and ``skipped`` (failed)."""
+    names = ("reused", "reduced", "run", "failed", "skipped")
+    return [dict(zip(names, map(int, found))) for found in SUMMARY_LINE.findall(out)]
+
+
+def summary_counts(out: str) -> dict[str, int]:
+    """The counts on the one summary line of ``out``."""
+    [counts] = summary_lines(out)
+    return counts

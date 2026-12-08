@@ -38,6 +38,7 @@ from common import (  # noqa: E402
     fake_calibration_mimic_script,
     fake_mimic_root,
     in_process_mimic,
+    summary_counts,
     tmp_path,
     write_synthetic_output,
 )
@@ -1377,7 +1378,7 @@ class TestRunCommand(unittest.TestCase):
             self.assertIn("ZeroDivisionError", failure)
         status, out, err, _ = self.command(raw, root)
         self.assertEqual(status, 2, out + err)
-        self.assertIn("skipped failed 2", out + err)
+        self.assertEqual(summary_counts(out + err)["skipped"], 2)
 
     def test_a_faulty_target_kind_exits_1_before_any_run(self):
         """Known-bad: a target kind whose model_coordinate raises is refused at load (exit 1),

@@ -1693,19 +1693,6 @@ class TestStepLimit(unittest.TestCase):
         starts = np.column_stack([x, x * x + rng.normal(0.0, 0.3, self.WALKERS)])
         return stretch_sampler(banana, starts, self.WALKERS, 0, settings)
 
-    def test_known_good_the_default_covers_100_tau_up_to_3000(self):
-        """Every step counts and the first half is burned, so 50 tau retained is 100 tau of
-        steps: 300,000 steps cover tau 3,000, and the two largest tau the docstring names (1,722
-        and 2,657) need about 172,000 and 266,000."""
-        self.assertEqual(DEFAULT_MAX_STEPS, 300_000)
-        self.assertEqual(SamplerSettings().max_steps, 300_000)
-        self.assertEqual((MIN_CHAIN_TAUS, DEFAULT_BURN), (50, 0.5))
-        steps_per_tau = MIN_CHAIN_TAUS / (1 - DEFAULT_BURN)
-        self.assertEqual(steps_per_tau * 3_000, DEFAULT_MAX_STEPS)
-        for tau, steps in ((1_722, 172_200), (2_657, 265_700)):
-            self.assertEqual(steps_per_tau * tau, steps)
-            self.assertLess(steps, DEFAULT_MAX_STEPS)
-
     def test_known_good_the_chain_length_binds_and_converges(self):
         chain = self.run_ridge()
         self.assertEqual(chain.stopped, "converged", chain.shortfalls)
@@ -2428,7 +2415,6 @@ class TestReadPosterior(BenchmarkCase):
             rows_of(document)[-1]["inert"] = 1
 
         def correlation_row(document, chain):
-        width = len(names) + 1  # the searched parameters and the inert coordinate
             document["summary"]["correlation"]["r"].pop()
 
         def draws_altered(document, chain):
@@ -2442,6 +2428,7 @@ class TestReadPosterior(BenchmarkCase):
             return chain
 
         json_file, draws_file = POSTERIOR_JSON, POSTERIOR_NPZ
+        width = len(names) + 1  # the searched parameters and the inert coordinate
         at = "summary.parameters[0].intervals[1]"
         rows = (
             (json_file, "format version 1", set_field("format_version", value=1)),

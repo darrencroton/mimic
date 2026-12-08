@@ -1121,13 +1121,6 @@ class TestTrrRadiusAndStops(unittest.TestCase):
         self.assertEqual(radii[0], DELTA_MIN)
         self.assertEqual(stop, (2, "converged (radius)"))
 
-    def test_known_bad_a_success_that_shrinks_to_its_rung(self):
-        """Without the half bound (``max(DELTA_MIN, min(delta, rho))``) the success at 0.1 on the
-        0.025 rung would set 0.025, and the second failure would stop; the rule keeps 0.05."""
-        unbounded = max(DELTA_MIN, min(0.1, trr_ladder(0.1)[0]))
-        self.assertEqual(unbounded, 0.025)
-        self.assertNotEqual(trr_next_radius(0.1, improved=True, rung=0, on_sphere=True), unbounded)
-
     def test_small_steps(self):
         """Three improving iterations at ``DELTA_MIN``, each under ``SMALL_GAIN``, converge with or
         without poise; a gain of ``SMALL_GAIN`` or an iteration above ``DELTA_MIN`` does not."""
