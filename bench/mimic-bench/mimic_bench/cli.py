@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import argparse
 import os
-import re
 import sys
 import traceback
 from pathlib import Path
@@ -41,8 +40,10 @@ from mimic_bench.design import SobolDesignError
 from mimic_bench.extensions import ExtensionError
 from mimic_bench.fit_definition import FitDefinitionError
 from mimic_bench.metadata import MetadataError
-from mimic_bench.multi_emulator import EmulatorError, emulate_command
-from mimic_bench.plant import PlantError, build_command, points_command, score_command
+from mimic_bench.multi_emulator import SAVED_EMULATOR, EmulatorError, emulate_command
+from mimic_bench.plant import PlantError, build_command, points_command
+from mimic_bench.plant import run_command as plant_run_command
+from mimic_bench.plant import score_command
 from mimic_bench.posterior import (
     DEFAULT_ESS,
     DEFAULT_MAX_STEPS,
@@ -146,9 +147,6 @@ EMULATE_DEFAULTS = {
 The options are None in the parsed arguments when not given, which :func:`emulate_form_error`
 needs to refuse them with ``--emulator``. ``calibrate_set`` None is the last training set.
 """
-
-SAVED_EMULATOR = re.compile(r"emulator ([0-9a-f]{64}) \(")
-"""The line ``emulate_command`` reports once an emulator is saved, capturing its id."""
 
 
 def _run_adopt(args: argparse.Namespace) -> int:
@@ -484,8 +482,24 @@ def _run_predict(args: argparse.Namespace) -> int:
 
 
 def _run_plant(args: argparse.Namespace) -> int:
-    """Run one of the ``plant`` stages: ``points``, ``build`` or ``score``."""
+    """Run one of the ``plant`` stages: ``run``, ``points``, ``build`` or ``score``."""
     try:
+        if args.plant_stage == "run":
+            return plant_run_command(
+                args.spec,
+                REPO_ROOT,
+                args.fit,
+                args.rule,
+                args.points,
+                args.seed,
+                args.planted_store,
+                args.out,
+                [name.strip() for name in args.train.split(",")],
+                validate=args.validate,
+                workers=args.workers,
+                timeout_s=args.timeout_s,
+                allow_unvalidated=args.allow_unvalidated,
+            )
         if args.plant_stage == "score":
             return score_command(
                 args.spec,
@@ -514,6 +528,14 @@ def _run_plant(args: argparse.Namespace) -> int:
     except REFUSED_INPUT_ERRORS as exc:
         print(f"error: {exc}", file=sys.stderr)
         return EXIT_FAIL
+    except (BenchmarkInterrupted, BenchmarkStopped, StoreError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return EXIT_ERROR
+    except KeyboardInterrupt:
+        print(
+            "error: interrupted; plant run again goes on from its finished steps", file=sys.stderr
+        )
+        return EXIT_ERROR
 
 
 def _box(text: str) -> tuple[int, int]:
@@ -1109,9 +1131,50 @@ def build_parser() -> argparse.ArgumentParser:
     predicted.set_defaults(handler=_run_predict)
 
     planted = stages.add_parser(
-        "plant", help="the planted-truth control: choose, build and score planted truths"
+        "plant", help="the planted-truth control: run it whole, or choose, build and score truths"
     )
     plant_stages = planted.add_subparsers(dest="plant_stage", required=True, metavar="<stage>")
+    control = plant_stages.add_parser(
+        "run",
+        help="the whole control: every point of a points file built, run, emulated, sampled, "
+        "analysed, benchmarked and scored, with one verdict over the points; a rerun goes on "
+        "from the finished steps",
+    )
+    control.add_argument("--spec", type=Path, required=True, help="calibration spec (YAML)")
+    control.add_argument("--fit", type=Path, required=True, help="fit definition (YAML)")
+    control.add_argument("--rule", type=Path, required=True, help="plant rule file (YAML)")
+    control.add_argument(
+        "--points", type=Path, required=True, help="points.json (chosen first if it is absent)"
+    )
+    control.add_argument(
+        "--seed", type=_count(0), help="the seed of the points (needed when --points is absent)"
+    )
+    control.add_argument(
+        "--planted-store", type=Path, required=True, help="the run store of planted runs"
+    )
+    control.add_argument(
+        "--out", type=Path, required=True, help="directory of the builds, scores and verdict"
+    )
+    control.add_argument(
+        "--train",
+        required=True,
+        help="comma-separated design sets of the calibration store to fit the planted emulator on",
+    )
+    control.add_argument(
+        "--validate",
+        metavar="SET",
+        help="the held-out set the planted emulator is validated on (needed when the fit declares "
+        "a validation criterion)",
+    )
+    control.add_argument("--workers", type=_count(1), default=8, help="runs at once (default 8)")
+    control.add_argument(
+        "--timeout-s",
+        type=float,
+        default=RUN_TIMEOUT_S,
+        help=f"seconds one run may take (default {RUN_TIMEOUT_S:g})",
+    )
+    _add_allow_unvalidated(control)
+    control.set_defaults(handler=_run_plant)
     points = plant_stages.add_parser(
         "points",
         help="choose by a rule and a seed the parameter vectors truths will be planted at, "

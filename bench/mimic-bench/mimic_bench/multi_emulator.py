@@ -135,6 +135,9 @@ EMULATORS = "emulators"
 EMULATOR_JSON = "emulator.json"
 """The file in an emulator's directory that its id hashes."""
 
+SAVED_EMULATOR = re.compile(r"emulator ([0-9a-f]{64}) \(")
+"""The line :func:`emulate_command` reports once an emulator is saved, capturing its id."""
+
 ENVIRONMENT_JSON = "environment.json"
 """The sidecar in an emulator's directory holding the fitting process's environment record
 (:func:`mimic_bench.environment.environment`): unverified provenance, outside the id."""

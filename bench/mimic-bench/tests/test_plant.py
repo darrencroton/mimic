@@ -37,8 +37,11 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import mimic_bench.cli as cli  # noqa: E402
 import mimic_bench.plant as plant  # noqa: E402
+import mimic_bench.region as region_module  # noqa: E402
 from common import (  # noqa: E402
     BENCH_DIR,
+    FAKE_MIMIC_MODE,
+    FAKE_MIMIC_RUNS,
     MINI_STORE_SPEC,
     REPO_ROOT,
     class_tmp_path,
@@ -50,7 +53,7 @@ from common import (  # noqa: E402
     write_proposed_design,
 )
 from mimic_bench import design  # noqa: E402
-from mimic_bench.calibration_spec import load_calibration_spec  # noqa: E402
+from mimic_bench.calibration_spec import STORE_ENV, load_calibration_spec  # noqa: E402
 from mimic_bench.component_contracts import target_columns  # noqa: E402
 from mimic_bench.fit_definition import load_fit_definition  # noqa: E402
 from mimic_bench.multi_emulator import load_emulator  # noqa: E402
@@ -64,7 +67,7 @@ from mimic_bench.plant import (  # noqa: E402
     read_point,
     select_points,
 )
-from mimic_bench.posterior import read_truth  # noqa: E402
+from mimic_bench.posterior import TRUTH_SUBSTEPS, read_truth  # noqa: E402
 from mimic_bench.reduction import reducer_set_identity  # noqa: E402
 from mimic_bench.region import emulator_training, implausibility  # noqa: E402
 from mimic_bench.runfile import parse_template  # noqa: E402
@@ -73,7 +76,9 @@ from mimic_bench.statistics import load_mimic_helpers  # noqa: E402
 from mimic_bench.store import plan_runs  # noqa: E402
 from mimic_bench.store_designs import stored_design  # noqa: E402
 from mimic_bench.store_files import StoreLock  # noqa: E402
+from mimic_bench.store_inputs import Lineage, write_lineage  # noqa: E402
 from mimic_bench.training import NO_REDUCTION, UNVERIFIED, run_columns  # noqa: E402
+from mimic_bench.validation import ValidationError, validation_path  # noqa: E402
 
 SAGE16_SPEC = BENCH_DIR / "specs" / "sage16-calibration.yaml"
 SAGE26_SPEC = BENCH_DIR / "specs" / "sage26-calibration.yaml"
@@ -745,12 +750,13 @@ class TestBuild(BuildCase):
     def test_the_truth_is_the_points_physical_values_and_the_inert_one(self):
         point = json.loads(self.points[2].read_text())["points"][0]
         planted_spec, _ = self.loaded(self.outs[2])
-        values, _ = read_truth(
+        values, _, substeps = read_truth(
             self.outs[2] / "truth.yaml",
             planted_spec.parameters.searched,
             planted_spec.inert_control,
         )
         self.assertEqual(values, {**point["physical"], "InertControl": point["inert"]["physical"]})
+        self.assertEqual(substeps, point["numerics"])
 
     def test_it_prints_the_commands_that_follow_with_the_points_arguments_filled_in(self):
         document = json.loads(self.points[2].read_text())
@@ -1249,14 +1255,6 @@ class TestGates(unittest.TestCase):
     """Each clause's known-good and known-bad control at its boundary, on hand-built records: the
     known-bad one fails that clause and its gate only, and the verdict with it."""
 
-    def test_the_hand_built_records_pass_every_clause(self):
-        result = judged(fragments())
-        self.assertEqual(result["verdict"], "PASS")
-        self.assertEqual(
-            set(result["gates"]["recovery"]["clauses"]["containment"]), {"a", "b", "c"}
-        )
-        self.assertEqual(result["not_tested"], [])
-
     def test_each_clause_passes_at_its_boundary_and_fails_just_beyond_it(self):
         cut = 3.0
         for gate, path, good, bad in BOUNDARIES:
@@ -1371,6 +1369,24 @@ class TestExecutables(unittest.TestCase):
         self.assertEqual(plant._executables(record), ("rebuilt", "origin"))
         self.assertEqual(plant._executables({"attempts": []}), (None, None))
 
+    def test_the_planted_runs_binary_is_matched_against_the_calibration_stores_lineage(self):
+        made, other = "a" * 64, "b" * 64
+        record = {"attempts": [{"status": "verified", "executable_sha256": made}]}
+        store = tmp_path(self)
+        for members, matches in (
+            ((), None),  # no lineage and no run: nothing to compare with
+            ((other, made), True),
+            ((other,), False),
+        ):
+            with self.subTest(members=len(members)):
+                if members:
+                    roles = ["origin", *["adopted"] * (len(members) - 1)]
+                    lineage = [{"role": r, "sha256": m} for r, m in zip(roles, members)]
+                    write_lineage(store, Lineage(tuple(lineage)))
+                found = plant.executable_match(record, store)
+                self.assertEqual(found["calibration_executables"], list(members))
+                self.assertIs(found["matches"], matches)
+
 
 class TestGateRule(unittest.TestCase):
     def test_the_example_rules_gates_are_the_stated_values(self):
@@ -1405,22 +1421,40 @@ class TestGateRule(unittest.TestCase):
                 self.assertIn(key, str(caught.exception))
 
 
-SCORE_FIT = {
-    "name": "score fit",
+CONTROL_FIT = {
+    "name": "control fit",
     "statistics": [
         {
-            "name": "smf_z0",
+            "name": "sfrd",
             "weight": 1,
             "sigma_disc": 0,
-            "error_model": {"kind": "assumed", "sigma": 100.0, "label": "wide"},
-            "mask": {"centres": [9.55, 10.05]},
+            "error_model": {"kind": "assumed", "sigma": 0.05, "label": "a tolerance"},
+            "mask": {"snapshots": [63, 58, 48, 41, 37, 32, 27]},
         }
     ],
     "implausibility_cut": 3,
 }
-"""A fit whose sigma makes the whole box non-implausible, so the planted region is not empty."""
-
+SEARCHED = ("SfrEfficiency", "StarFormingDiskFactor")
+"""The control's searched parameters (the spec's others are held). On the fake Mimic's ``smooth``
+mode the star formation rate density, the fitted statistic, rises smoothly with the first and does
+not depend on the second, so the first is identifiable and the second, like the inert coordinate,
+is not."""
+SETTINGS = {
+    "emulate": {"restarts": 0},
+    "region": {"n": 256},
+    "posterior": {"ess": 50, "min_draws": 400, "max_steps": 20000},
+    "sensitivity": {"n": 64, "draws": 2},
+    "benchmark": {"size": 4, "generations": 2, "starts": 1, "polish_max_iterations": 2},
+}
+"""Each step's settings in the control, small enough for a test; the posterior's are its own
+defaults' scale, so its convergence is a real one."""
 EMULATOR_LINE = re.compile(r"emulator ([0-9a-f]{64}) \(")
+
+
+def files_under(*directories):
+    """Every file under ``directories``, by path, with its bytes and modification time."""
+    found = (path for directory in directories for path in sorted(directory.rglob("*")))
+    return {p: (p.read_bytes(), p.stat().st_mtime_ns) for p in found if p.is_file()}
 
 
 _SCORED: dict = {}
@@ -1428,12 +1462,11 @@ _SCORED: dict = {}
 
 
 class ScoreCase(unittest.TestCase):
-    """A planted calibration made by the ordinary commands on a fake Mimic: ``plant points``,
-    ``plant build``, ``run``, ``plant build``; then, on the planted spec and fit, ``emulate`` on
-    16 training runs, ``region --posterior --truth``, ``sensitivity`` and ``benchmark``, and
-    ``plant score`` of it all. The refusals use a second region (another seed, no truth), a
-    sensitivity analysis at other SubSteps and one of a second emulator. It is built once per test
-    process and shared by every subclass."""
+    """A planted-truth control of two points by ``plant run`` on the fake Mimic's ``smooth`` mode,
+    on 16 training runs: interrupted at P2's score, and run again. The refusals of ``plant score``
+    use P1's outputs with a second region (another seed, no truth), the sensitivity analysis of a
+    second emulator and P2's at its other SubSteps. It is built once per test process and shared
+    by every subclass."""
 
     @classmethod
     def setUpClass(cls):
@@ -1447,65 +1480,80 @@ class ScoreCase(unittest.TestCase):
 
     @classmethod
     def build(cls):
-        """Make the planted calibration and everything scored against it, on ``cls``."""
+        """Run the control, and make what its refusals are scored against, on ``cls``."""
         cls.base = process_tmp_path()
         store = cls.base / "store"
         raw = yaml.safe_load(MINI_STORE_SPEC.read_text())
-        raw["store"] = str(store)
-        real_spec, real_fit = cls.base / "real-spec.yaml", cls.base / "real-fit.yaml"
-        cls.real_spec, cls.real_fit = real_spec, real_fit
-        real_spec.write_text(yaml.safe_dump(raw, sort_keys=False))
-        real_fit.write_text(yaml.safe_dump(SCORE_FIT, sort_keys=False))
+        ranges = yaml.safe_load((REPO_ROOT / "models/sage16/parameter_ranges.yaml").read_text())
+        held = [
+            p["name"] for p in ranges["parameters"] if p["searched"] and p["name"] not in SEARCHED
+        ]
+        raw["store"], raw["parameters"]["overrides"] = str(store), [
+            {"name": name, "searched": False} for name in held
+        ]
+        cls.real_spec, cls.real_fit = cls.base / "real-spec.yaml", cls.base / "real-fit.yaml"
+        cls.real_spec.write_text(yaml.safe_dump(raw, sort_keys=False))
+        cls.real_fit.write_text(yaml.safe_dump(CONTROL_FIT, sort_keys=False))
         cls.root = fake_mimic_root(
-            cls.base, fake_calibration_mimic_script(), calibration_spec=real_spec
+            cls.base, fake_calibration_mimic_script(), calibration_spec=cls.real_spec
         )
-        spec = load_calibration_spec(real_spec, cls.root)
+        (cls.root / FAKE_MIMIC_MODE).write_text("smooth")
+        spec = load_calibration_spec(cls.real_spec, cls.root)
         cls.rule = cls.base / "rule.yaml"
         gates = yaml.safe_load(EXAMPLE_RULE.read_text())["gates"]
-        cls.rule.write_text(yaml.safe_dump({**valid_rule(spec), "gates": gates}))
-        cls.points, planted, cls.planted = (
-            cls.base / "points.json",
-            cls.base / "planted",
-            cls.base / "out",
-        )
-        points = cls.points
-        cls.command(*points_arguments(points, 7, rule=cls.rule, spec=real_spec))
-        build = (
-            "plant", "build", "--spec", str(real_spec), "--fit", str(real_fit), "--points",
-            str(points), "--point", "P1", "--planted-store", str(planted), "--out",
-            str(cls.planted),
-        )  # fmt: skip
-        cls.command(*build)
-        cls.command(
-            "--store", str(planted), "run", "--spec", str(real_spec), "--set", "plant-p1",
-            "--workers", "1",
-        )  # fmt: skip
-        cls.command(*build)
-        cls.spec, cls.fit, cls.truth = (cls.planted / name for name in FILES)
+        rule = {**valid_rule(spec), "identifiable": ["SfrEfficiency"], "gates": gates}
+        cls.rule.write_text(yaml.safe_dump(rule))
         rng = np.random.default_rng(3)
-        units = [[*rng.random(13).tolist(), u] for u in rng.random(16)]
-        write_proposed_design(spec, "train", units)
-        cls.command("run", "--spec", str(real_spec), "--set", "train", "--workers", "4")
-        cls.emulator, cls.other_emulator = cls.emulate(), cls.emulate("--seed", "1")
-        region = (
-            "region", "--spec", str(cls.spec), "--fit", str(cls.fit), "--emulator", cls.emulator,
-            "--n", "256", "--posterior", "--ess", "20", "--min-draws", "400", "--max-steps", "60",
-        )  # fmt: skip
-        cls.command(*region, "--truth", str(cls.truth))
-        [cls.region] = (store / "regions").iterdir()
-        cls.command(*region, "--seed", "1")
-        [cls.other_region] = [d for d in (store / "regions").iterdir() if d != cls.region]
-        cls.sensitivity = cls.analyse(cls.emulator)
-        cls.other_substeps = cls.analyse(cls.emulator, "--substeps", "20")
+        write_proposed_design(spec, "train", [[*rng.random(2).tolist(), u] for u in rng.random(16)])
+        cls.command("run", "--spec", str(cls.real_spec), "--set", "train", "--workers", "4")
+        shutil.copytree(store, cls.base / "store-before")
+        cls.points, cls.planted_store = cls.base / "points.json", cls.base / "planted"
+        cls.control = cls.base / "control"
+        watched = (cls.control, store / "emulators", store / "regions", store / "benchmarks")
+        real_score = plant.score_command
+
+        def stop_at_p2(*arguments):  # an interruption of the control before P2's score
+            if arguments[9] == "P2":
+                raise RuntimeError("interrupted")
+            return real_score(*arguments)
+
+        with mock.patch.object(plant, "score_command", stop_at_p2):
+            with contextlib.suppress(RuntimeError):
+                cls.run_control(cls.control)
+        cls.interrupted = files_under(*watched)
+        log = cls.root / FAKE_MIMIC_RUNS
+        cls.runs = [len(log.read_text().splitlines())]
+        cls.status, cls.stdout, cls.stderr = cls.run_control(cls.control)
+        cls.runs.append(len(log.read_text().splitlines()))
+        cls.resumed = files_under(*watched)
+        cls.spec, cls.fit, cls.truth = (cls.control / "P1" / name for name in FILES)
+        cls.out = cls.control / "P1" / plant.SCORE_JSON
+        inputs = json.loads(cls.out.read_text())["inputs"]
+        cls.region = Path(inputs["region"]["path"]).parent
+        cls.benchmark = Path(inputs["benchmark"]["path"])
+        cls.sensitivity = Path(inputs["sensitivity"]["path"])
+        p2 = json.loads((cls.control / "P2" / plant.SCORE_JSON).read_text())
+        cls.other_substeps = Path(p2["inputs"]["sensitivity"]["path"])
+        cls.emulator = json.loads(cls.out.read_text())["emulator"]
+        cls.other_emulator = cls.emulate("--seed", "1")
         cls.other_sensitivity = cls.analyse(cls.other_emulator)
+        regions = set((store / "regions").iterdir())
         cls.command(
-            "benchmark", "--spec", str(cls.spec), "--fit", str(cls.fit), "--emulator",
-            cls.emulator, "--region", str(cls.region), "--size", "2", "--generations", "1",
-            "--starts", "1", "--polish-max-iterations", "1", "--workers", "4",
+            "region", "--spec", str(cls.spec), "--fit", str(cls.fit), "--emulator", cls.emulator,
+            "--n", "256", "--seed", "1", "--substeps", "10", "--posterior", "--max-steps", "60",
         )  # fmt: skip
-        [cls.benchmark] = (store / "benchmarks").glob("*/benchmark.json")
-        cls.out = cls.base / "plant-score.json"
-        cls.status, cls.stdout, cls.stderr = cls.score(cls.out)
+        [cls.other_region] = set((store / "regions").iterdir()) - regions
+
+    @classmethod
+    def run_control(cls, out, fit=None, **options):
+        """``plant run`` of the rule's points into ``out``: status, standard output and error."""
+        out_text, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out_text), contextlib.redirect_stderr(err):
+            status = plant.run_command(
+                cls.real_spec, cls.root, fit or cls.real_fit, cls.rule, cls.points, 7,
+                cls.planted_store, out, ["train"], workers=4, settings=SETTINGS, **options,
+            )  # fmt: skip
+        return status, out_text.getvalue(), err.getvalue()
 
     @classmethod
     def command(cls, *arguments):
@@ -1566,47 +1614,127 @@ def sha256_of(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+class TestRun(ScoreCase):
+    """``plant run``: the known-good control passes every point, the same control with its
+    emulator sabotaged fails, and a control interrupted near its end goes on without redoing
+    anything."""
+
+    CLAUSES = {
+        "recovery": {
+            "implausibility", "width", "containment", "convergence", "chi2_per_bin", "residual",
+        },
+        "inert": {"total_index", "width"},
+        "agreement": {"scores", "parameters"},
+    }  # fmt: skip
+
+    def test_the_control_passes_every_point_with_every_clause_judged_and_passing(self):
+        self.assertEqual(self.status, 0, self.stderr)
+        scores = [self.control / point / plant.SCORE_JSON for point in ("P1", "P2")]
+        rows = [
+            {"point": f"P{n}", "verdict": "PASS", "score": str(path.resolve())}
+            | {"sha256": sha256_of(path)}
+            for n, path in enumerate(scores, 1)
+        ]
+        self.assertEqual(
+            json.loads((self.control / plant.RUN_JSON).read_text()),
+            {"format_version": 1, "verdict": "PASS", "points": rows},
+        )
+        for path in scores:
+            document = json.loads(path.read_text())
+            gates = document["gates"]
+            self.assertEqual({name: set(g["clauses"]) for name, g in gates.items()}, self.CLAUSES)
+            judged_parameters = [
+                list(gates["recovery"]["clauses"]["containment"]),
+                list(gates["agreement"]["clauses"]["parameters"]),
+            ]
+            self.assertEqual(judged_parameters, [list(SEARCHED), ["SfrEfficiency"]])
+            self.assertEqual([where for where, flag in clause_flags(document) if not flag], [])
+            self.assertEqual((document["verdict"], document["not_tested"]), ("PASS", []))
+        build = yaml.safe_load((self.control / "P1" / "planted-run.yaml").read_text())
+        self.assertIs(build["matches"], True)
+
+    def test_a_control_interrupted_at_its_last_score_goes_on_without_redoing_a_step(self):
+        self.assertEqual(self.runs[0], self.runs[1])  # the second call launched no Mimic run
+        kept = {path: self.resumed.get(path) for path in self.interrupted}
+        self.assertEqual(kept, self.interrupted)  # the same bytes, never rewritten
+        self.assertEqual(
+            set(self.resumed) - set(self.interrupted),
+            {self.control / "P2" / plant.SCORE_JSON, self.control / plant.RUN_JSON},
+        )
+
+    def other_store(self):
+        """A copy of the calibration store before the control, named by the store variable."""
+        store = tmp_path(self) / "store"
+        shutil.copytree(self.base / "store-before", store)
+        return mock.patch.dict(os.environ, {STORE_ENV: str(store)})
+
+    def test_a_fit_with_a_validation_criterion_is_stopped_by_a_failed_validation(self):
+        fit = tmp_path(self) / "fit.yaml"
+        criterion = {"coverage_min": 0.9, "false_exclusion_max": 0.1, "sharpness_max": 2.0}
+        fit.write_text(yaml.safe_dump({**CONTROL_FIT, "validation": {**criterion, "min_runs": 3}}))
+        out = tmp_path(self) / "control"
+        with self.other_store():
+            spec = load_calibration_spec(self.real_spec, self.root)
+            write_proposed_design(spec, "held", [[0.5, 0.5, 0.5], [0.2, 0.7, 0.1], [0.8, 0.3, 0.9]])
+            self.command("run", "--spec", str(self.real_spec), "--set", "held", "--workers", "3")
+            status, _, err = invoke(
+                self.root, "plant", "run", "--spec", str(self.real_spec), "--fit", str(fit),
+                "--rule", str(self.rule), "--points", str(self.points), "--planted-store",
+                str(self.planted_store), "--out", str(out), "--train", "train",
+            )  # fmt: skip
+            self.assertEqual((status, "--validate" in err, out.exists()), (1, True, False))
+            with self.assertRaises(ValidationError):  # 21 pairs: the group clauses fail
+                self.run_control(out, fit, validate="held")
+            planted_spec = load_calibration_spec(out / "P1" / "spec.yaml", self.root)
+            planted = load_fit_definition(out / "P1" / "fit.yaml", planted_spec)
+            emulator = (out / plant.EMULATOR_TXT).read_text().strip()
+            record = validation_path(spec.store, emulator, "held", planted.identity)
+            self.assertEqual(json.loads(record.read_text())["verdict"]["status"], "fail")
+            self.assertFalse((spec.store / "regions").exists())
+
+    def test_the_control_fails_when_the_regions_emulator_is_sabotaged(self):
+        real = region_module.load_emulator
+
+        def raised(at, identity):  # the mean raised by 0.15 dex, three of the fit's sigmas
+            emulator = real(at, identity)
+            models = tuple(dataclasses.replace(m, y_mean=m.y_mean + 0.15) for m in emulator.models)
+            return dataclasses.replace(emulator, models=models)
+
+        out = tmp_path(self) / "control"
+        with self.other_store():
+            with mock.patch.object(region_module, "load_emulator", raised):
+                status, _, err = self.run_control(out)
+        self.assertEqual(status, 0, err)
+        self.assertEqual(json.loads((out / plant.RUN_JSON).read_text())["verdict"], "FAIL")
+        for point in ("P1", "P2"):
+            document = json.loads((out / point / plant.SCORE_JSON).read_text())
+            failed = [where for where, flag in clause_flags(document) if not flag]
+            self.assertEqual(failed, [("recovery", "containment", "SfrEfficiency")], point)
+
+    def test_a_truth_planted_at_other_substeps_is_refused_before_the_region_is_computed(self):
+        values = yaml.safe_load(self.truth.read_text())
+        self.assertEqual(values[TRUTH_SUBSTEPS], 10)  # P1's numerics
+        malformed = tmp_path(self) / "truth.yaml"
+        malformed.write_text(yaml.safe_dump({**values, TRUTH_SUBSTEPS: "ten"}))
+        regions = sorted((self.base / "store" / "regions").iterdir())
+        for truth, substeps, named in ((self.truth, "20", "--truth"), (malformed, "10", "ten")):
+            with self.subTest(named=named):
+                status, _, err = invoke(
+                    self.root, "region", "--spec", str(self.spec), "--fit", str(self.fit),
+                    "--emulator", self.emulator, "--n", "256", "--seed", "2", "--substeps",
+                    substeps, "--posterior", "--truth", str(truth),
+                )  # fmt: skip
+                self.assertEqual(status, 1, err)
+                self.assertIn(named, err)
+        self.assertEqual(sorted((self.base / "store" / "regions").iterdir()), regions)
+
+
 class TestScore(ScoreCase):
-    """The wiring: every clause is evaluated and recorded, the verdict is their conjunction and
-    the command exits 0 whatever it is."""
+    """The wiring of ``plant score``: what the document records of its inputs."""
 
     def setUp(self):
         self.assertEqual(self.status, 0, self.stderr)
         self.document = json.loads(self.out.read_text())
-
-    def test_every_clause_is_recorded_and_the_verdict_is_the_conjunction_of_the_flags(self):
-        identifiable = valid_rule(load_calibration_spec(self.spec, self.root))["identifiable"]
-        gates = self.document["gates"]
-        self.assertEqual(
-            {name: set(gate["clauses"]) for name, gate in gates.items()},
-            {
-                "recovery": {
-                    "implausibility", "width", "containment", "convergence", "chi2_per_bin",
-                    "residual",
-                },
-                "inert": {"total_index", "width"},
-                "agreement": {"scores", "parameters"},
-            },
-        )  # fmt: skip
-        self.assertEqual(list(gates["recovery"]["clauses"]["width"]), identifiable)
-        flags = list(clause_flags(self.document))
-        for where, _ in flags:
-            clause = gates[where[0]]["clauses"]
-            for key in where[1:]:
-                clause = clause[key]
-            self.assertTrue({"value", "threshold", "pass"} <= set(clause), where)
-        for name, gate in gates.items():
-            self.assertEqual(gate["pass"], all(f for w, f in flags if w[0] == name), name)
-        verdict = "PASS" if all(flag for _, flag in flags) else "FAIL"
-        self.assertEqual(self.document["verdict"], verdict)
-        states = ", ".join(f"{name} {'pass' if g['pass'] else 'fail'}" for name, g in gates.items())
-        if self.document["not_tested"]:
-            states += f"; not tested: {'; '.join(self.document['not_tested'])}"
-        self.assertEqual(
-            self.stdout.splitlines()[-1],
-            f"plant score: {verdict} ({states}); emulator validation: region not judged, "
-            f"benchmark not judged; written to {self.out}",
-        )
 
     def test_the_document_records_its_inputs_executables_and_the_stored_flags(self):
         inputs = self.document["inputs"]
@@ -1764,7 +1892,7 @@ class TestScoreRefusals(ScoreCase):
         spec = load_calibration_spec(self.real_spec, self.root)
         with self.assertRaises(PlantError) as caught:
             plant._planted_run(spec, load_fit_definition(self.real_fit, spec))
-        self.assertIn("--fit: statistic 'smf_z0'", str(caught.exception))
+        self.assertIn("--fit: statistic 'sfrd'", str(caught.exception))
 
     def test_an_out_in_another_spelling_of_the_planted_runs_store_is_refused(self):
         store = Path(json.loads(self.out.read_text())["planted_run"]["store"])

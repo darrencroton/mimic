@@ -292,7 +292,10 @@ def run_fake_mimic(
     output), ``unverified`` (a wrong parameter MD5), ``bad_unit`` (an unsupported unit label, so
     the reduction is refused), ``touch_tree`` (append a byte to the first tree file of the box),
     ``shift_sfr`` (one galaxy's star formation rate at the last snapshot raised by 1 Msun/yr, so
-    one star formation rate density value moves) or ``sleep`` (sleep 60 s first). A mode
+    one star formation rate density value moves), ``sleep`` (sleep 60 s first) or ``smooth`` (not
+    a fault: every run draws the same galaxies and scales their star formation rates by
+    ``SfrEfficiency / 0.05``, so the star formation rate density is a smooth function of that one
+    parameter, which an emulator can learn and a planted truth can be recovered from). A mode
     ``<fault>@<text>`` applies the fault only to a run whose run file's path contains ``<text>``
     (a run key: the store writes ``runs/<key>/run.yaml``), and no fault to any other run, so one
     run of a command can fail or hang while the others verify.
@@ -325,10 +328,13 @@ def run_fake_mimic(
             tree.write(b"x")
     parameters = document["modules"]["parameters"]
     digest = hashlib.md5(json.dumps(parameters, sort_keys=True).encode(), usedforsecurity=False)
-    seed = int(digest.hexdigest()[:8], 16)
+    seed = 0 if mode == "smooth" else int(digest.hexdigest()[:8], 16)
     scale = 1.0 + (seed % 1000) / 1000.0
     snapshots = [int(snapshot) for snapshot in document["output"]["snapshot_list"]]
     arrays = {snapshot: _fake_galaxies(seed + snapshot, scale) for snapshot in snapshots}
+    if mode == "smooth":
+        for galaxies in arrays.values():
+            galaxies["StarFormationRate"] *= float(parameters["SfrEfficiency"]) / 0.05
     if mode == "shift_sfr":
         arrays[max(snapshots)]["StarFormationRate"][0] += 1.0
     units = dict(FAKE_UNITS)

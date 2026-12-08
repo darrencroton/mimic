@@ -1515,8 +1515,8 @@ def region_command(
             region (unreadable, of another fit definition or SubSteps, or holding a field that
             is not finite or out of range: refused before anything is written) or the wave are
             refused (a refused wave leaves the region written), or a region with these settings
-            is already written or a wave's names are refused (both before the sample is
-            computed).
+            is already written, a wave's names are refused or the truth file records another
+            SubSteps than the region's (each before the sample is computed).
         TrainingError, SobolDesignError: If the training sets or a wave's set are refused.
         StoreLockedError: If the store is locked.
         ValidationError: If the fit declares a validation criterion and the emulator has no
@@ -1534,14 +1534,14 @@ def region_command(
     store = spec.store
     if not store.is_dir():
         raise RegionError(f"{store}: the spec's run store does not exist")
-    truth_values = truth_sha256 = None
+    truth_values = truth_sha256 = truth_substeps = None
     if posterior is not None:
         # Imported here: the posterior module imports this one.
         from mimic_bench import posterior as posterior_module
 
         posterior.check(posterior_module.sampled_dimension(spec))
         if truth is not None:
-            truth_values, truth_sha256 = posterior_module.read_truth(
+            truth_values, truth_sha256, truth_substeps = posterior_module.read_truth(
                 truth, spec.parameters.searched, spec.inert_control
             )
     elif truth is not None:
@@ -1558,6 +1558,11 @@ def region_command(
         )
         training = emulator_training(spec, store, emulator)
     value, _ = resolve_substeps(spec, emulator, substeps)
+    if truth_substeps is not None and truth_substeps != value:
+        raise RegionError(
+            f"--truth: {truth} was planted at SubSteps {truth_substeps}, but the region is at "
+            f"{value}: give --substeps {truth_substeps}"
+        )
     if previous_document is not None:
         # region_change's refusal, given before the sample is computed.
         recorded = _region_fields(previous_document, str(previous))

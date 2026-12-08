@@ -1,7 +1,9 @@
 """The ``plant`` command's stages: ``plant points`` chooses, by a declared rule and a seed, the
 parameter vectors at which truths will be planted and runs nothing; ``plant build`` makes the
 planted spec, fit and truth for one of them; ``plant score`` states whether the instrument recovered
-the planted truth. Usage, the rule file, the outputs and exit statuses: ``README.md``, *Commands*.
+the planted truth; ``plant run`` (:func:`run_command`) drives the three, and the ordinary commands
+between them, through every point and states one verdict. Usage, the rule file, the outputs and
+exit statuses: ``README.md``, *Commands*.
 
 The candidates are the rows of ``scipy.stats.qmc.Sobol(d=n_searched + 1, scramble=True,
 rng=seed).random_base2(candidates_log2)``: the searched parameters' unit coordinates in spec order,
@@ -38,32 +40,66 @@ import shlex
 import shutil
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Any, Mapping, NamedTuple, Sequence
+from typing import Any, Callable, Mapping, NamedTuple, Sequence
 
 import numpy as np
 import scipy
 import yaml
 from mimic_bench import design
+from mimic_bench.benchmark import benchmark_command, run_bound
 from mimic_bench.calibration_spec import CalibrationSpec, load_calibration_spec
 from mimic_bench.component_contracts import target_columns
 from mimic_bench.fit_definition import FitDefinition, load_fit_definition
-from mimic_bench.multi_emulator import load_emulator
+from mimic_bench.multi_emulator import (
+    SAVED_EMULATOR,
+    EmulatorError,
+    emulate_command,
+    load_emulator,
+)
 from mimic_bench.posterior import (
     AGREE,
     INSIDE,
+    POSTERIOR_JSON,
+    TRUTH_SUBSTEPS,
     PosteriorError,
+    SamplerSettings,
     TruthCheck,
     check_truth,
     default_split_bounds,
     read_truth,
 )
 from mimic_bench.reduction import model_edges, reducer_set_identity
-from mimic_bench.region import emulator_training, implausibility
+from mimic_bench.region import (
+    DEFAULT_INERT,
+    DEFAULT_N,
+    RegionError,
+    emulator_training,
+    implausibility,
+    region_command,
+    region_directory,
+)
+from mimic_bench.region import settings_hash as region_settings_hash
 from mimic_bench.report import ReportError, load_inputs
+from mimic_bench.sensitivity import (
+    SensitivityError,
+    SensitivitySettings,
+    resolve_substeps,
+    sensitivity_command,
+    sensitivity_paths,
+)
 from mimic_bench.statistics import load_mimic_helpers
-from mimic_bench.store import RECORD, VERIFIED, read_record
+from mimic_bench.store import (
+    RECORD,
+    RUN_TIMEOUT_S,
+    VERIFIED,
+    RoundSet,
+    read_record,
+    recorded_executables,
+    run_round,
+)
 from mimic_bench.store_designs import store_proposed_set
-from mimic_bench.store_files import RUNS, StoreLock
+from mimic_bench.store_files import RUNS, StoreLock, write_atomic
+from mimic_bench.store_inputs import read_lineage
 from mimic_bench.training import (
     NO_RUN,
     RunColumns,
@@ -71,6 +107,7 @@ from mimic_bench.training import (
     run_columns,
     training_data,
 )
+from mimic_bench.validation import check_validation_request, validate_command, validation_path
 from mimic_bench.yaml_loading import CoreSchemaLoader, SpecError
 
 FORMAT_VERSION = 1
@@ -438,8 +475,9 @@ def points_command(
 
 
 POINT_LABEL = re.compile(r"P([0-9]+)")
-BUILD_FILES = ("spec.yaml", "fit.yaml", "truth.yaml")
-"""What ``plant build`` writes into ``--out``, in the order :func:`planted_documents` returns."""
+BUILD_FILES = ("spec.yaml", "fit.yaml", "truth.yaml", "planted-run.yaml")
+"""What ``plant build`` writes into ``--out``: the documents :func:`planted_documents` returns,
+then the planted run's key and :func:`executable_match`."""
 MASK_ATTRIBUTES = {"columns": "label", "centres": "centre", "snapshots": "snapshot"}
 """The attribute of a target column by which each form of a fit's ``mask`` names it."""
 
@@ -471,8 +509,8 @@ class PlantedPoint:
 
 
 class PointsFile(NamedTuple):
-    """What the stages read of a points file: the point's mapping, the file's SHA-256 and the spec
-    and rule it records (the rule's path and SHA-256)."""
+    """What the stages read of a points file: the point's mapping, the file's SHA-256, the spec
+    and rule it records (the rule's path and SHA-256) and its seed."""
 
     point: dict[str, Any]
     mapping: Any
@@ -480,6 +518,7 @@ class PointsFile(NamedTuple):
     spec_sha256: str
     rule_path: str
     rule_sha256: str
+    seed: Any
 
 
 def _read_points(points_path: Path, label: str) -> PointsFile:
@@ -499,7 +538,7 @@ def _read_points(points_path: Path, label: str) -> PointsFile:
         document = json.loads(data.decode("utf-8"))
         point = next((p for p in document["points"] if p["label"] == label), None)
         found = (document["mapping"], _sha256(data), document["spec"]["sha256"])
-        rule = (document["rule"]["path"], document["rule"]["sha256"])
+        rule = (document["rule"]["path"], document["rule"]["sha256"], document["seed"])
     except (UnicodeDecodeError, ValueError, KeyError, TypeError) as exc:
         raise PlantError(f"--points: {points_path}: not a points file ({exc!r})") from exc
     if point is None:
@@ -620,7 +659,13 @@ def planted_documents(
         }
         form = next(key for key in entry["mask"] if key in MASK_ATTRIBUTES)
         entry["mask"] = {form: [getattr(c, MASK_ATTRIBUTES[form]) for c in chosen]}
-    return spec_document, fit_document, dict(point.truth)
+    return spec_document, fit_document, {**point.truth, **_planted_substeps(spec, point)}
+
+
+def _planted_substeps(spec: CalibrationSpec, point: PlantedPoint) -> dict[str, int]:
+    """The truth's :data:`~mimic_bench.posterior.TRUTH_SUBSTEPS` entry: the point's SubSteps when
+    the spec has a SubSteps range (``region --truth`` then refuses another), else none."""
+    return {} if substeps_range(spec) is None else {TRUTH_SUBSTEPS: point.substeps}
 
 
 def _y(run: RunColumns, statistic: str, position: int) -> float:
@@ -642,7 +687,7 @@ def check_planted(
         PlantError: If the planted spec's reducer-set identity is not the run's, a statistic masks
             another number of columns than the real fit, a masked column's value is not the run's
             or its sigma not the real fit's (exactly), a ``sigma_disc`` is not 0, or the truth
-            does not read back as the point's values.
+            does not read back as the point's values and SubSteps.
     """
     identity = reducer_set_identity(planted_spec, load_mimic_helpers(planted_spec.repo_root))
     if identity != run.reducer_set_identity:
@@ -669,9 +714,11 @@ def check_planted(
                 )
         if planted.sigma_disc != 0:
             raise PlantError(f"statistic {name!r}: sigma_disc is {planted.sigma_disc!r}, not 0")
-    values, _ = read_truth(truth_path, planted_spec.parameters.searched, planted_spec.inert_control)
-    if values != point.truth:
-        raise PlantError(f"{truth_path}: reads back as {values}, not the point's {point.truth}")
+    searched, inert = planted_spec.parameters.searched, planted_spec.inert_control
+    found = read_truth(truth_path, searched, inert)
+    wanted = (point.truth, _planted_substeps(planted_spec, point).get(TRUTH_SUBSTEPS))
+    if (found[0], found[2]) != wanted:
+        raise PlantError(f"{truth_path}: reads back as {found[0]}, not the point's {wanted}")
 
 
 def _split_existing(path: Path) -> tuple[Path, list[str]]:
@@ -733,7 +780,7 @@ def following_commands(out: Path, points_path: Path, point: PlantedPoint) -> lis
     the template's, and ``plant score`` refuses a planted run at another value) filled in; what an
     earlier command prints (the training sets, the emulator, the region, the benchmark and the
     sensitivity file, the output) stays a ``<placeholder>``."""
-    spec, fit, truth = (shlex.quote(str(out / name)) for name in BUILD_FILES)
+    spec, fit, truth = (shlex.quote(str(out / name)) for name in BUILD_FILES[:3])
     steps = "" if point.substeps is None else f" --substeps {point.substeps}"
     emulator = " --emulator <emulator>"
     lines = [
@@ -749,6 +796,29 @@ def following_commands(out: Path, points_path: Path, point: PlantedPoint) -> lis
     return [f"mimic-bench.py {line}" for line in lines]
 
 
+def executable_match(record: Any, calibration_store: Path) -> dict[str, Any]:
+    """The planted run's binary (its latest verified attempt's, :func:`_executables`) against the
+    calibration store's: its lineage's members or, with no lineage, the executables its run
+    records name. ``matches`` is None when the store names none; a mismatch is recorded, never
+    refused (it biases a control toward FAIL).
+
+    Raises:
+        StoreError: If the calibration store's lineage or a run record cannot be read.
+    """
+    made, _ = _executables(record)
+    lineage = read_lineage(calibration_store)
+    known = (
+        [member["sha256"] for member in lineage.members]
+        if lineage is not None
+        else sorted(recorded_executables(calibration_store))
+    )
+    return {
+        "executable_sha256": made,
+        "calibration_executables": known,
+        "matches": (made in known) if known else None,
+    }
+
+
 def build_command(
     spec_path: Path,
     repo_root: Path,
@@ -757,12 +827,16 @@ def build_command(
     label: str,
     planted_store: Path,
     out: Path,
+    run_point: Callable[[CalibrationSpec, str], int] | None = None,
 ) -> int:
     """``plant build``: store a point as proposed set ``plant-p<N>`` in a planted store and, once
     its run is stored, write the planted spec, fit and truth into ``out``.
 
     Without that run it prints the ``run`` command and writes nothing more; with it, it prints
-    the commands that follow (:func:`following_commands`).
+    whether the run's binary is the calibration store's (:func:`executable_match`, recorded in
+    ``planted-run.yaml``) and the commands that follow (:func:`following_commands`).
+    ``run_point`` (``plant run``'s), given the planted spec and the set, runs the point between
+    the two steps and returns its exit status; another status than 0 is returned, nothing built.
 
     Raises:
         PlantError: As :func:`read_point`, :func:`planted_documents` and :func:`check_planted`,
@@ -800,6 +874,9 @@ def build_command(
     one = design.with_keep(design.SobolDesign(point.set_name, columns, (row,), point.mapping), 1)
     provenance = {"source": str(points_path.resolve()), "sha256": point.source_sha256}
     store_proposed_set(planted, point.set_name, one, {**provenance, "point": label}, print)
+    status = 0 if run_point is None else run_point(planted, point.set_name)
+    if status != 0:
+        return status
     with StoreLock(planted_store):
         try:
             data = training_data(planted, planted_store, [point.set_name])
@@ -815,8 +892,15 @@ def build_command(
             spec, planted_store, data.runs[0].key, names, reducer_identity=data.reducer_set_identity
         )
         documents = planted_documents(spec, fit, raw_spec, raw_fit, run, point, planted_store)
+        binary = executable_match(read_record(planted_store, run.key), spec.store)
+        documents += ({"run": run.key, **binary},)
         identity = _write_build(fit, repo_root, documents, run, point, out)
     print(f"plant build: planted run {run.key}, planted fit {identity}, written to {out}")
+    known = {True: "is", False: "is not", None: "cannot be compared with"}[binary["matches"]]
+    print(
+        f"plant build: the planted run's executable {binary['executable_sha256']} {known} the "
+        f"calibration store's ({len(binary['calibration_executables'])} named)"
+    )
     print("then, with each <placeholder> what the command before it printed:")
     print("\n".join(f"  {line}" for line in following_commands(out, points_path.resolve(), point)))
     return 0
@@ -1216,7 +1300,7 @@ def _score_document(
         )
     searched = spec.parameters.searched
     try:
-        values, truth_sha256 = read_truth(truth_path, searched, spec.inert_control)
+        values, truth_sha256, _ = read_truth(truth_path, searched, spec.inert_control)
     except PosteriorError as exc:
         raise PlantError(f"--truth: {exc}") from exc
     posterior, region_document = inputs.posterior, inputs.region
@@ -1253,10 +1337,15 @@ def _score_document(
     }
     if len(set(substeps.values())) != 1:
         raise PlantError(f"SubSteps differ: {substeps}")
-    with StoreLock(spec.store):
-        emulator = load_emulator(spec.store, region_document["emulator"])
-        training = emulator_training(spec, spec.store, emulator)
-        trained = [_executables(read_record(spec.store, run.key)) for run in training.runs]
+    emulator = load_emulator(spec.store, region_document["emulator"])  # reads only: no lock
+    training = emulator_training(spec, spec.store, emulator)
+    if training.inputs_sha256 not in (None, fields.get("inputs_sha256")):
+        raise PlantError(
+            f"--region: emulator {emulator.identity} was trained on runs made under inputs "
+            f"{training.inputs_sha256}, the planted run {key} under {fields.get('inputs_sha256')} "
+            "(tree files, scale-factor list): plant and train under the same inputs"
+        )
+    trained = [_executables(read_record(spec.store, run.key)) for run in training.runs]
     made, lineage = _executables(record)
     units = check_truth(values, searched, spec.inert_control)
     conditioned = dict(region_document["conditioned"])
@@ -1345,9 +1434,11 @@ def score_command(
         PlantError: For a rule file that is not the one the points file records, an input
             :func:`mimic_bench.report.load_inputs` refuses, an ``out`` that is or lies inside the
             calibration or the planted run's store (as directories), or an input that disagrees
-            with another, naming it.
-        CalibrationSpecError, FitDefinitionError, EmulatorError, RegionError, TrainingError,
-            StoreLockedError: As the spec, fit, emulator and its training data are loaded.
+            with another (an emulator trained under other inputs than the planted run's
+            included), naming it.
+        CalibrationSpecError, FitDefinitionError, EmulatorError, RegionError, TrainingError: As
+            the spec, fit, emulator and its training data are loaded (read without the lock:
+            nothing here writes to a store).
     """
     arguments = (spec_path, repo_root, fit_path, truth_path, region, benchmark, sensitivity)
     try:
@@ -1356,4 +1447,202 @@ def score_command(
         raise PlantError(str(exc)) from exc
     write_new(out, (json.dumps(document, indent=2, allow_nan=False) + "\n").encode("utf-8"))
     print(line)
+    return 0
+
+
+RUN_FORMAT_VERSION = 1
+RUN_JSON, SCORE_JSON, EMULATOR_TXT = "plant-run.json", "plant-score.json", "emulator.txt"
+"""What ``plant run`` writes under ``--out`` beside each point's build ``P<N>/``: the verdict over
+the points, each point's score (``P<N>/plant-score.json``) and the id of the emulator the points
+share."""
+NOT_TESTED = "not tested"
+STEPS = ("emulate", "region", "posterior", "sensitivity", "benchmark")
+BENCHMARK_FILE = re.compile(r"(?:wrote|unchanged \(already written\)) (.+)")
+
+
+def run_command(
+    spec_path: Path,
+    repo_root: Path,
+    fit_path: Path,
+    rule_path: Path,
+    points_path: Path,
+    seed: int | None,
+    planted_store: Path,
+    out: Path,
+    train: Sequence[str],
+    *,
+    validate: str | None = None,
+    workers: int = 8,
+    timeout_s: float = RUN_TIMEOUT_S,
+    allow_unvalidated: bool = False,
+    settings: Mapping[str, Mapping[str, Any]] | None = None,
+    report: Callable[[str], None] = print,
+) -> int:
+    """``plant run``: carry a planted-truth control through every point of a points file (chosen
+    first, as ``plant points`` chooses them, when the file does not exist) by the stages and the
+    ordinary commands, as a person runs them by hand, and state one verdict over the points.
+
+    Per point, each step's artifact is looked for before it is made, so a call after an
+    interruption goes on from the first step not finished: the build (``P<N>/`` exists; it is
+    renamed into place whole, and the store reuses the run before it), the emulator (the id in
+    ``emulator.txt``, kept while it serves the point's planted spec), its validation (its record
+    exists), the region with its posterior (``posterior.json`` in the directory its settings
+    name), the sensitivity analysis (its file), the benchmark (rerun, it replays its stored runs
+    and runs none) and the score (``P<N>/plant-score.json``). ``settings`` maps a step of
+    :data:`STEPS` to keyword settings its command takes (``posterior``: of
+    :class:`SamplerSettings`) in place of the defaults; the command line gives none.
+
+    Returns:
+        0 when the verdict is written; else the first other status a step returns (a run that
+        failed, an interruption).
+
+    Raises:
+        PlantError: Before anything runs, for a rule that is not the one the points file records
+            or whose gates are refused, a seed other than the file's, or none to choose its
+            points, and a fit that declares a validation criterion with no ``validate`` (without
+            ``allow_unvalidated``); then as each step's command raises.
+    """
+    steps = {step: dict((settings or {}).get(step, {})) for step in STEPS}
+    spec = load_calibration_spec(spec_path, repo_root)
+    rule, rule_bytes = load_rule(rule_path, spec)
+    parse_gates(rule.gates)
+    if load_fit_definition(fit_path, spec).validation and not (validate or allow_unvalidated):
+        raise PlantError("--validate: the fit declares a validation criterion: name a held-out set")
+    if validate is not None:
+        check_validation_request(spec_path, repo_root, validate, fit_path, train)
+    if not points_path.exists():
+        if seed is None:
+            raise PlantError(f"--seed: {points_path} does not exist; its points need a seed")
+        points_command(spec_path, repo_root, rule_path, seed, points_path)
+    drawn = _read_points(points_path, "P1")
+    if drawn.rule_sha256 != _sha256(rule_bytes):
+        raise PlantError(f"--rule: {rule_path} is not the rule that drew {points_path}")
+    if seed is not None and seed != drawn.seed:
+        raise PlantError(f"--seed: {points_path} was drawn with seed {drawn.seed}, not {seed}")
+    swarm, polish = run_bound(len(spec.parameters.searched), **steps["benchmark"])
+    report(
+        f"plant run: {rule.count} point(s), at most {rule.count * (1 + swarm + polish)} Mimic runs "
+        f"(per point one planted run and a benchmark of at most {swarm} swarm and {polish} polish "
+        "runs; fewer by those stored) and a posterior per point (region --posterior)"
+    )
+
+    def run_point(planted: CalibrationSpec, name: str) -> int:
+        ran = run_round(planted, [RoundSet(name)], workers=workers, timeout_s=timeout_s)
+        return ran.sets[name].status
+
+    labels = [f"P{number}" for number in range(1, rule.count + 1)]
+    for label in labels:
+        built = out / label
+        if (built / SCORE_JSON).exists():
+            continue
+        if not built.exists():
+            arguments = (fit_path, points_path, label, planted_store, built, run_point)
+            status = build_command(spec_path, repo_root, *arguments)
+            if status != 0:
+                return status
+        planted_spec_path, planted_fit_path, truth = (built / name for name in BUILD_FILES[:3])
+        planted = load_calibration_spec(planted_spec_path, repo_root)
+        fit = load_fit_definition(planted_fit_path, planted)
+        substeps = read_truth(truth, planted.parameters.searched, planted.inert_control)[2]
+        identity = _shared_emulator(
+            planted, repo_root, out / EMULATOR_TXT, train, steps["emulate"], report
+        )
+        if identity is None:
+            return 2
+        store = planted.store
+        if validate and not validation_path(store, identity, validate, fit.identity).exists():
+            validate_command(planted_spec_path, repo_root, identity, validate, planted_fit_path)
+        value, _ = resolve_substeps(planted, load_emulator(store, identity), substeps)
+        chosen = {"n": DEFAULT_N, "seed": 0, "inert": DEFAULT_INERT, **steps["region"]}
+        hashed = region_settings_hash(chosen["n"], chosen["seed"], value, chosen["inert"])
+        region = region_directory(store, fit.identity, identity, value, hashed)
+        common = {"allow_unvalidated": allow_unvalidated, "report": report}
+        if not (region / POSTERIOR_JSON).exists():
+            region_command(
+                planted_spec_path, repo_root, planted_fit_path, identity, substeps=substeps,
+                posterior=SamplerSettings(**steps["posterior"]), truth=truth, **common,
+                **steps["region"],
+            )  # fmt: skip
+        analysis = SensitivitySettings(**steps["sensitivity"], substeps=value)
+        sensitivity = sensitivity_paths(store, identity, analysis)[0]
+        if not sensitivity.exists():
+            sensitivity_command(
+                planted_spec_path, repo_root, identity, substeps=substeps, report=report,
+                **steps["sensitivity"],
+            )  # fmt: skip
+        lines: list[str] = []
+        status = benchmark_command(
+            planted_spec_path, repo_root, planted_fit_path, identity, region, workers=workers,
+            timeout_s=timeout_s, **{**common, "report": _tee(report, lines)}, **steps["benchmark"],
+        )  # fmt: skip
+        if status != 0:
+            return status
+        [benchmark] = [m.group(1) for m in map(BENCHMARK_FILE.fullmatch, lines) if m]
+        score_command(
+            planted_spec_path, repo_root, planted_fit_path, truth, region, Path(benchmark),
+            sensitivity, rule_path, points_path, label, built / SCORE_JSON,
+        )  # fmt: skip
+    return _verdict(out, labels, report)
+
+
+def _tee(report: Callable[[str], None], lines: list[str]) -> Callable[[str], None]:
+    """``report``, keeping each line in ``lines`` as well."""
+
+    def both(line: str) -> None:
+        report(line)
+        lines.append(line)
+
+    return both
+
+
+def _shared_emulator(
+    spec: CalibrationSpec,
+    repo_root: Path,
+    recorded: Path,
+    train: Sequence[str],
+    options: Mapping[str, Any],
+    report: Callable[[str], None],
+) -> str | None:
+    """The emulator the points share: the one ``recorded`` names, while it serves this point's
+    planted spec (:func:`mimic_bench.region.emulator_training`, as ``region`` checks it; the
+    planted specs differ only in their targets), else one fitted on ``train`` with ``options``
+    and recorded. None when ``emulate`` is interrupted.
+
+    Raises:
+        As :func:`mimic_bench.multi_emulator.emulate_command` and the training data's reader.
+    """
+    if recorded.exists():
+        identity = recorded.read_text(encoding="utf-8").strip()
+        try:
+            emulator_training(spec, spec.store, load_emulator(spec.store, identity))
+            return identity
+        except (EmulatorError, RegionError, SensitivityError) as exc:
+            report(f"plant run: emulator {identity} does not serve {spec.source}: {exc}; refitting")
+    lines: list[str] = []
+    if emulate_command(spec.source, repo_root, train, report=_tee(report, lines), **options):
+        return None
+    [identity] = [m.group(1) for m in map(SAVED_EMULATOR.match, lines) if m]
+    write_atomic(recorded, f"{identity}\n".encode("utf-8"))
+    return identity
+
+
+def _verdict(out: Path, labels: Sequence[str], report: Callable[[str], None]) -> int:
+    """Write ``plant-run.json``, the verdict over the points' scores with each score file's path
+    and SHA-256, and print it with one line per point. A point is FAIL when its score is, ``not
+    tested`` when it passes with something not tested, else PASS; the control is FAIL when any
+    point is, else ``not tested`` when any point is, else PASS."""
+    points = []
+    for label in labels:
+        path = (out / label / SCORE_JSON).resolve()
+        data = path.read_bytes()
+        score = json.loads(data)
+        state = score["verdict"] if score["verdict"] == "FAIL" or not score["not_tested"] else None
+        points.append({"point": label, "verdict": state or NOT_TESTED, "score": str(path)})
+        points[-1]["sha256"] = _sha256(data)
+        report(f"  {label}: {points[-1]['verdict']} ({path})")
+    found = {point["verdict"] for point in points}
+    verdict = next(state for state in ("FAIL", NOT_TESTED, "PASS") if state in found)
+    document = {"format_version": RUN_FORMAT_VERSION, "verdict": verdict, "points": points}
+    write_atomic(out / RUN_JSON, (json.dumps(document, indent=2) + "\n").encode("utf-8"))
+    report(f"plant run: {verdict} over {len(labels)} point(s); written to {out / RUN_JSON}")
     return 0

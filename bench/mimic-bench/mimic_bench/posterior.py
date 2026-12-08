@@ -1606,14 +1606,21 @@ def check_truth(
     return units
 
 
+TRUTH_SUBSTEPS = "run.SubSteps"
+"""The optional truth-file key of the SubSteps the planted run was made at; the dot keeps it apart
+from every parameter name (a template's ``modules.parameters`` key)."""
+
+
 def read_truth(
     path: Path, parameters: Sequence[Any], inert: Any | None = None
-) -> tuple[dict[str, float], str]:
+) -> tuple[dict[str, float], str, int | None]:
     """A truth file (YAML or JSON: each searched parameter, and optionally the inert coordinate
-    ``inert``, to its planted value in physical units) and its SHA-256.
+    ``inert``, to its planted value in physical units, and optionally :data:`TRUTH_SUBSTEPS`), its
+    SHA-256 and its SubSteps (None when it gives none).
 
     Raises:
-        PosteriorError: If the file is unreadable or its truth is refused (:func:`check_truth`).
+        PosteriorError: If the file is unreadable, its truth is refused (:func:`check_truth`) or
+            its SubSteps is not an integer of at least 1.
     """
     path = Path(path)
     try:
@@ -1621,6 +1628,11 @@ def read_truth(
         document = yaml.safe_load(data.decode("utf-8"))
     except (OSError, UnicodeDecodeError, yaml.YAMLError) as exc:
         raise PosteriorError(f"{path}: not a readable truth file ({exc})") from exc
+    substeps = document.pop(TRUTH_SUBSTEPS, None) if isinstance(document, dict) else None
+    if substeps is not None and (type(substeps) is not int or substeps < 1):
+        raise PosteriorError(
+            f"{path}: {TRUTH_SUBSTEPS}: {substeps!r} is not an integer of at least 1"
+        )
     try:
         check_truth(document, parameters, inert)
     except PosteriorError as exc:
@@ -1628,7 +1640,7 @@ def read_truth(
     values = {parameter.name: float(document[parameter.name]) for parameter in parameters}
     if inert is not None and inert.name in document:
         values[inert.name] = float(document[inert.name])
-    return values, sha256_bytes(data)
+    return values, sha256_bytes(data), substeps
 
 
 # The files.

@@ -568,6 +568,26 @@ def benchmark_document(
     }
 
 
+def run_bound(
+    dimension: int,
+    seeds: Sequence[int] = DEFAULT_SEEDS,
+    size: int | None = None,
+    generations: int = DEFAULT_GENERATIONS,
+    starts: int = DEFAULT_STARTS,
+    polish_max_iterations: int = DEFAULT_POLISH_MAX_ITERATIONS,
+    polish_max_runs: int = DEFAULT_POLISH_MAX_RUNS,
+    **others: Any,
+) -> tuple[int, int]:
+    """The most Mimic runs a benchmark of ``dimension`` searched parameters makes, in its swarms and
+    in its polishes, under the settings :func:`benchmark_command` takes (``others``, its other
+    settings, bound nothing). A polish's runs are at most its runs cap less one plus one
+    iteration's batches (``2 D + 4``), and at most its iterations times that."""
+    size = default_size(dimension) if size is None else size
+    per_iteration = 2 * dimension + 4
+    polish = min(polish_max_runs - 1 + per_iteration, polish_max_iterations * per_iteration)
+    return len(seeds) * size * generations, len(seeds) * starts * polish
+
+
 def benchmark_command(
     spec_path: Path,
     repo_root: Path,
@@ -701,14 +721,8 @@ def benchmark_command(
         f"{polish_max_iterations} iterations and {polish_max_runs} runs, SubSteps "
         f"{region.substeps}"
     )
-    # A polish's runs are at most its runs cap less one plus one iteration's batches (2 D + 4), and
-    # at most its iterations times that.
-    per_iteration = 2 * len(parameters) + 4
-    swarm_runs = len(seeds) * size * generations
-    polish_runs = (
-        len(seeds)
-        * starts
-        * min(polish_max_runs - 1 + per_iteration, polish_max_iterations * per_iteration)
+    swarm_runs, polish_runs = run_bound(
+        len(parameters), seeds, size, generations, starts, polish_max_iterations, polish_max_runs
     )
     report(
         f"at most {swarm_runs + polish_runs} Mimic runs ({swarm_runs} in the swarms, {polish_runs} "
