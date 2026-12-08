@@ -2012,11 +2012,13 @@ def read_posterior(
     region's), the fit identity, the reducer-set identity (when given), the region file's SHA-256,
     the searched parameters (the region's), the inert coordinate's name (the spec's) and column
     (the last), and the levels (:func:`check_levels`); the summary's rows
-    (:func:`check_summary_rows`) and values (:func:`summary_of`); the draws file's SHA-256; and its
-    chain's shape: at least 2 steps of points of the searched parameters and the inert coordinate.
-    The levels a consumer needs are its own check. The values the writer computed (each row's
-    scale, range and intervals, the chain's points) are not checked again: the spec's SHA-256 fixes
-    the scales and ranges, and the sampler keeps every point in the unit box.
+    (:func:`check_summary_rows`) and values (:func:`summary_of`), each row's scale and searched
+    range against the spec's sampled coordinate (:func:`sampled_parameters`); the draws file's
+    SHA-256; and its chain's shape: at least 2 steps of points of the searched parameters and the
+    inert coordinate. The levels a consumer needs are its own check. The scales and ranges are
+    checked because they come from the model's ranges file, which the spec's SHA-256 does not
+    cover; the other values the writer computed (the intervals, the chain's points) are not checked
+    again.
 
     Raises:
         error: Naming the file and the field at fault.
@@ -2068,6 +2070,18 @@ def read_posterior(
             raise error(f"{where}: {key} {recorded!r}, not {expected!r} ({against})")
     check_summary_rows(document, where, names, inert, error)
     summary = summary_of(document, where, error)
+    for p, (row, parameter) in enumerate(
+        zip(summary.parameters, sampled_parameters(spec), strict=True)
+    ):
+        for key, recorded, expected in (
+            ("scale", row.scale, parameter.scale),
+            ("searched_range", row.bounds, tuple(map(float, parameter.range))),
+        ):
+            if recorded != expected:
+                raise error(
+                    f"{where}: summary.parameters[{p}].{key} {recorded!r}, not {expected!r} "
+                    f"(the spec's {parameter.name})"
+                )
     draws_path = directory / POSTERIOR_NPZ
     try:
         draws = draws_path.read_bytes()

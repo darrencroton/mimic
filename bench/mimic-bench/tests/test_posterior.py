@@ -2395,6 +2395,9 @@ class TestReadPosterior(BenchmarkCase):
         def one_step(document, chain):
             return chain[:1]
 
+        def other_range(document, chain):
+            document["summary"]["parameters"][0]["searched_range"] = [0.0, 1.0]
+
         def inert_flag(document, chain):
             document["summary"]["parameters"][-1]["inert"] = 1
 
@@ -2437,6 +2440,7 @@ class TestReadPosterior(BenchmarkCase):
             (draws_file, f"chain of shape (50, 8, {width - 1})", narrow),
             (draws_file, f"chain of shape (1, 8, {width})", one_step),
             (json_file, "spec.sha256: no such field", set_field("spec", value=[])),
+            (json_file, "summary.parameters[0].searched_range (0.0, 1.0)", other_range),
             (json_file, "summary.parameters rows", inert_flag),
             (
                 json_file,
