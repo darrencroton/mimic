@@ -76,7 +76,6 @@ a criterion and which has no passing record under that fit, or any failed or ear
 from __future__ import annotations
 
 import hashlib
-import json
 import math
 import operator
 from dataclasses import dataclass, field, replace
@@ -92,7 +91,7 @@ from mimic_bench.multi_emulator import EMULATORS, MultiEmulator, load_emulator
 from mimic_bench.reduction import reducer_set_identity
 from mimic_bench.statistics import StatisticError, load_mimic_helpers
 from mimic_bench.store_designs import check_set_name, stored_design
-from mimic_bench.store_files import StoreLock, _write_json
+from mimic_bench.store_files import StoreLock, _write_json, read_json_object
 from mimic_bench.training import (
     ExcludedRun,
     TrainingData,
@@ -874,10 +873,6 @@ def write_validation(result: Validation, store: Path) -> tuple[Path, bool]:
     return path, replaced
 
 
-def _refuse_constant(constant: str) -> Any:
-    raise ValueError(f"{constant} is not strict JSON")
-
-
 def _gate_record(path: Path, emulator: str, fit_identity: str) -> dict[str, Any]:
     """One record under a fit's directory as the gate reads it: its verdict ``pass`` or ``fail``,
     or :data:`NOT_JUDGED` (never marginal) for a record of one of the :data:`EARLIER_FORMATS`.
@@ -889,14 +884,10 @@ def _gate_record(path: Path, emulator: str, fit_identity: str) -> dict[str, Any]
             (its fit declares no criterion), or its verdict's status is neither ``pass`` nor
             ``fail`` or its ``marginal`` is not a JSON boolean.
     """
-    try:
-        data = path.read_bytes()
-        document = json.loads(data, parse_constant=_refuse_constant)
-    except (OSError, ValueError) as exc:
-        raise ValidationError(f"{path}: cannot be read as a validation record ({exc})") from exc
-    fit = document.get("fit_definition") if isinstance(document, dict) else None
-    verdict = document.get("verdict") if isinstance(document, dict) else None
-    version = document.get("format_version") if isinstance(document, dict) else None
+    document, data = read_json_object(path, "validation record", ValidationError, strict=True)
+    fit = document.get("fit_definition")
+    verdict = document.get("verdict")
+    version = document.get("format_version")
     if version not in (FORMAT_VERSION, *EARLIER_FORMATS):
         raise ValidationError(f"{path}: not a format {FORMAT_VERSION} validation record")
     if document.get("emulator") != emulator:

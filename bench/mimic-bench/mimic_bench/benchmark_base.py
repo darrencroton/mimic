@@ -20,6 +20,7 @@ from mimic_bench.posterior import (
     searched_summary,
 )
 from mimic_bench.provenance import sha256_bytes
+from mimic_bench.store_files import read_json_object
 from mimic_bench.training import VARIANCE_FLOOR
 
 FORMAT_VERSION = 1
@@ -209,16 +210,7 @@ def read_benchmark_file(
             field at fault.
     """
     path = Path(path)
-    try:
-        data = path.read_bytes()
-    except OSError as exc:
-        raise error(f"{path}: unreadable ({exc.strerror})") from exc
-    try:
-        document = json.loads(data.decode("utf-8"))
-    except (UnicodeDecodeError, ValueError) as exc:
-        raise error(f"{path}: not a benchmark.json ({exc})") from exc
-    if not isinstance(document, dict):
-        raise error(f"{path}: not a benchmark.json (not a JSON object)")
+    document, data = read_json_object(path, "benchmark.json", error)
     version = document.get("format_version")
     if type(version) is not int or version != BENCHMARK_FORMAT_VERSION:
         raise error(

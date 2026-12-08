@@ -768,7 +768,7 @@ class TestRefusals(ReportCase):
 
         rows = (
             ("unreadable", None, "unreadable"),
-            ("not JSON", lambda document: b"{", "not a benchmark.json"),
+            ("not JSON", lambda document: b"{", "not a readable benchmark.json"),
             ("not an object", lambda document: b"[1]", "not a JSON object"),
             *[(f"format {v!r}", stamp(v), "format_version") for v in (2, 4, "3", True)],
             ("no format", edited(lambda d: d.pop("format_version")), "format_version"),

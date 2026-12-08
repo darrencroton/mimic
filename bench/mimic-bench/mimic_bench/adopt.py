@@ -54,7 +54,7 @@ from mimic_bench.store import (
     run_round,
 )
 from mimic_bench.store_designs import stored_design
-from mimic_bench.store_files import RUNS, StoreError, StoreLock, write_atomic
+from mimic_bench.store_files import RUNS, StoreError, StoreLock, read_json_object, write_atomic
 from mimic_bench.store_inputs import (
     ADOPTED,
     INPUTS_HASH_CACHE,
@@ -155,13 +155,7 @@ def _read_reduction(path: Path) -> dict:
     Raises:
         StoreError: If it cannot be read or is not a JSON object.
     """
-    try:
-        document = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError) as exc:
-        raise StoreError(f"{path}: cannot read the reduction ({exc})") from exc
-    if not isinstance(document, dict):
-        raise StoreError(f"{path}: the reduction is not a JSON object")
-    return document
+    return read_json_object(path, "reduction", StoreError)[0]
 
 
 def adopt_command(

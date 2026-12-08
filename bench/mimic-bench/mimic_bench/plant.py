@@ -99,7 +99,7 @@ from mimic_bench.store import (
     run_round,
 )
 from mimic_bench.store_designs import store_proposed_set
-from mimic_bench.store_files import RUNS, StoreLock, write_atomic
+from mimic_bench.store_files import RUNS, StoreLock, read_json_object, write_atomic
 from mimic_bench.store_inputs import read_lineage
 from mimic_bench.training import (
     NO_RUN,
@@ -531,16 +531,12 @@ def _read_points(points_path: Path, label: str) -> PointsFile:
     """
     if POINT_LABEL.fullmatch(label) is None:
         raise PlantError(f"--point: {label!r} is not a point label (P1, P2, ...)")
+    document, data = read_json_object(points_path, "points file", PlantError)
     try:
-        data = points_path.read_bytes()
-    except OSError as exc:
-        raise PlantError(f"{exc.filename}: unreadable ({exc.strerror})") from exc
-    try:
-        document = json.loads(data.decode("utf-8"))
         point = next((p for p in document["points"] if p["label"] == label), None)
         found = (document["mapping"], _sha256(data), document["spec"]["sha256"])
         rule = (document["rule"]["path"], document["rule"]["sha256"], document["seed"])
-    except (UnicodeDecodeError, ValueError, KeyError, TypeError) as exc:
+    except (KeyError, TypeError) as exc:
         raise PlantError(f"--points: {points_path}: not a points file ({exc!r})") from exc
     if point is None:
         raise PlantError(f"--point: {label} is not a point of {points_path}")

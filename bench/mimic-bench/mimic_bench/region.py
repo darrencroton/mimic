@@ -128,7 +128,13 @@ from mimic_bench.store_designs import (
     check_set_name,
     store_proposed_design,
 )
-from mimic_bench.store_files import DESIGNS, StoreLock, StoreManifest, write_atomic
+from mimic_bench.store_files import (
+    DESIGNS,
+    StoreLock,
+    StoreManifest,
+    read_json_object,
+    write_atomic,
+)
 from mimic_bench.training import TrainingData, TrainingOptions, column_id, training_data
 from mimic_bench.validation import (
     NOT_EMULATED,
@@ -985,20 +991,14 @@ def region_change(
 
 
 def read_region(path: Path, error: type[ValueError] = RegionError) -> tuple[dict[str, Any], bytes]:
-    """A ``region.json`` document and the file's bytes, its format and fields checked
-    (:func:`_region_fields`).
+    """A ``region.json`` document and the file's bytes, its encoding (UTF-8, no byte-order mark),
+    format and fields checked (:func:`_region_fields`).
 
     Raises:
         error: If the file is unreadable or not a region record.
     """
     path = Path(path)
-    try:
-        data = path.read_bytes()
-        document = json.loads(data)
-    except (OSError, ValueError) as exc:
-        raise error(f"{path}: not a readable region record ({exc})") from exc
-    if not isinstance(document, dict):
-        raise error(f"{path}: not a region record")
+    document, data = read_json_object(path, "region record", error)
     _region_fields(document, str(path), error)
     return document, data
 
@@ -1088,11 +1088,6 @@ def read_region_directory(
     path = Path(directory) / REGION_JSON
     where = str(path)
     document, data = read_region(path, error)
-    try:
-        if data.decode("utf-8").startswith("\ufeff"):
-            raise UnicodeError("it begins with a byte-order mark")
-    except UnicodeError as exc:
-        raise error(f"{where}: not UTF-8 JSON ({exc})") from exc
     keys = ("spec.sha256", "fit_definition.identity", "reducer_set_identity", "emulator")
     recorded_spec, recorded_fit, recorded_reducer, recorded_emulator = (
         _field_at(document, key, where, error) for key in keys

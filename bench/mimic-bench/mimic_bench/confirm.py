@@ -70,7 +70,13 @@ from mimic_bench.store import (
     run_round,
 )
 from mimic_bench.store_designs import SET_NAME_PATTERN, recorded_mapping, store_proposed_set
-from mimic_bench.store_files import RUNS, StoreLock, StoreLockedError, write_atomic
+from mimic_bench.store_files import (
+    RUNS,
+    StoreLock,
+    StoreLockedError,
+    read_json_object,
+    write_atomic,
+)
 from mimic_bench.store_inputs import (
     INPUTS_HASH_CACHE,
     StoreInputs,
@@ -495,17 +501,7 @@ def _refuse_other_confirmation(path: Path, expected: Mapping[str, str]) -> None:
     """
     if not path.exists():
         return
-    try:
-        document = json.loads(read_bytes(path).decode("utf-8"))
-    except (UnicodeDecodeError, ValueError) as exc:
-        raise BenchmarkError(
-            f"{path}: exists and is not a confirmation file (not JSON: {exc})"
-        ) from exc
-    if not isinstance(document, dict):
-        raise BenchmarkError(
-            f"{path}: exists and is not a confirmation file (not a JSON object but a "
-            f"{type(document).__name__})"
-        )
+    document = read_json_object(path, "confirmation file", BenchmarkError)[0]
     runs = document.get("runs")
     recorded = runs.get("box") if isinstance(runs, dict) else None
     if not isinstance(recorded, dict):

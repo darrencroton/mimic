@@ -63,6 +63,38 @@ def _write_json(path: Path, document: Any) -> None:
     write_atomic(path, (json.dumps(document, indent=2, allow_nan=False) + "\n").encode("utf-8"))
 
 
+def _refuse_constant(constant: str) -> Any:
+    raise ValueError(f"{constant} is not strict JSON")
+
+
+def read_json_object(
+    path: Path, what: str, error: type[Exception], *, strict: bool = False
+) -> tuple[dict[str, Any], bytes]:
+    """The JSON object a UTF-8 file holds, and the bytes it was read from: the one reader of a
+    JSON document the bench wrote.
+
+    ``what`` names the document after "a" in a refusal (``"region record"``). With ``strict``, a
+    bare ``NaN``, ``Infinity`` or ``-Infinity`` is refused, as the writers refuse them.
+
+    Raises:
+        error: Naming ``path`` and ``what``, if the file cannot be read, is not UTF-8 JSON (with
+            no byte-order mark) or holds a value other than an object.
+    """
+    path = Path(path)
+    try:
+        data = path.read_bytes()
+    except OSError as exc:
+        raise error(f"{path}: not a readable {what} (unreadable: {exc.strerror})") from exc
+    try:
+        constant = _refuse_constant if strict else None
+        document = json.loads(data.decode("utf-8"), parse_constant=constant)
+    except ValueError as exc:
+        raise error(f"{path}: not a readable {what} ({exc})") from exc
+    if not isinstance(document, dict):
+        raise error(f"{path}: not a readable {what} (not a JSON object)")
+    return document, data
+
+
 # The lock.
 
 

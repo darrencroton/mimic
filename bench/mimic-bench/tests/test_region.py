@@ -1484,8 +1484,8 @@ class TestReadRegionDirectory(BenchmarkCase):
             ("ranges[1].unit [0.3] is not a pair", lambda d: d["ranges"][1].update(unit=[0.3])),
             ("spec.sha256: no such field", lambda d: d.update(spec=[])),
             ("is not a list", lambda d: d.update(searched={name: name for name in names})),
-            ("not UTF-8 JSON", lambda d: json.dumps(d).encode("utf-16")),
-            ("byte-order mark", lambda d: codecs.BOM_UTF8 + json.dumps(d).encode()),
+            ("'utf-8' codec", lambda d: json.dumps(d).encode("utf-16")),
+            ("BOM", lambda d: codecs.BOM_UTF8 + json.dumps(d).encode()),
             ("not a readable region record", lambda d: UNREADABLE),
             ("not a readable region record", lambda d: b"{"),
         )

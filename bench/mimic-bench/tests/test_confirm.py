@@ -738,9 +738,9 @@ class TestConfirm(ConfirmCase):
         good = written.read_bytes()
         runs = self.runs_logged()
         for content, fragment in (
-            (b"not json\n", "not JSON"),
-            (b"[1, 2]\n", "list"),
-            (b'"text"\n', "str"),
+            (b"not json\n", "not a readable confirmation file"),
+            (b"[1, 2]\n", "not a JSON object"),
+            (b'"text"\n', "not a JSON object"),
             (b'{"runs": []}\n', "runs.box"),
         ):
             written.write_bytes(content)

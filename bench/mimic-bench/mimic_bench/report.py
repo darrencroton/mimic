@@ -96,6 +96,7 @@ from mimic_bench.region import (
     read_region_directory,
 )
 from mimic_bench.statistics import StatisticError, load_mimic_helpers
+from mimic_bench.store_files import read_json_object
 from mimic_bench.training import input_names
 
 FORMAT_VERSION = 1
@@ -371,13 +372,7 @@ def _read(path: Path, what: str) -> bytes:
 
 
 def _read_json(path: Path, what: str) -> tuple[Record, bytes]:
-    data = _read(path, what)
-    try:
-        document = json.loads(data.decode("utf-8"))
-    except (UnicodeDecodeError, ValueError) as exc:
-        raise ReportError(f"{path}: not a readable {what} ({exc})") from exc
-    if not isinstance(document, dict):
-        raise ReportError(f"{path}: not a {what}")
+    document, data = read_json_object(path, what, ReportError)
     return Record(document, Path(path)), data
 
 

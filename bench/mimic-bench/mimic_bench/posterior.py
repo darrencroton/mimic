@@ -126,7 +126,7 @@ from mimic_bench.region import (
     searched_inputs,
     usable_columns,
 )
-from mimic_bench.store_files import write_atomic
+from mimic_bench.store_files import read_json_object, write_atomic
 from mimic_bench.training import TrainingData
 from scipy.signal import fftconvolve
 from scipy.special import log_ndtr
@@ -2057,11 +2057,7 @@ def read_posterior(
     directory = Path(directory)
     path = directory / POSTERIOR_JSON
     where = str(path)
-    try:
-        data = path.read_bytes()
-        document = json.loads(data.decode("utf-8"))
-    except (OSError, ValueError) as exc:
-        raise error(f"{where}: not a readable posterior record ({exc})") from exc
+    document, data = read_json_object(path, "posterior record", error)
     refuse_format(document, path, error)
     keys = (
         "spec.sha256",

@@ -48,6 +48,7 @@ from mimic_bench.store_files import (
     StoreManifest,
     _canonical,
     _write_json,
+    read_json_object,
     write_atomic,
 )
 
@@ -328,15 +329,12 @@ def stored_design(spec: CalibrationSpec, store: Path, set_name: str) -> SobolDes
             f"the store {store} holds no proposed set of that name ({json_path} is absent)"
         )
     _refuse_case_variant(store, set_name)
-    try:
-        record = json.loads(json_path.read_text())
-    except (OSError, UnicodeDecodeError, ValueError) as exc:
-        raise SobolDesignError(f"{json_path}: unreadable design provenance ({exc})") from exc
-    if not isinstance(record, dict) or record.get("kind") != PROPOSED:
-        found = record.get("kind") if isinstance(record, dict) else None
+    record = read_json_object(json_path, "design provenance record", SobolDesignError)[0]
+    if record.get("kind") != PROPOSED:
         raise SobolDesignError(
             f"{json_path}: set {set_name!r} is not one of the spec's sets {names}, and its "
-            f"provenance does not say kind: {PROPOSED} (found {found!r}), so it is refused"
+            f"provenance does not say kind: {PROPOSED} (found {record.get('kind')!r}), so it is "
+            "refused"
         )
     if not csv_path.is_file():
         raise SobolDesignError(f"{csv_path}: the proposed set {set_name!r} has no stored CSV")
@@ -419,15 +417,11 @@ def check_proposed_set(
     new = _keep_zero_bytes(design)
     if json_path.exists() and not csv_path.exists():
         mapping = recorded_mapping(spec.store, set_name)
-        try:
-            left_record = json.loads(json_path.read_text())
-        except (OSError, UnicodeDecodeError, ValueError) as exc:
-            raise SobolDesignError(f"{json_path}: unreadable design provenance ({exc})") from exc
-        found = left_record if isinstance(left_record, dict) else {}
+        left_record = read_json_object(json_path, "design provenance record", SobolDesignError)[0]
         differing = [
             field
             for field, wanted in (("kind", PROPOSED), ("csv_sha256", record["csv_sha256"]))
-            if found.get(field) != wanted
+            if left_record.get(field) != wanted
         ] + (["mapping"] if mapping != design.mapping else [])
         if differing:
             raise SobolDesignError(
@@ -545,13 +539,9 @@ def _refuse_other_pending_provenance(json_path: Path, provenance: Mapping[str, A
     Raises:
         SobolDesignError: Naming the file and the fields that differ, or an unreadable file.
     """
-    try:
-        recorded = json.loads(json_path.read_text())
-    except (OSError, UnicodeDecodeError, ValueError) as exc:
-        raise SobolDesignError(f"{json_path}: unreadable design provenance ({exc})") from exc
-    found = recorded if isinstance(recorded, dict) else {}
-    fields = (set(found) | set(provenance)) - set(DESIGN_IDENTITY_SKIPS)
-    differing = sorted(field for field in fields if found.get(field) != provenance.get(field))
+    recorded = read_json_object(json_path, "design provenance record", SobolDesignError)[0]
+    fields = (set(recorded) | set(provenance)) - set(DESIGN_IDENTITY_SKIPS)
+    differing = sorted(field for field in fields if recorded.get(field) != provenance.get(field))
     if differing:
         raise SobolDesignError(
             f"{json_path}: is left without its CSV and describes another design ({differing} "
@@ -618,10 +608,7 @@ def store_design(
     if not csv_path.exists() or csv_path.read_bytes() != text:
         write_atomic(csv_path, text)
     if existed:
-        try:
-            recorded = json.loads(json_path.read_text())
-        except (OSError, ValueError) as exc:
-            raise SobolDesignError(f"{json_path}: unreadable design provenance ({exc})") from exc
+        recorded = read_json_object(json_path, "design provenance record", SobolDesignError)[0]
         current = {"scipy": provenance["scipy"], "numpy": provenance["numpy"]}
         built = {"scipy": recorded.get("scipy"), "numpy": recorded.get("numpy")}
         if current != built:
