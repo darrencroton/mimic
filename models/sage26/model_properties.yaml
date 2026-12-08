@@ -265,7 +265,7 @@ galaxy_properties:
   - name: RadioModeBHaccretionMassUncapped
     type: float
     units: 1e10 Msun/h
-    description: Radio-mode black hole accretion since the previous snapshot after the Eddington and hot-gas caps but before the cap that limits the heating to the cooling (the Bondi rate times RadioModeEfficiency and the substep)
+    description: Radio-mode black hole accretion since the previous snapshot before the cap that limits the heating to the cooling; the Bondi rate times RadioModeEfficiency, Eddington-limited, times each substep, capped to the hot gas
     notes: Accumulated beside RadioModeBHaccretionMass by the same call; at least as large as it, larger wherever the heating cap binds. A diagnostic no recipe reads; the black hole grows by RadioModeBHaccretionMass only. Reset for every inherited galaxy each snapshot (init_repeat).
     output: true
     init_source: default

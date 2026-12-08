@@ -37,6 +37,6 @@ Both are required with no default; a missing key or a value outside the accepted
 
 ## Tests
 
-- `_tests/test_unit_sage26_radio_mode_heating.c`: suppression, the Eddington cap, the `Rheat` ratchet and `Heating` accumulation, the two radio-mode accretion outputs, the off and empty cases, and the `CGMrecipeOn 1` saturation and uncapped `Rheat` of the shared AGN helper.
+- `_tests/test_unit_sage26_radio_mode_heating.c`: suppression, the Eddington cap, the `Rheat` ratchet and `Heating` accumulation, the two radio-mode accretion outputs, the off and empty cases, and the `CGMrecipeOn 1` saturation of the shared AGN helper. The uncapped `Rheat` (a ratchet past `Rvir`) is tested in `../../shared/_tests/test_unit_sage_cooling_physics.c` (`test_hot_agn_rheat_ratchets_past_rvir`) and `../sage26_regime_aware_cooling/_tests/test_unit_sage26_regime_aware_cooling.c` (`test_residual_cgm_cooling_has_no_agn`).
 - `_tests/test_integration_sage26_radio_mode_heating.py`: the module in a full run behind a pipeline that supplies gas, with a clean run, finiteness and range checks on the output and checks that `AGNrecipe 0` heats nothing and that `RadioModeEfficiency` changes `Heating` and `BlackHoleMass`.
 - The `AGNrecipe` refusals are covered at package level by `../_tests/test_unit_sage26_parameter_refusals.c`.

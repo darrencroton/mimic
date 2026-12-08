@@ -518,9 +518,9 @@ int test_streams_none_without_halo_mass(void) {
  *
  * Expected: tcool = float(float(Rvir) / float(Vvir) * UnitTime_in_s / 3.155e16) and
  * tff = float(sqrt(2) * that time * UnitTime_in_s / 3.155e16), the Gyr/h conversion written inline
- * with SEC_PER_GIGAYEAR as a literal; the earlier mass-rate conversion
- * (* 1e10 / Hubble_h * 3.155e16 / UnitTime_in_s) gives a different value. The budget's locals keep
- * the code-unit tcool for the physics.
+ * with SEC_PER_GIGAYEAR as a literal; a mass-rate factor (* 1e10 / Hubble_h * 3.155e16 /
+ * UnitTime_in_s) gives a different value. The budget's locals keep the code-unit tcool for the
+ * physics.
  */
 int test_hot_budget_times_in_gyr_per_h(void) {
   struct Halo halo;
