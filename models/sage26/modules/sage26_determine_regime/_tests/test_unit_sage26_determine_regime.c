@@ -325,7 +325,7 @@ int test_mvir_nan_requests_deviate(void) {
 int test_ratio_above_at_below(void) {
   /* Mshock = 6e11 * h / 1e10: 43.8 at h 0.73 and exactly 30 at h 0.5. The exact_tie row has the
    * ratio exactly 1 (Mvir 30), x exactly 0 and hot_fraction exactly 0.5: the tie u == hot_fraction
-   * that no rand() value reaches */
+   * that no halo_uniform value reaches */
   static const struct {
     float mvir;
     double hubble_h;
