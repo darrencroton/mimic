@@ -62,6 +62,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import mimic_bench.cli as cli  # noqa: E402
+import mimic_bench.region as region_module  # noqa: E402
 import mimic_bench.sensitivity as sensitivity  # noqa: E402
 from common import assert_approx, save_fixture_emulator  # noqa: E402
 from fixtures import (  # noqa: E402
@@ -607,7 +608,10 @@ FUNCTIONS = {
 
 class CommandCase(HandStoreCase):
     """test_training's repository and spec (SubSteps in [10, 50]), its template given ``SubSteps:
-    20``, and an emulator of :data:`FUNCTIONS` saved in its store."""
+    20``, and an emulator of :data:`FUNCTIONS` saved in its store. The emulator is fitted to
+    analytic functions, so no stored run gives its training data: the training identity its
+    recorded set gives now is simulated as ``self.current_training``, the recorded one unless a
+    test changes it."""
 
     def setUp(self):
         super().setUp()
@@ -615,6 +619,14 @@ class CommandCase(HandStoreCase):
         self.template.write_text(self.template.read_text() + "SubSteps: 20\n")
         self.spec = load_calibration_spec(self.spec_path, self.root)
         self.emulator = save_fixture_emulator(self.spec, FUNCTIONS)
+        self.current_training = "1" * 64  # what save_fixture_emulator records
+        patcher = mock.patch.object(
+            region_module,
+            "training_data",
+            side_effect=lambda *_, **__: SimpleNamespace(identity=self.current_training, runs=()),
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
 
     def main(self, *arguments, spec_path=None):
         stdout, stderr = io.StringIO(), io.StringIO()
@@ -790,6 +802,16 @@ class TestSensitivityRefusals(CommandCase):
         self.assertEqual(status, 1, err)
         self.assertIn(f"emulator {self.emulator}", err)
         self.assertIn("reducer set", err)
+        self.assertFalse(list((self.store / EMULATORS / self.emulator).glob("sensitivity-*")))
+
+    def test_known_bad_a_stale_emulator(self):
+        """Its training set now gives another training identity (a template edit, simulated): it
+        is refused, naming the emulator and both identities, and nothing is written."""
+        self.current_training = "2" * 64
+        status, _, err = self.main("--emulator", self.emulator)
+        self.assertEqual(status, 1, err)
+        for named in (f"emulator {self.emulator}", "2" * 64, "1" * 64):
+            self.assertIn(named, err)
         self.assertFalse(list((self.store / EMULATORS / self.emulator).glob("sensitivity-*")))
 
     def test_known_bad_other_refusals(self):

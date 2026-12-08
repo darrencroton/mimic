@@ -785,9 +785,14 @@ def sensitivity_command(
         CalibrationSpecError, MetadataError, ExtensionError: If the spec is refused.
         EmulatorError: If the emulator is unknown or fails verification.
         SensitivityError: If the settings, the SubSteps value or the emulator are refused.
-        TrainingError: If the spec's store does not exist.
+        RegionError: If the emulator is stale: its training sets now give another training
+            identity than its recorded one (:func:`mimic_bench.region.emulator_training`).
+        TrainingError, SobolDesignError: If the spec's store does not exist, or the emulator's
+            training sets cannot be read.
         StoreLockedError: If the store is locked.
     """
+    from mimic_bench.region import emulator_training  # here, so no import loop
+
     SensitivitySettings(n=n, draws=draws, seed=seed)  # refuse bad settings before any reading
     spec = load_calibration_spec(Path(spec_path), Path(repo_root))
     store = spec.store
@@ -796,7 +801,7 @@ def sensitivity_command(
     infos = statistic_infos(spec)
     with StoreLock(store):
         emulator = load_emulator(store, emulator_id)
-        check_emulator(spec, emulator)
+        emulator_training(spec, store, emulator)
         for line in recorded_verdicts(store, emulator_id):
             report(f"validation: {line}")
         value, conditioned = resolve_substeps(spec, emulator, substeps)
