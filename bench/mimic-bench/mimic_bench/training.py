@@ -747,10 +747,6 @@ def code_sha256(spec: CalibrationSpec, statistics: Sequence[Statistic]) -> dict[
     (what the training identity hashes as its code; a score of a run rests on the same files). No
     code file is read.
     """
-    return _code_sha256(spec, statistics)
-
-
-def _code_sha256(spec: CalibrationSpec, statistics: Sequence[Statistic]) -> dict[str, str]:
     digests = code_digests(TRAINING)
     digests.update(_transform_extension_hashes(spec, statistics))
     return digests
@@ -939,7 +935,7 @@ def training_data(
             (float(fraction), *_count_range(count[:, index]))
             for index, fraction in enumerate(finite)
         )
-    code = _code_sha256(spec, statistics)
+    code = code_sha256(spec, statistics)
     identity = training_identity(reducer_identity, code, data_sha256(X, Y, V, selected), options)
     return TrainingData(
         sets=sets,
