@@ -583,7 +583,7 @@ galaxy_properties:
     type: float
     units: 1e10 Msun/h
     description: Gas mass in the circumgalactic medium (CGM), the hot-phase reservoir of CGM-regime halos
-    notes: Filled only with CGMrecipeOn 1 (the run files' value); with CGMrecipeOn 0 nothing adds to it and it stays 0. The central's migration in sage26_prepare_infall_budget, infall, stripping, reincorporation, the supernova commits (ordinary, burst and feedback-free-burst), the quasar wind and disruption deposit into or take from it by Regime, and sage26_regime_aware_cooling cools it, with no radio-mode accretion from it. A merger in sage26_resolve_mergers_and_disruption moves the satellite's CGMgas and MetalsCGMgas to the target whatever either galaxy's Regime
+    notes: Filled only with CGMrecipeOn 1 (the run files' value); with CGMrecipeOn 0 nothing adds to it and it stays 0. The central's migration in sage26_prepare_infall_budget, infall, stripping, reincorporation, the supernova commits (ordinary, burst and feedback-free-burst), the quasar wind and disruption deposit into or take from it by Regime, and sage26_regime_aware_cooling cools it, with no radio-mode accretion from it. A merger in sage26_resolve_mergers_and_disruption sends the satellite's HotGas and CGMgas, with their metals, to the target's CGMgas and MetalsCGMgas when the target's Regime is 0, and to its hot pair otherwise; with CGMrecipeOn 0 it adds CGM to CGM, both 0
     output: true
     init_source: default
     init_value: 0.0
@@ -1343,7 +1343,7 @@ galaxy_properties:
     type: float
     units: Mpc/h
     description: Half-mass radius of the merger-built (classical) bulge, 0 for a galaxy with no bulge mass
-    notes: With BulgeSizeOn 3 (SAGE26's default and the run files' value) a major merger, and a minor merger onto a target that was spheroid-dominated before the addition, store the energy-conservation remnant radius of the post-burst target and the satellite (sage26_resolve_mergers_and_disruption through shared/sage_merger_physics.h). get_bulge_radius (shared/sage_bulge_size_physics.h) zeroes it when MergerBulgeMass is exactly 0 and gives a positive MergerBulgeMass with a non-positive radius the Shen et al. (2003) fallback. With BulgeSizeOn 0 every get_bulge_radius zeroes it
+    notes: With BulgeSizeOn 3 (SAGE26's default and the run files' value) a major merger, and a minor merger onto a target that was spheroid-dominated before the addition, store the energy-conservation remnant radius of the two progenitors before the addition, from the target's stored BulgeRadius and DiskScaleRadius and the satellite's (sage26_resolve_mergers_and_disruption through shared/sage_merger_physics.h). get_bulge_radius (shared/sage_bulge_size_physics.h) zeroes it when MergerBulgeMass is exactly 0 and gives a positive MergerBulgeMass with a non-positive radius the Shen et al. (2003) fallback. With BulgeSizeOn 0 every get_bulge_radius zeroes it
     output: true
     init_source: default
     init_value: 0.0

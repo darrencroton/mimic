@@ -123,7 +123,7 @@ Every key below is required by each module that reads it, with no default: a mis
 
 ## Output Contract
 
-A run writes 73 properties per galaxy: the 53 `output: true` properties of [`model_properties.yaml`](model_properties.yaml) and 20 core and simulation halo properties (the run's `metadata/output_schema.json` lists them with their units).
+A run writes 75 properties per galaxy: the 55 `output: true` properties of [`model_properties.yaml`](model_properties.yaml) and 20 core and simulation halo properties (the run's `metadata/output_schema.json` lists them with their units).
 
 Property names and storage types follow SAGE26's own output datasets wherever a counterpart exists, so analysis written for SAGE26 output needs little adaptation. SAGE26's identity encodings (`GalaxyIndex`, `CentralGalaxyIndex`) are replaced by Mimic's `UniqueGalaxyID` and `UniqueCentralGalaxyID`; its forest-local numbering (`SAGEHaloIndex`, `SAGETreeIndex`), the merger fields it back-patches into a galaxy's earlier record (`mergeType`, `mergeIntoID`, `mergeIntoSnapNum`) and `g_max` have no counterpart. Where SAGE26's own label for a value's unit is wrong (`SfrDiskZ` and `SfrBulgeZ` are dimensionless metallicities; `mdot_cool` and `mdot_stream` are in Msun/yr), the property's metadata states the true unit and meaning.
 
