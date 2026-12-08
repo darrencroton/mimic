@@ -1657,7 +1657,7 @@ def _sample_posterior(posterior_module, emulator, training, fit, result, setting
     prior = posterior_module.prior_region(emulator, training, fit, result)
     walkers = settings.walkers_for(prior.dimension)
     starts = posterior_module.choose_starts(prior, result, walkers, settings.seed)
-    chain = posterior_module.stretch_sampler(
+    chain = posterior_module.ensemble_sampler(
         posterior_module.LogPosterior(prior), starts.unit, walkers, settings.seed, settings, report
     )
     draws = posterior_module.Draws(

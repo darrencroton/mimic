@@ -33,14 +33,14 @@ region's value, so the draws can reach searched coordinates outside the region's
 bounding box (:data:`REACH_NOTE`). The likelihood and the prior share one emulator prediction per
 point (:class:`LogPosterior`).
 
-Sampler (:func:`stretch_sampler`). The affine-invariant ensemble sampler with the stretch move
-(Goodman and Weare 2010, scale :data:`STRETCH_SCALE`), the walkers updated in two halves, each
-moved against the other, in the unit cube of the sampled coordinates. The starts
+Sampler (:func:`ensemble_sampler`). An ensemble sampler with the differential-evolution move (ter
+Braak 2006; :data:`MOVE`), the walkers updated in two halves, each moved along the difference of
+two walkers of the other, in the unit cube of the sampled coordinates. The starts
 (:func:`choose_starts`) take their searched coordinates from distinct points of the region's sample
 and their inert coordinate from a uniform draw, redrawn up to :data:`INERT_START_TRIES` times while
 the start has no posterior density, then the region's value. A posterior where fewer than half the
-starts keep a drawn inert value is refused: the stretch move moves walkers only along lines between
-walkers, and starts that share one inert value would never leave it.
+starts keep a drawn inert value is refused: the move proposes along differences between walkers,
+and starts that share one inert value would leave it only by the move's small added noise.
 
 The chain runs in chunks of :data:`CHUNK_STEPS` steps and is checked for convergence at
 geometrically spaced chunk ends (:data:`CHECK_FACTOR`) until every sampled coordinate converges and
@@ -88,7 +88,7 @@ the spec and the fit definition and rebuilds the summary it records (:func:`summ
 Usage:
     prior = prior_region(emulator, training, fit, result)
     starts = choose_starts(prior, result, n_walkers, seed)
-    chain = stretch_sampler(LogPosterior(prior), starts.unit, n_walkers, seed)
+    chain = ensemble_sampler(LogPosterior(prior), starts.unit, n_walkers, seed)
     draws = Draws(chain.chain, sampled_parameters(spec), result.ranges, inert=True)
     summary = summarise(draws, DEFAULT_LEVELS)
     classify(summary, 0.70, 0.5)
@@ -144,8 +144,21 @@ FORMAT_REMEDY = (
 POSTERIOR_JSON = "posterior.json"
 POSTERIOR_NPZ = "posterior-draws.npz"
 
-STRETCH_SCALE = 2.0
-"""The stretch move's scale ``a`` (Goodman and Weare 2010)."""
+MOVE = "differential_evolution"
+"""The sampler's move, recorded in ``settings.move``. A posterior written before it records
+``settings.stretch_scale`` instead (the stretch move of Goodman and Weare 2010, scale 2); every
+reader still reads it."""
+
+DE_SCALE = 2.38
+"""The differential-evolution move's ``gamma`` is ``DE_SCALE / sqrt(2 D)`` for ``D`` sampled
+coordinates (ter Braak 2006)."""
+
+DE_JITTER = 1e-2
+"""The relative sd of the Gaussian jitter of each proposal's ``gamma``."""
+
+DE_NOISE = 1e-5
+"""The sd, in unit coordinates, of the Gaussian added to each proposal, so the walkers' differences
+need not span every direction."""
 
 WALKERS_PER_DIMENSION = 4
 """The default walkers per sampled coordinate (the searched parameters and the inert one)."""
@@ -748,16 +761,16 @@ class SamplerSettings:
         """Refuse settings out of range for ``dimension`` sampled coordinates.
 
         Raises:
-            PosteriorError: For a walker count below twice the sampled coordinates, a target,
+            PosteriorError: For a walker count below twice the sampled coordinates or 4, a target,
                 minimum, step limit or chunk below 1, a burn-in fraction outside [0, 1) or a seed
                 outside [0, 2**32 - 1].
         """
         walkers = self.walkers_for(dimension)
-        if _not_int(walkers) or walkers < 2 * dimension:
+        if _not_int(walkers) or walkers < max(2 * dimension, 4):
             raise PosteriorError(
                 f"--walkers must be an integer of at least twice the {dimension} sampled "
                 f"coordinate(s) ({2 * dimension}: the searched parameters and the inert "
-                f"coordinate), found {walkers!r}"
+                f"coordinate) and at least 4 (two in each half), found {walkers!r}"
             )
         for label, value in (
             ("--ess", self.ess),
@@ -799,7 +812,10 @@ class SamplerSettings:
             "min_chain_taus": MIN_CHAIN_TAUS,
             "rhat_max": RHAT_MAX,
             "max_stored_steps": MAX_STORED_STEPS,
-            "stretch_scale": STRETCH_SCALE,
+            "move": MOVE,
+            "de_scale": DE_SCALE,
+            "de_jitter": DE_JITTER,
+            "de_noise": DE_NOISE,
             "window_c": WINDOW_C,
         }
 
@@ -810,7 +826,7 @@ def _not_int(value: Any) -> bool:
 
 @dataclass(frozen=True)
 class Chain:
-    """What :func:`stretch_sampler` returns.
+    """What :func:`ensemble_sampler` returns.
 
     Attributes:
         chain: The retained steps, shape (steps, walkers, parameters), unit coordinates.
@@ -886,7 +902,7 @@ def progress_line(
     )
 
 
-def stretch_sampler(
+def ensemble_sampler(
     log_prob: Callable[[np.ndarray], np.ndarray],
     start: Any,
     n_walkers: int | None = None,
@@ -894,15 +910,18 @@ def stretch_sampler(
     settings: SamplerSettings | None = None,
     report: Callable[[str], None] | None = None,
 ) -> Chain:
-    """Sample ``log_prob`` with the affine-invariant stretch move until every coordinate has
+    """Sample ``log_prob`` with the differential-evolution move until every coordinate has
     converged and the retained draws reach ``settings.min_draws``, or ``settings.max_steps`` steps
     are taken (see the module docstring). Each check analyses the retained steps in place, a view
     of the chain, never a copy of it, and, with ``report``, prints one progress line.
 
-    Each step moves the first half of the walkers, each against a walker of the second half drawn
-    uniformly, by ``Y = X_j + z (X_k - X_j)`` with ``z`` drawn from ``g(z) ~ 1 / sqrt(z)`` on [1/a,
-    a], accepted with probability ``min(1, z^(D-1) p(Y) / p(X_k))``; then the second half against
-    the first, updated.
+    Each step moves the first half of the walkers, each by ``Y = X_k + gamma (X_i - X_j) + e``
+    with ``X_i`` and ``X_j`` two distinct walkers of the second half drawn uniformly, ``gamma`` =
+    :data:`DE_SCALE` / sqrt(2 D) times ``1 + DE_JITTER N(0, 1)`` and ``e`` Gaussian of sd
+    :data:`DE_NOISE` in each coordinate, accepted with probability ``min(1, p(Y) / p(X_k))`` (the
+    proposal is symmetric: the pair (j, i) proposes the way back); then the second half against the
+    first, updated. A half never proposes from its own walkers, so each half's update leaves the
+    posterior invariant given the other's.
 
     Args:
         log_prob: The log posterior, vectorised: points of shape (n, D) to values of shape (n,).
@@ -933,7 +952,7 @@ def stretch_sampler(
             f"{int(np.sum(~np.isfinite(current)))} start(s) have no posterior density"
         )
     halves = (np.arange(walkers // 2), np.arange(walkers // 2, walkers))
-    a = STRETCH_SCALE
+    gamma = DE_SCALE / math.sqrt(2.0 * dimension)
     # The chain and its log posterior, in buffers allocated for the first check and grown
     # geometrically (to at least twice their size, or the next check's steps, never beyond the
     # step limit) when full: memory follows the steps run, a buffer is copied only when it grows,
@@ -952,13 +971,15 @@ def stretch_sampler(
             log_values = _grown(log_values, capacity, steps)
         for step in range(steps, steps + length):
             for moving, partners in (halves, halves[::-1]):
-                z = ((a - 1.0) * rng.random(moving.size) + 1.0) ** 2 / a
-                partner = position[partners[rng.integers(partners.size, size=moving.size)]]
-                proposal = partner + z[:, None] * (position[moving] - partner)
+                n = moving.size
+                i = rng.integers(partners.size, size=n)
+                j = (i + 1 + rng.integers(partners.size - 1, size=n)) % partners.size
+                scale = gamma * (1.0 + DE_JITTER * rng.standard_normal(n))
+                difference = position[partners[i]] - position[partners[j]]
+                proposal = position[moving] + scale[:, None] * difference
+                proposal += DE_NOISE * rng.standard_normal((n, dimension))
                 new = np.asarray(log_prob(proposal), dtype=np.float64)
-                with np.errstate(invalid="ignore"):
-                    ratio = (dimension - 1) * np.log(z) + new - current[moving]
-                accept = np.log(rng.random(moving.size)) < ratio
+                accept = np.log(rng.random(n)) < new - current[moving]
                 position[moving[accept]] = proposal[accept]
                 current[moving[accept]] = new[accept]
                 accepted += int(accept.sum())
@@ -1120,9 +1141,9 @@ def choose_starts(region: PriorRegion, result: Region, n_walkers: int, seed: int
         raise PosteriorError(
             f"only {kept} of the {n_walkers} walkers' starts keep a drawn inert coordinate "
             f"({starts.fell_back} fell back to the region's value {result.inert:g} after "
-            f"{1 + INERT_START_TRIES} draws each), fewer than half: the stretch move moves "
-            "walkers only along lines between walkers, so starts sharing one inert value would "
-            "never leave it. The posterior density is finite over little of the inert "
+            f"{1 + INERT_START_TRIES} draws each), fewer than half: the move proposes along "
+            "differences between walkers, so starts sharing one inert value would barely leave "
+            "it. The posterior density is finite over little of the inert "
             "coordinate's range, so the emulator responds to an input no run file carries: "
             "check it (sensitivity) and refit it (emulate) before computing a new region with "
             "--posterior"
