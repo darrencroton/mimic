@@ -35,12 +35,22 @@
 
 #include "hdf5_internal.h"
 
+/* HDF5 array types of the per-snapshot galaxy properties, one per base type in use (float,
+ * double). The generated hdf5_field_definitions.inc creates and stores them in
+ * calc_hdf5_props(); every output file's tables are made from the stored field types after
+ * it returns, so free_hdf5_ids() closes them at output teardown. Empty in a build that declares
+ * no per-snapshot property. */
+#define HDF5_SNAPSHOT_ARRAY_TID_CAPACITY 2
+static hid_t hdf5_snapshot_array_tids[HDF5_SNAPSHOT_ARRAY_TID_CAPACITY];
+static int hdf5_snapshot_array_tid_count = 0;
+
 /**
  * @brief   Set up the HDF5 table structure (field names, types, offsets) from generated metadata.
  *
  * Driven by hdf5_field_count.inc (sets HDF5_n_props) and hdf5_field_definitions.inc
- * (populates HDF5_dst_offsets/sizes/field_names/field_types). Called once per run
- * before any file is opened.
+ * (populates HDF5_dst_offsets/sizes/field_names/field_types, and creates the HDF5 array
+ * types of any per-snapshot galaxy properties). Called once per run before any file is
+ * opened.
  */
 void calc_hdf5_props(void) {
   struct HaloOutput galout;
@@ -73,12 +83,13 @@ void calc_hdf5_props(void) {
  * @param   selection   Requested output snapshots this file carries.
  *
  * Creates the file, one Snap{NNN} group per selection entry, and an empty
- * HDF5 table ("Galaxies") in each group. chunk_size=1000 (≈140 KB per chunk for
- * HaloOutput) is a tuning constant; compression is controlled at runtime via
- * MimicConfig.HDF5CompressionLevel (0 = off).
+ * HDF5 table ("Galaxies") in each group. chunk_size=1000 records (1000 *
+ * sizeof(struct HaloOutput) bytes per chunk) is a tuning constant; compression is controlled
+ * at runtime via MimicConfig.HDF5CompressionLevel (0 = off).
  */
 void prep_hdf5_file(char *fname, struct OutputSnapshotSelection selection) {
-  /* 1000 records ≈ 140 KB per chunk: sweet spot for sequential write throughput vs. overhead. */
+  /* 1000 records, 1000 * sizeof(struct HaloOutput) bytes per chunk: sweet spot for
+   * sequential write throughput vs. overhead. */
   hsize_t chunk_size = 1000;
   int *fill_data = NULL;
   hid_t file_id, snap_group_id;
@@ -411,6 +422,11 @@ void save_halos_hdf5(int filenr, int tree, struct HaloInputView view,
 }
 
 void free_hdf5_ids(void) {
+  for (int k = 0; k < hdf5_snapshot_array_tid_count; k++) {
+    H5Tclose(hdf5_snapshot_array_tids[k]);
+  }
+  hdf5_snapshot_array_tid_count = 0;
+
   myfree(HDF5_field_types);
   myfree(HDF5_field_names);
   myfree(HDF5_dst_sizes);

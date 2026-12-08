@@ -22,7 +22,7 @@ import json
 import os
 import sys
 from pathlib import Path
-from typing import List, Tuple
+from typing import List, Optional, Tuple
 
 from discovery import (
     REPO_ROOT,
@@ -32,15 +32,20 @@ from discovery import (
     module_metadata_files,
     parameter_unit_files,
     rel,
+    simulation_root,
     standalone_module_files,
 )
+from snapshot_arrays import SnapshotArrayLength, resolve_for_build, update_source_hash
 
 # ==============================================================================
 # PATHS
 # ==============================================================================
 
-# Property YAML inputs
+# Property YAML inputs. Production generation only: the test-fixture property files a
+# test build adds are not hashed here, so run these checks without TEST_BUILD.
 PROPERTY_YAML_FILES = halo_property_files() + model_property_files() + parameter_unit_files()
+# The galaxy property files among them, which decide whether the build is per-snapshot.
+GALAXY_PROPERTY_YAML_FILES = model_property_files()
 
 # Property-generated files to check
 PROPERTY_GENERATED_FILES = [
@@ -75,8 +80,23 @@ MODULE_GENERATED_FILES = [MODULE_EVENT_CONTRACTS_H, MODULE_RATE_CONTRACTS_H]
 # ==============================================================================
 
 
-def compute_property_yaml_hash() -> str:
-    """Compute MD5 hash of property-generation inputs (same logic as generator)."""
+def property_snapshot_array() -> Optional[SnapshotArrayLength]:
+    """Return the per-snapshot length of the hashed galaxy files, or None when none is declared.
+
+    Raises:
+        ValueError: A per-snapshot property is declared and the selected
+            simulation's snapshot list is missing, empty or too long.
+    """
+    return resolve_for_build(GALAXY_PROPERTY_YAML_FILES, simulation_root())
+
+
+def compute_property_yaml_hash(snapshot_array: Optional[SnapshotArrayLength] = None) -> str:
+    """Compute MD5 hash of property-generation inputs (same logic as generator).
+
+    Args:
+        snapshot_array: The resolved per-snapshot length, from
+            property_snapshot_array(); None adds no per-snapshot term.
+    """
     md5 = hashlib.md5()
 
     generator_path = REPO_ROOT / "scripts" / "generate_properties.py"
@@ -93,6 +113,7 @@ def compute_property_yaml_hash() -> str:
             md5.update(rel(yaml_file).encode("utf-8"))
             md5.update(f.read())
 
+    update_source_hash(md5, snapshot_array)
     return md5.hexdigest()
 
 
@@ -334,9 +355,14 @@ def main():
 
     # Check 4: Property hash consistency
     print("[4/6] Checking property metadata hash consistency...")
+    try:
+        property_hash = compute_property_yaml_hash(property_snapshot_array())
+    except ValueError as exc:
+        print(f"✗ ERROR: {exc}")
+        property_hash = ""
     if check_hashes(
         PROPERTY_GENERATED_FILES,
-        compute_property_yaml_hash(),
+        property_hash,
         "property metadata",
     ):
         print("✓ Property-generated files match current property metadata")
