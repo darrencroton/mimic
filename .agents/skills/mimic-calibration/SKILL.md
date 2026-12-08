@@ -1,6 +1,6 @@
 ---
 name: mimic-calibration
-description: Planning and judging a calibration of a Mimic model against observations with the bench (bench/mimic-bench/, mimic-bench.py). Load when a task asks which parameters or prescriptions drive a statistic, which parameter values agree with observations, what a fit implies for an unfitted population, whether fixing one statistic breaks others, whether a new module or a model variant can match a target, or when it mentions a calibration spec, a fit or check definition, sigma_disc, an emulator and its validation, a region or posterior, a wave, a benchmark parameter set, a planted-truth control, rescore, compare, predict, how many runs a calibration costs, or a rare population (say massive quiescent galaxies at high redshift) as a calibration target.
+description: Planning and judging a calibration of a Mimic model against observations with the bench (bench/mimic-bench/, mimic-bench.py). Load when a task asks which parameters or prescriptions drive a statistic, which parameter values agree with observations, what a fit implies for an unfitted population, whether fixing one statistic breaks others, whether a new module or a model variant can match a target, or how many runs a calibration costs; or, when planning or interpreting a calibration with the bench, mentions a calibration spec, a fit or check definition, sigma_disc, an emulator and its validation, a region or posterior, a wave, a benchmark parameter set, a planted-truth control, rescore, compare, predict, or a rare population as a calibration target. Not for changing the bench's code, timing Mimic, or comparing a run with SAGE.
 ---
 
 # Mimic Calibration
@@ -14,92 +14,92 @@ Use for: planning a calibration or a campaign of them, its cost and size, judgin
 Do NOT use for:
 - Building the model, module or variant a calibration tests — see the `mimic-modules` skill.
 - Running `./mimic` by hand or reading one run's output — see the `mimic-run-and-operate` skill.
-- Changing the bench's own code — see the Developer Guide's [The Bench](../../../docs/DEVELOPER-GUIDE.md#the-bench) and `mimic-validation-and-qa` (`make tests-bench`).
+- Changing the bench's own code — see the Developer Guide's [The Bench](../../../docs/DEVELOPER-GUIDE.md#the-bench).
 - The evidence bar for a claim in general — see the `mimic-scientific-method` skill.
 
 ## First actions
 
 1. Read the manual's [What it answers](../../../bench/mimic-bench/README.md#what-it-answers) and [A calibration, start to finish](../../../bench/mimic-bench/README.md#a-calibration-start-to-finish). The walk-through is the order of work; this skill gives the decisions along it.
-2. Write the question as one of the five answers, and write its negative answer ("no values in these ranges match the anchors and the target at this box") before anything runs.
+2. Write the question as one of the five answers, its negative answer worded by what will be searched (*Reporting*), and the thresholds that will decide it, before anything runs.
 3. Check *Limits* below against your model and simulation.
-4. Plan a pilot set (*Sizing*): it gives the time per run and the object counts the plan rests on.
+4. Plan the pilot (*Sizing*): it settles the box and gives the time per run.
 
 ## What the bench answers, and what is yours
 
-Attribution is `sensitivity`, consistency `region --posterior`, consequence `predict`, the benchmark `benchmark` with `check` and `confirm`, comparison `compare`. Sensitivity, the region, the posterior and the prediction describe the **emulator**; only the benchmark, the check, the confirmation and `predict --confirm` rest on **real runs**, and a claim about the model needs one of those behind it. Sensitivity is computed over the whole searched box, not inside the region: a parameter that moves a statistic only where the anchors exclude still ranks high, so read it beside the region's ranges.
+A claim about the model needs a real run behind it; the manual says which answers rest on real runs and which on the emulator. Sensitivity's total index includes interactions, over the whole searched box, at one SubSteps value: a parameter that moves a statistic only where the anchors exclude still ranks high, so read it beside the region's ranges.
 
-The bench judges no physics and builds no model. The campaign owns the model or variants, any table not yet under `observations/`, any statistic the built-in kinds and `select` cannot express, the list of structures to try, the discrepancies and validation thresholds (fixed before the result they decide), and the verdict's wording, including what "cannot match" means.
+The bench judges no physics; the campaign owns the model or variants, any table not yet under `observations/`, any statistic the built-in kinds and `select` cannot express, the list of structures to try, the discrepancies and thresholds (fixed before the result they decide), and the verdict's wording.
 
 ## Turning a question into a calibration
 
-**Freeze the spec early; fits are cheap.** Statistics, selections, snapshots and targets live in the spec, and changing them costs runs: each run writes the union of the statistics' snapshots, so a new snapshot re-keys every run; any other statistic change re-reduces runs whose output was kept (`run --keep`) and re-runs the rest; a table target's conversion sets the bin edges the reduction hashes; and `report` refuses outputs made under other spec bytes. So declare every statistic the campaign may want before paying for the design: the anchors, the new target, statistics you only want predicted (no target: still emulated, so `sensitivity` and `predict` cover them), and independent checks (`held_back: true`, which no fit may use). Add design sets only at the end of `design.sets`: a set's seed is the design seed plus its position. A fit definition costs no run: edit it and recompute the region.
+**Declare every statistic before paying for the design** ([The calibration spec](../../../bench/mimic-bench/README.md#the-calibration-spec) says why), including those you only want predicted (no target) and the independent checks (`held_back: true`).
 
-**Fits express the question.** Anchors in one fit; anchors plus the new target in a second. `rescore` asks the benchmark's question of the second fit over the stored runs, a free first look; `compare` sets the two regions side by side (the same `--n` and `--seed` pair their volumes). A target known only as a bound is a limit (`sense`). Each fit needs its own validation of the emulator, at no run cost.
+**The cut forgives one column.** A point is non-implausible, and a real run `consistent`, when its *second*-largest implausibility is under the cut. A one-column target, a one-bin rare population above all, can be the forgiven miss: fit B's region can equal fit A's and its best run read consistent while the target is missed. Give a target that matters at least two columns (two bins or two snapshots) where the observation allows, and in any case judge the target's own residual on the real run (the benchmark's `score_breakdown` per statistic; the consistency record's largest implausibility and its column) against a threshold written beforehand.
 
-**One calibration per structure.** A switch, module set or pipeline is fixed for a spec; each variant is its own spec, design and calibration. Read the limits under [compare](../../../bench/mimic-bench/README.md#compare) before paying for a second side.
+**Fits express the question.** Anchors in fit A; anchors plus the target in fit B. `rescore` asks the benchmark's question of B over the stored runs, a free first look; `compare` sets the regions side by side (the same `--n` and `--seed` pair their volumes); a target known only as a bound is a limit (`sense`).
 
-- **Attribute and repair** (which prescription drives a rare population, and does fixing it hurt others): `sensitivity` names the driver; a parameter with a large total index on the target and small ones on the anchors is the candidate to isolate. Regions under both fits show what the target costs the anchors; `benchmark` under the second fit and `check` on its best run test that on real runs against held-back statistics. Write down beforehand what "a weak effect elsewhere" will mean (for example: the checks still pass and the anchors' region keeps most of its volume).
-- **A new module, and what follows**: X without a target, the low-redshift fit as anchors, `predict` over the anchors' posterior, `--confirm` for real runs. A new module is a new structure: its own calibration and planted control.
-- **Several designs, which works**: one calibration per design against the same anchors. An empty region and a benchmark's `best attainable, outside the region` are the evidence that a design cannot match, within its ranges, box and discrepancy.
+**One emulator, two fits.** Each column's variance scale is calibrated on one set, by default the last training set. If that is a wave inside B's region, the emulator can be over-confident outside it, where A's larger region and the whole-box sensitivity are read. Calibrate on the whole-box design (`--calibrate-set`) or fit one emulator per fit, and validate each fit on a hold-out covering its own region (for A, the original validation set).
+
+**One calibration per structure.** A switch, module set or pipeline is fixed for a spec; each variant is its own spec, design and calibration, compared within the limits under [compare](../../../bench/mimic-bench/README.md#compare). A new module is not a new structure when its strength is a searched parameter whose range includes "off": one calibration covers with and without.
+
+- **Attribute and repair**: a high total index on the target and low ones on the anchors only shortlists; the report's sensitivity summary groups parameters by the modules that declare them, the prescription-level reading. Isolation is its own test, which the all-parameter benchmark does not give: a second spec holding every other parameter with `{name, searched: false}` whose region under fit B is the answer. For damage elsewhere, compare A's and B's regions and `check` B's best run on the held-back statistics, against a "weak effect" written down beforehand.
+- **A new module, and what follows**: X without a target, the low-redshift fit as anchors, `predict` over the anchors' posterior, `--confirm` for real runs.
+- **Several designs, which works**: one calibration per design against the same anchors; word a negative as *Reporting* says.
 
 ## Decision points
 
-A negative answer is a result: record it and word it. Only the rows marked **Stop** mean the instrument cannot yet answer. How to read each output: [Reading the outputs, and what things cost](../../../bench/mimic-bench/README.md#reading-the-outputs-and-what-things-cost).
+A negative answer is a result: record it and word it. Only rows marked **Stop** mean the instrument cannot yet answer. Reading each output: [Reading the outputs, and what things cost](../../../bench/mimic-bench/README.md#reading-the-outputs-and-what-things-cost).
 
 | Outcome | Meaning | Next |
 |---|---|---|
-| Plant control FAIL | The chain misses a truth it was given | **Stop**; read the failed clauses. Run a control once per new model, structure or set of fitted statistics, before real data, under the fit you will benchmark; its rule's `identifiable` are the parameters you expect that fit to pin (the shipped rule is one campaign's values, not defaults). |
+| Planning a planted control | Per point, one run plus the benchmark's bound; `plant run` uses each command's defaults, the model's own values as targets and `sigma_disc` 0, so it certifies the chain at those settings | Run one per new model, structure or set of fitted statistics, before real data; under a changed fit it shows whether the parameters that fit must pin (`identifiable`) are recovered. To certify your settings (`--floor-empty`, a smaller benchmark budget) or spend less, lower `points.count` or run the stages by hand. |
+| Plant control FAIL | The chain misses a truth it was given | **Stop**; read the failed clauses |
 | Plant `not tested` | A clause judged nothing | Caveat, naming it |
-| Validation `fail` | Stated uncertainty does not match errors on unseen runs | **Stop** before any region you will quote. Sparse columns: resize (*Sizing*); otherwise more training runs. `--allow-unvalidated` is recorded and makes later numbers the emulator's guess. |
-| Validation `marginal` or `not judged` | An interval crosses a threshold, or no criterion | Caveat. For a quoted result, declare a `validation` block before validating, its thresholds adapted to your columns and held-out size ([The validation verdict](../../../bench/mimic-bench/README.md#the-validation-verdict)) |
-| Empty region | Nothing agrees under this fit, emulator and discrepancy | A result; run the benchmark before stating it |
+| Validation `fail` | Stated uncertainty does not match errors on unseen runs | **Stop** before any region you will quote, and branch on the failed clause: `group`, `runs` or a pair-count failure needs a larger hold-out, not more training; coverage, a sharpness value or false exclusion needs more training runs or another calibration set. A failed record blocks the emulator for that fit even beside a passing one. |
+| Validation `marginal` | An interval crosses a threshold | Caveat |
+| Validation `not judged` | The fit declares no criterion | A quoted result needs a `validation` block declared before validating, its thresholds adapted to your columns ([The validation verdict](../../../bench/mimic-bench/README.md#the-validation-verdict)) |
+| Empty region | No sampled emulator point passed; the region prints an upper bound on the volume | A result; run the benchmark before stating it. Its posterior covers the whole box, so a `predict` from it describes no consistent population. |
 | Posterior not converged | Intervals are not final | Caveat, or a new region with another `--seed` and larger `--max-steps` (hours, no runs) |
-| Another wave? | Is the region still moving | Propose waves from the region of the fit you will benchmark. Declare `wave_stop_change` before the first region. Stop at `met` with a passing validation on the latest wave's hold-out; at `undetermined`, a larger `--n` narrows the intervals at no run cost. Without it, write your threshold down first. |
-| `searches differ` | The searches did not narrow to one answer | Read the tightening; new `--seeds` cost another bound. Report it if it persists. |
+| Another wave? | Is the region still moving | Propose waves from the region of the fit you will benchmark. Declare `wave_stop_change` before the first region; stop at `met` with a passing validation on the wave's hold-out; at `undetermined`, recompute both regions with a larger `--n` (no runs). |
+| `searches disagree in ...` | The searches did not narrow to one answer | Read the tightening; new `--seeds` cost another bound. Report it if it persists. |
 | `vacuous` | No parameter is constrained | The best point is one of many: quote scores, not values |
-| `on a face of the search box` | The optimum may lie beyond the range | Widen it in `parameter_ranges.yaml` with a reason (new runs), or state it as a limit of the claim |
-| `outside the region's bounding box` | Model and emulator disagree there | Caveat |
-| `check` fails | The best point misses a held-back statistic | The "damage elsewhere" answer |
+| `on a face of the search box` | The optimum may lie beyond the range | Widening a range in `parameter_ranges.yaml` re-keys every design row (a whole new design), as a spec override does for one spec; or state the range as a limit of the claim |
+| `outside the region's bounding box` | Model and emulator disagree there | Read that run's own label first: the real run decides |
+| `check` fails | The best run misses a held-back statistic | The "damage elsewhere" answer |
 | Large `confirm` differences | The box is too small for those statistics | Resize before trusting them |
 | `predict --confirm` rates well below nominal | The band is too narrow or biased | Do not quote that band; use at least about 20 runs |
 
 ## Cost
 
-Only `run`, `adopt`, `benchmark`, `confirm`, `predict --confirm` and `plant run` start Mimic; count them from [What a command launches](../../../bench/mimic-bench/README.md#what-a-command-launches). A design or wave costs its set sizes; `adopt` re-runs its evidence every time; a planted control costs, per point, one run plus one benchmark's bound, and its benchmarks' runs land in the calibration store, where `rescore` later finds them. The benchmark's bound is a formula in the searched parameters and the search settings (the swarm size's default is in `benchmark --help`); at the defaults the polishes' run cap dominates it, so `--starts` and `--polish-max-runs` move it far more than the number of parameters does.
-
-There is no dry run: `run`, `benchmark` and `plant run` print their counts just before starting, so work them out first. Emulator fits, regions and posteriors cost time and memory, not runs; a posterior takes hours, its memory growing with its steps ([Posterior convergence](../../../bench/mimic-bench/README.md#posterior-convergence) and the cost table's notes). Time Mimic on the pilot, on your machine and box.
+Count runs from [What a command launches](../../../bench/mimic-bench/README.md#what-a-command-launches), and recompute the term a setting touches: a design or wave is its set sizes; the benchmark's swarm term moves with `--size` and `--generations`, its polish term with `--starts` and the polish caps; a planted control multiplies the benchmark's bound by `points.count`; `adopt` runs again on every invocation. Emulator fits, regions and posteriors cost time and memory, not runs ([Posterior convergence](../../../bench/mimic-bench/README.md#posterior-convergence) and the notes under the cost table). Time Mimic on the pilot.
 
 ## Sizing, and rare populations
 
-The tool gives no rule for a design's size. The one calibration shipped (`sage16`) used 1,280 design and 256 validation runs for 13 parameters plus a SubSteps range; the `sage26` and `sham` sizes check the bench and are not guidance. The code's floors are in [Sizing a design and a held-out set](../../../bench/mimic-bench/README.md#sizing-a-design-and-a-held-out-set).
+The tool gives no rule for a design's size; the floors and the shipped sizes are in [Sizing a design and a held-out set](../../../bench/mimic-bench/README.md#sizing-a-design-and-a-held-out-set). Size every hold-out to the floors, waves included: the walk-through's `--holdout 64` suits many-column statistics, but a one-column statistic needs 200 held-out runs with a value in that set, and an undersized hold-out fails.
 
-A rare population is the usual reason a campaign fails late, so test it first: declare a small pilot set (a few dozen runs: a Sobol set spreads over the whole box, and the read-out's minimum over rows is what matters), run it with `--keep` equal to its size (rebinning then costs no run), and `emulate` on it, whose count read-out lists each column with fewer than 10 objects in a row or not finite in every row. What the floors mean for a rare statistic:
+Test a rare population first, the usual late failure: run a pilot set of a few dozen runs with `--keep` equal to its size, then `emulate` on it and read the count read-out's minimum over rows. A column finite in too few training rows is not emulated (`--min-finite-fraction`) and drops out of validation and the region, so the fit no longer tests the population; `--floor-empty` keeps empty mass-function bins as upper bounds.
 
-- A column finite in fewer than 95% of training rows is not emulated (`--min-finite-fraction`): validation and the region list it as dropped, and the fit no longer tests the population. `--floor-empty` keeps empty mass-function bins as upper bounds.
-- Under a validation criterion a fitted statistic needs 200 held-out pairs: a one-bin number density needs 200 held-out runs where it has a value.
-- A planted point whose run has no value in a masked column is refused.
+A number density has a width: a one-bin `mass_function` is counts over the volume and over the bin's width in dex. Widening the bin or lowering the threshold changes the observable, so do it only if the observation is stated for that selection; otherwise the lever is volume, the only one that multiplies the time per run. Counts scale with volume, so the pilot's minimum count gives the factor of tree files needed.
 
-The levers are a larger box (more tree files), a wider bin or lower threshold (a one-bin `mass_function` with `select` is a number density), or a larger simulation; each multiplies the time per run.
+The box and the snapshot union are in the run key, so pilot runs at another box or snapshot set are not reused: settle both on the pilot before buying the design. Kept output serves a reducer change at the same box and snapshots; if a selection, a bin or a first target may still change after the design, keep the design's output too (`run --keep N`) if the disk allows.
 
 ## Setting the discrepancy
 
-`sigma_disc` is declared per statistic in the fit, one value for all its columns, in the statistic's output space (dex for the built-in kinds). It is the error granted to the model itself, added beside the observational and emulator variances in the implausibility and the score; at zero, a numerical artefact larger than the observational error can empty a region alone. Set a floor from measured sources: the change of the statistic between numerical settings at fixed parameters (two substep counts), the offset between a partial box and the whole (`confirm` gives it per column), the scatter between surveys within a compilation table. Write the source and number in a comment beside the value (comments do not enter the fit's identity; the value does), and fix it before computing the region it decides. Every shipped fit sets 0 provisionally; it is not a precedent.
+`sigma_disc` is declared per statistic in the fit, one value for all its columns, in the statistic's output space (dex for the built-in kinds): the error granted to the model itself. At zero, a numerical artefact larger than the observational error can empty a region alone. Set a floor from measurements made before the region it decides: the substep residual and the partial-box offset at matched pilot points, by running the pilot set under a second spec that differs only in `box` or only in `substeps: {fixed: N}` (the same seed and set position give the same rows; pair two fixed values, since a SubSteps range adds a design dimension); and scatter between surveys in a compilation that the table's errors do not already include. Do not count again what the bench counts separately: the observational error and each run's own counting noise. Write its source and number in a comment beside it. Every shipped fit's 0 is provisional, not a precedent.
 
 ## Adding things
 
-- **An observation table**: a CSV and sidecar under `observations/` ([the sidecar schema](../../../observations/README.md#the-sidecar-schema), with `checked` stated honestly), then a `table` target with its conversion and witness ([Statistics and targets](../../../bench/mimic-bench/README.md#statistics-and-targets)). It is a spec edit: make it before the design.
-- **A statistic**: a built-in kind with `select` first; a fraction is the shipped `selection_fraction` extension; anything else is an extension file ([Extending the Calibration Instrument](../../../docs/DEVELOPER-GUIDE.md#extending-the-calibration-instrument)). A new kind costs runs; a new column transform only a refit.
+- **An observation table**: a CSV and sidecar under `observations/` ([the sidecar schema](../../../observations/README.md#the-sidecar-schema)), then a `table` target with its conversion and witness ([Statistics and targets](../../../bench/mimic-bench/README.md#statistics-and-targets)). It is a spec edit: make it before the design.
+- **A statistic**: a built-in kind with `select` first; a fraction is the shipped `selection_fraction` extension; anything else is an extension file ([Extending the Calibration Instrument](../../../docs/DEVELOPER-GUIDE.md#extending-the-calibration-instrument)).
 - **A structure**: build it with `mimic-modules`; then its `parameter_ranges.yaml` with a reason per entry, its own spec, design, planted control and calibration ([A new model package](../../../docs/DEVELOPER-GUIDE.md#a-new-model-package)).
 
 ## Limits that shape a plan
 
-- The store takes `lhalo_binary` and `horizontal_hdf5` tree files only; convert other catalogues first (`convert/mimic-convert/`).
-- A `horizontal_hdf5` spec runs the whole file range: a model needing the horizontal driver pays a whole box per run and has no other box to `confirm` on. You choose the simulation, not the file range.
-- A posterior cannot be extended: budget `--max-steps` up front.
+- A `horizontal_hdf5` spec runs the whole file range: a model needing the horizontal driver pays a whole box per run and has no other box to `confirm` on.
 - A store is shared only within one platform, and one writing command holds it at a time: variants run in parallel need separate stores.
-- The emulator is one exact Gaussian process per column, whose fit cost grows steeply with training rows; no limit has been measured, so watch the `fitted in S s` line as sets grow.
+- The emulator is one exact Gaussian process per column, whose cost grows steeply with training rows; no limit is measured: watch the `fitted in S s` line.
 - The rest: [Limits](../../../bench/mimic-bench/README.md#limits), and [What invalidates what](../../../bench/mimic-bench/README.md#what-invalidates-what) before editing anything under a calibration.
 
-## Reporting honestly
+## Reporting
 
-Quote numbers from stored files only: `report` tags each with its file and SHA-256, and `predict` and `compare` files record their own inputs. The claim covers the spec (model, structure, ranges, box, SubSteps), the fit (statistics, masks, discrepancy, cut) and the structures tried, no more: "no consistent values in these ranges at this box and discrepancy", not "the model cannot". State every caveat the decision table raised. A benchmark set worth keeping goes in `bench/calibrations/`, in that file's form. The general bar is the `mimic-scientific-method` skill.
+Quote numbers only from stored files, with their SHA-256, and state every caveat the decision table raised. Word a negative by what was searched: an empty region means no sampled emulator point passed, and `outside` is about the benchmark's best-scoring run (score and the consistency rule rank differently), so write "no sampled point and not the best run, in these ranges at this box and discrepancy", never "the model cannot". Keep a benchmark set worth keeping in `bench/calibrations/`, in that file's form; the general bar is the `mimic-scientific-method` skill.

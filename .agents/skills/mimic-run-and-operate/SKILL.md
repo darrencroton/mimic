@@ -19,7 +19,7 @@ Do NOT use it for:
 - A run that fails, crashes, or rejects its config — see the `mimic-debugging-playbook` skill.
 - Adding simulations, readers, or understanding tree formats — see the `mimic-simulations-and-readers` skill.
 - Claiming scientific results from a run's output — see the `mimic-scientific-method` skill (numbers before claims).
-- Running a model over many parameter values, or fitting it to observations — see the `mimic-calibration` skill (the bench runs, verifies and stores them).
+- Running a model over many parameter values with the bench, or fitting it to observations — see the `mimic-calibration` skill (the bench runs, verifies and stores them).
 
 ## First actions
 

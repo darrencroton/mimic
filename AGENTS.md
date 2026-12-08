@@ -26,7 +26,7 @@ Depth lives in the project-local **skill library** (`.agents/skills/mimic-*`) an
 | Calibrating a model against observations with the bench: planning, cost, sizing, judging its outputs | `mimic-calibration`; add `mimic-scientific-method` before stating a result, `mimic-modules` to build what it tests |
 | Historical quirks, reverted ideas, SAGE parity comments | `mimic-failure-archaeology` |
 | Documentation, README, docs/dev plans, external claims | `mimic-docs-and-writing`; add `mimic-scientific-method` before measured science claims |
-| Benchmarking, HDF5/binary inspection, validator exit codes, leak scans | `mimic-diagnostics-and-tooling` |
+| Performance benchmarking (timing), HDF5/binary inspection, validator exit codes, leak scans | `mimic-diagnostics-and-tooling` |
 
 ---
 
