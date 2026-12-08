@@ -115,6 +115,29 @@ def field_at(document: Any, key: str, where: Any, error: type[Exception]) -> Any
     return value
 
 
+def _split_existing(path: Path) -> tuple[Path, list[str]]:
+    """The deepest existing ancestor of ``path`` (or itself) and the names below it."""
+    names: list[str] = []
+    while not path.exists():
+        names.insert(0, path.name)
+        path = path.parent
+    return path, names
+
+
+def is_or_inside(path: Path, directory: Path) -> bool:
+    """Whether ``path`` is ``directory`` or inside it, as directories: the deepest existing
+    ancestor of each is compared by filesystem identity (case variants, firmlinks) and, when
+    ``directory`` does not exist yet, the names below its ancestor are compared case-insensitively,
+    so a spelling that may later be the same directory is refused."""
+    anchor, rest = _split_existing(directory.resolve())
+    base, tail = _split_existing(path.resolve())
+    for candidate in (base, *base.parents):
+        if os.path.samefile(candidate, anchor):
+            names = [*base.relative_to(candidate).parts, *tail]
+            return [n.casefold() for n in names[: len(rest)]] == [n.casefold() for n in rest]
+    return False
+
+
 # The lock.
 
 

@@ -1138,6 +1138,19 @@ class TestRefusals(ReportCase):
         self.assertFalse((self.store / "runs" / "report").exists())
         self.assertEqual(self.store_digest(), before)
 
+    def test_known_bad_an_out_in_another_spelling_of_the_store(self):
+        """On a case-insensitive volume, --out under the store's name in upper case is the store:
+        refused, nothing written there."""
+        spelled = self.store.with_name(self.store.name.upper())
+        if not spelled.exists():
+            self.skipTest("the test volume is case-sensitive: no other spelling of the store")
+        before = self.store_digest()
+        status, _, err = self.report_main(spelled / "report", "--region", str(self.region))
+        self.assertEqual(status, 1, err)
+        self.assertIn("inside the store", err)
+        self.assertFalse((self.store / "report").exists())
+        self.assertEqual(self.store_digest(), before)
+
     def test_known_bad_a_sensitivity_elsewhere_or_of_another_emulator(self):
         """A copy of the sensitivity analysis outside the store; one under another emulator's
         directory of the store, recording that emulator (refused against the region's and the

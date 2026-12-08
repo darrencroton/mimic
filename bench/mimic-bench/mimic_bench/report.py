@@ -96,7 +96,7 @@ from mimic_bench.region import (
     read_region_directory,
 )
 from mimic_bench.statistics import StatisticError, load_mimic_helpers
-from mimic_bench.store_files import field_at, read_json_object
+from mimic_bench.store_files import field_at, is_or_inside, read_json_object
 from mimic_bench.training import input_names
 
 FORMAT_VERSION = 1
@@ -420,18 +420,20 @@ def check_width_threshold(value: Any) -> float:
     return float(value)
 
 
-def check_out(out: Path, store: Path) -> None:
-    """Refuse an ``--out`` that exists or resolves inside the store (the store's files are the
-    commands' own, written holding its lock; the report writes without it).
+def check_out(out: Path, store: Path, what: str = "report") -> None:
+    """Refuse an ``--out`` that exists or is or lies inside the store, compared as directories
+    (:func:`~mimic_bench.store_files.is_or_inside`): the store's files are the commands' own,
+    written holding its lock, and ``what`` (the report, say) is written without it.
 
     Raises:
         ReportError: Naming the directory.
     """
     if out.exists():
-        raise ReportError(f"{out}: exists; a report is never written over another")
-    resolved, root = out.resolve(), store.resolve()
-    if resolved == root or root in resolved.parents:
-        raise ReportError(f"{out}: inside the store {root}; write the report outside the store")
+        raise ReportError(f"{out}: exists; a {what} is never written over another")
+    if is_or_inside(out, store):
+        raise ReportError(
+            f"{out}: inside the store {store.resolve()}; write the {what} outside the store"
+        )
 
 
 def _current_reducer_identity(spec: CalibrationSpec) -> str:
@@ -677,9 +679,11 @@ def load_inputs(
     width_threshold: float = DEFAULT_WIDTH_THRESHOLD,
     r_threshold: float = DEFAULT_R_THRESHOLD,
     out: Path | None = None,
+    out_what: str = "report",
 ) -> Inputs:
     """Load the spec and fit definition, then read and check every stored output given, without
-    the store lock (see the module docstring).
+    the store lock (see the module docstring); ``out``, when given, is checked first
+    (:func:`check_out`, naming ``out_what``).
 
     Raises:
         ReportError: For every refusal of the module docstring.
@@ -692,7 +696,7 @@ def load_inputs(
     if not Path(spec.store).is_dir():
         raise ReportError(f"store {spec.store} does not exist")
     if out is not None:
-        check_out(Path(out), Path(spec.store))
+        check_out(Path(out), Path(spec.store), out_what)
     sources = Sources(spec.store)
     spec_data = _read(spec.source, "spec")
     inputs = Inputs(

@@ -1077,6 +1077,7 @@ def compare_command(
                     check=check,
                     confirm=confirm,
                     out=out,
+                    out_what="comparison",
                 )
             )
     document = compare_document(*sides)

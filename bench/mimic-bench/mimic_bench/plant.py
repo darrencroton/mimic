@@ -33,7 +33,6 @@ from __future__ import annotations
 import copy
 import json
 import math
-import os
 import re
 import shlex
 import shutil
@@ -99,7 +98,13 @@ from mimic_bench.store import (
     run_round,
 )
 from mimic_bench.store_designs import store_proposed_set
-from mimic_bench.store_files import RUNS, StoreLock, read_json_object, write_atomic
+from mimic_bench.store_files import (
+    RUNS,
+    StoreLock,
+    is_or_inside,
+    read_json_object,
+    write_atomic,
+)
 from mimic_bench.store_inputs import read_lineage
 from mimic_bench.training import (
     NO_RUN,
@@ -714,29 +719,6 @@ def check_planted(
         raise PlantError(f"{truth_path}: reads back as {found[0]}, not the point's {wanted}")
 
 
-def _split_existing(path: Path) -> tuple[Path, list[str]]:
-    """The deepest existing ancestor of ``path`` (or itself) and the names below it."""
-    names: list[str] = []
-    while not path.exists():
-        names.insert(0, path.name)
-        path = path.parent
-    return path, names
-
-
-def _is_or_inside(path: Path, directory: Path) -> bool:
-    """Whether ``path`` is ``directory`` or inside it, as directories: the deepest existing
-    ancestor of each is compared by filesystem identity (case variants, firmlinks) and, when
-    ``directory`` does not exist yet, the names below its ancestor are compared case-insensitively,
-    so a spelling that may later be the same directory is refused."""
-    anchor, rest = _split_existing(directory.resolve())
-    base, tail = _split_existing(path.resolve())
-    for candidate in (base, *base.parents):
-        if os.path.samefile(candidate, anchor):
-            names = [*base.relative_to(candidate).parts, *tail]
-            return [n.casefold() for n in names[: len(rest)]] == [n.casefold() for n in rest]
-    return False
-
-
 def _write_build(
     fit: FitDefinition,
     repo_root: Path,
@@ -852,11 +834,11 @@ def build_command(
     )
     declared = Path(raw_spec["store"])  # the spec's own store, and spec.store after an override
     stores = [spec.store, declared if declared.is_absolute() else spec_path.parent / declared]
-    if any(_is_or_inside(planted_store, store) for store in stores):
+    if any(is_or_inside(planted_store, store) for store in stores):
         raise PlantError(f"--planted-store: {planted_store} is a calibration store or inside one")
-    if any(_is_or_inside(out, store) for store in stores):
+    if any(is_or_inside(out, store) for store in stores):
         raise PlantError(f"--out: {out} is a calibration store or inside one")
-    if _is_or_inside(planted_store, out):
+    if is_or_inside(planted_store, out):
         raise PlantError(f"--planted-store: {planted_store} is --out or inside it")
     planted_store, out = planted_store.resolve(), out.resolve()
     if out.exists():
@@ -1282,6 +1264,7 @@ def _score_document(
         benchmark=benchmark,
         sensitivity=sensitivity,
         out=out,
+        out_what="plant score",
     )
     spec, fit = inputs.spec, inputs.fit
     rule, rule_bytes = load_rule(rule_path, spec)
@@ -1303,7 +1286,7 @@ def _score_document(
     if recorded.get("sha256") != truth_sha256:
         raise PlantError(f"--truth: {truth_path} is not the truth the posterior records (sha256)")
     key, run_store = _planted_run(spec, fit)
-    if any(_is_or_inside(out, store) for store in (spec.store, run_store)):
+    if any(is_or_inside(out, store) for store in (spec.store, run_store)):
         raise PlantError(f"--out: {out} is the calibration or planted store or inside one")
     record_path = run_store / RUNS / key / RECORD
     try:
