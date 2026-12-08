@@ -142,11 +142,6 @@ def default_size(dimension: int) -> int:
     return int(math.ceil(10.0 + 2.0 * math.sqrt(dimension)))
 
 
-def number(value: float) -> float | None:
-    """A float for JSON: None for NaN or an infinity."""
-    return float(value) if math.isfinite(value) else None
-
-
 def read_bytes(path: Path) -> bytes:
     try:
         return path.read_bytes()

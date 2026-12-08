@@ -87,7 +87,6 @@ Usage:
 
 from __future__ import annotations
 
-import hashlib
 import io
 import json
 import math
@@ -111,6 +110,7 @@ import sklearn
 from mimic_bench.calibration_spec import load_calibration_spec
 from mimic_bench.component_contracts import TargetColumn
 from mimic_bench.environment import environment
+from mimic_bench.provenance import sha256_bytes, sha256_file
 from mimic_bench.store_files import LOCK_NAME, StoreLock, StoreLockedError
 from mimic_bench.training import (
     MIN_FINITE_FRACTION,
@@ -200,9 +200,6 @@ EMULATOR_ID = re.compile(r"[0-9a-f]{64}")
 
 PREDICT_CHUNK = 2048
 """The most points one prediction step holds in memory per column."""
-
-HASH_CHUNK_BYTES = 1 << 20
-"""The chunk a model file is hashed in before anything is unpickled."""
 
 SEED_MAX = 2**32 - 1
 """The largest seed (scikit-learn's ``random_state`` takes a 32-bit unsigned integer)."""
@@ -881,10 +878,6 @@ def _column_json(column: TargetColumn) -> dict[str, Any]:
     }
 
 
-def _sha256(data: bytes) -> str:
-    return hashlib.sha256(data).hexdigest()
-
-
 def _document(emulator: MultiEmulator, files: Sequence[tuple[str, str]]) -> dict[str, Any]:
     """``emulator.json``'s content, given each model's file name and SHA-256."""
     models = []
@@ -966,12 +959,12 @@ def save_emulator(
             data = buffer.getvalue()
             name = f"model-{number:04d}.joblib"
             (temporary / name).write_bytes(data)
-            files.append((name, _sha256(data)))
+            files.append((name, sha256_bytes(data)))
         text = _json_bytes(_document(emulator, files))
         (temporary / EMULATOR_JSON).write_bytes(text)
         # Provenance beside the record, not in it, so the id does not depend on the machine.
         (temporary / ENVIRONMENT_JSON).write_bytes(_json_bytes(environment()))
-        identity = _sha256(text)
+        identity = sha256_bytes(text)
         target = directory / identity
         if target.exists():
             load_emulator(store, identity)
@@ -981,15 +974,6 @@ def save_emulator(
     finally:
         if temporary.exists():
             shutil.rmtree(temporary)
-
-
-def _file_sha256(path: Path) -> str:
-    """The SHA-256 of a file, read in :data:`HASH_CHUNK_BYTES` chunks."""
-    digest = hashlib.sha256()
-    with path.open("rb") as handle:
-        for chunk in iter(lambda: handle.read(HASH_CHUNK_BYTES), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
 
 
 def load_emulator(store: Path, identity: str) -> MultiEmulator:
@@ -1013,7 +997,7 @@ def load_emulator(store: Path, identity: str) -> MultiEmulator:
         text = path.read_bytes()
     except OSError as exc:
         raise EmulatorError(f"{path}: unreadable ({exc.strerror})") from exc
-    digest = _sha256(text)
+    digest = sha256_bytes(text)
     if digest != identity or digest != directory.name:
         raise EmulatorError(
             f"{path}: its SHA-256 is {digest}, not the emulator id {identity} and directory "
@@ -1047,7 +1031,7 @@ def load_emulator(store: Path, identity: str) -> MultiEmulator:
             raise EmulatorError(f"{path}: model file name {name!r} is not allowed")
         model_path = directory / name
         try:
-            found = _file_sha256(model_path)
+            found = sha256_file(model_path)
         except OSError as exc:
             raise EmulatorError(f"{model_path}: unreadable ({exc.strerror})") from exc
         if found != entry.get("sha256"):
@@ -1065,10 +1049,10 @@ def _unpickle(model_path: Path, sha256: str) -> Any:
         data = model_path.read_bytes()
     except OSError as exc:
         raise EmulatorError(f"{model_path}: unreadable ({exc.strerror})") from exc
-    if _sha256(data) != sha256:
+    if sha256_bytes(data) != sha256:
         raise EmulatorError(
-            f"{model_path}: changed after it was verified (its SHA-256 is now {_sha256(data)}), "
-            "so it is refused"
+            f"{model_path}: changed after it was verified (its SHA-256 is now "
+            f"{sha256_bytes(data)}), so it is refused"
         )
     return joblib.load(io.BytesIO(data))
 

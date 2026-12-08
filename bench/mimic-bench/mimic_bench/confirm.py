@@ -46,7 +46,6 @@ from mimic_bench.benchmark_base import (
     benchmark_directory,
     differences,
     file_sha256,
-    number,
     read_benchmark_file,
     read_bytes,
     unit_bound,
@@ -74,6 +73,7 @@ from mimic_bench.store_files import (
     RUNS,
     StoreLock,
     StoreLockedError,
+    number,
     read_json_object,
     write_atomic,
 )

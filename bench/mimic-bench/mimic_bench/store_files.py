@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import datetime
 import json
+import math
 import os
 import re
 import socket
@@ -15,7 +16,7 @@ import stat
 import sys
 import threading
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, Mapping
 
 from mimic_bench.provenance import sha256_bytes
 
@@ -58,6 +59,11 @@ def write_atomic(path: Path, data: bytes) -> None:
     os.replace(temporary, path)
 
 
+def number(value: float) -> float | None:
+    """A float for JSON: None for NaN or an infinity."""
+    return float(value) if math.isfinite(value) else None
+
+
 def _write_json(path: Path, document: Any) -> None:
     """Write a JSON document atomically, indented, NaN refused."""
     write_atomic(path, (json.dumps(document, indent=2, allow_nan=False) + "\n").encode("utf-8"))
@@ -93,6 +99,20 @@ def read_json_object(
     if not isinstance(document, dict):
         raise error(f"{path}: not a readable {what} (not a JSON object)")
     return document, data
+
+
+def field_at(document: Any, key: str, where: Any, error: type[Exception]) -> Any:
+    """The field at the dotted ``key`` (``"spec.sha256"``) of a JSON document.
+
+    Raises:
+        error: Naming ``where`` and ``key`` when the field, or an object on its path, is missing.
+    """
+    value = document
+    for part in key.split("."):
+        if not isinstance(value, Mapping) or part not in value:
+            raise error(f"{where}: {key}: no such field")
+        value = value[part]
+    return value
 
 
 # The lock.

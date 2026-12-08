@@ -45,7 +45,6 @@ hash.
 
 from __future__ import annotations
 
-import hashlib
 import json
 import os
 import re
@@ -63,7 +62,7 @@ from mimic_bench.capture import (
     tree_files,
     tree_state,
 )
-from mimic_bench.provenance import sha256_bytes
+from mimic_bench.provenance import sha256_bytes, sha256_file
 from mimic_bench.runfile import (
     check_calibration_template,
     parse_template,
@@ -75,8 +74,6 @@ INPUTS_HASH_CACHE = "inputs-hash-cache.json"
 """The tree files' hash cache, in the store's top directory."""
 INPUTS_HASH_CACHE_VERSION = 1
 """The hash cache's layout version; a cache of any other version is ignored."""
-HASH_CHUNK_BYTES = 1 << 20
-"""Bytes read at a time when a tree file is hashed."""
 RUN_INPUTS = "run_inputs"
 """The attempt field holding the run-time inputs it ran under (:func:`run_time_inputs`)."""
 SIMULATION_INFO_ROLE = "simulation_info"
@@ -250,15 +247,6 @@ def inputs_digest(tree_sha256: Mapping[str, str], scale_factors_sha256: str) -> 
     return sha256_bytes(_canonical(document).encode("utf-8"))
 
 
-def _sha256_file(path: Path) -> str:
-    """A file's SHA-256, read in :data:`HASH_CHUNK_BYTES` chunks."""
-    digest = hashlib.sha256()
-    with open(path, "rb") as handle:
-        while chunk := handle.read(HASH_CHUNK_BYTES):
-            digest.update(chunk)
-    return digest.hexdigest()
-
-
 def _read_hash_cache(path: Path) -> dict[str, dict[str, Any]]:
     """The hash cache's entries by resolved path; empty when the file is absent, unreadable, corrupt
     or of another version. A malformed entry is dropped, never trusted."""
@@ -310,7 +298,7 @@ def _hash_tree_files(
             hashes[name] = entry["sha256"]
             continue
         try:
-            digest = _sha256_file(path)
+            digest = sha256_file(path)
             status = path.stat()
         except OSError as exc:
             raise StoreError(f"{path}: cannot read the tree file ({exc.strerror})") from exc

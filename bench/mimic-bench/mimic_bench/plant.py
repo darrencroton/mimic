@@ -31,7 +31,6 @@ training data.
 from __future__ import annotations
 
 import copy
-import hashlib
 import json
 import math
 import os
@@ -69,6 +68,7 @@ from mimic_bench.posterior import (
     default_split_bounds,
     read_truth,
 )
+from mimic_bench.provenance import sha256_bytes
 from mimic_bench.reduction import model_edges, reducer_set_identity
 from mimic_bench.region import (
     DEFAULT_INERT,
@@ -362,10 +362,6 @@ def _candidates(dimension: int, log2: int, seed: int) -> np.ndarray:
     return qmc.Sobol(d=dimension, scramble=True, rng=seed).random_base2(log2)
 
 
-def _sha256(data: bytes) -> str:
-    return hashlib.sha256(data).hexdigest()
-
-
 def write_new(path: Path, data: bytes) -> None:
     """Create ``path`` with ``data``, failing if it exists, so two runs never overwrite each other.
 
@@ -466,8 +462,8 @@ def points_command(
         raise PlantError(f"{spec_path}: unreadable ({exc.strerror})") from exc
     document = {
         "format_version": FORMAT_VERSION,
-        "spec": {"path": str(spec_path.resolve()), "sha256": _sha256(spec_bytes)},
-        "rule": {"path": str(rule_path.resolve()), "sha256": _sha256(rule_bytes)},
+        "spec": {"path": str(spec_path.resolve()), "sha256": sha256_bytes(spec_bytes)},
+        "rule": {"path": str(rule_path.resolve()), "sha256": sha256_bytes(rule_bytes)},
         **points_document(spec, rule, seed, design.MAPPING_VERSION),
     }
     write_new(out, (json.dumps(document, indent=2, allow_nan=False) + "\n").encode("utf-8"))
@@ -534,7 +530,7 @@ def _read_points(points_path: Path, label: str) -> PointsFile:
     document, data = read_json_object(points_path, "points file", PlantError)
     try:
         point = next((p for p in document["points"] if p["label"] == label), None)
-        found = (document["mapping"], _sha256(data), document["spec"]["sha256"])
+        found = (document["mapping"], sha256_bytes(data), document["spec"]["sha256"])
         rule = (document["rule"]["path"], document["rule"]["sha256"], document["seed"])
     except (KeyError, TypeError) as exc:
         raise PlantError(f"--points: {points_path}: not a points file ({exc!r})") from exc
@@ -556,7 +552,7 @@ def read_point(
     found = _read_points(points_path, label)
     point, mapping = found.point, found.mapping
     try:
-        spec_sha256 = _sha256(spec_path.read_bytes())
+        spec_sha256 = sha256_bytes(spec_path.read_bytes())
     except OSError as exc:
         raise PlantError(f"{exc.filename}: unreadable ({exc.strerror})") from exc
     if found.spec_sha256 != spec_sha256:
@@ -1291,7 +1287,7 @@ def _score_document(
     rule, rule_bytes = load_rule(rule_path, spec)
     gates = parse_gates(rule.gates)
     drawn = _read_points(points_path, label)
-    if drawn.rule_sha256 != _sha256(rule_bytes):
+    if drawn.rule_sha256 != sha256_bytes(rule_bytes):
         raise PlantError(
             f"--rule: {rule_path} is not the rule file that drew {label} (rule.sha256)"
         )
@@ -1374,9 +1370,9 @@ def _score_document(
         tag: {"path": str(path), "sha256": digest} for tag, (path, digest) in inputs.files.items()
     }
     files["truth"] = {"path": str(Path(truth_path).resolve()), "sha256": truth_sha256}
-    files["rule"] = {"path": str(Path(rule_path).resolve()), "sha256": _sha256(rule_bytes)}
+    files["rule"] = {"path": str(Path(rule_path).resolve()), "sha256": sha256_bytes(rule_bytes)}
     files["points"] = {"path": str(Path(points_path).resolve()), "sha256": drawn.sha256}
-    files["planted_run"] = {"path": str(record_path), "sha256": _sha256(record_bytes)}
+    files["planted_run"] = {"path": str(record_path), "sha256": sha256_bytes(record_bytes)}
     document = {
         "format_version": SCORE_FORMAT_VERSION,
         "inputs": files,
@@ -1517,7 +1513,7 @@ def run_command(
             raise PlantError(f"--seed: {points_path} does not exist; its points need a seed")
         points_command(spec_path, repo_root, rule_path, seed, points_path)
     drawn = _read_points(points_path, "P1")
-    if drawn.rule_sha256 != _sha256(rule_bytes):
+    if drawn.rule_sha256 != sha256_bytes(rule_bytes):
         raise PlantError(f"--rule: {rule_path} is not the rule that drew {points_path}")
     if seed is not None and seed != drawn.seed:
         raise PlantError(f"--seed: {points_path} was drawn with seed {drawn.seed}, not {seed}")
@@ -1656,7 +1652,7 @@ def _verdict(out: Path, labels: Sequence[str], report: Callable[[str], None]) ->
         score = json.loads(data)
         state = score["verdict"] if score["verdict"] == "FAIL" or not score["not_tested"] else None
         points.append({"point": label, "verdict": state or NOT_TESTED, "score": relative})
-        points[-1]["sha256"] = _sha256(data)
+        points[-1]["sha256"] = sha256_bytes(data)
         report(f"  {label}: {points[-1]['verdict']} ({(out / relative).resolve()})")
     found = {point["verdict"] for point in points}
     verdict = next(state for state in ("FAIL", NOT_TESTED, "PASS") if state in found)

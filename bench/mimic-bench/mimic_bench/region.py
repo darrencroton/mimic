@@ -132,6 +132,7 @@ from mimic_bench.store_files import (
     DESIGNS,
     StoreLock,
     StoreManifest,
+    field_at,
     read_json_object,
     write_atomic,
 )
@@ -1022,20 +1023,6 @@ class RegionRecord:
     data: bytes = field(repr=False)
 
 
-def _field_at(document: Any, key: str, where: str, error: type[ValueError]) -> Any:
-    """The field at the dotted ``key`` of a JSON document.
-
-    Raises:
-        error: Naming ``where`` and ``key`` when the field, or an object on its path, is missing.
-    """
-    value = document
-    for part in key.split("."):
-        if not isinstance(value, Mapping) or part not in value:
-            raise error(f"{where}: {key}: no such field")
-        value = value[part]
-    return value
-
-
 def _region_bounds(ranges: Any, names: Sequence[str]) -> tuple[tuple[float, float], ...]:
     """The bounding box ``ranges`` gives, one unit ``(low, high)`` per searched parameter in
     ``names``' order; the whole box when ``ranges`` is None (an empty region).
@@ -1090,13 +1077,13 @@ def read_region_directory(
     document, data = read_region(path, error)
     keys = ("spec.sha256", "fit_definition.identity", "reducer_set_identity", "emulator")
     recorded_spec, recorded_fit, recorded_reducer, recorded_emulator = (
-        _field_at(document, key, where, error) for key in keys
+        field_at(document, key, where, error) for key in keys
     )
-    names = _field_at(document, "searched", where, error)
+    names = field_at(document, "searched", where, error)
     if not isinstance(names, list):
         raise error(f"{where}: searched {names!r} is not a list")
     names = tuple(names)
-    ranges = _field_at(document, "ranges", where, error)
+    ranges = field_at(document, "ranges", where, error)
     current = spec_sha256
     if current is None:
         try:

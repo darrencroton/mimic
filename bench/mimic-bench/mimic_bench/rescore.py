@@ -106,7 +106,7 @@ from mimic_bench.store import (
     recorded_executables,
     run_key,
 )
-from mimic_bench.store_files import RUNS, StoreLock, write_atomic
+from mimic_bench.store_files import RUNS, StoreLock, number, write_atomic
 from mimic_bench.store_inputs import (
     INPUTS_HASH_CACHE,
     StoreInputs,
@@ -167,7 +167,7 @@ class Candidate:
         return {
             "key": self.key,
             "parameters": dict(self.parameters),
-            "score": _number(self.score.total),
+            "score": number(self.score.total),
             "without_value": [list(column) for column in self.score.missing],
         }
 
@@ -207,11 +207,6 @@ class Scan:
         None when no candidate has a finite score."""
         scored = [c for c in self.candidates if math.isfinite(c.score.total)]
         return min(scored, key=lambda c: c.score.total) if scored else None
-
-
-def _number(value: float) -> float | None:
-    """A float for JSON: None for NaN or an infinity."""
-    return float(value) if math.isfinite(value) else None
 
 
 def stored_run_keys(store: Path) -> list[str]:

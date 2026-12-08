@@ -42,7 +42,7 @@ from dataclasses import dataclass
 from typing import Any, Sequence
 
 import numpy as np
-from mimic_bench.benchmark_base import CONSISTENT, OUTSIDE, SCORE_NOTE, BenchmarkError, number
+from mimic_bench.benchmark_base import CONSISTENT, OUTSIDE, SCORE_NOTE, BenchmarkError
 from mimic_bench.calibration_spec import CalibrationSpec
 from mimic_bench.component_contracts import Column, ObservedColumn, canonical_json
 from mimic_bench.fit_definition import (
@@ -54,6 +54,7 @@ from mimic_bench.fit_definition import (
     sided,
 )
 from mimic_bench.provenance import sha256_bytes
+from mimic_bench.store_files import number
 from mimic_bench.training import VARIANCE_FLOOR, RunColumns, TrainingError, code_sha256
 
 

@@ -119,14 +119,13 @@ from mimic_bench.region import (
     RegionRecord,
     UsableColumns,
     _evaluate,
-    _field_at,
     _ranked,
     _unit_of,
     refuse_check_definition,
     searched_inputs,
     usable_columns,
 )
-from mimic_bench.store_files import read_json_object, write_atomic
+from mimic_bench.store_files import field_at, read_json_object, write_atomic
 from mimic_bench.training import TrainingData
 from scipy.signal import fftconvolve
 from scipy.special import log_ndtr
@@ -2080,7 +2079,7 @@ def read_posterior(
         inert_name,
         inert_column,
         recorded_levels,
-    ) = (_field_at(document, key, where, error) for key in keys)
+    ) = (field_at(document, key, where, error) for key in keys)
     try:
         levels = tuple(_number(level) for level in recorded_levels)
         check_levels(levels)

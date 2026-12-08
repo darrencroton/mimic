@@ -32,7 +32,6 @@ from pathlib import Path
 from typing import Any, Callable, Mapping, Sequence
 
 import numpy as np
-from mimic_bench.benchmark_base import number
 from mimic_bench.calibration_spec import CalibrationSpec, load_calibration_spec
 from mimic_bench.component_contracts import canonical_json
 from mimic_bench.design import SobolDesign, proposed_design, resolve_mapping
@@ -51,7 +50,7 @@ from mimic_bench.searches import check_region_substeps, drawn_substeps
 from mimic_bench.sensitivity import statistic_infos
 from mimic_bench.statistics import load_mimic_helpers
 from mimic_bench.store import EXIT_OK, RUN_TIMEOUT_S, RoundSet, check_run_arguments, run_round
-from mimic_bench.store_files import StoreError, StoreLock, StoreLockedError, write_atomic
+from mimic_bench.store_files import StoreError, StoreLock, StoreLockedError, number, write_atomic
 from mimic_bench.store_inputs import INPUTS_HASH_CACHE, prepare_inputs
 from mimic_bench.training import VARIANCE_FLOOR, TrainingData, TrainingError, run_columns
 from mimic_bench.validation import clustered_ratio_interval

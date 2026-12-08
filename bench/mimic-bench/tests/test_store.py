@@ -1414,7 +1414,7 @@ class TestHorizontalInputs(StoreCase):
             sorted(cached), sorted(str((self.trees / name).resolve()) for name in self.SNAPSHOTS)
         )
         with mock.patch.object(
-            store_inputs_module, "_sha256_file", side_effect=AssertionError("read")
+            store_inputs_module, "sha256_file", side_effect=AssertionError("read")
         ):
             again = store_inputs_module.prepare_inputs(self.loaded, cache)
         self.assertEqual(again.inputs_sha256, expected)

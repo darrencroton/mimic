@@ -38,13 +38,12 @@ groups the sensitivity matrix by it.
 
 from __future__ import annotations
 
-import math
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 import yaml
-from mimic_bench.yaml_loading import SCALES, CoreSchemaLoader, SpecError
+from mimic_bench.yaml_loading import SCALES, CoreSchemaLoader, SpecError, is_number
 
 RANGES_FILENAME = "parameter_ranges.yaml"
 """The file, in a model package's directory, that declares the parameter ranges."""
@@ -77,11 +76,6 @@ class ParameterRange:
     scale: str
     searched: bool
     reason: str
-
-
-def _is_number(value: Any) -> bool:
-    """True for a finite int or float; a boolean is not a number."""
-    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
 
 
 def _load_yaml(path: Path, what: str) -> Any:
@@ -166,7 +160,7 @@ def _parse_entry(
             f"{where}.name: {template_path} has no {'.'.join(TEMPLATE_PARAMETERS_PATH)}.{name}"
         )
     default = defaults[name]
-    if not _is_number(default):
+    if not is_number(default):
         raise MetadataError(
             f"{where}.name: {template_path} gives "
             f"{'.'.join(TEMPLATE_PARAMETERS_PATH)}.{name} as {default!r}, not a number"
@@ -175,7 +169,7 @@ def _parse_entry(
     description = _text(entry, "description", where)
 
     bounds = entry["range"]
-    if not (isinstance(bounds, list) and len(bounds) == 2 and all(map(_is_number, bounds))):
+    if not (isinstance(bounds, list) and len(bounds) == 2 and all(map(is_number, bounds))):
         raise MetadataError(
             f"{where}.range: must be a list of exactly two finite numbers [low, high], "
             f"not {bounds!r}"

@@ -91,7 +91,6 @@ from mimic_bench.benchmark_base import (
     BenchmarkStopped,
     default_size,
     file_sha256,
-    number,
     posterior_classes,
 )
 from mimic_bench.calibration_spec import SUBSTEPS_KEY, CalibrationSpec
@@ -140,7 +139,14 @@ from mimic_bench.store import (
     unreadable_record,
 )
 from mimic_bench.store_designs import recorded_mapping
-from mimic_bench.store_files import DESIGNS, RUNS, PlannedKeysChanged, StoreError, StoreLock
+from mimic_bench.store_files import (
+    DESIGNS,
+    RUNS,
+    PlannedKeysChanged,
+    StoreError,
+    StoreLock,
+    number,
+)
 from mimic_bench.store_inputs import INPUTS_HASH_CACHE, prepare_inputs
 from mimic_bench.swarm import START_RULE_VERSION
 from mimic_bench.training import RunColumns, TrainingError, run_columns

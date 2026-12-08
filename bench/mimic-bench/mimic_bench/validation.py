@@ -91,7 +91,7 @@ from mimic_bench.multi_emulator import EMULATORS, MultiEmulator, load_emulator
 from mimic_bench.reduction import reducer_set_identity
 from mimic_bench.statistics import StatisticError, load_mimic_helpers
 from mimic_bench.store_designs import check_set_name, stored_design
-from mimic_bench.store_files import StoreLock, _write_json, read_json_object
+from mimic_bench.store_files import StoreLock, _write_json, number, read_json_object
 from mimic_bench.training import (
     ExcludedRun,
     TrainingData,
@@ -157,7 +157,7 @@ class Measure:
     def as_json(self) -> dict[str, Any]:
         """The measure as JSON-able data (a non-finite value as null)."""
         return {
-            "value": _finite_or_none(self.value),
+            "value": number(self.value),
             "denominator": self.denominator,
             "count": self.count,
             "interval": None if self.interval is None else [float(end) for end in self.interval],
@@ -190,8 +190,8 @@ class ColumnReport:
             "pairs": self.pairs,
             "missing": self.missing,
             "failures": self.failures,
-            "median_sd": _finite_or_none(self.median_sd),
-            "sharpness": _finite_or_none(self.sharpness),
+            "median_sd": number(self.median_sd),
+            "sharpness": number(self.sharpness),
             "sigma_obs": self.sigma_obs,
             "sigma_disc": self.sigma_disc,
         }
@@ -254,10 +254,6 @@ class Measures:
             },
             "columns": [column.as_json() for column in self.columns],
         }
-
-
-def _finite_or_none(value: float) -> float | None:
-    return float(value) if math.isfinite(value) else None
 
 
 def _implausibility_scores(I: np.ndarray, present: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
@@ -520,7 +516,7 @@ def judge(measures: Measures, block: ValidationBlock, groups: Sequence[str], run
                 "clause": clause,
                 "group": group,
                 "column": column,
-                "value": value if isinstance(value, int) else _finite_or_none(value),
+                "value": value if isinstance(value, int) else number(value),
                 "threshold": threshold,
                 "passed": bool(passed),
                 "marginal": bool(passed and crosses),

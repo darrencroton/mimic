@@ -331,7 +331,7 @@ class TestSaveLoad(AnalyticCase):
         path = self.directory / "model-0000.joblib"
         path.write_bytes(path.read_bytes() + b"\0")
         with mock.patch.object(
-            multi_emulator, "_file_sha256", lambda model_path: recorded[model_path.name]
+            multi_emulator, "sha256_file", lambda model_path: recorded[model_path.name]
         ):
             self.assert_refused_before_unpickling(str(path))
 

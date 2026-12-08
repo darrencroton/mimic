@@ -20,6 +20,11 @@ SCALES = ("log", "linear")
 """The scales a parameter may be sampled in."""
 
 
+def is_number(value: object) -> bool:
+    """True for a finite int or float; a boolean is not a number."""
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+
+
 class SpecError(ValueError):
     """A YAML mapping with a repeated or non-scalar key; the message names the key and line."""
 

@@ -71,7 +71,7 @@ from mimic_bench.extensions import (
     resolve_extension_path,
 )
 from mimic_bench.metadata import MetadataError, ParameterRange, read_parameter_ranges
-from mimic_bench.yaml_loading import SCALES, CoreSchemaLoader, SpecError
+from mimic_bench.yaml_loading import SCALES, CoreSchemaLoader, SpecError, is_number
 
 OBSERVATIONS_MODULE = Path(__file__).resolve().parents[3] / "observations" / "mimic_observations.py"
 """The repository's observations reader, imported from where it lives (never copied)."""
@@ -407,14 +407,9 @@ def _text(value: Any, path: str) -> str:
     return value
 
 
-def _is_number(value: Any) -> bool:
-    """True for a finite int or float; a boolean is not a number."""
-    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
-
-
 def _number(value: Any, path: str) -> float:
     """Return a finite number (not a boolean) as a float."""
-    if not _is_number(value):
+    if not is_number(value):
         raise _Refusal(f"{path}: expected a finite number, found {value!r}")
     return float(value)
 
@@ -428,7 +423,7 @@ def _integer(value: Any, path: str, *, minimum: int) -> int:
 
 def _pair(value: Any, path: str) -> tuple[float, float]:
     """Return ``[low, high]`` as two finite numbers with ``low < high``."""
-    if not (isinstance(value, list) and len(value) == 2 and all(map(_is_number, value))):
+    if not (isinstance(value, list) and len(value) == 2 and all(map(is_number, value))):
         raise _Refusal(f"{path}: expected [low, high], two finite numbers, found {value!r}")
     low, high = float(value[0]), float(value[1])
     if low >= high:
@@ -544,7 +539,7 @@ def _read_simulation(repo_root: Path, simulation: str) -> _SimulationInfo:
         return isinstance(value, int) and not isinstance(value, bool) and value >= 0
 
     def is_positive(value: Any) -> bool:
-        return _is_number(value) and value > 0
+        return is_number(value) and value > 0
 
     first_file = field(("input", "first_file"), is_int, "a non-negative integer")
     last_file = field(("input", "last_file"), is_int, "a non-negative integer")

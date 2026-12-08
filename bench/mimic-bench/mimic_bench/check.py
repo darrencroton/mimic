@@ -45,7 +45,6 @@ from mimic_bench.benchmark_base import (
     BenchmarkError,
     differences,
     file_sha256,
-    number,
     read_benchmark_file,
     read_bytes,
 )
@@ -60,7 +59,7 @@ from mimic_bench.fit_definition import (
 from mimic_bench.provenance import sha256_bytes
 from mimic_bench.scoring import run_value, sided_residual
 from mimic_bench.store import EXIT_OK, read_record
-from mimic_bench.store_files import StoreLock, write_atomic
+from mimic_bench.store_files import StoreLock, number, write_atomic
 from mimic_bench.store_inputs import changed_run_inputs, describe_run_inputs, run_time_inputs
 from mimic_bench.training import RunColumns, TrainingError, code_sha256, run_columns
 

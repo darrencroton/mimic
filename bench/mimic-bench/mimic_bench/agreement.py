@@ -26,11 +26,11 @@ from mimic_bench.benchmark_base import (
     AGREEMENT_LEVEL,
     DEFAULT_SCORE_NULL_FRACTION,
     BenchmarkError,
-    number,
 )
 from mimic_bench.posterior import Summary
 from mimic_bench.search import SWARM
 from mimic_bench.searches import SwarmPoint, SwarmRun
+from mimic_bench.store_files import number
 
 
 @dataclass(frozen=True)

@@ -96,7 +96,7 @@ from mimic_bench.region import (
     read_region_directory,
 )
 from mimic_bench.statistics import StatisticError, load_mimic_helpers
-from mimic_bench.store_files import read_json_object
+from mimic_bench.store_files import field_at, read_json_object
 from mimic_bench.training import input_names
 
 FORMAT_VERSION = 1
@@ -376,20 +376,6 @@ def _read_json(path: Path, what: str) -> tuple[Record, bytes]:
     return Record(document, Path(path)), data
 
 
-def _get(document: Mapping[str, Any], path: Path, *keys: str) -> Any:
-    """``document[k1][k2]...``, refusing a missing field.
-
-    Raises:
-        ReportError: Naming the file and the field.
-    """
-    value: Any = document
-    for key in keys:
-        if not isinstance(value, Mapping) or key not in value:
-            raise ReportError(f"{path}: no field {'.'.join(keys)}")
-        value = value[key]
-    return value
-
-
 def _expect(path: Path, what: str, recorded: Any, expected: Any, against: str) -> None:
     if recorded != expected:
         raise ReportError(f"{path}: records {what} {recorded!r}, not {expected!r} ({against})")
@@ -459,12 +445,16 @@ def _check_common(inputs: Inputs, path: Path, document: Mapping[str, Any], *, fi
     """The spec file's SHA-256, the reducer-set identity and (with ``fit``) the fit identity."""
     spec_where = f"the spec file {inputs.spec.source}"
     _expect(
-        path, "spec SHA-256", _get(document, path, "spec", "sha256"), inputs.spec_sha256, spec_where
+        path,
+        "spec SHA-256",
+        field_at(document, "spec.sha256", path, ReportError),
+        inputs.spec_sha256,
+        spec_where,
     )
     _expect(
         path,
         "reducer set",
-        _get(document, path, "reducer_set_identity"),
+        field_at(document, "reducer_set_identity", path, ReportError),
         inputs.reducer_identity,
         "the spec's current reducer-set identity",
     )
@@ -472,7 +462,7 @@ def _check_common(inputs: Inputs, path: Path, document: Mapping[str, Any], *, fi
         _expect(
             path,
             "fit definition",
-            _get(document, path, "fit_definition", "identity"),
+            field_at(document, "fit_definition.identity", path, ReportError),
             inputs.fit.identity,
             f"the fit definition {inputs.fit.source}",
         )
@@ -512,7 +502,7 @@ def _load_region(inputs: Inputs, directory: Path) -> None:
         npz_path,
         "SHA-256",
         sha256_bytes(npz),
-        _get(region.document, path, "npz", "sha256"),
+        field_at(region.document, "npz.sha256", path, ReportError),
         f"the one {path.name} records",
     )
     inputs.register("region.npz", npz_path, npz, "region.npz: the pair grids (region)")
@@ -567,18 +557,18 @@ def _load_sensitivity(inputs: Inputs, path: Path) -> None:
     _expect(
         path,
         "reducer set",
-        _get(document, path, "reducer_set_identity"),
+        field_at(document, "reducer_set_identity", path, ReportError),
         inputs.reducer_identity,
         "the spec's current reducer-set identity",
     )
     free = list(input_names(inputs.spec))
-    recorded = _get(document, path, "free_inputs")
-    conditioned = list(_get(document, path, "conditioned"))
+    recorded = field_at(document, "free_inputs", path, ReportError)
+    conditioned = list(field_at(document, "conditioned", path, ReportError))
     if sorted([*recorded, *conditioned]) != sorted(free):
         raise ReportError(
             f"{path}: the analysis's inputs {recorded + conditioned} are not the " f"spec's {free}"
         )
-    emulator = _get(document, path, "emulator")
+    emulator = field_at(document, "emulator", path, ReportError)
     held = (Path(inputs.spec.store) / EMULATORS / str(emulator)).resolve()
     if not held.is_dir() or Path(path).resolve().parent != held:
         raise ReportError(
@@ -601,21 +591,21 @@ def _load_benchmark(inputs: Inputs, path: Path) -> None:
         _expect(
             path,
             "region SHA-256",
-            _get(document, path, "region", "sha256"),
+            field_at(document, "region.sha256", path, ReportError),
             region_tag[1],
             f"the SHA-256 of {region_tag[0]}",
         )
         _expect(
             path,
             "posterior SHA-256",
-            _get(document, path, "posterior", "sha256"),
+            field_at(document, "posterior.sha256", path, ReportError),
             posterior_tag[1],
             f"the SHA-256 of {posterior_tag[0]}",
         )
         _expect(
             path,
             "emulator",
-            _get(document, path, "emulator"),
+            field_at(document, "emulator", path, ReportError),
             inputs.region["emulator"],
             "the region's emulator",
         )
@@ -626,10 +616,10 @@ def _load_benchmark(inputs: Inputs, path: Path) -> None:
 def _load_check(inputs: Inputs, path: Path) -> None:
     document, data = _read_json(path, "check record")
     _check_common(inputs, path, document, fit=False)
-    run = _get(document, path, "run")
+    run = field_at(document, "run", path, ReportError)
     if inputs.benchmark is not None:
         _expect(path, "run", run, inputs.benchmark["best"]["key"], "the benchmark's best run")
-    _get(document, path, "check", "statistics")
+    field_at(document, "check.statistics", path, ReportError)
     inputs.register("check", path, data, "check.json: the held-back check (check)")
     inputs.check = document
 
@@ -644,7 +634,7 @@ def _load_confirm(inputs: Inputs, path: Path) -> None:
     _expect(
         path,
         "spec SHA-256",
-        _get(document, path, "spec", "sha256"),
+        field_at(document, "spec.sha256", path, ReportError),
         inputs.spec_sha256,
         f"the spec file {inputs.spec.source}",
     )
@@ -652,21 +642,21 @@ def _load_confirm(inputs: Inputs, path: Path) -> None:
     _expect(
         path,
         "benchmark SHA-256",
-        _get(document, path, "benchmark", "sha256"),
+        field_at(document, "benchmark.sha256", path, ReportError),
         benchmark_sha256,
         f"the SHA-256 of {benchmark_path}",
     )
     _expect(
         path,
         "spec-box run",
-        _get(document, path, "runs", "spec_box", "key"),
+        field_at(document, "runs.spec_box.key", path, ReportError),
         inputs.benchmark["best"]["key"],
         "the benchmark's best run",
     )
     _expect(
         path,
         "spec-box reducer set",
-        _get(document, path, "runs", "spec_box", "reducer_set_identity"),
+        field_at(document, "runs.spec_box.reducer_set_identity", path, ReportError),
         inputs.reducer_identity,
         "the spec's current reducer-set identity",
     )
