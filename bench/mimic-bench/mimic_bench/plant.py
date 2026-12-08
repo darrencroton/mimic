@@ -1640,10 +1640,15 @@ def bind_request(out: Path, request: Mapping[str, Any]) -> None:
         PlantError: Naming ``--out`` and each field that differs.
     """
     path = out / REQUEST_JSON
-    if not path.exists():
-        document = {"format_version": RUN_FORMAT_VERSION, **request}
-        write_atomic(path, (json.dumps(document, indent=2) + "\n").encode("utf-8"))
+    document = {"format_version": RUN_FORMAT_VERSION, **request}
+    out.mkdir(parents=True, exist_ok=True)
+    try:
+        # An exclusive create: of two controls started together on one fresh ``out``, one wins.
+        with open(path, "x", encoding="utf-8") as handle:
+            handle.write(json.dumps(document, indent=2) + "\n")
         return
+    except FileExistsError:
+        pass
     recorded, _ = read_json_object(path, "plant request", PlantError)
     differ = [key for key in request if recorded.get(key) != request[key]]
     if differ:
