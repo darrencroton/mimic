@@ -8,8 +8,8 @@
  * only supernova recipe) and FIREmodeOn 1 (which the FFB transaction requires), in SAGE26's order:
  *
  * - reheated and ejected mass 0, the scaling 0 and its validity 0;
- * - the redshift of the galaxy's stored snapshot (which the caller looks up through
- *   mimic_sage_fire_stored_redshift) and the galaxy's own Vvir; the scaling is valid only when
+ * - the redshift of the snapshot being evolved to (which the caller looks up through
+ *   mimic_sage_fire_snapshot_redshift) and the galaxy's own Vvir; the scaling is valid only when
  *   Vvir > 0 and z >= 0, and then is the Muratov et al. (2015) scaling of
  *   shared/sage_fire_feedback_physics.h;
  * - only with a valid scaling, the loading capped by capped_eta_reheat, written to MassLoading as
@@ -66,7 +66,8 @@ struct MimicSageFfbFeedbackLocals {
  * @brief SAGE26's compute_sn_feedback_ffb with SupernovaRecipeOn 1 and FIREmodeOn 1
  *
  * @param vvir                          The forming galaxy's own Vvir, as SAGE26's float
- * @param redshift                      ZZ of its stored SnapNum (mimic_sage_fire_stored_redshift)
+ * @param redshift                      ZZ of the snapshot being evolved to
+ * (mimic_sage_fire_snapshot_redshift)
  * @param cold_gas                      Its ColdGas after the star-formation commit, as the
  *                                      float it is
  * @param feedback_reheating_epsilon    FeedbackReheatingEpsilon
@@ -103,7 +104,7 @@ static inline void mimic_sage_ffb_sn_feedback(const float vvir, const double red
   l.stars_in = stars;
 
   /* The FIRE scaling, computed once: 0 and invalid unless the galaxy's own Vvir is positive and
-   * the stored snapshot's redshift is not negative */
+   * the current snapshot's redshift is not negative */
   double fire_scaling = 0.0;
   const double z = redshift;
   const double vc = vvir;

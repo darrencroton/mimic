@@ -162,6 +162,7 @@ static void trace_init(struct Sage26RegimeAwareCoolingTrace *t) {
 // ============================================================================
 
 int sage26_regime_aware_cooling_run(struct Halo *halo, const struct MimicConfig *params,
+                                    const int snapshot,
                                     const struct Sage26RegimeAwareCoolingConfig *cfg,
                                     const double dt, struct Sage26RegimeAwareCoolingTrace *trace) {
   struct GalaxyData *galaxy = halo->galaxy;
@@ -193,10 +194,10 @@ int sage26_regime_aware_cooling_run(struct Halo *halo, const struct MimicConfig 
   } else {
     /* The hot recipe and its AGN, then the hot diagnostics it left */
     if (galaxy->HotGas > 0.0) {
-      if (mimic_sage_cooling_recipe_hot(halo, params, &cfg->agn, cfg->cgm_recipe_on,
+      if (mimic_sage_cooling_recipe_hot(halo, params, snapshot, &cfg->agn, cfg->cgm_recipe_on,
                                         cfg->mshock_msun, dt, &t->hot, &t->hot_agn,
                                         &hot_cooling) != 0) {
-        return -1; /* the stored SnapNum has no redshift */
+        return -1; /* the snapshot has no redshift */
       }
       t->hot_called = 1;
       if (t->hot.branch == MIMIC_SAGE_HOT_BRANCH_STREAMS) {
@@ -357,10 +358,11 @@ int sage26_regime_aware_cooling_process(struct ModuleContext *ctx, struct Halo *
   cfg.mshock_msun = MSHOCK_MSUN;
   cfg.agn.recipe = AGN_RECIPE_ON;
   cfg.agn.efficiency = RADIO_MODE_EFFICIENCY;
-  if (sage26_regime_aware_cooling_run(halo, ctx->params, &cfg, dt_obj, NULL) != 0) {
-    ERROR_LOG("%s: halo %lld (SnapNum=%d) refused by the hot regime's cold streams: its "
-              "stored SnapNum is outside the run's redshift table",
-              MODULE_NAME, halo->HaloNr, halo->SnapNum);
+  if (sage26_regime_aware_cooling_run(halo, ctx->params, ctx->snapshot_number, &cfg, dt_obj,
+                                      NULL) != 0) {
+    ERROR_LOG("%s: halo %lld refused by the hot regime's cold streams: snapshot %d is "
+              "outside the run's redshift table",
+              MODULE_NAME, halo->HaloNr, ctx->snapshot_number);
     return -1;
   }
   return 0;

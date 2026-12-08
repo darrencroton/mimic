@@ -23,7 +23,8 @@
  * - test_off_writes_nothing: nothing is written at EnhancedStarFormationOn 0, nor on an FFBRegime 0
  *   row at 1
  * - test_initial_boundary_and_refusal: the initial-boundary state writes nothing; an out-of-range
- *   stored SnapNum with dT > 0 is refused, naming it
+ *   snapshot being evolved to with dT > 0 is refused, naming it. Each row's stored SnapNum (40,
+ *   z 2.3) differs from the snapshot being evolved to (41, z 2.2), whose redshift the module reads
  * - test_process_refusals: more than one row, and a substep outside the substep count (no history
  *   bin), are refused, naming what they refuse, with nothing written
  * - test_stars_formed_and_renormalised: the committed stellar mass and the history sample use the
@@ -467,7 +468,14 @@ static void sage26_ffb_written_out(struct GalaxyData *g, struct GalaxyData *c, c
 // ROWS, CONTEXT AND RUNS
 // ============================================================================
 
-/** @brief An FFB disk: Type, own Vvir, Mvir, stored SnapNum 40 (z 2.3), and seeded reservoirs */
+/** The snapshot being evolved to, which every context carries; make_row() resets it */
+#define DEFAULT_EVOLVED_TO_SNAPSHOT 41
+static int evolved_to_snapshot = DEFAULT_EVOLVED_TO_SNAPSHOT;
+
+/**
+ * @brief An FFB disk: Type, own Vvir, Mvir, stored SnapNum 40 (z 2.3, which is not read; the
+ *        snapshot being evolved to is 41, z 2.2), and seeded reservoirs
+ */
 static void make_row(struct Halo *halo, struct GalaxyData *gal, const int type, const double vvir) {
   memset(halo, 0, sizeof(*halo));
   memset(gal, 0, sizeof(*gal));
@@ -477,6 +485,7 @@ static void make_row(struct Halo *halo, struct GalaxyData *gal, const int type, 
   halo->Vmax = 30.0f;
   halo->Mvir = 15.5;
   halo->SnapNum = 40;
+  evolved_to_snapshot = DEFAULT_EVOLVED_TO_SNAPSHOT;
   halo->dT = TEST_DT_SNAP;
   halo->HaloNr = 7;
   gal->FFBRegime = 1;
@@ -532,6 +541,7 @@ static int run_rows(struct Halo *rows, const int ngal, struct Halo *central, con
   struct ModuleContext ctx;
   memset(&ctx, 0, sizeof(ctx));
   ctx.params = &MimicConfig;
+  ctx.snapshot_number = evolved_to_snapshot;
   ctx.num_substeps = num_substeps;
   ctx.substep_number = substep;
   ctx.central_galaxy = central;
@@ -604,7 +614,7 @@ static struct tx tx_for(const struct Halo *row, const double central_mvir, const
                         const int cgm, const double frac_z) {
   struct tx in;
   in.vvir = (float)row->Vvir;
-  in.z = MimicConfig.ZZ[row->SnapNum];
+  in.z = MimicConfig.ZZ[evolved_to_snapshot];
   in.dT = row->dT;
   in.dt = row->dT / TEST_NUM_SUBSTEPS;
   in.efficiency = 0.2;
@@ -755,12 +765,12 @@ int test_initial_boundary_and_refusal(void) {
               "the observed trace holds the not-formed sentinels (NAN, -1)");
 
   make_row(&row, &gal, 0, 80.0);
-  row.SnapNum = 64; /* outside ZZ's 64 entries, with dT > 0 */
+  evolved_to_snapshot = 64; /* outside ZZ's 64 entries, with dT > 0; the stored SnapNum is 40 */
   before = gal;
   const char *log = "";
   const int status = run_rows_logged(&row, 1, &row, TEST_NUM_SUBSTEPS, TEST_SUBSTEP, &log);
-  TEST_ASSERT(status != 0, "an out-of-range stored SnapNum with dT > 0 is refused");
-  TEST_ASSERT(strstr(log, "SnapNum = 64") != NULL, "the refusal names the SnapNum");
+  TEST_ASSERT(status != 0, "an out-of-range snapshot with dT > 0 is refused");
+  TEST_ASSERT(strstr(log, "evolved to, 64,") != NULL, "the refusal names the snapshot");
   TEST_ASSERT(galaxies_equal(&gal, &before), "nothing is written before the refusal");
   return TEST_PASS;
 }
@@ -871,7 +881,7 @@ int test_invalid_fire_scaling(void) {
       make_row(&row, &gal, 0, 0.0); /* Vvir 0 */
     } else {
       make_row(&row, &gal, 0, 80.0);
-      row.SnapNum = 10;
+      evolved_to_snapshot = 10;
       MimicConfig.ZZ[10] = -0.5; /* z < 0 with Vvir > 0 */
     }
     TEST_ASSERT(central_matches(&row, 1, 1, 0.0, &expected),
@@ -1001,7 +1011,7 @@ static double f64_bits(const uint64_t bits) {
 int test_reheat_clamp_wiring(void) {
   TEST_ASSERT(init_with(&FFB_PARAMS) == 0, "init with the FFB configuration");
   /* An in-domain state where the reheated-mass clamp binds with positive cold gas. A satellite
-   * with its own Vvir 1e-10 at a constructed stored-snapshot redshift 1e8 has a loading near
+   * with its own Vvir 1e-10 at a constructed current-snapshot redshift 1e8 has a loading near
    * 1e16, so the renormalised reheated mass rounds above the cold gas the star-formation commit
    * left */
   struct Halo row, central;
@@ -1009,7 +1019,7 @@ int test_reheat_clamp_wiring(void) {
   make_row(&central, &cgal, 0, 0.0);
   central.Vvir = f32_bits(0x434610f4u); /* 198.066223 */
   central.Mvir = f32_bits(0x41725c66u); /* 15.1475582 */
-  central.SnapNum = 16;
+  central.SnapNum = 15;
   central.dT = f64_bits(0x3f0db75a67b0d059ull);
   cgal.FFBRegime = 0;
   cgal.Regime = 0;
@@ -1018,7 +1028,8 @@ int test_reheat_clamp_wiring(void) {
   cgal.EjectedGas = f32_bits(0x39fef7ddu);
   cgal.MetalsEjectedGas = f32_bits(0x35d08660u);
   make_row(&row, &gal, 1, f32_bits(0x2edbe6ffu)); /* Vvir 1.00000001e-10 */
-  row.SnapNum = 16;
+  row.SnapNum = 15;
+  evolved_to_snapshot = 16;
   row.dT = f64_bits(0x3f0db75a67b0d059ull); /* 5.667919773380608e-05 */
   gal.Regime = 0;
   gal.DiskScaleRadius = f32_bits(0x398ca070u);   /* 0.000268224161 */
@@ -1140,6 +1151,7 @@ int test_chain_leaves_trigger(void) {
   struct ModuleContext ctx;
   memset(&ctx, 0, sizeof(ctx));
   ctx.params = &MimicConfig;
+  ctx.snapshot_number = evolved_to_snapshot;
   ctx.num_substeps = TEST_NUM_SUBSTEPS;
   ctx.substep_number = TEST_SUBSTEP;
   ctx.central_galaxy = &central;

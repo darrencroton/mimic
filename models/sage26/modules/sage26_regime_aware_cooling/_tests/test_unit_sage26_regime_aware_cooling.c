@@ -22,7 +22,7 @@
  *     proportional split
  *   - test_diagnostics_reset_survival_restoration: every diagnostic path
  *   - test_initial_boundary_matches_classic: no positive interval: what the classic trio writes
- *   - test_refusal_with_positive_interval: a stored SnapNum outside ZZ is refused
+ *   - test_refusal_with_positive_interval: a snapshot being evolved to outside ZZ is refused
  *
  * The module's parameter refusals and its CGMrecipeOn 1 placement guard are asserted, with
  * diagnostics, by test_unit_sage26_parameter_refusals.c and test_unit_sage_dependency_contracts.c.
@@ -74,7 +74,15 @@ static const struct Sage26RegimeAwareCoolingConfig AGN_BONDI = {1, 6.0e11, {2, 0
 // FIXTURES
 // ============================================================================
 
-/** @brief The run's units, Millennium cosmology and a redshift table with only ZZ[40] = 0 */
+/** @brief The snapshot being evolved to, whose redshift (0) the streams read */
+#define TEST_SNAPSHOT 41
+
+/**
+ * @brief The run's units, Millennium cosmology and a redshift table with only ZZ[41] = 0
+ *
+ * The galaxies' stored SnapNum is 40, whose entry is NaN, so a read of the stored snapshot
+ * surfaces as NaN.
+ */
 static void set_run_units(void) {
   MimicConfig.G = T_G;
   MimicConfig.Hubble_h = T_HUBBLE;
@@ -86,7 +94,7 @@ static void set_run_units(void) {
   for (int k = 0; k < ABSOLUTEMAXSNAPS; k++) {
     MimicConfig.ZZ[k] = NAN; /* a read of another snapshot surfaces as NaN */
   }
-  MimicConfig.ZZ[40] = 0.0;
+  MimicConfig.ZZ[TEST_SNAPSHOT] = 0.0;
 }
 
 /** @brief Load the cooling tables once (the budget's init with CGMrecipeOn 0), then the units */
@@ -108,7 +116,7 @@ static void setup_galaxy(struct Halo *halo, struct GalaxyData *gal, const int re
   memset(gal, 0, sizeof(*gal));
   halo->galaxy = gal;
   halo->Type = 0;
-  halo->SnapNum = 40; /* the stored snapshot: ZZ[40] = 0 */
+  halo->SnapNum = 40; /* the stored snapshot: ZZ[40] is NaN */
   halo->dT = 0.01;
   halo->Mvir = 100.0;
   halo->Rvir = 0.2;
@@ -224,6 +232,7 @@ static void setup_ctx(struct ModuleContext *ctx, struct Halo *halo) {
   memset(ctx, 0, sizeof(*ctx));
   ctx->params = &MimicConfig;
   ctx->num_substeps = 10;
+  ctx->snapshot_number = TEST_SNAPSHOT;
   ctx->central_galaxy = halo;
 }
 
@@ -274,7 +283,8 @@ int test_mdot_reset_and_rate_overwrite(void) {
   setup_galaxy(&halo, &gal, 0);
   gal.CGMgas = 0.0f;
   gal.MetalsCGMgas = 0.0f;
-  TEST_ASSERT(sage26_regime_aware_cooling_run(&halo, &MimicConfig, &AGN_OFF, 1.0e-3, NULL) == 0,
+  TEST_ASSERT(sage26_regime_aware_cooling_run(&halo, &MimicConfig, TEST_SNAPSHOT, &AGN_OFF, 1.0e-3,
+                                              NULL) == 0,
               "the transaction succeeds");
   TEST_ASSERT(gal.mdot_cool_raw == 0.0f && gal.mdot_stream_raw == 0.0f, "the raw rates reset");
   TEST_ASSERT(gal.tcool == 0.0f && gal.tff == -1.0f && gal.RcoolToRvir == -1.0f,
@@ -291,11 +301,11 @@ int test_mdot_reset_and_rate_overwrite(void) {
  * @test    test_stream_rates_stored_raw
  * @brief   The hot recipe's float stores reach the raw state, with and without the stream cutoff
  *
- * Expected, at z = 0 (stored SnapNum 40) and M_shock = 6e11 * 0.73 / 1e10 = 43.8: for Mvir 100,
- * above M_shock with 3 M_* >> M_shock, f_stream is exactly 0, so mdot_stream_raw is 0 and
- * mdot_cool_raw is SAGE26's float hot_halo_cooling / dt; for Mvir 1, below M_shock, f_stream is the
- * logistic 0.6158 (checked against a hand calculation) and both rates are the float stores of the
- * stream and hot-halo cooling, with rcool and f_stream written inline.
+ * Expected, at z = 0 (the snapshot being evolved to, 41) and M_shock = 6e11 * 0.73 / 1e10 = 43.8:
+ * for Mvir 100, above M_shock with 3 M_* >> M_shock, f_stream is exactly 0, so mdot_stream_raw is 0
+ * and mdot_cool_raw is SAGE26's float hot_halo_cooling / dt; for Mvir 1, below M_shock, f_stream is
+ * the logistic 0.6158 (checked against a hand calculation) and both rates are the float stores of
+ * the stream and hot-halo cooling, with rcool and f_stream written inline.
  */
 int test_stream_rates_stored_raw(void) {
   static const struct {
@@ -316,7 +326,8 @@ int test_stream_rates_stored_raw(void) {
     gal.CGMgas = 0.0f;
     gal.MetalsCGMgas = 0.0f;
     const double dt = 1.0e-5;
-    TEST_ASSERT(sage26_regime_aware_cooling_run(&halo, &MimicConfig, &AGN_OFF, dt, NULL) == 0,
+    TEST_ASSERT(sage26_regime_aware_cooling_run(&halo, &MimicConfig, TEST_SNAPSHOT, &AGN_OFF, dt,
+                                                NULL) == 0,
                 "the transaction succeeds");
 
     const float hot = 10.0f, zhot = 0.2f, rvir = 0.2f, vvir = 150.0f;
@@ -362,7 +373,8 @@ int test_hot_agn_before_cgm_cooling(void) {
   gal.BlackHoleMass = 1.0f;
   gal.Rheat = 0.0f;
 
-  TEST_ASSERT(sage26_regime_aware_cooling_run(&halo, &MimicConfig, &AGN_BONDI, 1.0e-3, NULL) == 0,
+  TEST_ASSERT(sage26_regime_aware_cooling_run(&halo, &MimicConfig, TEST_SNAPSHOT, &AGN_BONDI,
+                                              1.0e-3, NULL) == 0,
               "the transaction succeeds");
   TEST_ASSERT(gal.RcoolToRvir > 1.0f, "precondition: the hot rcool exceeds Rvir");
   TEST_ASSERT(gal.Rheat == 0.2f, "the hot AGN set Rheat to the float Rvir");
@@ -399,8 +411,9 @@ int test_cgm_applied_before_hot(void) {
   gal.MetalsColdGas = 0.0f;
   const double dt = 1.0e12;
   struct Sage26RegimeAwareCoolingTrace t;
-  TEST_ASSERT(sage26_regime_aware_cooling_run(&halo, &MimicConfig, &AGN_OFF, dt, &t) == 0,
-              "the transaction succeeds");
+  TEST_ASSERT(
+      sage26_regime_aware_cooling_run(&halo, &MimicConfig, TEST_SNAPSHOT, &AGN_OFF, dt, &t) == 0,
+      "the transaction succeeds");
   TEST_ASSERT(t.hot.cap == MIMIC_SAGE_CAP_RESERVOIR && t.cgm.cap == MIMIC_SAGE_CAP_RESERVOIR,
               "precondition: each recipe caps its mass to its reservoir");
 
@@ -439,8 +452,9 @@ int test_hot_apply_fresh_cap(void) {
   gal.MetalsCGMgas = 0.0f;
   gal.BlackHoleMass = 0.1f;
   struct Sage26RegimeAwareCoolingTrace t;
-  TEST_ASSERT(sage26_regime_aware_cooling_run(&halo, &MimicConfig, &AGN_BONDI, 1.0, &t) == 0,
-              "the transaction succeeds");
+  TEST_ASSERT(
+      sage26_regime_aware_cooling_run(&halo, &MimicConfig, TEST_SNAPSHOT, &AGN_BONDI, 1.0, &t) == 0,
+      "the transaction succeeds");
   TEST_ASSERT(t.hot.cap == MIMIC_SAGE_CAP_RESERVOIR && t.hot_agn.accreted > 0.0,
               "precondition: the recipe capped to HotGas and the AGN accreted from it");
   TEST_ASSERT(gal.HotGas == 0.0f, "the application emptied the post-AGN HotGas exactly");
@@ -481,7 +495,8 @@ int test_cgm_apply_after_cgm_agn(void) {
   gal.BlackHoleMass = 0.1f;
   gal.Rheat = 0.0f;
   const double dt = 1.0e12;
-  TEST_ASSERT(sage26_regime_aware_cooling_run(&halo, &MimicConfig, &AGN_BONDI, dt, NULL) == 0,
+  TEST_ASSERT(sage26_regime_aware_cooling_run(&halo, &MimicConfig, TEST_SNAPSHOT, &AGN_BONDI, dt,
+                                              NULL) == 0,
               "the transaction succeeds");
 
   /* SAGE26's float inputs, read at run time */
@@ -602,7 +617,8 @@ int test_equality_metals(void) {
   gal.ColdGas = 1.0f;
   gal.MetalsColdGas = 0.01f;
   struct Sage26RegimeAwareCoolingTrace t;
-  TEST_ASSERT(sage26_regime_aware_cooling_run(&halo, &MimicConfig, &AGN_OFF, 1.0e12, &t) == 0,
+  TEST_ASSERT(sage26_regime_aware_cooling_run(&halo, &MimicConfig, TEST_SNAPSHOT, &AGN_OFF, 1.0e12,
+                                              &t) == 0,
               "the transaction succeeds");
   TEST_ASSERT(t.hot.cap == MIMIC_SAGE_CAP_RESERVOIR && t.cgm.cap == MIMIC_SAGE_CAP_RESERVOIR,
               "precondition: each mass equals its whole reservoir");
@@ -657,13 +673,17 @@ int test_diagnostics_reset_survival_restoration(void) {
   /* A */
   setup_galaxy(&halo, &gal, 0);
   gal.CGMgas = 0.0f;
-  TEST_ASSERT(sage26_regime_aware_cooling_run(&halo, &MimicConfig, &AGN_OFF, dt, NULL) == 0, "A");
+  TEST_ASSERT(
+      sage26_regime_aware_cooling_run(&halo, &MimicConfig, TEST_SNAPSHOT, &AGN_OFF, dt, NULL) == 0,
+      "A");
   TEST_ASSERT(gal.tcool == 0.0f && gal.tff == -1.0f && gal.RcoolToRvir == -1.0f, "A: reset");
 
   /* B */
   setup_galaxy(&halo, &gal, 0);
   halo.Vvir = 0.0;
-  TEST_ASSERT(sage26_regime_aware_cooling_run(&halo, &MimicConfig, &AGN_OFF, dt, NULL) == 0, "B");
+  TEST_ASSERT(
+      sage26_regime_aware_cooling_run(&halo, &MimicConfig, TEST_SNAPSHOT, &AGN_OFF, dt, NULL) == 0,
+      "B");
   TEST_ASSERT(gal.tcool == -11.0f && gal.tff == -22.0f && gal.RcoolToRvir == -33.0f,
               "B: a failed Vvir guard does not reset");
   TEST_ASSERT(gal.CoolingRate == 0.0f, "B: CoolingRate is overwritten");
@@ -672,13 +692,17 @@ int test_diagnostics_reset_survival_restoration(void) {
   setup_galaxy(&halo, &gal, 0);
   gal.CGMgas = INFINITY;
   gal.MetalsCGMgas = INFINITY;
-  TEST_ASSERT(sage26_regime_aware_cooling_run(&halo, &MimicConfig, &AGN_OFF, dt, NULL) == 0, "C");
+  TEST_ASSERT(
+      sage26_regime_aware_cooling_run(&halo, &MimicConfig, TEST_SNAPSHOT, &AGN_OFF, dt, NULL) == 0,
+      "C");
   TEST_ASSERT(gal.tcool == -11.0f && gal.tff == -22.0f && gal.RcoolToRvir == -33.0f,
               "C: a failed lambda guard does not reset");
 
   /* D */
   setup_galaxy(&halo, &gal, 1);
-  TEST_ASSERT(sage26_regime_aware_cooling_run(&halo, &MimicConfig, &AGN_OFF, dt, NULL) == 0, "D");
+  TEST_ASSERT(
+      sage26_regime_aware_cooling_run(&halo, &MimicConfig, TEST_SNAPSHOT, &AGN_OFF, dt, NULL) == 0,
+      "D");
   TEST_ASSERT(cgm_tcool != hot_tcool, "D: precondition, the CGM and hot values differ");
   TEST_ASSERT(gal.tcool == hot_tcool && gal.tff == -1.0f && gal.RcoolToRvir == hot_ratio,
               "D: the saved hot tcool is restored with tff -1 after CGM cooling");
@@ -687,7 +711,9 @@ int test_diagnostics_reset_survival_restoration(void) {
   setup_galaxy(&halo, &gal, 1);
   gal.HotGas = 0.0f;
   gal.MetalsHotGas = 0.0f;
-  TEST_ASSERT(sage26_regime_aware_cooling_run(&halo, &MimicConfig, &AGN_OFF, dt, NULL) == 0, "E");
+  TEST_ASSERT(
+      sage26_regime_aware_cooling_run(&halo, &MimicConfig, TEST_SNAPSHOT, &AGN_OFF, dt, NULL) == 0,
+      "E");
   TEST_ASSERT(gal.tcool == cgm_tcool && gal.tff == cgm_tff && gal.RcoolToRvir == -33.0f,
               "E: the CGM diagnostics, RcoolToRvir not written");
 
@@ -695,14 +721,18 @@ int test_diagnostics_reset_survival_restoration(void) {
   setup_galaxy(&halo, &gal, 1);
   halo.Vvir = 0.0;
   gal.CGMgas = 0.0f;
-  TEST_ASSERT(sage26_regime_aware_cooling_run(&halo, &MimicConfig, &AGN_OFF, dt, NULL) == 0, "F");
+  TEST_ASSERT(
+      sage26_regime_aware_cooling_run(&halo, &MimicConfig, TEST_SNAPSHOT, &AGN_OFF, dt, NULL) == 0,
+      "F");
   TEST_ASSERT(gal.tcool == 0.0f && gal.tff == -1.0f && gal.RcoolToRvir == -1.0f,
               "F: invalid hot diagnostics and no CGM gas reset");
 
   /* G */
   setup_galaxy(&halo, &gal, 1);
   gal.CGMgas = 0.0f;
-  TEST_ASSERT(sage26_regime_aware_cooling_run(&halo, &MimicConfig, &AGN_OFF, dt, NULL) == 0, "G");
+  TEST_ASSERT(
+      sage26_regime_aware_cooling_run(&halo, &MimicConfig, TEST_SNAPSHOT, &AGN_OFF, dt, NULL) == 0,
+      "G");
   TEST_ASSERT(gal.tcool == hot_tcool && gal.tff == -1.0f && gal.RcoolToRvir == hot_ratio,
               "G: valid hot diagnostics are not reset");
 
@@ -710,7 +740,9 @@ int test_diagnostics_reset_survival_restoration(void) {
   setup_galaxy(&halo, &gal, 1);
   halo.Vvir = 0.0;
   gal.HotGas = 0.0f;
-  TEST_ASSERT(sage26_regime_aware_cooling_run(&halo, &MimicConfig, &AGN_OFF, dt, NULL) == 0, "H");
+  TEST_ASSERT(
+      sage26_regime_aware_cooling_run(&halo, &MimicConfig, TEST_SNAPSHOT, &AGN_OFF, dt, NULL) == 0,
+      "H");
   TEST_ASSERT(gal.tcool == -11.0f && gal.tff == -22.0f && gal.RcoolToRvir == -33.0f,
               "H: CGM gas with a failed guard in the hot regime does not reset");
 
@@ -749,7 +781,7 @@ static void free_phases(void) {
  * SAGE26 is undefined there (it reads Age[-1]). The classic trio with
  * CGMrecipeOn 0 writes only its no-cooling transport there; with CGMrecipeOn 1 the budget, radio,
  * apply and transaction together must write exactly the same, and read no table: Snaplistlen 0
- * makes any ZZ read a refusal of an out-of-range stored SnapNum.
+ * makes any ZZ read a refusal of an out-of-range snapshot.
  *
  * Expected: every galaxy byte equal between the two paths, and every process() returns 0.
  */
@@ -800,10 +832,10 @@ int test_initial_boundary_matches_classic(void) {
 
 /**
  * @test    test_refusal_with_positive_interval
- * @brief   A hot-regime galaxy whose stored SnapNum is outside ZZ is refused, with dT > 0
+ * @brief   A hot-regime galaxy evolved to a snapshot outside ZZ is refused, with dT > 0
  *
- * Expected: process() returns -1 for the stored SnapNum 64 (Snaplistlen 64), where SAGE26 reads
- * ZZ out of bounds; the same galaxy at SnapNum 40 succeeds.
+ * Expected: process() returns -1 for the current snapshot 64 (Snaplistlen 64), where the galaxy's
+ * own stored SnapNum 40 is inside the table; the same galaxy at snapshot 41 succeeds.
  */
 int test_refusal_with_positive_interval(void) {
   struct Halo halo;
@@ -811,14 +843,14 @@ int test_refusal_with_positive_interval(void) {
   struct ModuleContext ctx;
   TEST_ASSERT(init_cgm_on_modules() == 0, "CGMrecipeOn 1 modules initialise");
   setup_galaxy(&halo, &gal, 1);
-  halo.SnapNum = 64;
   setup_ctx(&ctx, &halo);
+  ctx.snapshot_number = 64;
   TEST_ASSERT(halo.dT > 0.0, "a positive interval");
   TEST_ASSERT(sage26_regime_aware_cooling_process(&ctx, &halo, 1) == -1,
-              "the stored SnapNum 64 is refused");
+              "the snapshot 64 is refused");
   setup_galaxy(&halo, &gal, 1);
   setup_ctx(&ctx, &halo);
-  TEST_ASSERT(sage26_regime_aware_cooling_process(&ctx, &halo, 1) == 0, "SnapNum 40 is accepted");
+  TEST_ASSERT(sage26_regime_aware_cooling_process(&ctx, &halo, 1) == 0, "snapshot 41 is accepted");
   sage26_regime_aware_cooling_cleanup();
   sage26_calculate_cooling_budget_cleanup();
   free_phases();

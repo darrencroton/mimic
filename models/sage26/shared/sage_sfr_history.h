@@ -17,9 +17,8 @@
  * - mimic_sage_sample_disk_sfr() and mimic_sage_sample_bulge_sfr(): SAGE26's disk
  *   (starformation_and_feedback) and burst (collisional_starburst_recipe) sampling,
  *   with SAGE26's operators and float stores;
- * - mimic_sage_reset_sfr_histories(): SAGE26's reset of every bin at the
- *   first-occupied Type 0/1 update, which the package applies at joining instead
- *   of an init_repeat reset of every row;
+ * - mimic_sage_reset_sfr_histories(): the reset of every bin of a carried galaxy, which the
+ *   package applies to every row at joining instead of an init_repeat reset;
  * - mimic_sage_average_sfr_histories(): the HDF5 writer's averaging of the six
  *   histories into SfrDisk, SfrBulge, SfrDiskZ and SfrBulgeZ, with SAGE26's
  *   sfr_rate_divisor and sfr_metallicity_divisor.
@@ -195,7 +194,7 @@ static inline int mimic_sage_sample_bulge_sfr(struct GalaxyData *gal, const int 
 }
 
 /**
- * @brief SAGE26's history reset at the first-occupied update
+ * @brief The history reset of a carried galaxy
  *
  *   for(int step = 0; step < STEPS; step++) {
  *       galaxies[ngal].SfrDisk[step] = galaxies[ngal].SfrBulge[step] = 0.0;
@@ -203,10 +202,9 @@ static inline int mimic_sage_sample_bulge_sfr(struct GalaxyData *gal, const int 
  *       galaxies[ngal].SfrBulgeColdGas[step] = galaxies[ngal].SfrBulgeColdGasMetals[step] = 0.0;
  *   }
  *
- * Zeroes every bin of the six histories. SAGE26 runs it only for a galaxy that was a
- * Type 0 or 1 and joins on the main branch (it stays a Type 0 or 1); a galaxy that
- * becomes or stays an orphan keeps its histories. sage26_initialise_merger_clock calls
- * it at joining for exactly those rows.
+ * Zeroes every bin of the six histories of a galaxy carried from its progenitor, whatever its
+ * previous or new Type; an orphan's are zeroed too. sage26_initialise_merger_clock calls it at
+ * joining for every row.
  *
  * @return 0, or -1 for a NULL galaxy (nothing is written)
  */

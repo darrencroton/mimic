@@ -5,7 +5,7 @@ module:
     (process_by_galaxy) and merger events (process_per_event), with the instability channel's
     bulge-radius update (BulgeSizeOn 3) and the post-minor-merger disk-instability recheck (and its
     black-hole growth) before the burst's metal yield; its supernova budget fixed-epsilon
-    (FIREmodeOn 0) or the FIRE scaling from the host's own Vvir and stored snapshot's redshift,
+    (FIREmodeOn 0) or the FIRE scaling from the host's own Vvir and the redshift of the snapshot being evolved to,
     capped loading (MassLoading not written) and energy-based ejection (FIREmodeOn 1)
 
   supported_processing_modes: [process_by_galaxy, process_per_event]
@@ -14,7 +14,7 @@ module:
     properties:
       - Type
       - HaloNr
-      - SnapNum
+      - SnapNum         # read: error logs only; the FIRE redshift is the context's snapshot
       - dT
       - Mvir
       - Vvir

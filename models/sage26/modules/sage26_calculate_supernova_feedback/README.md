@@ -7,7 +7,7 @@ Calculates the gas reheated and ejected by supernovae from the stars formed this
 Both modes use the forming galaxy's own `Vvir`, also for satellites and orphans, and the supernova energy per unit stellar mass `EtaSNcode * EnergySNcode` (`shared/sage_sf_feedback_physics.h`). In both, when `stars + reheated` exceeds `ColdGas` the two are scaled down together by `ColdGas / (stars + reheated)` before the ejection is formed, and `NewStellarMass` is overwritten with the reduced stars. A non-positive `Vvir` gives no ejection, and the ejection is floored at zero.
 
 - `FIREmodeOn 0`: `reheated = FeedbackReheatingEpsilon * stars` and `ejected = (FeedbackEjectionEfficiency * EtaSNcode * EnergySNcode / Vvir^2 - FeedbackReheatingEpsilon) * stars`.
-- `FIREmodeOn 1` (`shared/sage_fire_feedback_physics.h`): the scaling `(1 + z)^1.25 * (max(Vvir, 1) / 60)^beta`, with `beta` -3.2 below 60 km/s and -1.0 at and above, and `z` the redshift of the galaxy's stored snapshot (zero scaling for a non-positive `Vvir` or a negative redshift). The reheating loading `FeedbackReheatingEpsilon * scaling` is capped at `2 * EtaSNcode * EnergySNcode / Vvir^2`, the whole supernova budget, stored in `MassLoading` on every call (also with no stars), and `reheated = loading * stars`. The ejection is energy-driven: with the coupling `min(FeedbackEjectionEfficiency * scaling, 2)`, `E_FB = coupling * 0.5 * stars * EtaSNcode * EnergySNcode` and `E_lift = 0.5 * reheated * Vvir^2`, `ejected = (E_FB - E_lift) / (0.5 * Vvir^2)` when `E_FB > E_lift`, else 0. The reheating can therefore consume all the coupled energy and leave nothing to eject.
+- `FIREmodeOn 1` (`shared/sage_fire_feedback_physics.h`): the scaling `(1 + z)^1.25 * (max(Vvir, 1) / 60)^beta`, with `beta` -3.2 below 60 km/s and -1.0 at and above, and `z` the redshift of the snapshot being evolved to, the module context's `snapshot_number` (zero scaling for a non-positive `Vvir` or a negative redshift). The reheating loading `FeedbackReheatingEpsilon * scaling` is capped at `2 * EtaSNcode * EnergySNcode / Vvir^2`, the whole supernova budget, stored in `MassLoading` on every call (also with no stars), and `reheated = loading * stars`. The ejection is energy-driven: with the coupling `min(FeedbackEjectionEfficiency * scaling, 2)`, `E_FB = coupling * 0.5 * stars * EtaSNcode * EnergySNcode` and `E_lift = 0.5 * reheated * Vvir^2`, `ejected = (E_FB - E_lift) / (0.5 * Vvir^2)` when `E_FB > E_lift`, else 0. The reheating can therefore consume all the coupled energy and leave nothing to eject.
 
 The 1 km/s floor applies to the scaling only. The reheated gas goes to the FoF central's reservoir, and the ejection is capped against it, in `sage26_apply_star_formation_supernova`.
 
@@ -17,7 +17,7 @@ The 1 km/s floor applies to the scaling only. The reheated gas goes to the FoF c
 - Expected phase: `galaxy_physics`, after `sage26_calculate_star_formation` and before `sage26_apply_star_formation_supernova`
 - Receives one galaxy at a time
 - A feedback-free-burst row (`FFBRegime` 1) is skipped and nothing on it is written: `sage26_ffb_star_formation` runs that row's transaction
-- With `FIREmodeOn 1`: in the core's first-snapshot boundary state (stored `SnapNum` negative, `dT` not positive) the module writes nothing, `MassLoading` included; a stored `SnapNum` outside the run's redshift table is an error naming it
+- With `FIREmodeOn 1`: in the core's first-snapshot boundary state (stored `SnapNum` negative, `dT` not positive) the module writes nothing, `MassLoading` included; a snapshot outside the run's redshift table is an error naming it
 
 ## Ordering
 
@@ -30,7 +30,7 @@ The 1 km/s floor applies to the scaling only. The reheated gas goes to the FoF c
 
 ## Properties
 
-- Reads: `FFBRegime`, `Vvir`, `ColdGas`, `NewStellarMass`, and with `FIREmodeOn 1` `SnapNum` and `dT`; `HaloNr` and `Type` in log messages only
+- Reads: `FFBRegime`, `Vvir`, `ColdGas`, `NewStellarMass`, and with `FIREmodeOn 1` `dT` (and `SnapNum` for the boundary state); `HaloNr` and `Type` in log messages only
 - Writes: `NewStellarMass` (when renormalised), `SupernovaReheatedMass`, `SupernovaEjectedMass`, and with `FIREmodeOn 1` `MassLoading`
 
 ## Parameters

@@ -14,12 +14,12 @@
  * - test_clustering_table_between_and_clamps: the fused interpolation, the z clamps and the iz
  * clamp
  * - test_clustering_table_cosmology_boundary: the Uchuu table window edges, one double either side
- * - test_streams_sigmoid_from_stored_snapshot: the cold streams at z = 3, read from the stored
- *   snapshot's redshift
+ * - test_streams_sigmoid_from_current_snapshot: the cold streams at z = 3, read from the redshift
+ *   of the snapshot being evolved to, not the galaxy's stored snapshot's
  * - test_streams_cutoff_equality: the cutoff fMstar >= M_shock && mass_ratio > 1 at its equalities
  * - test_streams_exponent_clamps_and_nonpositive_ratio: the +-300 exponent clamps and ratio <= 0
- * - test_streams_refuse_stored_snapnum_outside_table: a stored SnapNum outside the redshift table
- *   is refused
+ * - test_streams_refuse_snapshot_outside_table: a snapshot outside the redshift table is refused,
+ *   by the helper and through the streams
  * - test_cgm_cooling_profile_and_times: the bulk CGM profile chain, diagnostics and uncapped mass
  * - test_cgm_cooling_guard_cap_and_floor: the lambda > 0 guard, the CGMgas cap and the zero floor
  * - test_cgm_recipe_composition_tail: the composed CGM recipe's Cooling and CoolingRate
@@ -155,7 +155,19 @@ int test_clustering_table_cosmology_boundary(void) {
   return TEST_PASS;
 }
 
-/** @brief A hot-regime central for the stream tests: stored SnapNum 40 with ZZ[40] = z */
+/** @brief The snapshot being evolved to in the stream tests */
+#define TEST_CURRENT_SNAPSHOT 41
+/** @brief The galaxy's stored snapshot, one behind the current one */
+#define TEST_STORED_SNAPSHOT 40
+/** @brief The redshift at the stored snapshot: the streams must not read it */
+#define TEST_STORED_REDSHIFT 9.0
+
+/**
+ * @brief A hot-regime central for the stream tests
+ *
+ * The current snapshot 41 has ZZ[41] = z; the stored SnapNum 40 has a different redshift, 9, which
+ * would give a different stream fraction, so a reading of the stored snapshot is detectable.
+ */
 static void setup_stream_galaxy(struct Halo *halo, struct GalaxyData *gal, const double z) {
   memset(halo, 0, sizeof(*halo));
   memset(gal, 0, sizeof(*gal));
@@ -167,10 +179,10 @@ static void setup_stream_galaxy(struct Halo *halo, struct GalaxyData *gal, const
   for (int k = 0; k < 64; k++) {
     MimicConfig.ZZ[k] = NAN;
   }
-  MimicConfig.ZZ[40] = z;
-  MimicConfig.ZZ[41] = 0.0; /* the current snapshot: the streams must not read it */
+  MimicConfig.ZZ[TEST_STORED_SNAPSHOT] = TEST_STORED_REDSHIFT;
+  MimicConfig.ZZ[TEST_CURRENT_SNAPSHOT] = z;
   halo->galaxy = gal;
-  halo->SnapNum = 40;
+  halo->SnapNum = TEST_STORED_SNAPSHOT;
   halo->Mvir = 100.0;
   halo->Rvir = 0.1;
   halo->Vvir = 200.0;
@@ -182,14 +194,15 @@ static void setup_stream_galaxy(struct Halo *halo, struct GalaxyData *gal, const
 }
 
 /**
- * @test    test_streams_sigmoid_from_stored_snapshot
+ * @test    test_streams_sigmoid_from_current_snapshot
  * @brief   The cold streams at z = 3 (no cutoff): SAGE26's chain written inline
  *
- * Expected: every local and the cooling mass equal SAGE26's expressions with ZZ[stored SnapNum]
- * = 3 (the current snapshot's ZZ 0 would cut the streams off), the mdot stores floats of the
- * components before the cap.
+ * Expected: every local and the cooling mass equal SAGE26's expressions with the redshift of the
+ * snapshot being evolved to, ZZ[41] = 3, where the galaxy's stored SnapNum 40 has z = 9 (a stored
+ * reading gives z = 9 and a different stream fraction, failing this test), the mdot stores floats
+ * of the components before the cap.
  */
-int test_streams_sigmoid_from_stored_snapshot(void) {
+int test_streams_sigmoid_from_current_snapshot(void) {
   struct Halo halo;
   struct GalaxyData gal;
   TEST_ASSERT(load_cooling_tables() == 0, "the cooling tables must load");
@@ -197,8 +210,9 @@ int test_streams_sigmoid_from_stored_snapshot(void) {
   const double dt = 1.0e-4;
   struct MimicSageHotCoolingLocals l;
   double cooling = -1.0;
-  TEST_ASSERT(mimic_sage_hot_cooling_budget(&halo, &MimicConfig, dt, 1, 6.0e11, &l, &cooling) == 0,
-              "the streams accept a stored SnapNum inside the table");
+  TEST_ASSERT(mimic_sage_hot_cooling_budget(&halo, &MimicConfig, TEST_CURRENT_SNAPSHOT, dt, 1,
+                                            6.0e11, &l, &cooling) == 0,
+              "the streams accept a snapshot inside the table");
   TEST_ASSERT(l.branch == MIMIC_SAGE_HOT_BRANCH_STREAMS, "CGMrecipeOn 1 takes the streams");
 
   /* SAGE26's stream chain, inline */
@@ -211,7 +225,8 @@ int test_streams_sigmoid_from_stored_snapshot(void) {
   const double ratio = pow(fMstar / mvir, 2.0 / 3.0) * pow(mass_ratio, 4.0 / 3.0);
   const double exponent = log10(ratio) / 0.15;
   const double f_stream = 1.0 / (1.0 + test_exp10(exponent));
-  TEST_ASSERT(l.stream.z == 3.0, "the stored snapshot's redshift is read");
+  TEST_ASSERT(l.stream.z == 3.0, "the current snapshot's redshift is read, not the stored one's");
+  TEST_ASSERT(l.stream.z != TEST_STORED_REDSHIFT, "the stored snapshot's redshift differs");
   TEST_ASSERT(l.stream.M_shock == M_shock && l.stream.mass_ratio == mass_ratio, "M_shock, ratio");
   TEST_ASSERT(l.stream.fMstar == fMstar && fMstar < M_shock, "fMstar below M_shock: no cutoff");
   TEST_ASSERT(l.stream.ratio == ratio, "the stream ratio");
@@ -275,7 +290,8 @@ int test_streams_cutoff_equality(void) {
 
   struct MimicSageHotCoolingLocals l;
   double cooling;
-  TEST_ASSERT(mimic_sage_hot_cooling_budget(&halo, &MimicConfig, dt, 1, mshock, &l, &cooling) == 0,
+  TEST_ASSERT(mimic_sage_hot_cooling_budget(&halo, &MimicConfig, TEST_CURRENT_SNAPSHOT, dt, 1,
+                                            mshock, &l, &cooling) == 0,
               "call succeeds");
   TEST_ASSERT(l.stream.fMstar == fMstar && l.stream.M_shock == fMstar,
               "the equality is reached: fMstar and M_shock both equal the inline fMstar");
@@ -288,7 +304,8 @@ int test_streams_cutoff_equality(void) {
     above = nextafter(above, INFINITY);
   }
   setup_stream_galaxy(&halo, &gal, 1.0);
-  TEST_ASSERT(mimic_sage_hot_cooling_budget(&halo, &MimicConfig, dt, 1, above, &l, &cooling) == 0,
+  TEST_ASSERT(mimic_sage_hot_cooling_budget(&halo, &MimicConfig, TEST_CURRENT_SNAPSHOT, dt, 1,
+                                            above, &l, &cooling) == 0,
               "call succeeds");
   TEST_ASSERT(l.stream.M_shock == above * 0.73 / 1.0e10 && above * 0.73 / 1.0e10 > fMstar &&
                   l.stream.cutoff == 0 && l.stream.f_stream > 0.0,
@@ -303,7 +320,8 @@ int test_streams_cutoff_equality(void) {
     unit = nextafter(unit, INFINITY);
   }
   setup_stream_galaxy(&halo, &gal, 0.5);
-  TEST_ASSERT(mimic_sage_hot_cooling_budget(&halo, &MimicConfig, dt, 1, unit, &l, &cooling) == 0,
+  TEST_ASSERT(mimic_sage_hot_cooling_budget(&halo, &MimicConfig, TEST_CURRENT_SNAPSHOT, dt, 1, unit,
+                                            &l, &cooling) == 0,
               "call succeeds");
   const double fMstar_half = 3.0 * (test_exp10(TEST_MSTAR_MILL[1]) * 0.73 / 1.0e10); /* z = 0.5 */
   TEST_ASSERT(l.stream.mass_ratio == 1.0 && l.stream.fMstar == fMstar_half &&
@@ -333,7 +351,8 @@ int test_streams_exponent_clamps_and_nonpositive_ratio(void) {
   TEST_ASSERT(load_cooling_tables() == 0, "the cooling tables must load");
 
   setup_stream_galaxy(&halo, &gal, 0.5);
-  TEST_ASSERT(mimic_sage_hot_cooling_budget(&halo, &MimicConfig, dt, 1, 1.0e-25, &l, &cooling) == 0,
+  TEST_ASSERT(mimic_sage_hot_cooling_budget(&halo, &MimicConfig, TEST_CURRENT_SNAPSHOT, dt, 1,
+                                            1.0e-25, &l, &cooling) == 0,
               "call succeeds");
   TEST_ASSERT(l.stream.exponent_capped_high == 1 && l.stream.exponent == 300.0,
               "the exponent is clamped to 300");
@@ -342,7 +361,8 @@ int test_streams_exponent_clamps_and_nonpositive_ratio(void) {
 
   setup_stream_galaxy(&halo, &gal, 0.0);
   halo.Mvir = 1.0e-30;
-  TEST_ASSERT(mimic_sage_hot_cooling_budget(&halo, &MimicConfig, dt, 1, 1.37e50, &l, &cooling) == 0,
+  TEST_ASSERT(mimic_sage_hot_cooling_budget(&halo, &MimicConfig, TEST_CURRENT_SNAPSHOT, dt, 1,
+                                            1.37e50, &l, &cooling) == 0,
               "call succeeds");
   TEST_ASSERT(l.stream.ratio > 0.0 && l.stream.exponent_capped_low == 1 &&
                   l.stream.exponent == -300.0,
@@ -350,7 +370,8 @@ int test_streams_exponent_clamps_and_nonpositive_ratio(void) {
   TEST_ASSERT(l.stream.cutoff == 0 && l.stream.f_stream == 1.0, "f_stream is 1");
 
   setup_stream_galaxy(&halo, &gal, 1.0);
-  TEST_ASSERT(mimic_sage_hot_cooling_budget(&halo, &MimicConfig, dt, 1, 1.0e300, &l, &cooling) == 0,
+  TEST_ASSERT(mimic_sage_hot_cooling_budget(&halo, &MimicConfig, TEST_CURRENT_SNAPSHOT, dt, 1,
+                                            1.0e300, &l, &cooling) == 0,
               "call succeeds");
   TEST_ASSERT(l.stream.ratio == 0.0 && l.stream.ratio_nonpositive == 1, "ratio underflows to 0");
   TEST_ASSERT(l.stream.f_stream == 1.0 && l.stream.mdot_cool == 0.0f,
@@ -363,25 +384,46 @@ int test_streams_exponent_clamps_and_nonpositive_ratio(void) {
 }
 
 /**
- * @test    test_streams_refuse_stored_snapnum_outside_table
- * @brief   A stored SnapNum outside the redshift table is refused through the streams
+ * @test    test_streams_refuse_snapshot_outside_table
+ * @brief   A snapshot outside the redshift table is refused, by the helper and through the streams
  *
- * Expected: with a positive dt and the stored SnapNum 64 (Snaplistlen 64) or -1, the CGMrecipeOn
- * 1 budget returns -1 (SAGE26 would read ZZ out of bounds); CGMrecipeOn 0 does not read the
- * table and accepts the same galaxy.
+ * Expected: the redshift helper returns -1 and leaves its output untouched for snapshot 64
+ * (Snaplistlen 64), -1, and a NULL configuration, and the table's first and last entries for 0 and
+ * 63; with a positive dt and the current snapshot 64 or -1 the CGMrecipeOn 1 budget returns -1
+ * although the galaxy's stored SnapNum 40 is inside the table; CGMrecipeOn 0 does not read the
+ * table and accepts the same snapshot.
  */
-int test_streams_refuse_stored_snapnum_outside_table(void) {
+int test_streams_refuse_snapshot_outside_table(void) {
   struct Halo halo;
   struct GalaxyData gal;
   struct MimicSageHotCoolingLocals l;
   double cooling;
   TEST_ASSERT(load_cooling_tables() == 0, "the cooling tables must load");
   setup_stream_galaxy(&halo, &gal, 1.0);
-  halo.SnapNum = 64;
+
+  /* The helper, called directly */
+  double z = -123.0;
+  TEST_ASSERT(mimic_sage_fire_snapshot_redshift(&MimicConfig, 64, &z) == -1 && z == -123.0,
+              "snapshot 64 is outside ZZ: refused, output untouched");
+  TEST_ASSERT(mimic_sage_fire_snapshot_redshift(&MimicConfig, -1, &z) == -1 && z == -123.0,
+              "snapshot -1 is outside ZZ: refused, output untouched");
+  TEST_ASSERT(mimic_sage_fire_snapshot_redshift(NULL, TEST_CURRENT_SNAPSHOT, &z) == -1,
+              "no configuration: refused");
+  MimicConfig.ZZ[0] = 11.0;
+  MimicConfig.ZZ[63] = 0.25;
+  TEST_ASSERT(mimic_sage_fire_snapshot_redshift(&MimicConfig, 0, &z) == 0 && z == 11.0,
+              "snapshot 0 is the first table entry");
+  TEST_ASSERT(mimic_sage_fire_snapshot_redshift(&MimicConfig, 63, &z) == 0 && z == 0.25,
+              "snapshot 63 is the last table entry");
+  TEST_ASSERT(mimic_sage_fire_snapshot_redshift(&MimicConfig, TEST_CURRENT_SNAPSHOT, &z) == 0 &&
+                  z == 1.0,
+              "the current snapshot's entry is returned, not the stored snapshot's");
+
+  /* Through the streams: the stored SnapNum 40 is inside the table, the current snapshot is not */
   halo.dT = 0.01;
-  TEST_ASSERT(mimic_sage_hot_cooling_budget(&halo, &MimicConfig, 1.0e-4, 1, 6.0e11, &l, &cooling) ==
-                  -1,
-              "SnapNum 64 is outside ZZ: refused");
+  TEST_ASSERT(
+      mimic_sage_hot_cooling_budget(&halo, &MimicConfig, 64, 1.0e-4, 1, 6.0e11, &l, &cooling) == -1,
+      "snapshot 64 is outside ZZ: refused");
   /* The refusal state: the path is not evaluated and no stream local was formed */
   struct MimicSageColdStreamLocals no_stream;
   memset(&no_stream, 0, sizeof(no_stream));
@@ -389,25 +431,22 @@ int test_streams_refuse_stored_snapnum_outside_table(void) {
   TEST_ASSERT(memcmp(&l.stream, &no_stream, sizeof(no_stream)) == 0, "the stream locals are zero");
   /* The composed recipe returns 0 on the refusal */
   setup_stream_galaxy(&halo, &gal, 1.0);
-  halo.SnapNum = 64;
   halo.dT = 0.01;
   const struct MimicSageAgnConfig agn_off = {0, 0.08};
   cooling = -5.0;
-  TEST_ASSERT(mimic_sage_cooling_recipe_hot(&halo, &MimicConfig, &agn_off, 1, 6.0e11, 1.0e-4, &l,
-                                            NULL, &cooling) == -1 &&
+  TEST_ASSERT(mimic_sage_cooling_recipe_hot(&halo, &MimicConfig, 64, &agn_off, 1, 6.0e11, 1.0e-4,
+                                            &l, NULL, &cooling) == -1 &&
                   cooling == 0.0,
               "the composed recipe refuses with a zero mass");
   setup_stream_galaxy(&halo, &gal, 1.0);
-  halo.SnapNum = -1;
   halo.dT = 0.01;
-  TEST_ASSERT(mimic_sage_hot_cooling_budget(&halo, &MimicConfig, 1.0e-4, 1, 6.0e11, &l, &cooling) ==
-                  -1,
-              "SnapNum -1 is outside ZZ: refused");
+  TEST_ASSERT(
+      mimic_sage_hot_cooling_budget(&halo, &MimicConfig, -1, 1.0e-4, 1, 6.0e11, &l, &cooling) == -1,
+      "snapshot -1 is outside ZZ: refused");
   setup_stream_galaxy(&halo, &gal, 1.0);
-  halo.SnapNum = 64;
-  TEST_ASSERT(mimic_sage_hot_cooling_budget(&halo, &MimicConfig, 1.0e-4, 0, 6.0e11, &l, &cooling) ==
-                  0,
-              "CGMrecipeOn 0 reads no redshift");
+  TEST_ASSERT(
+      mimic_sage_hot_cooling_budget(&halo, &MimicConfig, 64, 1.0e-4, 0, 6.0e11, &l, &cooling) == 0,
+      "CGMrecipeOn 0 reads no redshift");
   cooling_tables_cleanup();
   return TEST_PASS;
 }
@@ -586,10 +625,10 @@ int main(void) {
   TEST_RUN(test_clustering_table_grid_points);
   TEST_RUN(test_clustering_table_between_and_clamps);
   TEST_RUN(test_clustering_table_cosmology_boundary);
-  TEST_RUN(test_streams_sigmoid_from_stored_snapshot);
+  TEST_RUN(test_streams_sigmoid_from_current_snapshot);
   TEST_RUN(test_streams_cutoff_equality);
   TEST_RUN(test_streams_exponent_clamps_and_nonpositive_ratio);
-  TEST_RUN(test_streams_refuse_stored_snapnum_outside_table);
+  TEST_RUN(test_streams_refuse_snapshot_outside_table);
   TEST_RUN(test_cgm_cooling_profile_and_times);
   TEST_RUN(test_cgm_cooling_guard_cap_and_floor);
   TEST_RUN(test_cgm_recipe_composition_tail);

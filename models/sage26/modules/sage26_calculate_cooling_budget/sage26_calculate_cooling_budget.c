@@ -161,10 +161,11 @@ int sage26_calculate_cooling_budget_process(struct ModuleContext *ctx, struct Ha
   // SAGE26's cooling_recipe_hot up to the AGN step, with CGMrecipeOn 0: the shared
   // implementation writes tcool, tff and RcoolToRvir as SAGE26 does, including its early
   // returns, and never refuses with CGMrecipeOn 0 (only the CGMrecipeOn 1 streams read the
-  // stored snapshot's redshift).
+  // current snapshot's redshift).
   struct MimicSageHotCoolingLocals locals;
   double coolingGas = 0.0;
-  if (mimic_sage_hot_cooling_budget(halo, ctx->params, dt_obj, 0, 0.0, &locals, &coolingGas) != 0) {
+  if (mimic_sage_hot_cooling_budget(halo, ctx->params, ctx->snapshot_number, dt_obj, 0, 0.0,
+                                    &locals, &coolingGas) != 0) {
     return -1;
   }
 

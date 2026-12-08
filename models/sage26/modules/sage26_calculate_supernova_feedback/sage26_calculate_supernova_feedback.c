@@ -13,8 +13,8 @@
  *   (EtaSNcode * EnergySNcode) / Vvir^2 - FeedbackReheatingEpsilon) * stars. MassLoading is not
  *   written.
  * - FIREmodeOn 1, the FIRE budgets (shared/sage_fire_feedback_physics.h): the Muratov et al.
- *   (2015) scaling from the galaxy's own Vvir and the redshift of its stored snapshot; the
- *   reheating loading, capped at 2 * EtaSNcode * EnergySNcode / Vvir^2 and recorded in
+ *   (2015) scaling from the galaxy's own Vvir and the redshift of the snapshot being evolved to;
+ * the reheating loading, capped at 2 * EtaSNcode * EnergySNcode / Vvir^2 and recorded in
  *   MassLoading; the Hirschmann et al. (2016) energy-based ejection.
  *
  * Both use the forming galaxy's own Vvir; a non-positive Vvir ejects nothing, and the ejection
@@ -139,7 +139,7 @@ int sage26_calculate_supernova_feedback_process(struct ModuleContext *ctx, struc
   const float vvir = (float)halo->Vvir;
   double stars = gal->NewStellarMass;
 
-  /* The FIRE scaling from the redshift of the galaxy's stored snapshot, read before the
+  /* The FIRE scaling from the redshift of the snapshot being evolved to, read before the
    * velocity test as SAGE26 orders it; FIREmodeOn 0 leaves it 0 and unused */
   double fire_scaling = 0.0;
   if (FIRE_MODE_ON == MIMIC_SAGE_FIRE_MODE_ON) {
@@ -152,7 +152,8 @@ int sage26_calculate_supernova_feedback_process(struct ModuleContext *ctx, struc
       return 0;
     }
     double z_fire = 0.0;
-    if (ctx == NULL || mimic_sage_fire_stored_redshift(ctx->params, halo->SnapNum, &z_fire) != 0) {
+    if (ctx == NULL ||
+        mimic_sage_fire_snapshot_redshift(ctx->params, ctx->snapshot_number, &z_fire) != 0) {
       ERROR_LOG("sage26_calculate_supernova_feedback: no FIRE scaling for galaxy HaloNr %lld",
                 halo->HaloNr);
       return -1;
