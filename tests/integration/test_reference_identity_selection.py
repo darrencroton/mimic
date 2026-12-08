@@ -322,10 +322,16 @@ def test_main_runs_a_good_selection_under_the_lock():
 def _resolve(value, outcome, archive: Path):
     """Drive ``resolve()`` with ``resolve_reference`` stubbed to ``outcome``.
 
-    Returns the gate, the log text, the legs whose run file was read and the error raised, if any.
+    Returns the gate, the log text, the legs whose run file was read, the error raised (if any) and
+    each ``(value, checks)`` pair ``resolve()`` gave ``resolve_reference``.
     """
     gate = _gate(value)
     read = []
+    given = []
+
+    def resolve_reference(requested, checks):
+        given.append((requested, checks))
+        return outcome(requested, checks)
 
     def committed_run_file(leg, reference, head):
         read.append(leg.name)
@@ -340,7 +346,7 @@ def _resolve(value, outcome, archive: Path):
         with mock.patch.multiple(
             GATE,
             ARCHIVE_ROOT=archive,
-            resolve_reference=outcome,
+            resolve_reference=resolve_reference,
             runtime_tree_differences=lambda: [],
             committed_run_file=committed_run_file,
             git=no_git,
@@ -349,7 +355,7 @@ def _resolve(value, outcome, archive: Path):
                 gate.resolve()
             except AssertionError as raised:
                 error = raised
-    return gate, stdout.getvalue(), read, error
+    return gate, stdout.getvalue(), read, error, given
 
 
 def _fails_to_resolve(value, checks):
@@ -368,8 +374,9 @@ def test_a_failed_resolution_still_logs_the_selection():
     for value, line in cases:
         with tempfile.TemporaryDirectory() as directory:
             archive = Path(directory) / "archive"
-            gate, text, read, error = _resolve(value, _fails_to_resolve, archive)
+            gate, text, read, error, given = _resolve(value, _fails_to_resolve, archive)
             assert error is not None, "resolve() did not fail"
+            assert given == [(REFERENCE, (gate.check_selected_paths,))], given
             assert line in text, f"{line!r} not in log: {text!r}"
             assert not archive.exists(), "an archive was written before the reference resolved"
             assert not read, read
@@ -383,8 +390,10 @@ def test_a_resolved_run_records_the_selection_and_reads_selected_run_files():
     for value, selection, legs in cases:
         with tempfile.TemporaryDirectory() as directory:
             archive = Path(directory) / "archive"
-            gate, _, read, error = _resolve(value, _resolves, archive)
+            gate, _, read, error, given = _resolve(value, _resolves, archive)
             assert error is None, error
+            # The input check resolve_reference runs is this gate's, bound to its selection.
+            assert given == [(REFERENCE, (gate.check_selected_paths,))], given
             assert gate.evidence["selection"] == selection, gate.evidence["selection"]
             assert tuple(read) == legs, read
             saved = json.loads((gate.root / "evidence.json").read_text())
