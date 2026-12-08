@@ -268,13 +268,15 @@ static inline double mimic_sage_sn_energy_coupling(const double fire_scaling,
  *        velocity
  *
  * E_FB = coupling * 0.5 * stars * (EtaSNcode * EnergySNcode) and E_lift = 0.5 * reheated * vc * vc,
- * from the renormalised stars and reheated mass; the ejected mass is
+ * from the caller's stars and reheated mass (on the disk path both renormalised against the cold
+ * gas; on the feedback-free-burst path the stars capped at the cold gas and the reheated mass
+ * unclamped); the ejected mass is
  * (E_FB - E_lift) / (0.5 * vc * vc) when E_FB > E_lift, else 0.0. The caller tests vc > 0.0
  * first and applies the negative-ejection floor after.
  *
  * @param coupling        mimic_sage_sn_energy_coupling() of the scaling
- * @param stars           The renormalised stars
- * @param reheated_mass   The renormalised reheated mass
+ * @param stars           The stars of the event (renormalised, or capped on the FFB path)
+ * @param reheated_mass   The event's reheated mass (renormalised, or unclamped on the FFB path)
  * @param vc              The host's float Vvir widened to double (positive)
  * @param eta_sn_code     SAGE26's EtaSNcode
  * @param energy_sn_code  SAGE26's EnergySNcode

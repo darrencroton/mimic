@@ -142,7 +142,7 @@ galaxy_properties:
     type: float
     units: Msun/yr
     description: Average star formation rate over snapshot (total stars formed / dT)
-    notes: The package's snapshot-averaged diagnostic, not a SAGE26 output (SAGE26's rates are SfrDisk and SfrBulge). Reset each snapshot and accumulated over the snapshot interval dT by sage26_apply_star_formation_supernova (disk star formation), the collisional-burst transaction (shared/sage_starburst_physics.h) and, with EnhancedStarFormationOn 1, sage26_ffb_star_formation on an FFBRegime 1 row (the stars formed before feedback renormalises them).
+    notes: The package's snapshot-averaged diagnostic, not a SAGE26 output (SAGE26's rates are SfrDisk and SfrBulge). Reset each snapshot and accumulated over the snapshot interval dT by sage26_apply_star_formation_supernova (disk star formation), the collisional-burst transaction (shared/sage_starburst_physics.h) and, with EnhancedStarFormationOn 1, sage26_ffb_star_formation on an FFBRegime 1 row (the burst's stars, as committed).
     output: true
     init_source: default
     init_value: 0.0
@@ -674,7 +674,7 @@ galaxy_properties:
     type: float
     units: 1e10 Msun/h
     description: Mass of atomic hydrogen (HI) in the cold gas reservoir
-    notes: sage26_calculate_star_formation writes it on every disk star-formation call from the cold gas before that substep's star formation, as (ColdGas * 0.74 - H2gas, floored at 0) * (1 - f_ion), f_ion the ionised fraction of an exponential disk below 0.5 Msun/pc^2; on the feedback-free-burst path sage26_ffb_star_formation writes it the same way (shared/sage_hi_physics.h) after zeroing H2gas. Under SFprescription 1 (the run files' value) the star-formation commit, the reheating and black-hole accretion cap it at the hydrogen of the cold gas each leaves, and every burst overwrites it with ColdGas * 0.74 - H2gas (floored at 0, no ionisation correction). Under SFprescription 0 it is not resynchronised after the star formation and feedback that follow (SAGE26's behaviour), so it can exceed the hydrogen left in ColdGas; inherited between snapshots, as in SAGE26.
+    notes: sage26_calculate_star_formation writes it on every disk star-formation call from the cold gas before that substep's star formation, as (ColdGas * 0.74 - H2gas, floored at 0) * (1 - f_ion), f_ion the ionised fraction of an exponential disk below 0.5 Msun/pc^2; on the feedback-free-burst path sage26_ffb_star_formation writes it the same way (shared/sage_hi_physics.h) after zeroing H2gas. Under SFprescription 1 (the run files' value) the star-formation commit and the reheating cap it at the hydrogen of the cold gas each leaves less H2gas (H2gas capped first, so the two together fit within that hydrogen), black-hole accretion caps it at that hydrogen alone, and every burst overwrites it with ColdGas * 0.74 - H2gas (floored at 0, no ionisation correction). Under SFprescription 0 it is not resynchronised after the star formation and feedback that follow (SAGE26's behaviour), so it can exceed the hydrogen left in ColdGas; inherited between snapshots, as in SAGE26.
     output: true
     init_source: default
     init_value: 0.0

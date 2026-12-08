@@ -3,10 +3,11 @@ module:
   description: >-
     SAGE26's feedback-free-burst star formation (starformation_ffb with compute_sn_feedback_ffb) as
     one by-galaxy transaction for a row whose FFBRegime is 1: star formation from the cold gas at
-    EnhancedSFEfficiency over the disk's dynamical time, the history sample and the star-formation
-    commit, then the FFB FIRE feedback renormalised against the gas left, its commit to the FoF
-    central's pair with the pre-commit metallicity, and the yield from the renormalised stars, with
-    no disk instability; writes nothing with EnhancedStarFormationOn 0 or on any other row
+    EnhancedSFEfficiency over the disk's dynamical time, the history sample, the FFB FIRE feedback
+    budget against the cold gas before the commit, the star-formation commit, then the feedback's
+    commit to the FoF central's pair with the reheated mass clamped to the gas left and the
+    metallicity after the commit, and the yield from the stars committed, with no disk instability;
+    writes nothing with EnhancedStarFormationOn 0 or on any other row
 
   supported_processing_modes: [process_by_galaxy]
 

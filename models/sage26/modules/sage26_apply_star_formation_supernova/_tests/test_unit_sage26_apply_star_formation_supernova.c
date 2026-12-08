@@ -9,7 +9,7 @@
  * The module hands a substep's NewStellarMass, SupernovaReheatedMass and SupernovaEjectedMass to
  * SAGE26's two shared commits (shared/sage_sf_feedback_physics.h), so the tests pin the module's
  * own contract: what it caps, samples, routes and leaves for sage26_apply_metal_enrichment, and
- * the float rounding and hydrogen caps of the commits it calls.
+ * the float rounding and hydrogen clamp of the commits it calls.
  *
  * Test cases:
  *   - test_module_initialization: the module initialises and cleans up in its valid placement
@@ -27,10 +27,13 @@
  *   - test_zero_event_caps_negative_hot_metals: a zero event still runs the metal cap, and moves
  *     nothing else
  *   - test_sf_commit_fused_rounding: the shared SF commit rounds as SAGE26's fused build
- *   - test_commit_hydrogen_caps: SFprescription 1's H2gas and H1gas caps after the star-formation
- *     commit and after the feedback commit's reheating debit (each independently and strictly at
- *     max_h of the cold gas left, never their sum, the feedback's on the reheated galaxy only),
- *     and no cap at SFprescription 0
+ *   - test_sf_commit_hydrogen_clamp: SFprescription 1's hydrogen clamp after the star-formation
+ *     commit: H2gas capped strictly at max_h of the cold gas left, H1gas at max_h - H2gas
+ *     (floored at 0), so that H2gas and H1gas that together exceed max_h end within it; no clamp
+ *     at SFprescription 0
+ *   - test_feedback_commit_hydrogen_clamp: the same clamp after the feedback commit's reheating
+ *     debit, on the reheated galaxy only, including a reheated mass the clamp to the cold gas
+ *     binds on
  *   - test_disk_history_sampled_every_call: SfrDisk[bin] += stars / dt and the cold-gas samples on
  *     every call over a 13-substep snapshot, zero-star calls included
  *   - test_disk_history_without_central: the Mimic-only no-central path still samples
@@ -295,15 +298,17 @@ int test_sf_commit_fused_rounding(void) {
 }
 
 // ============================================================================
-// HYDROGEN CAPS OF THE SHARED COMMITS (SFPRESCRIPTION 1)
+// HYDROGEN CLAMP OF THE SHARED COMMITS (SFPRESCRIPTION 1)
 // ============================================================================
 //
-// Invariants of the two hydrogen caps SAGE26 runs for a prescription that tracks H2:
-// update_from_star_formation's after its four reservoir stores and update_from_feedback's after
-// the cold-gas and metal debits. Each bound is the float
+// SAGE26's clamp_phases_to_hydrogen, run for a prescription that tracks H2 by
+// update_from_star_formation after its four reservoir stores and by update_from_feedback after
+// the cold-gas and metal debits. The bound is the float
 // max_h = (ColdGas > 0.0f) ? ColdGas * 0.74 : 0.0f of the cold gas the commit leaves, a double
-// product narrowed to float. The rows hold every float as a literal that round-trips (nine
-// significant digits), the neighbours of a bound being its adjacent floats.
+// product narrowed to float; H2gas is capped at max_h, then H1gas at the float max_h - H2gas, or at
+// 0 if that is not positive. The rows hold every float as a literal that round-trips (nine
+// significant digits), the neighbours of a bound being its adjacent floats; each expected value was
+// computed from that arithmetic in float32, independently of the package.
 
 /** @brief A star-formation commit of a galaxy with the given cold gas, H2gas and H1gas */
 static void commit_star_formation(struct GalaxyData *gal, const float cold_gas, const float h2,
@@ -327,7 +332,7 @@ static void commit_feedback(struct GalaxyData *gal, struct GalaxyData *central,
   gal->ColdGas = cold_gas;
   gal->H2gas = h2;
   gal->H1gas = h1;
-  /* The central holds far more H2 and H1 than any bound here: a cap on it would show */
+  /* The central holds far more H2 and H1 than any bound here: a clamp on it would show */
   central->HotGas = 10.0f;
   central->H2gas = 50.0f;
   central->H1gas = 60.0f;
@@ -346,72 +351,38 @@ static int expect_bits(const char *row, const char *field, const float actual,
   return 0;
 }
 
-/**
- * @test    test_commit_hydrogen_caps
- * @brief   Both shared commits, at SFprescription 1, cap H2gas and H1gas independently and
- *          strictly at max_h of the cold gas they leave, never their sum
- *
- * Row kinds: a commit of stars (0) or of reheated mass (1); the bound is 0.74 * 1.0 after a
- * zero-star event, 0.74 * 0.75 after reheating 0.25 from 1.0, 0.74 * 1.715 after 0.5 stars from
- * 2.0 (R 0.43); H2gas and H1gas above, at and below the bound, together above it, with no cold
- * gas (the bound +0.0), at -0.0 (kept: the caps are strict); the feedback commit leaves the
- * central's H2gas and H1gas alone and credits its hot gas; SFprescription 0 writes neither.
- */
-int test_commit_hydrogen_caps(void) {
-  static const struct {
-    const char *name;
-    int feedback;        /* 0: update_from_star_formation, 1: update_from_feedback */
-    int sf_prescription; /* SFprescription */
-    float cold, h2, h1;  /* the forming galaxy before the commit */
-    double amount;       /* stars formed (0) or reheated mass (1) */
-    float x_cold;        /* the cold gas after the commit */
-    float x_h2, x_h1;    /* H2gas and H1gas after the commit */
-    float x_max_h;       /* the bound (read only when SFprescription 1) */
-    int x_h2_binds, x_h1_binds;
-  } rows[] = {
-      /* star formation, stars 0: the bound is 0.74 * 1.0 = 0.74000001 */
-      {"sf H2 above", 0, 1, 1.0f, 0.740000069f, 0.74000001f, 0.0, 1.0f, 0.74000001f, 0.74000001f,
-       0.74000001f, 1, 0},
-      {"sf H1 above", 0, 1, 1.0f, 0.74000001f, 0.740000069f, 0.0, 1.0f, 0.74000001f, 0.74000001f,
-       0.74000001f, 0, 1},
-      {"sf both below", 0, 1, 1.0f, 0.73999995f, 0.73999995f, 0.0, 1.0f, 0.73999995f, 0.73999995f,
-       0.74000001f, 0, 0},
-      {"sf sum above", 0, 1, 1.0f, 0.5f, 0.5f, 0.0, 1.0f, 0.5f, 0.5f, 0.74000001f, 0, 0},
-      /* the bound uses the cold gas the stars leave (2.0 - 0.57 * 0.5 = 1.715, bound 1.2691):
-       * H2gas 1.4 is within the hydrogen before the stars (1.48) and above it after */
-      {"sf bound after stars", 0, 1, 2.0f, 1.39999998f, 0.100000001f, 0.5, 1.71500003f, 1.26910007f,
-       0.100000001f, 1.26910007f, 1, 0},
-      {"sf no cold gas", 0, 1, 0.0f, 0.100000001f, 0.200000003f, 0.0, 0.0f, 0.0f, 0.0f, 0.0f, 1, 1},
-      {"sf negative zero kept", 0, 1, 0.0f, -0.0f, -0.0f, 0.0, 0.0f, -0.0f, -0.0f, 0.0f, 0, 0},
-      {"sf prescription 0", 0, 0, 1.0f, 5.0f, 6.0f, 0.5, 0.714999974f, 5.0f, 6.0f, 0.0f, 0, 0},
-      /* feedback, reheating 0.25 from 1.0: the bound is 0.74 * 0.75 = 0.555000007 */
-      {"fb H2 above", 1, 1, 1.0f, 0.555000067f, 0.555000007f, 0.25, 0.75f, 0.555000007f,
-       0.555000007f, 0.555000007f, 1, 0},
-      {"fb H1 above", 1, 1, 1.0f, 0.555000007f, 0.555000067f, 0.25, 0.75f, 0.555000007f,
-       0.555000007f, 0.555000007f, 0, 1},
-      {"fb both below", 1, 1, 1.0f, 0.554999948f, 0.554999948f, 0.25, 0.75f, 0.554999948f,
-       0.554999948f, 0.555000007f, 0, 0},
-      {"fb sum above", 1, 1, 1.0f, 0.400000006f, 0.400000006f, 0.25, 0.75f, 0.400000006f,
-       0.400000006f, 0.555000007f, 0, 0},
-      /* the reheated mass clamps to the cold gas: all of it leaves, the bound is +0.0 */
-      {"fb all reheated", 1, 1, 0.5f, 0.100000001f, 0.200000003f, 1.0, 0.0f, 0.0f, 0.0f, 0.0f, 1,
-       1},
-      {"fb negative zero kept", 1, 1, 0.5f, -0.0f, -0.0f, 1.0, 0.0f, -0.0f, -0.0f, 0.0f, 0, 0},
-      {"fb prescription 0", 1, 0, 1.0f, 5.0f, 6.0f, 0.25, 0.75f, 5.0f, 6.0f, 0.0f, 0, 0},
-  };
+/** One row of the hydrogen clamp tables */
+struct hydrogen_clamp_row {
+  const char *name;
+  int sf_prescription; /* SFprescription */
+  float cold, h2, h1;  /* the forming galaxy before the commit */
+  double amount;       /* stars formed (star-formation site) or reheated mass (feedback site) */
+  float x_cold;        /* the cold gas after the commit */
+  float x_h2, x_h1;    /* H2gas and H1gas after the commit */
+  float x_max_h;       /* the bound (read only when SFprescription 1) */
+  int x_h2_binds, x_h1_binds;
+};
 
+/**
+ * @brief Run each row at one site and compare the cold gas, H2gas, H1gas, the bound and the flags
+ *        bit for bit; for SFprescription 1 also require H2gas + H1gas within the bound
+ * @param feedback 0: update_from_star_formation; 1: update_from_feedback
+ * @return 1 if every row matches
+ */
+static int run_hydrogen_clamp_rows(const struct hydrogen_clamp_row *rows, const size_t n,
+                                   const int feedback) {
   int ok = 1;
-  for (size_t r = 0; r < sizeof(rows) / sizeof(rows[0]); r++) {
+  for (size_t r = 0; r < n; r++) {
     const char *name = rows[r].name;
     struct GalaxyData gal;
     struct GalaxyData central;
     struct MimicSageHydrogenCapLocals caps;
-    if (rows[r].feedback) {
+    if (feedback) {
       struct MimicSageFeedbackLocals locals;
       commit_feedback(&gal, &central, rows[r].cold, rows[r].h2, rows[r].h1, rows[r].amount,
                       rows[r].sf_prescription, &locals);
       caps = locals.hydrogen_caps;
-      /* The reheated gas reaches the central's hot gas; the cap never acts on the central */
+      /* The reheated gas reaches the central's hot gas; the clamp never acts on the central */
       ok &= expect_bits(name, "central HotGas", central.HotGas,
                         10.0f + (rows[r].cold - rows[r].x_cold));
       ok &= expect_bits(name, "central H2gas", central.H2gas, 50.0f);
@@ -436,9 +407,84 @@ int test_commit_hydrogen_caps(void) {
                caps.h1_cap_binds, rows[r].x_h2_binds, rows[r].x_h1_binds);
         ok = 0;
       }
+      if ((double)gal.H2gas + (double)gal.H1gas > (double)caps.max_h) {
+        printf("\n  row %s: H2gas + H1gas = %.9g exceeds max_h %.9g", name,
+               (double)gal.H2gas + (double)gal.H1gas, (double)caps.max_h);
+        ok = 0;
+      }
+    } else if (!isnan(caps.max_h) || caps.h2_cap_binds != -1 || caps.h1_cap_binds != -1) {
+      printf("\n  row %s: the clamp ran under SFprescription 0", name);
+      ok = 0;
     }
   }
-  TEST_ASSERT(ok, "every commit must cap H2gas and H1gas strictly, each at its own max_h");
+  return ok;
+}
+
+/**
+ * @test    test_sf_commit_hydrogen_clamp
+ * @brief   update_from_star_formation at SFprescription 1 caps H2gas strictly at max_h of the
+ *          cold gas it leaves and H1gas at what is left of it, so the sum ends within max_h
+ *
+ * The bound is 0.74 * 1.0 = 0.74000001 after a zero-star event and 0.74 * 1.715 after 0.5 stars
+ * from 2.0 (R 0.43). Rows: H2gas above the bound (H1gas then gets nothing), H1gas above it, both
+ * just below it and together above it (H1gas gets the one-ulp remainder), H2gas and H1gas 0.5
+ * each (sum 1.0 above 0.74: H1gas becomes 0.24000001), a pair that fits (unchanged), the bound
+ * after the stars, no cold gas (the bound +0.0), -0.0 phases (kept: the caps are strict, and
+ * 0 - -0.0 is +0.0), and SFprescription 0 (neither written).
+ */
+int test_sf_commit_hydrogen_clamp(void) {
+  static const struct hydrogen_clamp_row rows[] = {
+      {"sf H2 above", 1, 1.0f, 0.740000069f, 0.74000001f, 0.0, 1.0f, 0.74000001f, 0.0f, 0.74000001f,
+       1, 1},
+      {"sf H1 above", 1, 1.0f, 0.74000001f, 0.740000069f, 0.0, 1.0f, 0.74000001f, 0.0f, 0.74000001f,
+       0, 1},
+      {"sf both below", 1, 1.0f, 0.73999995f, 0.73999995f, 0.0, 1.0f, 0.73999995f, 5.96046448e-08f,
+       0.74000001f, 0, 1},
+      {"sf sum above", 1, 1.0f, 0.5f, 0.5f, 0.0, 1.0f, 0.5f, 0.24000001f, 0.74000001f, 0, 1},
+      {"sf sum within", 1, 1.0f, 0.300000012f, 0.400000006f, 0.0, 1.0f, 0.300000012f, 0.400000006f,
+       0.74000001f, 0, 0},
+      /* the bound uses the cold gas the stars leave (2.0 - 0.57 * 0.5 = 1.715, bound 1.2691):
+       * H2gas 1.4 is within the hydrogen before the stars (1.48) and above it after */
+      {"sf bound after stars", 1, 2.0f, 1.39999998f, 0.100000001f, 0.5, 1.71500003f, 1.26910007f,
+       0.0f, 1.26910007f, 1, 1},
+      {"sf no cold gas", 1, 0.0f, 0.100000001f, 0.200000003f, 0.0, 0.0f, 0.0f, 0.0f, 0.0f, 1, 1},
+      {"sf negative zero kept", 1, 0.0f, -0.0f, -0.0f, 0.0, 0.0f, -0.0f, -0.0f, 0.0f, 0, 0},
+      {"sf prescription 0", 0, 1.0f, 5.0f, 6.0f, 0.5, 0.714999974f, 5.0f, 6.0f, 0.0f, 0, 0},
+  };
+  TEST_ASSERT(run_hydrogen_clamp_rows(rows, sizeof(rows) / sizeof(rows[0]), 0),
+              "the star-formation commit must fit H2gas and H1gas into max_h of the cold gas left");
+  return TEST_PASS;
+}
+
+/**
+ * @test    test_feedback_commit_hydrogen_clamp
+ * @brief   update_from_feedback at SFprescription 1 applies the same clamp to the reheated galaxy
+ *          after its cold-gas debit, never to the central
+ *
+ * The bound is 0.74 * 0.75 = 0.555000007 after reheating 0.25 from 1.0. Rows as for the
+ * star-formation site (H2gas and H1gas 0.4 each, sum 0.8 above 0.555: H1gas becomes 0.155000001),
+ * plus a reheated mass of 1.0 from cold gas 0.5, where the clamp of the reheated mass to the cold
+ * gas binds, all of it leaves and the bound is +0.0, so H2gas and H1gas (sum 0.3) both end at 0.
+ */
+int test_feedback_commit_hydrogen_clamp(void) {
+  static const struct hydrogen_clamp_row rows[] = {
+      {"fb H2 above", 1, 1.0f, 0.555000067f, 0.555000007f, 0.25, 0.75f, 0.555000007f, 0.0f,
+       0.555000007f, 1, 1},
+      {"fb H1 above", 1, 1.0f, 0.555000007f, 0.555000067f, 0.25, 0.75f, 0.555000007f, 0.0f,
+       0.555000007f, 0, 1},
+      {"fb both below", 1, 1.0f, 0.554999948f, 0.554999948f, 0.25, 0.75f, 0.554999948f,
+       5.96046448e-08f, 0.555000007f, 0, 1},
+      {"fb sum above", 1, 1.0f, 0.400000006f, 0.400000006f, 0.25, 0.75f, 0.400000006f, 0.155000001f,
+       0.555000007f, 0, 1},
+      {"fb sum within", 1, 1.0f, 0.200000003f, 0.300000012f, 0.25, 0.75f, 0.200000003f,
+       0.300000012f, 0.555000007f, 0, 0},
+      /* the reheated mass clamps to the cold gas: all of it leaves, the bound is +0.0 */
+      {"fb all reheated", 1, 0.5f, 0.100000001f, 0.200000003f, 1.0, 0.0f, 0.0f, 0.0f, 0.0f, 1, 1},
+      {"fb negative zero kept", 1, 0.5f, -0.0f, -0.0f, 1.0, 0.0f, -0.0f, -0.0f, 0.0f, 0, 0},
+      {"fb prescription 0", 0, 1.0f, 5.0f, 6.0f, 0.25, 0.75f, 5.0f, 6.0f, 0.0f, 0, 0},
+  };
+  TEST_ASSERT(run_hydrogen_clamp_rows(rows, sizeof(rows) / sizeof(rows[0]), 1),
+              "the feedback commit must fit H2gas and H1gas into max_h of the cold gas left");
   return TEST_PASS;
 }
 
@@ -1076,7 +1122,8 @@ int main(void) {
   TEST_RUN(test_commit_table);
   TEST_RUN(test_zero_event_caps_negative_hot_metals);
   TEST_RUN(test_sf_commit_fused_rounding);
-  TEST_RUN(test_commit_hydrogen_caps);
+  TEST_RUN(test_sf_commit_hydrogen_clamp);
+  TEST_RUN(test_feedback_commit_hydrogen_clamp);
 
   /* Run disk star-formation history sampling tests */
   TEST_RUN(test_disk_history_sampled_every_call);

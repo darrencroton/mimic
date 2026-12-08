@@ -41,18 +41,18 @@ struct Sage26FfbStarFormationTrace {
   double stars_uncapped; /**< strdot * dt */
   int stars_cap_binds;   /**< strdot * dt > ColdGas, -1 if not formed */
   int stars_rejected;    /**< the capped stars NaN, infinite or negative */
-  double stars_formed;   /**< the stars sampled and committed */
-  double metallicity;    /**< the cold-gas metallicity before the commit, reused by the
-                              feedback commit */
-  struct MimicSageHydrogenCapLocals sf_caps;  /**< the star-formation commit's caps */
+  double stars_formed;   /**< the stars sampled, passed to the budget and committed */
   struct MimicSageFfbFeedbackLocals feedback; /**< compute_sn_feedback_ffb's locals */
-  double reheated_from_budget;                /**< the budget's reheated mass */
-  int reheat_clamp_binds;                     /**< reheated > ColdGas at the second clamp */
-  double reheated_to_commit;                  /**< the reheated mass passed to the commit */
-  double ejected_to_commit;                   /**< the ejected mass passed to the commit */
-  struct MimicSageFeedbackLocals commit;      /**< update_from_feedback's locals */
-  double yield_stars;                         /**< the renormalised stars of the yield */
-  struct MimicSageDiskYieldLocals yield;      /**< the yield's locals */
+  double metallicity; /**< the cold-gas metallicity before the star-formation commit */
+  struct MimicSageHydrogenCapLocals sf_caps; /**< the star-formation commit's caps */
+  double feedback_metallicity; /**< the cold-gas metallicity after the star-formation commit,
+                                    used by the feedback commit */
+  double reheated_from_budget; /**< the budget's reheated mass */
+  int reheat_clamp_binds;      /**< reheated > ColdGas at the second clamp */
+  double reheated_to_commit;   /**< the reheated mass passed to the commit */
+  double ejected_to_commit;    /**< the ejected mass passed to the commit */
+  struct MimicSageFeedbackLocals commit; /**< update_from_feedback's locals */
+  struct MimicSageDiskYieldLocals yield; /**< the yield's locals */
 };
 
 /** @brief Called once per call that reaches the transaction (never at EnhancedStarFormationOn 0

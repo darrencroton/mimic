@@ -4,8 +4,8 @@
  *
  * SAGE26 writes the same disk yield twice: at the end of starformation_and_feedback(), after the
  * disk instability, with the stars compute_sn_feedback renormalised, and at the end of the
- * feedback-free-burst path starformation_ffb(), with the stars compute_sn_feedback_ffb
- * renormalised:
+ * feedback-free-burst path starformation_ffb(), with the stars it committed (those
+ * compute_sn_feedback_ffb capped at the cold gas):
  *
  *   if ColdGas > 1.0e-8:
  *     FracZleaveDiskVal = FracZleaveDisk * exp(-1.0 * Mvir_central / KD11_METAL_HALO_MASS)

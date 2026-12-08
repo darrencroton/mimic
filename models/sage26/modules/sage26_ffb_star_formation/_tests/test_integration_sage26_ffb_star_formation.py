@@ -54,7 +54,7 @@ On writes its domain (the observable list), with EnhancedStarFormationOn 1:
     write them too.
   - Excluded: SfrDisk and SfrDiskZ, which sage26_finalize_sfr_histories writes from the non-output
     history bins; that module is not in the pipeline. The transaction's carried values (the stars
-    formed, the pre-star-formation metallicity, the renormalised stars, the reheated and ejected
+    formed, the metallicities before and after the star-formation commit, the reheated and ejected
     masses) are locals of the call and never output.
 
 Runs: the file launches three, one per distinct configuration (Off with the module, Off without

@@ -9,10 +9,10 @@
  * Implements the commit stage of SAGE26's starformation_and_feedback, through the shared
  * update_from_star_formation and update_from_feedback (shared/sage_sf_feedback_physics.h).
  *
- * With SFprescription 1 (BR06) each commit caps H2gas and H1gas at the hydrogen of the remaining
- * cold gas. NewStellarMass is left for sage26_apply_metal_enrichment, which applies the disk yield
- * after the disk-instability chain. A row whose FFBRegime is 1 is left to
- * sage26_ffb_star_formation: this step writes nothing on it.
+ * With SFprescription 1 (BR06) each commit fits H2gas and H1gas into the hydrogen of the remaining
+ * cold gas: H2gas capped at it, H1gas at what is left of it. NewStellarMass is left for
+ * sage26_apply_metal_enrichment, which applies the disk yield after the disk-instability chain. A
+ * row whose FFBRegime is 1 is left to sage26_ffb_star_formation: this step writes nothing on it.
  *
  * With no FoF central galaxy the history is sampled but nothing committed; on the
  * initial-snapshot boundary (no positive interval) nothing is sampled.
