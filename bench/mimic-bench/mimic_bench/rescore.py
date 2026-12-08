@@ -106,7 +106,7 @@ from mimic_bench.store import (
     recorded_executables,
     run_key,
 )
-from mimic_bench.store_files import RUNS, StoreLock, _write_atomic
+from mimic_bench.store_files import RUNS, StoreLock, write_atomic
 from mimic_bench.store_inputs import (
     INPUTS_HASH_CACHE,
     StoreInputs,
@@ -616,7 +616,7 @@ def rescore_command(
         )
         data = (json.dumps(document, indent=2, allow_nan=False) + "\n").encode("utf-8")
         path.parent.mkdir(parents=True, exist_ok=True)
-        _write_atomic(path, data)
+        write_atomic(path, data)
     _report(report, result, scan, best_consistency, runs_before, runs_after, path)
     return 0
 

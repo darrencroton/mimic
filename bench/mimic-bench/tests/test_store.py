@@ -2992,7 +2992,7 @@ class TestProposedSets(StoreCase):
             ),
             "test": (
                 lambda: store_design(spec, "test", None, quiet),
-                mock.patch.object(store_designs_module, "_write_atomic", side_effect=interrupted),
+                mock.patch.object(store_designs_module, "write_atomic", side_effect=interrupted),
             ),
         }
         for name, (store, cut) in stores.items():
@@ -3652,9 +3652,6 @@ class TestDesignMappings(InProcessStoreCase):
         with (
             mock.patch.object(
                 store_designs_module, "_write_json", recording(store_designs_module._write_json)
-            ),
-            mock.patch.object(
-                store_designs_module, "_write_atomic", recording(store_designs_module._write_atomic)
             ),
             mock.patch.object(
                 store_designs_module, "write_atomic", recording(store_designs_module.write_atomic)

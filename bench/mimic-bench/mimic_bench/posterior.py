@@ -122,7 +122,7 @@ from mimic_bench.region import (
     searched_inputs,
     usable_columns,
 )
-from mimic_bench.store_files import _write_atomic
+from mimic_bench.store_files import write_atomic
 from mimic_bench.training import TrainingData
 from scipy.signal import fftconvolve
 
@@ -1760,10 +1760,10 @@ def write_posterior(directory: Path, document: Mapping[str, Any], npz: bytes) ->
         PosteriorError: If ``posterior.json`` is already written.
     """
     refuse_written(directory)
-    _write_atomic(Path(directory) / POSTERIOR_NPZ, npz)
+    write_atomic(Path(directory) / POSTERIOR_NPZ, npz)
     path = Path(directory) / POSTERIOR_JSON
     data = (json.dumps(document, indent=2, allow_nan=False) + "\n").encode("utf-8")
-    _write_atomic(path, data)
+    write_atomic(path, data)
     return path
 
 

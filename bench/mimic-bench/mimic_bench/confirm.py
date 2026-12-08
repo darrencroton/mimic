@@ -70,7 +70,7 @@ from mimic_bench.store import (
     run_round,
 )
 from mimic_bench.store_designs import SET_NAME_PATTERN, recorded_mapping, store_proposed_set
-from mimic_bench.store_files import RUNS, StoreLock, StoreLockedError, _write_atomic
+from mimic_bench.store_files import RUNS, StoreLock, StoreLockedError, write_atomic
 from mimic_bench.store_inputs import (
     INPUTS_HASH_CACHE,
     StoreInputs,
@@ -717,7 +717,7 @@ def confirm_command(
                     )
                 written = False
             else:
-                _write_atomic(path, data)
+                write_atomic(path, data)
                 written = True
     except (StoreLockedError, BenchmarkError) as exc:
         raise BenchmarkStopped(f"confirm: {path} not written: {exc}") from exc

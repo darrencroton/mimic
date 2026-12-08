@@ -58,13 +58,9 @@ def write_atomic(path: Path, data: bytes) -> None:
     os.replace(temporary, path)
 
 
-_write_atomic = write_atomic
-"""The name this module and its importers use for :func:`write_atomic`."""
-
-
 def _write_json(path: Path, document: Any) -> None:
     """Write a JSON document atomically, indented, NaN refused."""
-    _write_atomic(path, (json.dumps(document, indent=2, allow_nan=False) + "\n").encode("utf-8"))
+    write_atomic(path, (json.dumps(document, indent=2, allow_nan=False) + "\n").encode("utf-8"))
 
 
 # The lock.
@@ -252,7 +248,7 @@ class StoreManifest:
                     unreadable += 1
         text = "".join(f"{lines[name]}  {name}\n" for name in sorted(lines))
         path = self.store / MANIFEST
-        _write_atomic(path, text.encode("utf-8"))
+        write_atomic(path, text.encode("utf-8"))
         if unreadable:
             report(f"manifest: {unreadable} files could not be read and are not listed")
         return path

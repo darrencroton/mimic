@@ -86,8 +86,8 @@ from mimic_bench.store_files import (
     StoreLock,
     StoreManifest,
     _canonical,
-    _write_atomic,
     _write_json,
+    write_atomic,
 )
 from mimic_bench.store_inputs import (
     INPUTS_HASH_CACHE,
@@ -898,7 +898,7 @@ class StoreCommand:
         # alias-free dumper, so the stored bytes with the placeholder hash to run_file_sha256.
         document, run_bytes = self._run_file(planned, str(output.resolve()))
         run_file = run_directory / "run.yaml"
-        _write_atomic(run_file, run_bytes)
+        write_atomic(run_file, run_bytes)
         attempt: dict[str, Any] = {
             "started_utc": store_files._utc_now(),
             "executable_sha256": self.inputs.binary_sha256,

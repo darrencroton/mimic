@@ -71,7 +71,7 @@ from mimic_bench.design import SUBSTEPS_UNIT_COLUMN
 from mimic_bench.multi_emulator import EMULATORS, MultiEmulator, load_emulator
 from mimic_bench.reduction import reducer_set_identity
 from mimic_bench.statistics import StatisticError, load_mimic_helpers
-from mimic_bench.store_files import StoreLock, _write_atomic, _write_json
+from mimic_bench.store_files import StoreLock, _write_json, write_atomic
 from mimic_bench.training import TrainingError, column_id, input_names
 from mimic_bench.validation import recorded_verdicts
 from scipy.linalg import LinAlgError, cholesky
@@ -814,7 +814,7 @@ def sensitivity_command(
         document = sensitivity_document(result, emulator, spec, infos)
         json_path, markdown_path = sensitivity_paths(store, str(emulator.identity), settings)
         _write_json(json_path, document)
-        _write_atomic(markdown_path, sensitivity_markdown(document).encode("utf-8"))
+        write_atomic(markdown_path, sensitivity_markdown(document).encode("utf-8"))
     report(
         f"free inputs {list(result.free)}, conditioned {dict(result.conditioned)}; capped design "
         f"of the draws: base {result.draw_base}, {result.draw_points} points (cap "

@@ -139,7 +139,7 @@ from mimic_bench.searches import (
 )
 from mimic_bench.sensitivity import SensitivityError
 from mimic_bench.store import KEY_FAILED, KEY_REUSED, KEY_VERIFIED, RUN_TIMEOUT_S
-from mimic_bench.store_files import StoreError, StoreLock, _write_atomic
+from mimic_bench.store_files import StoreError, StoreLock, write_atomic
 from mimic_bench.store_inputs import run_time_inputs
 from mimic_bench.swarm import START_RULE_VERSION
 from mimic_bench.training import run_columns
@@ -732,7 +732,7 @@ def _finish(
                     )
             else:
                 directory.mkdir(parents=True, exist_ok=True)
-                _write_atomic(path, data)
+                write_atomic(path, data)
                 written = True
         failed = [point for swarm in swarms for point in swarm.failed]
         _report(

@@ -58,7 +58,7 @@ from mimic_bench.fit_definition import (
 from mimic_bench.provenance import sha256_bytes
 from mimic_bench.scoring import run_value, sided_residual
 from mimic_bench.store import EXIT_OK, read_record
-from mimic_bench.store_files import StoreLock, _write_atomic
+from mimic_bench.store_files import StoreLock, write_atomic
 from mimic_bench.store_inputs import changed_run_inputs, describe_run_inputs, run_time_inputs
 from mimic_bench.training import RunColumns, TrainingError, code_sha256, run_columns
 
@@ -455,7 +455,7 @@ def check_command(
             written = False
         else:
             directory.mkdir(parents=True, exist_ok=True)
-            _write_atomic(path, data)
+            write_atomic(path, data)
             written = True
     _report_check(report, check_definition, result, path, written)
     return EXIT_OK

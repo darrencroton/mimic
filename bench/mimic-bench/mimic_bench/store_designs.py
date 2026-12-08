@@ -47,7 +47,6 @@ from mimic_bench.store_files import (
     StoreLock,
     StoreManifest,
     _canonical,
-    _write_atomic,
     _write_json,
     write_atomic,
 )
@@ -592,7 +591,7 @@ def store_design(
             design = with_keep(design, keep)
         text = sobol_design_text(design).encode("utf-8")
         if csv_path.read_bytes() != text:
-            _write_atomic(csv_path, text)
+            write_atomic(csv_path, text)
         return design
     rebuilt = sobol_design(spec, set_name, recorded_mapping(spec.store, set_name))
     _refuse_case_variant(spec.store, set_name)
@@ -617,7 +616,7 @@ def store_design(
         _write_json(json_path, provenance)
     text = sobol_design_text(design).encode("utf-8")
     if not csv_path.exists() or csv_path.read_bytes() != text:
-        _write_atomic(csv_path, text)
+        write_atomic(csv_path, text)
     if existed:
         try:
             recorded = json.loads(json_path.read_text())
