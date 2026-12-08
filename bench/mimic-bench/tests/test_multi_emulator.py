@@ -59,10 +59,9 @@ from mimic_bench.multi_emulator import (  # noqa: E402
     EMULATORS,
     ENVIRONMENT_JSON,
     LAMBDA_MAX,
-    LAMBDA_MIN,
-    LOWER,
     SOLVED,
     TOO_FEW_ROWS,
+    UNDETERMINED,
     UPPER,
     EmulatorError,
     FitSettings,
@@ -73,6 +72,7 @@ from mimic_bench.multi_emulator import (  # noqa: E402
     load_emulator,
     save_emulator,
 )
+from mimic_bench.statistic_columns import LOG10E  # noqa: E402
 from mimic_bench.store_files import LOCK_NAME  # noqa: E402
 from mimic_bench.training import VARIANCE_FLOOR, TrainingData, TrainingRun  # noqa: E402
 from mimic_bench.validation import compute_measures  # noqa: E402
@@ -805,11 +805,20 @@ class TestBracketRule(unittest.TestCase):
         assert_approx(f_at_1, float(np.mean(e**2 / s2)), rel_tol=1e-12)
         self.assertTrue(np.all(kept))
 
-    def test_known_bad_residuals_too_small_give_lower(self):
-        """e = 0.01, s^2 = 1, V = 0.01: f(LAMBDA_MIN) = 1e-4 / 0.011 <= 1."""
-        rows = np.ones(self.ROWS)
-        scale, flag, _, _ = fit_variance_scale(0.01 * rows, rows, 0.01 * rows, 1.0)
-        self.assertEqual((scale, flag), (LAMBDA_MIN, LOWER))
+    def test_counting_noise_leaves_the_scale_undetermined(self):
+        """A Poisson count over 240 runs of three inputs, log10 of its mean 2.5 + (x0 - 0.5) +
+        0.6 sin(3 x1) - 0.4 (x2 - 0.5)^2 (124 to 3,801 objects), trained as log10 of the count with
+        the variance LOG10E^2 / count. The counting variance dominates the residuals, so f hardly
+        depends on the scale, and at this seed f(LAMBDA_MIN) <= 1 (a bound would put the emulator's
+        sd 30 times below the fitted one): the scale stays 1, flagged undetermined."""
+        X = qmc.Sobol(3, scramble=True, rng=0).random(256)[:240]
+        rng = np.random.default_rng(100)
+        log_mean = 2.5 + (X[:, 0] - 0.5) + 0.6 * np.sin(3 * X[:, 1]) - 0.4 * (X[:, 2] - 0.5) ** 2
+        counts = rng.poisson(10**log_mean)
+        self.assertEqual((counts.min(), counts.max()), (124, 3801))
+        data = run_data(X, np.log10(counts), LOG10E**2 / counts, ["a"] * 240)
+        model = fit_emulator(data, FitSettings(restarts=0)).models[0]
+        self.assertEqual((model.scale, model.calibration.flag), (1.0, UNDETERMINED))
 
     def test_known_bad_residuals_too_large_give_upper(self):
         """e = 100, s^2 = 1, V = 0.01: f(LAMBDA_MAX) = 1e4 / 1000.01 >= 1."""
@@ -1073,8 +1082,8 @@ class TestEmulateCommand(HandStoreCase):
                     self.assertEqual(entry["calibrated_nugget"], entry["nugget"])
                 self.assertIn(f"variance scales (fitted on set '{name}'", out)
                 self.assertIn(
-                    "  multi: median 1, range [1, 1] over 3 column(s); solved 0, lower 0, upper 0, "
-                    "too_few_rows 3",
+                    "  multi: median 1, range [1, 1] over 3 column(s); solved 0, undetermined 0, "
+                    "upper 0, too_few_rows 3",
                     out,
                 )
 
@@ -1199,8 +1208,9 @@ class TestEmulateCommand(HandStoreCase):
 
     def test_the_count_read_out_on_four_rows(self):
         """mf [9, 9.1) holds 0, 3, 5 and 8 objects: finite fraction 0.75 (3 of 4 rows), minimum 0,
-        median 4; dens snap002 has no counts; mf [9.2, 9.3), finite in every row, is not
-        listed."""
+        median 4; dens snap002 has no counts; mf [9.2, 9.3), finite in every row, holds 1 object in
+        each, below FEW_OBJECTS, so it is listed too. Known-bad: with the threshold at 1, its
+        minimum of 1 is not below it and it is not listed."""
         self.write_four_runs()
         status, out, err = self.main("--train", "a", "--restarts", "0")
         self.assertEqual(status, 0, err)
@@ -1210,7 +1220,13 @@ class TestEmulateCommand(HandStoreCase):
         self.assertIn(
             "\n  dens snap002: finite fraction 0.5 (2 of 4 rows); no count recorded\n", out
         )
-        self.assertNotIn("mf [9.2, 9.3): finite fraction", out)
+        rare = "\n  mf [9.2, 9.3): finite fraction 1 (4 of 4 rows); count minimum 1, median 1\n"
+        self.assertIn(rare, out)
+        with mock.patch.object(multi_emulator, "FEW_OBJECTS", 1):
+            status, out, err = self.main("--train", "a", "--restarts", "0")
+        self.assertEqual(status, 0, err)
+        self.assertNotIn(rare, out)
+        self.assertIn("\n  mf [9, 9.1): finite fraction 0.75", out)
 
     def test_known_bad_floor_empty_with_emulator_is_the_form_error(self):
         status, _, err = self.main("--emulator", "0" * 64, "--floor-empty")

@@ -31,13 +31,15 @@ variances are multiplied by one scale ``lambda_k`` (:class:`VarianceCalibration`
 coordinate, are left out together), and ``lambda_k`` solves ``mean_i e_i^2 / (lambda s_i^2 +
 V_i) = 1`` (:func:`fit_variance_scale`), ``V_i`` the run's own counting variance, never scaled.
 The scale lies in [:data:`LAMBDA_MIN`, :data:`LAMBDA_MAX`], below 1 for an overcautious fit and
-above it for an overconfident one; a column with fewer than :data:`CALIBRATION_MIN_ROWS`
-calibration runs with a value in it (counted before any row is dropped for want of a usable
-variance) keeps 1. The scale multiplies :meth:`ColumnModel.latent`'s variance or covariance and
-:attr:`ColumnModel.nugget`, so every later use of the predictive variance carries it; the mean
-and V are unchanged. It is one number per column, applied over the whole input space although it
-is fitted on the calibration set's runs: where that set is a focused wave in a small region, the
-variance is calibrated for that region and may be too small far from it.
+above it for an overconfident one; where the residuals need no scale above :data:`LAMBDA_MIN` the
+data do not determine it and it stays 1 (:data:`UNDETERMINED`); a column with fewer than
+:data:`CALIBRATION_MIN_ROWS` calibration runs with a value in it (counted before any row is
+dropped for want of a usable variance) keeps 1. The scale multiplies
+:meth:`ColumnModel.latent`'s variance or covariance and :attr:`ColumnModel.nugget`, so every
+later use of the predictive variance carries it; the mean and V are unchanged. It is one number
+per column, applied over the whole input space although it is fitted on the calibration set's
+runs: where that set is a focused wave in a small region, the variance is calibrated for that
+region and may be too small far from it.
 
 Storage. :func:`save_emulator` writes ``<store>/emulators/<id>/``: one ``model-NNNN.joblib`` per
 fitted column (``joblib.dump`` of the fitted regressor) and ``emulator.json``, which records the
@@ -142,9 +144,10 @@ FORMAT_VERSION = 3
 
 LAMBDA_MIN = 1e-3
 LAMBDA_MAX = 1e3
-"""The range of a column's variance scale. A scale outside it (an sd off by more than a factor of
-about 30) would show that the GP's variance does not describe the emulator's error at all, so the
-scale is held at the bound and flagged (:data:`LOWER`, :data:`UPPER`) rather than extrapolated."""
+"""The range of a column's variance scale. A scale above the range (an sd too small by more than a
+factor of about 30) would show that the GP's variance does not describe the emulator's error at
+all, so the scale is held at :data:`LAMBDA_MAX` and flagged (:data:`UPPER`) rather than
+extrapolated. One that would lie below the range is left at 1 (:data:`UNDETERMINED`)."""
 
 CALIBRATION_MIN_ROWS = 30
 """The fewest calibration runs that fit a scale, counted before any row is dropped for want of a
@@ -166,15 +169,25 @@ counting variance does. A calibration row with such a V and ``s^2`` at or below
 so it is dropped from the mean and counted."""
 
 SOLVED = "solved"
-LOWER = "lower"
+UNDETERMINED = "undetermined"
 UPPER = "upper"
 TOO_FEW_ROWS = "too_few_rows"
-"""A column's calibration flag: its scale solved inside the range, held at :data:`LAMBDA_MIN`
-(still overcautious there), held at :data:`LAMBDA_MAX` (still overconfident), or left at 1 for
-want of calibration runs."""
+"""A column's calibration flag: its scale solved inside the range; left at 1 because the
+residuals need no scale above :data:`LAMBDA_MIN` (where the counting variance dominates the
+residuals, the usual cause, ``f`` hardly depends on the scale and whether ``f(LAMBDA_MIN) <= 1``
+is decided by noise, so the fitted variance is kept rather than a bound the data do not support);
+held at :data:`LAMBDA_MAX` (still overconfident); or left at 1 for want of calibration runs. An
+emulator saved before :data:`UNDETERMINED` existed may record ``lower`` (its scale held at
+:data:`LAMBDA_MIN`), which is read and used as recorded."""
 
-CALIBRATION_FLAGS = (SOLVED, LOWER, UPPER, TOO_FEW_ROWS)
+CALIBRATION_FLAGS = (SOLVED, UNDETERMINED, UPPER, TOO_FEW_ROWS)
 """Every calibration flag, in the order ``emulate`` reports their counts."""
+
+FEW_OBJECTS = 10
+"""``emulate``'s count read-out lists a column whose fewest objects in a training row is below
+this (beside every column finite in fewer than all rows): below 10 objects a bin's counting sd,
+``LOG10E / sqrt(count)``, exceeds 0.14 dex in that row, so the column holds a rare population
+whatever its finite fraction."""
 
 MODEL_FILE = re.compile(r"model-\d{4}\.joblib")
 """What a model file's name must be (a plain name inside the emulator's directory)."""
@@ -425,9 +438,9 @@ def fit_variance_scale(
     A row with ``s2 <= S2_FLOOR x prior_variance`` and ``V <= FLOORED_V_MULTIPLE x
     VARIANCE_FLOOR`` is dropped; every other row's ``s2`` is floored at 0. With fewer than
     :data:`CALIBRATION_MIN_ROWS` rows given, or none left, the scale is 1 (:data:`TOO_FEW_ROWS`).
-    Otherwise ``f(lambda) = mean e^2 / (lambda s2 + V)`` decreases in ``lambda``: the scale is
-    :data:`LAMBDA_MIN` (:data:`LOWER`) when ``f(LAMBDA_MIN) <= 1``, :data:`LAMBDA_MAX`
-    (:data:`UPPER`) when ``f(LAMBDA_MAX) >= 1``, else the root of ``f = 1`` (:data:`SOLVED`).
+    Otherwise ``f(lambda) = mean e^2 / (lambda s2 + V)`` decreases in ``lambda``: the scale is 1
+    (:data:`UNDETERMINED`) when ``f(LAMBDA_MIN) <= 1``, :data:`LAMBDA_MAX` (:data:`UPPER`) when
+    ``f(LAMBDA_MAX) >= 1``, else the root of ``f = 1`` (:data:`SOLVED`).
 
     Args:
         e: The LORO residuals, output units, one per calibration run.
@@ -450,7 +463,7 @@ def fit_variance_scale(
     if kept.size < CALIBRATION_MIN_ROWS or not e.size:
         return 1.0, TOO_FEW_ROWS, f_at_1, kept
     if f(LAMBDA_MIN) <= 1.0:
-        return LAMBDA_MIN, LOWER, f_at_1, kept
+        return 1.0, UNDETERMINED, f_at_1, kept
     if f(LAMBDA_MAX) >= 1.0:
         return LAMBDA_MAX, UPPER, f_at_1, kept
     root = brentq(
@@ -1240,10 +1253,13 @@ def emulate_command(
     sparse = [
         (column, counts)
         for column, counts in zip(data.columns, data.counts, strict=True)
-        if counts[0] < 1
+        if counts[0] < 1 or counts[1] < FEW_OBJECTS
     ]
     if sparse:
-        report(f"columns finite in fewer than all training rows, before flooring ({len(sparse)}):")
+        report(
+            f"columns finite in fewer than all training rows or with fewer than {FEW_OBJECTS} "
+            f"objects in a row, before flooring ({len(sparse)}):"
+        )
     rows = len(data.runs)
     for column, (fraction, minimum, median) in sparse:
         counted = (
