@@ -9,10 +9,10 @@ the stored row's. Each row's stored and scratch reductions must then hold the sa
 ``statistics``, value for value as JSON text (bit for bit, NaN as null). Only then is
 ``lineage.json`` written.
 
-The command holds the store lock throughout. SIGINT and SIGTERM are deferred to the next checkpoint,
-never raised inside the lock's acquisition or the lineage write: before the lineage is written a
-signal stops the command with the lineage unchanged; once it is written the adoption is committed,
-and only that state decides the outcome.
+The command holds the store lock throughout. SIGINT, SIGTERM and SIGHUP are deferred to the next
+checkpoint, never raised inside the lock's acquisition or the lineage write: before the lineage is
+written a signal stops the command with the lineage unchanged; once it is written the adoption is
+committed, and only that state decides the outcome.
 
 The evidence shows that the candidate reproduces what the spec's statistics retain at the rows
 re-run, not that its whole output is the same.
@@ -206,7 +206,7 @@ def adopt_command(
 
     previous: dict[int, Any] = {}
     if threading.current_thread() is threading.main_thread():
-        for signum in (signal.SIGINT, signal.SIGTERM):
+        for signum in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
             previous[signum] = signal.signal(signum, lambda number, _: signals.append(number))
     try:
         with StoreLock(spec.store):
