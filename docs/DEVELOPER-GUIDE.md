@@ -1298,6 +1298,29 @@ Inter-module scratch fields are simply `output: false` with `init_repeat: true`:
   sentinels: [0.0]
 ```
 
+### Per-Snapshot Array Properties
+
+A galaxy property declared with `type: float_per_snapshot` or `type: double_per_snapshot` holds one `float` or `double` per snapshot of the simulation package the build serves, inline in the galaxy record:
+
+```yaml
+- name: MyHistory
+  type: float_per_snapshot
+  units: dimensionless
+  description: "Value recorded at each snapshot"
+  output: true
+  init_source: default
+  init_value: 0.0
+```
+
+- **Length.** The length `N` is resolved when the code is generated: the number of entries in the compiled simulation package's snapshot list, `input.snapshot_list_file` in `simulations/<SIMULATION>/simulation_info.yaml`, counted as `read_snap_list()` counts them (a blank line, or one whose first non-blank character is `#`, is not an entry), and between 1 and `ABSOLUTEMAXSNAPS`. The Millennium packages give 64, the Uchuu packages 50 and the Shin-Uchuu packages 70. A run file's own snapshot list never sets it. The generated `property_defs.h` defines it as `MIMIC_SNAPSHOT_ARRAY_LENGTH`, only in a build that declares a per-snapshot property.
+- **Access.** The member is `<base> Name[MIMIC_SNAPSHOT_ARRAY_LENGTH]` in `struct GalaxyData` and `struct HaloOutput`. A module indexes it directly, typically with the current snapshot (`gal->MyHistory[ctx->snapshot_number]`), keeping the index below `MIMIC_SNAPSHOT_ARRAY_LENGTH`; there is no accessor API.
+- **Initialisation and inheritance.** `init_galaxy_defaults()` sets every element to `init_value`, for a galaxy new to a halo and for a record a module creates. Inheritance copies the whole galaxy record, so the descendant carries every element; nothing resets an array.
+- **Start-up guard.** A build that declares a per-snapshot property refuses at start-up a run whose snapshot list has more entries than `MIMIC_SNAPSHOT_ARRAY_LENGTH`, naming both counts and the list's path (`snapshot_list_exceeds_array_length()` in `src/core/init.c`, called from `read_snap_list()`). A shorter list is accepted, and the elements past the run's last snapshot keep their `init_value`. A build that declares none compiles no such check.
+- **Cost.** Each such property adds `N × sizeof(base)` bytes to every galaxy held in memory, under either driver (256 bytes for a `float` array at `N = 64`), and to every record written (see [Output Properties](#output-properties)). The galaxy pool sizes its chunks from `sizeof(struct GalaxyData)` and the HDF5 writer's per-snapshot buffer holds `HDF5_WRITE_BUFFER_RECORDS` whole records, so both grow with it. A build that declares none pays nothing: its generated files are those it would have without the types, apart from the generator's digest.
+- **Restrictions.** Only a galaxy property may use the types, and several keys are refused on them; see the `type` row of the [Property Metadata Schema](#property-metadata-schema).
+
+Every test build declares one, the fixture column `TestFixtureHistory`, so every test build compiles the start-up guard.
+
 ### Output Properties
 
 Set `output: true` to write a property. Generated output code copies or recalculates values according to `output_source`.
@@ -1321,6 +1344,8 @@ output_source: recalculate
 output_function: output_infall_property_or_zero
 output_function_arg: "g, g->infallMvir"
 ```
+
+A per-snapshot array property is written whole and as it is held. In HDF5 it is one member of the `Galaxies` compound table, of array type (an `H5Tarray_create` of its base type with dimension `N`), so h5py's `galaxies["MyHistory"]` is an `(ngal, N)` array; its `RunProperties/FieldMetadata` row carries its name, units and description like any other field's. In binary output it occupies `N × sizeof(base)` contiguous bytes of the record, and `metadata/output_schema.json` gives it `shape: [N]`, a `numpy_type` of `float32` or `float64`, its type string as `metadata_type`, and its offset and size. Each written record grows by `N × sizeof(base)` bytes per output array property, in both formats and under both drivers. `plot/mimic-plot/output_schema.py` builds a sub-array field from the `shape`, and `hdf5_reader.py` reads the compound member as it is, so neither reader needs a special case.
 
 Property metadata is the source of truth for output fields and unit labels. Do not maintain manual exhaustive property tables in prose documentation unless they are generated or deliberately illustrative. For the metadata field reference, see [Property Metadata Schema](#property-metadata-schema).
 
@@ -2080,7 +2105,7 @@ Generated files include:
 
 | Generator | Inputs | Outputs |
 | --- | --- | --- |
-| `scripts/generate_properties.py` | `src/core/core_properties.yaml`, `simulations/<SIMULATION>/halo_properties.yaml`, `models/<MODEL>/model_properties.yaml` | `src/include/generated/property_defs.h`, `reservoir_table.h` (the reservoir, tracer and observer entries with their offsets, kinds, parents and totals; counts of zero when none is declared), `populate_halo_payload.inc`, `property_test_helpers.h`, `copy_to_output.inc`, `hdf5_field_*.inc`, `output_schema_writer.inc`, and `tests/generated/property_ranges.json` |
+| `scripts/generate_properties.py` | `src/core/core_properties.yaml`, `simulations/<SIMULATION>/halo_properties.yaml`, `models/<MODEL>/model_properties.yaml`, and, when a galaxy property is per-snapshot, the compiled simulation's snapshot list (through `scripts/snapshot_arrays.py`) | `src/include/generated/property_defs.h`, `reservoir_table.h` (the reservoir, tracer and observer entries with their offsets, kinds, parents and totals; counts of zero when none is declared), `populate_halo_payload.inc`, `property_test_helpers.h`, `copy_to_output.inc`, `hdf5_field_*.inc`, `output_schema_writer.inc`, and `tests/generated/property_ranges.json` |
 | `scripts/generate_module_registry.py` | selected model `shared/module_info.yaml`, module `module_info.yaml` files, standalone module files, and the galaxy property YAML (the model's, plus the test-fixture properties in test builds), which it reads to validate `rates:` and `changes_totals` | `src/module_system/generated/module_init.c` (registration, including each rate module's transfer and observer tables, `reads_central` flag, `changes_totals` list and `rates` binding), `src/module_system/generated/event_contracts.h`, `src/module_system/generated/rate_contracts.h` (one coefficient-slot constant per transfer and the transfer counts), `tests/generated/module_sources.txt`, and `build/generated/module_registry_hash.txt` |
 | `scripts/generate_test_registry.py` | core tests plus selected simulation and model test metadata | `build/generated/unit_tests.txt`, `integration_tests.txt`, `scientific_tests.txt`, and `test_registry_hash.txt` |
 | `scripts/generate_test_inputs.py` | selected model and simulation package metadata | shared test run files under `build/generated/test_inputs/<MODEL>/<SIMULATION>/` |
@@ -2092,6 +2117,18 @@ make check-generated
 ```
 
 to verify ignored generated files are current after generation.
+
+`scripts/snapshot_arrays.py` holds the per-snapshot length rule (see [Per-Snapshot Array Properties](#per-snapshot-array-properties)) once for `scripts/generate_properties.py` and `scripts/check_generated.py`. From the `type` strings of the galaxy property files it is handed, it decides whether a per-snapshot property is declared and, if so, counts the entries of `input.snapshot_list_file` in the compiled package's `simulation_info.yaml`, refusing a missing list and a count of 0 or above `ABSOLUTEMAXSNAPS`, naming the path. When a per-snapshot property is declared, the length, the list's path and the helper's own path and bytes join the source hash of both scripts, so an edited snapshot list or an edited rule regenerates the code and `make check-generated` reports a stale build; when none is declared, the hash is computed exactly as without it.
+
+For a per-snapshot property the generated files gain, each only when such a property is declared:
+
+- `property_defs.h`: `MIMIC_SNAPSHOT_ARRAY_LENGTH`; the member `<base> Name[MIMIC_SNAPSHOT_ARRAY_LENGTH];` in `struct GalaxyData` and in `struct HaloOutput`; in `init_galaxy_defaults()`, a loop setting every element to `init_value` (`reset_galaxy_snapshot_accumulators()` is unchanged).
+- `copy_to_output.inc`: an element-by-element copy from the galaxy member to the output member.
+- `hdf5_field_definitions.inc`: one HDF5 array type per base type in use, created when `calc_hdf5_props()` builds the field types, stored in a handle list in `src/io/output/hdf5.c` and closed by `free_hdf5_ids()` at output teardown, since every output file's tables are made from the stored types.
+- `hdf5_field_count.inc` and `hdf5_field_metadata.inc`: one row per array property, with the same name, units and description columns as every other property.
+- `output_schema_writer.inc`: the field's `shape` as `[N]`, with its offset and size.
+- `property_test_helpers.h`: element loops for the seed and compare helpers.
+- `tests/generated/property_ranges.json`: the property's `length` (its `range`, when given, applies to every element; scalar and vector entries carry no `length`).
 
 The rate tables name reservoirs by the index symbols of `reservoir_table.h`, never by literal integers, so removing or renaming a reservoir a transfer names is a compile error rather than a silent mis-wiring, and startup re-checks every configured transfer's end kinds against the table. Adding, removing or retyping a `reservoir:` mapping, or editing any `rates:` or `changes_totals` key, needs `make generate` for the pair; a build with no rate module generates empty tables and a production build of the shipped packages contains none.
 
@@ -2242,7 +2279,7 @@ Required fields:
 | Field | Description |
 | --- | --- |
 | `name` | Generated C field name |
-| `type` | C/Python type such as `float`, `double`, `int`, `long`, vector types |
+| `type` | C/Python type: `int`, `float`, `double`, `long long`, the vector types `vec3_float` and `vec3_int`, or the per-snapshot array types `float_per_snapshot` and `double_per_snapshot`, one element per entry of the compiled simulation's snapshot list (see [Per-Snapshot Array Properties](#per-snapshot-array-properties)). Only a galaxy property may be per-snapshot; generation refuses the type on a core or simulation halo property. A per-snapshot property may not declare `init_repeat`, `output_convert`, `output_transform`, `sentinels` or `reservoir`, takes `init_source` `default` only and `output_source` `galaxy_property` only (each may be omitted), and, when written, is refused if its `units` need an output conversion from the reference basis (for example `1e10 Msun` rather than `1e10 Msun/h`), since it is written as held; each refusal names the property and the key or the units. Its `range`, when given, applies to every element |
 | `units` | Output unit label; the property's in-memory unit is the reference basis unless a module stores it otherwise, and an `output_convert` or `output_transform` can make the written value differ from the held one (see [Units and the Reference Basis](#units-and-the-reference-basis)) |
 | `description` | Human-readable meaning |
 | `output` | Whether the property is written to output |

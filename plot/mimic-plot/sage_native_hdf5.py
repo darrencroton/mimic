@@ -17,6 +17,9 @@ Native SAGE HDF5 layout:
   than (N, 3) arrays
 - Galaxy SFR split into ``SfrDisk`` + ``SfrBulge``; Mimic uses a single
   combined ``StarFormationRate``
+- Per-snapshot arrays stored as two-dimensional ``(ngal, N)`` datasets, read
+  into the Mimic field of the same name when its width matches and refused
+  (``SageNativeWidthError``) when it does not
 
 To remove SAGE-native support: delete this file and remove the
 ``>>> SAGE-NATIVE-HDF5 >>>`` ... ``<<< SAGE-NATIVE-HDF5 <<<`` blocks in
@@ -63,6 +66,51 @@ SAGE_VECTOR_FIELDS = {
     "Spin": ("Spinx", "Spiny", "Spinz"),
 }
 
+# The schema's metadata_type of a per-snapshot array field.
+PER_SNAPSHOT_TYPES = ("float_per_snapshot", "double_per_snapshot")
+
+
+class SageNativeWidthError(RuntimeError):
+    """A SAGE-native dataset's width differs from its Mimic per-snapshot array field's.
+
+    Derived from RuntimeError, not ValueError, so that the per-file handlers, which
+    treat an unreadable file as holding no data, let it reach the caller.
+    """
+
+
+def _per_snapshot_fields(schema):
+    """The names of a schema's per-snapshot array fields, by their metadata_type.
+
+    A field without metadata_type is not one.
+    """
+    return frozenset(
+        field["name"]
+        for field in schema["fields"]
+        if field.get("metadata_type") in PER_SNAPSHOT_TYPES
+    )
+
+
+def _check_array_width(dataset, mimic_name, field_dtype):
+    """Refuse a SAGE-native dataset whose width differs from the array field's length.
+
+    The width is a two-dimensional ``(ngal, width)`` dataset's second dimension; a
+    one-dimensional dataset has width 1, and a dataset of any other rank is refused
+    by its shape.
+    """
+    expected = field_dtype.shape[0]
+    if dataset.ndim == 2 and dataset.shape[1] == expected:
+        return
+    if dataset.ndim == 2:
+        found = f"width {dataset.shape[1]}"
+    elif dataset.ndim == 1:
+        found = "width 1 (a one-dimensional dataset)"
+    else:
+        found = f"shape {tuple(dataset.shape)}"
+    raise SageNativeWidthError(
+        f"SAGE-native dataset '{dataset.name}' in {dataset.file.filename} has {found}, "
+        f"but the Mimic field '{mimic_name}' has width {expected}"
+    )
+
 
 def _mimic_to_sage_lookup(mimic_dtype):
     """Build a {mimic_field_name -> sage_source} lookup.
@@ -82,10 +130,11 @@ def _mimic_to_sage_lookup(mimic_dtype):
     return lookup
 
 
-def _read_sage_snapshot_group(snap, snapshot_num, mimic_dtype):
+def _read_sage_snapshot_group(snap, snapshot_num, mimic_dtype, array_fields=frozenset()):
     """Convert an open Snap_<N> h5py group into a Mimic-shaped ndarray.
 
-    Returns None when the group has no usable datasets.
+    Returns None when the group has no usable datasets. A dataset read into one of
+    array_fields, the per-snapshot array fields, must have the field's width.
     """
     present = set(snap.keys())
 
@@ -111,6 +160,8 @@ def _read_sage_snapshot_group(snap, snapshot_num, mimic_dtype):
                 galaxies[mimic_name][:, 1] = np.asarray(snap[cy][:])
                 galaxies[mimic_name][:, 2] = np.asarray(snap[cz][:])
         elif src in present:
+            if mimic_name in array_fields:
+                _check_array_width(snap[src], mimic_name, mimic_dtype.fields[mimic_name][0])
             galaxies[mimic_name] = np.asarray(snap[src][:])
         # Unmatched fields stay zero-filled (e.g. Mimic-only fields).
 
@@ -130,7 +181,9 @@ def _read_sage_snapshot_group(snap, snapshot_num, mimic_dtype):
     return galaxies
 
 
-def _read_sage_snapshot_file(filename, snapshot_num, mimic_dtype, verbose=False):
+def _read_sage_snapshot_file(
+    filename, snapshot_num, mimic_dtype, verbose=False, array_fields=frozenset()
+):
     """Read one SAGE per-rank file's snapshot into a Mimic-shaped ndarray."""
     snap_key = f"Snap_{snapshot_num}"
 
@@ -138,14 +191,16 @@ def _read_sage_snapshot_file(filename, snapshot_num, mimic_dtype, verbose=False)
         with h5py.File(filename, "r") as f:
             if snap_key not in f:
                 return None
-            return _read_sage_snapshot_group(f[snap_key], snapshot_num, mimic_dtype)
+            return _read_sage_snapshot_group(f[snap_key], snapshot_num, mimic_dtype, array_fields)
     except (OSError, KeyError, ValueError) as e:
         if verbose:
             print(f"Warning: could not read SAGE file {filename} ({snap_key}): {e}")
         return None
 
 
-def _read_sage_master_file(filename, snapshot_num, mimic_dtype, verbose=False):
+def _read_sage_master_file(
+    filename, snapshot_num, mimic_dtype, verbose=False, array_fields=frozenset()
+):
     """Read SAGE's optional master file with ``Core_<N>/Snap_<M>/...`` layout.
 
     Returns a list of per-core arrays, or None if the file does not look
@@ -162,7 +217,9 @@ def _read_sage_master_file(filename, snapshot_num, mimic_dtype, verbose=False):
                 core = f[ck]
                 if snap_key not in core:
                     continue
-                chunk = _read_sage_snapshot_group(core[snap_key], snapshot_num, mimic_dtype)
+                chunk = _read_sage_snapshot_group(
+                    core[snap_key], snapshot_num, mimic_dtype, array_fields
+                )
                 if chunk is not None and len(chunk) > 0:
                     chunks.append(chunk)
                     if verbose:
@@ -239,7 +296,9 @@ def read_data_sage_native(model_path, first_file, last_file, params, verbose=Fal
     hubble_h = params["Hubble_h"]
     box_size = params["BoxSize"]
     output_dir = os.path.dirname(model_path)
-    mimic_dtype = dtype_from_schema(load_schema(output_dir), binary=False)
+    schema = load_schema(output_dir)
+    mimic_dtype = dtype_from_schema(schema, binary=False)
+    array_fields = _per_snapshot_fields(schema)
 
     base_name = os.path.basename(model_path)
     # Strip mimic-plot's redshift suffix (the SAGE files do not carry one).
@@ -264,7 +323,9 @@ def read_data_sage_native(model_path, first_file, last_file, params, verbose=Fal
     # Prefer the master file when present; fall back to per-rank files.
     master_path = os.path.join(output_dir, f"{file_base}.hdf5")
     if os.path.isfile(master_path):
-        master_chunks = _read_sage_master_file(master_path, snapshot_num, mimic_dtype, verbose)
+        master_chunks = _read_sage_master_file(
+            master_path, snapshot_num, mimic_dtype, verbose, array_fields
+        )
         if master_chunks:
             chunks = master_chunks
             total = sum(len(c) for c in chunks)
@@ -281,7 +342,9 @@ def read_data_sage_native(model_path, first_file, last_file, params, verbose=Fal
             fname = os.path.join(output_dir, f"{file_base}_{fnr}.hdf5")
             if not os.path.isfile(fname):
                 continue
-            chunk = _read_sage_snapshot_file(fname, snapshot_num, mimic_dtype, verbose)
+            chunk = _read_sage_snapshot_file(
+                fname, snapshot_num, mimic_dtype, verbose, array_fields
+            )
             if chunk is None or len(chunk) == 0:
                 continue
             chunks.append(chunk)

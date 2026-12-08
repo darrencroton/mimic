@@ -4,7 +4,7 @@ Per-Snapshot Array Property Integration Tests
 
 Validates: a per-snapshot galaxy property through real runs of the selected package's test
 build, on the framework fixture's TestFixtureHistory (one float per snapshot of the compiled
-snapshot list, test builds only)
+snapshot list, test builds only), and its reading back through the plot package's readers
 
 The framework fixture test_fixture runs as process_full_halo in pre_timestep. With its
 TestFixtureWriteHistory parameter set to 1 it writes s + 1 into element s of every Type 0 row
@@ -36,12 +36,30 @@ Test cases:
     fixture's own list is accepted
   - test_history_is_zero_by_default: without TestFixtureWriteHistory every element of every
     row at every output snapshot is 0
+  - test_round_trip: a run writing several output snapshots, read back through
+    plot/mimic-plot/hdf5_reader.py, gives TestFixtureHistory the shape (ngal, N) with N the
+    compiled MIMIC_SNAPSHOT_ARRAY_LENGTH; every row obeys the rule above at its snapshot, and
+    a row present at two output snapshots holds at the later one, unchanged, every element
+    it held at the earlier one. On a vertical package the same run is also written as binary
+    and read through plot/mimic-plot/output_schema.py's binary dtype: every snapshot's array
+    equals the HDF5 one, row for row by UniqueGalaxyID. A horizontal package writes HDF5
+    only, so there the binary half is skipped, saying so.
+  - test_chunks_write_identical_history: on a horizontal package, the run at
+    input.forest_chunks 1, 2 and 3 writes identical TestFixtureHistory rows at every output
+    snapshot, matched by UniqueGalaxyID (not applicable on a vertical package, whose driver
+    has no forest chunks)
+  - test_length_follows_the_simulation: the output's width, in the schema and in the HDF5
+    table, is the length scripts/snapshot_arrays.py resolves for the compiled package (64 for
+    mini-millennium and mini-millennium-horizontal, 50 for micro-uchuu)
 
 Each checker is also applied to a deliberately corrupted copy of the data it accepted (a
-zeroed column, a column shifted by one snapshot, an array left at its initial value), which
-it must reject, so a pass cannot come from a checker that accepts anything.
+zeroed column, a column shifted by one snapshot, an array left at its initial value, a
+binary dtype built from a schema with the field's offset or shape altered, a perturbed
+element in one chunked output, another package's length), which it must reject, so a pass
+cannot come from a checker that accepts anything.
 """
 
+import copy
 import re
 import shutil
 import sys
@@ -56,9 +74,11 @@ import yaml
 REPO_ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO_ROOT / "tests"))
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
+sys.path.insert(0, str(REPO_ROOT / "plot" / "mimic-plot"))
 
 from framework import (  # noqa: E402
     MIMIC_EXE,
+    TestNotApplicable,
     TestSkipped,
     check_no_memory_leaks,
     compiled_model,
@@ -67,8 +87,15 @@ from framework import (  # noqa: E402
     create_test_param_file,
     run_mimic,
     run_test_suite,
+    selected_package_is_horizontal,
 )
-from snapshot_arrays import count_snapshot_entries, snapshot_list_path  # noqa: E402
+from hdf5_reader import read_hdf5_snapshot  # noqa: E402
+from output_schema import dtype_from_schema, load_schema  # noqa: E402
+from snapshot_arrays import (  # noqa: E402
+    count_snapshot_entries,
+    resolve_snapshot_array_length,
+    snapshot_list_path,
+)
 
 FIELD = "TestFixtureHistory"
 
@@ -85,6 +112,19 @@ FOREST_BLOCKS_RUN_FILE = (
 
 #: The fixture's two mandatory parameters, as the existing fixture tests set them.
 FIXTURE_PARAMS = {"TestFixtureDummyParameter": 0.25, "TestFixtureEnableLogging": 0}
+
+#: The per-snapshot length each of these packages' snapshot lists gives.
+EXPECTED_LENGTHS = {"mini-millennium": 64, "mini-millennium-horizontal": 64, "micro-uchuu": 50}
+
+#: The forest_chunks values the chunk test compares, the first being the unchunked run.
+FOREST_CHUNKS = (1, 2, 3)
+
+#: The generated header defining the compiled per-snapshot length.
+PROPERTY_DEFS = REPO_ROOT / "src" / "include" / "generated" / "property_defs.h"
+_ARRAY_LENGTH_DEFINE = re.compile(r"^#define MIMIC_SNAPSHOT_ARRAY_LENGTH (\d+)$", re.MULTILINE)
+
+#: The horizontal driver's partition headline for a run on one task in more than one chunk.
+_CHUNKED_PARTITION = re.compile(r"Chunked horizontal partition: .* in (\d+) chunks each")
 
 _SNAP_GROUP = re.compile(r"^Snap_?(\d+)$")
 #: read_snap_list()'s verbose line (src/core/init.c), logged once the list is accepted.
@@ -106,11 +146,12 @@ def _compiled_list():
     return path, count_snapshot_entries(path)
 
 
-def _derived_run_file(name, model_params, input_overrides=None):
+def _derived_run_file(name, model_params, input_overrides=None, output_overrides=None):
     """Write a run file derived from the selected committed one; return (run file, output dir).
 
     test_fixture is the only module, process_full_halo in pre_timestep, with model_params
-    added to its two mandatory parameters; output is HDF5 under the temporary directory.
+    added to its two mandatory parameters; output is HDF5 under the temporary directory
+    unless output_overrides says otherwise.
     """
     if not MIMIC_EXE.exists():
         raise TestSkipped("Mimic not built")
@@ -147,8 +188,22 @@ def _derived_run_file(name, model_params, input_overrides=None):
         if not isinstance(config.get("input"), dict):
             config["input"] = {}
         config["input"].update(input_overrides)
+    if output_overrides:
+        config["output"].update(output_overrides)
     param_file.write_text(yaml.safe_dump(config, sort_keys=False))
     return param_file, output_dir
+
+
+def _run_to_directory(name, model_params, input_overrides=None, output_overrides=None):
+    """Run a derived run file, asserting success; return (log, output dir, run config)."""
+    param_file, output_dir = _derived_run_file(
+        name, model_params, input_overrides, output_overrides
+    )
+    returncode, stdout, stderr = run_mimic(param_file)
+    log = stdout + "\n" + stderr
+    assert returncode == 0, f"Mimic failed (rc={returncode})\n{log}"
+    assert check_no_memory_leaks(log), "the run reports no memory leak"
+    return log, output_dir, yaml.safe_load(param_file.read_text())
 
 
 def _run(name, model_params):
@@ -157,11 +212,7 @@ def _run(name, model_params):
     snapshots maps each output snapshot to its Galaxies rows, every output file concatenated.
     """
     if name not in _runs:
-        param_file, output_dir = _derived_run_file(name, model_params)
-        returncode, stdout, stderr = run_mimic(param_file)
-        log = stdout + "\n" + stderr
-        assert returncode == 0, f"Mimic failed (rc={returncode})\n{log}"
-        assert check_no_memory_leaks(log), "the run reports no memory leak"
+        log, output_dir, _config = _run_to_directory(name, model_params)
         _runs[name] = (log, _read_snapshots(output_dir))
     return _runs[name]
 
@@ -355,6 +406,272 @@ def test_history_is_zero_by_default():
     assert nonzero == 0, f"{nonzero} rows hold a non-zero {FIELD} without the parameter"
 
 
+# ---------------------------------------------------------------------------
+# Reading back through the plot package's readers
+# ---------------------------------------------------------------------------
+
+
+def _compiled_array_length():
+    """MIMIC_SNAPSHOT_ARRAY_LENGTH as the generated property_defs.h of this build defines it."""
+    match = _ARRAY_LENGTH_DEFINE.search(PROPERTY_DEFS.read_text())
+    assert match, f"{PROPERTY_DEFS} defines MIMIC_SNAPSHOT_ARRAY_LENGTH in a test build"
+    return int(match.group(1))
+
+
+def _round_trip_snapshots(config):
+    """Output snapshots for the round trip: the run file's own, or three when it names one.
+
+    A single output snapshot s (the generated core run files write only the last) becomes
+    s, s - 1 and s // 2, so rows can be followed between output snapshots.
+    """
+    listed = config["output"]["snapshot_list"]
+    if len(listed) > 1:
+        return list(listed)
+    last = int(listed[0])
+    return sorted({last, last - 1, last // 2} - {-1}, reverse=True)
+
+
+def _read_hdf5_through_reader(output_dir, config, snapshots):
+    """{snapnum: rows} read through hdf5_reader.read_hdf5_snapshot from the run's master file."""
+    master = output_dir / f"{config['output']['output_filename']}.hdf5"
+    assert master.is_file(), f"the run wrote its master file {master}"
+    result = {}
+    for snap in snapshots:
+        rows = read_hdf5_snapshot(master, snap)
+        assert rows is not None, f"hdf5_reader read no Snap{snap:03d} from {master}"
+        result[snap] = rows
+    return result
+
+
+def _read_binary(output_dir, config, dtype):
+    """{snapnum: rows} from every binary galaxy file, records read with dtype.
+
+    The files are <output_filename>_z<redshift>_<file>, each a header (int32 Ntrees, int32
+    TotHalos, Ntrees int32 halo counts) and then TotHalos records; rows are grouped by their
+    SnapNum field.
+    """
+    parts = {}
+    files = sorted(output_dir.glob(f"{config['output']['output_filename']}_z*"))
+    assert files, f"no binary galaxy file in {output_dir}"
+    for path in files:
+        with path.open("rb") as handle:
+            ntrees, total = (int(v) for v in np.fromfile(handle, np.int32, 2))
+            per_tree = np.fromfile(handle, np.int32, ntrees)
+            assert int(per_tree.sum()) == total, f"{path.name}: inconsistent header"
+            rows = np.fromfile(handle, dtype, total)
+        assert len(rows) == total, f"{path.name}: read {len(rows)} of {total} records"
+        for snap in np.unique(rows["SnapNum"]):
+            parts.setdefault(int(snap), []).append(rows[rows["SnapNum"] == snap])
+    return {snap: np.concatenate(rows) for snap, rows in parts.items()}
+
+
+def _by_id(rows):
+    """rows sorted by UniqueGalaxyID, asserting the IDs are unique."""
+    ids = rows["UniqueGalaxyID"]
+    assert len(np.unique(ids)) == len(ids), "UniqueGalaxyID is unique within a snapshot"
+    return rows[np.argsort(ids, kind="stable")]
+
+
+def history_mismatches(reference, other):
+    """Differences in TestFixtureHistory between two {snapnum: rows} readings of one run.
+
+    Rows are matched by UniqueGalaxyID; returns a list of problems, empty when every
+    snapshot holds the same rows with equal arrays of equal shape.
+    """
+    problems = []
+    if set(reference) != set(other):
+        return [f"snapshots differ: {sorted(reference)} against {sorted(other)}"]
+    for snap in sorted(reference):
+        a, b = _by_id(reference[snap]), _by_id(other[snap])
+        if not np.array_equal(a["UniqueGalaxyID"], b["UniqueGalaxyID"]):
+            problems.append(f"snapshot {snap}: the two hold different galaxies")
+        elif a[FIELD].shape != b[FIELD].shape:
+            problems.append(f"snapshot {snap}: shapes {a[FIELD].shape} and {b[FIELD].shape}")
+        elif not np.array_equal(a[FIELD], b[FIELD]):
+            rows = int((a[FIELD] != b[FIELD]).any(axis=1).sum())
+            problems.append(f"snapshot {snap}: {rows} rows hold different arrays")
+    return problems
+
+
+def carried_history_violations(snapshots):
+    """Rows whose earlier elements changed between two output snapshots.
+
+    A row present (by UniqueGalaxyID) at output snapshots s1 < s2 must hold at s2 every
+    element 0..s1 it held at s1: nothing resets an inherited array.
+    """
+    problems = []
+    ordered = sorted(snapshots)
+    for s1, s2 in pairwise(ordered):
+        a, b = snapshots[s1], snapshots[s2]
+        _, ia, ib = np.intersect1d(
+            a["UniqueGalaxyID"], b["UniqueGalaxyID"], assume_unique=True, return_indices=True
+        )
+        changed = (a[FIELD][ia, : s1 + 1] != b[FIELD][ib, : s1 + 1]).any(axis=1)
+        if changed.any():
+            problems.append(
+                f"{int(changed.sum())} rows present at {s1} and {s2} changed elements 0..{s1}"
+            )
+    return problems
+
+
+def rule_violations(snapshots):
+    """Violations of the tree-row and created-row rules at every output snapshot."""
+    problems = []
+    for snap, rows in sorted(snapshots.items()):
+        created = rows["UniqueGalaxyID"] < 0
+        problems += [f"snapshot {snap}: {p}" for p in tree_row_violations(rows[~created], snap)]
+        problems += [f"snapshot {snap}: {p}" for p in created_row_violations(rows[created], snap)]
+    return problems
+
+
+def test_round_trip():
+    """TestFixtureHistory reads back whole through hdf5_reader and the binary schema dtype."""
+    params = {"TestFixtureWriteHistory": 1, "TestFixtureCreateRecords": 1}
+    # The derived run file as it stands, written only to read its output snapshots.
+    unmodified, _ = _derived_run_file("round_trip_unmodified", params)
+    snapshots = _round_trip_snapshots(yaml.safe_load(unmodified.read_text()))
+    output = {"snapshot_list": snapshots, "output_format": "hdf5"}
+    _log, hdf5_dir, config = _run_to_directory("round_trip_hdf5", params, None, output)
+    hdf5 = _read_hdf5_through_reader(hdf5_dir, config, snapshots)
+
+    n = _compiled_array_length()
+    rows = sum(len(r) for r in hdf5.values())
+    nonzero = sum(int((r[FIELD] != 0).sum()) for r in hdf5.values())
+    for snap, galaxies in sorted(hdf5.items()):
+        assert galaxies[FIELD].shape == (len(galaxies), n), (
+            f"snapshot {snap}: {FIELD} has shape {galaxies[FIELD].shape}, not "
+            f"({len(galaxies)}, {n})"
+        )
+    assert rows > 0 and nonzero > 0, "the run wrote rows holding values"
+    print(
+        f"  HDF5 through hdf5_reader: snapshots {snapshots}, {rows} rows of shape (ngal, {n}), "
+        f"{nonzero} non-zero elements"
+    )
+    problems = rule_violations(hdf5) + carried_history_violations(hdf5)
+    assert not problems, "; ".join(problems)
+    shifted = copy.deepcopy(hdf5)
+    for galaxies in shifted.values():
+        galaxies[FIELD] = np.roll(galaxies[FIELD], 1, axis=1)
+    assert rule_violations(shifted), "the rule accepts a shifted column"
+    print("  ✓ known-bad: a column shifted by one snapshot is rejected")
+
+    earliest, latest = min(hdf5), max(hdf5)
+    dropped = copy.deepcopy(hdf5)
+    later = dropped[latest]
+    present = np.isin(later["UniqueGalaxyID"], hdf5[earliest]["UniqueGalaxyID"])
+    held = present & (later[FIELD][:, : earliest + 1] != 0).any(axis=1)
+    assert held.any(), f"some row at {latest} carries an element written by {earliest}"
+    row = int(np.flatnonzero(held)[0])
+    k = int(np.flatnonzero(later[FIELD][row, : earliest + 1])[0])
+    later[FIELD][row, k] = 0
+    assert carried_history_violations(dropped), "a dropped earlier element is accepted"
+    print(
+        f"  ✓ known-bad: element {k} of one row zeroed at snapshot {latest} (held at {earliest}) "
+        f"is rejected"
+    )
+
+    if selected_package_is_horizontal():
+        print("  binary half skipped: a horizontal package writes HDF5 output only")
+        return
+
+    output = {"snapshot_list": snapshots, "output_format": "binary"}
+    _log, binary_dir, binary_config = _run_to_directory("round_trip_binary", params, None, output)
+    schema = load_schema(binary_dir)
+    binary = _read_binary(binary_dir, binary_config, dtype_from_schema(schema, binary=True))
+    for snap, galaxies in sorted(binary.items()):
+        shape = galaxies[FIELD].shape
+        assert shape == (len(galaxies), n), f"binary snapshot {snap}: {FIELD} has shape {shape}"
+    problems = history_mismatches(hdf5, binary)
+    assert not problems, "binary against HDF5: " + "; ".join(problems)
+    rows = sum(len(r) for r in binary.values())
+    nonzero = sum(int((r[FIELD] != 0).sum()) for r in binary.values())
+    print(
+        f"  binary through output_schema's dtype: {rows} rows, {nonzero} non-zero elements, "
+        f"equal to HDF5 row for row"
+    )
+
+    (entry,) = [field for field in schema["fields"] if field["name"] == FIELD]
+    assert entry["shape"] == [n], f"the schema gives {FIELD} the shape [{n}]"
+    for label, alter in {
+        "an offset 4 bytes early": lambda f: f.update(offset=f["offset"] - 4),
+        f"a shape [{n - 1}]": lambda f: f.update(shape=[n - 1]),
+    }.items():
+        bad_schema = copy.deepcopy(schema)
+        alter(next(f for f in bad_schema["fields"] if f["name"] == FIELD))
+        bad = _read_binary(binary_dir, binary_config, dtype_from_schema(bad_schema, binary=True))
+        assert history_mismatches(hdf5, bad), f"a schema with {label} is accepted"
+        print(f"  ✓ known-bad: a schema with {label} for {FIELD} is caught")
+
+
+def test_chunks_write_identical_history():
+    """input.forest_chunks 1, 2 and 3 write the same TestFixtureHistory for every row."""
+    if not selected_package_is_horizontal():
+        raise TestNotApplicable(
+            "input.forest_chunks belongs to the horizontal driver; the selected package "
+            "is vertical"
+        )
+    params = {"TestFixtureWriteHistory": 1, "TestFixtureCreateRecords": 1}
+    runs = {}
+    for chunks in FOREST_CHUNKS:
+        log, output_dir, _config = _run_to_directory(
+            f"chunks_{chunks}", params, {"forest_chunks": chunks}
+        )
+        headline = _CHUNKED_PARTITION.search(log)
+        logged = int(headline.group(1)) if headline else 1
+        assert logged == chunks, f"the forest_chunks {chunks} run logs {logged} chunks"
+        runs[chunks] = _read_snapshots(output_dir)
+    reference = runs[FOREST_CHUNKS[0]]
+    rows = sum(len(r) for r in reference.values())
+    nonzero = sum(int((r[FIELD] != 0).sum()) for r in reference.values())
+    assert rows > 0 and nonzero > 0, "the unchunked run wrote rows holding values"
+    for chunks in FOREST_CHUNKS[1:]:
+        problems = history_mismatches(reference, runs[chunks])
+        assert not problems, f"forest_chunks {chunks}: " + "; ".join(problems)
+        print(
+            f"  ✓ forest_chunks {chunks} equals forest_chunks {FOREST_CHUNKS[0]}: {rows} rows "
+            f"over snapshots {sorted(reference)}, {nonzero} non-zero elements"
+        )
+
+    bad = copy.deepcopy(runs[FOREST_CHUNKS[-1]])
+    snap = max(bad)
+    bad[snap][FIELD][0, snap] += 1.0
+    assert history_mismatches(reference, bad), "a perturbed chunked column is accepted"
+    print(f"  ✓ known-bad: one element perturbed in the forest_chunks {FOREST_CHUNKS[-1]} output")
+
+
+def width_violations(schema, snapshots, length):
+    """Ways the output's TestFixtureHistory width differs from length."""
+    (entry,) = [field for field in schema["fields"] if field["name"] == FIELD]
+    problems = []
+    if entry["shape"] != [length]:
+        problems.append(f"the schema gives shape {entry['shape']}, not [{length}]")
+    for snap, rows in sorted(snapshots.items()):
+        if rows[FIELD].shape[1:] != (length,):
+            problems.append(f"snapshot {snap} has width {rows[FIELD].shape[1:]}, not {length}")
+    return problems
+
+
+def test_length_follows_the_simulation():
+    """The output's width is the length scripts/snapshot_arrays.py resolves for the package."""
+    simulation = compiled_simulation()
+    resolved = resolve_snapshot_array_length(REPO_ROOT / "simulations" / simulation).length
+    if simulation in EXPECTED_LENGTHS:
+        assert (
+            resolved == EXPECTED_LENGTHS[simulation]
+        ), f"{simulation} resolves {resolved}, not {EXPECTED_LENGTHS[simulation]}"
+    _log, output_dir, config = _run_to_directory("length", {"TestFixtureWriteHistory": 1})
+    snapshots = _read_hdf5_through_reader(output_dir, config, config["output"]["snapshot_list"])
+    schema = load_schema(output_dir)
+    problems = width_violations(schema, snapshots, resolved)
+    assert not problems, "; ".join(problems)
+    print(f"  ✓ {simulation}: {FIELD} is {resolved} wide in the schema and the HDF5 table")
+
+    other = next(sim for sim, length in EXPECTED_LENGTHS.items() if length != resolved)
+    other_length = resolve_snapshot_array_length(REPO_ROOT / "simulations" / other).length
+    assert width_violations(schema, snapshots, other_length), "another package's length passes"
+    print(f"  ✓ known-bad: {other}'s length {other_length} is rejected")
+
+
 def _cleanup():
     for temp_dir in _temp_root:
         shutil.rmtree(temp_dir, ignore_errors=True)
@@ -368,6 +685,9 @@ def main():
                 test_created_records_hold_their_creation_snapshot,
                 test_startup_guard_refuses_a_longer_list,
                 test_history_is_zero_by_default,
+                test_round_trip,
+                test_chunks_write_identical_history,
+                test_length_follows_the_simulation,
             ],
             "Per-Snapshot Array Properties (test_snapshot_array_properties.py)",
         )
