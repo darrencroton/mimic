@@ -77,9 +77,9 @@ MASS_LABELS = ("Msun", "Msun/h", "1e10 Msun", "1e10 Msun/h")
 RATE_LABEL = "Msun/yr"
 """The schema unit label taken as already h-free."""
 
-SELECTION_RAW_UNITS = ("dimensionless", "none")
+SELECTION_RAW_UNITS = ("dimensionless", "none", "km/s", "particles")
 """The schema unit labels a selection property may have beside the mass labels and ``Msun/yr``;
-its values arrive unconverted."""
+its values arrive unconverted (a velocity in km/s and a particle count carry no h)."""
 
 EXACT_INTEGER_LIMIT = 2**53
 """The largest integer magnitude a selection property may hold: float64, in which the canonical
