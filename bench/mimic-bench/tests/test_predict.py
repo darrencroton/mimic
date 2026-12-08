@@ -263,6 +263,7 @@ class TestBand(PredictCase):
         )
         units = {i.name: i.output_space for i in statistic_infos(self.spec)}
         table = self.written()[0].with_suffix(".md").read_text()
+        self.assertIn(f"Validation: {recorded['validation']['status']}. Posterior: ", table)
         for entry in document["columns"]:
             self.assertEqual(entry["unit"], units[entry["statistic"]])
             low, high = entry["bands"][0]["predictive"]
@@ -285,6 +286,8 @@ class TestBand(PredictCase):
         document = json.loads(self.written(thin)[0].read_text())
         self.assertEqual(document["convergence"], {"converged": False, "short": [name]})
         self.assertRegex(out, rf"not converged.*{name}")
+        table = self.written(thin)[0].with_suffix(".md").read_text()
+        self.assertRegex(table, rf"Posterior: not converged, short coordinates {name}\.")
 
     def test_unsupported_columns_are_listed_with_the_emulator_s_reason_and_not_predicted(self):
         status, out, err = self.predict("--draws", str(DRAWS))

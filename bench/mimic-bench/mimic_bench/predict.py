@@ -525,14 +525,28 @@ def _rate_text(label: str, rate: Mapping[str, Any]) -> str:
 
 
 def _markdown(document: Mapping[str, Any]) -> str:
-    """The tables of ``document``: per statistic, each column's unit, median and bands at the
-    posterior's levels and, with a confirmation, the two rates. Every number is in the JSON."""
+    """The tables of ``document``, under one line of its qualification (the region's validation
+    status and whether the posterior converged): per statistic, each column's unit, median and
+    bands at the posterior's levels and, with a confirmation, the two rates. Every number is in
+    the JSON."""
     head = ["column", "unit", "median"]
     for level in document["levels"]:
         head += [f"{level * 100:g}% predictive", f"{level * 100:g}% parameter"]
     confirm = document["confirm"]
     rates = {} if confirm is None else {row["statistic"]: row for row in confirm["statistics"]}
-    lines = [f"# predict {document['region']['directory']}", ""]
+    validation = document["validation"]
+    status = validation["status"] if isinstance(validation, Mapping) else validation
+    convergence = document["convergence"]
+    short = ", ".join(convergence["short"]) or "none named (draws short)"
+    posterior = (
+        "converged" if convergence["converged"] else f"not converged, short coordinates {short}"
+    )
+    lines = [
+        f"# predict {document['region']['directory']}",
+        "",
+        f"Validation: {status}. Posterior: {posterior}.",
+        "",
+    ]
     for name in document["statistics"]:
         lines += [f"## {name}", "", "| " + " | ".join(head) + " |", "|" + "---|" * len(head)]
         for column in (c for c in document["columns"] if c["statistic"] == name):
