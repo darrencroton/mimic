@@ -7,8 +7,9 @@ columns; no support screening). Only the columns a fit definition masks are judg
 (:mod:`mimic_bench.fit_definition`), each pooled into its statistic group (``Column.group``). Use is
 described in ``README.md``, *Commands* (``emulate --validate``).
 
-A held-out *run* is one row of the held-out data (rows that share a run key differ in the inert
-coordinate, so each is its own parameter point). A *pair* is a (run, column) pair of a usable
+A held-out *run* is one run key: the first row of a key is kept and a later row of the same run
+(one that differs only in the inert coordinate, or a repeated posterior draw of a proposed set) is
+excluded (:data:`REPEATS_RUN`), so the floors count distinct runs. A *pair* is a (run, column) pair of a usable
 column; a pair whose held-out value is NaN is missing: excluded from every measure and counted. A
 group is *usable* with at least :data:`MIN_GROUP_PAIRS` pairs; a smaller one is reported, never
 judged against a threshold.
@@ -127,6 +128,10 @@ NOT_EMULATED = "not emulated (the emulator has no such column)"
 NOT_SUPPORTED = "not supported by the emulator"
 NO_HELD_OUT_VALUE = "no held-out run has a value"
 """The reasons a masked column is dropped (:class:`DroppedColumn`)."""
+REPEATS_RUN = "repeats the run of an earlier row"
+"""The reason a held-out row is left out (:class:`ExcludedRun`) when an earlier row is the same
+run: rows that differ only in the inert coordinate share a run key, and a proposed set holds
+posterior draws, which repeat a point wherever a walker did not move."""
 
 
 class ValidationError(ValueError):
@@ -710,6 +715,30 @@ def training_run_changes(recorded: Sequence[tuple[str, str, str]], data: Trainin
     return named + (f"; and {more} more row(s)" if more > 0 else "")
 
 
+def _first_row_of_each_run(data: TrainingData) -> TrainingData:
+    """``data`` with each run key kept at its first row; a later row of the same run is left out
+    of the rows and listed as excluded (:data:`REPEATS_RUN`), so a run counts once in the floors.
+    ``data`` itself when no key repeats."""
+    first: dict[str, int] = {}
+    repeats = []
+    for row, run in enumerate(data.runs):
+        if run.key in first:
+            repeats.append(ExcludedRun(run.set, run.row_id, (run.key,), REPEATS_RUN))
+        else:
+            first[run.key] = row
+    if not repeats:
+        return data
+    keep = list(first.values())
+    return replace(
+        data,
+        X=data.X[keep],
+        Y=data.Y[keep],
+        V=data.V[keep],
+        runs=tuple(data.runs[row] for row in keep),
+        excluded=(*data.excluded, *repeats),
+    )
+
+
 def validate_emulator(
     emulator: MultiEmulator,
     spec: CalibrationSpec,
@@ -775,6 +804,7 @@ def validate_emulator(
             f"{emulator.identity}'s training runs; a held-out run is never one the emulator was "
             "fitted to, so the validation is refused"
         )
+    data = _first_row_of_each_run(data)
     trained_with, trained_inputs = _training_origin(emulator, spec, store)
     if data.executable_sha256 != trained_with:
         raise ValidationError(

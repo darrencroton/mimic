@@ -972,27 +972,29 @@ class TestValidateCommand(CommandCase):
         self.assertIn("runs)", out)
 
     def test_two_held_out_rows_of_one_run(self):
-        """K5 lists b-0000 and b-0001: two held-out rows, one run key. The runs clause counts 1
-        distinct run, and the joint false exclusion, over rows that are not independent draws,
-        has no interval."""
+        """K5 listing b-0000 and b-0001 is one held-out run: the later row is left out, as
+        excluded, and every measure and the runs clause are those of the set with K5 at b-0000
+        alone, whose other row has no usable run."""
+        identity = self.fitted()
+        fit_path = self.write({**cli_fit(), "validation": CRITERION}, "judged.yaml")
+        arguments = ("--emulator", identity, "--validate", "b", "--fit", str(fit_path))
+        write_store_run(self.store, K5, [("b", "b-0000")], stored_k5(), self.identity)
+        self.assertEqual(self.main(*arguments)[0], 0)
+        alone = strict_json(self.record_path(identity, fit_path=fit_path))
         write_store_run(
             self.store, K5, [("b", "b-0000"), ("b", "b-0001")], stored_k5(), self.identity
         )
-        identity = self.fitted()
-        fit_path = self.write({**cli_fit(), "validation": CRITERION}, "judged.yaml")
-        status, _, err = self.main(
-            "--emulator", identity, "--validate", "b", "--fit", str(fit_path)
-        )
+        status, _, err = self.main(*arguments)
         self.assertEqual(status, 0, err)
         document = strict_json(self.record_path(identity, fit_path=fit_path))
-        self.assertEqual([r["key"] for r in document["held_out"]["runs"]], [K5, K5])
-        joint = document["measures"]["false_exclusion"]
-        self.assertEqual(joint["denominator"], 2)
-        self.assertIsNone(joint["interval"])
-        (runs,) = [c for c in document["verdict"]["clauses"] if c["clause"] == "runs"]
-        self.assertEqual(runs["value"], 1)
-        (clause,) = [c for c in document["verdict"]["clauses"] if c["clause"] == "false_exclusion"]
-        self.assertFalse(clause["marginal"])
+        self.assertEqual([r["row_id"] for r in document["held_out"]["runs"]], ["b-0000"])
+        self.assertEqual(
+            [(e["row_id"], e["keys"], e["reason"]) for e in document["held_out"]["excluded"]],
+            [("b-0001", [K5], validation.REPEATS_RUN)],
+        )
+        self.assertEqual(document["measures"], alone["measures"])
+        self.assertEqual(document["verdict"], alone["verdict"])
+        self.assertEqual(document["measures"]["false_exclusion"]["denominator"], 1)
 
     def test_records_are_kept_per_fit_and_apart_from_a_legacy_file(self):
         """A legacy ``validation-b.json`` is neither read nor overwritten (bytes and modification
