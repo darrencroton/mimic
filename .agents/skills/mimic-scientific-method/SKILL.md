@@ -16,6 +16,7 @@ Do NOT use for:
 - The measurement tools themselves (comparators, inspectors, fuzzer) — see the `mimic-diagnostics-and-tooling` skill.
 - What the physics means — see the `mimic-sam-reference` skill.
 - Whether/how a change is gated — see the `mimic-change-control` skill.
+- Calibrating a model against observations with the bench (which parameter values fit, what a fit implies, what it costs) — see the `mimic-calibration` skill; this skill's bar still applies to what it reports.
 
 ## First actions
 

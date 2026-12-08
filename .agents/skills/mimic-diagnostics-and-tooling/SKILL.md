@@ -15,6 +15,7 @@ Do NOT use for:
 - Triage flow when something is broken (which instrument first, what the symptom means) — see the `mimic-debugging-playbook` skill.
 - Writing/registering tests or baseline policy — see the `mimic-validation-and-qa` skill.
 - Designing scientific evidence and tolerances — see the `mimic-scientific-method` skill.
+- The bench's `benchmark` command and benchmark parameter sets (a model calibrated against observations, not a timing) — see the `mimic-calibration` skill.
 
 ## First actions
 
