@@ -1048,7 +1048,11 @@ class TestRegionGate(RegionCommandCase):
         )
 
     def test_known_bad_a_failed_record_refuses_unless_allowed(self):
-        write_gate_record(self.store, self.emulator_id, self.judged, "fail")
+        """The record ``emulate --validate`` writes on the tiny set b fails the criterion."""
+        status, _, err = self.main(
+            "--emulator", self.emulator_id, "--validate", "b", "--fit", str(self.judged_path)
+        )
+        self.assertEqual(status, 0, err)
         status, _, err = self.region(fit=self.judged_path)
         self.assertEqual(status, 1, err)
         self.assertEqual(self.region_files(), [])

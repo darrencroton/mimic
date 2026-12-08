@@ -13,17 +13,19 @@ The measures (:func:`mimic_bench.validation.compute_measures`) are shown on arra
   nugget + V``, ``V`` half of it or more), so coverage is near P(|Z| < 2) = 0.9545 within a
   binomial bound worked out below, sharpness near 1, and false exclusion 0 on noise-free
   pseudo-observations;
-* the known-bad controls on a second split (``V`` 5% of the predictive variance): the emulator's
-  variance deflated by 4 (coverage below 0.88), inflated by 4 (sharpness above 1.3), and the mean
-  biased by three times the full implausibility denominator (false exclusion above 0.05);
+* the known-bad controls on a second split (``V`` 5% of the predictive variance), each failing
+  the verdict on the clause it names: the emulator's variance deflated by 4 (coverage below 0.88),
+  inflated by 4 (sharpness above 1.3), and the mean biased by three times the full implausibility
+  denominator (false exclusion above 0.05);
 * the verdict: the exact emulator passes a criterion its measures meet; every sd halved fails its
   groups' coverage, doubled its columns' sharpness, and one overstated column beside a wide exact
   one fails sharpness alone; a fitted group with no usable column or too few pairs, and too few
-  runs, fail; a column with too few pairs is reported, not judged;
+  runs, fail; a column below the floor of pairs fails its sharpness clause, one at the floor is
+  judged, and ``sharpness_min`` fails an overconfident column;
 * the same pair at the emulator's level, through ``fit_emulator``, ``ColumnModel`` and its fitted
-  variance scale: a GP fitted to its own generating process passes coverage and sharpness on fresh
-  hold-outs with its fitted scale, and fails coverage with the scale forced to 1/4 and sharpness
-  with it forced to 4.
+  variance scale: a GP fitted to its own generating process passes the verdict on fresh hold-outs
+  with its fitted scale, and fails coverage with the scale forced to 1/4 and sharpness with it
+  forced to 4.
 
 The command is shown on test_training's fixture store (:class:`fixtures.HandStoreCase`): an
 emulator trained on set ``a`` (runs K0 and K1) and validated on set ``b``, whose row b-0000 has only
@@ -39,7 +41,6 @@ import io
 import json
 import math
 import os
-import re
 import sys
 import unittest
 from unittest import mock
@@ -88,7 +89,6 @@ from mimic_bench.validation import (  # noqa: E402
     MIN_GROUP_PAIRS,
     NO_HELD_OUT_VALUE,
     NOT_SUPPORTED,
-    Thresholds,
     ValidationError,
     clustered_ratio_interval,
     compute_measures,
@@ -101,11 +101,8 @@ from scipy.stats import qmc  # noqa: E402
 P_COVERED = math.erf(2 / math.sqrt(2))
 """P(|Z| < 2) for a standard normal Z: 0.9544997361036416."""
 
-PROVISIONAL_THRESHOLDS = Thresholds(coverage=0.88, false_exclusion=0.05, sharpness=1.3)
-"""Thresholds passed by the caller (never built in)."""
-
 BLOCK = ValidationBlock(coverage_min=0.88, false_exclusion_max=0.05, sharpness_max=1.3, min_runs=1)
-"""A criterion with the same values, as a fit definition declares it."""
+"""A criterion as a fit definition declares it."""
 
 RUNS = 1000
 """Held-out runs of the statistical controls."""
@@ -160,8 +157,8 @@ def control_arrays(split: str, seed: int = 11) -> dict:
     }
 
 
-def measures(arrays: dict, thresholds=None, cut=3.0):
-    return compute_measures(control_columns(), **arrays, cut=cut, thresholds=thresholds)
+def measures(arrays: dict):
+    return compute_measures(control_columns(), **arrays, cut=3.0)
 
 
 def binomial_bound(p: float, n: int) -> float:
@@ -215,7 +212,6 @@ class TestHandWorked(unittest.TestCase):
             [1.0, 1.0, 0.0],
             [math.sqrt(2), math.sqrt(2), 0.0],
             3.0,
-            PROVISIONAL_THRESHOLDS,
         )
 
     def test_groups(self):
@@ -249,34 +245,6 @@ class TestHandWorked(unittest.TestCase):
             [c.sharpness for c in self.result.columns],
             [math.sqrt(3 / 59), 1 / math.sqrt(22.25), 1 / math.sqrt(4.625)],
         )
-
-    def test_thresholds_judge_only_usable_groups_and_the_joint_value(self):
-        """Both groups have fewer than 200 pairs: reported, not judged; the joint 1/3 > 0.05
-        fails; per-group false exclusion is never judged."""
-        for group in self.result.groups:
-            self.assertFalse(group.usable)
-            self.assertIsNone(group.coverage.passed)
-            self.assertIsNone(group.sharpness.passed)
-            self.assertIsNone(group.false_exclusion.passed)
-            self.assertIsNone(group.false_exclusion.threshold)
-        self.assertIs(self.result.false_exclusion.passed, False)
-        self.assertEqual(self.result.false_exclusion.threshold, 0.05)
-
-    def test_without_thresholds_nothing_is_judged(self):
-        result = compute_measures(
-            self.columns[2:],
-            [[0.5]],
-            [[0.25]],
-            [[0.0]],
-            [[0.5]],
-            [0.25],
-            [0.0],
-            [0.0],
-            3.0,
-        )
-        self.assertIsNone(result.thresholds)
-        self.assertIsNone(result.false_exclusion.passed)
-        self.assertIsNone(result.groups[0].coverage.passed)
 
 
 def column_measures(residuals, sds, runs=None, labels=None):
@@ -478,7 +446,7 @@ class TestKnownGood(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.arrays = control_arrays("good")
-        cls.result = measures(cls.arrays, PROVISIONAL_THRESHOLDS)
+        cls.result = measures(cls.arrays)
 
     def test_coverage_within_the_binomial_bound(self):
         for (name, count, _), group in zip(GROUPS, self.result.groups, strict=True):
@@ -488,7 +456,6 @@ class TestKnownGood(unittest.TestCase):
                 bound = binomial_bound(P_COVERED, n)
                 self.assertLess(abs(group.coverage.value - P_COVERED), bound)
                 self.assertTrue(group.usable)
-                self.assertIs(group.coverage.passed, True)
         assert_approx(binomial_bound(P_COVERED, 4000), 0.0131803, rel_tol=1e-5)
         assert_approx(binomial_bound(P_COVERED, 2000), 0.0186397, rel_tol=1e-5)
 
@@ -500,7 +467,6 @@ class TestKnownGood(unittest.TestCase):
         for group in self.result.groups:
             labels = [c.sharpness for c in self.result.columns if c.column.group == group.group]
             self.assertEqual(group.sharpness.value, max(labels))
-            self.assertIs(group.sharpness.passed, True)
 
     def test_the_verdict_passes(self):
         """Under a criterion its measures meet (0.88, 0.05, 1.3, 1000 runs): every clause passes
@@ -522,12 +488,11 @@ class TestKnownGood(unittest.TestCase):
 
     def test_false_exclusion_zero_on_noise_free_pseudo_observations(self):
         noise_free = dict(self.arrays, Y=self.arrays["mean"].copy())
-        result = measures(noise_free, PROVISIONAL_THRESHOLDS)
+        result = measures(noise_free)
         self.assertEqual(
             (result.false_exclusion.count, result.false_exclusion.denominator), (0, RUNS)
         )
         self.assertEqual(result.false_exclusion.value, 0.0)
-        self.assertIs(result.false_exclusion.passed, True)
         self.assertLessEqual(self.result.false_exclusion.count, 5)
         self.assertEqual(self.result.false_exclusion.denominator, RUNS)
 
@@ -551,13 +516,9 @@ class TestKnownGood(unittest.TestCase):
                     name: (value[:runs, 4:] if value.ndim == 2 else value[4:])
                     for name, value in self.arrays.items()
                 }
-                group = compute_measures(
-                    control_columns()[4:], **arrays, cut=3.0, thresholds=PROVISIONAL_THRESHOLDS
-                )
-                group = group.groups[0]
+                group = compute_measures(control_columns()[4:], **arrays, cut=3.0).groups[0]
                 self.assertEqual(group.pairs, 2 * runs)
                 self.assertEqual(group.usable, usable)
-                self.assertEqual(group.coverage.passed is None, not usable)
         self.assertEqual(MIN_GROUP_PAIRS, 200)
 
 
@@ -637,22 +598,43 @@ class TestVerdict(unittest.TestCase):
         )
         self.assertEqual(failed(verdict), [("runs", None, None)])
 
-    def test_a_column_with_too_few_pairs_is_reported_not_judged(self):
-        """alpha c0 with values in only 150 runs: its sharpness is in the record, and it has no
-        sharpness clause while alpha's other columns have theirs."""
-        arrays = dict(self.arrays, Y=self.arrays["Y"].copy())
-        arrays["Y"][150:, 0] = math.nan
-        result = measures(arrays)
-        column = result.as_json()["columns"][0]
-        self.assertEqual((column["label"], column["pairs"]), ("c0", 150))
-        self.assertIsInstance(column["sharpness"], float)
-        verdict = judge(result, BLOCK, ["alpha", "beta"], RUNS)
-        judged = [c["column"] for c in verdict.clauses if c["clause"] == "sharpness"]
-        self.assertEqual(judged, ["c1", "c2", "c3", "c0", "c1"])
+    def test_each_column_is_judged_from_the_floor_of_pairs_in_both_directions(self):
+        """One group of 200 runs (459 pairs, usable), every residual 1, so a column's sharpness is
+        its sd: ``exact`` (sd 1, 200 pairs), ``wide`` (sd 2, a variance four times too large, at
+        the floor of 30 pairs), ``narrow`` (sd 0.5, 200 pairs) and ``sparse`` (sd 1, 29 pairs).
+        Under 1.3 alone, ``wide`` fails on its value and ``sparse`` below the floor whatever its
+        value; with ``sharpness_min`` 0.8, ``narrow`` fails that clause too (and ``sparse``)."""
+        residual = np.ones((200, 4))
+        residual[30:, 1] = math.nan
+        residual[29:, 3] = math.nan
+        labels = ["exact", "wide", "narrow", "sparse"]
+        result = column_measures(residual, [1.0, 2.0, 0.5, 1.0], labels=labels)
+        # column, sharpness, pairs, then whether its sharpness and sharpness_min clauses pass
+        rows = [
+            ("exact", 1.0, 200, True, True),
+            ("wide", 2.0, 30, False, True),
+            ("narrow", 0.5, 200, True, False),
+            ("sparse", 1.0, 29, False, False),
+        ]
+        for minimum in (None, 0.8):
+            with self.subTest(sharpness_min=minimum):
+                block = dataclasses.replace(BLOCK, sharpness_min=minimum)
+                verdict = judge(result, block, ["g"], 200)
+                judged = [
+                    (c["clause"], c["column"], c["value"], c["pairs"], c["passed"])
+                    for c in verdict.clauses
+                    if c["column"] is not None
+                ]
+                expected = [("sharpness", *row[:3], row[3]) for row in rows]
+                if minimum is not None:
+                    windowed = [("sharpness_min", *row[:3], row[4]) for row in rows]
+                    expected = [c for pair in zip(expected, windowed, strict=True) for c in pair]
+                self.assertEqual(judged, expected)
 
 
 class TestKnownBad(unittest.TestCase):
-    """The faults the measures must show (see :func:`control_arrays`, split "bad")."""
+    """The faults the verdict must show (see :func:`control_arrays`, split "bad"), each failing the
+    clause it names; the same split unchanged passes."""
 
     @classmethod
     def setUpClass(cls):
@@ -666,49 +648,61 @@ class TestKnownBad(unittest.TestCase):
             nugget=self.arrays["nugget"] * factor,
         )
 
-    def test_variance_deflated_by_4_coverage_falls_below_088(self):
+    def judged(self, arrays: dict):
+        """The measures of ``arrays`` and their verdict under :data:`BLOCK`."""
+        result = measures(arrays)
+        return result, judge(result, BLOCK, ["alpha", "beta"], RUNS)
+
+    def test_variance_deflated_by_4_fails_coverage(self):
         """Predictive variance (0.95 / 4 + 0.05) T = 0.2875 T for a true T: z has sd
-        1 / sqrt(0.2875) = 1.8650, coverage P(|Z| < 2 sqrt 0.2875 = 1.0724) = 0.7165."""
-        result = measures(self.scaled(0.25), PROVISIONAL_THRESHOLDS)
+        1 / sqrt(0.2875) = 1.8650, coverage P(|Z| < 2 sqrt 0.2875 = 1.0724) = 0.7165, below 0.88
+        in both groups; sharpness sqrt 0.2875 = 0.536 passes 1.3."""
+        result, verdict = self.judged(self.scaled(0.25))
         expected = math.erf(2 * math.sqrt(0.2875) / math.sqrt(2))
         assert_approx(expected, 0.7165, abs_tol=5e-4)
         for (name, count, _), group in zip(GROUPS, result.groups, strict=True):
             with self.subTest(group=name):
-                self.assertLess(group.coverage.value, 0.88)
                 self.assertLess(
                     abs(group.coverage.value - expected), binomial_bound(expected, count * RUNS)
                 )
-                self.assertIs(group.coverage.passed, False)
+        self.assertEqual(failed(verdict), [("coverage", "alpha", None), ("coverage", "beta", None)])
 
-    def test_variance_inflated_by_4_sharpness_rises_above_13(self):
-        """Predictive variance (0.95 x 4 + 0.05) T = 3.85 T for a true T: sharpness sqrt 3.85 =
-        1.9621."""
-        result = measures(self.scaled(4.0), PROVISIONAL_THRESHOLDS)
-        for (name, count, _), group in zip(GROUPS, result.groups, strict=True):
-            with self.subTest(group=name):
-                self.assertGreater(group.sharpness.value, 1.3)
-                bound = math.sqrt(3.85) * 4 / math.sqrt(2 * count * RUNS)
-                self.assertLess(abs(group.sharpness.value - math.sqrt(3.85)), bound)
-                self.assertIs(group.sharpness.passed, False)
+    def test_variance_inflated_by_4_fails_every_columns_sharpness(self):
+        """Predictive variance (0.95 x 4 + 0.05) T = 3.85 T for a true T: each column's sharpness
+        is sqrt 3.85 = 1.9621, within four of its relative sd 1 / sqrt(2 x 1000), above 1.3."""
+        result, verdict = self.judged(self.scaled(4.0))
+        bound = math.sqrt(3.85) * 4 / math.sqrt(2 * RUNS)
+        for column in result.columns:
+            with self.subTest(column=column.column.label):
+                self.assertLess(abs(column.sharpness - math.sqrt(3.85)), bound)
+        self.assertEqual(
+            failed(verdict),
+            [("sharpness", "alpha", f"c{k}") for k in range(4)]
+            + [("sharpness", "beta", f"c{k}") for k in range(2)],
+        )
 
-    def test_biased_mean_false_exclusion_rises_above_005(self):
+    def test_biased_mean_fails_false_exclusion(self):
         """sigma_obs 0.1, sigma_disc 0.05: the full denominator D = sqrt(T + 0.01 + 0.0025) is
         sqrt(0.0525) = 0.229129 for alpha (T 0.04) and sqrt(0.0225) = 0.15 for beta (T 0.01).
         Each column's mean is biased by 3 D: I = |3 D - e| / D with e ~ N(0, T), at least 3 when
         e <= 0 (or e >= 6 D, negligible), probability 1/2; the second-largest of six is at least
         3 when two or more are, 1 - (1 + 6) / 2^6 = 0.890625, within 4 sqrt(0.89 x 0.11 / 1000)
-        = 0.0395."""
+        = 0.0395. The bias, 3.4 and 4.5 residual sds, fails coverage too. Unbiased, the split
+        passes every clause."""
         total = np.array([T for _, count, T in GROUPS for _ in range(count)])
         D = np.sqrt(total + SIGMA_OBS**2 + SIGMA_DISC**2)
         assert_approx(D[[0, 4]], [0.229129, 0.15], rel_tol=1e-5)
         biased = dict(self.arrays, mean=self.arrays["mean"] + 3 * D[None, :])
-        result = measures(biased, PROVISIONAL_THRESHOLDS).false_exclusion
-        self.assertGreater(result.value, 0.05)
-        self.assertEqual(result.denominator, RUNS)
-        self.assertLess(abs(result.value - 0.890625), binomial_bound(0.890625, RUNS))
-        self.assertIs(result.passed, False)
-        unbiased = measures(self.arrays, PROVISIONAL_THRESHOLDS).false_exclusion
-        self.assertLessEqual(unbiased.value, 0.05)
+        result, verdict = self.judged(biased)
+        joint = result.false_exclusion
+        self.assertEqual(joint.denominator, RUNS)
+        self.assertLess(abs(joint.value - 0.890625), binomial_bound(0.890625, RUNS))
+        self.assertEqual(
+            failed(verdict),
+            [("coverage", "alpha", None), ("coverage", "beta", None)]
+            + [("false_exclusion", None, None)],
+        )
+        self.assertEqual(failed(self.judged(self.arrays)[1]), [])
 
 
 SCALE_SCATTER, SCALE_NOISE = 0.3, 0.01
@@ -727,8 +721,8 @@ def scale_process(X: np.ndarray, rng: np.random.Generator) -> np.ndarray:
 
 class TestEmulatorLevelScale(unittest.TestCase):
     """The deflated and inflated controls through a fitted emulator: 128 runs (each its own run,
-    one set, which calibrates), judged on 256 fresh hold-outs of the same process against the
-    design's thresholds (coverage at least 0.88, sharpness at most 1.3). With the scale forced to
+    one set, which calibrates), judged on 256 fresh hold-outs of the same process under
+    :data:`BLOCK` (coverage at least 0.88, sharpness at most 1.3). With the scale forced to
     1/4 the sd halves (coverage near P(|Z| < 1) = 0.68); forced to 4 it doubles (sharpness near
     2). Measured: fitted scale 1.0166, coverage 0.9219 and sharpness 0.896; at 1/4 coverage
     0.6172; at 4 sharpness 1.776."""
@@ -758,7 +752,8 @@ class TestEmulatorLevelScale(unittest.TestCase):
         cls.held = qmc.Sobol(3, scramble=True, rng=22).random(256)
         cls.held_y = scale_process(cls.held, rng)
 
-    def group(self, scale=None):
+    def verdict(self, scale=None):
+        """The verdict on the hold-outs, with the variance scale forced to ``scale`` if given."""
         emulator = self.emulator
         if scale is not None:
             model = emulator.models[0]
@@ -777,42 +772,23 @@ class TestEmulatorLevelScale(unittest.TestCase):
             np.zeros(1),
             np.zeros(1),
             3.0,
-            PROVISIONAL_THRESHOLDS,
         )
-        return result.groups[0]
+        return judge(result, BLOCK, ["process"], 256)
 
     def test_known_good_the_fitted_scale_passes(self):
         self.assertEqual(self.emulator.models[0].calibration.flag, SOLVED)
-        group = self.group()
-        self.assertTrue(group.usable)
-        self.assertIs(group.coverage.passed, True, group.coverage)
-        self.assertIs(group.sharpness.passed, True, group.sharpness)
+        verdict = self.verdict()
+        self.assertEqual((verdict.status, failed(verdict)), ("pass", []))
 
     def test_known_bad_the_scale_forced_to_a_quarter_fails_coverage(self):
-        self.assertIs(self.group(0.25).coverage.passed, False)
+        self.assertIn(("coverage", "process", None), failed(self.verdict(0.25)))
 
     def test_known_bad_the_scale_forced_to_4_fails_sharpness(self):
-        self.assertIs(self.group(4.0).sharpness.passed, False)
+        self.assertEqual(failed(self.verdict(4.0)), [("sharpness", "process", "y")])
 
 
 class TestRefusedArguments(unittest.TestCase):
-    """Thresholds out of range are refused inputs; broken arrays are the caller's faults."""
-
-    def test_thresholds_out_of_range(self):
-        for changes in (
-            {"coverage": 0.0},
-            {"coverage": 1.5},
-            {"false_exclusion": -0.1},
-            {"sharpness": 0.0},
-            {"sharpness": math.inf},
-            {"coverage": True},
-        ):
-            [(name, value)] = changes.items()
-            with self.subTest(changes=changes), self.assertRaisesRegex(
-                ValidationError, f"{name}.*{re.escape(repr(value))}"
-            ):
-                Thresholds(**changes)
-        self.assertEqual(Thresholds(coverage=1.0, false_exclusion=0.0).coverage, 1.0)
+    """Broken arrays are the caller's faults."""
 
     def test_broken_arrays(self):
         columns = [TargetColumn("c", "g", "g", None, 1)]
@@ -845,7 +821,7 @@ class TestValidateCommand(CommandCase):
 
     def check_written(self, identity: str, out: str):
         document = self.validation_file(identity)
-        self.assertEqual(document["format_version"], 2)
+        self.assertEqual(document["format_version"], 3)
         self.assertEqual(document["emulator"], identity)
         self.assertEqual(document["held_out_set"], "b")
         fit = document["fit_definition"]
@@ -877,11 +853,9 @@ class TestValidateCommand(CommandCase):
             )
             self.assertEqual(group["coverage"]["denominator"], 1)
             self.assertEqual(group["sharpness"]["denominator"], 1)
-            self.assertIsNone(group["coverage"]["passed"])
             self.assertIsNone(group["coverage"]["interval"])  # one run: no interval
         joint = measures["false_exclusion"]
         self.assertEqual((joint["denominator"], joint["runs_without_value"]), (1, 0))
-        self.assertIsNone(joint["passed"])
         labels = [c["label"] for c in measures["columns"]]
         self.assertEqual(sorted(labels), sorted(["[9, 9.1)", "snap004", "snap003"]))
         self.assertEqual(labels[0], "[9, 9.1)")
@@ -1442,8 +1416,8 @@ class TestEmulatorGate(CommandCase):
         self.assertIn("--validate", str(caught.exception))
         self.assertEqual(self.lines, [])
 
-    def test_a_passing_record_passes_with_its_file_and_sha256(self):
-        path = self.record("pass")
+    def test_a_passing_record_passes_with_its_file_sha256_and_marginal_label(self):
+        path = self.record("pass", verdict={"status": "pass", "marginal": True, "clauses": []})
         result = self.gate()
         self.assertEqual(result["status"], "passed")
         self.assertNotIn("reason", result)
@@ -1455,17 +1429,30 @@ class TestEmulatorGate(CommandCase):
                 "file": "b.json",
                 "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
                 "verdict": "pass",
-                "marginal": False,
+                "marginal": True,
             },
         )
         self.assertIn(entry["sha256"][:12], self.lines[0])
+        self.assertIn("marginal", self.lines[0])
 
-    def test_the_same_record_with_a_failed_verdict_is_refused(self):
-        self.record("fail")
+    def test_records_that_are_not_judged(self):
+        """A passing record of the earlier format 2 is not judged: refused naming the set to
+        validate again, overridden with that reason, and listed as not judged. A record under a
+        fit with no criterion (null verdict) is listed as not judged for want of one."""
+        self.record("pass", format_version=2)
         with self.assertRaises(ValidationError) as caught:
             self.gate()
-        self.assertIn("b.json fail", str(caught.exception))
-        self.assertIn("--allow-unvalidated", str(caught.exception))
+        self.assertIn("b.json not judged", str(caught.exception))
+        self.assertRegex(str(caught.exception), r"--validate <set> .* for set\(s\) b$")
+        result = self.gate(allow_unvalidated=True)
+        self.assertEqual(
+            (result["status"], result["reason"]), ("overridden", "a record of an earlier format")
+        )
+        plain = load_fit_definition(self.fit_path, self.spec)
+        self.record(None, fit=plain, held_out_set="c", verdict=None)
+        listed = {line.split(",")[0]: line for line in recorded_verdicts(self.store, self.EMULATOR)}
+        self.assertIn("not judged (a record of an earlier format", listed["held-out set b"])
+        self.assertIn("not judged (no criterion declared", listed["held-out set c"])
 
     def test_a_failed_record_beside_a_passing_one_is_refused(self):
         self.record("pass", held_out_set="b")
@@ -1534,15 +1521,18 @@ class TestEmulatorGate(CommandCase):
 
     def test_a_record_written_by_validate_is_read_by_the_gate(self):
         """The real writer's record under a criterion the tiny held-out set cannot meet is a
-        failed verdict, refused; with its status edited to pass it is admitted."""
+        failed verdict, refused naming it and the override; with its status edited to pass it is
+        admitted."""
         identity = self.fitted()
         status, _, err = self.main(
             "--emulator", identity, "--validate", "b", "--fit", str(self.judged.source)
         )
         self.assertEqual(status, 0, err)
         path = self.record_path(identity, fit_path=self.judged.source)
-        with self.assertRaisesRegex(ValidationError, re.escape(path.name)):
+        with self.assertRaises(ValidationError) as caught:
             emulator_gate(self.store, identity, self.judged, report=self.lines.append)
+        self.assertIn("b.json fail", str(caught.exception))
+        self.assertIn("--allow-unvalidated", str(caught.exception))
         document = json.loads(path.read_text())
         document["verdict"]["status"] = "pass"
         path.write_text(json.dumps(document))

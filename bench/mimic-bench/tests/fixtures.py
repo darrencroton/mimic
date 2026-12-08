@@ -957,10 +957,10 @@ def cli_fit() -> dict:
 
 
 def write_gate_record(store, emulator_id, fit, status, held_out_set="b", **changes):
-    """A format-2 validation record with the fields the gate reads, for ``fit``, written under the
-    fit's directory; ``changes`` replace top-level fields. Returns its path."""
+    """A validation record of the current format with the fields the gate reads, for ``fit``,
+    written under the fit's directory; ``changes`` replace top-level fields. Returns its path."""
     document = {
-        "format_version": 2,
+        "format_version": validation.FORMAT_VERSION,
         "emulator": emulator_id,
         "held_out_set": held_out_set,
         "fit_definition": {"identity": fit.identity},

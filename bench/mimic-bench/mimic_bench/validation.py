@@ -45,31 +45,32 @@ Every measure is two-sided, whatever ``sense`` a fit statistic declares
 (:func:`mimic_bench.fit_definition.sided`): it measures the emulator at a run's own point, which
 does not depend on how a target is scored.
 
-No threshold is built in. :func:`compute_measures` judges each measure against the
-:class:`Thresholds` a caller passes (the ``emulate`` command passes none, so every pass/fail of a
-measure is None). The *verdict* (:func:`judge`) is made when the fit definition declares a
-``validation`` criterion (:class:`~mimic_bench.fit_definition.ValidationBlock`), through clauses:
-per fitted group a ``group`` clause (failed when no masked column of it is usable or it has fewer
-than :data:`MIN_GROUP_PAIRS` pairs), then for a usable group a ``coverage`` clause and a
-``sharpness`` clause per masked column with at least :data:`MIN_GROUP_PAIRS` pairs (a column with
-fewer has its sharpness reported, not judged); then the joint ``false_exclusion`` clause and a
-``runs`` clause (distinct held-out run keys at or above ``min_runs``). The point estimates are
-judged as declared; a passing clause is *marginal* when its interval crosses its threshold, and a
-passing verdict with a marginal clause is marginal too. With no masked column emulated, or none
-with real data, the verdict fails on the ``group`` clauses alone. A fit with no criterion is not
-judged (the verdict is None).
+No threshold is built in, and :func:`compute_measures` judges nothing. The *verdict* (:func:`judge`)
+is made when the fit definition declares a ``validation`` criterion
+(:class:`~mimic_bench.fit_definition.ValidationBlock`), through clauses: per fitted group a
+``group`` clause (failed when no masked column of it is usable or it has fewer than
+:data:`MIN_GROUP_PAIRS` pairs), then for a usable group a ``coverage`` clause and, per masked
+column of it, a ``sharpness`` clause (at or below ``sharpness_max``) and, when the criterion
+declares ``sharpness_min``, a ``sharpness_min`` clause (at or above it), each failed whatever its
+value when the column has fewer than :data:`MIN_COLUMN_PAIRS` pairs; then the joint
+``false_exclusion`` clause and a ``runs`` clause (distinct held-out run keys at or above
+``min_runs``). The point estimates are judged as declared; a passing clause is *marginal* when its
+interval crosses its threshold, and a passing verdict with a marginal clause is marginal too. With
+no masked column emulated, or none with real data, the verdict fails on the ``group`` clauses
+alone. A fit with no criterion is not judged (the verdict is None).
 
 The record is ``<store>/emulators/<id>/validation/<fit identity>/<SET>.json`` (the full
 fit-definition identity), replaced atomically by a validation of the same set under the same fit;
-a legacy ``validation-<SET>.json`` beside that directory is never read or written. The emulator
+a legacy ``validation-<SET>.json`` beside that directory is never read or written, and a record of
+an earlier format (:data:`EARLIER_FORMATS`) is read as ``not judged``. The emulator
 file records its training sets and runs but not their executable, so :func:`validate_emulator`
 reads that from the store records and refuses a held-out set run by another one, and a store whose
 re-read no longer gives exactly the recorded runs (:func:`_training_executable`).
 
 Commands that use an emulator state its validation through :func:`emulator_gate`: ``region``,
 ``benchmark`` and ``rescore`` refuse (unless ``--allow-unvalidated``) an emulator whose fit declares
-a criterion and which has no passing record under that fit, or any failed one; ``sensitivity``
-lists the records (:func:`recorded_verdicts`) and never refuses.
+a criterion and which has no passing record under that fit, or any failed or earlier-format one;
+``sensitivity`` lists the records (:func:`recorded_verdicts`) and never refuses.
 """
 
 from __future__ import annotations
@@ -77,6 +78,7 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+import operator
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Callable, Sequence
@@ -101,12 +103,26 @@ from mimic_bench.training import (
 )
 from scipy.stats import binomtest
 
-FORMAT_VERSION = 2
+FORMAT_VERSION = 3
 """The version of the layout of a validation record, ``validation/<fit identity>/<SET>.json``."""
 
+EARLIER_FORMATS = (2,)
+"""The record formats an earlier bench wrote under a fit's directory. Their verdicts were reached
+under an earlier rule (a column's sharpness judged only from :data:`MIN_GROUP_PAIRS` pairs), so the
+gate admits none: such a record is ``not judged`` until its set is validated again."""
+
+NOT_JUDGED = "not judged"
+"""The verdict the gate reads from a record of an earlier format."""
+
 MIN_GROUP_PAIRS = 200
-"""The pairs a group needs to be usable (judged against a threshold), and a masked column to have
-its sharpness judged."""
+"""The pairs a group needs to be usable: its coverage judged against a threshold."""
+
+MIN_COLUMN_PAIRS = 30
+"""The pairs a masked column of a usable group needs for its sharpness to be judged; below it the
+column's sharpness clauses fail. Over n pairs the sharpness has a relative standard deviation of
+about 1/sqrt(2n), 0.13 at 30, so a variance four times too large (sharpness near 2) or too small
+(near 0.5) lies several standard deviations from 1: a higher floor would fail columns that can
+already show such an error."""
 
 COVERAGE_Z = 2.0
 """A pair is covered when ``|z|`` is below this."""
@@ -125,45 +141,6 @@ class ValidationError(ValueError):
 
 
 @dataclass(frozen=True)
-class Thresholds:
-    """The pass/fail thresholds a caller passes (none is built in; None leaves a measure unjudged).
-
-    Attributes:
-        coverage: The smallest passing coverage, in (0, 1].
-        false_exclusion: The largest passing joint false exclusion, in [0, 1].
-        sharpness: The largest passing sharpness, above 0.
-    """
-
-    coverage: float | None = None
-    false_exclusion: float | None = None
-    sharpness: float | None = None
-
-    def __post_init__(self) -> None:
-        for name, low, high, low_open in (
-            ("coverage", 0.0, 1.0, True),
-            ("false_exclusion", 0.0, 1.0, False),
-            ("sharpness", 0.0, math.inf, True),
-        ):
-            value = getattr(self, name)
-            if value is None:
-                continue
-            if isinstance(value, bool) or not isinstance(value, (int, float)):
-                raise ValidationError(f"threshold {name} must be a number, found {value!r}")
-            inside = (value > low if low_open else value >= low) and value <= high
-            if not (math.isfinite(value) and inside):
-                interval = f"{'(' if low_open else '['}{low:g}, {high:g}]"
-                raise ValidationError(f"threshold {name} {value!r} is outside {interval}")
-
-    def as_json(self) -> dict[str, float | None]:
-        """The thresholds as JSON-able data."""
-        return {
-            "coverage": self.coverage,
-            "false_exclusion": self.false_exclusion,
-            "sharpness": self.sharpness,
-        }
-
-
-@dataclass(frozen=True)
 class Measure:
     """One measure's value with its denominator.
 
@@ -176,8 +153,6 @@ class Measure:
     value: float
     denominator: int
     count: int | None = None
-    threshold: float | None = None
-    passed: bool | None = None
     interval: tuple[float, float] | None = None
 
     def as_json(self) -> dict[str, Any]:
@@ -186,8 +161,6 @@ class Measure:
             "value": _finite_or_none(self.value),
             "denominator": self.denominator,
             "count": self.count,
-            "threshold": self.threshold,
-            "passed": self.passed,
             "interval": None if self.interval is None else [float(end) for end in self.interval],
         }
 
@@ -267,12 +240,12 @@ class Measures:
     runs_without_value: int
     columns: tuple[ColumnReport, ...]
     implausibility_cut: float
-    thresholds: Thresholds | None
 
     def as_json(self) -> dict[str, Any]:
         """The measures as JSON-able data."""
         return {
             "minimum_group_pairs": MIN_GROUP_PAIRS,
+            "minimum_column_pairs": MIN_COLUMN_PAIRS,
             "coverage_z": COVERAGE_Z,
             "implausibility_cut": self.implausibility_cut,
             "groups": [group.as_json() for group in self.groups],
@@ -288,14 +261,6 @@ def _finite_or_none(value: float) -> float | None:
     return float(value) if math.isfinite(value) else None
 
 
-def _judge(value: float, threshold: float | None, at_most: bool, judged: bool) -> bool | None:
-    """Pass/fail against a threshold (at or below it when ``at_most``, else at or above); None when
-    there is none, the value is NaN or ``judged`` is False."""
-    if threshold is None or not judged or math.isnan(value):
-        return None
-    return bool(value <= threshold) if at_most else bool(value >= threshold)
-
-
 def _implausibility_scores(I: np.ndarray, present: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     """Per run, the second-largest ``I`` over its columns with a value (the largest with one), and
     whether it has any; ``I`` and ``present`` have shape (runs, columns)."""
@@ -308,17 +273,13 @@ def _implausibility_scores(I: np.ndarray, present: np.ndarray) -> tuple[np.ndarr
     return score, count >= 1
 
 
-def _false_exclusion(
-    I: np.ndarray, present: np.ndarray, cut: float, threshold: float | None, judged: bool
-) -> tuple[Measure, int]:
+def _false_exclusion(I: np.ndarray, present: np.ndarray, cut: float) -> tuple[Measure, int]:
     """(ii) over the given columns: the Measure and the runs without a value."""
     score, has_value = _implausibility_scores(I, present)
     denominator = int(has_value.sum())
     count = int(np.sum(has_value & (score >= cut)))
     value = count / denominator if denominator else math.nan
-    passed = _judge(value, threshold, at_most=True, judged=judged)
-    measure = Measure(value, denominator, count, threshold if judged else None, passed)
-    return measure, int(has_value.size - denominator)
+    return Measure(value, denominator, count), int(has_value.size - denominator)
 
 
 def clustered_ratio_interval(
@@ -368,7 +329,6 @@ def compute_measures(
     sigma_obs: Any,
     sigma_disc: Any,
     cut: float,
-    thresholds: Thresholds | None = None,
     *,
     runs: Sequence[Any] | None = None,
 ) -> Measures:
@@ -384,7 +344,6 @@ def compute_measures(
         sigma_obs: The target's sigma per column, shape (columns,).
         sigma_disc: The discrepancy sigma per column, shape (columns,).
         cut: The implausibility cut (> 0).
-        thresholds: The pass/fail thresholds, or None.
         runs: Each row's run key, which clusters the intervals (None: each row its own run).
 
     Raises:
@@ -433,7 +392,6 @@ def compute_measures(
     covered = present & (np.abs(np.nan_to_num(z, nan=np.inf)) < COVERAGE_Z)
     full = total + per_column["sigma_obs"][None, :] ** 2 + per_column["sigma_disc"][None, :] ** 2
     I = np.abs(residual) / np.sqrt(np.where(present, full, np.nan))
-    limits = thresholds or Thresholds()
 
     reports = []
     for k, column in enumerate(columns):
@@ -461,7 +419,6 @@ def compute_measures(
         index = [k for k, column in enumerate(columns) if column.group == group]
         mask = present[:, index]
         pairs = int(mask.sum())
-        usable = pairs >= MIN_GROUP_PAIRS
         inside = int(covered[:, index].sum())
         coverage = inside / pairs if pairs else math.nan
         _, interval = clustered_ratio_interval(
@@ -470,34 +427,21 @@ def compute_measures(
         )
         widths = [reports[k].sharpness for k in index if reports[k].pairs]
         sharpness = max(widths) if widths else math.nan
-        information, without = _false_exclusion(I[:, index], mask, cut, None, judged=False)
+        information, without = _false_exclusion(I[:, index], mask, cut)
         groups.append(
             GroupReport(
                 group=group,
                 labels=tuple(columns[k].label for k in index),
                 pairs=pairs,
                 missing=int(mask.size - pairs),
-                usable=usable,
-                coverage=Measure(
-                    coverage,
-                    pairs,
-                    inside,
-                    limits.coverage,
-                    _judge(coverage, limits.coverage, at_most=False, judged=usable),
-                    interval,
-                ),
-                sharpness=Measure(
-                    sharpness,
-                    pairs,
-                    None,
-                    limits.sharpness,
-                    _judge(sharpness, limits.sharpness, at_most=True, judged=usable),
-                ),
+                usable=pairs >= MIN_GROUP_PAIRS,
+                coverage=Measure(coverage, pairs, inside, interval),
+                sharpness=Measure(sharpness, pairs),
                 false_exclusion=information,
                 runs_without_value=without,
             )
         )
-    joint, without = _false_exclusion(I, present, cut, limits.false_exclusion, judged=True)
+    joint, without = _false_exclusion(I, present, cut)
     eligible = cluster[present.any(axis=1)]  # the rows (ii) is over: independent when distinct
     if joint.denominator and len(np.unique(eligible)) == len(eligible):
         exact = binomtest(joint.count, joint.denominator).proportion_ci(method="exact")
@@ -508,7 +452,6 @@ def compute_measures(
         runs_without_value=without,
         columns=tuple(reports),
         implausibility_cut=float(cut),
-        thresholds=thresholds,
     )
 
 
@@ -520,9 +463,11 @@ class Verdict:
         status: ``"pass"`` when every clause passed, else ``"fail"``.
         clauses: Each judged clause in order, as ``{"clause", "group", "column", "value",
             "threshold", "passed", "marginal"}``: ``clause`` is ``group`` (value the group's
-            pairs, threshold :data:`MIN_GROUP_PAIRS`), ``coverage``, ``sharpness`` (``column`` its
-            label), ``false_exclusion`` or ``runs`` (value the distinct held-out run keys);
-            ``group`` and ``column`` are null where they do not apply, and a non-finite value is.
+            pairs, threshold :data:`MIN_GROUP_PAIRS`), ``coverage``, ``sharpness`` or
+            ``sharpness_min`` (``column`` its label, and ``pairs`` its pair count, failed below
+            :data:`MIN_COLUMN_PAIRS`), ``false_exclusion`` or ``runs`` (value the distinct held-out
+            run keys); ``group`` and ``column`` are null where they do not apply, and a non-finite
+            value is.
     """
 
     status: str
@@ -566,8 +511,11 @@ def judge(measures: Measures, block: ValidationBlock, groups: Sequence[str], run
         The verdict; with no pair in ``measures``, only the ``group`` clauses.
     """
     clauses: list[dict[str, Any]] = []
+    bounds = [("sharpness", block.sharpness_max, operator.le)]
+    if block.sharpness_min is not None:
+        bounds.append(("sharpness_min", block.sharpness_min, operator.ge))
 
-    def add(clause, value, threshold, passed, crosses=False, group=None, column=None) -> None:
+    def add(clause, value, threshold, passed, crosses=False, group=None, column=None, pairs=None):
         clauses.append(
             {
                 "clause": clause,
@@ -577,6 +525,7 @@ def judge(measures: Measures, block: ValidationBlock, groups: Sequence[str], run
                 "threshold": threshold,
                 "passed": bool(passed),
                 "marginal": bool(passed and crosses),
+                **({} if pairs is None else {"pairs": pairs}),
             }
         )
 
@@ -592,15 +541,18 @@ def judge(measures: Measures, block: ValidationBlock, groups: Sequence[str], run
         passed = coverage.value >= block.coverage_min
         add("coverage", coverage.value, block.coverage_min, passed, crosses, group=group)
         for column in measures.columns:
-            if column.column.group == group and column.pairs >= MIN_GROUP_PAIRS:
-                passed = column.sharpness <= block.sharpness_max
+            if column.column.group != group:
+                continue
+            for clause, threshold, meets in bounds:
+                passed = column.pairs >= MIN_COLUMN_PAIRS and meets(column.sharpness, threshold)
                 add(
-                    "sharpness",
+                    clause,
                     column.sharpness,
-                    block.sharpness_max,
+                    threshold,
                     passed,
                     group=group,
                     column=column.column.label,
+                    pairs=column.pairs,
                 )
     if any(column.pairs for column in measures.columns):
         joint = measures.false_exclusion
@@ -879,7 +831,7 @@ def validate_emulator(
         )
     else:  # a failed verdict: no column, every measure undefined
         nothing = Measure(math.nan, 0, 0)
-        measures = Measures((), nothing, len(keys), (), fit.implausibility_cut, None)
+        measures = Measures((), nothing, len(keys), (), fit.implausibility_cut)
     verdict = None
     if fit.validation is not None:
         groups = dict.fromkeys(
@@ -927,13 +879,15 @@ def _refuse_constant(constant: str) -> Any:
 
 
 def _gate_record(path: Path, emulator: str, fit_identity: str) -> dict[str, Any]:
-    """One record under a fit's directory as the gate reads it.
+    """One record under a fit's directory as the gate reads it: its verdict ``pass`` or ``fail``,
+    or :data:`NOT_JUDGED` (never marginal) for a record of one of the :data:`EARLIER_FORMATS`.
 
     Raises:
         ValidationError: If the file is unreadable, not strict JSON (a bare ``NaN`` or
-            ``Infinity`` is refused, as the writer refuses them), not a format-2 record of this
-            emulator, held-out set (its file name) and fit identity, or its verdict's status is
-            neither ``pass`` nor ``fail`` or its ``marginal`` is not a JSON boolean.
+            ``Infinity`` is refused, as the writer refuses them), not a record of this or an
+            earlier format, emulator, held-out set (its file name) and fit identity, has no verdict
+            (its fit declares no criterion), or its verdict's status is neither ``pass`` nor
+            ``fail`` or its ``marginal`` is not a JSON boolean.
     """
     try:
         data = path.read_bytes()
@@ -942,7 +896,8 @@ def _gate_record(path: Path, emulator: str, fit_identity: str) -> dict[str, Any]
         raise ValidationError(f"{path}: cannot be read as a validation record ({exc})") from exc
     fit = document.get("fit_definition") if isinstance(document, dict) else None
     verdict = document.get("verdict") if isinstance(document, dict) else None
-    if not isinstance(document, dict) or document.get("format_version") != FORMAT_VERSION:
+    version = document.get("format_version") if isinstance(document, dict) else None
+    if version not in (FORMAT_VERSION, *EARLIER_FORMATS):
         raise ValidationError(f"{path}: not a format {FORMAT_VERSION} validation record")
     if document.get("emulator") != emulator:
         raise ValidationError(f"{path}: a record of emulator {document.get('emulator')!r}")
@@ -950,19 +905,18 @@ def _gate_record(path: Path, emulator: str, fit_identity: str) -> dict[str, Any]
         raise ValidationError(f"{path}: a record of held-out set {document.get('held_out_set')!r}")
     if not isinstance(fit, dict) or fit.get("identity") != fit_identity:
         raise ValidationError(f"{path}: a record of another fit definition identity")
+    entry = {"set": path.stem, "file": path.name, "sha256": hashlib.sha256(data).hexdigest()}
+    if version != FORMAT_VERSION:
+        return {**entry, "verdict": NOT_JUDGED, "marginal": False}
+    if verdict is None:
+        raise ValidationError(f"{path}: no criterion declared, so no verdict")
     status = verdict.get("status") if isinstance(verdict, dict) else None
     if status not in ("pass", "fail"):
         raise ValidationError(f"{path}: the verdict's status is {status!r}, not pass or fail")
     marginal = verdict.get("marginal")
     if not isinstance(marginal, bool):
         raise ValidationError(f"{path}: the verdict's marginal is {marginal!r}, not true or false")
-    return {
-        "set": path.stem,
-        "file": path.name,
-        "sha256": hashlib.sha256(data).hexdigest(),
-        "verdict": status,
-        "marginal": marginal,
-    }
+    return {**entry, "verdict": status, "marginal": marginal}
 
 
 def emulator_gate(
@@ -977,17 +931,18 @@ def emulator_gate(
 
     A fit with no ``validation`` block is ``not judged`` and no file is read. Otherwise the records
     under ``validation/<full fit identity>/`` are read; the status is ``passed`` when one passes
-    and none fails, so validating on further sets does not admit an emulator that failed one. Any
-    other state is refused, unless ``allow_unvalidated``, which records ``overridden`` and why. The
-    caller holds the store lock and one line is reported.
+    and none fails or is of an earlier format, so validating on further sets does not admit an
+    emulator that failed one. Any other state is refused, unless ``allow_unvalidated``, which
+    records ``overridden`` and why. The caller holds the store lock and one line is reported.
 
     Returns:
         ``{"status", "records": [{"set", "file", "sha256", "verdict", "marginal"}], "reason"}``,
-        ``reason`` ("no record" or "a failed record") only when overridden.
+        ``reason`` ("no record", "a failed record" or "a record of an earlier format") only when
+        overridden.
 
     Raises:
-        ValidationError: If a record is refused, or the emulator has no passing record or a
-            failed one and ``allow_unvalidated`` is not given.
+        ValidationError: If a record is refused, or the emulator has no passing record, a failed
+            one or one of an earlier format and ``allow_unvalidated`` is not given.
     """
     if fit.validation is None:
         report("emulator validation: not judged (the fit declares no validation criterion)")
@@ -996,11 +951,17 @@ def emulator_gate(
     paths = sorted(directory.glob("*.json")) if directory.is_dir() else []
     records = [_gate_record(path, emulator_id, fit.identity) for path in paths]
     failed = any(record["verdict"] == "fail" for record in records)
-    if records and not failed:
-        passing = ", ".join(f"{r['file']} (sha256 {r['sha256'][:12]})" for r in records)
+    earlier = [record["set"] for record in records if record["verdict"] == NOT_JUDGED]
+    if records and not failed and not earlier:
+        passing = ", ".join(
+            f"{r['file']} ({'marginal, ' if r['marginal'] else ''}sha256 {r['sha256'][:12]})"
+            for r in records
+        )
         report(f"emulator validation: passed by {passing}")
         return {"status": "passed", "records": records}
     reason = "a failed record" if failed else "no record"
+    if earlier and not failed:
+        reason = "a record of an earlier format"
     if allow_unvalidated:
         report(f"emulator validation: OVERRIDDEN (--allow-unvalidated): {reason}")
         return {"status": "overridden", "records": records, "reason": reason}
@@ -1008,7 +969,8 @@ def emulator_gate(
     if failed:
         remedy = "validating on further sets does not admit it; only --allow-unvalidated runs it"
     else:
-        remedy = f"run `emulate --emulator {emulator_id} --validate <set> --fit {fit.source}`"
+        sets = f" for set(s) {', '.join(earlier)}" if earlier else ""
+        remedy = f"run `emulate --emulator {emulator_id} --validate <set> --fit {fit.source}`{sets}"
     raise ValidationError(
         f"emulator {emulator_id}: fit definition {fit.name!r} ({fit.identity}) declares a "
         f"validation criterion and the emulator has {reason} under it (records: {found}); {remedy}"
@@ -1018,13 +980,16 @@ def emulator_gate(
 def recorded_verdicts(store: Path, emulator_id: str) -> list[str]:
     """One line per validation record of an emulator, never refusing: the held-out set, the first
     12 hex digits of the fit identity and ``pass`` or ``fail`` as the gate reads it
-    (:func:`_gate_record`), or ``not judged`` with the reason for a record the gate cannot trust. A
-    legacy ``validation-<SET>.json`` has no verdict and is listed ``not judged``."""
+    (:func:`_gate_record`), or ``not judged`` with the reason for a record of an earlier format, one
+    under a fit that declares no criterion, or one the gate cannot trust. A legacy
+    ``validation-<SET>.json`` has no verdict and is listed ``not judged``."""
     root = Path(store) / EMULATORS / emulator_id
     lines = []
     for path in sorted(root.glob("validation/*/*.json")):
         try:
             judged = _gate_record(path, emulator_id, path.parent.name)["verdict"]
+            if judged == NOT_JUDGED:
+                judged += " (a record of an earlier format: validate the set again)"
         except ValidationError as exc:
             judged = f"not judged ({str(exc).removeprefix(f'{path}: ')})"
         lines.append(f"held-out set {path.stem}, fit {path.parent.name[:12]}: {judged}")
@@ -1036,13 +1001,8 @@ def recorded_verdicts(store: Path, emulator_id: str) -> list[str]:
 def _measure_text(measure: Measure, what: str) -> str:
     value = "n/a" if math.isnan(measure.value) else f"{measure.value:.3f}"
     if measure.count is None:
-        text = f"{value} (over {measure.denominator} {what})"
-    else:
-        text = f"{value} ({measure.count} of {measure.denominator} {what})"
-    if measure.passed is not None:
-        verdict = "pass" if measure.passed else "FAIL"
-        text += f" [{verdict}, threshold {measure.threshold:g}]"
-    return text
+        return f"{value} (over {measure.denominator} {what})"
+    return f"{value} ({measure.count} of {measure.denominator} {what})"
 
 
 def report_validation(result: Validation, path: Path, replaced: bool, report: Callable) -> None:

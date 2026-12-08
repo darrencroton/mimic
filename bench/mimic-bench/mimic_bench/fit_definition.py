@@ -87,7 +87,10 @@ OPTIONAL_TOP_LEVEL_KEYS = ("validation", "wave_stop_change")
 """A fit definition's optional keys."""
 
 VALIDATION_KEYS = ("coverage_min", "false_exclusion_max", "sharpness_max", "min_runs")
-"""The keys of the ``validation`` block, all required when it is present."""
+"""The keys of the ``validation`` block required when it is present."""
+
+OPTIONAL_VALIDATION_KEYS = ("sharpness_min",)
+"""The ``validation`` block's optional keys."""
 
 STATISTIC_KEYS = ("name", "weight", "sigma_disc", "error_model", "mask")
 """The keys of each ``statistics`` entry, all required."""
@@ -163,20 +166,25 @@ class ValidationBlock:
         false_exclusion_max: The largest passing joint false exclusion, in [0, 1].
         sharpness_max: The largest passing sharpness of a masked column, above 0.
         min_runs: The fewest distinct held-out runs a validation may rest on, at least 1.
+        sharpness_min: The smallest passing sharpness of a masked column, above 0 and below
+            ``sharpness_max``, or None when not declared.
     """
 
     coverage_min: float
     false_exclusion_max: float
     sharpness_max: float
     min_runs: int
+    sharpness_min: float | None = None
 
     def as_json(self) -> dict[str, float | int]:
-        """The block as JSON-able data, keyed as declared."""
+        """The block as JSON-able data, keyed as declared (``sharpness_min`` only when declared,
+        so a block without it keeps its identity)."""
         return {
             "coverage_min": self.coverage_min,
             "false_exclusion_max": self.false_exclusion_max,
             "sharpness_max": self.sharpness_max,
             "min_runs": self.min_runs,
+            **({} if self.sharpness_min is None else {"sharpness_min": self.sharpness_min}),
         }
 
 
@@ -838,13 +846,20 @@ def _parse(raw: Any, source: Path, spec: CalibrationSpec) -> FitDefinition:
     validation = None
     if "validation" in raw:  # every refusal names validation.<key>
         block = _mapping(raw["validation"], "validation")
-        _check_keys(block, "validation", VALIDATION_KEYS)
+        _check_keys(block, "validation", VALIDATION_KEYS, OPTIONAL_VALIDATION_KEYS)
         values = {}
         for key, inside, wording in (
             ("coverage_min", lambda v: 0 < v <= 1, "in (0, 1]"),
             ("false_exclusion_max", lambda v: 0 <= v <= 1, "in [0, 1]"),
             ("sharpness_max", lambda v: v > 0, "above 0"),
+            (
+                "sharpness_min",
+                lambda v: 0 < v < values["sharpness_max"],
+                "above 0 and below sharpness_max",
+            ),
         ):
+            if key not in block:
+                continue
             value = number(block[key], f"validation.{key}")
             if not inside(value):
                 raise _Refusal(f"validation.{key}: must be {wording}, found {value!r}")

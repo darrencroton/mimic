@@ -319,8 +319,9 @@ class TestValidationBlock(FitCase):
     declared, and refused naming the key at fault."""
 
     def test_known_good_each_key_parses_and_moves_the_identity(self):
-        """The block and ``wave_stop_change`` each give another identity whose document holds
-        them; a definition with neither holds neither key."""
+        """The block, the block with ``sharpness_min`` and ``wave_stop_change`` each give another
+        identity whose document holds them; a definition with neither holds neither key, and a
+        block without ``sharpness_min`` holds exactly its four keys."""
         base = self.fit(fit_spec_raw(), good_fit())
         self.assertIsNone(base.validation)
         self.assertIsNone(base.wave_stop_change)
@@ -329,12 +330,16 @@ class TestValidationBlock(FitCase):
         judged = self.fit(fit_spec_raw(), {**good_fit(), "validation": CRITERION})
         self.assertEqual(judged.validation, ValidationBlock(0.9, 0.05, 1.3, 50))
         self.assertEqual(judged.identity_document["definition"]["validation"], CRITERION)
+        windowed = {**CRITERION, "sharpness_min": 0.8}
+        floored = self.fit(fit_spec_raw(), {**good_fit(), "validation": windowed})
+        self.assertEqual(floored.validation, ValidationBlock(0.9, 0.05, 1.3, 50, 0.8))
+        self.assertEqual(floored.identity_document["definition"]["validation"], windowed)
         stopping = self.fit(fit_spec_raw(), {**good_fit(), "wave_stop_change": 0.1})
         self.assertEqual(stopping.wave_stop_change, 0.1)
         self.assertNotIn("validation", stopping.identity_document["definition"])
         self.assertEqual(stopping.identity_document["definition"]["wave_stop_change"], 0.1)
-        identities = {base.identity, judged.identity, stopping.identity}
-        self.assertEqual(len(identities), 3)
+        identities = {base.identity, judged.identity, floored.identity, stopping.identity}
+        self.assertEqual(len(identities), 4)
 
     def test_known_bad_wave_stop_change(self):
         for value in (0, -0.1, True, "0.1"):
@@ -372,9 +377,11 @@ class TestValidationBlock(FitCase):
             ("sharpness_max", 0),
             ("min_runs", 0),
             ("min_runs", 1.5),
+            ("sharpness_min", 0),
+            ("sharpness_min", 1.3),
         ):
             cases.append(({**CRITERION, key: value}, key))
-        cases += [({**CRITERION, key: True}, key) for key in CRITERION]
+        cases += [({**CRITERION, key: True}, key) for key in (*CRITERION, "sharpness_min")]
         for block, key in cases:
             with self.subTest(block=block):
                 self.refused({**good_fit(), "validation": block}, f"validation.{key}")
