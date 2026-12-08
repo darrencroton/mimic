@@ -129,14 +129,12 @@ def assert_outflow_relation(halos, epsilon):
     scaled together when they exceed the cold gas (sage26_calculate_supernova_feedback), and the
     apply step's clamp to the remaining cold gas never binds (stars + reheated <= ColdGas leaves
     at least the reheated mass after star formation). StarFormationRate is the stars formed over
-    the row's own dT; sage26_finalize_cooling_heating divides SupernovaOutflowRate by the dT of
-    the FoF's first galaxy, its central. So on every star-forming row
+    the row's own dT, and sage26_finalize_cooling_heating divides SupernovaOutflowRate by the same
+    row's own dT. So on every star-forming row
 
-        SupernovaOutflowRate * dT(central) = epsilon * StarFormationRate * dT(row)
+        SupernovaOutflowRate = epsilon * StarFormationRate
 
-    (both fields share the writer conversion to Msun/yr), and the ratio of the two rates is
-    epsilon on a central and epsilon * dT(row) / dT(central) on a satellite carried from an older
-    snapshot. Were the renormalisation missing, a row whose stars and reheated mass exceed its
+    (both fields share the writer conversion to Msun/yr), whatever the row's Type or dT. Were the renormalisation missing, a row whose stars and reheated mass exceed its
     cold gas would have its reheated mass clamped by the apply step, and the relation would fail
     there. Rows without star formation have no outflow.
     """
@@ -147,22 +145,13 @@ def assert_outflow_relation(halos, epsilon):
 
     has_sf = sfr > 0.0
     assert np.any(has_sf), "some galaxies should form stars (the pipeline supplies cold gas)"
-    dt = halos["dT"].astype(np.float64)
-    centrals = halos["Type"] == 0
-    central_ids = halos["UniqueGalaxyID"][centrals]
-    order = np.argsort(central_ids)
-    position = np.searchsorted(central_ids[order], halos["UniqueCentralGalaxyID"])
-    assert np.all(
-        central_ids[order][position] == halos["UniqueCentralGalaxyID"]
-    ), "every row's FoF central should be written"
-    central_dt = dt[centrals][order][position]
-    outflow = snfb[has_sf] * central_dt[has_sf]
-    expected = epsilon * sfr[has_sf] * dt[has_sf]
+    outflow = snfb[has_sf]
+    expected = epsilon * sfr[has_sf]
     # 1e-5 relative: both are float stores
     off = np.abs(outflow - expected) > 1e-5 * expected
     assert not np.any(off), (
-        f"{int(np.sum(off))} star-forming rows break SupernovaOutflowRate * dT(central) = "
-        f"epsilon * StarFormationRate * dT (largest relative error "
+        f"{int(np.sum(off))} star-forming rows break SupernovaOutflowRate = "
+        f"epsilon * StarFormationRate (largest relative error "
         f"{np.max(np.abs(outflow / expected - 1.0)):.3e})"
     )
     print(f"  {int(np.sum(has_sf))} star-forming rows satisfy the relation at epsilon {epsilon}")
