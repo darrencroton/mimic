@@ -33,6 +33,7 @@ from __future__ import annotations
 import copy
 import json
 import math
+import os
 import re
 import shlex
 import shutil
@@ -1642,13 +1643,17 @@ def bind_request(out: Path, request: Mapping[str, Any]) -> None:
     path = out / REQUEST_JSON
     document = {"format_version": RUN_FORMAT_VERSION, **request}
     out.mkdir(parents=True, exist_ok=True)
+    # Published whole and never replaced: written beside itself, then hard-linked into place,
+    # which fails when a receipt is there (of two controls started together, one wins).
+    draft = out / f".{REQUEST_JSON}.{os.getpid()}"
+    draft.write_text(json.dumps(document, indent=2) + "\n", encoding="utf-8")
     try:
-        # An exclusive create: of two controls started together on one fresh ``out``, one wins.
-        with open(path, "x", encoding="utf-8") as handle:
-            handle.write(json.dumps(document, indent=2) + "\n")
+        os.link(draft, path)
         return
     except FileExistsError:
         pass
+    finally:
+        draft.unlink()
     recorded, _ = read_json_object(path, "plant request", PlantError)
     differ = [key for key in request if recorded.get(key) != request[key]]
     if differ:
