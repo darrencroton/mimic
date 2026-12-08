@@ -46,23 +46,23 @@ The bench judges no physics; the campaign owns the model or variants, any table 
 
 ## Decision points
 
-A negative answer is a result: record it and word it. Only rows marked **Stop** mean the instrument cannot yet answer. Reading each output: [Reading the outputs, and what things cost](../../../bench/mimic-bench/README.md#reading-the-outputs-and-what-things-cost).
+A negative answer is a result. Only rows marked **Stop** mean the instrument cannot yet answer. Reading each output: [Reading the outputs, and what things cost](../../../bench/mimic-bench/README.md#reading-the-outputs-and-what-things-cost).
 
 | Outcome | Meaning | Next |
 |---|---|---|
 | Planning a planted control | Per point, one run plus the benchmark's bound; `plant run` uses each command's defaults, the model's own values as targets and `sigma_disc` 0, so it certifies the chain at those settings | Run one per new model, structure or set of fitted statistics, before real data; under a changed fit it shows whether the parameters that fit must pin (`identifiable`) are recovered. Lower `points.count` to spend less; run the stages by hand to certify your own settings (`--floor-empty`, a smaller benchmark budget). |
 | Plant control FAIL | The chain misses a truth it was given | **Stop**; read the failed clauses |
 | Plant `not tested` | A clause judged nothing | Caveat |
-| Validation `fail` | Stated uncertainty does not match errors on unseen runs | **Stop** before any region you will quote, and branch on the failed clause. Read the `dropped` lines first: a statistic the emulator does not carry fails `group` whatever the hold-out's size, and needs a box or bins in which it has values. Otherwise `group`, `runs` or a pair-count failure needs a larger hold-out, not more training; coverage, a sharpness value or false exclusion needs more training runs or another calibration set. A failed record blocks the emulator for that fit even beside a passing one. |
+| Validation `fail` | Stated uncertainty does not match errors on unseen runs | **Stop** before any region you will quote, and branch on the failed clause. Read the `dropped` lines and their reasons first: a statistic the emulator does not carry fails `group` whatever the hold-out's size, and the reason (too few finite rows, a constant column) says what it needs. Otherwise `group`, `runs` or a pair-count failure needs a larger hold-out, not more training; coverage, a sharpness value or false exclusion needs more training runs or another calibration set. A failed record blocks the emulator for that fit even beside a passing one. |
 | Validation `marginal` | An interval crosses a threshold | Caveat |
 | Validation `not judged` | The fit declares no criterion | A quoted result needs a `validation` block declared before validating, its thresholds adapted to your columns ([The validation verdict](../../../bench/mimic-bench/README.md#the-validation-verdict)) |
 | Empty region | No sampled emulator point passed; the region prints an upper bound on the volume | A result; run the benchmark before stating it. Its posterior covers the whole box, so a `predict` from it describes no consistent population. |
 | Posterior not converged | Intervals are not final | Caveat, or a new region with another `--seed` and larger `--max-steps` |
-| Another wave? | Is the region still moving | Propose waves from the region of the fit you will benchmark. Declare `wave_stop_change` before the first region; stop at `met` with a passing validation on the wave's hold-out; at `undetermined`, recompute both regions with a larger `--n` (no runs). |
+| Another wave? | Is the region still moving | Propose waves from the region of the fit you will benchmark. Declare `wave_stop_change` before the first region; stop at `met` with a passing validation on the wave's hold-out; at `undetermined`, recompute both regions with a larger `--n`. |
 | `searches disagree in ...` | The searches did not narrow to one answer | Read the tightening; new `--seeds` cost another bound. |
 | `vacuous` | No parameter is constrained | The best point is one of many: quote scores, not values |
 | `on a face of the search box` | The optimum may lie beyond the range | Widening a range in `parameter_ranges.yaml` re-keys every design row (a whole new design), as a spec override does for one spec; or state the range as a limit of the claim |
-| `outside the region's bounding box` | The best real run lies outside the emulator's region | Read that run's own label: the real run decides |
+| `outside the region's bounding box` | The best real run lies outside the bounds of the region's sample | Read that run's own label: the real run decides |
 | `check` fails | The best run misses a held-back statistic | The "damage elsewhere" answer |
 | Large `confirm` differences | Those statistics depend on the box | Find which box is too small with the pilot (*Setting the discrepancy*) before trusting them |
 | `predict --confirm` rates well below nominal | The band is too narrow or biased | Do not quote that band; use at least about 20 runs |
