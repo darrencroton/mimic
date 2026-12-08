@@ -195,6 +195,26 @@ class TestNullAgreement(unittest.TestCase):
         failed = agreement(swarms_of([5.0, math.inf], [(0.5,)] * 2), summary, ["A"])
         self.assertIsNone(tightening(failed, null)["scores"])
 
+    def test_the_relative_rule_judges_the_scores_against_the_start_batch_spread(self):
+        """Bests 5.0, 5.1 and 5.2 (spread 0.2) from start-batch bests 6.84, 5.55 and 6.05 (spread
+        1.29): a fraction of 0.5 allows 0.645 and agrees, 0.1 allows 0.129 and differs. The null,
+        judged against its own spread, differs. The fraction is recorded only when given."""
+        swarms = [
+            swarm_run([7.5, 6.84, 9.0], 5.0),
+            swarm_run([5.55, 8.0], 5.1),
+            swarm_run([6.05, 6.5], 5.2),
+        ]
+        summary = summary_of({"A": 0.5})
+        for fraction, allowed, agrees in ((0.5, 0.645, True), (0.1, 0.129, False)):
+            with self.subTest(fraction=fraction):
+                result = agreement(swarms, summary, ["A"], score_null_fraction=fraction)
+                self.assertAlmostEqual(result.allowed, allowed, places=12)
+                self.assertEqual(result.scores_agree, agrees)
+                self.assertEqual(result.as_json()["score_null_fraction"], fraction)
+        null = null_agreement(swarms, summary, ["A"], score_null_fraction=0.5)
+        self.assertFalse(null.scores_agree)
+        self.assertNotIn("score_null_fraction", agreement(swarms, summary, ["A"]).as_json())
+
     def test_known_bad_a_start_batch_of_infinite_scores_never_agrees(self):
         null = null_agreement(
             [swarm_run([math.inf, math.inf], 1.0)] * 2, summary_of({"A": 0.5}), ["A"]

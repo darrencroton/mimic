@@ -548,6 +548,30 @@ class TestBenchmarkCommand(BenchmarkCase):
                 self.assertEqual(run_searches.called, searched)
                 self.assertEqual(path.read_bytes(), altered)
 
+    def test_the_relative_rule_is_a_setting_of_its_own_benchmark(self):
+        """``--score-null-fraction 0.5`` writes another directory beside the absolute rule's, whose
+        settings and agreement record the fraction and whose allowance is half the start-batch
+        bests' spread; the absolute rule's records none. 0 and 1.5 are refused (exit 1)."""
+        self.assertEqual(self.main(*self.SMALL)[0], 0)
+        [absolute] = self.benchmark_files()
+        status, out, err = self.main(*self.SMALL, "--score-null-fraction", "0.5")
+        self.assertEqual(status, 0, err + out)
+        [relative] = [path for path in self.benchmark_files() if path != absolute]
+        self.assertNotIn("score_null_fraction", json.loads(absolute.read_text())["settings"])
+        document = json.loads(relative.read_text())
+        self.assertEqual(document["settings"]["score_null_fraction"], 0.5)
+        agreed = document["agreement"]
+        null_scores = agreed["null"]["best_scores"]
+        self.assertEqual(agreed["score_null_fraction"], 0.5)
+        self.assertAlmostEqual(
+            agreed["allowed"], 0.5 * (max(null_scores) - min(null_scores)), places=12
+        )
+        for value in ("0", "1.5"):
+            with self.subTest(value=value):
+                status, _, err = self.main(*self.SMALL, "--score-null-fraction", value)
+                self.assertEqual(status, 1, err)
+                self.assertIn("--score-null-fraction", err)
+
     def test_two_benchmarks_with_other_settings_store_disjoint_sets(self):
         """The same seeds with another size store other sets (the swarm hash covers the
         settings); both run. The hash of a known document is worked out here too."""

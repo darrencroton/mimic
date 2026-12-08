@@ -301,21 +301,30 @@ def settings_hash(
 
 
 def check_thresholds(
-    score_margin: Any, score_fraction: Any, width_threshold: Any, r_threshold: Any
+    score_margin: Any,
+    score_fraction: Any,
+    width_threshold: Any,
+    r_threshold: Any,
+    score_null_fraction: Any = None,
 ) -> dict[str, float]:
     """The thresholds, each a finite number: the margin and fraction at least 0, the width
-    threshold in (0, 1], the ``|r|`` threshold in [0, 1].
+    threshold and the relative rule's fraction in (0, 1], the ``|r|`` threshold in [0, 1]. The
+    relative rule's fraction is a threshold only when given, so a benchmark under the absolute rule
+    keeps its settings hash.
 
     Raises:
         BenchmarkError: As described.
     """
     checked = {}
-    for name, value, low, high, open_low in (
+    rows = [
         ("score_margin", score_margin, 0.0, math.inf, False),
         ("score_fraction", score_fraction, 0.0, math.inf, False),
         ("width_threshold", width_threshold, 0.0, 1.0, True),
         ("r_threshold", r_threshold, 0.0, 1.0, False),
-    ):
+    ]
+    if score_null_fraction is not None:
+        rows.append(("score_null_fraction", score_null_fraction, 0.0, 1.0, True))
+    for name, value, low, high, open_low in rows:
         ok = not isinstance(value, bool) and isinstance(value, (int, float))
         ok = ok and math.isfinite(value) and value <= high
         ok = ok and (value > low if open_low else value >= low)
@@ -587,6 +596,7 @@ def benchmark_command(
     score_fraction: float = DEFAULT_SCORE_FRACTION,
     width_threshold: float = DEFAULT_WIDTH_THRESHOLD,
     r_threshold: float = DEFAULT_R_THRESHOLD,
+    score_null_fraction: float | None = None,
     schedule: str = LOCKSTEP,
     allow_unvalidated: bool = False,
     report: Callable[[str], None] = print,
@@ -626,7 +636,9 @@ def benchmark_command(
     seeds = check_seeds(seeds)
     check_swarm_settings(0, 1 if size is None else size, generations)
     check_search_settings(starts, start_separation, polish_max_iterations, polish_max_runs)
-    thresholds = check_thresholds(score_margin, score_fraction, width_threshold, r_threshold)
+    thresholds = check_thresholds(
+        score_margin, score_fraction, width_threshold, r_threshold, score_null_fraction
+    )
     spec = load_calibration_spec(Path(spec_path), Path(repo_root))
     fit = load_fit_definition(Path(fit_path), spec)
     store = spec.store
@@ -768,6 +780,7 @@ def _finish(benchmark: _Benchmark, ran, report) -> list[str]:
         best_consistency = consistency(fit, columns)
     constrained = [entry.name for entry in benchmark.classes if entry.constrained]
     margins = {key: benchmark.thresholds[key] for key in ("score_margin", "score_fraction")}
+    margins["score_null_fraction"] = benchmark.thresholds.get("score_null_fraction")
     agreed = agreement(swarms, benchmark.summary, constrained, **margins)
     null = null_agreement(swarms, benchmark.summary, constrained, **margins)
     document = benchmark_document(
@@ -874,10 +887,12 @@ def _report(
     def of_null(ratio: float | None) -> str:
         return "" if ratio is None else f"; {ratio:.3g} of the null's spread"
 
+    rule = f"{agreed.score_margin:g} + {agreed.score_fraction:g} x {agreed.lowest:.6g}"
+    if agreed.score_null_fraction is not None:
+        rule = f"{agreed.score_null_fraction:g} x the null's spread"
     report(
         f"agreement: best scores spread {agreed.spread:.4g} against {agreed.allowed:.4g} "
-        f"({agreed.score_margin:g} + {agreed.score_fraction:g} x {agreed.lowest:.6g}): "
-        f"{'agree' if agreed.scores_agree else 'differ'}{of_null(tight['scores'])}"
+        f"({rule}): {'agree' if agreed.scores_agree else 'differ'}{of_null(tight['scores'])}"
     )
     for entry in agreed.parameters:
         report(

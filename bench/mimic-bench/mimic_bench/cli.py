@@ -343,6 +343,7 @@ def _run_benchmark(args: argparse.Namespace) -> int:
             score_fraction=args.score_fraction,
             width_threshold=args.width_threshold,
             r_threshold=args.r_threshold,
+            score_null_fraction=args.score_null_fraction,
             allow_unvalidated=args.allow_unvalidated,
         )
     except REFUSED_INPUT_ERRORS as exc:
@@ -907,6 +908,13 @@ def build_parser() -> argparse.ArgumentParser:
         type=float,
         default=DEFAULT_R_THRESHOLD,
         help=f"a parameter is degenerate above this |r| (default {DEFAULT_R_THRESHOLD:g})",
+    )
+    bench.add_argument(
+        "--score-null-fraction",
+        type=float,
+        help="judge the best scores by the relative rule instead of --score-margin and "
+        "--score-fraction: they agree when their spread is at most this fraction, in (0, 1], of "
+        "the spread of the searches' start-batch best scores (default: the absolute rule)",
     )
     _add_allow_unvalidated(bench)
     bench.set_defaults(handler=_run_benchmark)

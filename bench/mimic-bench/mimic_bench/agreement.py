@@ -5,7 +5,9 @@ score_fraction x`` the lowest. Each constrained parameter agrees when the spread
 best values, in its scale coordinate (log10 of the value for a ``log`` parameter), is at most the
 width of its posterior's 68% central interval in the same coordinate. The searches agree when the
 scores and every constrained parameter do; every value is reported beside its comparison, and the
-thresholds are passed in. The null control (:func:`null_agreement`) applies the rule to each
+thresholds are passed in. Under the relative rule (``score_null_fraction`` given) the scores agree
+instead when their spread is at most that fraction of the spread of the searches' start-batch best
+scores, the null control's. The null control (:func:`null_agreement`) applies the rule to each
 search's start-batch best, and :func:`tightening` states how much the searches narrowed each spread
 over the null's.
 """
@@ -61,8 +63,11 @@ class Agreement:
 
     Attributes:
         spread: The largest score minus the lowest (``+inf`` when one is not finite).
-        allowed: ``score_margin + score_fraction x lowest``.
+        allowed: ``score_margin + score_fraction x lowest``, or under the relative rule
+            ``score_null_fraction x`` the spread of the searches' start-batch best scores (NaN
+            when that spread is not finite).
         scores_agree: ``spread <= allowed`` (False when a score is not finite).
+        score_null_fraction: The relative rule's fraction, or None under the absolute rule.
     """
 
     scores: tuple[float, ...]
@@ -73,6 +78,7 @@ class Agreement:
     score_fraction: float
     scores_agree: bool
     parameters: tuple[ParameterAgreement, ...]
+    score_null_fraction: float | None = None
 
     @property
     def agree(self) -> bool:
@@ -80,6 +86,7 @@ class Agreement:
         return self.scores_agree and all(entry.agree for entry in self.parameters)
 
     def as_json(self) -> dict[str, Any]:
+        relative = self.score_null_fraction
         return {
             "best_scores": [number(value) for value in self.scores],
             "lowest": number(self.lowest),
@@ -87,6 +94,7 @@ class Agreement:
             "allowed": number(self.allowed),
             "score_margin": self.score_margin,
             "score_fraction": self.score_fraction,
+            **({} if relative is None else {"score_null_fraction": relative}),
             "scores_agree": self.scores_agree,
             "parameters": [entry.as_json() for entry in self.parameters],
             "agree": self.agree,
@@ -108,6 +116,7 @@ def agreement(
     *,
     score_margin: float = DEFAULT_SCORE_MARGIN,
     score_fraction: float = DEFAULT_SCORE_FRACTION,
+    score_null_fraction: float | None = None,
 ) -> Agreement:
     """Whether the swarms' best points agree, by the rule in the module docstring.
 
@@ -116,6 +125,9 @@ def agreement(
         posterior: The posterior's summary, with a 68% interval per parameter.
         constrained: The parameters judged, by name.
         score_margin, score_fraction: The score thresholds.
+        score_null_fraction: When given, the relative rule replaces the score thresholds: the
+            scores agree when their spread is at most this fraction of the spread of the swarms'
+            start-batch best scores (:func:`start_batch_best`), so they must beat their starts.
 
     Raises:
         BenchmarkError: If no swarm is given or a constrained parameter is not the posterior's.
@@ -128,6 +140,10 @@ def agreement(
     finite = all(math.isfinite(value) for value in scores)
     spread = max(scores) - lowest if finite else math.inf
     allowed = score_margin + score_fraction * lowest if math.isfinite(lowest) else math.inf
+    if score_null_fraction is not None:
+        starts = [start_batch_best(swarm).score for swarm in swarms]
+        null_spread = max(starts) - min(starts)
+        allowed = score_null_fraction * null_spread if math.isfinite(null_spread) else math.nan
     by_name = {entry.name: (index, entry) for index, entry in enumerate(posterior.parameters)}
     parameters = []
     for name in constrained:
@@ -152,6 +168,7 @@ def agreement(
         score_fraction=float(score_fraction),
         scores_agree=bool(finite and spread <= allowed),
         parameters=tuple(parameters),
+        score_null_fraction=score_null_fraction,
     )
 
 
@@ -170,17 +187,20 @@ def null_agreement(
     *,
     score_margin: float = DEFAULT_SCORE_MARGIN,
     score_fraction: float = DEFAULT_SCORE_FRACTION,
+    score_null_fraction: float | None = None,
 ) -> Agreement:
     """The null control: :func:`agreement`, with the same thresholds, applied to each swarm's
     start-batch best in place of its best, so the score allowance is the null's own
     (``score_margin + score_fraction x`` its lowest score). When the start batches already agree,
-    the searches' agreement shows nothing about the search."""
+    the searches' agreement shows nothing about the search. Under the relative rule the null's
+    scores agree only when its spread is 0, since it is judged against itself."""
     return agreement(
         [replace(swarm, best=start_batch_best(swarm)) for swarm in swarms],
         posterior,
         constrained,
         score_margin=score_margin,
         score_fraction=score_fraction,
+        score_null_fraction=score_null_fraction,
     )
 
 
