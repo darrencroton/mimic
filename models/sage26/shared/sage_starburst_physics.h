@@ -24,8 +24,8 @@
  *  7b. for a prescription that tracks H2, the hydrogen refresh: H2gas capped at ColdGas * 0.74 and
  *     H1gas overwritten with the atomic remainder, floored at zero;
  *  8. for a minor merger burst (ratio strictly below ThreshMajorMerger), the post-merger
- *     check_disk_instability on the host, whose gas branch grows the black hole and bursts again
- *     in mode 1;
+ *     check_disk_instability on the host, whose gas branch grows the black hole, at the merger's
+ *     event time, and bursts again in mode 1;
  *  9. only then the burst's metal yield: partly retained in the host's cold gas for a minor
  *     burst whose host keeps more than 1e-8 of cold gas, otherwise all escaping to the FoF
  *     central's selected metals.
@@ -258,6 +258,10 @@ static inline void mimic_sage_starburst_locals_reset(struct MimicSageStarburstLo
  * @param sfr_dt                The substep interval, SAGE26's dt, the bulge history's denominator;
  *                              the callers validate it (SAGE26 asserts dt > 0), and a
  *                              non-positive one samples nothing
+ * @param merger_event_time     Mode 0: the merger's event time (the target's MergerEventTime),
+ *                              SAGE26's time, which the recheck's black-hole growth records in
+ *                              TimeOfLastQuasarBurst. Mode 1 has no merger event: callers pass
+ *                              NAN, which is never read, since only mode 0 runs the recheck
  * @param ctx                   Module context: snapshot_number for the FIRE redshift, G for the
  *                              recheck, UnitVelocity_in_cm_per_s for its wind
  * @param p                     Parameter bundle (struct MimicStarburstParams)
@@ -271,8 +275,9 @@ static inline void mimic_sage_starburst_locals_reset(struct MimicSageStarburstLo
 static inline int mimic_apply_collisional_starburst(
     const double mass_ratio, struct Halo *host_halo, struct Halo *central_halo, const int mode,
     const int burst_to_merger_bulge, const double old_disk_radius, const double rate_dt,
-    const int sfr_bin, const double sfr_dt, const struct ModuleContext *ctx,
-    const struct MimicStarburstParams *p, struct MimicSageStarburstLocals *locals) {
+    const int sfr_bin, const double sfr_dt, const double merger_event_time,
+    const struct ModuleContext *ctx, const struct MimicStarburstParams *p,
+    struct MimicSageStarburstLocals *locals) {
   mimic_sage_starburst_locals_reset(locals);
   /* Calling-contract guards only: SAGE26 is always called with both galaxies and its run
    * parameters */
@@ -466,11 +471,11 @@ static inline int mimic_apply_collisional_starburst(
       if (p->agn_recipe_on) {
         struct MimicSageBlackHoleLocals recheck_bh;
         /* SAGE parity: the recheck's wind host is the burst host, whose own Regime selects
-         * the pair */
+         * the pair; its growth's time is the merger's event time */
         (void)mimic_apply_black_hole_growth(host_halo, recheck.unstable_gas_fraction,
-                                            p->black_hole_growth_rate, p->quasar_mode_efficiency,
-                                            ctx, p->sf_prescription, p->cgm_recipe_on,
-                                            locals != NULL ? &recheck_bh : NULL);
+                                            merger_event_time, p->black_hole_growth_rate,
+                                            p->quasar_mode_efficiency, ctx, p->sf_prescription,
+                                            p->cgm_recipe_on, locals != NULL ? &recheck_bh : NULL);
         if (locals != NULL) {
           recheck_bh_caps = recheck_bh.hydrogen_caps;
           recheck_wind = recheck_bh.wind;
@@ -479,7 +484,7 @@ static inline int mimic_apply_collisional_starburst(
       struct MimicSageStarburstLocals recheck_burst;
       if (mimic_apply_collisional_starburst(recheck.unstable_gas_fraction, host_halo, central_halo,
                                             1, 0, (double)gal->DiskScaleRadius, rate_dt, sfr_bin,
-                                            sfr_dt, ctx, p,
+                                            sfr_dt, NAN, ctx, p,
                                             locals != NULL ? &recheck_burst : NULL) != 0) {
         return -1;
       }

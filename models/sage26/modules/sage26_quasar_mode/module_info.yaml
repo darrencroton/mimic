@@ -24,6 +24,9 @@ module:
       - MetalsEjectedGas
       - UnstableDiskGasFraction
       - Vvir
+      - dT              # read: the unstable galaxy's interval, for the instability growth's time
+      - MergerEventTime # read: the merger growth's time, carried on the target
+      - TimeOfLastQuasarBurst
     parameters:
       - BlackHoleGrowthRate
       - QuasarModeEfficiency

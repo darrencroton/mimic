@@ -71,7 +71,7 @@ Every run file under `input/` configures the same pipeline; [`input/sage26_mini-
 - `satellite_mergers`, a substep phase run after `galaxy_physics`: the merger and disruption pass, with the quasar-mode and starburst modules consuming its merger events.
 - `post_timestep`, once per FoF group after the last substep: the normalisation of the accumulated `Cooling` and `Heating`, the averaging of the SFR histories into `SfrDisk`, `SfrBulge`, `SfrDiskZ` and `SfrBulgeZ`, and the record of each galaxy's final `Type` with the outputs `infallStellarMass` and `TimeOfInfall`.
 
-Ten transport properties, which are not written, carry a value from the module that computes it to the modules that use it, separating calculation from commit. In `model_properties.yaml` order, they are: `InfallingGas`, `CoolingGas`, `NewStellarMass`, `SupernovaReheatedMass`, `SupernovaEjectedMass`, `Rcool`, `CoolingX`, `CoolingReturnPath`, `UnstableDiskGasFraction` and `MergerDiskDominated`. A row whose `FFBRegime` is 1 skips the ordinary star-formation chain (`sage26_calculate_star_formation`, `sage26_calculate_supernova_feedback`, `sage26_apply_star_formation_supernova`, `sage26_disk_instability` and `sage26_apply_metal_enrichment` return at once on it), as in SAGE26's dispatch.
+Eleven transport properties, which are not written, carry a value from the module that computes it to the modules that use it, separating calculation from commit. In `model_properties.yaml` order, they are: `InfallingGas`, `CoolingGas`, `NewStellarMass`, `SupernovaReheatedMass`, `SupernovaEjectedMass`, `Rcool`, `CoolingX`, `CoolingReturnPath`, `UnstableDiskGasFraction`, `MergerDiskDominated` and `MergerEventTime`. A row whose `FFBRegime` is 1 skips the ordinary star-formation chain (`sage26_calculate_star_formation`, `sage26_calculate_supernova_feedback`, `sage26_apply_star_formation_supernova`, `sage26_disk_instability` and `sage26_apply_metal_enrichment` return at once on it), as in SAGE26's dispatch.
 
 Modules refuse a missing or misplaced partner at initialisation, naming it (each module's README gives its checks):
 
@@ -123,7 +123,7 @@ Every key below is required by each module that reads it, with no default: a mis
 
 ## Output Contract
 
-A run writes 72 properties per galaxy: the 52 `output: true` properties of [`model_properties.yaml`](model_properties.yaml) and 20 core and simulation halo properties (the run's `metadata/output_schema.json` lists them with their units).
+A run writes 75 properties per galaxy: the 55 `output: true` properties of [`model_properties.yaml`](model_properties.yaml) and 20 core and simulation halo properties (the run's `metadata/output_schema.json` lists them with their units).
 
 Property names and storage types follow SAGE26's own output datasets wherever a counterpart exists, so analysis written for SAGE26 output needs little adaptation. SAGE26's identity encodings (`GalaxyIndex`, `CentralGalaxyIndex`) are replaced by Mimic's `UniqueGalaxyID` and `UniqueCentralGalaxyID`; its forest-local numbering (`SAGEHaloIndex`, `SAGETreeIndex`), the merger fields it back-patches into a galaxy's earlier record (`mergeType`, `mergeIntoID`, `mergeIntoSnapNum`) and `g_max` have no counterpart. Where SAGE26's own label for a value's unit is wrong (`SfrDiskZ` and `SfrBulgeZ` are dimensionless metallicities; `mdot_cool` and `mdot_stream` are in Msun/yr), the property's metadata states the true unit and meaning.
 

@@ -11,7 +11,9 @@
  *
  * Each helper adds an already completed double to the selected float field, narrowing once on the
  * store, as SAGE26's helpers do. The caller chooses which galaxy's regime routes the deposit (the
- * FoF central for infall and reincorporation, the passed recipient for disruption).
+ * FoF central for infall and reincorporation, the passed recipient for disruption). A merger's
+ * addition routes the satellite's hot and CGM gas by the target's regime through
+ * mimic_sage_cgm_reservoir_selected() (sage_merger_physics.h).
  *
  * @note This file is part of the model-local shared utilities system.
  *       Modules include it as #include "shared/sage_cgm_routing.h"

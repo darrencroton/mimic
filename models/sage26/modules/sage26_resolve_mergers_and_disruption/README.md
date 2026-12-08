@@ -8,15 +8,15 @@ SAGE26's per-substep merger and disruption pass with its two transactions, `deal
 
 **Disruption.** The satellite's cold, hot and CGM gas and metals go to the target's hot reservoir, or with `CGMrecipeOn 1` and the target's `Regime` 0 to its CGM (`shared/sage_cgm_routing.h`); its ejected gas, ICS and black hole go to the target's; its stars become intracluster stars, booked into `ICS_disrupt` and `ICS_sum_mt`. The satellite's masses are zeroed and it becomes Type 3.
 
-**Merger.** In order: the baryonic mass ratio (`StellarMass + ColdGas` of the smaller over the larger; 0 when both are zero); the target's morphology before the addition (disk-dominated when its disk exceeds half its stars, carried in `MergerDiskDominated`); `add_galaxies_together`, moving every reservoir (CGM to CGM, hot to hot), the satellite's stars into the bulge, its bulge channels into the target's, and its SFR histories into the target's bulge histories; the `merger` event, for every merger including a ratio of 0; then, with `BulgeSizeOn 3`, the merger remnant radius. A ratio strictly above `ThresholdMajorMerger` is a major merger: the whole stellar mass becomes a merger bulge, the disk histories move into the bulge histories, and `TimeOfLastMajorMerger` is set. Any other merger sets `TimeOfLastMinorMerger`. The satellite becomes Type 3.
+**Merger.** In order: the baryonic mass ratio (`StellarMass + ColdGas` of the smaller over the larger; 0 when both are zero); the target's morphology before the addition (disk-dominated when its disk exceeds half its stars, carried in `MergerDiskDominated`); with `BulgeSizeOn 3`, the merger remnant radius from the two progenitors before they are combined; `add_galaxies_together`, moving every reservoir, the satellite's stars into the bulge, its bulge channels into the target's, and its SFR histories into the target's bulge histories; the `merger` event, for every merger including a ratio of 0, with the event time on the target in `MergerEventTime`. The addition adds the satellite's `H2gas` and `H1gas` to the target's and, with `SFprescription 1`, fits them into the hydrogen of the merged cold gas (`H2gas` capped at 0.74 of it, `H1gas` at what `H2gas` leaves); with `CGMrecipeOn 1` the satellite's hot gas and CGM, with their metals, both join the target's CGM when the target's `Regime` is 0 and its hot gas otherwise, and with `CGMrecipeOn 0` hot gas joins hot gas and CGM joins CGM. A ratio strictly above `ThresholdMajorMerger` is a major merger: the whole stellar mass becomes a merger bulge, the disk histories move into the bulge histories, and `TimeOfLastMajorMerger` is set. Any other merger sets `TimeOfLastMinorMerger`. The satellite becomes Type 3.
 
-**Bulge sizes (`BulgeSizeOn 3`).** The merger and instability bulges follow Tonini et al. (2016). The remnant radius comes from energy conservation over the two progenitors, each with the mass-weighted half-mass radius of its disk (1.68 `DiskScaleRadius`) and bulge, adding their orbital energy and the radiative loss of Covington et al. (2011); it is stored in `MergerBulgeRadius` after a major merger or a minor merger onto a target that was spheroid-dominated before the addition, and discarded for a minor merger onto a disk-dominated one. In the addition, the satellite's disk stars join the target's instability bulge when the target stays disk-dominated (with the incremental instability-bulge radius from the target's `DiskScaleRadius`), and its merger bulge otherwise. With `BulgeSizeOn 0` the three bulge radii are zero.
+**Bulge sizes (`BulgeSizeOn 3`).** The merger and instability bulges follow Tonini et al. (2016). The remnant radius comes from energy conservation over the two progenitors as the merger finds them, before the addition, the black hole and the burst, each with the mass-weighted half-mass radius of its disk (1.68 `DiskScaleRadius`) and bulge (its stored `BulgeRadius`), adding their orbital energy and the radiative loss of Covington et al. (2011); it is stored in `MergerBulgeRadius` after a major merger or a minor merger onto a target that was spheroid-dominated before the addition, and discarded for a minor merger onto a disk-dominated one. In the addition, the satellite's disk stars join the target's instability bulge when the target stays disk-dominated (with the incremental instability-bulge radius from the target's `DiskScaleRadius`), and its merger bulge otherwise. With `BulgeSizeOn 0` the three bulge radii are zero.
 
 ## Processing Contract
 
 - Supported mode: `process_full_halo`; a `process_by_galaxy` configuration fails at startup
 - Receives the full FoF workspace
-- Emits the `merger` event: `value0` the mass ratio, `value1` the satellite's substep `dt`; the target carries `MergerDiskDominated`
+- Emits the `merger` event: `value0` the mass ratio, `value1` the satellite's substep `dt`; the target carries `MergerDiskDominated` and `MergerEventTime`, the event time from the satellite's interval, which both consumers' black-hole growth records in `TimeOfLastQuasarBurst`
 
 ## Ordering
 
@@ -26,17 +26,18 @@ SAGE26's per-substep merger and disruption pass with its two transactions, `deal
 
 ## Properties
 
-- Reads: `Type`, `Mvir`, `deltaMvir`, `dT`, `SnapNum`, `CentralHalo`, `MergTime`, `DiskScaleRadius`, the disruption target's `Regime` (with `CGMrecipeOn 1`), and every reservoir, bulge channel and history the transactions move
-- Writes: `MergTime`, `Type` (3 after a merger or disruption); the target's reservoirs, `BulgeMass`, `MetalsBulgeMass`, `MergerBulgeMass`, `InstabilityBulgeMass`, `BulgeRadius`, `MergerBulgeRadius`, `InstabilityBulgeRadius`, `ICS`, `MetalsICS`, `ICS_disrupt`, `ICS_accrete`, `ICS_sum_mt`, `BlackHoleMass`, the SFR histories, `MergerDiskDominated`, `TimeOfLastMinorMerger`, `TimeOfLastMajorMerger`; and the satellite's zeroed masses
+- Reads: `Type`, `Mvir`, `deltaMvir`, `dT`, `SnapNum`, `CentralHalo`, `MergTime`, `DiskScaleRadius`, `BulgeRadius`, the disruption or merger target's `Regime` (with `CGMrecipeOn 1`), and every reservoir, bulge channel and history the transactions move
+- Writes: `MergTime`, `Type` (3 after a merger or disruption); the target's reservoirs, `H2gas`, `H1gas`, `BulgeMass`, `MetalsBulgeMass`, `MergerBulgeMass`, `InstabilityBulgeMass`, `BulgeRadius`, `MergerBulgeRadius`, `InstabilityBulgeRadius`, `ICS`, `MetalsICS`, `ICS_disrupt`, `ICS_accrete`, `ICS_sum_mt`, `BlackHoleMass`, the SFR histories, `MergerDiskDominated`, `MergerEventTime`, `TimeOfLastMinorMerger`, `TimeOfLastMajorMerger`; and the satellite's zeroed masses
 
 ## Parameters
 
-All four are required with no default; a missing key or a value outside the accepted range fails initialisation naming the parameter.
+All five are required with no default; a missing key or a value outside the accepted range fails initialisation naming the parameter.
 
 - `ThresholdMajorMerger` (in [0, 1]): a mass ratio strictly above it is a major merger.
 - `ThresholdSatDisruption` (in (0, 1000]): the halo-to-baryon mass ratio at or below which a satellite is eligible to merge or disrupt.
 - `BulgeSizeOn` (0 or 3): 3 (the shipped value and SAGE26's default) computes the Tonini et al. (2016) bulge sizes, also reading the core's `Hubble_h`; 0 computes none. SAGE26's modes 1 and 2 are not supported; refused at initialisation.
-- `CGMrecipeOn` (0 or 1): 1 (the shipped value) deposits a disrupted satellite's gas in the reservoir the target's `Regime` selects; 0 always in its hot gas.
+- `CGMrecipeOn` (0 or 1): 1 (the shipped value) deposits a disrupted or merging satellite's hot-phase gas in the reservoir the target's `Regime` selects (a disrupted satellite's cold gas too); 0 deposits a disrupted satellite's gas in the target's hot gas and adds a merging satellite's hot gas to the target's hot gas and its CGM to the target's CGM.
+- `SFprescription` (0 or 1): 1 (the shipped value) fits the merged `H2gas` and `H1gas` into the hydrogen of the merged cold gas; 0 adds them without the fit.
 
 ## Notes
 
@@ -44,7 +45,7 @@ All four are required with no default; a missing key or a value outside the acce
 
 ## Tests
 
-- `_tests/test_unit_sage26_resolve_mergers.c`: the pass's end state on a central and one satellite: the eligibility gate and aborts, the major/minor split and the merger transaction's transfers, and the `BulgeSizeOn 3` remnant radii.
+- `_tests/test_unit_sage26_resolve_mergers.c`: the pass's end state on a central and one satellite: the eligibility gate and aborts, the major/minor split and the merger transaction's transfers, the `BulgeSizeOn 3` remnant radii against SAGE26's expression on the progenitors before the addition, the merged `H2gas` and `H1gas`, the hot-phase routing by the target's `Regime`, the `SFprescription` refusals at initialisation, and the event time carried in `MergerEventTime` to the quasar consumer's `TimeOfLastQuasarBurst`.
 - `_tests/test_unit_sage26_merger_ordering_parity.c`: the pass's immediate ordering and one-hop redirect, the `BulgeSizeOn 3` refusal without core parameters, and the disruption's reservoir selection.
 - `_tests/test_integration_sage26_merger_event_consumers.py`: the merger event chain end to end (removing either consumer removes its growth), the written timestamps and the merger bulge bounds.
 - The `CGMrecipeOn` refusals and the order required of the clock and the event consumers are covered at package level by `../_tests/test_unit_sage26_parameter_refusals.c` and `../_tests/test_unit_sage_dependency_contracts.c`.

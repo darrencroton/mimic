@@ -18,8 +18,20 @@
  *     threshold 1, the satellite disk stars' channel by the target's post-addition disk
  *     fraction, the carried morphology flag, the ICS booking, the bulge-history transfer and
  *     the zeroed bulge radii
- *   - test_mode3_bulge_radii: BulgeSizeOn 3: the remnant radius kept by a major merger and by a
- *     minor merger onto a spheroid-dominated target, discarded onto a disk-dominated one
+ *   - test_mode3_bulge_radii: BulgeSizeOn 3: the remnant radius, from the two progenitors before
+ *     the addition and the target's stored BulgeRadius, kept by a major merger and by a minor
+ *     merger onto a spheroid-dominated target, discarded onto a disk-dominated one
+ *   - test_merger_hydrogen_phases: the satellite's H2gas and H1gas are added to the target's and,
+ *     under SFprescription 1, fitted into the hydrogen of the merged cold gas
+ *   - test_merger_hot_gas_routing: with CGMrecipeOn 1 the satellite's hot and CGM gas, with their
+ *     metals, go to the target's CGM pair for its Regime 0 and to its hot pair for Regime 1; with
+ *     CGMrecipeOn 0 hot to hot and CGM to CGM
+ *   - test_sf_prescription_refusals: init() refuses a missing SFprescription and every value other
+ *     than 0 and 1, naming the parameter, and accepts 0 and 1
+ *   - test_merger_event_time_quasar_chain: the target carries the pass's event time in
+ *     MergerEventTime, bit for bit, when the event is emitted, and the quasar consumer the event
+ *     reaches stores its float in TimeOfLastQuasarBurst: the merging satellite's dT, not the
+ *     target's, at the pass's substep
  *
  * The orders the resolver requires of the clock and of its event consumers are refused, with
  * diagnostics, by test_unit_sage_dependency_contracts.c.
@@ -33,6 +45,7 @@
 #include "util/error.h"
 #include "util/memory.h"
 
+#include "module_system/generated/event_contracts.h"
 #include "modules/sage26_resolve_mergers_and_disruption/sage_merger_ops.h"
 
 #include <math.h>
@@ -44,6 +57,9 @@
 
 extern int sage26_resolve_mergers_and_disruption_init(void);
 extern int sage26_resolve_mergers_and_disruption_cleanup(void);
+extern int sage26_quasar_mode_init(void);
+extern int sage26_quasar_mode_process(struct ModuleContext *ctx, struct Halo *halos, int ngal);
+extern int sage26_quasar_mode_cleanup(void);
 
 #define RESOLVER "sage26_resolve_mergers_and_disruption"
 #define CLOCK "sage26_initialise_merger_clock"
@@ -58,6 +74,9 @@ extern int sage26_resolve_mergers_and_disruption_cleanup(void);
 struct Body {
   float stellar, hot, bulge, merger_bulge, ics, ics_sum_mt, bh;
   float disk_radius, bulge_radius;
+  float merger_radius; /**< MergerBulgeRadius; 0 takes bulge_radius */
+  float cold, h2, h1, cgm, metals_hot, metals_cgm;
+  int regime;
 };
 
 /* A central of 4 stars, b of them in its merger bulge (disk-dominated for b < 2) */
@@ -97,6 +116,8 @@ struct Body {
 /** One run of the pass: the module's parameters, the satellite's halo and clock, both bodies */
 struct Scenario {
   int bulge_size_on;
+  int sf_prescription;
+  int cgm_recipe_on;
   double threshold_major;
   double sat_mvir;
   float merg_time;
@@ -108,6 +129,7 @@ static struct {
   int count;
   double ratio, dt;
   int disk_dominated;
+  double event_time;
 } events;
 
 static int record_event(struct ModuleContext *ctx, struct Halo *halos, int source_idx,
@@ -118,11 +140,13 @@ static int record_event(struct ModuleContext *ctx, struct Halo *halos, int sourc
   events.ratio = mass_ratio;
   events.dt = source_dt;
   events.disk_dominated = halos[target_idx].galaxy->MergerDiskDominated;
+  events.event_time = halos[target_idx].galaxy->MergerEventTime;
   return 0;
 }
 
-/** Set only the resolver's parameters: ThresholdSatDisruption 1, CGMrecipeOn 0 */
-static void set_parameters(double threshold_major, int bulge_size_on) {
+/** Set only the resolver's parameters: ThresholdSatDisruption 1 */
+static void set_parameters(double threshold_major, int bulge_size_on, int sf_prescription,
+                           int cgm_recipe_on) {
   char value[32];
   reset_config();
   MimicConfig.Hubble_h = HUBBLE_H;
@@ -131,7 +155,10 @@ static void set_parameters(double threshold_major, int bulge_size_on) {
   sage26_test_append_model_parameter("ThresholdSatDisruption", "1.0");
   snprintf(value, sizeof(value), "%d", bulge_size_on);
   sage26_test_append_model_parameter("BulgeSizeOn", value);
-  sage26_test_append_model_parameter("CGMrecipeOn", "0");
+  snprintf(value, sizeof(value), "%d", cgm_recipe_on);
+  sage26_test_append_model_parameter("CGMrecipeOn", value);
+  snprintf(value, sizeof(value), "%d", sf_prescription);
+  sage26_test_append_model_parameter("SFprescription", value);
 }
 
 static void cleanup_resolver(void) {
@@ -160,9 +187,18 @@ static void place(struct Halo *halo, struct GalaxyData *gal, int type, double mv
   gal->BlackHoleMass = body->bh;
   gal->DiskScaleRadius = body->disk_radius;
   gal->BulgeRadius = body->bulge_radius;
-  gal->MergerBulgeRadius = body->bulge_radius;
+  gal->MergerBulgeRadius = body->merger_radius != 0.0f ? body->merger_radius : body->bulge_radius;
+  gal->ColdGas = body->cold;
+  gal->H2gas = body->h2;
+  gal->H1gas = body->h1;
+  gal->CGMgas = body->cgm;
+  gal->MetalsHotGas = body->metals_hot;
+  gal->MetalsCGMgas = body->metals_cgm;
+  gal->Regime = body->regime;
   gal->TimeOfLastMajorMerger = NEVER;
   gal->TimeOfLastMinorMerger = NEVER;
+  gal->MergerEventTime = -1.0;
+  gal->TimeOfLastQuasarBurst = -1.0f;
 }
 
 /**
@@ -174,7 +210,7 @@ static void place(struct Halo *halo, struct GalaxyData *gal, int type, double mv
  */
 static int run_scenario(const struct Scenario *s, struct Halo halos[2],
                         struct GalaxyData galaxies[2], int *rc) {
-  set_parameters(s->threshold_major, s->bulge_size_on);
+  set_parameters(s->threshold_major, s->bulge_size_on, s->sf_prescription, s->cgm_recipe_on);
   test_pre_timestep_add(CLOCK, PROCESSING_MODE_FULL_HALO);
   const int status = sage26_resolve_mergers_and_disruption_init();
   if (status == 0) {
@@ -193,6 +229,7 @@ static int run_scenario(const struct Scenario *s, struct Halo halos[2],
     galaxies[1].SfrBulgeBin3 = 0.5f;
     memset(&events, 0, sizeof(events));
     events.ratio = NAN;
+    events.event_time = NAN;
     *rc = sage26_resolve_mergers_and_disruption_pass(&ctx, halos, 2, record_event, NULL);
   }
   cleanup_resolver();
@@ -334,8 +371,9 @@ int test_merger_split_and_transfer(void) {
                          t->InstabilityBulgeMass == rows[r].inst_bulge &&
                          t->TimeOfLastMajorMerger == rows[r].major &&
                          t->TimeOfLastMinorMerger == rows[r].minor;
-    const int event_ok = events.count == 1 && events.ratio == rows[r].ratio &&
-                         events.dt == SUBSTEP_DT && events.disk_dominated == rows[r].disk_dominated;
+    const int event_ok =
+        events.count == 1 && events.ratio == rows[r].ratio && events.dt == SUBSTEP_DT &&
+        events.disk_dominated == rows[r].disk_dominated && events.event_time == EVENT_TIME;
     const int transfer_ok = t->ICS_accrete == rows[r].ics_accrete &&
                             t->ICS_sum_mt == rows[r].ics_sum_mt && t->BlackHoleMass == 0.1875f &&
                             t->SfrBulgeBin3 == 0.75f && t->BulgeRadius == 0.0f &&
@@ -362,34 +400,97 @@ int test_merger_split_and_transfer(void) {
 }
 
 /**
- * @test    test_mode3_bulge_radii
- * @brief   BulgeSizeOn 3: where the remnant radius goes, by the major/minor split and morphology
+ * @brief SAGE26's calculate_merger_remnant_radius written out in the test from its code
  *
- * The remnant radius is M_tot^2 / (E_init + E_orb + E_rad) with E_init = M1^2 / R1 + M2^2 / R2,
- * E_orb = M1 M2 / (R1 + R2) and E_rad 0 here (no cold gas), each R the progenitor's mass-weighted
- * half-mass radius (1.68 DiskScaleRadius for the disk, BulgeRadius for the bulge). In the major
- * row the target after the addition holds 6 stars, 3 in the bulge at 0.004, so
- * R1 = (3 x 1.68 x 0.01 + 3 x 0.004) / 6 = 0.0104, and the satellite R2 = 0.001:
- * 64 / (36 / 0.0104 + 4 / 0.001 + 12 / 0.0114) = 0.00751688. In the spheroid row
- * R1 = (1 x 1.68 x 0.01 + 4 x 0.004) / 5 = 0.00656, R2 = 1.68 x 0.005 = 0.0084:
- * 36 / (25 / 0.00656 + 1 / 0.0084 + 5 / 0.01496) = 0.00844229. In the disk row the satellite's
- * disk star joins the instability bulge at 0.2 x 0.01 = 0.002 and the merger bulge keeps 0.004, so
- * BulgeRadius is (0.004 + 0.002) / 2. The radii are float stores of double arithmetic (with fma),
- * so they are compared to 1e-6 relative.
+ * Each progenitor's mass is its float StellarMass + ColdGas, widened; its radius the mass-weighted
+ * half-mass radius of its disk (1.68 DiskScaleRadius) and bulge (the stored BulgeRadius) when that
+ * float sum is positive; a non-positive radius takes the other's; the self-binding, orbital and
+ * Covington et al. (2011) radiative energies (C_rad 2.75) give M_tot^2 / E_final, or the
+ * mass-weighted radius for a non-positive E_final.
+ */
+static double sage26_remnant_radius(const struct GalaxyData *g1, const struct GalaxyData *g2) {
+  const double M1 = g1->StellarMass + g1->ColdGas;
+  const double M2 = g2->StellarMass + g2->ColdGas;
+  const double M_tot = M1 + M2;
+  if (M_tot <= 0.0) {
+    return 0.0;
+  }
+  double R1 = 0.0, R2 = 0.0;
+  if (g1->StellarMass + g1->ColdGas > 0) {
+    const double M1_disk = g1->ColdGas + (g1->StellarMass - g1->BulgeMass);
+    const double M1_bulge = g1->BulgeMass;
+    R1 = (M1_disk * (1.68 * g1->DiskScaleRadius) + M1_bulge * g1->BulgeRadius) / M1;
+  }
+  if (g2->StellarMass + g2->ColdGas > 0) {
+    const double M2_disk = g2->ColdGas + (g2->StellarMass - g2->BulgeMass);
+    const double M2_bulge = g2->BulgeMass;
+    R2 = (M2_disk * (1.68 * g2->DiskScaleRadius) + M2_bulge * g2->BulgeRadius) / M2;
+  }
+  if (R1 <= 0.0) {
+    R1 = R2;
+  }
+  if (R2 <= 0.0) {
+    R2 = R1;
+  }
+  if (R1 <= 0.0) {
+    return 0.0;
+  }
+  const double E_init = (M1 * M1) / R1 + (M2 * M2) / R2;
+  const double E_orb = (M1 * M2) / (R1 + R2);
+  const double f_gas = (g1->ColdGas + g2->ColdGas) / M_tot;
+  const double E_final = E_init + E_orb + 2.75 * E_init * f_gas;
+  if (E_final <= 0.0) {
+    return (M1 * R1 + M2 * R2) / M_tot;
+  }
+  return (M_tot * M_tot) / E_final;
+}
+
+/* A central of 4 stars, b of them in its merger bulge, whose stored BulgeRadius 0.003 is stale
+ * against its merger bulge's 0.004 (a get_bulge_radius would set it to 0.004) */
+#define STALE_CENTRAL(b)                                                                           \
+  {.stellar = 4.0f,                                                                                \
+   .hot = 1.0f,                                                                                    \
+   .bulge = (b),                                                                                   \
+   .merger_bulge = (b),                                                                            \
+   .ics = 0.5f,                                                                                    \
+   .ics_sum_mt = 2.0f,                                                                             \
+   .bh = 0.125f,                                                                                   \
+   .disk_radius = 0.01f,                                                                           \
+   .bulge_radius = 0.003f,                                                                         \
+   .merger_radius = 0.004f,                                                                        \
+   .cold = 1.0f}
+
+/**
+ * @test    test_mode3_bulge_radii
+ * @brief   BulgeSizeOn 3: the remnant radius from the two progenitors before they are combined,
+ *          and where it goes, by the major/minor split and morphology
+ *
+ * The expected remnant radius is SAGE26's expression (sage26_remnant_radius) evaluated on the
+ * two progenitors as placed, before the pass runs: the central's own stars, cold gas and stored
+ * BulgeRadius, which is deliberately stale (0.003 against its merger bulge's 0.004), so a
+ * get_bulge_radius before the remnant radius would change it. The major row (4 + 1 cold against
+ * 2) and the spheroid row (a central of 3 bulge stars) keep it in MergerBulgeRadius, and
+ * BulgeRadius follows it (no instability bulge). Formed after the addition and the bulge-radius
+ * synchronisation, from a target already holding the satellite, it would count the satellite
+ * twice and differ here by about 20 per cent (major) and 2 per cent (spheroid). In the disk row the
+ * satellite's disk star joins the instability bulge at 0.2 x 0.01 = 0.002 and the merger bulge
+ * keeps 0.004, so BulgeRadius is (0.004 + 0.002) / 2. The radii are float stores of double
+ * arithmetic, so they are compared to 1e-6 relative.
  */
 int test_mode3_bulge_radii(void) {
   const struct {
     const char *name;
     struct Body central, satellite;
+    int kept; /* the remnant radius is the merger bulge's */
     float major, minor;
-    double merger_radius, inst_radius, bulge_radius;
+    double merger_radius, inst_radius, bulge_radius; /* used where the radius is discarded */
   } rows[] = {
-      {"major merger: the remnant radius is the merger bulge's", CENTRAL(1.0f), BULGE_SAT(2.0f),
-       EVENT_TIME, NEVER, 7.5168808e-3, 0.0, 7.5168808e-3},
+      {"major merger: the remnant radius is the merger bulge's", STALE_CENTRAL(1.0f),
+       BULGE_SAT(2.0f), 1, EVENT_TIME, NEVER, 0.0, 0.0, 0.0},
       {"minor onto a disk-dominated target: the remnant radius is discarded", CENTRAL(1.0f),
-       DISK_SAT(1.0f, 0.25f), NEVER, EVENT_TIME, 4.0e-3, 2.0e-3, 3.0e-3},
-      {"minor onto a spheroid-dominated target: the remnant radius is kept", CENTRAL(3.0f),
-       DISK_SAT(1.0f, 0.25f), NEVER, EVENT_TIME, 8.4422861e-3, 0.0, 8.4422861e-3},
+       DISK_SAT(1.0f, 0.25f), 0, NEVER, EVENT_TIME, 4.0e-3, 2.0e-3, 3.0e-3},
+      {"minor onto a spheroid-dominated target: the remnant radius is kept", STALE_CENTRAL(3.0f),
+       DISK_SAT(1.0f, 0.25f), 1, NEVER, EVENT_TIME, 0.0, 0.0, 0.0},
   };
   int ok = 1;
   init_memory_system(0);
@@ -399,29 +500,322 @@ int test_mode3_bulge_radii(void) {
                                .merg_time = 0.25f,
                                .central = rows[r].central,
                                .satellite = rows[r].satellite};
+    /* The progenitors as the merger finds them, for the expected remnant radius */
+    struct Halo progenitor_halos[2];
+    struct GalaxyData progenitors[2];
+    place(&progenitor_halos[0], &progenitors[0], 0, 100.0, 0.0f, &rows[r].central);
+    place(&progenitor_halos[1], &progenitors[1], 1, 0.0, 0.25f, &rows[r].satellite);
+    const double remnant = sage26_remnant_radius(&progenitors[0], &progenitors[1]);
+    const double want_merger = rows[r].kept ? remnant : rows[r].merger_radius;
+    const double want_inst = rows[r].kept ? 0.0 : rows[r].inst_radius;
+    const double want_bulge = rows[r].kept ? remnant : rows[r].bulge_radius;
+
     struct Halo halos[2];
     struct GalaxyData gal[2];
     int rc = -1;
     TEST_ASSERT(run_scenario(&s, halos, gal, &rc) == 0, "init must accept BulgeSizeOn 3");
     const struct GalaxyData *t = &gal[0];
-    const int row_ok =
-        rc == 0 && events.count == 1 && t->TimeOfLastMajorMerger == rows[r].major &&
-        t->TimeOfLastMinorMerger == rows[r].minor &&
-        fabs(t->MergerBulgeRadius - rows[r].merger_radius) <= 1e-6 * rows[r].merger_radius &&
-        fabs(t->InstabilityBulgeRadius - rows[r].inst_radius) <= 1e-6 * rows[r].inst_radius &&
-        fabs(t->BulgeRadius - rows[r].bulge_radius) <= 1e-6 * rows[r].bulge_radius;
+    const int row_ok = rc == 0 && events.count == 1 && t->TimeOfLastMajorMerger == rows[r].major &&
+                       t->TimeOfLastMinorMerger == rows[r].minor && remnant > 0.0 &&
+                       fabs(t->MergerBulgeRadius - want_merger) <= 1e-6 * want_merger &&
+                       fabs(t->InstabilityBulgeRadius - want_inst) <= 1e-6 * want_inst &&
+                       fabs(t->BulgeRadius - want_bulge) <= 1e-6 * want_bulge;
     if (!row_ok) {
       fprintf(stderr,
-              "  row '%s': rc %d, major %.9g minor %.9g; radii merger %.9g instability %.9g "
-              "bulge %.9g\n",
+              "  row '%s': rc %d, major %.9g minor %.9g; radii merger %.9g (want %.9g) instability "
+              "%.9g (want %.9g) bulge %.9g (want %.9g)\n",
               rows[r].name, rc, (double)t->TimeOfLastMajorMerger, (double)t->TimeOfLastMinorMerger,
-              (double)t->MergerBulgeRadius, (double)t->InstabilityBulgeRadius,
-              (double)t->BulgeRadius);
+              (double)t->MergerBulgeRadius, want_merger, (double)t->InstabilityBulgeRadius,
+              want_inst, (double)t->BulgeRadius, want_bulge);
       ok = 0;
     }
   }
   check_memory_leaks();
   TEST_ASSERT(ok, "each BulgeSizeOn 3 merger must leave the tabulated bulge radii");
+  return TEST_PASS;
+}
+
+/**
+ * @brief SAGE26's clamp_phases_to_hydrogen written in the test: H2gas capped at the float
+ *        hydrogen bound, then H1gas at the float remainder the capped H2gas leaves, floored at 0
+ */
+static void clamp_expected(const float bound, const float h2, const float h1, float *want_h2,
+                           float *want_h1) {
+  *want_h2 = h2 > bound ? bound : h2;
+  const float remainder = bound - *want_h2;
+  *want_h1 = h1 > remainder ? (remainder > 0.0f ? remainder : 0.0f) : h1;
+}
+
+/**
+ * @test    test_merger_hydrogen_phases
+ * @brief   A merger adds the satellite's H2gas and H1gas to the target's; under SFprescription 1
+ *          the sums are then fitted into the hydrogen of the merged cold gas
+ *
+ * The bound is the float 0.74 of the merged float cold gas. Row one fits (H2gas 1 + 0.5,
+ * H1gas 1.5 + 0.5 within 0.74 x 6), so both sums are kept exactly: omitting either addition
+ * fails it. Row two trims H1gas to what H2gas leaves of 0.74 x 2; row three caps H2gas at
+ * 0.74 x 1.5 and leaves H1gas nothing. Under SFprescription 0 the sums are kept even above the
+ * bound. Every clamped row's H2gas + H1gas is at most the bound.
+ */
+int test_merger_hydrogen_phases(void) {
+  const struct {
+    const char *name;
+    int sf_prescription;
+    float t_cold, t_h2, t_h1, s_cold, s_h2, s_h1;
+  } rows[] = {
+      {"both sums fit: added exactly", 1, 4.0f, 1.0f, 1.5f, 2.0f, 0.5f, 0.5f},
+      {"H1gas trimmed to what H2gas leaves", 1, 1.0f, 0.5f, 0.25f, 1.0f, 0.5f, 0.5f},
+      {"H2gas capped at the bound, H1gas left nothing", 1, 1.0f, 0.75f, 0.0f, 0.5f, 0.5f, 0.25f},
+      {"SFprescription 0: the sums kept above the bound", 0, 1.0f, 0.75f, 0.75f, 0.5f, 0.5f, 0.5f},
+  };
+  int ok = 1;
+  init_memory_system(0);
+  for (size_t r = 0; r < sizeof(rows) / sizeof(rows[0]); r++) {
+    struct Scenario s = {.sf_prescription = rows[r].sf_prescription,
+                         .threshold_major = 0.3,
+                         .merg_time = 0.25f,
+                         .central = CENTRAL(1.0f),
+                         .satellite = DISK_SAT(1.0f, 0.25f)};
+    s.central.cold = rows[r].t_cold;
+    s.central.h2 = rows[r].t_h2;
+    s.central.h1 = rows[r].t_h1;
+    s.satellite.cold = rows[r].s_cold;
+    s.satellite.h2 = rows[r].s_h2;
+    s.satellite.h1 = rows[r].s_h1;
+    const float cold = rows[r].t_cold + rows[r].s_cold;
+    const float bound = (float)(cold * 0.74);
+    float want_h2 = rows[r].t_h2 + rows[r].s_h2;
+    float want_h1 = rows[r].t_h1 + rows[r].s_h1;
+    if (rows[r].sf_prescription == 1) {
+      clamp_expected(bound, rows[r].t_h2 + rows[r].s_h2, rows[r].t_h1 + rows[r].s_h1, &want_h2,
+                     &want_h1);
+    }
+
+    struct Halo halos[2];
+    struct GalaxyData gal[2];
+    int rc = -1;
+    TEST_ASSERT(run_scenario(&s, halos, gal, &rc) == 0, "init must accept the fixture");
+    const struct GalaxyData *t = &gal[0];
+    const int fits =
+        rows[r].sf_prescription == 0 || (double)t->H2gas + (double)t->H1gas <= (double)bound;
+    const int row_ok = rc == 0 && events.count == 1 && t->ColdGas == cold && t->H2gas == want_h2 &&
+                       t->H1gas == want_h1 && fits;
+    if (!row_ok) {
+      fprintf(stderr,
+              "  row '%s': rc %d, ColdGas %.9g, bound %.9g; H2gas %.9g (want %.9g), H1gas %.9g "
+              "(want %.9g)\n",
+              rows[r].name, rc, (double)t->ColdGas, (double)bound, (double)t->H2gas,
+              (double)want_h2, (double)t->H1gas, (double)want_h1);
+      ok = 0;
+    }
+  }
+  check_memory_leaks();
+  TEST_ASSERT(ok, "each merger must add both phases and fit them as tabulated");
+  return TEST_PASS;
+}
+
+/**
+ * @test    test_merger_hot_gas_routing
+ * @brief   With CGMrecipeOn 1 the satellite's HotGas and CGMgas, with their metals, go to the
+ *          target's CGM pair when its Regime is 0 and to its hot pair otherwise; with CGMrecipeOn
+ *          0 hot goes to hot and CGM to CGM whatever the Regime
+ *
+ * The target holds hot 1 / 0.125 and CGM 0.25 / 0.03125, the satellite hot 0.5 / 0.0625 and
+ * CGM 0.125 / 0.015625, all exact in float, so its hot-phase gas sums to 0.625 / 0.078125. Hot to
+ * hot routing fails the Regime 0 row with CGMrecipeOn 1.
+ */
+int test_merger_hot_gas_routing(void) {
+  const struct {
+    const char *name;
+    int cgm_recipe_on, regime;
+    float hot, metals_hot, cgm, metals_cgm;
+  } rows[] = {
+      {"CGMrecipeOn 1, target Regime 0: all to its CGM", 1, 0, 1.0f, 0.125f, 0.875f, 0.109375f},
+      {"CGMrecipeOn 1, target Regime 1: all to its hot gas", 1, 1, 1.625f, 0.203125f, 0.25f,
+       0.03125f},
+      {"CGMrecipeOn 0, Regime 0: hot to hot, CGM to CGM", 0, 0, 1.5f, 0.1875f, 0.375f, 0.046875f},
+      {"CGMrecipeOn 0, Regime 1: hot to hot, CGM to CGM", 0, 1, 1.5f, 0.1875f, 0.375f, 0.046875f},
+  };
+  int ok = 1;
+  init_memory_system(0);
+  for (size_t r = 0; r < sizeof(rows) / sizeof(rows[0]); r++) {
+    struct Scenario s = {.cgm_recipe_on = rows[r].cgm_recipe_on,
+                         .threshold_major = 0.3,
+                         .merg_time = 0.25f,
+                         .central = CENTRAL(1.0f),
+                         .satellite = DISK_SAT(1.0f, 0.25f)};
+    s.central.metals_hot = 0.125f;
+    s.central.cgm = 0.25f;
+    s.central.metals_cgm = 0.03125f;
+    s.central.regime = rows[r].regime;
+    s.satellite.metals_hot = 0.0625f;
+    s.satellite.cgm = 0.125f;
+    s.satellite.metals_cgm = 0.015625f;
+    s.satellite.regime = 1 - rows[r].regime;
+
+    struct Halo halos[2];
+    struct GalaxyData gal[2];
+    int rc = -1;
+    TEST_ASSERT(run_scenario(&s, halos, gal, &rc) == 0, "init must accept CGMrecipeOn 0 and 1");
+    const struct GalaxyData *t = &gal[0];
+    const int row_ok = rc == 0 && events.count == 1 && t->HotGas == rows[r].hot &&
+                       t->MetalsHotGas == rows[r].metals_hot && t->CGMgas == rows[r].cgm &&
+                       t->MetalsCGMgas == rows[r].metals_cgm;
+    if (!row_ok) {
+      fprintf(stderr,
+              "  row '%s': rc %d; hot %.9g / %.9g (want %.9g / %.9g), CGM %.9g / %.9g (want "
+              "%.9g / %.9g)\n",
+              rows[r].name, rc, (double)t->HotGas, (double)t->MetalsHotGas, (double)rows[r].hot,
+              (double)rows[r].metals_hot, (double)t->CGMgas, (double)t->MetalsCGMgas,
+              (double)rows[r].cgm, (double)rows[r].metals_cgm);
+      ok = 0;
+    }
+  }
+  check_memory_leaks();
+  TEST_ASSERT(ok, "each merger must route the satellite's hot-phase gas as tabulated");
+  return TEST_PASS;
+}
+
+/**
+ * @test    test_sf_prescription_refusals
+ * @brief   The resolver's init() refuses a missing SFprescription and any value but 0 or 1, with an
+ *          error naming the parameter, and accepts 0 and 1
+ *
+ * SFprescription selects the hydrogen clamp of the merger's addition; it is required, with no
+ * default, like every package parameter. Each row starts from the resolver's own parameters
+ * (set_parameters, which appends SFprescription last) and changes only that key.
+ */
+int test_sf_prescription_refusals(void) {
+  const struct {
+    const char *value; /* NULL removes the key */
+    int accepted;
+  } rows[] = {{NULL, 0}, {"2", 0}, {"-1", 0}, {"7", 0}, {"0", 1}, {"1", 1}};
+  int ok = 1;
+  init_memory_system(0);
+  for (size_t r = 0; r < sizeof(rows) / sizeof(rows[0]); r++) {
+    set_parameters(0.3, 0, 0, 0);
+    const int last = MimicConfig.NumModelParams - 1;
+    TEST_ASSERT(strcmp(MimicConfig.ModelParams[last].param_name, "SFprescription") == 0,
+                "set_parameters appends SFprescription last");
+    if (rows[r].value == NULL) {
+      MimicConfig.NumModelParams = last;
+    } else {
+      snprintf(MimicConfig.ModelParams[last].value, MAX_STRING_LEN, "%s", rows[r].value);
+    }
+    test_pre_timestep_add(CLOCK, PROCESSING_MODE_FULL_HALO);
+
+    FILE *capture = tmpfile();
+    FILE *old_out = capture != NULL ? set_log_output(capture) : NULL;
+    const int status = sage26_resolve_mergers_and_disruption_init();
+    const char *log = "";
+    if (capture != NULL) {
+      set_log_output(old_out);
+      log = read_captured_log(capture);
+    }
+    const int row_ok =
+        rows[r].accepted ? status == 0 : (status != 0 && strstr(log, "SFprescription") != NULL);
+    if (!row_ok) {
+      fprintf(stderr, "  SFprescription %s: init status %d, log '%s'\n",
+              rows[r].value != NULL ? rows[r].value : "(missing)", status, log);
+      ok = 0;
+    }
+    if (capture != NULL) {
+      fclose(capture);
+    }
+    cleanup_resolver();
+  }
+  check_memory_leaks();
+  TEST_ASSERT(ok, "init must refuse a missing or unsupported SFprescription and accept 0 and 1");
+  return TEST_PASS;
+}
+
+/** The sink of the chain test: record the event, then run the quasar consumer on its target */
+static int dispatch_to_quasar(struct ModuleContext *ctx, struct Halo *halos, int source_idx,
+                              int target_idx, double mass_ratio, double source_dt) {
+  (void)record_event(ctx, halos, source_idx, target_idx, mass_ratio, source_dt);
+  struct ModuleEvent event = {.producer_module_id = MODULE_ID_SAGE26_RESOLVE_MERGERS_AND_DISRUPTION,
+                              .event_id = SAGE26_RESOLVE_MERGERS_AND_DISRUPTION_EVENT_MERGER,
+                              .source_index = source_idx,
+                              .target_index = target_idx,
+                              .value0 = mass_ratio,
+                              .value1 = source_dt};
+  struct ModuleContext event_ctx = *ctx;
+  event_ctx.active_event = &event;
+  return sage26_quasar_mode_process(&event_ctx, &halos[target_idx], 1);
+}
+
+/**
+ * @test    test_merger_event_time_quasar_chain
+ * @brief   The merger's event time reaches the quasar consumer through MergerEventTime, and its
+ *          growth stores the float of it in TimeOfLastQuasarBurst
+ *
+ * Age[current] 13.8, substep 2 of 4; the target's dT is 0.37 and the merging satellite's 0.29
+ * (its clock 0.05 expires at this substep's 0.0725 decrement). SAGE26's event time is
+ * fma(-2.5, 0.29 / 4, 13.8 + 0.29), written out here. When the event is emitted the target's
+ * MergerEventTime must equal it and the pass's own event time bit for bit, and the quasar
+ * consumer, run on the target by the sink as module_emit_event runs it, must store its float. The
+ * floats of the time with the target's dT and with the neighbouring substeps are asserted to
+ * differ, so a wrong dT or substep fails the bit comparison.
+ */
+int test_merger_event_time_quasar_chain(void) {
+  const double age_current = 13.8, target_dt = 0.37, satellite_dt = 0.29;
+  const int step = 2, num_substeps = 4;
+  const double want_time =
+      fma(-((double)step + 0.5), satellite_dt / num_substeps, age_current + satellite_dt);
+  const float want_burst = (float)want_time;
+  const float wrong[] = {
+      (float)fma(-((double)step + 0.5), target_dt / num_substeps, age_current + target_dt),
+      (float)fma(-((double)step - 0.5), satellite_dt / num_substeps, age_current + satellite_dt),
+      (float)fma(-((double)step + 1.5), satellite_dt / num_substeps, age_current + satellite_dt)};
+  for (size_t k = 0; k < sizeof(wrong) / sizeof(wrong[0]); k++) {
+    TEST_ASSERT(wrong[k] != want_burst, "a wrong dT or substep gives another float");
+  }
+
+  init_memory_system(0);
+  set_parameters(0.3, 0, 0, 0);
+  sage26_test_append_model_parameter("BlackHoleGrowthRate", "0.01");
+  sage26_test_append_model_parameter("QuasarModeEfficiency", "0.001");
+  sage26_test_append_model_parameter("AGNrecipe", "2");
+  test_pre_timestep_add(CLOCK, PROCESSING_MODE_FULL_HALO);
+  TEST_ASSERT(sage26_resolve_mergers_and_disruption_init() == 0, "the resolver must initialise");
+  TEST_ASSERT(sage26_quasar_mode_init() == 0, "the quasar consumer must initialise");
+
+  struct Halo halos[2];
+  struct GalaxyData gal[2];
+  const struct Body central = CENTRAL(1.0f), satellite = DISK_SAT(1.0f, 0.25f);
+  place(&halos[0], &gal[0], 0, 100.0, 0.0f, &central);
+  place(&halos[1], &gal[1], 1, 0.0, 0.05f, &satellite);
+  gal[0].ColdGas = 2.0f;
+  halos[0].Vvir = 300.0;
+  halos[0].dT = target_dt;
+  halos[1].dT = satellite_dt;
+
+  struct ModuleContext ctx;
+  memset(&ctx, 0, sizeof(ctx));
+  ctx.time = age_current;
+  ctx.num_substeps = num_substeps;
+  ctx.substep_number = step;
+  ctx.params = &MimicConfig;
+  ctx.central_galaxy = &halos[0];
+  memset(&events, 0, sizeof(events));
+  events.event_time = NAN;
+  struct MimicSagePassRecord records[2];
+  const float bh_before = gal[0].BlackHoleMass;
+  const int rc =
+      sage26_resolve_mergers_and_disruption_pass(&ctx, halos, 2, dispatch_to_quasar, records);
+
+  sage26_quasar_mode_cleanup();
+  cleanup_resolver();
+  check_memory_leaks();
+
+  TEST_ASSERT(rc == 0 && events.count == 1 && records[1].action == 1, "the satellite merges");
+  TEST_ASSERT(memcmp(&events.event_time, &records[1].event_time, sizeof(double)) == 0,
+              "the target's MergerEventTime at the emission is the pass's event time, bit for bit");
+  TEST_ASSERT(memcmp(&events.event_time, &want_time, sizeof(double)) == 0,
+              "the event time is SAGE26's, from the satellite's dT, bit for bit");
+  TEST_ASSERT(gal[0].BlackHoleMass > bh_before, "the quasar consumer accretes");
+  TEST_ASSERT(memcmp(&gal[0].TimeOfLastQuasarBurst, &want_burst, sizeof(float)) == 0,
+              "TimeOfLastQuasarBurst is the float of the merger's event time, bit for bit");
   return TEST_PASS;
 }
 
@@ -437,6 +831,10 @@ int main(void) {
   TEST_RUN(test_pass_selection);
   TEST_RUN(test_merger_split_and_transfer);
   TEST_RUN(test_mode3_bulge_radii);
+  TEST_RUN(test_merger_hydrogen_phases);
+  TEST_RUN(test_merger_hot_gas_routing);
+  TEST_RUN(test_sf_prescription_refusals);
+  TEST_RUN(test_merger_event_time_quasar_chain);
 
   TEST_SUMMARY();
   return TEST_RESULT();

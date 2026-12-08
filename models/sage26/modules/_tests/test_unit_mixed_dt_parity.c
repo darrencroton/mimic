@@ -126,6 +126,8 @@ static int init_resolver(const char *threshold_sat_disruption) {
   set_test_model_parameters();
   set_param("ThresholdSatDisruption", threshold_sat_disruption);
   add_test_cgm_recipe_parameter(); /* CGMrecipeOn: 0, required */
+  /* SFprescription: 0, required */
+  add_test_sf_prescription_parameters(SAGE26_TEST_KEY_SF_PRESCRIPTION);
   test_pre_timestep_add("sage26_initialise_merger_clock", PROCESSING_MODE_FULL_HALO);
   return sage26_resolve_mergers_and_disruption_init();
 }

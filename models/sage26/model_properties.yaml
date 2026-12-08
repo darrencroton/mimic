@@ -474,6 +474,18 @@ galaxy_properties:
     output_convert: MimicConfig.UnitTime_in_Megayears
     range: [-978029.0, 14000.0]  # never merged (-1 x 978028.53 Myr) to a lookback beyond the age of the universe
 
+  - name: TimeOfLastQuasarBurst
+    type: float
+    units: Myr/h
+    description: Lookback time of the galaxy's last quasar-mode black-hole accretion (a positive accretion in grow_black_hole), as SAGE26 writes it; -1 times the unit factor if it never had one
+    notes: A lookback time in code units, set inside the black-hole growth (shared/sage_agn_physics.h) whenever the quasar-mode accretion is positive, to the lookback time at the middle of the growth's substep computed with the interval of the row its chain uses (the unstable galaxy's own for a disk instability, the merging satellite's for a merger and for the burst's post-merger instability recheck); written by sage26_quasar_mode in both of its channels and by sage26_starburst_feedback's recheck. Never reset, and not transferred by a merger or a disruption. The output multiplies it by UnitTime_in_Megayears, -1 included, as SAGE26's writer does, so a galaxy that never had a quasar burst is written as -1 times that factor (-978028.5 for Millennium units); that is why -1 is the init_value and not a sentinel, which would skip the conversion.
+    output: true
+    init_source: default
+    init_value: -1.0
+    output_source: galaxy_property
+    output_convert: MimicConfig.UnitTime_in_Megayears
+    range: [-978029.0, 14000.0]  # never had one (-1 x 978028.53 Myr) to a lookback beyond the age of the universe
+
   # =============================================================================
   # DISK INSTABILITY & MERGER TRIGGERS
   # =============================================================================
@@ -500,6 +512,16 @@ galaxy_properties:
     init_value: 0
     init_repeat: true  # Reset each snapshot; rewritten before every merger event
     range: [0, 1]
+
+  - name: MergerEventTime
+    type: double
+    units: Internal
+    description: The merger event's time on the merger target, a lookback time (code time units), -1 where no merger has been resolved onto it this snapshot
+    notes: Transport field of the merger event, whose payload holds only the ratio and the satellite's dt. sage26_resolve_mergers_and_disruption writes the merger pass's event time (the lookback time at the middle of the substep, from the merging satellite's interval) on the target immediately before each merger event, and both consumers read it from the target and pass it to the black-hole growth, which records it in TimeOfLastQuasarBurst; sage26_quasar_mode's merger growth directly, sage26_starburst_feedback's through the burst's post-merger instability recheck. Each consumer refuses an event whose target holds a negative or non-finite value. Each merger rewrites it before its event, so a stale value is never read; reset at each snapshot's inheritance (init_repeat). Not written to the output.
+    output: false
+    init_source: default
+    init_value: -1.0
+    init_repeat: true  # Reset each snapshot; rewritten before every merger event
 
   # =============================================================================
   # SAGE26 OUTPUT CONTRACT
@@ -561,7 +583,7 @@ galaxy_properties:
     type: float
     units: 1e10 Msun/h
     description: Gas mass in the circumgalactic medium (CGM), the hot-phase reservoir of CGM-regime halos
-    notes: Filled only with CGMrecipeOn 1 (the run files' value); with CGMrecipeOn 0 nothing adds to it and it stays 0. The central's migration in sage26_prepare_infall_budget, infall, stripping, reincorporation, the supernova commits (ordinary, burst and feedback-free-burst), the quasar wind and disruption deposit into or take from it by Regime, and sage26_regime_aware_cooling cools it, with no radio-mode accretion from it. A merger in sage26_resolve_mergers_and_disruption moves the satellite's CGMgas and MetalsCGMgas to the target whatever either galaxy's Regime
+    notes: Filled only with CGMrecipeOn 1 (the run files' value); with CGMrecipeOn 0 nothing adds to it and it stays 0. The central's migration in sage26_prepare_infall_budget, infall, stripping, reincorporation, the supernova commits (ordinary, burst and feedback-free-burst), the quasar wind and disruption deposit into or take from it by Regime, and sage26_regime_aware_cooling cools it, with no radio-mode accretion from it. A merger in sage26_resolve_mergers_and_disruption sends the satellite's HotGas and CGMgas, with their metals, to the target's CGMgas and MetalsCGMgas when the target's Regime is 0, and to its hot pair otherwise; with CGMrecipeOn 0 it adds CGM to CGM, both 0
     output: true
     init_source: default
     init_value: 0.0
@@ -664,7 +686,7 @@ galaxy_properties:
     type: float
     units: 1e10 Msun/h
     description: Mass of molecular hydrogen (H2) in the cold gas reservoir
-    notes: With SFprescription 1 (BR06 with radial integration, the run files' value) sage26_calculate_star_formation writes it on every disk star-formation call from the Blitz & Rosolowsky (2006) molecular fraction, 0 where the galaxy's Vvir or scale radius is not positive, capped at ColdGas * 0.74; each later step that removes cold gas (the star-formation commit, the reheating, black-hole accretion and every burst's hydrogen refresh) caps it again at the hydrogen of the cold gas it leaves, and only a quasar wind can leave it briefly above that bound until the burst that follows. On the feedback-free-burst path (EnhancedStarFormationOn 1 and FFBRegime 1) sage26_ffb_star_formation sets it to 0; with SFprescription 0 nothing else writes it. Inherited between snapshots, as in SAGE26.
+    notes: With SFprescription 1 (BR06 with radial integration, the run files' value) sage26_calculate_star_formation writes it on every disk star-formation call from the Blitz & Rosolowsky (2006) molecular fraction, 0 where the galaxy's Vvir or scale radius is not positive, capped at ColdGas * 0.74; each later step that removes cold gas (the star-formation commit, the reheating, black-hole accretion and every burst's hydrogen refresh) caps it again at the hydrogen of the cold gas it leaves, and only a quasar wind can leave it briefly above that bound until the burst that follows. A merger adds the satellite's to the target's and, under SFprescription 1, caps the sum at the hydrogen of the merged cold gas. On the feedback-free-burst path (EnhancedStarFormationOn 1 and FFBRegime 1) sage26_ffb_star_formation sets it to 0; with SFprescription 0 nothing else writes it. Inherited between snapshots, as in SAGE26.
     output: true
     init_source: default
     init_value: 0.0
@@ -674,7 +696,7 @@ galaxy_properties:
     type: float
     units: 1e10 Msun/h
     description: Mass of atomic hydrogen (HI) in the cold gas reservoir
-    notes: sage26_calculate_star_formation writes it on every disk star-formation call from the cold gas before that substep's star formation, as (ColdGas * 0.74 - H2gas, floored at 0) * (1 - f_ion), f_ion the ionised fraction of an exponential disk below 0.5 Msun/pc^2; on the feedback-free-burst path sage26_ffb_star_formation writes it the same way (shared/sage_hi_physics.h) after zeroing H2gas. Under SFprescription 1 (the run files' value) the star-formation commit and the reheating cap it at what is left, after H2gas, of the hydrogen of the cold gas each leaves (H2gas is capped at that hydrogen first, so the two together fit within it), black-hole accretion caps it at that hydrogen alone, and every burst overwrites it with ColdGas * 0.74 - H2gas (floored at 0, no ionisation correction). Under SFprescription 0 it is not resynchronised after the star formation and feedback that follow (SAGE26's behaviour), so it can exceed the hydrogen left in ColdGas; inherited between snapshots, as in SAGE26.
+    notes: sage26_calculate_star_formation writes it on every disk star-formation call from the cold gas before that substep's star formation, as (ColdGas * 0.74 - H2gas, floored at 0) * (1 - f_ion), f_ion the ionised fraction of an exponential disk below 0.5 Msun/pc^2; on the feedback-free-burst path sage26_ffb_star_formation writes it the same way (shared/sage_hi_physics.h) after zeroing H2gas. A merger adds the satellite's to the target's. Under SFprescription 1 (the run files' value) the merger's addition, the star-formation commit, the reheating and black-hole accretion each cap it at what is left, after H2gas, of the hydrogen of the cold gas they leave (H2gas is capped at that hydrogen first, so the two together fit within it), and every burst overwrites it with ColdGas * 0.74 - H2gas (floored at 0, no ionisation correction). Under SFprescription 0 it is not resynchronised after the star formation and feedback that follow (SAGE26's behaviour), so it can exceed the hydrogen left in ColdGas; inherited between snapshots, as in SAGE26.
     output: true
     init_source: default
     init_value: 0.0
@@ -1321,7 +1343,7 @@ galaxy_properties:
     type: float
     units: Mpc/h
     description: Half-mass radius of the merger-built (classical) bulge, 0 for a galaxy with no bulge mass
-    notes: With BulgeSizeOn 3 (SAGE26's default and the run files' value) a major merger, and a minor merger onto a target that was spheroid-dominated before the addition, store the energy-conservation remnant radius of the post-burst target and the satellite (sage26_resolve_mergers_and_disruption through shared/sage_merger_physics.h). get_bulge_radius (shared/sage_bulge_size_physics.h) zeroes it when MergerBulgeMass is exactly 0 and gives a positive MergerBulgeMass with a non-positive radius the Shen et al. (2003) fallback. With BulgeSizeOn 0 every get_bulge_radius zeroes it
+    notes: With BulgeSizeOn 3 (SAGE26's default and the run files' value) a major merger, and a minor merger onto a target that was spheroid-dominated before the addition, store the energy-conservation remnant radius of the two progenitors before the addition, from the target's stored BulgeRadius and DiskScaleRadius and the satellite's (sage26_resolve_mergers_and_disruption through shared/sage_merger_physics.h). get_bulge_radius (shared/sage_bulge_size_physics.h) zeroes it when MergerBulgeMass is exactly 0 and gives a positive MergerBulgeMass with a non-positive radius the Shen et al. (2003) fallback. With BulgeSizeOn 0 every get_bulge_radius zeroes it
     output: true
     init_source: default
     init_value: 0.0
