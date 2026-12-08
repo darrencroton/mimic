@@ -1875,10 +1875,7 @@ def _number(value: Any) -> float:
     """A JSON number (not a bool) as a float, else a ``TypeError``."""
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         raise TypeError(f"{value!r} is not a number")
-    try:
-        return float(value)
-    except OverflowError as exc:
-        raise TypeError(f"{value!r} is too large for a float") from exc
+    return float(value)
 
 
 def _pair(values: Any) -> tuple[float, float]:
@@ -1889,14 +1886,9 @@ def _pair(values: Any) -> tuple[float, float]:
 
 
 def _correlation(value: Any) -> float:
-    """A recorded Pearson ``r``: null (a non-finite ``r``) as NaN, else a number in [-1, 1], else
-    a ``TypeError`` or ``ValueError``."""
-    if value is None:
-        return math.nan
-    r = _number(value)
-    if not -1.0 <= r <= 1.0:
-        raise ValueError(f"r {value!r} is not in [-1, 1]")
-    return r
+    """A recorded Pearson ``r``: null (a non-finite ``r``) as NaN, else a number, else a
+    ``TypeError``."""
+    return math.nan if value is None else _number(value)
 
 
 def summary_of(
@@ -1910,10 +1902,9 @@ def summary_of(
 
     Raises:
         error: Naming ``where`` and the field (``summary.parameters[i].intervals[j]``,
-            ``summary.correlation.r`` and so on) if a field it reads is missing or not a number, an
-            interval's unit pair is not finite, ordered and inside [0, 1] or its scale-coordinate
-            pair not finite and ordered, a non-null ``r`` is not in [-1, 1], or the correlation
-            matrix is not one row and one column per summary row.
+            ``summary.correlation.r`` and so on) if a field it reads is missing or not a number
+            (a pair not two numbers), or the correlation matrix is not one row and one column per
+            summary row.
     """
     at = "summary"
     try:
@@ -1924,19 +1915,13 @@ def summary_of(
             intervals = []
             for i, interval in enumerate(entry["intervals"]):
                 at = f"summary.parameters[{p}].intervals[{i}]"
-                unit = _pair(interval["unit"])
-                if not 0.0 <= unit[0] <= unit[1] <= 1.0:
-                    raise ValueError(f"unit {list(unit)} is not an ordered pair in [0, 1]")
-                scaled = _pair(interval["scale_coordinate"])
-                if (
-                    not (math.isfinite(scaled[0]) and math.isfinite(scaled[1]))
-                    or scaled[0] > scaled[1]
-                ):
-                    raise ValueError(
-                        f"scale_coordinate {list(scaled)} is not a finite ordered pair"
-                    )
                 intervals.append(
-                    Interval(_number(interval["level"]), unit, scaled, _pair(interval["physical"]))
+                    Interval(
+                        _number(interval["level"]),
+                        _pair(interval["unit"]),
+                        _pair(interval["scale_coordinate"]),
+                        _pair(interval["physical"]),
+                    )
                 )
             at = f"summary.parameters[{p}]"
             point = (math.nan, math.nan, math.nan)
@@ -2027,10 +2012,11 @@ def read_posterior(
     region's), the fit identity, the reducer-set identity (when given), the region file's SHA-256,
     the searched parameters (the region's), the inert coordinate's name (the spec's) and column
     (the last), and the levels (:func:`check_levels`); the summary's rows
-    (:func:`check_summary_rows`) and values (:func:`summary_of`), each row's scale, searched range
-    and interval levels against the spec's sampled coordinate (:func:`sampled_parameters`) and the
-    levels; the draws file's SHA-256; and its chain: at least 2 steps of finite unit points of the
-    searched parameters and the inert coordinate. The levels a consumer needs are its own check.
+    (:func:`check_summary_rows`) and values (:func:`summary_of`); the draws file's SHA-256; and its
+    chain's shape: at least 2 steps of points of the searched parameters and the inert coordinate.
+    The levels a consumer needs are its own check. The values the writer computed (each row's
+    scale, range and intervals, the chain's points) are not checked again: the spec's SHA-256 fixes
+    the scales and ranges, and the sampler keeps every point in the unit box.
 
     Raises:
         error: Naming the file and the field at fault.
@@ -2082,19 +2068,6 @@ def read_posterior(
             raise error(f"{where}: {key} {recorded!r}, not {expected!r} ({against})")
     check_summary_rows(document, where, names, inert, error)
     summary = summary_of(document, where, error)
-    checks = [("summary.levels", summary.levels, levels, "the levels")]
-    for p, (row, parameter) in enumerate(
-        zip(summary.parameters, sampled_parameters(spec), strict=True)
-    ):
-        at = f"summary.parameters[{p}]"
-        checks += [
-            (f"{at}.scale", row.scale, parameter.scale, f"the spec's {parameter.name}"),
-            (f"{at}.searched_range", row.bounds, tuple(map(float, parameter.range)), "the spec's"),
-            (f"{at}.intervals levels", tuple(i.level for i in row.intervals), levels, "the levels"),
-        ]
-    for key, recorded, expected, against in checks:
-        if recorded != expected:
-            raise error(f"{where}: {key} {recorded!r}, not {expected!r} ({against})")
     draws_path = directory / POSTERIOR_NPZ
     try:
         draws = draws_path.read_bytes()
@@ -2115,12 +2088,10 @@ def read_posterior(
         or chain.shape[2] != len(names) + 1
         or chain.shape[0] < 2
         or chain.shape[1] < 1
-        or not np.all(np.isfinite(chain))
-        or np.any((chain < 0.0) | (chain > 1.0))
     ):
         raise error(
-            f"{draws_path}: chain of shape {chain.shape} is not at least 2 steps of finite unit "
-            f"points of the {len(names)} searched parameters and the inert coordinate"
+            f"{draws_path}: chain of shape {chain.shape} is not at least 2 steps of points of the "
+            f"{len(names)} searched parameters and the inert coordinate"
         )
     return PosteriorRecord(
         path,

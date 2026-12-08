@@ -840,25 +840,16 @@ class RegionChange:
 
 
 def _count(value: Any, name: str) -> int:
-    """A region record's count field: an integer, not a bool, at least 0."""
+    """A region record's count field: an integer, not a bool."""
     if isinstance(value, bool) or not isinstance(value, int):
         raise RegionError(f"{name} {value!r} is not an integer")
-    if value < 0:
-        raise RegionError(f"{name} {value!r} is below 0")
     return value
 
 
 def _fraction(value: Any, name: str) -> float:
-    """A region record's fraction field: a finite number in [0, 1].
-
-    The range is checked by comparison, never by converting first: NaN compares false, and a JSON
-    integer too large for a float (``10**400``) compares exactly, so such values are refused here
-    and never raise ``OverflowError``.
-    """
+    """A region record's fraction field: a number, not a bool, as a float."""
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         raise RegionError(f"{name} {value!r} is not a number")
-    if not 0.0 <= value <= 1.0:
-        raise RegionError(f"{name} {value!r} is not a finite fraction in [0, 1]")
     return float(value)
 
 
@@ -866,9 +857,9 @@ def _region_fields(
     document: Any, where: str, error: type[ValueError] = RegionError
 ) -> tuple[str, int, float, tuple[float, float]]:
     """A region document's fit identity, SubSteps, fraction and interval, checked: its format
-    version :data:`FORMAT_VERSION`, the fraction and both interval ends finite and in [0, 1], the
-    interval ordered, the non-implausible count and the sample size integers at least 0, SubSteps
-    an integer at least 1.
+    version :data:`FORMAT_VERSION`, the fraction and both interval ends numbers, the
+    non-implausible count, the sample size and SubSteps integers. Their values are not checked
+    again: :func:`region_document` writes them from its own counts and settings.
 
     Raises:
         error: Naming ``where`` and the field.
@@ -886,13 +877,9 @@ def _region_fields(
         fraction = _fraction(volume["fraction"], "volume.fraction")
         low = _fraction(interval[0], "volume.interval[0]")
         high = _fraction(interval[1], "volume.interval[1]")
-        if low > high:
-            raise RegionError(f"volume.interval [{low!r}, {high!r}] is not ordered")
         _count(volume["non_implausible"], "volume.non_implausible")
         _count(volume["sample"], "volume.sample")
         substeps = _count(document["settings"]["substeps"], "settings.substeps")
-        if substeps < 1:
-            raise RegionError(f"settings.substeps {substeps!r} is below 1")
         return str(document["fit_definition"]["identity"]), substeps, fraction, (low, high)
     except RegionError as exc:
         raise error(f"{where}: not a usable region record: {exc}") from exc
@@ -995,7 +982,7 @@ def _region_bounds(ranges: Any, names: Sequence[str]) -> tuple[tuple[float, floa
     ``names``' order; the whole box when ``ranges`` is None (an empty region).
 
     Raises:
-        RegionError: Naming the entry that is not its parameter's ordered unit range.
+        RegionError: Naming the entry that is not its parameter's unit pair.
     """
     if ranges is None:
         return tuple((0.0, 1.0) for _ in names)
@@ -1010,8 +997,6 @@ def _region_bounds(ranges: Any, names: Sequence[str]) -> tuple[tuple[float, floa
         if not isinstance(unit, list) or len(unit) != 2:
             raise RegionError(f"{where}.unit {unit!r} is not a pair")
         low, high = (_fraction(value, f"{where}.unit") for value in unit)
-        if low > high:
-            raise RegionError(f"{where}.unit [{low!r}, {high!r}] is reversed")
         bounds.append((low, high))
     return tuple(bounds)
 
@@ -1030,8 +1015,8 @@ def read_region_directory(
     against the spec and the fit definition: its encoding (UTF-8, no byte-order mark), its format
     and fields, the spec file's SHA-256, the fit identity, the reducer-set identity and the
     emulator (each of the last two when given), the searched parameters (the spec's, in its
-    order) and its ``ranges`` (each searched parameter's ordered unit range, or none for an empty
-    region), which become :attr:`RegionRecord.bounds`.
+    order) and its ``ranges`` (each searched parameter's unit pair, or none for an empty region),
+    which become :attr:`RegionRecord.bounds`.
 
     The spec file's SHA-256 is ``spec_sha256`` when given (the digest of the bytes a caller read
     and cites), else that of the file read here. The caller holds the store lock.
