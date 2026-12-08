@@ -4,54 +4,50 @@ Three identities name what the bench stores: the reducer-set identity
 (:func:`mimic_bench.reduction.reducer_set_identity`), which keys every stored reduction; the
 training identity (:func:`mimic_bench.training.training_identity`), which an emulator records; and
 the fit-definition identity (:attr:`mimic_bench.fit_definition.FitDefinition.identity`), which
-regions and benchmarks record. A check definition's identity
-(:attr:`mimic_bench.fit_definition.CheckDefinition.identity`, which keys a stored check) is built
-from the same fit code mapping, so whatever is said of the fit identity here holds for it too. Each
-hashes a document whose ``code`` mapping names, under a label, the SHA-256 of each source file the
-identity rests on. Those digests are not read from the files: they are the constants of
-:data:`CODE_TABLE`, the SHA-256 of each file's bytes at commit ``df0177cd``, which is what every
-identity stored before this table existed carries. An edit to a listed file therefore does not
-enter the code mapping by itself, so a stored run, emulator, region or benchmark is not orphaned by
-an edit that changes nothing it computed. The training and fit-definition identities also hold
-what the code computes (the training data; each observed value and sigma), so an edit that moves
-those values moves them directly, bump or not. The reducer-set identity holds no reduced value, and
-the scoring code's SHA-256 (:func:`mimic_bench.scoring.scoring_code_sha256`) hashes only the
-training code mapping, so for them a change to what a reduction or a column computes arrives only
-through a version bump.
+regions and benchmarks record (a check definition's identity is built from the same fit code
+mapping). Each hashes a document whose ``code`` mapping names, under a label, the SHA-256 of each
+source file the identity rests on. Those digests are not read from the files: they are the
+constants of :data:`CODE_TABLE`, the SHA-256 of each file's bytes at commit ``df0177cd``, which is
+what every identity stored before this table existed carries. An edit to a listed file therefore
+does not enter the code mapping by itself, so a stored run, emulator, region or benchmark is not
+orphaned by an edit that changes nothing it computed. The training and fit-definition identities
+also hold what the code computes (the training data; each observed value and sigma), so an edit
+that moves those values moves them directly, bump or not. The reducer-set identity holds no reduced
+value, and the scoring code's SHA-256 (:func:`mimic_bench.scoring.scoring_code_sha256`) hashes only
+the training code mapping, so for them a change to what a reduction or a column computes arrives
+only through a version bump.
 
 What changes a code mapping is its identity's version in :data:`CODE_VERSIONS`
 (:func:`code_digests`): at version 1 the mapping is the table's rows alone, and at version ``n``
 above 1 it holds one more key, :data:`VERSION_KEY`, with the text of ``n``. A bump changes that
 identity and every identity that embeds it: the reducer-set version also moves the training
-identity (which holds the reducer-set identity); the training version moves only the training
-identity (and the scoring code's SHA-256, which hashes the same mapping); the fit version moves the
-fit-definition and check-definition identities.
+identity; the training version moves only the training identity (and the scoring code's SHA-256);
+the fit version moves the fit-definition and check-definition identities.
 
 The bump rule. Bump a version when an edit to a listed file would give a different stored
 reduction, column or score, or a different identity document, for the same inputs; a docstring,
 comment, formatting or behaviour-neutral refactor edit bumps nothing. A file listed under two
 identities bumps each identity whose output the edit moves. A reducer-set bump also re-records the
-literals of ``tests/test_store.py``'s ``TestRunSetUnchanged``: the reduction file names and the
-``record.json`` digests in ``RUN_SET_FILES``, and ``RUN_SET_RESULTS_SHA256``, since the stored
-reduction file names carry the reducer-set identity and each result summary's ``planned_with``
-holds it.
+literals of ``tests/test_store.py``'s ``TestRunSetUnchanged`` (the reduction file names and
+``record.json`` digests in ``RUN_SET_FILES``, and ``RUN_SET_RESULTS_SHA256``), since the stored
+reduction file names carry the reducer-set identity.
 
 The guard. Each row also records the file's source fingerprint: the SHA-256 of ``ast.unparse`` of
 the file's parsed source with every bare string-expression statement removed (docstrings and
 attribute docstrings; comments never enter the syntax tree), so it ignores docstrings, comments and
 layout and follows every other change. ``tests/test_code_versions.py`` recomputes each fingerprint
-from the file in the repository and fails, naming the file and the identities that use it, when it
-differs from the recorded one; the remedy is either to bump the affected version or versions and
-record the new fingerprint, or, when the edit is not behavioural, to record the new fingerprint
-only. The same test pins, per identity and version, a digest of what the identity's code computes
-on fixed fixtures, so a behavioural edit recorded without a bump fails there as well. Neither proves
-an edit neutral where the fixtures do not reach; there the bump rule is the reviewer's to apply.
+and fails when it differs from the recorded one (the remedy is to bump the affected versions and
+record the new fingerprint, or, when the edit is not behavioural, to record the fingerprint only);
+it also pins, per identity and version, a digest of what the identity's code computes on fixed
+fixtures. Neither proves an edit neutral where the fixtures do not reach; there the bump rule is the
+reviewer's to apply.
 
 Extension files (a spec's own files that register a statistic kind, column transform, target kind,
 target function or error model) are not in the table: each identity hashes their bytes as the spec
 was loaded (:attr:`mimic_bench.calibration_spec.CalibrationSpec.extension_hashes`), under
 ``extension:<path>`` in the reducer-set and training mappings and under the bare
-repository-relative path in the fit-definition mapping.
+repository-relative path in the fit-definition mapping. The manual's *what invalidates what* gives
+the user's view.
 
 Usage:
     code = code_digests(REDUCER_SET)  # {label: SHA-256, ...}, plus "code_version" above 1

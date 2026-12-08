@@ -1,15 +1,17 @@
 """The multi-output emulator: one Gaussian process per supported training column, and ``emulate``.
 
+Use is described in ``README.md``, *Commands* (``emulate``), and the stored emulator's fields in
+``REFERENCE.md``.
+
 Model. For each supported column of a :class:`~mimic_bench.training.TrainingData`, fitted on the
-rows where that column is finite, a scikit-learn ``GaussianProcessRegressor`` with the kernel
-``ConstantKernel x Matern(nu=2.5, one length scale per input) + WhiteKernel``: the first term is
-the latent function, the white-noise term the fitted nugget, which absorbs scatter the declared
-noise does not describe. ``y`` is standardised (its training mean and population standard
-deviation ``sd_y``); the declared noise enters as ``alpha = V / sd_y^2`` per training point; the
-hyperparameters are fitted by maximum marginal likelihood (L-BFGS-B from the declared initial
-values, then from ``restarts`` points drawn log-uniformly within the declared bounds with the
-declared seed; :class:`FitSettings`). The inputs are the unit-cube coordinates of
-:func:`mimic_bench.training.input_names`, used as given.
+rows where that column is finite, a scikit-learn ``GaussianProcessRegressor`` with the kernel of
+:func:`make_kernel`: the first term is the latent function, the white-noise term the fitted nugget,
+which absorbs scatter the declared noise does not describe. ``y`` is standardised (its training
+mean and population standard deviation ``sd_y``); the declared noise enters as ``alpha = V /
+sd_y^2`` per training point; the hyperparameters are fitted by maximum marginal likelihood (L-BFGS-B
+from the declared initial values, then from ``restarts`` points drawn log-uniformly within the
+declared bounds with the declared seed; :class:`FitSettings`). The inputs are the unit-cube
+coordinates of :func:`mimic_bench.training.input_names`, used as given.
 
 Prediction. :meth:`MultiEmulator.predict` returns, in output units and for every supported
 column, the mean, the latent variance ``var_emu`` (the posterior variance of the latent function
@@ -29,32 +31,19 @@ variances are multiplied by one scale ``lambda_k`` (:class:`VarianceCalibration`
 (LORO) residual ``e_i`` and latent-plus-nugget variance ``s_i^2`` come from the fitted model
 (:func:`leave_one_run_out`; rows that share a run key, which differ only in the inert
 coordinate, are left out together), and ``lambda_k`` solves ``mean_i e_i^2 / (lambda s_i^2 +
-V_i) = 1`` (:func:`fit_variance_scale`), ``V_i`` the run's own counting variance, never scaled.
-The scale lies in [:data:`LAMBDA_MIN`, :data:`LAMBDA_MAX`], below 1 for an overcautious fit and
-above it for an overconfident one; where the residuals need no scale above :data:`LAMBDA_MIN` the
-data do not determine it and it stays 1 (:data:`UNDETERMINED`); a column with fewer than
-:data:`CALIBRATION_MIN_ROWS` calibration runs with a value in it (counted before any row is
-dropped for want of a usable variance) keeps 1. The scale multiplies
-:meth:`ColumnModel.latent`'s variance or covariance and :attr:`ColumnModel.nugget`, so every
-later use of the predictive variance carries it; the mean and V are unchanged. It is one number
-per column, applied over the whole input space although it is fitted on the calibration set's
-runs: where that set is a focused wave in a small region, the variance is calibrated for that
-region and may be too small far from it.
+V_i) = 1`` (:func:`fit_variance_scale`, with its floors and flags), ``V_i`` the run's own counting
+variance, never scaled. The scale is below 1 for an overcautious fit and above it for an
+overconfident one. It is one number per column, applied over the whole input space although it is
+fitted on the calibration set's runs: where that set is a focused wave in a small region, the
+variance is calibrated for that region and may be too small far from it.
 
 Storage. :func:`save_emulator` writes ``<store>/emulators/<id>/``: one ``model-NNNN.joblib`` per
-fitted column (``joblib.dump`` of the fitted regressor) and ``emulator.json``, which records the
-inputs, the columns, the supported and unsupported columns (with reasons), the variances floored,
-per model its file, SHA-256, hyperparameters, fitted (unscaled) ``nugget``, ``calibrated_nugget``
-(``lambda_k`` times it, what :attr:`ColumnModel.nugget` returns) and ``calibration``
-(:meth:`VarianceCalibration.as_json`), the settings with the worker count,
-:data:`FORMAT_VERSION`, the scikit-learn and joblib versions, the training identity, sets, run
-keys and exclusions, and the reducer-set identity. Beside it, ``environment.json`` holds the
-fitting process's environment record (:func:`mimic_bench.environment.environment`): unverified
-provenance, outside the id, the store's manifest and the model files' SHA-256 checks, which
-:func:`load_emulator` neither reads nor requires. The emulator id is the SHA-256 of
-``emulator.json``'s bytes, so it changes with any training value, transform code (through the
-training identity) or fitted model, and not with the environment record. It is exact to the bytes
-of the fit: refitting the same data gives the same id in one process, but a fit in another
+fitted column and ``emulator.json``, with ``environment.json`` beside it (unverified provenance,
+outside the id and the model files' SHA-256 checks, which :func:`load_emulator` neither reads nor
+requires). ``calibrated_nugget`` is ``lambda_k`` times the fitted (unscaled) ``nugget``, what
+:attr:`ColumnModel.nugget` returns. The emulator id is the SHA-256 of ``emulator.json``'s bytes, so
+it changes with any training value, transform code (through the training identity) or fitted
+model, and not with the environment record. It is exact to the bytes of the fit: a fit in another
 process (``workers`` above 1, another run) may round its linear algebra differently and so give
 another id for an emulator whose predictions agree to rounding.
 
@@ -62,21 +51,18 @@ another id for an emulator whose predictions agree to rounding.
 required it to equal both the requested id and the directory's name, the installed scikit-learn
 and joblib versions to equal the recorded ones, and every model file's SHA-256 to equal the
 recorded one, refusing any mismatch (:class:`EmulatorError`). It then unpickles one file at a
-time, hashing its bytes again as it reads them (a file changed after the first check is refused)
-and releasing them once the model is built, so its memory holds the models and one file. joblib,
-scikit-learn's own dependency, is not pinned by the bench, so the version check is its only
-control. Unpickling runs code: load only emulators this instrument wrote into a store you trust.
+time, hashing its bytes again as it reads them. Unpickling runs code: load only emulators this
+instrument wrote into a store you trust.
 
 Locking and interruption in ``emulate`` (:func:`emulate_command`). The training data is read
 holding the store lock and the fit runs with it released (so a long fit does not block ``run``);
 the save takes it again. Columns are fitted in parallel over ``workers`` processes, each given
 plain arrays only, its BLAS and OpenMP threads limited to ``cpu_count // workers`` (at least 1). A
 lock another command takes during the fit does not discard the finished fit: the command polls
-every :data:`LOCK_POLL_S` seconds, reports on stdout every :data:`LOCK_REPORT_S` seconds that it is
-waiting and for which holder, and saves once the lock is free. SIGINT or SIGTERM while it waits
-ends the command (exit 2) with a message that the fitted emulator was not saved; one arriving
-during the save lets the save finish, and then the command reports it, says the emulator was
-saved and exits 2.
+every :data:`LOCK_POLL_S` seconds, reports every :data:`LOCK_REPORT_S` seconds that it is waiting
+and for which holder, and saves once the lock is free. SIGINT or SIGTERM while it waits ends the
+command (exit 2) with a message that the fitted emulator was not saved; one arriving during the
+save lets the save finish, and then the command reports it, says the emulator was saved and exits 2.
 
 Usage:
     emulator = fit_emulator(data, FitSettings(restarts=1, seed=0), workers=4)

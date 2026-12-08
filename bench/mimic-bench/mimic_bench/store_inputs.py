@@ -1,46 +1,41 @@
 """The inputs a store command hashes before and after it runs: the trees, the executable, the
 template, the helpers, the run-time inputs and the lineage of binaries.
 
-This module imports only ``store_files``. The user-facing statement of each rule is in the README's
-run store section.
+This module imports only ``store_files``. The user-facing statement of each rule is in
+``README.md``, *The run store*.
 
 ``inputs_sha256`` (:func:`inputs_digest`) covers the tree files the runs read
-(:func:`mimic_bench.capture.tree_files` names them, and refuses a tree type it cannot name before
-any run) and the scale-factor list, so a replaced tree file changes every run key.
-:func:`prepare_inputs` hashes them once per command, through an optional cache,
-``<store>/inputs-hash-cache.json``, keyed by resolved path, size and ``st_mtime_ns``. A file
-replaced by one of the same size and modification time (a copy that preserves times, or a clock set
-back) is not detected and keeps its old hash: the trade for not rereading gigabytes. The cache is
-used only under the store lock, written atomically, ignored and rebuilt when corrupt, never fatal
-when it cannot be written, and not in the manifest.
+(:func:`mimic_bench.capture.tree_files` names them) and the scale-factor list, so a replaced tree
+file changes every run key. :func:`prepare_inputs` hashes them once per command, through an
+optional cache, ``<store>/inputs-hash-cache.json``, keyed by resolved path, size and
+``st_mtime_ns``. A file replaced by one of the same size and modification time is not detected and
+keeps its old hash: the trade for not rereading gigabytes. The cache is used only under the store
+lock, written atomically, ignored and rebuilt when corrupt, never fatal when it cannot be written,
+and not in the manifest.
 
 Run-time inputs are what a run reads that its key does not hash: ``simulation_info.yaml`` and the
-model package's data files (:func:`run_time_inputs`). Everything else a run reads is in the key.
-They stay out of the key so that stored runs keep theirs; each new attempt records them under
-``run_inputs`` (:data:`RUN_INPUTS`), and :func:`changed_run_inputs`, the one comparison, lets a key
-whose latest attempt records other ones be refused when any of its attempts passed (the readers of a
-stored run apply it too). A latest attempt that records none is unrecorded: reused as before, never
-stamped, since nothing shows its inputs were the current ones. ``simulation_info.yaml`` is hashed
-from its content read with YAML's base loader, which keeps every scalar as its text (so ``8`` and
-``0o10`` stay distinct, as Mimic's reader treats them) and refuses a repeated key (a base loader
-keeps the last of two, where Mimic reads the first); the path-valued keys in
-:data:`PATH_VALUED_INPUT_KEYS` are left out, because the files they name are already in
-``inputs_sha256``. Mimic reads another simulation config when the run file sets
-``simulation.config``; the bench reads only the package's own, so a template that sets it is refused
-(:func:`~mimic_bench.runfile.check_calibration_template`).
+model package's data files (:func:`run_time_inputs`). They stay out of the key so that stored runs
+keep theirs; each new attempt records them under ``run_inputs`` (:data:`RUN_INPUTS`), and
+:func:`changed_run_inputs`, the one comparison, lets a key whose latest attempt records other ones
+be refused when any of its attempts passed. A latest attempt that records none is unrecorded:
+reused as before, never stamped. ``simulation_info.yaml`` is hashed from its content read with
+YAML's base loader, which keeps every scalar as its text (so ``8`` and ``0o10`` stay distinct, as
+Mimic's reader treats them) and refuses a repeated key (a base loader keeps the last of two, where
+Mimic reads the first); the path-valued keys in :data:`PATH_VALUED_INPUT_KEYS` are left out,
+because the files they name are already in ``inputs_sha256``. Mimic reads another simulation config
+when the run file sets ``simulation.config``; the bench reads only the package's own, so a template
+that sets it is refused (:func:`~mimic_bench.runfile.check_calibration_template`).
 
 After each run and after the command, every hashed input is checked again
 (:func:`changed_store_inputs`), so an executable swapped mid-command cannot mislabel runs.
 
 The lineage, ``<store>/lineage.json`` (:data:`LINEAGE`), lists the binaries whose runs the store
-treats as one executable: ``{"format_version": 1, "members": [...]}``, the first member the origin
-(``sha256``, ``role: origin``, ``utc``), each later one a binary admitted by ``adopt`` (those fields
-with ``role: adopted``, ``git_commit``, ``version`` and ``adoption``). The origin's SHA-256 is the
-store's canonical executable (:attr:`StoreInputs.executable_sha256`): every run key and record
-carries it, whichever member made the run. :attr:`StoreInputs.binary_sha256` is the binary's own.
-The file is written only under the store lock, atomically, by the first writing command of a store
-without one (:func:`mimic_bench.store.ensure_lineage`) and by ``adopt``; it is in no manifest and no
-hash.
+treats as one executable: the first member is the origin, each later one a binary admitted by
+``adopt``. The origin's SHA-256 is the store's canonical executable
+(:attr:`StoreInputs.executable_sha256`): every run key and record carries it, whichever member made
+the run. :attr:`StoreInputs.binary_sha256` is the binary's own. The file is written only under the
+store lock, atomically, by the first writing command of a store without one
+(:func:`mimic_bench.store.ensure_lineage`) and by ``adopt``; it is in no manifest and no hash.
 """
 
 from __future__ import annotations

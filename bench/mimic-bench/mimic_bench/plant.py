@@ -14,15 +14,14 @@ cell (when the spec has a SubSteps range) and physical values come from
 
 :func:`build_command` stores the chosen point as a one-row proposed set in a planted store (so the
 ordinary ``run`` runs it) and, once that run is stored, writes the planted spec, fit and truth
-(:func:`planted_documents`), then prints the commands that follow (:func:`following_commands`). The
-planted spec keeps the real spec's reducer-set identity, so the calibration's emulators train on the
-same reduction the planted run has; :func:`check_planted` proves that, and that each masked column
-carries the run's value and the real fit's sigma, of what was written.
+(:func:`planted_documents`). The planted spec keeps the real spec's reducer-set identity, so the
+calibration's emulators train on the same reduction the planted run has; :func:`check_planted`
+proves that, and that each masked column carries the run's value and the real fit's sigma, of what
+was written.
 
 :func:`score_command` reads the stored outputs of a planted calibration once, through
 :func:`mimic_bench.report_inputs.load_inputs`, and judges them by the rule file the points file
-records.
-The gates (:func:`recovery_gate`, :func:`inert_gate`, :func:`agreement_gate`, joined by
+records. The gates (:func:`recovery_gate`, :func:`inert_gate`, :func:`agreement_gate`, joined by
 :func:`score_gates`) are pure functions of the loaded records, so they run on stored JSON with no
 spec or fit loaded; the one value they take from outside the records is the planted vector's
 second-largest implausibility, which the command computes from the region's emulator and its

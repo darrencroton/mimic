@@ -2,38 +2,28 @@
 
 Each is an error model (:class:`mimic_bench.component_contracts.ErrorModel`) registered by
 :func:`register`; the core decides compatibility from its ``requires`` and ``scales``, never by its
-name. The models and their keys, all required:
+name. The keys of each model are the manual's (``README.md``, *Fit and check definitions*); what
+each computes:
 
-* ``table_linear`` ``{column}``: requires ``table_rows``; a linear table error (its declared
-  conversion's scale ``linear``), converted as the column's conversion declares. To a ``log10``
-  output space it is the symmetric log error ``sigma / (value ln 10)``, on the converted linear
-  value of the same row (so the value column must be linear too); to a ``linear`` output space it
-  is the converted sigma itself;
-* ``table_log`` ``{column}``: requires ``table_rows``; a ``log10`` table error, used as the table
-  gives it, for a ``log10`` output space;
-* ``table_log_asymmetric`` ``{low, high}``: requires ``table_rows``; a pair of ``log10`` table
-  errors (normally the columns of ``err_low`` and ``err_high``), positive magnitudes (a negative
-  cell is refused, naming its column and row), of which the larger, per column, is used, as its
-  provenance records;
-* ``table_sum`` ``{columns: [...]}``: requires ``table_rows``; components of a ``log10`` error that
-  the source table's header states are summable, added linearly (their plain sum), for a ``log10``
-  output space; a negative component cell is refused, naming its column and row;
-* ``bootstrap_median`` ``{n_boot, seed}``: requires ``table_objects``; for a table of objects, the
-  standard error of each bin's median: the standard deviation (``ddof=1``) of ``n_boot`` bootstrap
-  medians from ``mimic_observations.binned_median`` on the table's converted x and ``log10`` y,
-  binned on the model-space edges with the statistic's ``min_count`` (NaN where a bin holds fewer),
-  from ``numpy.random.default_rng(seed)``; for a ``log10`` output space;
-* ``assumed`` ``{sigma, label}``: requires nothing and accepts any scale; an assumed error in the
-  statistic's output space (``sigma`` finite and positive), the same for every column, labelled
-  assumed (``assumed: true`` and its ``label`` in its provenance, so in every report): the declared
-  tolerance of an analytic target, or an error a table does not give.
-* ``column_sigmas`` ``{sigmas, label}``: requires nothing and accepts any scale; one sigma per
-  column, ``sigmas`` mapping each masked column's label to a finite number of at least zero in the
-  statistic's output space, ``label`` saying where they come from (``column_sigmas: true``, the
-  ``sigmas`` and the ``label`` in its provenance). An entry whose label is no column of the
-  statistic is refused when the definition is read; a column without an entry has a NaN sigma,
-  which a fit definition refuses for a masked column. A column of a row-wise check is given its
-  entry like any other.
+* ``table_linear``: a linear table error converted as the column's conversion declares. To a
+  ``log10`` output space it is the symmetric log error ``sigma / (value ln 10)``, on the converted
+  linear value of the same row (so the value column must be linear too); to a ``linear`` output
+  space it is the converted sigma itself;
+* ``table_log``: a ``log10`` table error, used as the table gives it, for a ``log10`` output space;
+* ``table_log_asymmetric``: of a pair of ``log10`` table errors (positive magnitudes; a negative
+  cell is refused, naming its column and row), the larger, per column, as its provenance records;
+* ``table_sum``: components of a ``log10`` error that the source table's header states are
+  summable, added linearly (their plain sum); a negative component cell is refused;
+* ``bootstrap_median``: for a table of objects, the standard error of each bin's median: the
+  standard deviation (``ddof=1``) of ``n_boot`` bootstrap medians from
+  ``mimic_observations.binned_median`` on the table's converted x and ``log10`` y, binned on the
+  model-space edges with the statistic's ``min_count`` (NaN where a bin holds fewer), from
+  ``numpy.random.default_rng(seed)``;
+* ``assumed``: an assumed error in the statistic's output space, the same for every column, labelled
+  assumed (``assumed: true`` and its ``label`` in its provenance, so in every report);
+* ``column_sigmas``: one sigma per column, ``sigmas`` mapping each masked column's label to a finite
+  number of at least zero in the statistic's output space. An entry whose label is no column of the
+  statistic is refused when the definition is read; a column without an entry has a NaN sigma.
 
 A column a model names must be one the target declares, through an error role (``err``,
 ``err_low``, ``err_high``) or the table target's ``columns:``; the statistic's coordinate (role

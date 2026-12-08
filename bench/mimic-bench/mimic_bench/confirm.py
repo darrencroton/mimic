@@ -1,7 +1,8 @@
 """The confirmation of a benchmark's best point on another box, and the ``confirm`` command.
 
 The command re-runs a benchmark's best point on another box of tree files (the whole Millennium box,
-0-511, say) and compares it with the same point's run on the spec's box.
+0-511, say) and compares it with the same point's run on the spec's box. Use is described in
+``README.md``, *Commands* (``confirm``).
 
 The point is the one ``benchmark.json`` records (:func:`read_benchmark_best`): a one-row proposed
 set ``cf-<h>`` (:func:`confirm_set_name`; ``<h>`` is :func:`confirm_hash`) built from its recorded
@@ -9,10 +10,8 @@ unit coordinates at the benchmark's SubSteps (:func:`confirm_design`). Its physi
 benchmark run's bit for bit, and on the spec's box its run key is the benchmark's best key; both are
 checked, holding the store lock, before anything is stored. On the declared box the run has its own
 key (the box is in the key) and its own reducer-set identity (the volume is in it). The set is
-stored, the lock released and taken again to run it (safe: a stored proposed set is immutable and
-the run re-resolves it through the digest-checking resolver). A stored run is reused, and a key
-whose latest attempt failed is run again as a new attempt (``retry_failed``; the ``run`` command
-cannot retry it, since its spec has the spec's own box).
+stored, the lock released and taken again to run it. A stored run is reused, and a key whose latest
+attempt failed is run again as a new attempt (``retry_failed``).
 
 The comparison rule (:data:`CONFIRM_NOTE`, version :data:`CONFIRM_RULE_VERSION`, part of ``<h>`` so
 another rule version is another file) takes every column of every statistic of the two runs under
@@ -20,11 +19,9 @@ the zero-count rule (:mod:`mimic_bench.scoring`) and gives the difference ``y_bo
 three units (:func:`compare_runs`). A column floored in either run is listed but left out of its
 statistic's summary, and each run is scored under the fit with the benchmark's own score.
 
-``<store>/benchmarks/<benchmark directory>/confirm-<h>.json`` holds the spec and benchmark files
-with their SHA-256, the two boxes, both runs' keys, reducer-set identities, executable and inputs,
-the scoring code's SHA-256 and every column. It is never replaced: a rerun whose content equals it
-but for the path fields (:data:`CONFIRM_PATH_FIELDS`) writes nothing, and other content is refused
-after the run, which stays stored and is reused.
+``<store>/benchmarks/<benchmark directory>/confirm-<h>.json`` is never replaced: a rerun whose
+content equals it but for the path fields (:data:`CONFIRM_PATH_FIELDS`) writes nothing, and other
+content is refused after the run, which stays stored and is reused.
 """
 
 from __future__ import annotations

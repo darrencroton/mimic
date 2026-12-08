@@ -16,13 +16,10 @@ judged against the thresholds passed in.
 
 The command compares one stored run, named by its key or as the best run a ``benchmark.json`` of the
 same spec file records, and writes ``<store>/checks/<check id>-<run key>/check.json``. The file's
-content is deterministic in what the comparison rests on (the spec file's SHA-256, the reducer-set
-identity, the check definition's file, SHA-256 and identity, the run key, the scoring code's SHA-256
-and the thresholds) and does not record how the run was named, so the same check of the same run
-gives the same bytes either way. ``checks/`` is outside the store's manifest. A written file is
-never replaced: a rerun whose document equals it but for :data:`CHECK_UNCOMPARED_FIELDS` (the paths
-and the check definition file's SHA-256) writes nothing, and any other difference is refused,
-naming the fields.
+content is deterministic in what the comparison rests on and does not record how the run was named,
+so the same check of the same run gives the same bytes either way. A written file is never
+replaced: a rerun whose document equals it but for :data:`CHECK_UNCOMPARED_FIELDS` writes nothing,
+and any other difference is refused, naming the fields.
 """
 
 from __future__ import annotations

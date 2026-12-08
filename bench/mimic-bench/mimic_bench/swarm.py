@@ -22,26 +22,24 @@ velocities follow the start rule (:func:`start_velocities`, version :data:`START
 each particle's is half the distance from its start to another particle's start, the other chosen
 uniformly from the rest with the swarm's seeded generator, within the clamp. With one particle the
 velocity is zero; with two, each particle's other is the one other particle, a choice that draws
-nothing. The benchmark's starts are drawn from a posterior that fills a few percent of its box, the
-unit cube, and a first move scaled to the whole box (half the distance to a point drawn uniformly in
-the box, the SPSO 2006 initialisation this rule replaces) would throw the particles out of it. A
-velocity scaled to the starts' own spread bounds the first move by it: with every start within
-``r`` of a point, no coordinate of the first move exceeds ``(w + 2 c) r`` (the cognitive term is
-zero then, every particle's own best being its start, and the social term's distance is at most
-``2r``). Starts that coincide give each other a zero velocity, and a swarm whose starts all
-coincide never moves.
+nothing. The benchmark's starts are drawn from a posterior that fills a few percent of the unit
+cube, so a first move scaled to the whole box would throw the particles out of it; a velocity
+scaled to the starts' own spread bounds the first move by it: with every start within ``r`` of a
+point, no coordinate of the first move exceeds ``(w + 2 c) r`` (the cognitive term is zero then,
+every particle's own best being its start, and the social term's distance is at most ``2r``).
+Starts that coincide give each other a zero velocity, and a swarm whose starts all coincide never
+moves.
 
 Every generation, the start batch first, is one batch of points of shape (size, dimensions) the
-caller scores, lower better; a NaN score is taken as ``+inf`` (a point
-without a value never becomes a best), and the particles' and the swarm's bests change only on a
-strictly lower score (the earlier point keeps a tie). ``generations`` counts the moves after the
-start batch: zero evaluates the starts only and returns the best of them, so ``size x (generations
-+ 1)`` points are evaluated in all.
+caller scores, lower better; a NaN score is taken as ``+inf`` (a point without a value never
+becomes a best), and the particles' and the swarm's bests change only on a strictly lower score
+(the earlier point keeps a tie). ``generations`` counts the moves after the start batch: zero
+evaluates the starts only and returns the best of them, so ``size x (generations + 1)`` points are
+evaluated in all.
 
 The random draws come from ``numpy.random.default_rng(seed)``: the same arguments and scores give
 the same history. :class:`Swarm` is an ask/tell object: it gives each generation's points and is
-told their scores, so a caller evaluates the generations itself (several swarms' in one batch of
-runs, say).
+told their scores, so a caller evaluates the generations itself.
 """
 
 from __future__ import annotations

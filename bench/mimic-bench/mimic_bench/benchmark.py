@@ -6,24 +6,22 @@ label in :mod:`mimic_bench.scoring`; a search in :mod:`mimic_bench.search`, with
 (:mod:`mimic_bench.swarm`) and polishes (:mod:`mimic_bench.polish`); the unit-cube search box, the
 rounds, the set names and hashes, run reuse and the stops in :mod:`mimic_bench.searches`; the
 agreement gate and its null control in :mod:`mimic_bench.agreement`. The held-back check and the
-confirmation are :mod:`mimic_bench.check` and :mod:`mimic_bench.confirm`. The options and exit
-statuses of the three commands are in ``bench/mimic-bench/README.md``.
+confirmation are :mod:`mimic_bench.check` and :mod:`mimic_bench.confirm`. The options, exit
+statuses and what a change invalidates are in ``README.md``, *Commands*.
 
 **The run.** Holding the store lock, :func:`benchmark_command` reads the region directory
-(:func:`load_region_inputs`: ``region.json``, ``posterior.json`` and ``posterior-draws.npz``, which
-``region --posterior`` writes) and refuses it unless it is of the fit definition, emulator, spec
-file and reducer set now given. It states the emulator's validation and gates it before any set is
-stored (:func:`mimic_bench.validation.emulator_gate`, read when the command starts, not taken from
-the region), and refuses a stale emulator (:func:`check_emulator_current`). It then runs the
-searches, takes the best point of all (the lowest score; the earlier search on a tie), labels it by
-the consistency rule, breaks its score down over the fit's statistics, records for each searched
-parameter whether its unit coordinate lies on a face of the search box
-(:func:`mimic_bench.searches.faces_of`) and how far outside the region's bounding box
-(:func:`outside_box`), and judges the agreement. The agreement is judged over the
-searched parameters :func:`mimic_bench.posterior.classify` flags constrained (degenerate or not),
-from the summary ``posterior.json`` records over the whole retained chain, with the thresholds
-given (:func:`~mimic_bench.benchmark_base.posterior_classes`); the stored draws, which may be
-thinned, give the swarms' start points only.
+(:func:`load_region_inputs`) and refuses it unless it is of the fit definition, emulator, spec file
+and reducer set now given. It gates the emulator's validation
+(:func:`mimic_bench.validation.emulator_gate`) and refuses a stale emulator
+(:func:`check_emulator_current`) before any set is stored. It then runs the searches, takes the best
+point of all (the lowest score; the earlier search on a tie), labels it by the consistency rule,
+breaks its score down over the fit's statistics, records for each searched parameter whether its
+unit coordinate lies on a face of the search box (:func:`mimic_bench.searches.faces_of`) and how
+far outside the region's bounding box (:func:`outside_box`), and judges the agreement. The
+agreement is judged over the searched parameters :func:`mimic_bench.posterior.classify` flags
+constrained (degenerate or not), from the summary ``posterior.json`` records over the whole
+retained chain, with the thresholds given (:func:`~mimic_bench.benchmark_base.posterior_classes`);
+the stored draws, which may be thinned, give the swarms' start points only.
 
 **The verdict.** ``benchmark.json`` records the agreement, its null control, how much the
 searches tightened each spread over the null's (:func:`mimic_bench.agreement.tightening`), a
@@ -31,32 +29,16 @@ searches tightened each spread over the null's (:func:`mimic_bench.agreement.tig
 never enforced. A verdict is an answer, not a failure: the status of the command does not depend
 on it.
 
-**What a change invalidates.** ``benchmark.json`` records what fixes the runs and scores
-(``run_keys_from``): the executable's SHA-256, ``inputs_sha256`` (the tree files and scale
-factors), the reducer-set identity and the scoring code's SHA-256. A change to any of them (a
-rebuild, changed trees, a change to the reducer set or to the scoring code) gives the benchmark a
-new directory (:func:`settings_hash`) but not new set names. After a rebuild or changed trees the
-same seeds reuse the stored sets and stop where a batch diverges, so such a benchmark needs new
-``--seeds``. A change to the reducer set (a bump of the reducer-set version in ``code_versions.py``
-or a changed statistic definition) or to the scoring code also makes the region stale: its reducer
-set is not the spec's, or its emulator's recorded training identity is not the one its training
-sets give under the current code, and the benchmark refuses it before any run. The remedy is to
-refit the emulator (``emulate``) and recompute the region with its posterior (``region
---posterior``); new ``--seeds`` alone would reuse the stale region. The run-time inputs
-(``simulation_info.yaml`` and the model's data files) read before the emulator check are held across
-every round too: an edit after that check, or between rounds, stops the benchmark before the round
-runs anything under the new file, and the remedy is to restore the file or use a new store, not new
-``--seeds``.
-
-**The file.** ``<store>/benchmarks/<fit id>-<settings hash>/benchmark.json`` is deterministic in its
-inputs (no wall time, no worker count, no round count, no per-invocation outcome), so a rerun leaves
-it as it is and a SHA-256 citing it stays valid. A written file is never replaced. A rerun's
-document is compared with it without :data:`UNCOMPARED_FIELDS`: equal, the file is reported
-unchanged; otherwise the rerun is refused (:class:`BenchmarkError`, naming the differing fields),
-before its first round when a field known then differs, else after its searches, which replay
-from the store. Each input file is recorded beside its SHA-256 by one canonical spelling
-(:func:`canonical_spelling`), so a rerun naming the same files through other spellings writes the
-same bytes. ``benchmarks/`` is outside the store's manifest. The layout is
+**The file.** ``<store>/benchmarks/<fit id>-<settings hash>/benchmark.json`` records what fixes the
+runs and scores (``run_keys_from``): the executable's SHA-256, ``inputs_sha256``, the reducer-set
+identity and the scoring code's SHA-256; a change to any of them gives the benchmark a new
+directory (:func:`settings_hash`). The file is deterministic in its inputs (no wall time, no worker
+count, no round count, no per-invocation outcome), so a rerun leaves it as it is and a SHA-256
+citing it stays valid. A written file is never replaced. A rerun's document is compared with it
+without :data:`UNCOMPARED_FIELDS`: equal, the file is reported unchanged; otherwise the rerun is
+refused (:class:`BenchmarkError`, naming the differing fields), before its first round when a field
+known then differs, else after its searches, which replay from the store. Each input file is
+recorded beside its SHA-256 by one canonical spelling (:func:`canonical_spelling`). The layout is
 :data:`BENCHMARK_FORMAT_VERSION`, which ``check``, ``confirm`` and ``report`` accept exactly.
 """
 

@@ -4,7 +4,8 @@ A saved emulator (:mod:`mimic_bench.multi_emulator`) is judged on runs it was ne
 verified runs of a held-out design set (one of the spec's, or a stored proposed set), read by
 :func:`mimic_bench.training.training_data` with the emulator's fixed column list (its supported
 columns; no support screening). Only the columns a fit definition masks are judged
-(:mod:`mimic_bench.fit_definition`), each pooled into its statistic group (``Column.group``).
+(:mod:`mimic_bench.fit_definition`), each pooled into its statistic group (``Column.group``). Use is
+described in ``README.md``, *Commands* (``emulate --validate``).
 
 A held-out *run* is one row of the held-out data (rows that share a run key differ in the inert
 coordinate, so each is its own parameter point). A *pair* is a (run, column) pair of a usable
@@ -60,17 +61,11 @@ no masked column emulated, or none with real data, the verdict fails on the ``gr
 alone. A fit with no criterion is not judged (the verdict is None).
 
 The record is ``<store>/emulators/<id>/validation/<fit identity>/<SET>.json`` (the full
-fit-definition identity), replaced atomically by a validation of the same set under the same fit;
-a legacy ``validation-<SET>.json`` beside that directory is never read or written, and a record of
-an earlier format (:data:`EARLIER_FORMATS`) is read as ``not judged``. The emulator
-file records its training sets and runs but not their executable, so :func:`validate_emulator`
-reads that from the store records and refuses a held-out set run by another one, and a store whose
-re-read no longer gives exactly the recorded runs (:func:`_training_executable`).
-
-Commands that use an emulator state its validation through :func:`emulator_gate`: ``region``,
-``benchmark`` and ``rescore`` refuse (unless ``--allow-unvalidated``) an emulator whose fit declares
-a criterion and which has no passing record under that fit, or any failed or earlier-format one;
-``sensitivity`` lists the records (:func:`recorded_verdicts`) and never refuses.
+fit-definition identity), replaced atomically by a validation of the same set under the same fit. A
+record of an earlier format (:data:`EARLIER_FORMATS`) is read as ``not judged``. The emulator file
+records its training sets and runs but not their executable, so :func:`validate_emulator` reads
+that from the store records (:func:`_training_executable`). Commands that use an emulator state its
+validation through :func:`emulator_gate`.
 """
 
 from __future__ import annotations

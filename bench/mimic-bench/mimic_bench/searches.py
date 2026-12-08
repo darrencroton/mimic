@@ -8,16 +8,15 @@ a log-scale parameter's range end within one ULP, as the Sobol design's mapping 
 bench-side clamps it. Every row runs at the region's SubSteps value (the drawn SubSteps coordinate
 is that integer's ``u_SubSteps`` when the spec varies SubSteps). A search decides nothing from
 another search's runs, starts or results: a stored run is used only as the cached value of a run
-the search itself asked for.
+the search itself asked for. Use is described in ``README.md``, *Commands* (``benchmark``).
 
 **Rounds.** The three searches advance in lockstep (:data:`LOCKSTEP`): generation ``g`` of every
 search is one round, then each round holds the next batch of every polish not yet stopped, search by
 search in seed order and, within a search, start by start. Each round is one call of
-:func:`~mimic_bench.store.run_round`, which, under one store lock, checks every set (a stored set of
-the same name with other points refuses the whole round, nothing written), stores them, writes the
-manifest once and runs each distinct key once in canonical order (search, then generation or start,
-batch, row), in one pool of ``workers``. The runs' columns are then read holding the lock and scored
-with it released, and each search is told its batches' scores and residuals. The batches, and so
+:func:`~mimic_bench.store.run_round`, which stores the round's sets, writes the manifest once and
+runs each distinct key once in canonical order (search, then generation or start, batch, row), in
+one pool of ``workers``. The runs' columns are then read holding the lock and scored with it
+released, and each search is told its batches' scores and residuals. The batches, and so
 ``benchmark.json``, do not depend on the schedule: run one search after another
 (:data:`ONE_AFTER_ANOTHER`) and every set, run and byte is the same.
 
@@ -25,42 +24,34 @@ with it released, and each search is told its batches' scores and residuals. The
 ``sw-<g>-s<s>-gNN`` and start ``j``'s polish batch ``NN`` (01 the start's re-read) is
 ``sw-<p>-s<s>-k<j>-pNN``. ``<g>`` (:func:`swarm_hash`) and ``<p>`` (:func:`polish_hash`) say what
 each hashes; ``<p>`` leaves out ``k`` and the polish's caps, because start ``j``'s batches depend on
-neither (the first ``j`` starts are the same for every larger ``k``, and a cap decides only where a
-polish stops, at the end of an iteration), so a benchmark of another ``k`` or caps reuses the sets
-and runs they share. A batch with nothing new (every point a duplicate of the polish's own earlier
-evaluations) is never asked for, stores no set, and its number is not used. ``NN`` stays within two
-digits: at most 99 generations, and at most ``1 + 2 x 49`` polish batches. A set is stored once and
-never overwritten (storing equal points again writes nothing). Its provenance holds the region and
-posterior files with their SHA-256, the swarm's settings, the seed, the batch (its generation, or
-its start, polish batch, iteration and role) and its inert seed, never ``k`` or the caps.
+neither, so a benchmark of another ``k`` or caps reuses the sets and runs they share. A batch with
+nothing new (every point a duplicate of the polish's own earlier evaluations) is never asked for,
+stores no set, and its number is not used. ``NN`` stays within two digits: at most 99 generations,
+and at most ``1 + 2 x 49`` polish batches. A set is stored once and never overwritten. Its
+provenance holds the region and posterior files with their SHA-256, the swarm's settings, the seed,
+the batch and its inert seed, never ``k`` or the caps.
 
 **Reuse.** A run is reused when its key is stored, a failed one included: a key whose latest attempt
 failed (``unverified``, or ``failed`` for the reducer set) is reused as a failure with its stored
 reason and never re-run (``reuse_failures``), so a rerun reproduces the searches, their sets and
-``benchmark.json`` exactly. Retrying failed runs is a new benchmark (new ``--seeds``): re-running a
-search's key outside the benchmark (``run --set`` on one of its sets) changes a stored outcome, so
-every later rerun of that benchmark would compute another next batch and stop. A run that fails, or
-has no reduction, scores ``+inf``, is listed with its key and reason (the store's record of its
-latest attempt), and its search continues.
+``benchmark.json`` exactly; retrying failed runs is a new benchmark (new ``--seeds``). A run that
+fails, or has no reduction, scores ``+inf``, is listed with its key and reason, and its search
+continues.
 
 **Run keys.** Every round must plan its keys with the executable, the inputs and the reducer set
 the benchmark started with (``run_keys``), and under the run-time inputs read before the emulator
-check (``run_inputs``). ``run_round`` checks this right after hashing its inputs, before any set is
-stored or key run, so a rebuild, changed tree files, a changed reducer set or an edited run-time
-input between rounds stops the benchmark, naming what changed, without spending a round of runs or
-mixing builds.
+check (``run_inputs``). ``run_round`` checks this before any set is stored or key run, so a change
+between rounds stops the benchmark, naming what changed, without spending a round of runs.
 
 **Stops.** A round that cannot go on stops the benchmark (:class:`BenchmarkStopped`, naming the
 seed, the generation or the start and polish batch, and why; the sets and runs of earlier rounds
 remain and are reused): a refusal of the store or a reader (a store locked by another command
 between rounds; a stored set that differs from the one recomputed now, because the searches' inputs
-or an earlier batch's stored run outcomes changed since it was stored or, at the first generation,
-the design mapping or the stored file changed; the message says to use new ``--seeds``; the whole
-round is then refused, nothing of it stored), a fatal error of the run (an input changed during
-it), or a round whose run keys would be planned with another executable, inputs, reducer set or
-run-time input (refused before any of its runs). A stop that is not one set's names the round's
-first set. SIGINT at any step, and SIGTERM or SIGHUP during a round, interrupt the benchmark
-(:class:`BenchmarkInterrupted`); SIGTERM or SIGHUP outside a round is not handled.
+or an earlier batch's stored run outcomes changed; the whole round is then refused, nothing of it
+stored), a fatal error of the run (an input changed during it), or a round whose run keys would be
+planned with another executable, inputs, reducer set or run-time input. SIGINT at any step, and
+SIGTERM or SIGHUP during a round, interrupt the benchmark (:class:`BenchmarkInterrupted`); SIGTERM
+or SIGHUP outside a round is not handled.
 """
 
 from __future__ import annotations

@@ -1,5 +1,8 @@
 """The posterior of a fit definition on a saved emulator, inside its non-implausible region.
 
+Use is described in ``README.md``, *Commands* (``region --posterior``), and the stored files' fields
+in ``REFERENCE.md``.
+
 Likelihood (:func:`log_likelihood`). At a parameter point x, over the usable columns k of the fit
 definition (:func:`mimic_bench.region.usable_columns`)::
 
@@ -8,82 +11,61 @@ definition (:func:`mimic_bench.region.usable_columns`)::
 
 ``S_k`` is the denominator of the implausibility (:mod:`mimic_bench.region`) and ``w_s(k)`` the
 weight of column k's statistic. The weight multiplies the chi^2 term only. The ``ln S_k`` term is
-kept, unweighted, because ``var_emu_k`` and ``V_k`` depend on x (a Gaussian's normalisation is not
-a constant here); the constant ``-1/2 ln 2 pi`` per column is dropped. ``V_k(x)`` is the noise
-variance of the training run nearest to x (:data:`mimic_bench.region.NEAREST_RUN_NOTE`), so the
-likelihood is piecewise constant in ``V_k``, with a jump wherever the nearest run changes
-(:data:`PIECEWISE_NOTE`). A column of a statistic with a sense (a limit) has the censored term
-``w_s(k) ln Phi(d_k)`` in place of the bracket's, ``d_k`` its standardised distance on the
-satisfied side (:data:`CENSORED_NOTE`), so its term does not favour a smaller ``S_k``.
+kept, unweighted, because ``var_emu_k`` and ``V_k`` depend on x; the constant ``-1/2 ln 2 pi`` per
+column is dropped. ``V_k(x)`` is the noise variance of the training run nearest to x, so the
+likelihood has a jump wherever the nearest run changes (:data:`PIECEWISE_NOTE`). A statistic may
+declare a ``sense`` (``upper`` or ``lower``, a limit; :func:`mimic_bench.fit_definition.sided`):
+its columns have the censored term ``w_s(k) ln Phi(d_k)`` in place of the bracket, ``Phi`` the
+standard normal CDF and ``d_k`` the standardised distance on the satisfied side
+(:data:`CENSORED_NOTE`), so a limit's term does not favour a smaller ``S_k``.
 
-The sampled coordinates. The chain samples the searched parameters' unit coordinates and, last, the
-inert coordinate's (the emulator's last input, a design coordinate no run file carries;
-:func:`mimic_bench.training.input_names`), so the posterior reports how much the emulator
-constrains an input that changes nothing in the model. SubSteps is conditioned at the region's
-value.
-
-Prior (:func:`log_prior`). Flat in the sampled unit coordinates, which are linear in each searched
-parameter's scale coordinate (flat in log10 of the value for a ``log`` parameter, in the value for
-a ``linear`` one) and, for the inert coordinate, on its unit range [0, 1] (:data:`PRIOR_NOTE`):
-``0`` inside the sampled unit box where the point is non-implausible (its second-largest ``I``
-below the fit definition's cut, evaluated at the point with its sampled inert value), ``-inf``
-elsewhere. When the region is empty the prior is the whole box, and every output flags it. The
-region itself (:class:`mimic_bench.region.Region`) is judged with the inert coordinate at the
-region's value, so the draws can reach searched coordinates outside the region's ranges and
-bounding box (:data:`REACH_NOTE`). The likelihood and the prior share one emulator prediction per
-point (:class:`LogPosterior`).
+Prior (:func:`log_prior`). Flat in the sampled coordinates: each searched parameter's unit
+coordinate, linear in its scale coordinate (flat in log10 of the value for a ``log`` parameter), and
+the inert coordinate's on [0, 1] (the emulator's last input, a design coordinate no run file
+carries, so its posterior width shows how much the emulator, not the model, makes of it;
+:func:`mimic_bench.training.input_names`). The value is ``0`` inside the unit box where the point is
+non-implausible (second-largest ``I`` below the fit definition's cut, with the point's own inert
+value and SubSteps at the region's), ``-inf`` elsewhere, and ``0`` throughout the box when the
+region is empty (:data:`PRIOR_NOTE`). A limit's ``I`` takes the one-sided residual
+(:func:`mimic_bench.fit_definition.sided`). Because the region is judged with the inert coordinate
+at its own value, draws can reach searched coordinates outside the region's ranges and bounding box
+(:data:`REACH_NOTE`). The likelihood and the prior share one emulator prediction per point
+(:class:`LogPosterior`).
 
 Sampler (:func:`ensemble_sampler`). An ensemble sampler with the differential-evolution move (ter
 Braak 2006; :data:`MOVE`), the walkers updated in two halves, each moved along the difference of
 two walkers of the other, in the unit cube of the sampled coordinates. The starts
 (:func:`choose_starts`) take their searched coordinates from distinct points of the region's sample
-and their inert coordinate from a uniform draw, redrawn up to :data:`INERT_START_TRIES` times while
-the start has no posterior density, then the region's value. A posterior where fewer than half the
-starts keep a drawn inert value is refused: the move proposes along differences between walkers,
-and starts that share one inert value would leave it only by the move's small added noise.
-
-The chain runs in chunks of :data:`CHUNK_STEPS` steps and is checked for convergence at
-geometrically spaced chunk ends (:data:`CHECK_FACTOR`) until every sampled coordinate converges and
-the retained draws reach a minimum, or :data:`DEFAULT_MAX_STEPS` is reached; the first
-``burn_fraction`` of the steps is burn-in. Each check can print a progress line with the steps the
-stop rule is projected to need (:func:`projected_steps`). A coordinate that misses a condition
-(:class:`Shortfall`) is reported, naming each condition missed, and never raised.
+and their inert coordinate from a uniform draw, redrawn while the start has no posterior density,
+then the region's value; fewer than half the starts keeping a drawn value is refused, because
+starts that share one inert value would leave it only by the move's small added noise. The chain
+stops when every coordinate converges and the retained draws reach a minimum (checks at
+:data:`CHECK_RULE`), or at the step limit; the first ``burn_fraction`` of the steps is burn-in. A
+coordinate that misses a condition is a :class:`Shortfall`, reported and never raised.
 
 Effective sample size (:func:`autocorrelation`). ESS = retained draws (steps times walkers) /
-``tau``, where ``tau`` comes from the walker-averaged autocorrelation function of
-:func:`_walker_acf` with Sokal's automatic window (``c`` = :data:`WINDOW_C`); when no lag satisfies
-the window rule, ``tau`` is a lower bound and a shortfall, as it is when any walker never moves.
-One ensemble mean is subtracted from every moving walker: centring each walker on its own mean
-instead removes the part of a slow excursion that the walker's mean absorbs, which biases ``tau``
-low unless the chain is many ``tau`` long (on stationary AR(1) walkers, 56 of ``tau`` 39, about 0.64
-of the true ``tau`` at a retained chain of 18 ``tau``, where this estimator gives about 0.97, and
-1.00 at 100 ``tau``).
+``tau``, ``tau`` from the walker-averaged autocorrelation function of :func:`_walker_acf` with
+Sokal's automatic window (``c`` = :data:`WINDOW_C`); when no lag satisfies the window rule, ``tau``
+is a lower bound and a shortfall, as it is when any walker never moves. One ensemble mean is
+subtracted from every moving walker: centring each walker on its own mean removes the part of a slow
+excursion that the walker's mean absorbs, which biases ``tau`` low unless the chain is many ``tau``
+long (on stationary AR(1) walkers, 56 of ``tau`` 39, about 0.64 of the true ``tau`` at a retained
+chain of 18 ``tau``, where this estimator gives about 0.97, and 1.00 at 100 ``tau``).
 
-Summaries (:func:`summarise`, :func:`classify`). Per sampled coordinate (the inert one under the
-spec's ``inert_control`` name, on its declared scale and range, marked as inert): central intervals
-at the declared levels, the posterior mean and the mode of a 1-D kernel density, each in the unit
-coordinate, the scale coordinate and physical units, and the region's non-implausible min-max (none
-for the inert coordinate, which the region conditions). The mean and mode are computed in the scale
+Summaries (:func:`summarise`, :func:`classify`). Per sampled coordinate: central intervals at the
+declared levels, the posterior mean and the mode of a 1-D kernel density, each in the unit
+coordinate, the scale coordinate and physical units. The mean and mode are computed in the scale
 coordinate and mapped to physical units, so for a ``log`` parameter the physical "mean" is 10 to
 the mean of log10, the geometric mean. An interval's width is a fraction of the range in the scale
-coordinate (its width in the unit coordinate). A truth need not give the inert coordinate, whose row
-then has no truth check.
+coordinate (its width in the unit coordinate).
 
-Files. ``region --posterior`` (:func:`mimic_bench.region.region_command`) computes the posterior in
-the call that writes the region and writes ``posterior.json`` and ``posterior-draws.npz`` beside
-``region.json`` (:func:`write_posterior`); like a region, a written posterior is never replaced.
-``posterior.json`` (format :data:`FORMAT_VERSION`) records the region file's SHA-256, the
-identities the region rests on, the settings and seeds, the likelihood's and prior's statements,
-the sampler's convergence and every summary; ``searched`` lists the searched parameters, ``inert``
-the inert coordinate's name and its column in the chain, and ``sampled`` both, in the chain's
-order. ``posterior-draws.npz`` holds the retained chain (unit coordinates: the searched parameters
-in their order, then the inert coordinate), its log posterior and the pair histograms, and its
-SHA-256 is in ``posterior.json``. The chain is thinned to every k-th retained step when it is
-longer than :data:`MAX_STORED_STEPS` (``k`` recorded as ``convergence.stored_thinning``); the
-summaries and diagnostics use the whole retained chain, so the stored draws give start points,
-never widths. Every reader refuses another format version (:func:`refuse_format`).
-:func:`read_posterior` is the one reader of a written posterior: it checks it against its region,
-the spec and the fit definition and rebuilds the summary it records (:func:`summary_of`).
+Files. ``posterior.json`` (format :data:`FORMAT_VERSION`; :func:`write_posterior`) lies beside
+``region.json``; ``searched`` lists the searched parameters, ``inert`` the inert coordinate's name
+and its column in the chain, and ``sampled`` both, in the chain's order. ``posterior-draws.npz``
+holds the retained chain (unit coordinates, in that order), thinned to every k-th retained step when
+longer than :data:`MAX_STORED_STEPS` (``k`` is ``convergence.stored_thinning``); the summaries and
+diagnostics use the whole retained chain, so the stored draws give start points, never widths.
+:func:`read_posterior` is the one reader of a written posterior.
 
 Usage:
     prior = prior_region(emulator, training, fit, result)

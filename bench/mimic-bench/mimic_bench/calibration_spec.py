@@ -1,6 +1,6 @@
 """Load and validate a calibration spec.
 
-The spec's format and keys are in the README's *The calibration spec*; this module is the loader.
+The spec's format and keys are in ``README.md``, *The calibration spec*; this module is the loader.
 Nothing here names a model, a parameter, a property, a paper, a statistic kind or a target kind: the
 spec is the only place they appear.
 
@@ -10,12 +10,11 @@ here: the volume (``BoxSize^3 x n_files / total_files``, in (Mpc/h)^3) from
 scale-factor list that file names, the searched and held parameters from
 ``models/<model>/parameter_ranges.yaml`` (:func:`mimic_bench.metadata.read_parameter_ranges`; the
 spec's overrides may only narrow the searched set or change a range or scale), and each table
-from ``observations/``. The loader is strict where the format leaves room, so nothing is accepted
-silently; YAML scalars resolve by the YAML 1.2 core schema and a repeated or non-scalar key
-is refused (:class:`mimic_bench.yaml_loading.CoreSchemaLoader`).
+from ``observations/``. YAML scalars resolve by the YAML 1.2 core schema and a repeated or
+non-scalar key is refused (:class:`mimic_bench.yaml_loading.CoreSchemaLoader`).
 
-Nothing is held silently either: :attr:`CalibrationSpec.held_fixed` lists every run-file key held at
-the template's value (``SubSteps`` when the spec has no ``substeps``, then each
+Nothing is held silently: :attr:`CalibrationSpec.held_fixed` lists every run-file key held at the
+template's value (``SubSteps`` when the spec has no ``substeps``, then each
 ``modules.parameters`` key that is not searched, in template order), with the value and why it is
 held. A held ``SubSteps`` must pass :func:`is_held_substeps_text`, the rule
 :mod:`mimic_bench.runfile` applies too.

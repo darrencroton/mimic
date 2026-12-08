@@ -3,29 +3,26 @@
 A fit definition names, for one calibration spec, the statistics a fit compares with their targets,
 the columns of each it uses (``mask``), how each column's observational error is made
 (``error_model``) and how much each statistic counts. Its format, and that of a check definition,
-is the manual's (``bench/mimic-bench/README.md``, *Fit and check definitions*). A masked column is
-named by label, by declared bin centre (matched to :data:`CENTRE_TOLERANCE`, exactly one bin) or by
-snapshot; every named column must exist, and none may be named twice. ``sense`` makes a target a
-limit (:func:`sided`).
+is the manual's (``README.md``, *Fit and check definitions*). A masked column is named by label, by
+declared bin centre (matched to :data:`CENTRE_TOLERANCE`, exactly one bin) or by snapshot; every
+named column must exist, and none may be named twice. ``sense`` makes a target a limit
+(:func:`sided`).
 
 The loader resolves the error model through the spec's registry and decides compatibility from
 the components' attributes alone: the statistic's target must ``provide`` every capability the
 model ``requires``, and the table scale (the one scale of the table columns the model resolved
 through its context's ``column``, which must equal its parsed ``table_scale``) with the statistic's
-output scale must be one of its ``scales``; each refusal names both. Every component answer is
-checked against its contract before use (a breach is an ExtensionError naming the component and its
-file). A masked column whose target value is NaN or whose sigma is not finite or is negative is
-refused, naming the column and why.
+output scale must be one of its ``scales``. Every component answer is checked against its contract
+before use (a breach is an ExtensionError naming the component and its file). A masked column whose
+target value is NaN or whose sigma is not finite or is negative is refused, naming the column.
 
 The identity (:attr:`FitDefinition.identity`) is the SHA-256 of the canonical JSON of the loaded
 definition (``validation``, ``wave_stop_change`` and ``sense`` only when declared, so a definition
 without them keeps its identity), each masked column's observed value, sigma and provenance, the
 SHA-256 of each table CSV and sidecar the targets read, and the code: the frozen digests of the fit
-rows of :mod:`mimic_bench.code_versions` (never read from the files), with the fit code version
-above 1, and the SHA-256 of each extension file that registered a target kind, target function or
-error model it uses. An edit to one of the four fit code files enters the code mapping only through
-a bump of the fit code version; a check definition's identity holds the same code mapping, so the
-bump moves it too.
+rows of :mod:`mimic_bench.code_versions`, with the fit code version above 1, and the SHA-256 of each
+extension file that registered a target kind, target function or error model it uses. A check
+definition's identity holds the same code mapping.
 
 A check definition (:func:`load_check_definition`) is the same format for held-back statistics
 only, judged against a run and never an objective (nothing that scores or searches accepts one).

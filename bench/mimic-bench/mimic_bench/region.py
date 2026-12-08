@@ -1,5 +1,8 @@
 """Implausibility on a saved emulator, the non-implausible region, and the waves that refine it.
 
+Use is described in ``README.md``, *Commands* (``region``), and the stored files' fields in
+``REFERENCE.md``.
+
 Implausibility. For a parameter point x and a usable column k of a fit definition
 (:func:`usable_columns`)::
 
@@ -8,85 +11,49 @@ Implausibility. For a parameter point x and a usable column k of a fit definitio
 
 with ``E_k`` the emulator's mean, ``var_emu_k`` its latent variance and ``nugget_k`` its fitted
 nugget (:meth:`mimic_bench.multi_emulator.MultiEmulator.predict`), ``z_k`` and ``sigma_obs_k`` the
-target's value and sigma (the fit definition's ``observed``), ``sigma_disc_k`` the fit definition's
-discrepancy sigma of the column's statistic, and ``V_k(x)`` the noise variance of the training run
-*nearest* to x, among the runs whose ``V`` for column k is finite: nearest in the searched
-parameters' unit coordinates only (SubSteps and the inert coordinate left out), by
-``scipy.spatial.cKDTree``. That ``V_k(x)`` is an approximation, stated in every output
-(:data:`NEAREST_RUN_NOTE`): a real run's noise at x is not known before the run. A point is
-*non-implausible* when its second-largest ``I_k`` is below the fit definition's
-``implausibility_cut``, the largest reported beside it; with one usable column, that column's
-``I`` is both (:func:`implausibility`).
+target's value and sigma (the fit definition's ``observed``), ``sigma_disc_k`` the discrepancy sigma
+of the column's statistic, and ``V_k(x)`` the noise variance of the training run *nearest* to x,
+among the runs whose ``V`` for column k is finite: nearest in the searched parameters' unit
+coordinates only (SubSteps and the inert coordinate left out), by ``scipy.spatial.cKDTree``. That
+``V_k(x)`` is an approximation, stated in every output (:data:`NEAREST_RUN_NOTE`). A statistic that
+declares a ``sense`` (a limit) replaces ``E_k - z_k`` by its one-sided part
+(:func:`mimic_bench.fit_definition.sided`). A point is *non-implausible* when its second-largest
+``I_k`` is below the fit definition's ``implausibility_cut``, the largest reported beside it; with
+one usable column, that column's ``I`` is both (:func:`implausibility`).
 
-Columns. A masked column of the fit definition (every one has a finite target, which
-:func:`mimic_bench.fit_definition.load_fit_definition` requires) is *usable* when the emulator
-supports it and at least one training run has a finite noise variance there; the others are
-listed with their reasons (:data:`NOT_EMULATED`, :data:`NOT_SUPPORTED`, :data:`NO_TRAINING_NOISE`).
-Every report states the three denominators: *declared* (the masked columns), *emulated* (those the
-emulator supports) and *usable*. No usable column is a refused input (:class:`RegionError`).
+Columns. A masked column of the fit definition is *usable* when the emulator supports it and at
+least one training run has a finite noise variance there; the others are listed with their reasons
+(:data:`NOT_EMULATED`, :data:`NOT_SUPPORTED`, :data:`NO_TRAINING_NOISE`). Every report states the
+three denominators: *declared* (the masked columns), *emulated* (those the emulator supports) and
+*usable*. No usable column is a refused input (:class:`RegionError`).
 
 The region (:func:`region`). A scrambled Sobol sample of ``n = 2**m`` points over the unit cube of
 the searched parameters, seeded by ``seed``, with ``u_SubSteps`` (when the emulator has it)
 conditioned at the unit value of one SubSteps value (the template's by default, see
 :func:`mimic_bench.sensitivity.resolve_substeps`) and the inert coordinate at ``inert``. Each
-sample point is predicted once, in chunks of :data:`CHUNK`, and that one prediction serves every
-use of it. The result holds the non-implausible set and its volume fraction (the fraction of the
-sample) with its Clopper-Pearson (exact binomial) 95% interval; each searched parameter's
-non-implausible minimum and maximum (together the set's bounding box); for every pair of searched
-parameters the non-implausible fraction on a :data:`GRID` x :data:`GRID` grid of their unit square
-(NaN for a cell with no sample point); and the shipped point (each searched parameter at the
-template's value, the same SubSteps and inert coordinate) with its verdict. When no sampled point
-is non-implausible it also holds the best attainable point (the sample point with the smallest
-second-largest ``I``), labelled :data:`BEST_ATTAINABLE`, and the rule-of-three upper bound ``3 / n``
-on the volume fraction, since "empty" is a Monte Carlo verdict.
+sample point is predicted once, in chunks of :data:`CHUNK`. The result holds the non-implausible
+set and its volume fraction (the fraction of the sample) with its Clopper-Pearson (exact binomial)
+95% interval; each searched parameter's non-implausible minimum and maximum (together the set's
+bounding box); for every pair of searched parameters the non-implausible fraction on a
+:data:`GRID` x :data:`GRID` grid of their unit square (NaN for a cell with no sample point); and
+the shipped point (each searched parameter at the template's value) with its verdict. When no
+sampled point is non-implausible it also holds the best attainable point (the sample point with the
+smallest second-largest ``I``), labelled :data:`BEST_ATTAINABLE`, and the rule-of-three upper bound
+``3 / n`` on the volume fraction, since "empty" is a Monte Carlo verdict.
 
 Waves (:func:`propose_wave`). ``n_runs + n_holdout`` points are drawn without replacement from the
 non-implausible sample points; when SubSteps is a range each row also gets a SubSteps coordinate
 drawn uniformly on [0, 1), so the training data keeps the design's SubSteps mix (the region itself
-was judged at one SubSteps value, recorded in the sets' provenance). The first ``n_runs`` points
-become the proposed set ``<name>`` (training) and the rest ``<name>-holdout`` (for
-``emulate --validate``), stored through :func:`mimic_bench.store_designs.store_proposed_design`
-with the written region file and its SHA-256 as their provenance. Both sets are built and checked
-against every refusal of the store's before either is stored, so a refused wave stores neither.
-A wave's region should be computed with a new ``--seed``: the same seed draws the same Sobol sample
-and the same choice of points, so a later wave would repeat earlier waves' points (and so their
-run keys, which exclude the inert coordinate) wherever its region still holds them.
-:func:`region_change` gives the relative change of the volume fraction between two regions of the
-same fit definition and SubSteps beside both fractions' intervals, for the wave stopping rule
-(reported, never acted on); it is undefined when the previous fraction is zero.
+was judged at one SubSteps value). The first ``n_runs`` points become the proposed set ``<name>``
+(training) and the rest ``<name>-holdout``, stored with the written region file and its SHA-256 as
+their provenance. The same seed draws the same Sobol sample, so a later wave needs a new seed or it
+repeats earlier waves' points. :func:`region_change` gives the relative change of the volume
+fraction between two regions of the same fit definition and SubSteps beside both fractions'
+intervals, for the wave stopping rule (reported, never acted on).
 
-Files. :func:`region_command` writes
-``<store>/regions/<fit id>-<emulator id>-ss<SubSteps>-<settings hash>/region.json`` and
-``region.npz`` (:func:`region_npz_bytes`). The settings hash is the first 12 hex digits of the
-SHA-256 of the canonical JSON of ``n``, ``seed``, ``substeps`` and ``inert``
-(:func:`settings_hash`). ``regions/`` is outside the store's manifest (which covers ``runs/`` and
-``designs/``): ``region.json`` records ``region.npz``'s SHA-256 and the SHA-256 of the spec and
-fit-definition files, and the wave's sets record ``region.json``'s. The command holds the store
-lock to read and verify the emulator and its training data and again to write, and computes the
-region with the lock released.
-
-A written region is never replaced: a wave's sets hold ``region.json``'s SHA-256, and a rewritten
-file (its wall time and change block differ on every run) would leave that provenance stale. So
-the command refuses, before the sample is computed and again before writing, when ``region.json``
-already exists; ``--propose-wave`` is therefore given in the call that writes the region. A
-refused wave leaves its region written and so spends its seed, so the refusals that do not depend
-on the region are made before the sample is computed (:func:`check_wave_names`); those that need
-the region (empty, too few points) come after it is written. A ``--previous`` region is read and
-checked first, so a malformed one is refused before anything is written. Whether or not the wave
-is stored, the store's manifest is updated after the attempt; when the wave was refused, a failure
-to update it is reported on stderr and the refusal stands.
-
-With ``--posterior`` the command also samples the posterior of the fit definition inside the
-region (:mod:`mimic_bench.posterior`, which samples the inert coordinate the region conditions)
-and writes ``posterior.json`` and ``posterior-draws.npz`` beside ``region.json`` (whose SHA-256
-``posterior.json`` records), after the region and before a wave. Its settings and truth file are
-refused before the sample is computed; too few distinct starts for the walkers, or too few keeping
-a drawn inert coordinate, after it but before anything is written. A posterior that has not
-converged within ``--max-steps`` is still written, its shortfall printed and recorded.
-
-The emulator's validation is gated before the sample is computed
-(:func:`mimic_bench.validation.emulator_gate`, once for ``--posterior`` too), and ``region.json``
-records the result under ``validation``.
+Files. :func:`region_command` writes ``<store>/regions/<fit id>-<emulator id>-ss<SubSteps>-
+<settings hash>/region.json`` and ``region.npz`` (:func:`settings_hash`), outside the store's
+manifest. A written region is never replaced, because a wave's sets record its SHA-256.
 """
 
 from __future__ import annotations

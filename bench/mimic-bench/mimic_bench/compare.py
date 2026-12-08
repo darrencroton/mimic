@@ -2,24 +2,19 @@
 their noise references and never judged. Usage and exit statuses: ``README.md``, *Commands*.
 
 Each side is a spec, a fit definition and a store (B's default to A's) and the stored outputs of one
-calibration: a region directory and, for both sides or neither, a ``benchmark.json``, a
-``check.json`` and a confirmation. :func:`mimic_bench.report_inputs.load_inputs` reads and checks
-each side against its own spec and fit, without the store lock; nothing is written to either store
-and nothing is recomputed.
+calibration, read and checked by :func:`mimic_bench.report_inputs.load_inputs`; nothing is written
+to either store and nothing is recomputed.
 
-The two sides may differ in fit definition and in searched parameters. The *compared* parameters
-are those searched on both sides with the same scale and declared range (the specs' range, so an
-empty region's null ``ranges`` does not matter); a parameter searched on one side only, or on both
-with another scale or range, is listed as not compared, with each side's scale, range and recorded
-posterior intervals. Posterior coordinates (the compared parameters, and the inert coordinate when
-both sides name the same one) and best-point shifts are compared over those. What needs the same
+The *compared* parameters are those searched on both sides with the same scale and declared range;
+a parameter searched on one side only, or on both with another scale or range, is listed as not
+compared. Posterior coordinates and best-point shifts are compared over those. What needs the same
 coordinates on both sides, the projected shapes, the paired volume and the best-point distances, is
 withheld unless both sides search the same parameters in the same order; the score difference, and
 the check and confirmation differences, are withheld unless the two fit definitions are of one
 identity, since scores under two fits are not on one scale. A withheld section is a string giving
 the reason in its place; a withheld number is null, its reason under its section's ``withheld``.
-Two sides are refused (:class:`CompareError`, naming both files) only when their posterior levels
-differ, or, when they search the same parameters, their pair grids (:func:`check_comparable`).
+Two sides are refused (:class:`CompareError`) only when their posterior levels differ, or, when
+they search the same parameters, their pair grids (:func:`check_comparable`).
 
 Every difference is B minus A and every ratio B over A; a value with no meaning (a ratio of a zero
 volume, the Jaccard index of two empty sets, an aggregate over no pair) is null. The measures whose
@@ -44,7 +39,7 @@ definition the code does not show:
 ``compare.json`` (``format_version`` 2) holds plain values; each section names under ``from`` the
 files its numbers were read from, with their SHA-256, and ``files`` lists every file read. The
 Markdown is written from the JSON's values to six significant digits, so it holds no number the JSON
-lacks, and text that is not a cited number is in code spans.
+lacks.
 """
 
 from __future__ import annotations

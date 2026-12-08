@@ -6,18 +6,15 @@ given (a sensitivity analysis, a region directory with its posterior, a benchmar
 confirmation). The region and posterior files are read and checked by
 :func:`mimic_bench.region.read_region_directory` and :func:`mimic_bench.posterior.read_posterior`.
 
-Refusals (:class:`ReportError`, exit 1) come before anything is written. Every field of an input is
-read through :class:`Record`, so a missing field or a value that is not a number or a flag where a
+Refusals (:class:`ReportError`) come before anything is written. Every field of an input is read
+through :class:`Record`, so a missing field or a value that is not a number or a flag where a
 reader reads one is a refusal. Inputs are refused when their identities do not match the spec and
 the fit definition (the spec file's SHA-256, the fit definition's identity, the spec's current
 reducer-set identity and searched parameters, as each file records them) and when they do not
-belong together: a benchmark of another region, posterior or emulator than the region given; a
-sensitivity analysis that is not under ``<store>/emulators/<id>/`` of the emulator it records, or is
-of another emulator than the region's or the benchmark's, or of other inputs; a check of another
-run than the benchmark's best; a confirmation without ``--benchmark`` or of another benchmark file
-or best run. An ``--out`` that exists or lies inside the store is refused (:func:`check_out`)
-because the store's files are written holding its lock and the caller writes without it, and an
-output is never written over another (another file may cite it).
+belong together (a benchmark, sensitivity analysis, check or confirmation of another region,
+emulator, run or benchmark than the one given). An ``--out`` that exists or lies inside the store
+is refused (:func:`check_out`), because the store's files are written holding its lock and the
+caller writes without it, and an output is never written over another (another file may cite it).
 
 Every source file is registered under a tag (:class:`Sources`), by which the report cites each
 number. The store lock is not taken (see :mod:`mimic_bench.report`).

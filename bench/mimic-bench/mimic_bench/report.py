@@ -7,40 +7,34 @@ it writes is a value one of those files holds, or one computed from a stored fil
 (each parameter's two flags by :func:`mimic_bench.posterior.classify` on the summary
 ``posterior.json`` records, and the posterior CDF at the shipped value from the stored draws, which
 may be thinned). Its inputs are read and checked by :func:`mimic_bench.report_inputs.load_inputs`,
-whose refusals (:class:`ReportError`, exit 1) come before anything is written; a fault in the
-report's own code or in rendering is an error (exit 2).
+whose refusals (:class:`ReportError`) come before anything is written. Use is described in
+``README.md``, *Commands* (``report``).
 
 The parameter table gives every searched parameter two flags: *constrained* (its 90% width as a
 fraction of its searched range, in its scale coordinate, at most ``--width-threshold``) and
 *degenerate* (``|r|`` above the ``r_threshold``, 0.5, with another searched parameter); a parameter
-may be both. The inert coordinate the posterior samples (no run file carries it) is the last row,
-marked, judged against the searched parameters, with the region's conditioned value in its region
-cell, since the region's ranges are judged there. The benchmark's agreement verdict rests on its own
+may be both. The inert coordinate the posterior samples is the last row, marked, with the region's
+conditioned value in its region cell. The benchmark's agreement verdict rests on its own
 classification, made with the thresholds ``benchmark.json`` records: the report prints them, cited
-``[benchmark]``, beside the verdict, names the parameters the benchmark judged constrained (or says
-it judged none), and says so when those thresholds differ from the report's own, which the parameter
-table uses. It prints rather than refuses because the report takes no ``--r-threshold``, so a
-benchmark judged with another one could otherwise never be reported.
+``[benchmark]``, beside the verdict, names the parameters the benchmark judged constrained, and
+says so when those thresholds differ from the report's own, which the parameter table uses (it
+prints rather than refuses, because the report takes no ``--r-threshold``).
 
 Tracing. Every number in ``report.md`` is written as ``<value> [<tag>]``, the tag naming the one
 file it comes from; the *Sources* table at the top resolves each tag to that file's path, relative
-to the spec's store (every stored output lives under it; the spec, the run-file template,
-``parameter_ranges.yaml`` and the fit definition are repository files, reached by ``../`` paths),
-and its SHA-256. Tags are unique, each names one file, and the table lists only the files some
-number cites (:class:`Sources`). The thresholds the command was given are written to
-``report.json`` beside ``report.md`` (with every input's path and SHA-256 and the identities they
-rest on), which the tag ``[settings]`` names. Text that is not a number (names, labels such as
-``[9.5, 9.6)``, keys and hashes) is written in code spans, so the numbers outside them are exactly
-the cited values. A figure is not a number: its caption says what it is drawn from, without a tag
-(``region.npz``, which holds no number of the text, is then not listed; ``report.json`` lists every
-input read).
+to the spec's store (the spec, the run-file template, ``parameter_ranges.yaml`` and the fit
+definition are repository files, reached by ``../`` paths), and its SHA-256. Tags are unique, each
+names one file, and the table lists only the files some number cites (:class:`Sources`). The
+thresholds the command was given are written to ``report.json`` beside ``report.md``, which the tag
+``[settings]`` names. Text that is not a number (names, labels such as ``[9.5, 9.6)``, keys and
+hashes) is written in code spans, so the numbers outside them are exactly the cited values. A
+figure is not a number: its caption says what it is drawn from, without a tag.
 
 Everything is computed and every figure rendered in memory first; then the output directory is
 created and ``figures/*.png``, ``report.json`` and ``report.md`` are written. The store lock is not
 taken: every input is a file written once, published whole by a rename and cross-checked against
 the SHA-256 the files resting on it record, so a report can be made while another command runs and
-on a read-only store. Figures are drawn on matplotlib's Agg canvas (no pyplot state, no
-interactive backend), imported when a figure is drawn.
+on a read-only store. Figures are drawn on matplotlib's Agg canvas, imported when a figure is drawn.
 """
 
 from __future__ import annotations

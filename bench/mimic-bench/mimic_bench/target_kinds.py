@@ -5,27 +5,23 @@ statistic compared with a stored run's own values.
 Each is a target kind (:class:`mimic_bench.component_contracts.TargetKind`) registered by
 :func:`register`. ``table`` is the default target kind: a ``target`` block without ``kind`` is a
 table. The keys of each target block, the conversions and the witnesses are the manual's
-(``bench/mimic-bench/README.md``, *The built-in target kinds*).
+(``README.md``, *The built-in target kinds*).
 
 The ``table`` target
 --------------------
 
-The ``table`` target reads ``observations/<table>.csv`` and its sidecar with
-``mimic_observations.read_table`` and is driven by the statistic's
-:class:`~mimic_bench.extensions.TargetNeeds`, never by its kind's name. For ``bins`` with
-``one_per_column`` the declared edges are checked against the table's bin centres to
-:data:`BIN_TOLERANCE` in the table's own coordinates (every conversion is an affine, increasing
-map, so the check holds after it); a ``snapshots`` layout with ``objects`` is refused. The declared
-edges reach model coordinates through the ``x`` conversion at the simulation's ``hubble_h`` (a
-``none`` conversion leaves them as declared; a conversion that is not a log10 one cannot convert
-log10 edges and is refused).
+It reads ``observations/<table>.csv`` and its sidecar with ``mimic_observations.read_table`` and is
+driven by the statistic's :class:`~mimic_bench.extensions.TargetNeeds`, never by its kind's name.
+For ``bins`` with ``one_per_column`` the declared edges are checked against the table's bin centres
+to :data:`BIN_TOLERANCE` in the table's own coordinates; a ``snapshots`` layout with ``objects`` is
+refused. The declared edges reach model coordinates through the ``x`` conversion at the
+simulation's ``hubble_h`` (a conversion that is not a log10 one cannot convert log10 edges and is
+refused). Each conversion is checked in two layers, in this order: against the column's sidecar
+``h_power``, then by its witness, recomputed at the simulation's ``hubble_h`` and refused unless it
+agrees to :data:`WITNESS_TOLERANCE` (absolute for a log function, relative for a linear one).
 
-Each conversion is checked in two layers, in this order: against the column's sidecar ``h_power``,
-then by its witness, recomputed at the simulation's ``hubble_h`` and refused unless it agrees to
-:data:`WITNESS_TOLERANCE` (absolute for a log function, relative for a linear one).
-
-What it provides and observes. A table holding one row per column provides ``table_rows``; one
-holding one row per object provides ``table_objects``. Its ``observed`` gives, per target column:
+A table holding one row per column provides ``table_rows``; one holding one row per object provides
+``table_objects``. Its ``observed`` gives, per target column:
 
 * one row per column: the converted ``y`` cell of the column's row: for a bin, the row whose
   coordinate falls in the bin's declared edges ``[lo, hi)`` (the last bin closed, as the reducers
@@ -36,15 +32,12 @@ holding one row per object provides ``table_objects``. Its ``observed`` gives, p
   bins), NaN where the bin holds fewer than ``min_count``.
 
 Its optional ``observed_rows`` (:data:`~mimic_bench.component_contracts.OBSERVED_ROWS`) gives one
-observed value per matched row, each computed as for a column matched to that row alone (a table of
-objects gives its ``observed`` value), so a snapshot matched to several rows gives several points,
-never one combined value.
-
-A ``linear`` value goes to a ``log10`` output space by log10, a non-positive value giving NaN
-(counted in :attr:`~mimic_bench.component_contracts.Observed.notes`); a value whose scale is the
-output space's is left as it is; a ``log10`` value with a ``linear`` output space is refused
-(:class:`~mimic_bench.component_contracts.ObservedError`). The provenance names the kind, the table
-and every key of the target block as parsed, and each column's rows.
+observed value per matched row, each computed as for a column matched to that row alone, so a
+snapshot matched to several rows gives several points, never one combined value. A ``linear``
+value goes to a ``log10`` output space by log10, a non-positive value giving NaN (counted in
+:attr:`~mimic_bench.component_contracts.Observed.notes`); a value whose scale is the output
+space's is left as it is; a ``log10`` value with a ``linear`` output space is refused
+(:class:`~mimic_bench.component_contracts.ObservedError`).
 
 The ``analytic`` target
 -----------------------
@@ -52,8 +45,7 @@ The ``analytic`` target
 ``function`` names a target function in the spec's registry
 (:class:`~mimic_bench.component_contracts.TargetFunction`), called with the target's ``params``.
 ``model_coordinate`` is the identity, and ``analytic`` provides no capability, so only an error
-model requiring none can serve it. Its provenance is the function, its params, the label and the
-note.
+model requiring none can serve it.
 
 The ``model_run`` target
 ------------------------
@@ -63,9 +55,9 @@ training value (:func:`mimic_bench.training.run_columns`'s ``y``, not floored) u
 reducer-set identity; a run that is not usable there is refused
 (:class:`~mimic_bench.component_contracts.ObservedError`), and a column the run has no value for is
 NaN, with a note. ``model_coordinate`` is the identity, it provides no capability, and it has the
-optional :data:`~mimic_bench.component_contracts.NEEDS_SPEC` capability. Its provenance is the
-kind, the run key, the reducer-set identity and the error model, never the store's path, so a fit's
-identity follows the run's values and not where the store sits.
+optional :data:`~mimic_bench.component_contracts.NEEDS_SPEC` capability. Its provenance names the
+kind, the run key, the reducer-set identity and the error model, never the store's path, so a
+fit's identity follows the run's values and not where the store sits.
 """
 
 from __future__ import annotations

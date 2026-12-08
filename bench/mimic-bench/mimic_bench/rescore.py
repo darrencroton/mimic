@@ -1,64 +1,46 @@
 """Rescoring the stored runs under another fit definition, with no new Mimic run.
 
-:func:`rescore_command` answers the benchmark's question again for a second fit definition F2: it
-recomputes F2's non-implausible region on the emulator (:func:`mimic_bench.region.region`, in
-memory: nothing is written under ``regions/``, where a written region is never replaced), scores
-every stored run compatible with F2 (:func:`mimic_bench.scoring.score`, under the zero-count
-rule), chooses the best real candidate and labels it by F2's consistency rule
-(:func:`mimic_bench.scoring.consistency`).
+:func:`rescore_command` answers the benchmark's question again for a second fit definition: it
+recomputes that definition's non-implausible region on the emulator
+(:func:`mimic_bench.region.region`, in memory: nothing is written under ``regions/``), scores every
+stored run compatible with it (:func:`mimic_bench.scoring.score`, under the zero-count rule),
+chooses the best real candidate and labels it by the definition's consistency rule
+(:func:`mimic_bench.scoring.consistency`). Use is described in ``README.md``, *Commands*
+(``rescore``).
 
 Compatibility (:func:`incompatibility`). A stored run is a candidate when every field of its run
 key but the searched parameters' values is what the spec gives now, read from the run's record
-(``key_fields``) and checked in this order, the first difference naming the run's reason:
-
-* the model and simulation (:data:`OTHER_MODEL`);
-* the box, its first and last tree file (:data:`OTHER_BOX`);
-* the SubSteps value, the one ``--substeps`` gives, resolved as the region resolves it
-  (:func:`mimic_bench.sensitivity.resolve_substeps`) (:data:`OTHER_SUBSTEPS`);
-* the executable's SHA-256, the store's (:func:`store_executable`: rescoring runs nothing, so the
-  binary on disk does not decide it), and ``inputs_sha256``, as the run command would hash it now
-  (:func:`mimic_bench.store_inputs.prepare_inputs`) (:data:`OTHER_EXECUTABLE`,
-  :data:`OTHER_INPUTS`);
-* the run-time inputs its latest attempt records, as the run command reads them now
-  (:func:`mimic_bench.store_inputs.changed_run_inputs`; the changed roles in the detail; a run
-  that records none is not checked) (:data:`OTHER_RUN_INPUTS`);
-* every run-file parameter that is not searched equal, as text, to the template's
-  (:data:`OTHER_HELD_FIXED`, the parameters named in the detail);
-* the searched parameters written as the store writes them (``repr`` of a float), and the whole
-  run file the spec builds for those values (its SHA-256: the module pipeline, the snapshot list
-  and every other key) and the run key it gives equal to the run's (:data:`OTHER_SEARCHED_TEXT`,
-  :data:`OTHER_RUN_FILE`, :data:`OTHER_KEY`);
-* then, for a run whose key fields all agree, its columns of F2's statistics read through
-  :func:`mimic_bench.training.run_columns` under the spec's reducer-set identity: a run it
-  refuses (its latest attempt did not pass Mimic's checks, it has no reduction under the
-  identity, or a column transform cannot read its stored reduction) is counted under the
-  refusal's text, the run key replaced by ``<key>``, so one bad stored run never stops the scan.
-
-A run directory without a readable record is counted under :data:`NO_RECORD` and one whose record
-has no key fields under :data:`NO_KEY_FIELDS`. Each incompatible run is counted once, under its
-first reason.
+(``key_fields``) and checked in this order, the first difference naming the run's reason
+(:data:`OTHER_MODEL`, :data:`OTHER_BOX`, :data:`OTHER_SUBSTEPS`, :data:`OTHER_EXECUTABLE`,
+:data:`OTHER_INPUTS`, :data:`OTHER_RUN_INPUTS`, :data:`OTHER_HELD_FIXED`,
+:data:`OTHER_SEARCHED_TEXT`, :data:`OTHER_RUN_FILE`, :data:`OTHER_KEY`): the model and simulation;
+the box; the SubSteps value, resolved as the region resolves it
+(:func:`mimic_bench.sensitivity.resolve_substeps`); the executable's SHA-256, the store's
+(:func:`store_executable`: rescoring runs nothing, so the binary on disk does not decide it), and
+``inputs_sha256``, as the run command would hash it now
+(:func:`mimic_bench.store_inputs.prepare_inputs`); the run-time inputs its latest attempt records
+(:func:`mimic_bench.store_inputs.changed_run_inputs`; a run that records none is not checked);
+every run-file parameter that is not searched, equal as text to the template's; and the searched
+parameters written as the store writes them (``repr`` of a float), the whole run file the spec
+builds for those values and the run key it gives, equal to the run's. Then, for a run whose key
+fields all agree, its columns of the definition's statistics are read through
+:func:`mimic_bench.training.run_columns` under the spec's reducer-set identity: a run it refuses is
+counted under the refusal's text, the run key replaced by ``<key>``, so one bad stored run never
+stops the scan. A run directory without a readable record is counted under :data:`NO_RECORD` and
+one whose record has no key fields under :data:`NO_KEY_FIELDS`. Each incompatible run is counted
+once, under its first reason.
 
 The best candidate is the lowest score among the candidates (the first in key order on a tie); a
 candidate with a masked column without a value scores ``+inf`` and is never chosen when another
-has a finite score; with no finite score there is no best. Rescoring starts no Mimic run: the
-number of stored runs (run directories holding ``record.json``) is counted when the command
-starts and again when it has scanned them, and both are recorded; if they differ (another command
-stored a run in between) nothing is written and the command stops (:class:`RescoreStopped`).
+has a finite score; with no finite score there is no best. The number of stored runs (run
+directories holding ``record.json``) is counted when the command starts and again when it has
+scanned them, and both are recorded; if they differ (another command stored a run in between)
+nothing is written and the command stops (:class:`RescoreStopped`). The store lock is held while
+the emulator, its training data and the inputs are read and the runs counted, released while the
+region is computed, and taken again to scan, count and write.
 
-Lock sequence: the store lock is held while the emulator, its training data and the inputs are
-read and the runs counted; it is released while the region is computed; it is taken again to scan
-the runs, count them, and write the file. The emulator's validation is gated before any region is
-computed or run scanned (:func:`mimic_bench.validation.emulator_gate`).
-
-The output, ``<store>/rescores/<F2 id>/rescore.json`` (:func:`rescore_path`), records everything
-it rests on: the spec file's SHA-256, F2's file, SHA-256 and identity, the emulator, its training
-identity and the validation gate's result, the region's settings, volume, columns, ranges and
-best attainable point, what the runs were judged compatible with (the executable's SHA-256,
-``inputs_sha256``, the box, the reducer-set identity), the scoring code's SHA-256, the store's run
-count before and after, every candidate with its score, the incompatible runs by reason, and the
-best candidate with its score breakdown and label. Its path is fixed by F2's identity and its
-content legitimately changes as the store gains runs, so a rerun replaces it. ``rescores/`` is
-outside the store's manifest (which covers ``runs/`` and ``designs/``).
+The output, ``<store>/rescores/<fit id>/rescore.json`` (:func:`rescore_path`), has a fixed path
+and a content that legitimately changes as the store gains runs, so a rerun replaces it.
 
 Usage:
     status = rescore_command(spec_path, repo_root, fit2_path, emulator_id, n=4096, seed=0)

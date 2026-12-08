@@ -19,12 +19,12 @@ it, is conditioned at one declared value):
   emulator's ``latent_covariance`` plus a jitter on its diagonal of
   :attr:`SensitivitySettings.jitter` times the column's prior latent variance (the posterior
   covariance is computed as the prior minus a projection, so its rounding error, and its negative
-  eigenvalues, scale with the prior, measured at about 1e-14 of it); a column whose prior latent
-  variance is zero (an exact emulator) gives draws equal to the mean. Each index is recomputed per
-  draw with the same estimator; the spread is the standard deviation over draws (``ddof=1``),
-  reported beside the indices' mean over draws and the main-design value, so the small-sample bias
-  of the capped design is visible (:func:`posterior_draws`). scikit-learn's ``sample_y`` and
-  ``predict(return_cov=True)`` are never used: they include the white noise.
+  eigenvalues, scale with the prior); a column whose prior latent variance is zero (an exact
+  emulator) gives draws equal to the mean. Each index is recomputed per draw with the same
+  estimator; the spread is the standard deviation over draws (``ddof=1``), reported beside the
+  indices' mean over draws and the main-design value, so the small-sample bias of the capped design
+  is visible (:func:`posterior_draws`). scikit-learn's ``sample_y`` and ``predict(return_cov=True)``
+  are never used: they include the white noise.
 
 Classification of input i in column k (:class:`InputResult`), with S the first-order and T the
 total index of the main design:
@@ -44,10 +44,9 @@ total index of the main design:
 SubSteps. When the emulator has a ``u_SubSteps`` input, it is conditioned at the unit value
 ``(log10 N - log10 low) / (log10 high - log10 low)``, as the design maps a run's SubSteps
 (:func:`resolve_substeps`); with none, SubSteps is the spec's fixed or held value. Either way the
-value names the output file. The settings hash is the first 12 hex digits of the SHA-256 of the
-canonical JSON of every declared setting (:meth:`SensitivitySettings.as_json`, SubSteps included),
-which the file records. The command holds the store lock throughout, as ``emulate --validate``
-does.
+value names the output file, beside the settings hash (the first 12 hex digits of the SHA-256 of
+the canonical JSON of :meth:`SensitivitySettings.as_json`). Use is described in ``README.md``,
+*Commands* (``sensitivity``).
 """
 
 from __future__ import annotations

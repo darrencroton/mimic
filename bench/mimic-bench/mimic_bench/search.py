@@ -4,14 +4,13 @@ A search minimises a score over a box (one ``(low, high)`` per searched paramete
 parameters' unit coordinates) in two phases, through an ask/tell interface (:class:`Search`) that
 never evaluates anything itself: each step gives the batches to evaluate and is told their scores
 and residual vectors, so a caller can evaluate the batches of several searches together, and a
-test can evaluate them in memory. It reads nothing but its arguments and what it is told: the
-results of the batches it asked for.
+test can evaluate them in memory. It reads nothing but its arguments and what it is told.
 
 **The swarm phase.** The particle swarm of :class:`mimic_bench.swarm.Swarm` (its particle start
-rule, :data:`mimic_bench.swarm.START_RULE_VERSION`, and its update unchanged), ``size`` particles
-for ``generations`` batches, the start batch counted as the first. Its starts are ``size``
-distinct rows of ``draws`` (the posterior's draws over the searched parameters; drawn with
-replacement only when there are fewer draws than particles), clipped to the box.
+rule, :data:`mimic_bench.swarm.START_RULE_VERSION`), ``size`` particles for ``generations``
+batches, the start batch counted as the first. Its starts are ``size`` distinct rows of ``draws``
+(the posterior's draws over the searched parameters; drawn with replacement only when there are
+fewer draws than particles), clipped to the box.
 
 **The polish start rule** (:func:`choose_polish_starts`, version
 :data:`POLISH_START_RULE_VERSION`; distinct from the swarm's particle start rule). The candidates
@@ -30,12 +29,10 @@ until ``starts`` (``k``) are taken. The judged parameters are those classified c
 any run, or every searched parameter when none is. The gate distance is the agreement's metric:
 a scale coordinate is affine in the unit coordinate, so a difference of scale coordinates divided
 by the interval's width in the scale coordinate is the unit difference divided by the unit width.
-Where no width floor binds, two points less than one gate unit apart agree in every judged
-parameter as a pair; the floors keep starts apart where a posterior width is very narrow, since a
-gate unit then shrinks to a distance over which the score cannot tell two points apart. Fewer
-than ``k`` qualifying candidates is a shortfall, recorded and not an error. Each start depends
-only on the candidates and the starts before it, so the first ``k`` starts are the same for every
-larger ``k``.
+The floors keep starts apart where a posterior width is very narrow, since a gate unit then
+shrinks to a distance over which the score cannot tell two points apart. Fewer than ``k``
+qualifying candidates is a shortfall, recorded and not an error. Each start depends only on the
+candidates and the starts before it, so the first ``k`` starts are the same for every larger ``k``.
 
 **The polishes.** Each start ``j`` (from 1) is polished by a
 :class:`mimic_bench.polish.TrustRegionPolish` driven by its ask/tell form, on the residual vectors
@@ -46,29 +43,19 @@ already holds, and it does not count toward the polish's runs cap. Each polish d
 start and the swarm phase's points, so start ``j``'s evaluations and records are the same whatever
 ``k`` is.
 
-**Steps.** The swarm phase gives one step per generation, a batch of ``size`` points. Then every
-polish is set up and each later step gives the next batch of every polish not yet stopped, in
-start order (a search's polishes advance together, one batch each per step). A step's batches are
-told together. The search is done when its last polish stops (at once, when no start qualifies).
+**Steps and order.** The swarm phase gives one step per generation, a batch of ``size`` points.
+Then every polish is set up and each later step gives the next batch of every polish not yet
+stopped, in start order; a step's batches are told together, and the search is done when its last
+polish stops (at once, when no start qualifies). The evaluations are reported in canonical order
+(:func:`canonical_key`) whatever order the caller evaluated them in. The search's best is the
+lowest score of all its own evaluations, the earliest in canonical order on a tie, so a polish's
+re-read of its start never displaces the swarm point it re-reads.
 
-**Canonical order** (:func:`canonical_key`): the swarm phase by generation, then row; then start
-``j`` by batch, then row. The search's evaluations are reported in this order whatever order the
-caller evaluated them in, and a tie between equal scores goes to the earlier.
-
-**The search's best** is the lowest score of all its own evaluations, the earliest in canonical
-order on a tie, so a polish's re-read of its start never displaces the swarm point it re-reads. It
-records whether it came from the swarm or from start ``j``.
-
-**Seeds** (:func:`seed_streams`). ``numpy.random.SeedSequence(seed).spawn(4)``: the swarm starts'
-draws, the swarm's own draws (the first 32-bit state word seeds :class:`mimic_bench.swarm.Swarm`),
-the swarm generations' inert-coordinate seeds, and a fourth stream spawned once more per start,
-giving each start's polish batches their inert-coordinate seeds. ``spawn(4)``'s first three
-children are ``spawn(3)``'s, so the swarm phase draws what a search without polishes drew; a
-child's ``n``-th state word does not depend on how many are generated, and ``spawn(k)``'s first
-children do not depend on ``k``, so start ``j``'s seeds are the same for every ``k``. The batch
-numbered ``b`` (a generation from 1, or a polish batch from 1) takes its stream's ``b``-th state
-word (:func:`inert_seed`). The search itself draws nothing for its polishes: they make no random
-draw. The seeds are carried on each batch for a caller that stores the batch as a design.
+**Seeds** (:func:`seed_streams`, :func:`inert_seed`). The first three children of
+``SeedSequence(seed).spawn(4)`` are those of ``spawn(3)``, so the swarm phase draws what a search
+without polishes drew, and ``spawn(k)``'s first children do not depend on ``k``, so start ``j``'s
+seeds are the same for every ``k``. The polishes make no random draw. The seeds are carried on each
+batch for a caller that stores the batch as a design.
 
 Usage:
     search = Search(bounds, draws, widths, constrained, seed=4, size=18, generations=12)

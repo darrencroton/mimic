@@ -15,20 +15,18 @@ whatever its type, in a read-only array, unless the statistic declares a selecti
 
 Selection. A statistic's ``select`` (:attr:`mimic_bench.calibration_spec.Statistic.selection`)
 filters the galaxies before the kind sees any array: each selection property is read at each of the
-statistic's snapshots and converted like any property (a mass label to Msun, ``Msun/yr`` as it is),
-with :data:`SELECTION_RAW_UNITS` passed unconverted and any other label refused; one mask per
-snapshot keeps the galaxies that satisfy every clause (a comparison with NaN is false; a ratio
-whose denominator is not positive, or with a value not finite, fails), and every field the kind
-receives holds the kept galaxies only, still read-only. The kind is not told, so its counts refer to
-the selected galaxies, while the volume stays the simulated box's.
+statistic's snapshots and converted like any property, with :data:`SELECTION_RAW_UNITS` passed
+unconverted and any other label refused; one mask per snapshot keeps the galaxies that satisfy
+every clause (a comparison with NaN is false; a ratio whose denominator is not positive, or with a
+value not finite, fails), and every field the kind receives holds the kept galaxies only, still
+read-only. The kind is not told, so its counts refer to the selected galaxies, while the volume
+stays the simulated box's.
 
 Kinds. A kind's ``reduce`` that raises anything but a ``ReductionError`` (``SystemExit``
 included; ``KeyboardInterrupt`` and ``MemoryError`` propagate) is refused as one, naming the
 statistic, the kind and the exception's type, as is a result that is not a mapping or that JSON
 cannot write with NaN as null. Only the call to ``reduce`` and that check are blamed on the kind:
-the core's own work (the unit labels, the conversions, the context) is outside the guard, and a
-fault there propagates as the core's. A target kind's model edges must be as many finite, strictly
-increasing values as were declared (checked when the spec is loaded, and again here).
+a fault in the core's own work propagates as the core's.
 
 Coordinates. A statistic's bin edges are declared in its target's coordinates; they are brought
 into model coordinates by its target kind's ``model_coordinate`` at the simulation's ``hubble_h``
@@ -41,12 +39,10 @@ assumes them.
 
 Identity. :func:`reducer_set_identity` is the SHA-256 of a canonical JSON of the model-side
 definition (:func:`reducer_set_definition`) and the code mapping (:func:`code_sha256`). The code
-files enter by the frozen digests of :mod:`mimic_bench.code_versions`, never read from the file, so
-an edit to one enters only through a bump of the reducer-set version (no reduced value is in the
-identity, so the bump is the only route for a change to what a reduction computes).
-Observation-side fields are not in the definition, so changing them never invalidates a stored
-reduction; a target kind's ``model_coordinate`` shows in the model-space edges although target-kind
-code is not in the mapping.
+files enter by the frozen digests of :mod:`mimic_bench.code_versions`, so an edit to one enters
+only through a bump of the reducer-set version. Observation-side fields are not in the definition,
+so changing them never invalidates a stored reduction; a target kind's ``model_coordinate`` shows
+in the model-space edges although target-kind code is not in the mapping.
 
 Every problem raises :class:`mimic_bench.reducers.ReductionError`, naming the output and the
 statistic or key at fault.

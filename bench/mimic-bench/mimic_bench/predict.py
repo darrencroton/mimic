@@ -17,10 +17,8 @@ its interval marked unreliable.
 
 ``predict-<h>.json`` (``format_version`` 1) is written once into the region directory, under the
 store lock, and never replaced: the same bytes are left unchanged, other bytes are refused.
-``predict-<h>.md`` beside it holds the same numbers as tables and is written and kept the same way.
-``h`` hashes the statistics as requested, the draws, seed, K, the region's and posterior's SHA-256
-and the emulator identity. It records the posterior's ``stored_thinning`` and ``convergence`` and
-the region's ``validation`` block as found and never refuses on any of them.
+``predict-<h>.md`` beside it holds the same numbers as tables. ``h`` hashes the statistics as
+requested, the draws, seed, K, the region's and posterior's SHA-256 and the emulator identity.
 """
 
 from __future__ import annotations

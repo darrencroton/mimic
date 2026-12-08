@@ -23,14 +23,12 @@ one run, each with its own X row. A run is usable for a row when:
 * it holds a reduction under the spec's reducer-set identity.
 
 A row is trained on when exactly one usable run lists it, and is otherwise excluded with its
-reason (:class:`ExcludedRun`); two usable runs of one row are never chosen between. When the
-usable runs listing a row differ in ``executable_sha256`` or ``inputs_sha256``, the remedy is a new
-store, not new runs: the older run stays in the store and still lists the row, so a re-run there
-cannot clear the ambiguity (``adopt`` joins a rebuilt binary to a store, but not runs already keyed
-under another executable). The rows trained on must share one executable and one inputs hash, or
-the request is refused (:class:`TrainingError`), since an emulator fitted across them would mix two
-models; that executable, the store's canonical one, is :attr:`TrainingData.executable_sha256`,
-and the inputs hash is :attr:`TrainingData.inputs_sha256`.
+reason (:class:`ExcludedRun`); two usable runs of one row are never chosen between. When they
+differ in ``executable_sha256`` or ``inputs_sha256``, the remedy is a new store, not new runs: the
+older run stays in the store and still lists the row. The rows trained on must share one
+executable and one inputs hash, or the request is refused (:class:`TrainingError`), since an
+emulator fitted across them would mix two models; that executable, the store's canonical one, is
+:attr:`TrainingData.executable_sha256`, and the inputs hash is :attr:`TrainingData.inputs_sha256`.
 
 Columns. A column transform returns, for one run, one column per target column of its statistic
 (:func:`mimic_bench.component_contracts.target_columns`), in the same order with the same labels;
@@ -45,19 +43,15 @@ training rows and its finite values have a population standard deviation of at l
 ``constant``, never silently dropped. With a fixed ``columns=`` list exactly those columns are
 read, and none is screened.
 
-One run. :func:`run_columns` reads any stored run's columns, whether or not a row of a named set
-lists it, with each statistic's floored columns where its transform has the optional
-``floored_columns`` capability (:data:`~mimic_bench.component_contracts.FLOORED_COLUMNS`).
-
-Floored training. By default an empty bin is NaN in ``Y``. With ``options.floor_empty``
-(``emulate --floor-empty``), a statistic whose transform has ``floored_columns`` and whose volume
-the reduction records takes each value ``columns`` leaves NaN from ``floored_columns``: an empty
-mass-function bin trains on ``log10(1 / (volume x width))`` with the variance of one object, an
-upper bound rather than a measurement.
-
-Counts. With ``read_counts`` and no fixed column list, :attr:`TrainingData.counts` is read through
-the transform's optional ``counts`` capability (:data:`~mimic_bench.component_contracts.COUNTS`),
-checked as ``columns`` is.
+:func:`run_columns` reads any stored run's columns, whether or not a row of a named set lists it,
+with each statistic's floored columns where its transform has the optional ``floored_columns``
+capability (:data:`~mimic_bench.component_contracts.FLOORED_COLUMNS`). By default an empty bin is
+NaN in ``Y``; with ``options.floor_empty`` (``emulate --floor-empty``), a statistic with that
+capability whose volume the reduction records takes each value ``columns`` leaves NaN from
+``floored_columns``: an empty mass-function bin trains on ``log10(1 / (volume x width))`` with the
+variance of one object, an upper bound rather than a measurement. With ``read_counts`` and no fixed
+column list, :attr:`TrainingData.counts` is read through the transform's optional ``counts``
+capability (:data:`~mimic_bench.component_contracts.COUNTS`), checked as ``columns`` is.
 
 Identity. The training identity is the SHA-256 of the canonical JSON of the reducer-set identity,
 the code mapping (:func:`code_sha256`) and :func:`data_sha256` of ``X``, ``Y`` and ``V``. A changed
