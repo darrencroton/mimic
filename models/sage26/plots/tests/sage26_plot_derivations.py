@@ -212,12 +212,15 @@ SAGE26_DERIVATIONS = [
     Derivation(
         "stellar_vs_halo_mass_by_regime",
         "stellar_vs_halo_mass_by_regime",
-        # Regime 0 (CGM) and 1 (hot) are drawn in their own series; Regime -1 and a galaxy with no
-        # stellar mass are not drawn. Both masses are x 1e10 / h: Mvir 2 -> 4e10, 4 -> 8e10
+        # Centrals of Regime 0 (CGM) and 1 (hot) are drawn in their own series; Regime -1, a galaxy
+        # with no stellar mass and the satellite (Type 1, Regime 0) and the orphan (Type 2,
+        # Regime 1), whose Regime is the one they had as centrals, are not drawn. Both masses are
+        # x 1e10 / h: Mvir 2 -> 4e10, 4 -> 8e10
         {
-            "Mvir": [2.0, 4.0, 2.0, 2.0],
-            "StellarMass": [1.0, 1.0, 1.0, 0.0],
-            "Regime": [0, 1, -1, 0],
+            "Mvir": [2.0, 4.0, 2.0, 2.0, 2.0, 4.0],
+            "StellarMass": [1.0, 1.0, 1.0, 0.0, 1.0, 1.0],
+            "Regime": [0, 1, -1, 0, 0, 1],
+            "Type": [0, 0, 0, 0, 1, 2],
         },
         {
             "CGM Regime": [(10.602060, 10.301030)],
@@ -243,14 +246,17 @@ SAGE26_DERIVATIONS = [
     Derivation(
         "tcool_vs_mvir",
         "tcool_vs_mvir",
-        # Galaxies 0 (regime 0), 1 (regime 1) and 2 (regime -1, coloured by 35.9 Vvir^2 = 359000 K)
-        # are drawn; 3 has no cooling, 4 no Rvir and 5 no Mvir
+        # Centrals 0 (regime 0), 1 (regime 1) and 2 (regime -1, coloured by 35.9 Vvir^2 = 359000 K)
+        # are drawn; 3 has no cooling, 4 no Rvir and 5 no Mvir. Galaxy 6 (a satellite of regime 0),
+        # galaxy 7 (an orphan of regime 1) and galaxy 8 (a satellite of regime -1) are not drawn:
+        # only a central's regime describes its halo
         {
-            "CoolingRate": [1e9, 2e9, 3e9, 0.0, 1e9, 1e9],
-            "Mvir": [2.0, 4.0, 2.0, 2.0, 2.0, 0.0],
-            "Rvir": [0.2, 0.2, 0.2, 0.2, 0.0, 0.2],
-            "Regime": [0, 1, -1, 0, 0, 0],
-            "Vvir": [100.0] * 6,
+            "CoolingRate": [1e9, 2e9, 3e9, 0.0, 1e9, 1e9, 1e9, 2e9, 3e9],
+            "Mvir": [2.0, 4.0, 2.0, 2.0, 2.0, 0.0, 2.0, 4.0, 2.0],
+            "Rvir": [0.2, 0.2, 0.2, 0.2, 0.0, 0.2, 0.2, 0.2, 0.2],
+            "Regime": [0, 1, -1, 0, 0, 0, 0, 1, -1],
+            "Vvir": [100.0] * 9,
+            "Type": [0, 0, 0, 0, 0, 0, 1, 2, 1],
         },
         {
             "CGM regime": [(10.602060, 1e9)],

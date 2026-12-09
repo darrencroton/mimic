@@ -8,15 +8,20 @@ galaxies against halo mass on a logarithmic axis, the circumgalactic-medium regi
 hot regime in red; a galaxy of any other regime is drawn coloured by virial temperature, with a
 colour bar, only where there is one. Where it differs from SAGE26 the difference is stated below.
 
-Requires: CoolingRate, Mvir, Rvir, Regime, Vvir
+Requires: CoolingRate, Mvir, Rvir, Regime, Vvir, Type
 
 Fields read (units): CoolingRate (Msun/Gyr over h, models/sage26/model_properties.yaml, where
 SAGE26's label says Msun/Gyr; held in SAGE26's variable `tcool`), Mvir (1e10 Msun/h, converted to
-Msun as SAGE26 converts it: x 1e10 / hubble_h), Rvir (Mpc/h, only to select), Regime (0
-circumgalactic medium, 1 hot) and Vvir (km/s; the virial temperature is 35.9 Vvir^2 K).
+Msun as SAGE26 converts it: x 1e10 / hubble_h), Rvir (Mpc/h, only to select), Type (0 central; only
+centrals are drawn), Regime (0 circumgalactic medium, 1 hot) and Vvir (km/s; the virial temperature
+is 35.9 Vvir^2 K). Regime is set each snapshot for a central; a satellite or an orphan keeps the
+value it had at its last snapshot as a central, which describes its halo at infall, not the halo its
+point stands at.
 
-Differences from SAGE26: none beyond the display freedoms (figure size, font sizes, colours, marker
-sizes, dpi, bbox) taken through the house helpers.
+Differences from SAGE26: only centrals (Type 0) are drawn, in the regime series and in the
+unclassified series alike, where SAGE26's script draws every galaxy whatever its Type; beyond that,
+only the display freedoms (figure size, font sizes, colours, marker sizes, dpi, bbox) taken through
+the house helpers.
 """
 
 import numpy as np
@@ -66,7 +71,7 @@ def plot(
     """
     success, _, msg = check_required_fields(
         galaxies,
-        required_fields=["CoolingRate", "Mvir", "Rvir", "Regime", "Vvir"],
+        required_fields=["CoolingRate", "Mvir", "Rvir", "Regime", "Vvir", "Type"],
         plot_name="Tcool Vs Mvir",
     )
     if not success:
@@ -82,7 +87,8 @@ def plot(
     Regime = galaxies.Regime
     Tvir = virial_temperature(galaxies.Vvir)
 
-    w = np.where((Mvir > 0.0) & (tcool > 0.0) & (Rvir > 0.0))[0]
+    # Only a central's Regime describes the halo its point stands at (see the module docstring)
+    w = np.where((galaxies.Type == 0) & (Mvir > 0.0) & (tcool > 0.0) & (Rvir > 0.0))[0]
     with np.errstate(divide="ignore", invalid="ignore"):
         log_Mvir = np.log10(Mvir)[w]
     tcool = tcool[w]

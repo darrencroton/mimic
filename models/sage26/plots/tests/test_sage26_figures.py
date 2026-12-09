@@ -13,7 +13,9 @@ Validates: the generic cases of tests/framework/plot_checks.py for every registe
            conversion; the CGM curve of baryon_fraction, the CGM series of
            mass_reservoir_scatter, the H2 and H I lines of gas_mass_function, and the selection
            and unit conversion of mass_loading_vs_vvir, stellar_vs_halo_mass_by_regime,
-           sfr_vs_halo_accretion_rate, tcool_vs_mvir and cgm_fraction_vs_mvir)
+           sfr_vs_halo_accretion_rate, tcool_vs_mvir and cgm_fraction_vs_mvir; the Type 0
+           selection of stellar_vs_halo_mass_by_regime and tcool_vs_mvir, which draw the regime
+           series, and the unclassified series of tcool_vs_mvir, from centrals only)
            the labels where they carry a unit or a convention that differs from SAGE26's; the
            colour bar of tcool_vs_mvir; the run parameters the rcool figure reads; the sampling cap
            of each sampled figure; a unit case for each figure-local helper and for the shared
@@ -187,7 +189,7 @@ def test_labels__units_and_conventions_that_differ_from_sage26():
 
 def test_labels__tcool_vs_mvir_with_only_regimes_0_and_1_has_no_colour_bar():
     """As in SAGE26: with only regimes 0 and 1 there is no colour bar (the default catalogue's
-    satellites, of regime -1, bring the T_vir colour bar; see the derivation case)."""
+    centrals of regime -1 bring the T_vir colour bar; see the derivation case)."""
     catalogue = build_catalogue()
     catalogue.Regime = np.where(np.isin(catalogue.Regime, (0, 1)), catalogue.Regime, 0)
     assert np.all(np.isin(catalogue.Regime, (0, 1))), "a Regime outside 0 and 1 remains"

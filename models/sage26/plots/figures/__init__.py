@@ -272,7 +272,7 @@ PLOT_REQUIREMENTS = {
     "spatial_distribution_3d_box": ["Mvir", "StellarMass", "Pos"],
     "star_formation_rate": ["StellarMass", "SfrDisk", "SfrBulge"],
     "mass_loading_vs_vvir": ["StellarMass", "MassLoading", "Vvir"],
-    "stellar_vs_halo_mass_by_regime": ["Mvir", "StellarMass", "Regime"],
+    "stellar_vs_halo_mass_by_regime": ["Mvir", "StellarMass", "Regime", "Type"],
     "specific_star_formation_rate": ["StellarMass", "SfrDisk", "SfrBulge"],
     "concentration_vs_mvir": ["Concentration", "Mvir", "StellarMass", "Type"],
     "sfr_vs_halo_accretion_rate": [
@@ -282,7 +282,7 @@ PLOT_REQUIREMENTS = {
         "mdot_stream",
         "StellarMass",
     ],
-    "tcool_vs_mvir": ["CoolingRate", "Mvir", "Rvir", "Regime", "Vvir"],
+    "tcool_vs_mvir": ["CoolingRate", "Mvir", "Rvir", "Regime", "Vvir", "Type"],
     "cgm_fraction_vs_mvir": ["CGMgas", "Mvir"],
     "ejection_efficiency_vs_vvir": ["SfrDisk", "SfrBulge", "MassLoading", "Vvir", "Mvir"],
     "disk_radius_vs_stellar_mass": ["DiskScaleRadius", "StellarMass", "Rvir"],

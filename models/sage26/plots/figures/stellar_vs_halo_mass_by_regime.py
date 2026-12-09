@@ -8,14 +8,18 @@ script: the stellar mass of galaxies against the mass of their halo, the circumg
 regime in blue and the hot regime in red. Where it differs from SAGE26 the difference is stated
 below.
 
-Requires: Mvir, StellarMass, Regime
+Requires: Mvir, StellarMass, Regime, Type
 
 Fields read (units): Mvir and StellarMass (1e10 Msun/h, converted to Msun as SAGE26 converts them: x
-1e10 / hubble_h) and Regime (0 circumgalactic medium, 1 hot; other values are drawn in neither
-series).
+1e10 / hubble_h), Type (0 central; only centrals are drawn) and Regime (0 circumgalactic medium, 1
+hot; other values are drawn in neither series). Regime is set each snapshot for a central; a
+satellite or an orphan keeps the value it had at its last snapshot as a central, which describes
+its halo at infall, not the halo its point stands at.
 
-Differences from SAGE26: the sample comes from one random.Random(2222) per figure, not from SAGE26's
-script-wide stream (seeded once), so the drawn subset differs when the candidates exceed DILUTE.
+Differences from SAGE26: only centrals (Type 0) are drawn, where SAGE26's script draws every galaxy
+of Regime 0 or 1 whatever its Type; the sample comes from one random.Random(2222) per figure, not
+from SAGE26's script-wide stream (seeded once), so the drawn subset differs when the candidates
+exceed DILUTE.
 """
 
 import random
@@ -62,7 +66,7 @@ def plot(
     """
     success, _, msg = check_required_fields(
         galaxies,
-        required_fields=["Mvir", "StellarMass", "Regime"],
+        required_fields=["Mvir", "StellarMass", "Regime", "Type"],
         plot_name="Stellar Vs Halo Mass By Regime",
     )
     if not success:
@@ -77,7 +81,8 @@ def plot(
     mvir = galaxies.Mvir * 1.0e10 / hubble_h
     stellar_mass = galaxies.StellarMass * 1.0e10 / hubble_h
 
-    w = np.where((mvir > 0.0) & (stellar_mass > 0.0))[0]
+    # Only a central's Regime describes the halo its point stands at (see the module docstring)
+    w = np.where((galaxies.Type == 0) & (mvir > 0.0) & (stellar_mass > 0.0))[0]
     w = draw_sample(w, rng, DILUTE)
     log10_halo_mass = np.log10(mvir[w])
     log10_stellar_mass = np.log10(stellar_mass[w])
