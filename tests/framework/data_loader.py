@@ -118,6 +118,17 @@ def _count_matching(halos, predicate):
     return counts
 
 
+def _element_examples(data, mask, limit):
+    """Return ((row, column), value) for the first ``limit`` hits of ``mask`` in a 2-D field.
+
+    Hits are taken in row-major order; row and column are ``int``.
+    """
+    return [
+        ((int(row), int(column)), float(data[row, column]))
+        for row, column in np.argwhere(mask)[:limit]
+    ]
+
+
 def validate_no_nans(halos):
     """
     Check that no halo properties contain NaN values.
@@ -146,14 +157,19 @@ def validate_no_infs(halos):
 
 def find_nonfinite(halos, max_examples=5):
     """
-    Locate NaN and Inf values in all float fields, with examples for scalars.
+    Locate NaN and Inf values in all float fields, with examples for scalar and array fields.
 
     Richer sibling of validate_no_nans/validate_no_infs for diagnostic
     reporting (used by the metadata-driven scientific tier).
 
+    A count covers every element of the field. A scalar field's example index is its ``int``
+    row; an array field's (a second dimension of any width but 3, such as a per-snapshot
+    property) is a ``(row, column)`` tuple of ``int``, the examples taken in row-major order.
+    A vector field (width 3) gives its count and no examples.
+
     Args:
         halos: NumPy recarray of halo data
-        max_examples: Example (index, value) pairs to collect per scalar field
+        max_examples: Example (index, value) pairs to collect per scalar or array field
 
     Returns:
         dict: {"nan": {field: {"count": int, "examples": [(idx, val), ...]}},
@@ -175,6 +191,8 @@ def find_nonfinite(halos, max_examples=5):
             if data.ndim == 1 and max_examples:
                 indices = np.where(mask)[0][:max_examples]
                 examples = [(int(i), float(data[i])) for i in indices]
+            elif data.ndim > 1 and data.shape[1] != 3 and max_examples:
+                examples = _element_examples(data, mask, max_examples)
             fields[field] = {"count": count, "examples": examples}
         return fields
 
@@ -207,6 +225,12 @@ def validate_range(halos, field, min_val, max_val):
     """
     Validate that a field's values are within expected range.
 
+    A scalar field is checked value by value and a vector field (a second dimension of width 3)
+    by its magnitude. An array field (a second dimension of any other width, such as a
+    per-snapshot property) is checked element by element: the counts count elements, the
+    extremes are element extremes and each example index is a ``(row, column)`` tuple of
+    ``int``, the examples taken in row-major order.
+
     Args:
         halos: NumPy recarray of halo data
         field: Field name to check
@@ -221,12 +245,13 @@ def validate_range(halos, field, min_val, max_val):
             - 'min_value': actual minimum value in data
             - 'max_value': actual maximum value in data
             - 'examples_below' / 'examples_above': (index, value) tuples for
-              the first few violations of each kind
+              the first few (five) violations of each kind; the index is the row, or
+              (row, column) for an array field
     """
     data = halos[field]
 
     # Handle vector fields by checking magnitude
-    if data.ndim > 1:
+    if data.ndim > 1 and data.shape[1] == 3:
         data = np.linalg.norm(data, axis=1)
 
     # Count violations
@@ -240,13 +265,18 @@ def validate_range(halos, field, min_val, max_val):
     examples_below = []
     examples_above = []
 
-    if count_below > 0:
-        indices = np.where(below_mask)[0][:5]
-        examples_below = [(int(i), float(data[i])) for i in indices]
+    if data.ndim > 1:
+        # An array field: name each violating element by (row, column)
+        examples_below = _element_examples(data, below_mask, 5)
+        examples_above = _element_examples(data, above_mask, 5)
+    else:
+        if count_below > 0:
+            indices = np.where(below_mask)[0][:5]
+            examples_below = [(int(i), float(data[i])) for i in indices]
 
-    if count_above > 0:
-        indices = np.where(above_mask)[0][:5]
-        examples_above = [(int(i), float(data[i])) for i in indices]
+        if count_above > 0:
+            indices = np.where(above_mask)[0][:5]
+            examples_above = [(int(i), float(data[i])) for i in indices]
 
     return {
         "passed": (count_below == 0 and count_above == 0),

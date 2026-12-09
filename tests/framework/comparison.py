@@ -73,6 +73,42 @@ def _ranked_float_lines(a, b, indices, format_line):
     return ranked
 
 
+def _ranked_array_float_diffs(a, b, rtol, warn_rtol, atol, format_line):
+    """Classify every column of two 2-D float arrays and pool the ranked lines.
+
+    Each column is classified exactly as a scalar float field is (``_classify_float_diffs``), so
+    an element fails, warns or passes at the same ``rtol``, ``warn_rtol`` and ``atol``.
+    ``format_line(row, column, v1, v2, rel_diff)`` renders one element.
+
+    Returns (fail_ranked, warn_ranked): (rel_diff, line) tuples pooled across the columns.
+    """
+    fail_ranked = []
+    warn_ranked = []
+    for column in range(a.shape[1]):
+        c1 = a[:, column]
+        c2 = b[:, column]
+        fail_idx, warn_idx = _classify_float_diffs(c1, c2, rtol, warn_rtol, atol)
+        fmt = lambda i, v1, v2, rel, _c=column: format_line(i, _c, v1, v2, rel)
+        fail_ranked += _ranked_float_lines(c1, c2, fail_idx, fmt)
+        warn_ranked += _ranked_float_lines(c1, c2, warn_idx, fmt)
+    return fail_ranked, warn_ranked
+
+
+def _ranked_array_int_diffs(a, b, format_line):
+    """Return (abs_gap, line) for every differing element of two 2-D integer arrays.
+
+    Elements are compared exactly and listed in row-major order; ``abs_gap`` is the magnitude of
+    the integer gap, the key the scalar integer branch ranks by. ``format_line(row, column, v1,
+    v2)`` renders one element.
+    """
+    ranked = []
+    for row, column in np.argwhere(a != b):
+        v1 = a[row, column]
+        v2 = b[row, column]
+        ranked.append((abs(int(v1) - int(v2)), format_line(int(row), int(column), v1, v2)))
+    return ranked
+
+
 def compare_halos_comprehensive(
     halos1,
     halos2,
@@ -89,8 +125,17 @@ def compare_halos_comprehensive(
     Compares every property of every halo, using appropriate comparison methods:
     - Integers: Exact match required
     - Floats: Relative tolerance (default 1e-6)
-    - Vectors: Component-wise relative tolerance
+    - Vectors (a second dimension of width 3): Component-wise relative tolerance, whatever
+      the dtype
+    - Arrays (a second dimension of any other width, such as a per-snapshot property): every
+      element compared, float elements as scalar floats are and integer elements exactly;
+      failures and warnings are pooled across the columns and listed worst-first as
+      "Halo {row} [{column}]: ..."
     - Sentinels: Must match exactly (e.g., -1 for unset values)
+
+    A property whose shape differs between the two datasets (two widths, or a second dimension
+    on one side only) fails without any of its elements being compared, and the report names
+    both shapes. A field with a third dimension is outside this function's domain.
 
     Args:
         halos1: First halo array (numpy recarray)
@@ -183,6 +228,15 @@ def compare_halos_comprehensive(
         # Determine property type
         dtype = arr1.dtype
 
+        # A property shaped differently on the two sides is not compared element by element
+        if arr1.shape != arr2.shape:
+            all_passed = False
+            report.write(
+                f"\n❌ Property '{prop_name}' shape mismatch: {label1} has shape {arr1.shape}, "
+                f"{label2} has shape {arr2.shape}; not compared\n"
+            )
+            continue
+
         # Handle vector properties (3-component arrays)
         if len(arr1.shape) > 1 and arr1.shape[1] == 3:
             # Vector property (Pos, Vel, Spin) -- classify each component, then
@@ -224,6 +278,52 @@ def compare_halos_comprehensive(
                     kind="relaxed-tolerance warnings",
                     color=YELLOW,
                 )
+
+        # Handle array properties (a second dimension of any width but 3), element by element
+        elif len(arr1.shape) > 1 and np.issubdtype(dtype, np.floating):
+            fmt = lambda i, c, v1, v2, rel: (
+                f"Halo {i} [{c}]: {label1}={v1:.6e}, {label2}={v2:.6e} (rel_diff={rel:.2e})"
+            )
+            fail_ranked, warn_ranked = _ranked_array_float_diffs(
+                arr1, arr2, rtol, warn_rtol, atol, fmt
+            )
+            n_elements = arr1.size
+            if fail_ranked:
+                all_passed = False
+                summary = (
+                    f"  Summary: {len(fail_ranked)} element mismatches across "
+                    f"{n_elements} total elements "
+                    f"({100.0 * len(fail_ranked) / n_elements:.2f}%)"
+                )
+                _write_ranked_mismatches(report, prop_name, fail_ranked, summary)
+            if warn_ranked:
+                had_warnings = True
+                summary = (
+                    f"  {YELLOW}Summary: {len(warn_ranked)} elements within relaxed "
+                    f"rtol={rtol:.1e} but exceed strict rtol={warn_rtol:.1e}{NC}"
+                )
+                _write_ranked_mismatches(
+                    report,
+                    prop_name,
+                    warn_ranked,
+                    summary,
+                    marker="⚠️",
+                    kind="relaxed-tolerance warnings",
+                    color=YELLOW,
+                )
+
+        elif len(arr1.shape) > 1 and np.issubdtype(dtype, np.integer):
+            fmt = lambda i, c, v1, v2: f"Halo {i} [{c}]: {label1}={v1}, {label2}={v2}"
+            ranked = _ranked_array_int_diffs(arr1, arr2, fmt)
+            if ranked:
+                all_passed = False
+                n_elements = arr1.size
+                summary = (
+                    f"  Summary: {len(ranked)} element mismatches across "
+                    f"{n_elements} total elements "
+                    f"({100.0 * len(ranked) / n_elements:.2f}%)"
+                )
+                _write_ranked_mismatches(report, prop_name, ranked, summary)
 
         # Handle scalar integer properties
         elif np.issubdtype(dtype, np.integer):
