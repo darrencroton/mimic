@@ -6,7 +6,7 @@ Computes the disk scale radius of each FoF's Type 0 central from its halo spin a
 
 The disk radius follows Mo, Mao & White (1998): `DiskScaleRadius = (lambda / 1.414) * Rvir`, with the Bullock spin parameter `lambda = |J| / (1.414 * Vvir * Rvir)` from the halo's `Spin` vector. When `Vvir` or `Rvir` is not positive the radius falls back to `0.1 * Rvir`. The spin-component arithmetic is float, as in SAGE26.
 
-Immediately after, the bulge radii are synchronised (`shared/sage_bulge_size_physics.h`). With `BulgeSizeOn 0` the three bulge radii are zeroed. With `BulgeSizeOn 3` (Tonini et al. 2016) `BulgeRadius` becomes the channel-mass-weighted average of `MergerBulgeRadius` and `InstabilityBulgeRadius`; a channel with mass but no radius takes a fallback, Shen et al. (2003) eq. 33 for the merger bulge and `0.2 * DiskScaleRadius` (the new disk radius) for the instability bulge.
+Immediately after, the bulge radii are synchronised (`shared/sage_bulge_size_physics.h`). With `BulgeSizeOn 0` the three bulge radii are zeroed. With `BulgeSizeOn 3` (Tonini et al. 2016) `BulgeRadius` becomes the channel-mass-weighted average of `MergerBulgeRadius` and `InstabilityBulgeRadius`; a channel with mass but no radius takes a fallback, Shen et al. (2003) eq. 33 for the merger bulge and `0.2 * DiskScaleRadius` (the new disk radius; the Shen et al. fallback instead when that is not positive) for the instability bulge.
 
 ## Processing Contract
 
@@ -16,7 +16,7 @@ Immediately after, the bulge radii are synchronised (`shared/sage_bulge_size_phy
 
 ## Ordering
 
-`init()` refuses only a missing or unsupported `BulgeSizeOn`; it makes no placement or partner check, and no other module requires it. Advisory:
+`init()` refuses only a missing or unsupported `BulgeSizeOn` or `DarkSAGEMode`; it makes no placement or partner check, and no other module requires it. Advisory:
 
 - Run in `pre_timestep`, before the substep phases, where star formation and the disk instability read `DiskScaleRadius`.
 - The shipped run files place it after `sage26_initialise_merger_clock` and before `sage26_reionization` and `sage26_prepare_infall_budget`, SAGE26's order (radius and merger clock during progenitor joining, then the infall budget).

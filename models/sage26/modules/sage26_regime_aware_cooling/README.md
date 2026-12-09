@@ -9,9 +9,9 @@ A galaxy's `Regime` is set each snapshot by [`sage26_determine_regime`](../sage2
 - **CGM regime (`Regime` 0, below the shock mass).** The circumgalactic gas cools in bulk (Carr et al. 2023) when `CGMgas > 0`, with no radio-mode AGN: the black hole, `Heating` and `Rheat` are left as they are (`Rheat` is the entropy floor of a hot atmosphere, which a CGM-regime halo lacks).
 - **Hot-halo regime (`Regime` 1, or any value other than 0).** When `HotGas > 0`, a fraction `f_stream` of the hot gas cools as cold streams on the cooling time, `f_stream * HotGas / tcool * dt`, and the rest by classic hot-halo cooling, `(1 - f_stream) * (HotGas / Rvir) * (rcool / (2 tcool)) * dt`, followed by the hot AGN heating, whose `Rheat` ratchet is not capped at `Rvir` and whose accretion is booked in `RadioModeBHaccretionMass` (after the heating cap) and `RadioModeBHaccretionMassUncapped` (before it). The stream fraction follows Dekel & Birnboim (2006): `f_stream = 1 / (1 + ratio^(1/0.15))` with `ratio = (3 M_* / Mvir)^(2/3) (Mvir / M_shock)^(4/3)`, `M_*` the clustering mass at the redshift of the snapshot being evolved to (the module context's `snapshot_number`) and `M_shock` from `MShockMsun`; streams are switched off for a halo above the shock mass once `3 M_*` reaches it, and a galaxy with `Mvir <= 0` (an orphan that kept the hot regime) has none. Any residual CGM then cools in bulk, with no AGN call.
 - **Application.** The CGM cooling mass is applied, capped to `CGMgas`, then the hot one, capped to the `HotGas` the hot AGN left, each moved to the cold gas with its reservoir's metallicity. `CoolingRate` is overwritten with the total applied mass per unit time.
-- **Diagnostics.** `tcool`, `tff` and `RcoolToRvir` are reset (to 0, -1 and -1) where no recipe sets them and restored to the hot values where those are valid. The hot recipe's stream and hot-halo rates, before the cap and AGN, are stored in `mdot_cool_raw` and `mdot_stream_raw`, from which `sage26_finalize_cooling_heating` writes the outputs `mdot_cool` and `mdot_stream`. `Cooling` and `Heating` accumulate inside the recipes and are normalised once per snapshot by the same finaliser.
+- **Diagnostics.** `tcool`, `tff` and `RcoolToRvir` are reset (to 0, -1 and -1) where no recipe sets them; where the hot diagnostics are valid (`Vvir > 0` and a positive hot `tcool`), `tcool` is restored to its hot value and `tff` is set to -1, even after CGM cooling wrote its own. The hot recipe's stream and hot-halo rates, before the cap and AGN, are stored in `mdot_cool_raw` and `mdot_stream_raw`, from which `sage26_finalize_cooling_heating` writes the outputs `mdot_cool` and `mdot_stream`. `Cooling` and `Heating` accumulate inside the recipes and are normalised once per snapshot by the same finaliser.
 
-Several SAGE26 behaviours are kept deliberately and marked `SAGE parity:` in the source: the mdot rates describe pre-cap, pre-AGN components; CGM cooling never sets `RcoolToRvir`; and the application lacks the classic "move all metals when the mass equals the reservoir" branch.
+Several SAGE26 behaviours are kept deliberately: the mdot rates describe pre-cap, pre-AGN components, and the application lacks the classic "move all metals when the mass equals the reservoir" branch (both marked `SAGE parity:` in the source); CGM cooling never sets `RcoolToRvir`.
 
 ## Processing Contract
 
@@ -27,8 +27,8 @@ Several SAGE26 behaviours are kept deliberately and marked `SAGE parity:` in the
 ## Properties
 
 - Reads: `HaloNr`, `SnapNum` (for the boundary state and error messages; the cold streams read the context's snapshot), `dT`, `Mvir`, `Rvir`, `Vvir`, `Regime`
-- Reads and writes: `HotGas`, `MetalsHotGas`, `CGMgas`, `MetalsCGMgas`, `ColdGas`, `MetalsColdGas`, `BlackHoleMass`, `RadioModeBHaccretionMass`, `RadioModeBHaccretionMassUncapped`, `Rheat`, `Cooling`, `Heating`, `tcool`, `tff`, `RcoolToRvir`, `CoolingRate`
-- Writes: `mdot_cool_raw`, `mdot_stream_raw` (package-private state, never output)
+- Reads and writes: `HotGas`, `MetalsHotGas`, `CGMgas`, `MetalsCGMgas`, `ColdGas`, `MetalsColdGas`, `BlackHoleMass`, `RadioModeBHaccretionMass`, `RadioModeBHaccretionMassUncapped`, `Rheat`, `Cooling`, `Heating`, `tcool`
+- Writes: `tff`, `RcoolToRvir`, `CoolingRate`, and `mdot_cool_raw`, `mdot_stream_raw` (package-private state, never output)
 
 ## Parameters
 

@@ -20,7 +20,7 @@ The clock is SAGE26's `estimate_merging_time`, the Binney & Tremaine (1987) dyna
 ## Processing Contract
 
 - Supported mode: `process_full_halo`, in `pre_timestep` only, exactly once. `init()` refuses an entry in a substep phase or `post_timestep` (a later entry would re-estimate a clock the merger pass had started decrementing) and anything but exactly one `pre_timestep` entry as `process_full_halo`.
-- Receives the full FoF workspace: a satellite's clock reads the FoF's Type 0 row; a satellite with no Type 0 row in its FoF is an error.
+- Receives the full FoF workspace: a satellite's clock reads the FoF's Type 0 row; a satellite whose clock is to be estimated, with no Type 0 row in its FoF, is an error.
 
 ## Ordering
 
