@@ -422,6 +422,8 @@ static const struct parameter_case ACCEPTED[] = {
     {"BulgeSizeOn", "3", NULL, NULL, NULL},
     {"StarburstColdGasOn", "1", NULL, NULL, NULL},
     {"H2RadialIntegrationOn", "1", NULL, NULL, NULL},
+    {"H2RadialNBins", "25", NULL, NULL, NULL},
+    {"H2RadialRMaxFactor", "5.0", NULL, NULL, NULL},
     {"GlobalBaryonFraction", "1.0", NULL, NULL, NULL},
     {"Reionization_z0", "20.0", NULL, NULL, NULL},
     {"Reionization_zr", "-0.5", NULL, NULL, NULL},
@@ -557,9 +559,10 @@ static void describe(const struct parameter_case *row, char *out, const size_t s
 /**
  * @brief Whether a refusal of `row` names the value as well as the key
  *
- * Checked for the supernova and reionization parameters and for every switch, whose messages
- * state both ("EnergySN = -1e+51", "SFprescription = 7"): the value is printed with %g, as the
- * validators print it; a nan or inf, which the run-file loader refuses first, is quoted as read.
+ * Checked for the supernova and reionization parameters, for every switch and for the radial-grid
+ * settings H2RadialNBins and H2RadialRMaxFactor, whose messages state both ("EnergySN = -1e+51",
+ * "SFprescription = 7", "H2RadialNBins = 24"): the value is printed with %g, as the validators
+ * print it; a nan or inf, which the run-file loader refuses first, is quoted as read.
  * A missing key has no value to name.
  */
 static int names_value(const struct parameter_case *row, const char *log) {
@@ -576,6 +579,8 @@ static int names_value(const struct parameter_case *row, const char *log) {
                                              "BulgeSizeOn",
                                              "StarburstColdGasOn",
                                              "H2RadialIntegrationOn",
+                                             "H2RadialNBins",
+                                             "H2RadialRMaxFactor",
                                              "ReionizationOn",
                                              "SupernovaRecipeOn",
                                              "DiskInstabilityOn",
