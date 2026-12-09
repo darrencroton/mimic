@@ -430,12 +430,12 @@ def make_history_records(ids):
 
     Every element of every record holds a distinct non-zero value (history
     elements ``100 * row + 1`` to ``100 * row + 64``), so a comparator that
-    confused one column or record for another would compare unequal values, and
-    the one-element guard and the reported record count are unambiguous. The
-    known-bad case changes the last column, so a comparator that visits only some
-    columns of the array misses the change and that case fails. The record type is
-    ``RECORD_DTYPE`` followed by a per-snapshot history array of 64 float32
-    elements, the shape of a model's star-formation-history fields.
+    confused one column or record for another would compare unequal values. The
+    known-bad case changes the last column, so a comparator that stops before it
+    (one that compares only a prefix of the array, such as its first element)
+    misses the change and that case fails. The record type is ``RECORD_DTYPE``
+    followed by a per-snapshot history array of 64 float32 elements, the shape of
+    a model's star-formation-history fields.
     """
     dtype = numpy.dtype(RECORD_DTYPE.descr + [("SFHMassDisk", "<f4", (64,))])
     rows = numpy.arange(len(ids))
