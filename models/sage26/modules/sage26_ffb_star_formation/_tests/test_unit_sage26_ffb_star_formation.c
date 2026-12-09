@@ -44,7 +44,12 @@
  * - test_reheat_clamp_wiring: the reheated mass is clamped to the remaining cold gas before the
  *   feedback commit
  * - test_sf_prescription_zero_probe: SFprescription 0 (the commits' caps off)
- * - test_no_central: with no FoF central only H2gas, H1gas and the history are written
+ * - test_history_disk_bins: the stars and their locked metals go into the per-snapshot DISK bins
+ *   (SFHMassDisk, MHMetalsDisk) of the snapshot being evolved to (41), not the stored SnapNum's
+ *   (40), and no bulge bin changes; the written-out transaction carries the same writes, so every
+ *   byte-for-byte comparison above includes them
+ * - test_no_central: with no FoF central only H2gas, H1gas and the SFR step history are written;
+ *   no per-snapshot bin
  * - test_chain_leaves_trigger: the rest of the by-galaxy chain, initialised through
  *   module_system_init over the run files' configuration, leaves an FFB satellite with an unstable
  *   disk, and its central, as the transaction left them
@@ -354,6 +359,9 @@ static double written_out_reheated_commit;
 static int written_out_clamp_binds;
 static double written_out_feedback_z;
 
+/* The snapshot being evolved to (SAGE26's SnapNum during the transaction), defined below */
+static int evolved_to_snapshot;
+
 /**
  * @brief SAGE26's starformation_ffb on g with its FoF central c (c may be g), plus
  *        the package's StarFormationRate diagnostic, run with the given variant
@@ -417,6 +425,18 @@ static void sage26_ffb_written_out(struct GalaxyData *g, struct GalaxyData *c, c
     g->MetalsColdGas = (float)fma(-metals_fraction, commit_stars, (double)g->MetalsColdGas);
     g->MetalsStellarMass = (float)fma(metals_fraction, commit_stars, (double)g->MetalsStellarMass);
     cap_hydrogen(g, in->sf_prescription);
+  }
+  {
+    /* SaveFullSFH and SaveFullMH: into the DISK bins of SnapNum, the snapshot being evolved to,
+     *   SFHMassDisk[snapnum] += (1.0 - RecycleFraction) * stars;
+     *   MHMetalsDisk[snapnum] += metallicity * (1.0 - RecycleFraction) * stars + locked_dust;
+     * as SAGE26's -O2 build computes them: the mass bin one multiply-add; the metal product fused
+     * with locked_dust (0 here), so the rounded product, then added to the bin */
+    const int snapnum = evolved_to_snapshot;
+    const double locked = 1.0 - TEST_RECYCLE;
+    g->SFHMassDisk[snapnum] = (float)fma(locked, commit_stars, (double)g->SFHMassDisk[snapnum]);
+    const double metals_in_stars = fma(metallicity * locked, commit_stars, 0.0);
+    g->MHMetalsDisk[snapnum] = (float)((double)g->MHMetalsDisk[snapnum] + metals_in_stars);
   }
   g->StarFormationRate += commit_stars / in->dT; /* the package's diagnostic */
 
@@ -540,6 +560,13 @@ static void make_row(struct Halo *halo, struct GalaxyData *gal, const int type, 
     *history(gal, 0, b) = 0.0625f * (float)b;
     *history(gal, 1, b) = 0.5f;
     *history(gal, 2, b) = 0.01f;
+  }
+  /* Distinct per-snapshot history bins, so a write to the wrong array or column shows */
+  for (int s = 0; s < MIMIC_SNAPSHOT_ARRAY_LENGTH; s++) {
+    gal->SFHMassDisk[s] = 0.001f * (float)(s + 1);
+    gal->SFHMassBulge[s] = 0.002f * (float)(s + 1);
+    gal->MHMetalsDisk[s] = 0.00001f * (float)(s + 1);
+    gal->MHMetalsBulge[s] = 0.00002f * (float)(s + 1);
   }
 }
 
@@ -1195,6 +1222,49 @@ int test_sf_prescription_zero_probe(void) {
   return TEST_PASS;
 }
 
+/**
+ * @test    test_history_disk_bins
+ * @brief   The burst's stars go into the per-snapshot DISK bins of the snapshot being evolved to
+ *
+ * SAGE26's starformation_ffb writes SFHMassDisk and MHMetalsDisk (never the bulge arrays) at
+ * SnapNum, the snapshot being evolved to (41 here), after the commit; the row's stored SnapNum
+ * (40) is its progenitor's. Expected values from SAGE26's expressions, written out here with
+ * literal operands: the stars committed are the stars formed (no renormalisation binds on this
+ * row), and the metallicity is the seeded cold gas's before the commit.
+ */
+int test_history_disk_bins(void) {
+  TEST_ASSERT(init_with(&FFB_PARAMS) == 0, "init with the FFB configuration");
+  struct Halo row, central;
+  struct GalaxyData gal, central_gal;
+  make_row(&row, &gal, 0, 80.0);
+  make_row(&central, &central_gal, 0, 80.0);
+  const struct GalaxyData before = gal;
+  TEST_ASSERT(run(&row, &row) == 0, "process succeeds");
+  TEST_ASSERT(observed.path == SAGE26_FFB_PATH_COMPLETE, "the transaction completes");
+  const int snap = DEFAULT_EVOLVED_TO_SNAPSHOT;
+  const double stars = observed.stars_formed;
+  TEST_ASSERT(stars > 0.0, "the row forms stars, so the write is visible");
+  const double z = (double)before.MetalsColdGas / (double)before.ColdGas;
+  const float mass_expected =
+      (float)fma(1.0 - TEST_RECYCLE, stars, (double)before.SFHMassDisk[snap]);
+  const double metals_product = fma(z * (1.0 - TEST_RECYCLE), stars, 0.0);
+  const float metals_expected = (float)((double)before.MHMetalsDisk[snap] + metals_product);
+  TEST_ASSERT(same_f32(gal.SFHMassDisk[snap], mass_expected) &&
+                  same_f32(gal.MHMetalsDisk[snap], metals_expected),
+              "SFHMassDisk and MHMetalsDisk at the snapshot being evolved to take SAGE26's values");
+  for (int s = 0; s < MIMIC_SNAPSHOT_ARRAY_LENGTH; s++) {
+    if (s != snap) {
+      TEST_ASSERT(same_f32(gal.SFHMassDisk[s], before.SFHMassDisk[s]) &&
+                      same_f32(gal.MHMetalsDisk[s], before.MHMetalsDisk[s]),
+                  "no other disk bin changes (not the stored SnapNum's, 40)");
+    }
+    TEST_ASSERT(same_f32(gal.SFHMassBulge[s], before.SFHMassBulge[s]) &&
+                    same_f32(gal.MHMetalsBulge[s], before.MHMetalsBulge[s]),
+                "no bulge bin changes: feedback-free-burst stars are disk stars");
+  }
+  return TEST_PASS;
+}
+
 int test_no_central(void) {
   TEST_ASSERT(init_with(&FFB_PARAMS) == 0, "init with the FFB configuration");
   struct Halo row;
@@ -1339,6 +1409,7 @@ int main(void) {
   TEST_RUN(test_satellite_routing);
   TEST_RUN(test_reheat_clamp_wiring);
   TEST_RUN(test_sf_prescription_zero_probe);
+  TEST_RUN(test_history_disk_bins);
   TEST_RUN(test_no_central);
   TEST_RUN(test_chain_leaves_trigger);
 

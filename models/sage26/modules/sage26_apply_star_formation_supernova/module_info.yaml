@@ -64,6 +64,8 @@ module:
       - SfrDiskColdGasMetalsBin7
       - SfrDiskColdGasMetalsBin8
       - SfrDiskColdGasMetalsBin9
+      - SFHMassDisk     # written: the stars committed, at the snapshot being evolved to
+      - MHMetalsDisk    # written: their locked metals, beside SFHMassDisk
     parameters:
       - RecycleFraction
       - SFprescription  # required: 0 or 1

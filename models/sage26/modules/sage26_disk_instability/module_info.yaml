@@ -24,6 +24,10 @@ module:
       - InstabilityBulgeRadius
       - DiskScaleRadius
       - UnstableDiskGasFraction
+      - SFHMassDisk     # moved: the unstable stars' share of every bin to SFHMassBulge
+      - SFHMassBulge
+      - MHMetalsDisk    # moved: the same share of every bin to MHMetalsBulge
+      - MHMetalsBulge
     parameters:
       - DiskInstabilityOn  # required: 1 (to switch the disk instability off, remove this module with DiskInstabilityOn)
       - StarFormingDiskFactor

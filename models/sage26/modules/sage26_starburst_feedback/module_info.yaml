@@ -78,6 +78,10 @@ module:
       - SfrBulgeColdGasMetalsBin7
       - SfrBulgeColdGasMetalsBin8
       - SfrBulgeColdGasMetalsBin9
+      - SFHMassBulge    # written: the burst's stars, at the snapshot being evolved to
+      - MHMetalsBulge   # written: their locked metals, beside SFHMassBulge
+      - SFHMassDisk     # moved (post-merger recheck): its share to SFHMassBulge
+      - MHMetalsDisk    # moved (post-merger recheck): its share to MHMetalsBulge
     parameters:
       - EnergySN        # required: finite, > 0
       - EtaSN           # required: finite, > 0

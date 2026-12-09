@@ -4,8 +4,8 @@
  *
  * Implements SAGE26's collisional_starburst_recipe for both burst channels (a merger and
  * a disk instability), with StarburstColdGasOn 1, SFprescription 0 or 1, SupernovaRecipeOn 1,
- * FIREmodeOn 0 or 1, SaveFullSFH 0, CGMrecipeOn 0 or 1 and BulgeSizeOn 0 or 3. One function owns
- * the whole sequence:
+ * FIREmodeOn 0 or 1, SaveFullSFH 1 and SaveFullMH 1 (always on), CGMrecipeOn 0 or 1 and BulgeSizeOn
+ * 0 or 3. One function owns the whole sequence:
  *
  *  1. the bursting fraction eburst: the trigger itself for mode 1 (a disk instability) and
  *     0.56 * ratio^0.7 for mode 0 (a merger);
@@ -17,15 +17,18 @@
  *  4. the ejected mass from the burst host's own Vvir (fixed-epsilon or, with FIREmodeOn 1,
  *     energy-based), zero for a non-positive Vvir, floored at zero;
  *  5. the bulge star-formation history sampled before any gas is consumed;
- *  6. update_from_star_formation, then the locked stars into the bulge and the channel the caller
- *     selects (MergerBulgeMass or InstabilityBulgeMass, the latter followed by its radius update);
+ *  6. update_from_star_formation, then the stars and their locked metals into the bulge bins of the
+ *     per-snapshot histories (SFHMassBulge, MHMetalsBulge) at the snapshot being evolved to, then
+ *     the locked stars into the bulge and the channel the caller selects (MergerBulgeMass or
+ *     InstabilityBulgeMass, the latter followed by its radius update);
  *  7. update_from_feedback, the reheated and ejected gas going to the FoF central's pair selected
  *     by its Regime (sage_cgm_routing.h);
  *  7b. for a prescription that tracks H2, the hydrogen refresh: H2gas capped at ColdGas * 0.74 and
  *     H1gas overwritten with the atomic remainder, floored at zero;
  *  8. for a minor merger burst (ratio strictly below ThreshMajorMerger), the post-merger
- *     check_disk_instability on the host, whose gas branch grows the black hole, at the merger's
- *     event time, and bursts again in mode 1;
+ *     check_disk_instability on the host, whose stellar transfer moves its share of the disk
+ *     histories to the bulge (sage_disk_instability_physics.h) and whose gas branch grows the
+ *     black hole, at the merger's event time, and bursts again in mode 1;
  *  9. only then the burst's metal yield: partly retained in the host's cold gas for a minor
  *     burst whose host keeps more than 1e-8 of cold gas, otherwise all escaping to the FoF
  *     central's selected metals.
@@ -396,6 +399,13 @@ static inline int mimic_apply_collisional_starburst(
   mimic_sage_update_from_star_formation(gal, stars, metallicity_sf, p->recycle_fraction,
                                         p->sf_prescription,
                                         locals != NULL ? &locals->sf_caps : NULL);
+
+  /* SAGE parity: the per-snapshot BULGE histories of the bursting galaxy take the burst's stars,
+   * after the commit and before BulgeMass grows, with the metallicity from before the commit, in
+   * the bin of the snapshot being evolved to; every caller (a merger, a disk instability's gas
+   * branch and the post-merger recheck) reaches it here */
+  (void)mimic_sage_record_history_stars(gal, MIMIC_SAGE_HISTORY_BULGE, ctx->snapshot_number, stars,
+                                        metallicity_sf, p->recycle_fraction);
 
   /* The locked stars go to the bulge and the selected channel; the instability channel's
    * radius follows at once, the merger channel writes no radius here. SAGE parity: the

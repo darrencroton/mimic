@@ -28,6 +28,15 @@
  *     CGMrecipeOn 0 hot to hot and CGM to CGM
  *   - test_sf_prescription_refusals: init() refuses a missing SFprescription and every value other
  *     than 0 and 1, naming the parameter, and accepts 0 and 1
+ *   - test_merger_history_transfer_and_move: the per-snapshot histories through the merger
+ *     transaction, on both BulgeSizeOn paths: every target bulge bin gains the satellite's disk
+ *     plus bulge bin; a major merger then moves every target disk bin to the bulge, after the
+ *     merger event's emission (whose stand-in burst writes a bulge bin, and sees the disk bins
+ *     still in place) and before make_bulge_from_burst; a minor merger moves nothing; the
+ *     satellite's bins are unchanged. The expected bins are SAGE26 v1.0.1's float arithmetic in
+ *     its statement order
+ *   - test_disruption_leaves_histories: a satellite disrupted to the ICS transfers no history and
+ *     keeps its own; the target's bins are unchanged
  *   - test_merger_event_time_quasar_chain: the target carries the pass's event time in
  *     MergerEventTime, bit for bit, when the event is emitted, and the quasar consumer the event
  *     reaches stores its float in TimeOfLastQuasarBurst: the merging satellite's dT, not the
@@ -819,6 +828,173 @@ int test_merger_event_time_quasar_chain(void) {
   return TEST_PASS;
 }
 
+/** @brief Seed distinct per-snapshot bins (SFHMassDisk, SFHMassBulge, MHMetalsDisk, MHMetalsBulge)
+ */
+static void seed_snapshot_histories(struct GalaxyData *gal, const float scale) {
+  for (int s = 0; s < MIMIC_SNAPSHOT_ARRAY_LENGTH; s++) {
+    gal->SFHMassDisk[s] = scale * 0.0625f * (float)(s + 1);
+    gal->SFHMassBulge[s] = scale * 0.03125f * (float)(s + 2);
+    gal->MHMetalsDisk[s] = scale * 0.00125f * (float)(s + 1);
+    gal->MHMetalsBulge[s] = scale * 0.000625f * (float)(s + 3);
+  }
+}
+
+/* The stand-in burst's column, stars, metallicity and recycled fraction */
+#define BURST_COLUMN (MIMIC_SNAPSHOT_ARRAY_LENGTH - 1) /* the last snapshot: 63 on Millennium */
+#define BURST_STARS 0.375
+#define BURST_Z 0.0175
+#define BURST_RECYCLE 0.43
+
+/* The target's per-snapshot bins as the emission found them */
+static struct {
+  int count;
+  float disk[MIMIC_SNAPSHOT_ARRAY_LENGTH], metals_disk[MIMIC_SNAPSHOT_ARRAY_LENGTH];
+} emitted;
+
+/**
+ * @brief The merger event's stand-in consumer: records the target's disk bins, then bursts into
+ *        its bulge bin of BURST_COLUMN, as the starburst consumer does inside the emission
+ */
+static int burst_event(struct ModuleContext *ctx, struct Halo *halos, int source_idx,
+                       int target_idx, double mass_ratio, double source_dt) {
+  (void)ctx;
+  (void)source_idx;
+  (void)mass_ratio;
+  (void)source_dt;
+  struct GalaxyData *target = halos[target_idx].galaxy;
+  emitted.count++;
+  memcpy(emitted.disk, target->SFHMassDisk, sizeof(emitted.disk));
+  memcpy(emitted.metals_disk, target->MHMetalsDisk, sizeof(emitted.metals_disk));
+  return mimic_sage_record_history_stars(target, MIMIC_SAGE_HISTORY_BULGE, BURST_COLUMN,
+                                         BURST_STARS, BURST_Z, BURST_RECYCLE);
+}
+
+/**
+ * @test    test_merger_history_transfer_and_move
+ * @brief   The per-snapshot histories through the merger transaction, both BulgeSizeOn paths
+ *
+ * SAGE26 v1.0.1's deal_with_galaxy_merger, in statement order: add_galaxies_together
+ * (SFHMassBulge[t] += SFHMassDisk[p] + SFHMassBulge[p], float), the burst (bulge bin of SnapNum
+ * += (1 - R) * stars as one multiply-add; the metal bin the rounded product added), then for a
+ * ratio strictly above ThresholdMajorMerger move_disk_sfh_to_bulge(t, 1.0) (disk bin d moves
+ * whole: disk 0, bulge += d) immediately before make_bulge_from_burst. A minor merger moves no
+ * disk history. The satellite (4 stars against the central's 4) is a major merger at threshold
+ * 0.3; one of 1 star (ratio 0.25) a minor one.
+ */
+int test_merger_history_transfer_and_move(void) {
+  init_memory_system(0);
+  const struct {
+    int bulge_size_on;
+    float sat_stars;
+    int major;
+  } rows[] = {{0, 4.0f, 1}, {3, 4.0f, 1}, {0, 1.0f, 0}, {3, 1.0f, 0}};
+  for (size_t r = 0; r < sizeof(rows) / sizeof(rows[0]); r++) {
+    set_parameters(0.3, rows[r].bulge_size_on, 0, 0);
+    test_pre_timestep_add(CLOCK, PROCESSING_MODE_FULL_HALO);
+    TEST_ASSERT(sage26_resolve_mergers_and_disruption_init() == 0, "init must succeed");
+    struct ModuleContext ctx;
+    memset(&ctx, 0, sizeof(ctx));
+    ctx.time = AGE_CURRENT;
+    ctx.num_substeps = 1;
+    ctx.snapshot_number = BURST_COLUMN;
+    ctx.params = &MimicConfig;
+    struct Halo halos[2];
+    struct GalaxyData gal[2];
+    const struct Body central = CENTRAL(1.0f);
+    const struct Body satellite = DISK_SAT(rows[r].sat_stars, 0.25f);
+    place(&halos[0], &gal[0], 0, 100.0, 0.0f, &central);
+    place(&halos[1], &gal[1], 1, 0.0, 0.0f, &satellite);
+    ctx.central_galaxy = &halos[0];
+    seed_snapshot_histories(&gal[0], 1.0f);
+    seed_snapshot_histories(&gal[1], 0.75f);
+    const struct GalaxyData t0 = gal[0], s0 = gal[1];
+    memset(&emitted, 0, sizeof(emitted));
+    struct MimicSageMergerLocals locals;
+    const int rc = sage26_resolve_mergers_and_disruption_merge(
+        &ctx, halos, 2, 1, 0, EVENT_TIME, SUBSTEP_DT, burst_event, &locals, NULL);
+    cleanup_resolver();
+    TEST_ASSERT(rc == 0 && emitted.count == 1, "the merger runs and emits its event once");
+    TEST_ASSERT(locals.major_merger == rows[r].major, "the fixture is the intended merger kind");
+
+    for (int s = 0; s < MIMIC_SNAPSHOT_ARRAY_LENGTH; s++) {
+      /* add_galaxies_together: the satellite's two bins summed in float, then added */
+      float bulge = t0.SFHMassBulge[s] + (s0.SFHMassDisk[s] + s0.SFHMassBulge[s]);
+      float metals_bulge = t0.MHMetalsBulge[s] + (s0.MHMetalsDisk[s] + s0.MHMetalsBulge[s]);
+      /* the burst inside the emission */
+      if (s == BURST_COLUMN) {
+        bulge = (float)fma(1.0 - BURST_RECYCLE, BURST_STARS, (double)bulge);
+        const double metals_product = fma(BURST_Z * (1.0 - BURST_RECYCLE), BURST_STARS, 0.0);
+        metals_bulge = (float)((double)metals_bulge + metals_product);
+      }
+      TEST_ASSERT(emitted.disk[s] == t0.SFHMassDisk[s] &&
+                      emitted.metals_disk[s] == t0.MHMetalsDisk[s],
+                  "the emission finds every target disk bin still in place");
+      float disk = t0.SFHMassDisk[s];
+      float metals_disk = t0.MHMetalsDisk[s];
+      if (rows[r].major) {
+        /* move_disk_sfh_to_bulge(t, 1.0) after the emission */
+        const float moved = (float)(1.0 * disk);
+        const float moved_metals = (float)(1.0 * metals_disk);
+        disk -= moved;
+        bulge += moved;
+        metals_disk -= moved_metals;
+        metals_bulge += moved_metals;
+      }
+      TEST_ASSERT(gal[0].SFHMassBulge[s] == bulge && gal[0].MHMetalsBulge[s] == metals_bulge,
+                  "each target bulge bin is SAGE26's, in its statement order");
+      TEST_ASSERT(gal[0].SFHMassDisk[s] == disk && gal[0].MHMetalsDisk[s] == metals_disk,
+                  "a major merger empties every target disk bin; a minor one moves none");
+    }
+    TEST_ASSERT(memcmp(gal[1].SFHMassDisk, s0.SFHMassDisk, sizeof(s0.SFHMassDisk)) == 0 &&
+                    memcmp(gal[1].SFHMassBulge, s0.SFHMassBulge, sizeof(s0.SFHMassBulge)) == 0 &&
+                    memcmp(gal[1].MHMetalsDisk, s0.MHMetalsDisk, sizeof(s0.MHMetalsDisk)) == 0 &&
+                    memcmp(gal[1].MHMetalsBulge, s0.MHMetalsBulge, sizeof(s0.MHMetalsBulge)) == 0,
+                "the satellite's bins are not zeroed or changed");
+  }
+  check_memory_leaks();
+  return TEST_PASS;
+}
+
+/**
+ * @test    test_disruption_leaves_histories
+ * @brief   disrupt_satellite_to_ICS transfers no history and zeroes none
+ *
+ * SAGE26 v1.0.1 moves the disrupted satellite's stars to the target's ICS and leaves every
+ * history array of both galaxies as it was.
+ */
+int test_disruption_leaves_histories(void) {
+  init_memory_system(0);
+  set_parameters(0.3, 0, 0, 0);
+  test_pre_timestep_add(CLOCK, PROCESSING_MODE_FULL_HALO);
+  TEST_ASSERT(sage26_resolve_mergers_and_disruption_init() == 0, "init must succeed");
+  struct Halo halos[2];
+  struct GalaxyData gal[2];
+  const struct Body central = CENTRAL(1.0f);
+  const struct Body satellite = DISK_SAT(1.0f, 0.25f);
+  place(&halos[0], &gal[0], 0, 100.0, 0.0f, &central);
+  place(&halos[1], &gal[1], 1, 0.0, 1.0f, &satellite);
+  seed_snapshot_histories(&gal[0], 1.0f);
+  seed_snapshot_histories(&gal[1], 0.75f);
+  const struct GalaxyData t0 = gal[0], s0 = gal[1];
+  const int rc = sage26_resolve_mergers_and_disruption_disrupt(halos, 2, 1, 0, EVENT_TIME, NULL);
+  cleanup_resolver();
+  TEST_ASSERT(rc == 0 && halos[1].Type == 3, "the satellite is disrupted");
+  TEST_ASSERT(gal[0].ICS > t0.ICS, "its stars reach the target's ICS");
+  const struct GalaxyData *after[2] = {&gal[0], &gal[1]};
+  const struct GalaxyData *before[2] = {&t0, &s0};
+  for (int g = 0; g < 2; g++) {
+    TEST_ASSERT(
+        memcmp(after[g]->SFHMassDisk, before[g]->SFHMassDisk, sizeof(t0.SFHMassDisk)) == 0 &&
+            memcmp(after[g]->SFHMassBulge, before[g]->SFHMassBulge, sizeof(t0.SFHMassBulge)) == 0 &&
+            memcmp(after[g]->MHMetalsDisk, before[g]->MHMetalsDisk, sizeof(t0.MHMetalsDisk)) == 0 &&
+            memcmp(after[g]->MHMetalsBulge, before[g]->MHMetalsBulge, sizeof(t0.MHMetalsBulge)) ==
+                0,
+        "no per-snapshot bin of the target or the satellite changes");
+  }
+  check_memory_leaks();
+  return TEST_PASS;
+}
+
 int main(void) {
   initialize_error_handling(LOG_LEVEL_WARNING, NULL);
 
@@ -835,6 +1011,8 @@ int main(void) {
   TEST_RUN(test_merger_hot_gas_routing);
   TEST_RUN(test_sf_prescription_refusals);
   TEST_RUN(test_merger_event_time_quasar_chain);
+  TEST_RUN(test_merger_history_transfer_and_move);
+  TEST_RUN(test_disruption_leaves_histories);
 
   TEST_SUMMARY();
   return TEST_RESULT();
