@@ -1,74 +1,89 @@
-x01-core-alignment patch 04-substep-count (git apply ignores this header)
+core-alignment patch 04-substep-count (git apply ignores this header)
 
-E7 item: (a) Substep count.
+Item 04: the substep count. Owns the (double)(float) rounding of the interval it reads, and no
+other rounding.
 
-SAGE26 behaviour (R/src/core_build_model.c:414-470): halo_age = Age[halo_snapnum] (:414);
-deltaT_total = Age[galaxies[0].SnapNum] - halo_age (:420), from the workspace's first galaxy;
+SAGE26 v1.0.1 behaviour (R/src/core_build_model.c:397-475): centralgal = galaxies[0].CentralGal
+(:397), the Type 0 galaxy of the FoF halo (:398, :362-374), which need not be the first galaxy
+(:432-435); every galaxy's float dT is set to the double Age[galaxy SnapNum] - halo_age (:421-424);
+deltaT_total = galaxies[centralgal].dT, the central's float dT widened to double (:436);
 t_dyn = (galaxies[centralgal].Rvir / (galaxies[centralgal].Vvir + 1e-10)) * KM_PER_MPC /
-UnitTime_in_s (:430-431), the central's stored post-join Rvir and Vvir, KM_PER_MPC = 3.086e19
-(:81); with SubstepResolution 1.0 (the default, R/src/core_read_parameter_file.c:110;
-R/input/millennium.par, which R0 runs with its six physics switches off, does not set it)
-floor_steps = (int)ceil(STEPS * 1 - 1e-9) = 10 and cap_steps = (int)ceil(MAX_STEPS * 1 - 1e-9)
-= 30 (:443-447; STEPS 10 and MAX_STEPS 30 at R/src/macros.h:17-18); N = floor_steps, then
-if t_dyn > 0, needed = (int)ceil(floor_steps * (deltaT_total / t_dyn)) replaces N when larger
-(:449-455); then N = min(N, cap_steps) (:457-459); the substep loop runs N times (:470).
+UnitTime_in_s (:446-447), the central's stored float Rvir and Vvir, KM_PER_MPC = 3.086e19 (:53);
+with SubstepResolution 1.0, its default (R/src/core_read_parameter_file.c:114; R/input/millennium.par
+does not set it), floor_steps = (int)ceil(STEPS * 1.0 - 1e-9) = 10 and
+cap_steps = (int)ceil(MAX_STEPS * 1.0 - 1e-9) = 30 (R/src/core_build_model.c:459-463; STEPS 10 and
+MAX_STEPS 30 at R/src/macros.h:17-18); effective_steps = floor_steps, then if t_dyn > 0,
+needed = (int)ceil(floor_steps * (deltaT_total / t_dyn)) replaces it when larger
+(R/src/core_build_model.c:465-472), then effective_steps = min(effective_steps, cap_steps)
+(R/src/core_build_model.c:473-475); the substep loop runs that many times
+(R/src/core_build_model.c:495).
 
-Mimic behaviour replaced: setup_module_context() (src/core/halo_evolution.c:175-183) sets
-num_substeps to the run file's fixed SubSteps: 10 (models/sage26/input/sage26_mini-millennium.yaml:15;
-TimestepScheme is not set, so the fixed scheme applies), or under TimestepScheme dynamic to
-compute_dynamic_substeps() (src/core/timestep.c:11-27) of the central's interval and the raw
-halo's Rvir/Vvir with a different formula and cap.
+Mimic behaviour replaced: setup_module_context() (src/core/halo_evolution.c:145-190) sets
+num_substeps (:175-184) to the run file's fixed SubSteps: 10
+(models/sage26/input/sage26_mini-millennium.yaml:15; TimestepScheme is not set, so the fixed scheme
+applies), or under TimestepScheme dynamic to compute_dynamic_substeps() of the interval and the
+raw halo's Rvir/Vvir with a different formula and cap. Its central is the first Type 0 row of the
+workspace (src/core/halo_evolution.c:220-231), the row whose HaloNr is the FoF halo (:233-236), and
+its interval is the double ctx->time_interval = Age[central SnapNum] - Age[snap] (:168-173), which
+equals that row's dT (src/core/inheritance.c:168, :103).
 
-What the patch changes: num_substeps is computed by SAGE26's rule in setup_module_context(), with
-deltaT_total from workspace[0].SnapNum (the progenitor snapshot the row still carries) and t_dyn from
-the central row's stored Rvir and Vvir (doubles; their float storage is item b), whatever
-TimestepScheme and SubSteps say. The package reads the count only through ctx->num_substeps and maps
-substeps to its 10 history bins with SAGE26's (step * STEPS) / N (models/sage26/shared/
-sage_sfr_history.h:130-139), so it accepts N up to 30. ctx->time_interval and substep_dt are unchanged.
+What the patch changes: num_substeps is SAGE26's count, whatever TimestepScheme and SubSteps say:
+the interval is (double)(float)ctx->time_interval, t_dyn is from the central row's stored Rvir and
+Vvir (doubles; item 05 rounds them through float as SAGE26 stores them), and floor 10, cap 30 are
+applied in SAGE26's order; math.h is included. The expressions for ctx->time_interval and
+ctx->substep_dt are unchanged; their values follow the new count, as does the package's
+mimic_object_substep_dt, which divides dT by ctx->num_substeps
+(models/sage26/shared/time_parity.h:63-64). The package maps substeps to its 10 history bins with
+SAGE26's (step * STEPS) / N, so it accepts N up to 30.
 
-Reading for i02: yes, it would change sage16's output (its substep count would no longer be the run
-file's SubSteps wherever SAGE26's rule gives more than 10); halos-only has no substep physics, so
-its output would not change.
+What it would change in other packages: sage16's output (its substep count would no longer be the
+run file's SubSteps wherever SAGE26's rule gives more than 10); halos-only has no substep physics,
+so its output would not change.
 
 diff --git a/src/core/halo_evolution.c b/src/core/halo_evolution.c
-index d21b691c..abc15917 100644
+index ceded1ae..4b3f9ea6 100644
 --- a/src/core/halo_evolution.c
 +++ b/src/core/halo_evolution.c
 @@ -19,6 +19,7 @@
   */
- 
+
  #include <inttypes.h>
 +#include <math.h>
- 
+
  #include "config.h"
  #include "fof_workspace.h"
-@@ -172,14 +173,29 @@ static void setup_module_context(struct ModuleContext *ctx, struct HaloInputView
+@@ -172,15 +173,33 @@ static void setup_module_context(struct ModuleContext *ctx, struct HaloInputView
      ctx->time_interval = 0.0; /* First snapshot has no previous */
    }
- 
+
 -  if (MimicConfig.TimestepScheme == TIMESTEP_SCHEME_DYNAMIC) {
 -    double rvir = get_virial_radius(view, halonr);
 -    double vvir = get_virial_velocity(view, halonr);
 -    double t_dyn = (vvir > 0.0) ? (rvir / vvir) : 0.0;
--    ctx->num_substeps = compute_dynamic_substeps(ctx->time_interval, t_dyn, MimicConfig.SubSteps,
--                                                 MimicConfig.MaxDynamicSubsteps);
+-    ctx->num_substeps =
+-        compute_dynamic_substeps(ctx->time_interval, t_dyn, MimicConfig.SubSteps,
+-                                 MimicConfig.MinDynamicSubsteps, MimicConfig.MaxDynamicSubsteps);
 -  } else {
 -    ctx->num_substeps = (MimicConfig.SubSteps > 0) ? MimicConfig.SubSteps : 1;
-+  /* x01 (a): SAGE26's substep count (R/src/core_build_model.c:414-459, SubstepResolution 1):
-+   * the interval from the workspace's first galaxy, t_dyn from the central's stored Rvir and
-+   * Vvir, floor STEPS = 10 and cap MAX_STEPS = 30 (R/src/macros.h:17-18) */
++  /* core-alignment 04: SAGE26's substep count (R/src/core_build_model.c:436-475), whatever
++   * TimestepScheme and SubSteps say. The interval is the central's dT, which SAGE26 reads from a
++   * float member (R/src/core_build_model.c:436; R/src/core_allvars.h:126), so it is rounded
++   * through float here; t_dyn is from the central's stored Rvir and Vvir
++   * (R/src/core_build_model.c:446-447). With SubstepResolution 1.0, the default
++   * (R/src/core_read_parameter_file.c:114), the floor is STEPS = 10 and the cap MAX_STEPS = 30
++   * (R/src/core_build_model.c:459-463; R/src/macros.h:17-18) */
 +  {
-+    const double km_per_mpc = 3.086e19; /* R/src/core_build_model.c:81 */
-+    const double deltaT_total = Age[workspace[0].SnapNum] - Age[snap];
-+    double t_dyn_seconds =
++    const double km_per_mpc = 3.086e19; /* R/src/core_build_model.c:53 */
++    const double deltaT_total = (double)(float)ctx->time_interval;
++    const double t_dyn_seconds =
 +        (workspace[centralgal].Rvir / (workspace[centralgal].Vvir + 1e-10)) * km_per_mpc;
-+    double t_dyn = t_dyn_seconds / MimicConfig.UnitTime_in_s;
-+    int floor_steps = (int)ceil(10 * 1.0 - 1e-9);
-+    int cap_steps = (int)ceil(30 * 1.0 - 1e-9);
++    const double t_dyn = t_dyn_seconds / MimicConfig.UnitTime_in_s;
++    const int floor_steps = 10;
++    const int cap_steps = 30;
 +    int effective_steps = floor_steps;
 +    if (t_dyn > 0.0) {
-+      double ratio = deltaT_total / t_dyn;
-+      int needed = (int)ceil(floor_steps * ratio);
++      const double ratio = deltaT_total / t_dyn;
++      const int needed = (int)ceil(floor_steps * ratio);
 +      if (needed > floor_steps) {
 +        effective_steps = needed;
 +      }
@@ -78,5 +93,5 @@ index d21b691c..abc15917 100644
 +    }
 +    ctx->num_substeps = effective_steps;
    }
- 
+
    /* Initialize substep information (updated in substep loop) */
