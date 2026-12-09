@@ -131,7 +131,8 @@ class _TypeSpec:
 
 
 #: Declarable extra/payload types, matching the property generator's
-#: numeric ``TYPE_MAP`` entries in scripts/generate_properties.py exactly --
+#: ``TYPE_MAP`` entries in scripts/generate_properties.py that are not
+#: per-snapshot arrays exactly --
 #: any type this converter can emit must be a type the consuming property
 #: system can declare. There is no expression language and no other type.
 EXTRA_TYPES: Dict[str, _TypeSpec] = {
