@@ -11,11 +11,15 @@ This module holds what they share:
   the pairing themselves (the synthetic fixture from literal tables, the
   reference-derived controls from ``field_map.yaml``); nothing here reads the map.
 - ``evaluate``: the control's own computation of the expected per-snapshot counts and
-  verdict under the README's rules 5, 6 and 8. It is written separately from the
+  verdict under the README's rules 5, 6 and 8 and its *History arrays* paragraph (a
+  history array judged element by element). It is written separately from the
   comparator and does not match galaxies by key: each candidate row carries the
   reference row it was built from (its *origin*), or -1 when the control made it
   unmatched on purpose, so the expected pairing is known by construction.
-- Writers for a SAGE26-layout reference file and a Mimic-layout candidate directory.
+- Writers for a SAGE26-layout reference file (with the ``Header/snapshot_redshifts``
+  whose length L is a history array's, and each history dataset's ``NumSnapshots``
+  attribute) and a Mimic-layout candidate directory (a history array as a compound member
+  of shape (L,)).
 
 Every array a control builds is in *reference row order* (candidate row j was built
 from reference row ``origin[j]``); ``write_candidate`` alone shuffles rows into
@@ -49,6 +53,14 @@ CREATION_VALUES = {"mergeType": 0, "g_max": 0, "mergeIntoID": -1, "mergeIntoSnap
 #: Seed of the documented shuffle that assigns candidate rows to partitions.
 PARTITION_SEED = 20261103
 
+#: L, the length of a synthetic control's history arrays and of the
+#: ``Header/snapshot_redshifts`` its reference holds: 64, as in SAGE26's mini-Millennium
+#: output.
+HISTORY_LENGTH = 64
+
+#: The field map's ``shape`` value of a history array.
+HISTORY = "history"
+
 
 def import_comparator(path):
     """Import ``compare_sage26.py`` from ``path`` (for its constants and map parser).
@@ -65,7 +77,7 @@ def import_comparator(path):
 class Mapping:
     """One compared SAGE26 dataset and the Mimic property it is compared with."""
 
-    def __init__(self, ds, kind, sage26_type, mimic, component, mimic_type, factor):
+    def __init__(self, ds, kind, sage26_type, mimic, component, mimic_type, factor, shape=None):
         self.ds = ds
         self.kind = kind
         self.sage26_type = np.dtype(sage26_type)
@@ -73,6 +85,12 @@ class Mapping:
         self.component = component
         self.mimic_type = np.dtype(mimic_type)
         self.factor = float(factor)
+        self.shape = shape
+
+    @property
+    def history(self):
+        """True for a history array: (n, L) in SAGE26, a member of shape (L,) in Mimic."""
+        return self.shape == HISTORY
 
     @property
     def wider(self):
@@ -87,7 +105,10 @@ def mimic_dtype(mappings):
         if mp.mimic in seen:
             continue
         seen.add(mp.mimic)
-        shape = (3,) if mp.component is not None else ()
+        if mp.history:
+            shape = (HISTORY_LENGTH,)
+        else:
+            shape = (3,) if mp.component is not None else ()
         fields.append((mp.mimic, mp.mimic_type.newbyteorder("<"), shape))
     return np.dtype(fields)
 
@@ -129,6 +150,41 @@ def candidate_column(cand, mp):
     return col[:, mp.component] if mp.component is not None else col
 
 
+def _history_entry(r_stored, m_stored, mp):
+    """Expected counts of one history array (the README's *History arrays* paragraph).
+
+    ``r_stored`` and ``m_stored`` are (M, L): the reference rows and the candidate rows
+    paired with them. Returns ``(entry, failed gate names)``.
+    """
+    r = r_stored.astype(np.float64)
+    with np.errstate(all="ignore"):
+        m_unrounded = m_stored.astype(np.float64) * np.float64(mp.factor)
+        m = m_unrounded.astype(np.float32).astype(np.float64)
+    within = _within(r, m)
+    sig = _significant(r, m)
+    elements = int(r.size)
+    n_within = int(within.sum())
+    n_sig = int(sig.sum())
+    n_within_sig = int((within & sig).sum())
+    entry = {
+        "elements": elements,
+        "within_tolerance": n_within,
+        "M_sig": n_sig,
+        "within_tolerance_sig": n_within_sig,
+        "bit_identical": int((_bits(r_stored, mp.sage26_type) == _bits(m, mp.sage26_type)).sum()),
+        "galaxies_within_tolerance": int(np.all(within, axis=1).sum()),
+        "outside_tolerance_by_index": [int(v) for v in np.sum(~within, axis=0)],
+    }
+    if mp.wider:
+        entry["within_tolerance_unrounded"] = int(_within(r, m_unrounded).sum())
+    failed = []
+    if n_within * FLOAT_GATE.denominator < FLOAT_GATE.numerator * elements:
+        failed.append("float:%s:over_elements" % mp.ds)
+    if n_sig and n_within_sig * FLOAT_GATE.denominator < FLOAT_GATE.numerator * n_sig:
+        failed.append("float:%s:over_elements_sig" % mp.ds)
+    return entry, failed
+
+
 def _python_number(value):
     if isinstance(value, (np.integer, int)):
         return int(value)
@@ -166,6 +222,10 @@ def evaluate_snapshot(snap, ref, cand, origin, mappings, uncompared):
     for mp in mappings:
         r_stored = ref[mp.ds][ri]
         m_stored = candidate_column(cand, mp)[ci]
+        if mp.history:
+            properties[mp.ds], gates = _history_entry(r_stored, m_stored, mp)
+            failed.extend(gates)
+            continue
         if mp.kind == "int":
             equal = int((r_stored.astype(np.int64) == m_stored.astype(np.int64)).sum())
             properties[mp.ds] = {"exact_equal": equal}
@@ -250,17 +310,37 @@ def sha256_file(path):
     return digest.hexdigest()
 
 
-def write_reference(path, snapshots, order):
-    """Write a SAGE26-layout worker file: ``Snap_<N>`` groups of 1-D datasets.
+def snapshot_redshifts():
+    """The synthetic ``Header/snapshot_redshifts``: HISTORY_LENGTH values, 127 down to 0.
+
+    Only its length matters to the comparator (rule 3); the values are placeholders.
+    """
+    return np.linspace(127.0, 0.0, HISTORY_LENGTH)
+
+
+def write_reference(path, snapshots, order, history=(), redshifts=True, num_snapshots=None):
+    """Write a SAGE26-layout worker file: ``Snap_<N>`` groups of datasets.
 
     ``snapshots`` maps a snapshot number to ``{dataset: array}``; ``order`` is the
-    dataset order to write.
+    dataset order to write. The file holds ``Header/snapshot_redshifts`` (length
+    HISTORY_LENGTH) and every dataset named in ``history`` carries a ``NumSnapshots``
+    attribute equal to HISTORY_LENGTH, as SAGE26 writes them. Options build the
+    rule 3 error controls: ``redshifts=False`` leaves out ``Header/snapshot_redshifts``,
+    and ``num_snapshots = {dataset: value}`` writes that ``NumSnapshots`` instead. Each
+    array is written with the shape it has, so a history dataset given as a 1-D array is
+    written one-dimensional.
     """
+    num_snapshots = num_snapshots or {}
     with h5py.File(path, "w") as f:
+        if redshifts:
+            f.create_dataset("Header/snapshot_redshifts", data=snapshot_redshifts())
         for snap, data in snapshots.items():
             group = f.create_group("Snap_%d" % snap)
             for ds in order:
-                group.create_dataset(ds, data=data[ds])
+                dataset = group.create_dataset(ds, data=data[ds])
+                if ds in history:
+                    value = num_snapshots.get(ds, HISTORY_LENGTH)
+                    dataset.attrs.create("NumSnapshots", value, dtype=np.int32)
 
 
 def partition_rows(n, partitions, snap):
@@ -286,7 +366,8 @@ def write_candidate(
     """Write a Mimic-layout candidate: ``<basename>_<NNN>.hdf5`` partition files.
 
     ``tables`` maps a snapshot number to the candidate's structured array (rows in any
-    order); each table's rows are spread over the partitions by ``partition_rows``.
+    order; a history array is a member of shape (L,)); each table's rows are spread over
+    the partitions by ``partition_rows``.
     Options build the partition-defect controls: ``skip_partition`` leaves one file
     unwritten, ``extra_partition`` also writes ``<basename>_<K>.hdf5`` (a copy of the
     last partition's tables), and ``drop_field = (partition, snap, field)`` writes that

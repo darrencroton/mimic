@@ -1,11 +1,16 @@
 # SAGE26 -> Mimic field map for the T1 parity instrument (compare_sage26.py).
 #
-# One entry per dataset SAGE26 writes in each Snap_<N> group of its HDF5 output
-# (81 datasets, SAGE26's output order from src/io/save_gals_hdf5_fields.h).
+# One entry per dataset SAGE26 v1.0.1 writes in each Snap_<N> group of its HDF5 output
+# in its default configuration: 88 datasets, the 84 one-dimensional ones in SAGE26's
+# output order from src/io/save_gals_hdf5_fields.h, then the four two-dimensional
+# history arrays (galaxies by L) that src/io/save_gals_hdf5.c:328-349 creates after them.
 # Each entry is either a mapping or `uncompared` with its reason. A mapping gives:
 #   kind         float or int: which comparison rule applies (rules 6 and 8)
 #   mimic        the Mimic output property (the Galaxies compound field name)
 #   component    for Pos, Vel and Spin only: the index into Mimic's 3-element array
+#   shape        history arrays only: `history`, a SAGE26 dataset of shape (n, L)
+#                compared element by element with a Mimic compound member of shape
+#                (L,); such an entry is a float32 model property with factor 1
 #   source       which metadata file declares the Mimic property:
 #                model      = models/sage26/model_properties.yaml
 #                core       = src/core/core_properties.yaml
@@ -20,7 +25,8 @@
 #   unit_check   core and simulation mappings: SAGE26's written unit checked
 #                against Mimic's output unit from source, with lines. SAGE26
 #                paths are relative to the staged reference source; Mimic paths
-#                are relative to the repository root.
+#                are relative to the repository root. SAGE26 lines are at v1.0.1
+#                (d71022da98caff342fd87d453ce234f1ffc3f5f9).
 # A factor other than 1 would also need `factor_citation` (the SAGE26 writer line
 # and the Mimic metadata or code line that establish the conversion); no entry
 # has one, because every core and simulation unit check found the units equal.
@@ -39,7 +45,7 @@ fields:
     sage26_type: int32
     mimic_type: int32
     factor: 1
-    unit_check: "Unitless on both sides. SAGE26 writes g->SnapNum unconverted (src/io/save_gals_hdf5.c:861; field list src/io/save_gals_hdf5_fields.h:21-23, Unitless). Mimic core SnapNum is dimensionless, copy_from_tree and copy_direct (src/core/core_properties.yaml:47-54). Factor 1."
+    unit_check: "Unitless on both sides. SAGE26 writes g->SnapNum unconverted (src/io/save_gals_hdf5.c:914; field list src/io/save_gals_hdf5_fields.h:63-65, Unitless). Mimic core SnapNum is dimensionless, copy_from_tree and copy_direct (src/core/core_properties.yaml:47-54). Factor 1."
   Type:
     kind: int
     mimic: Type
@@ -47,7 +53,7 @@ fields:
     sage26_type: int32
     mimic_type: int32
     factor: 1
-    unit_check: "Unitless on both sides. SAGE26 writes g->Type unconverted (src/io/save_gals_hdf5.c:868; src/io/save_gals_hdf5_fields.h:24-26). Mimic core Type is dimensionless, copy_direct (src/core/core_properties.yaml:56-64). Factor 1."
+    unit_check: "Unitless on both sides. SAGE26 writes g->Type unconverted (src/io/save_gals_hdf5.c:921; src/io/save_gals_hdf5_fields.h:66-68). Mimic core Type is dimensionless, copy_direct (src/core/core_properties.yaml:56-64). Factor 1."
   GalaxyIndex:
     uncompared: "SAGE26 identity encodings; Mimic's `UniqueGalaxyID` and `UniqueCentralGalaxyID` encode identity differently by design, and matching uses the physical key of rule 4"
   CentralGalaxyIndex:
@@ -64,7 +70,7 @@ fields:
     mimic_type: int64
     factor: 1
     transform: abs
-    unit_check: "Unitless on both sides. SAGE26 writes llabs(halos[g->HaloNr].MostBoundID) (src/io/save_gals_hdf5.c:878; src/io/save_gals_hdf5_fields.h:39-41, 'Most bound particle ID from the tree files'; halo member long long MostBoundID at src/core_simulation.h:39). Mimic MostBoundID is the catalogue long long, copy_from_tree and copy_direct with no transformation (simulations/mini-millennium/halo_properties.yaml:137-143). Factor 1. Mimic writes the raw value, so the comparator takes its absolute value (transform: abs) as SAGE26 does; the two agree without it for non-negative catalogue IDs, and the T1 reference holds no negative SimulationHaloIndex at T1's eight snapshots (checked at Snap_63, Snap_37, Snap_16)."
+    unit_check: "Unitless on both sides. SAGE26 writes llabs(halos[g->HaloNr].MostBoundID) (src/io/save_gals_hdf5.c:931; src/io/save_gals_hdf5_fields.h:81-83, 'Most bound particle ID from the tree files'; halo member long long MostBoundID at src/core_simulation.h:39). Mimic MostBoundID is the catalogue long long, copy_from_tree and copy_direct with no transformation (simulations/mini-millennium/halo_properties.yaml:137-143). Factor 1. Mimic writes the raw value, so the comparator takes its absolute value (transform: abs) as SAGE26 does; the two agree without it for non-negative catalogue IDs, and the T1 reference holds no negative SimulationHaloIndex at T1's eight snapshots (checked at each of the eight)."
   mergeType:
     uncompared: "SAGE26 writes them by backpatching a galaxy's earlier output record after it merges in the following step; Mimic writes each record once and a merged galaxy leaves the output, so no counterpart exists"
   mergeIntoID:
@@ -78,7 +84,7 @@ fields:
     sage26_type: float32
     mimic_type: float64
     factor: 1
-    unit_check: "Same unit, Myr computed from code time by the same expression. SAGE26 writes g->dT * UnitTime_in_s / SEC_PER_MEGAYEAR (src/io/save_gals_hdf5.c:884), dT in code time (src/core_allvars.h:123), UnitTime_in_s = UnitLength_in_cm / UnitVelocity_in_cm_per_s (src/core_init.c:94), SEC_PER_MEGAYEAR 3.155e13 (src/macros.h:36); label Myr (src/io/save_gals_hdf5_fields.h:51-53). Mimic core dT has output_convert MimicConfig.UnitTime_in_s / SEC_PER_MEGAYEAR (src/core/core_properties.yaml:99-110, label Myr/h, the h carried by code time that SAGE26's label omits), UnitTime_in_s = UnitLength_in_cm / UnitVelocity_in_cm_per_s (src/core/init.c:84), SEC_PER_MEGAYEAR 3.155e13 (src/module_system/physical_constants.h:25). Code units are equal on both sides: the reference's Header/Runtime attributes, written at SAGE26 src/io/save_gals_hdf5.c:1351-1353, are UnitLength_in_cm 3.08568e24, UnitMass_in_g 1.989e43 and UnitVelocity_in_cm_per_s 1e5, the reference_units of src/core/core_properties.yaml:10-30. Factor 1. Mimic keeps the -1 sentinel unconverted (src/core/core_properties.yaml:110) where SAGE26 would convert it; no remapping is applied, and the T1 reference has no dT < 0 at Snap_63, Snap_37 or Snap_16."
+    unit_check: "Same unit, Myr computed from code time by the same expression. SAGE26 writes g->dT * UnitTime_in_s / SEC_PER_MEGAYEAR (src/io/save_gals_hdf5.c:937), dT in code time (src/core_allvars.h:126), UnitTime_in_s = UnitLength_in_cm / UnitVelocity_in_cm_per_s (src/core_init.c:111), SEC_PER_MEGAYEAR 3.155e13 (src/macros.h:54); label Myr/h (src/io/save_gals_hdf5_fields.h:93-95), the h carried by code time. Mimic core dT has output_convert MimicConfig.UnitTime_in_s / SEC_PER_MEGAYEAR (src/core/core_properties.yaml:99-110, label Myr/h, the same label), UnitTime_in_s = UnitLength_in_cm / UnitVelocity_in_cm_per_s (src/core/init.c:84), SEC_PER_MEGAYEAR 3.155e13 (src/module_system/physical_constants.h:25). Code units are equal on both sides: the reference's Header/Runtime attributes, written at SAGE26 src/io/save_gals_hdf5.c:1616-1618, are UnitLength_in_cm 3.08568e24, UnitMass_in_g 1.989e43 and UnitVelocity_in_cm_per_s 1e5, the reference_units of src/core/core_properties.yaml:10-30. Factor 1. Mimic keeps the -1 sentinel unconverted (src/core/core_properties.yaml:110) where SAGE26 would convert it; no remapping is applied, and the T1 reference has no dT < 0 at any of T1's eight snapshots."
   Posx:
     kind: float
     mimic: Pos
@@ -87,7 +93,7 @@ fields:
     sage26_type: float32
     mimic_type: float32
     factor: 1
-    unit_check: "Same unit, Mpc/h, the catalogue value copied unconverted. SAGE26 copies halos[halonr].Pos into float Pos[3] [Mpc/h] (src/core_allvars.h:126; src/model_misc.c:108; src/core_build_model.c:257) and writes g->Pos[0] (src/io/save_gals_hdf5.c:886; src/io/save_gals_hdf5_fields.h:54-62, Mpc/h). Mimic Pos is vec3_float, Mpc/h, copy_from_tree_array and copy_direct_array (simulations/mini-millennium/halo_properties.yaml:82-90). Factor 1."
+    unit_check: "Same unit, Mpc/h, the catalogue value copied unconverted. SAGE26 copies halos[halonr].Pos into float Pos[3] [Mpc/h] (src/core_allvars.h:129; src/model_misc.c:95; src/core_build_model.c:259) and writes g->Pos[0] (src/io/save_gals_hdf5.c:939; src/io/save_gals_hdf5_fields.h:96-104, Mpc/h). Mimic Pos is vec3_float, Mpc/h, copy_from_tree_array and copy_direct_array (simulations/mini-millennium/halo_properties.yaml:82-90). Factor 1."
   Posy:
     kind: float
     mimic: Pos
@@ -96,7 +102,7 @@ fields:
     sage26_type: float32
     mimic_type: float32
     factor: 1
-    unit_check: "Same unit, Mpc/h, the catalogue value copied unconverted. SAGE26 copies halos[halonr].Pos into float Pos[3] [Mpc/h] (src/core_allvars.h:126; src/model_misc.c:108; src/core_build_model.c:257) and writes g->Pos[1] (src/io/save_gals_hdf5.c:887; src/io/save_gals_hdf5_fields.h:54-62, Mpc/h). Mimic Pos is vec3_float, Mpc/h, copy_from_tree_array and copy_direct_array (simulations/mini-millennium/halo_properties.yaml:82-90). Factor 1."
+    unit_check: "Same unit, Mpc/h, the catalogue value copied unconverted. SAGE26 copies halos[halonr].Pos into float Pos[3] [Mpc/h] (src/core_allvars.h:129; src/model_misc.c:95; src/core_build_model.c:259) and writes g->Pos[1] (src/io/save_gals_hdf5.c:940; src/io/save_gals_hdf5_fields.h:96-104, Mpc/h). Mimic Pos is vec3_float, Mpc/h, copy_from_tree_array and copy_direct_array (simulations/mini-millennium/halo_properties.yaml:82-90). Factor 1."
   Posz:
     kind: float
     mimic: Pos
@@ -105,7 +111,7 @@ fields:
     sage26_type: float32
     mimic_type: float32
     factor: 1
-    unit_check: "Same unit, Mpc/h, the catalogue value copied unconverted. SAGE26 copies halos[halonr].Pos into float Pos[3] [Mpc/h] (src/core_allvars.h:126; src/model_misc.c:108; src/core_build_model.c:257) and writes g->Pos[2] (src/io/save_gals_hdf5.c:888; src/io/save_gals_hdf5_fields.h:54-62, Mpc/h). Mimic Pos is vec3_float, Mpc/h, copy_from_tree_array and copy_direct_array (simulations/mini-millennium/halo_properties.yaml:82-90). Factor 1."
+    unit_check: "Same unit, Mpc/h, the catalogue value copied unconverted. SAGE26 copies halos[halonr].Pos into float Pos[3] [Mpc/h] (src/core_allvars.h:129; src/model_misc.c:95; src/core_build_model.c:259) and writes g->Pos[2] (src/io/save_gals_hdf5.c:941; src/io/save_gals_hdf5_fields.h:96-104, Mpc/h). Mimic Pos is vec3_float, Mpc/h, copy_from_tree_array and copy_direct_array (simulations/mini-millennium/halo_properties.yaml:82-90). Factor 1."
   Velx:
     kind: float
     mimic: Vel
@@ -114,7 +120,7 @@ fields:
     sage26_type: float32
     mimic_type: float32
     factor: 1
-    unit_check: "Same unit, km/s, the catalogue value copied unconverted. SAGE26 copies halos[halonr].Vel into float Vel[3] [km/s] (src/core_allvars.h:127; src/model_misc.c:109; src/core_build_model.c:258) and writes g->Vel[0] (src/io/save_gals_hdf5.c:890; src/io/save_gals_hdf5_fields.h:63-71, km/s). Mimic Vel is vec3_float, km/s, copy_from_tree_array and copy_direct_array (simulations/mini-millennium/halo_properties.yaml:92-100). Factor 1."
+    unit_check: "Same unit, km/s, the catalogue value copied unconverted. SAGE26 copies halos[halonr].Vel into float Vel[3] [km/s] (src/core_allvars.h:130; src/model_misc.c:96; src/core_build_model.c:260) and writes g->Vel[0] (src/io/save_gals_hdf5.c:943; src/io/save_gals_hdf5_fields.h:105-113, km/s). Mimic Vel is vec3_float, km/s, copy_from_tree_array and copy_direct_array (simulations/mini-millennium/halo_properties.yaml:92-100). Factor 1."
   Vely:
     kind: float
     mimic: Vel
@@ -123,7 +129,7 @@ fields:
     sage26_type: float32
     mimic_type: float32
     factor: 1
-    unit_check: "Same unit, km/s, the catalogue value copied unconverted. SAGE26 copies halos[halonr].Vel into float Vel[3] [km/s] (src/core_allvars.h:127; src/model_misc.c:109; src/core_build_model.c:258) and writes g->Vel[1] (src/io/save_gals_hdf5.c:891; src/io/save_gals_hdf5_fields.h:63-71, km/s). Mimic Vel is vec3_float, km/s, copy_from_tree_array and copy_direct_array (simulations/mini-millennium/halo_properties.yaml:92-100). Factor 1."
+    unit_check: "Same unit, km/s, the catalogue value copied unconverted. SAGE26 copies halos[halonr].Vel into float Vel[3] [km/s] (src/core_allvars.h:130; src/model_misc.c:96; src/core_build_model.c:260) and writes g->Vel[1] (src/io/save_gals_hdf5.c:944; src/io/save_gals_hdf5_fields.h:105-113, km/s). Mimic Vel is vec3_float, km/s, copy_from_tree_array and copy_direct_array (simulations/mini-millennium/halo_properties.yaml:92-100). Factor 1."
   Velz:
     kind: float
     mimic: Vel
@@ -132,7 +138,7 @@ fields:
     sage26_type: float32
     mimic_type: float32
     factor: 1
-    unit_check: "Same unit, km/s, the catalogue value copied unconverted. SAGE26 copies halos[halonr].Vel into float Vel[3] [km/s] (src/core_allvars.h:127; src/model_misc.c:109; src/core_build_model.c:258) and writes g->Vel[2] (src/io/save_gals_hdf5.c:892; src/io/save_gals_hdf5_fields.h:63-71, km/s). Mimic Vel is vec3_float, km/s, copy_from_tree_array and copy_direct_array (simulations/mini-millennium/halo_properties.yaml:92-100). Factor 1."
+    unit_check: "Same unit, km/s, the catalogue value copied unconverted. SAGE26 copies halos[halonr].Vel into float Vel[3] [km/s] (src/core_allvars.h:130; src/model_misc.c:96; src/core_build_model.c:260) and writes g->Vel[2] (src/io/save_gals_hdf5.c:945; src/io/save_gals_hdf5_fields.h:105-113, km/s). Mimic Vel is vec3_float, km/s, copy_from_tree_array and copy_direct_array (simulations/mini-millennium/halo_properties.yaml:92-100). Factor 1."
   Spinx:
     kind: float
     mimic: Spin
@@ -141,7 +147,7 @@ fields:
     sage26_type: float32
     mimic_type: float32
     factor: 1
-    unit_check: "Same quantity, the catalogue specific angular momentum copied unconverted. SAGE26 writes halos[g->HaloNr].Spin[0] (src/io/save_gals_hdf5.c:894) from the halo member float Spin[3] [Mpc/h km/s] (src/core_simulation.h:38); its field-list label 'Mpc * km/s' (src/io/save_gals_hdf5_fields.h:72-80) omits the h of the value it writes. Mimic Spin is vec3_float, Mpc/h km/s, copy_from_tree_array and copy_direct_array (simulations/mini-millennium/halo_properties.yaml:122-135). Factor 1."
+    unit_check: "Same quantity, the catalogue specific angular momentum copied unconverted. SAGE26 writes halos[g->HaloNr].Spin[0] (src/io/save_gals_hdf5.c:947) from the halo member float Spin[3] [Mpc/h km/s] (src/core_simulation.h:38); its field-list label 'Mpc * km/s' (src/io/save_gals_hdf5_fields.h:114-122) omits the h of the value it writes. Mimic Spin is vec3_float, Mpc/h km/s, copy_from_tree_array and copy_direct_array (simulations/mini-millennium/halo_properties.yaml:122-135). Factor 1."
   Spiny:
     kind: float
     mimic: Spin
@@ -150,7 +156,7 @@ fields:
     sage26_type: float32
     mimic_type: float32
     factor: 1
-    unit_check: "Same quantity, the catalogue specific angular momentum copied unconverted. SAGE26 writes halos[g->HaloNr].Spin[1] (src/io/save_gals_hdf5.c:895) from the halo member float Spin[3] [Mpc/h km/s] (src/core_simulation.h:38); its field-list label 'Mpc * km/s' (src/io/save_gals_hdf5_fields.h:72-80) omits the h of the value it writes. Mimic Spin is vec3_float, Mpc/h km/s, copy_from_tree_array and copy_direct_array (simulations/mini-millennium/halo_properties.yaml:122-135). Factor 1."
+    unit_check: "Same quantity, the catalogue specific angular momentum copied unconverted. SAGE26 writes halos[g->HaloNr].Spin[1] (src/io/save_gals_hdf5.c:948) from the halo member float Spin[3] [Mpc/h km/s] (src/core_simulation.h:38); its field-list label 'Mpc * km/s' (src/io/save_gals_hdf5_fields.h:114-122) omits the h of the value it writes. Mimic Spin is vec3_float, Mpc/h km/s, copy_from_tree_array and copy_direct_array (simulations/mini-millennium/halo_properties.yaml:122-135). Factor 1."
   Spinz:
     kind: float
     mimic: Spin
@@ -159,7 +165,7 @@ fields:
     sage26_type: float32
     mimic_type: float32
     factor: 1
-    unit_check: "Same quantity, the catalogue specific angular momentum copied unconverted. SAGE26 writes halos[g->HaloNr].Spin[2] (src/io/save_gals_hdf5.c:896) from the halo member float Spin[3] [Mpc/h km/s] (src/core_simulation.h:38); its field-list label 'Mpc * km/s' (src/io/save_gals_hdf5_fields.h:72-80) omits the h of the value it writes. Mimic Spin is vec3_float, Mpc/h km/s, copy_from_tree_array and copy_direct_array (simulations/mini-millennium/halo_properties.yaml:122-135). Factor 1."
+    unit_check: "Same quantity, the catalogue specific angular momentum copied unconverted. SAGE26 writes halos[g->HaloNr].Spin[2] (src/io/save_gals_hdf5.c:949) from the halo member float Spin[3] [Mpc/h km/s] (src/core_simulation.h:38); its field-list label 'Mpc * km/s' (src/io/save_gals_hdf5_fields.h:114-122) omits the h of the value it writes. Mimic Spin is vec3_float, Mpc/h km/s, copy_from_tree_array and copy_direct_array (simulations/mini-millennium/halo_properties.yaml:122-135). Factor 1."
   Len:
     kind: int
     mimic: Len
@@ -167,7 +173,7 @@ fields:
     sage26_type: int32
     mimic_type: int32
     factor: 1
-    unit_check: "Same unit, particles. SAGE26 sets g->Len = halos[halonr].Len (src/model_misc.c:112; src/core_build_model.c:261) and writes it unconverted (src/io/save_gals_hdf5.c:898; src/io/save_gals_hdf5_fields.h:81-83). Mimic core Len is particles, copy_from_tree and copy_direct (src/core/core_properties.yaml:116-124), from the catalogue Len (simulations/mini-millennium/halo_properties.yaml:52-56). Factor 1. Orphan Len differs by design (Mimic writes 0 for Type 2, src/core/core_properties.yaml:123-124), which is why Len is compared, not keyed (rule 4)."
+    unit_check: "Same unit, particles. SAGE26 sets g->Len = halos[halonr].Len (src/model_misc.c:99; src/core_build_model.c:263) and writes it unconverted (src/io/save_gals_hdf5.c:951; src/io/save_gals_hdf5_fields.h:123-125). Mimic core Len is particles, copy_from_tree and copy_direct (src/core/core_properties.yaml:116-124), from the catalogue Len (simulations/mini-millennium/halo_properties.yaml:52-56). Factor 1. Orphan Len differs by design (Mimic writes 0 for Type 2, src/core/core_properties.yaml:123-124), which is why Len is compared, not keyed (rule 4)."
   Mvir:
     kind: float
     mimic: Mvir
@@ -175,7 +181,7 @@ fields:
     sage26_type: float32
     mimic_type: float64
     factor: 1
-    unit_check: "Same unit, 1e10 Msun/h, the same definition. SAGE26 sets g->Mvir from get_virial_mass (src/model_misc.c:115; src/core_build_model.c:271), the catalogue Mvir for a FoF central with Mvir >= 0 and Len * PartMass otherwise (src/model_halo_properties.c:31-37), written unconverted (src/io/save_gals_hdf5.c:899; src/io/save_gals_hdf5_fields.h:84-86, 1.0e10 Msun/h). Mimic core Mvir is 1e10 Msun/h, copy_direct (src/core/core_properties.yaml:126-134), from get_virial_mass with the same rule (src/core/virial.c:47-54) on the catalogue M_Crit200 (simulations/mini-millennium/halo_properties.yaml:66-73). Factor 1."
+    unit_check: "Same unit, 1e10 Msun/h, the same definition. SAGE26 sets g->Mvir from get_virial_mass (src/model_misc.c:102; src/core_build_model.c:266), the catalogue Mvir for a FoF central with Mvir >= 0 and Len * PartMass otherwise (src/model_halo_properties.c:31-37), written unconverted (src/io/save_gals_hdf5.c:952; src/io/save_gals_hdf5_fields.h:126-128, 1.0e10 Msun/h). Mimic core Mvir is 1e10 Msun/h, copy_direct (src/core/core_properties.yaml:126-134), from get_virial_mass with the same rule (src/core/virial.c:47-54) on the catalogue M_Crit200 (simulations/mini-millennium/halo_properties.yaml:66-73). Factor 1."
   CentralMvir:
     kind: float
     mimic: CentralMvir
@@ -183,7 +189,7 @@ fields:
     sage26_type: float32
     mimic_type: float64
     factor: 1
-    unit_check: "Same unit, 1e10 Msun/h, the same definition. SAGE26 writes get_virial_mass(halos[g->HaloNr].FirstHaloInFOFgroup) (src/io/save_gals_hdf5.c:900; src/model_halo_properties.c:31-37; src/io/save_gals_hdf5_fields.h:87-89). Mimic core CentralMvir is 1e10 Msun/h, copy_direct (src/core/core_properties.yaml:151-160), set to get_virial_mass of the source halo's FirstHaloInFOFgroup (src/core/halo_evolution.c:93-97). Factor 1."
+    unit_check: "Same unit, 1e10 Msun/h, the same definition. SAGE26 writes get_virial_mass(halos[g->HaloNr].FirstHaloInFOFgroup) (src/io/save_gals_hdf5.c:953; src/model_halo_properties.c:31-37; src/io/save_gals_hdf5_fields.h:129-131). Mimic core CentralMvir is 1e10 Msun/h, copy_direct (src/core/core_properties.yaml:151-160), set to get_virial_mass of the source halo's FirstHaloInFOFgroup (src/core/halo_evolution.c:93-97). Factor 1."
   Rvir:
     kind: float
     mimic: Rvir
@@ -191,7 +197,7 @@ fields:
     sage26_type: float32
     mimic_type: float64
     factor: 1
-    unit_check: "Same unit, Mpc/h. SAGE26 writes get_virial_radius(g->HaloNr) (src/io/save_gals_hdf5.c:901; src/model_halo_properties.c:63-85; src/io/save_gals_hdf5_fields.h:90-92, Mpc/h), in code length. Mimic core Rvir is Mpc/h (src/core/core_properties.yaml:162-173), written through output_rvir_conditional (src/module_system/output_helpers.h:65-69), which is get_virial_radius (src/core/virial.c:105-112) for Type 0 and 1 and the preserved value for Type 2. Code units are equal on both sides: the reference's Header/Runtime attributes, written at SAGE26 src/io/save_gals_hdf5.c:1351-1353, are UnitLength_in_cm 3.08568e24, UnitMass_in_g 1.989e43 and UnitVelocity_in_cm_per_s 1e5, the reference_units of src/core/core_properties.yaml:10-30. Factor 1."
+    unit_check: "Same unit, Mpc/h. SAGE26 writes get_virial_radius(g->HaloNr) (src/io/save_gals_hdf5.c:954; src/model_halo_properties.c:63-85; src/io/save_gals_hdf5_fields.h:132-134, Mpc/h), in code length. Mimic core Rvir is Mpc/h (src/core/core_properties.yaml:162-173), written through output_rvir_conditional (src/module_system/output_helpers.h:65-69), which is get_virial_radius (src/core/virial.c:105-112) for Type 0 and 1 and the preserved value for Type 2. Code units are equal on both sides: the reference's Header/Runtime attributes, written at SAGE26 src/io/save_gals_hdf5.c:1616-1618, are UnitLength_in_cm 3.08568e24, UnitMass_in_g 1.989e43 and UnitVelocity_in_cm_per_s 1e5, the reference_units of src/core/core_properties.yaml:10-30. Factor 1."
   Vvir:
     kind: float
     mimic: Vvir
@@ -199,7 +205,7 @@ fields:
     sage26_type: float32
     mimic_type: float64
     factor: 1
-    unit_check: "Same unit, km/s. SAGE26 writes get_virial_velocity(g->HaloNr) (src/io/save_gals_hdf5.c:902; src/model_halo_properties.c:40-50, sqrt(G Mvir / Rvir); src/io/save_gals_hdf5_fields.h:93-95, km/s). Mimic core Vvir is km/s (src/core/core_properties.yaml:175-186), written through output_vvir_conditional (src/module_system/output_helpers.h:79-83), which is get_virial_velocity, sqrt(G Mvir / Rvir) (src/core/virial.c:72-82), for Type 0 and 1 and the preserved value for Type 2. Code units are equal on both sides: the reference's Header/Runtime attributes, written at SAGE26 src/io/save_gals_hdf5.c:1351-1353, are UnitLength_in_cm 3.08568e24, UnitMass_in_g 1.989e43 and UnitVelocity_in_cm_per_s 1e5, the reference_units of src/core/core_properties.yaml:10-30. Factor 1."
+    unit_check: "Same unit, km/s. SAGE26 writes get_virial_velocity(g->HaloNr) (src/io/save_gals_hdf5.c:955; src/model_halo_properties.c:40-50, sqrt(G Mvir / Rvir); src/io/save_gals_hdf5_fields.h:135-137, km/s). Mimic core Vvir is km/s (src/core/core_properties.yaml:175-186), written through output_vvir_conditional (src/module_system/output_helpers.h:79-83), which is get_virial_velocity, sqrt(G Mvir / Rvir) (src/core/virial.c:72-82), for Type 0 and 1 and the preserved value for Type 2. Code units are equal on both sides: the reference's Header/Runtime attributes, written at SAGE26 src/io/save_gals_hdf5.c:1616-1618, are UnitLength_in_cm 3.08568e24, UnitMass_in_g 1.989e43 and UnitVelocity_in_cm_per_s 1e5, the reference_units of src/core/core_properties.yaml:10-30. Factor 1."
   Vmax:
     kind: float
     mimic: Vmax
@@ -207,7 +213,7 @@ fields:
     sage26_type: float32
     mimic_type: float32
     factor: 1
-    unit_check: "Same unit, km/s, the catalogue value copied unconverted. SAGE26 sets g->Vmax = halos[halonr].Vmax (src/model_misc.c:113; src/core_build_model.c:262), float Vmax [km/s] (src/core_allvars.h:133), written unconverted (src/io/save_gals_hdf5.c:903; src/io/save_gals_hdf5_fields.h:96-98). Mimic Vmax is float km/s, copy_from_tree and copy_direct (simulations/mini-millennium/halo_properties.yaml:112-120). Factor 1."
+    unit_check: "Same unit, km/s, the catalogue value copied unconverted. SAGE26 sets g->Vmax = halos[halonr].Vmax (src/model_misc.c:100; src/core_build_model.c:264), float Vmax [km/s] (src/core_allvars.h:136), written unconverted (src/io/save_gals_hdf5.c:956; src/io/save_gals_hdf5_fields.h:138-140). Mimic Vmax is float km/s, copy_from_tree and copy_direct (simulations/mini-millennium/halo_properties.yaml:112-120). Factor 1."
   VelDisp:
     kind: float
     mimic: VelDisp
@@ -215,7 +221,7 @@ fields:
     sage26_type: float32
     mimic_type: float32
     factor: 1
-    unit_check: "Same unit, km/s, the catalogue value copied unconverted. SAGE26 writes halos[g->HaloNr].VelDisp (src/io/save_gals_hdf5.c:904), halo member float VelDisp [km/s] (src/core_simulation.h:36; src/io/save_gals_hdf5_fields.h:99-101). Mimic VelDisp is float km/s, copy_from_tree and copy_direct (simulations/mini-millennium/halo_properties.yaml:102-110). Factor 1."
+    unit_check: "Same unit, km/s, the catalogue value copied unconverted. SAGE26 writes halos[g->HaloNr].VelDisp (src/io/save_gals_hdf5.c:957), halo member float VelDisp [km/s] (src/core_simulation.h:36; src/io/save_gals_hdf5_fields.h:141-143). Mimic VelDisp is float km/s, copy_from_tree and copy_direct (simulations/mini-millennium/halo_properties.yaml:102-110). Factor 1."
   ColdGas:
     kind: float
     mimic: ColdGas
@@ -398,6 +404,20 @@ fields:
     sage26_type: float32
     mimic_type: float32
     factor: 1
+  RadioModeBHaccretionMass:
+    kind: float
+    mimic: RadioModeBHaccretionMass
+    source: model
+    sage26_type: float32
+    mimic_type: float32
+    factor: 1
+  RadioModeBHaccretionMassUncapped:
+    kind: float
+    mimic: RadioModeBHaccretionMassUncapped
+    source: model
+    sage26_type: float32
+    mimic_type: float32
+    factor: 1
   TimeOfLastMajorMerger:
     kind: float
     mimic: TimeOfLastMajorMerger
@@ -408,6 +428,13 @@ fields:
   TimeOfLastMinorMerger:
     kind: float
     mimic: TimeOfLastMinorMerger
+    source: model
+    sage26_type: float32
+    mimic_type: float32
+    factor: 1
+  TimeOfLastQuasarBurst:
+    kind: float
+    mimic: TimeOfLastQuasarBurst
     source: model
     sage26_type: float32
     mimic_type: float32
@@ -426,7 +453,7 @@ fields:
     sage26_type: float32
     mimic_type: float64
     factor: 1
-    unit_check: "Same unit, 1e10 Msun/h (a virial mass). SAGE26 writes g->infallMvir for Type != 0 and 0.0 for Type 0 (src/io/save_gals_hdf5.c:1005-1017), the member set from the previous Mvir at infall (src/core_build_model.c:307); the field-list label '1.0e10 Msun/yr' (src/io/save_gals_hdf5_fields.h:189-191) mislabels that mass. Mimic core infallMvir is 1e10 Msun/h (src/core/core_properties.yaml:192-203), written through output_infall_property_or_zero, the value for Type != 0 and 0.0 for Type 0 (src/module_system/output_helpers.h:53-55). Factor 1."
+    unit_check: "Same unit, 1e10 Msun/h (a virial mass). SAGE26 writes g->infallMvir for Type != 0 and 0.0 for Type 0 (src/io/save_gals_hdf5.c:1094-1105), the member set from the previous Mvir at infall (src/core_build_model.c:311); label 1.0e10 Msun/h (src/io/save_gals_hdf5_fields.h:240-242). Mimic core infallMvir is 1e10 Msun/h (src/core/core_properties.yaml:192-203), written through output_infall_property_or_zero, the value for Type != 0 and 0.0 for Type 0 (src/module_system/output_helpers.h:53-55). Factor 1."
   infallVvir:
     kind: float
     mimic: infallVvir
@@ -434,7 +461,7 @@ fields:
     sage26_type: float32
     mimic_type: float64
     factor: 1
-    unit_check: "Same unit, km/s. SAGE26 writes g->infallVvir for Type != 0 and 0.0 for Type 0 (src/io/save_gals_hdf5.c:1005-1017), set from the previous Vvir at infall (src/core_build_model.c:308; src/io/save_gals_hdf5_fields.h:192-194, km/s). Mimic core infallVvir is km/s (src/core/core_properties.yaml:205-216), written through output_infall_property_or_zero (src/module_system/output_helpers.h:53-55). Factor 1."
+    unit_check: "Same unit, km/s. SAGE26 writes g->infallVvir for Type != 0 and 0.0 for Type 0 (src/io/save_gals_hdf5.c:1094-1105), set from the previous Vvir at infall (src/core_build_model.c:312; src/io/save_gals_hdf5_fields.h:243-245, km/s). Mimic core infallVvir is km/s (src/core/core_properties.yaml:205-216), written through output_infall_property_or_zero (src/module_system/output_helpers.h:53-55). Factor 1."
   infallVmax:
     kind: float
     mimic: infallVmax
@@ -442,7 +469,7 @@ fields:
     sage26_type: float32
     mimic_type: float64
     factor: 1
-    unit_check: "Same unit, km/s. SAGE26 writes g->infallVmax for Type != 0 and 0.0 for Type 0 (src/io/save_gals_hdf5.c:1005-1017), set from the previous Vmax at infall (src/core_build_model.c:309), member float infallVmax [km/s] (src/core_allvars.h:200; src/io/save_gals_hdf5_fields.h:195-197). Mimic core infallVmax is km/s (src/core/core_properties.yaml:218-229), written through output_infall_property_or_zero (src/module_system/output_helpers.h:53-55). Factor 1."
+    unit_check: "Same unit, km/s. SAGE26 writes g->infallVmax for Type != 0 and 0.0 for Type 0 (src/io/save_gals_hdf5.c:1094-1105), set from the previous Vmax at infall (src/core_build_model.c:313), member float infallVmax [km/s] (src/core_allvars.h:223; src/io/save_gals_hdf5_fields.h:246-248). Mimic core infallVmax is km/s (src/core/core_properties.yaml:218-229), written through output_infall_property_or_zero (src/module_system/output_helpers.h:53-55). Factor 1."
   infallStellarMass:
     kind: float
     mimic: infallStellarMass
@@ -588,6 +615,38 @@ fields:
   CoolingRate:
     kind: float
     mimic: CoolingRate
+    source: model
+    sage26_type: float32
+    mimic_type: float32
+    factor: 1
+  SFHMassDisk:
+    kind: float
+    shape: history
+    mimic: SFHMassDisk
+    source: model
+    sage26_type: float32
+    mimic_type: float32
+    factor: 1
+  SFHMassBulge:
+    kind: float
+    shape: history
+    mimic: SFHMassBulge
+    source: model
+    sage26_type: float32
+    mimic_type: float32
+    factor: 1
+  MHMetalsDisk:
+    kind: float
+    shape: history
+    mimic: MHMetalsDisk
+    source: model
+    sage26_type: float32
+    mimic_type: float32
+    factor: 1
+  MHMetalsBulge:
+    kind: float
+    shape: history
+    mimic: MHMetalsBulge
     source: model
     sage26_type: float32
     mimic_type: float32

@@ -1,28 +1,37 @@
 #!/usr/bin/env python3
-"""Synthetic fixture controls S0-S6 for the T1 parity instrument.
+"""Synthetic fixture controls S0-S6, S8 and S10 for the T1 parity instrument.
 
 Writes a small SAGE26-layout reference and a Mimic-layout candidate built directly from
 the literal tables below, then one control directory per synthetic control (S0, S0e,
-S1a-S1g, S2a-S2b, S3a-S3c, S4a-S4b, S5a-S5c, S6), each holding its inputs and an
-``expect.json`` for ``run_control.py``. S7 (altered field maps run on S0's files) is
-built by ``alter_map.py``.
+S1a-S1g, S2a-S2b, S3a-S3c, S4a-S4b, S5a-S5c, S6, S8a-S8e, S10a-S10g with S10c2), each
+holding its inputs and an ``expect.json`` for ``run_control.py``. S7, S9 and S11 (an
+altered field map, an altered input or an altered comparator run beside S0's or S8a's
+files) are built by ``alter_map.py``.
 
 Independence from ``field_map.yaml``: this file never reads the map (it imports the
 comparator only for its ``T1_REFERENCE_SHA256``, which S0e passes). ``FIELDS`` pairs
 each SAGE26 dataset with its Mimic property, component, storage types and unit factor,
 written from SAGE26's writer field list (``src/io/save_gals_hdf5_fields.h``, the
-``GALAXY_OUTPUT_FIELDS(X)`` list that ``src/io/save_gals_hdf5.c`` expands, in the staged
-reference source) and from Mimic's metadata (``models/sage26/model_properties.yaml``,
+``GALAXY_OUTPUT_FIELDS(X)`` list that ``src/io/save_gals_hdf5.c`` expands, and the four
+history arrays that ``src/io/save_gals_hdf5.c:328-349`` writes after them, in the staged
+SAGE26 v1.0.1 source) and from Mimic's metadata (``models/sage26/model_properties.yaml``,
 ``src/core/core_properties.yaml``, ``simulations/mini-millennium/halo_properties.yaml``,
 as written in a ``sage26`` run's ``Galaxies`` table). Every factor is 1: each SAGE26
-unit in the field list equals the Mimic output unit of the paired property.
+unit in the field list equals the Mimic output unit of the paired property. A history
+array (``HISTORY`` in the table) is a float32 dataset of shape (n, L) in the reference
+and a float32 compound member of shape (L,) in the candidate, with L = 64, the
+reference's.
 
 Values: every float dataset f (its row in ``FIELDS``) holds, for galaxy i at snapshot
-s, ``float32((f + 1) * (1000 + i) * (1 + s / 128))``. Two different fields of the same
-galaxy differ by the ratio of their (f + 1), at least 1/81 relative, far outside the
-1e-6 tolerance, and so do the three components of ``Pos``, ``Vel`` and ``Spin``; a
-swapped field, a swapped component or a wrong factor in the field map therefore moves
-every affected pair outside tolerance. Each value is stored in the reference as the
+s, ``float32((f + 1) * (1000 + i) * (1 + s / 128))``. Element (i, k) of a history array
+f at snapshot s is 0 for k > s and ``float32((f + 1) * (1000 + i) * (1 + s / 128) *
+(1 + k / 64))`` otherwise, so at snapshot 16 each history has 17 non-empty bins (k = 0 to
+16) and 47 empty ones, and at snapshot 63 all 64 are non-empty. Two different fields of
+the same galaxy differ by the ratio of their (f + 1), at least 1/88 relative, far
+outside the 1e-6 tolerance, and so do the three components of ``Pos``, ``Vel`` and
+``Spin`` and the non-empty bins of two history arrays; a swapped field, a swapped
+component or a wrong factor in the field map therefore moves every affected pair (every
+non-empty element of a history array) outside tolerance. Each value is stored in the reference as the
 float32 nearest the formula evaluated in float64 (not every formula value is a float32),
 and the candidate is derived from that stored value, so
 the Mimic float32 and float64 properties hold it exactly and the unperturbed fixture is
@@ -48,6 +57,10 @@ PARTITIONS = 2
 
 
 FLOAT = None  # marks a float dataset: its values follow the formula in the docstring
+HISTORY = cl.HISTORY  # marks a history array: its values follow the formula in the docstring
+
+#: L, the history arrays' second dimension.
+L = cl.HISTORY_LENGTH
 
 
 def _i(_s):
@@ -56,8 +69,9 @@ def _i(_s):
 
 #: The pairing table: (SAGE26 dataset, SAGE26 storage type, Mimic property or None for
 #: an uncompared dataset, component, Mimic storage type, factor, integer value rule).
-#: SAGE26 order and types: save_gals_hdf5_fields.h lines 21-261 (int32_t and
-#: H5T_NATIVE_INT are int32, long long is int64, float is float32, double is float64).
+#: SAGE26 order and types: save_gals_hdf5_fields.h lines 62-314 (int32_t and
+#: H5T_NATIVE_INT are int32, long long is int64, float is float32, double is float64),
+#: then the four history arrays of save_gals_hdf5.c:328-349 (H5T_NATIVE_FLOAT, float32).
 FIELDS = (
     ("SnapNum", "int32", "SnapNum", None, "int32", 1, lambda s: np.full(N, s)),
     ("Type", "int32", "Type", None, "int32", 1, lambda s: _i(s) % 3),
@@ -128,8 +142,27 @@ FIELDS = (
         1,
         FLOAT,
     ),
+    (
+        "RadioModeBHaccretionMass",
+        "float32",
+        "RadioModeBHaccretionMass",
+        None,
+        "float32",
+        1,
+        FLOAT,
+    ),
+    (
+        "RadioModeBHaccretionMassUncapped",
+        "float32",
+        "RadioModeBHaccretionMassUncapped",
+        None,
+        "float32",
+        1,
+        FLOAT,
+    ),
     ("TimeOfLastMajorMerger", "float32", "TimeOfLastMajorMerger", None, "float32", 1, FLOAT),
     ("TimeOfLastMinorMerger", "float32", "TimeOfLastMinorMerger", None, "float32", 1, FLOAT),
+    ("TimeOfLastQuasarBurst", "float32", "TimeOfLastQuasarBurst", None, "float32", 1, FLOAT),
     ("OutflowRate", "float32", "SupernovaOutflowRate", None, "float32", 1, FLOAT),
     ("infallMvir", "float32", "infallMvir", None, "float64", 1, FLOAT),
     ("infallVvir", "float32", "infallVvir", None, "float64", 1, FLOAT),
@@ -156,14 +189,28 @@ FIELDS = (
     ("g_max", "float64", None, None, None, None, lambda s: np.zeros(N)),
     ("r_heat", "float32", "Rheat", None, "float32", 1, FLOAT),
     ("CoolingRate", "float32", "CoolingRate", None, "float32", 1, FLOAT),
+    ("SFHMassDisk", "float32", "SFHMassDisk", None, "float32", 1, HISTORY),
+    ("SFHMassBulge", "float32", "SFHMassBulge", None, "float32", 1, HISTORY),
+    ("MHMetalsDisk", "float32", "MHMetalsDisk", None, "float32", 1, HISTORY),
+    ("MHMetalsBulge", "float32", "MHMetalsBulge", None, "float32", 1, HISTORY),
 )
 
 ORDER = [row[0] for row in FIELDS]
 MAPPINGS = [
-    cl.Mapping(ds, "int" if st.startswith("int") else "float", st, mimic, comp, mt, factor)
-    for ds, st, mimic, comp, mt, factor, _ in FIELDS
+    cl.Mapping(
+        ds,
+        "int" if st.startswith("int") else "float",
+        st,
+        mimic,
+        comp,
+        mt,
+        factor,
+        shape=HISTORY if rule is HISTORY else None,
+    )
+    for ds, st, mimic, comp, mt, factor, rule in FIELDS
     if mimic is not None
 ]
+HISTORIES = [mp.ds for mp in MAPPINGS if mp.history]
 UNCOMPARED = [row[0] for row in FIELDS if row[2] is None]
 BY_DS = {mp.ds: mp for mp in MAPPINGS}
 MIMIC_DTYPE = cl.mimic_dtype(MAPPINGS)
@@ -174,9 +221,13 @@ def reference_snapshot(s):
     """The fixture's SAGE26-layout datasets at snapshot s, from the literal table."""
     data = {}
     galaxy = np.arange(N, dtype=np.float64)
+    bins = np.arange(L, dtype=np.float64)
     for f, (ds, st, _, _, _, _, rule) in enumerate(FIELDS):
         if rule is FLOAT:
             values = (f + 1) * (1000 + galaxy) * (1 + s / 128.0)
+        elif rule is HISTORY:
+            values = np.outer((f + 1) * (1000 + galaxy) * (1 + s / 128.0), 1 + bins / 64.0)
+            values[:, bins > s] = 0.0
         else:
             values = rule(s)
         data[ds] = np.asarray(values).astype(st)
@@ -236,7 +287,7 @@ def s0(fx):
     for s in cl.T1_SNAPSHOTS:
         for mp in MAPPINGS:
             key = "exact_equal" if mp.kind == "int" else "bit_identical"
-            facts.append({"path": path_prop(mp.ds, key, s), "equals": N})
+            facts.append({"path": path_prop(mp.ds, key, s), "equals": N * L if mp.history else N})
     group = {
         "label": "every mapped property 100%% bit-identical (%d mappings x 8 snapshots)"
         % len(MAPPINGS),
@@ -554,15 +605,179 @@ def s6(fx):
     )
 
 
+# ---------------------------------------------------------------------------
+# The history-array controls (the README's *History arrays* paragraph): S8a passes the
+# arrays as written; each S10 control perturbs one array at snapshot 63 or 16 and keeps
+# the other snapshots as written. Every count below is over the 1000 galaxies' L = 64
+# elements, 64,000 per array and snapshot.
+# ---------------------------------------------------------------------------
+
+#: The elements of one history array at one snapshot.
+ELEMENTS = N * L
+
+#: The snapshot at which a history control wants empty bins: 17 non-empty (k = 0 to 16).
+EARLY = 16
+
+
+def _history_facts(ds, snap, within, m_sig, within_sig, gates):
+    """The facts of one history array at one snapshot: its counts and its two gates."""
+    return [
+        fact("%s within" % ds, path_prop(ds, "within_tolerance", snap), within, ELEMENTS),
+        fact("%s significant elements" % ds, path_prop(ds, "M_sig", snap), m_sig),
+        fact(
+            "%s within over its significant elements" % ds,
+            path_prop(ds, "within_tolerance_sig", snap),
+            within_sig,
+            m_sig,
+        ),
+        fact(
+            "over_elements gate passed",
+            path_threshold("float:%s:over_elements" % ds, snap),
+            gates[0],
+        ),
+        fact(
+            "over_elements_sig gate passed",
+            path_threshold("float:%s:over_elements_sig" % ds, snap),
+            gates[1],
+        ),
+    ]
+
+
+def _scale_elements(cand, prop, rows, columns, factor):
+    """Multiply elements of a float32 history member by ``factor`` (in float64)."""
+    block = cand[prop][rows, columns].astype(np.float64) * factor
+    cand[prop][rows, columns] = block.astype(np.float32)
+
+
+def s8a(fx):
+    items = [
+        {"path": path_prop(ds, "bit_identical", s), "equals": ELEMENTS}
+        for s in cl.T1_SNAPSHOTS
+        for ds in HISTORIES
+    ]
+    group = {
+        "label": "every element of every history array bit-identical (%d arrays x 8 snapshots)"
+        % len(HISTORIES),
+        "items": items,
+    }
+    return ("history arrays: the arrays as written", "pass", [], [], [group])
+
+
+def s10a(fx):
+    cand = fx[SNAP][1]
+    _scale_elements(cand, "SFHMassDisk", slice(None), slice(0, 6), 1.01)
+    _scale_elements(cand, "SFHMassDisk", slice(0, 400), 6, 1.01)
+    return (
+        "history gates at exactly 90%: SFHMassDisk x 1.01 at 63 in bins 0-5 of every galaxy "
+        "and bin 6 of 400 (6,400 of 64,000 elements, all significant)",
+        "pass",
+        [],
+        _history_facts("SFHMassDisk", SNAP, 57600, ELEMENTS, 57600, (True, True)),
+    )
+
+
+def s10b(fx):
+    fx[EARLY][0]["MHMetalsDisk"][:] = 0.0
+    fx[EARLY][1]["MHMetalsDisk"][:] = 5e-11
+    return (
+        "history zero band: MHMetalsDisk reference 0 and candidate 5e-11 in every element at 16",
+        "pass",
+        [],
+        _history_facts("MHMetalsDisk", EARLY, ELEMENTS, 0, 0, (True, True)),
+    )
+
+
+def s10c(fx):
+    _scale_elements(fx[EARLY][1], "SFHMassDisk", slice(None), slice(15, 17), 1.01)
+    return (
+        "history wrong in a few non-empty bins: SFHMassDisk x 1.01 at 16 in bins 15 and 16 "
+        "(62/64 within, 15/17 significant within)",
+        "fail",
+        ["Snap 16: float:SFHMassDisk:over_elements_sig"],
+        _history_facts("SFHMassDisk", EARLY, 62000, 17000, 15000, (True, False)),
+    )
+
+
+def s10c2(fx):
+    _scale_elements(fx[EARLY][1], "SFHMassDisk", slice(None), 16, 1.01)
+    return (
+        "history wrong in one non-empty bin: SFHMassDisk x 1.01 at 16 in bin 16 "
+        "(63/64 within, 16/17 significant within)",
+        "pass",
+        [],
+        _history_facts("SFHMassDisk", EARLY, 63000, 17000, 16000, (True, True)),
+    )
+
+
+def s10d(fx):
+    fx[EARLY][1]["SFHMassBulge"][:, 17:21] = 2e-10
+    return (
+        "history filled where SAGE26 is empty: SFHMassBulge candidate 2e-10 at 16 in bins "
+        "17-20 (60/64 within, 17/21 significant within)",
+        "fail",
+        ["Snap 16: float:SFHMassBulge:over_elements_sig"],
+        _history_facts("SFHMassBulge", EARLY, 60000, 21000, 17000, (True, False)),
+    )
+
+
+def s10e(fx):
+    ref, cand, _ = fx[SNAP]
+    cand["SFHMassDisk"][:, :-1] = ref["SFHMassDisk"][:, 1:]
+    cand["SFHMassDisk"][:, -1] = 0.0
+    return (
+        "history shifted by one bin: SFHMassDisk candidate column k holds the reference's "
+        "column k + 1 at 63 (column 63 holds 0)",
+        "fail",
+        [
+            "Snap 63: float:SFHMassDisk:over_elements",
+            "Snap 63: float:SFHMassDisk:over_elements_sig",
+        ],
+        _history_facts("SFHMassDisk", SNAP, 0, ELEMENTS, 0, (False, False)),
+    )
+
+
+def s10f(fx):
+    for side in (0, 1):
+        fx[SNAP][side]["MHMetalsDisk"][:, 0:13] = np.nan
+    return (
+        "history non-finite: MHMetalsDisk NaN on both sides at 63 in bins 0-12 of every galaxy",
+        "pass",
+        [],
+        _history_facts("MHMetalsDisk", SNAP, ELEMENTS, ELEMENTS, ELEMENTS, (True, True)),
+    )
+
+
+def s10g(fx):
+    fx[EARLY][1]["MHMetalsDisk"][:] = np.nan
+    return (
+        "history non-finite: MHMetalsDisk NaN in every candidate element at 16",
+        "fail",
+        [
+            "Snap 16: float:MHMetalsDisk:over_elements",
+            "Snap 16: float:MHMetalsDisk:over_elements_sig",
+        ],
+        _history_facts("MHMetalsDisk", EARLY, 0, ELEMENTS, 0, (False, False)),
+    )
+
+
 #: The outliers CSV rows of a few controls, known from their construction: none for the
-#: fixture as written, and one per perturbed pair at snapshot 63 for S1b (101 StellarMass
+#: fixture as written, one per perturbed pair at snapshot 63 for S1b (101 StellarMass
 #: pairs scaled by 1 + 1e-3), S1d (6 Len values incremented) and S6 (6 MostBoundID values
-#: with the lowest bit flipped).
+#: with the lowest bit flipped), and one per perturbed element at snapshot 16 for S10c
+#: (bins 15 and 16 of 1000 galaxies' SFHMassDisk).
 OUTLIER_ROWS = {
     "S0": {},
     "S1b": {"Snap 63: StellarMass": 101},
     "S1d": {"Snap 63: Len": 6},
     "S6": {"Snap 63: SimulationHaloIndex": 6},
+    "S10c": {"Snap 16: SFHMassDisk": 2 * N},
+}
+
+#: The outliers CSV's ``index`` column for those rows, counted per value: empty for a
+#: scalar property (S1b), the bin k for a history array (S10c).
+OUTLIER_INDICES = {
+    "S1b": {"Snap 63: StellarMass": {"": 101}},
+    "S10c": {"Snap 16: SFHMassDisk": {"15": N, "16": N}},
 }
 
 CONTROLS = (
@@ -585,6 +800,78 @@ CONTROLS = (
     ("S5b", s5b),
     ("S5c", s5c),
     ("S6", s6),
+    ("S8a", s8a),
+    ("S10a", s10a),
+    ("S10b", s10b),
+    ("S10c", s10c),
+    ("S10c2", s10c2),
+    ("S10d", s10d),
+    ("S10e", s10e),
+    ("S10f", s10f),
+    ("S10g", s10g),
+)
+
+
+# ---------------------------------------------------------------------------
+# The history-array error controls (rule 3): each alters the fixture as written so that
+# the comparator must stop with ``error``, and returns (description, error message
+# fragment, write_reference options).
+# ---------------------------------------------------------------------------
+
+
+def _member_length(cand, prop, length):
+    """``cand`` with member ``prop`` stored with ``length`` elements (its first ones)."""
+    fields = [
+        (name, cand.dtype[name].base, (length,) if name == prop else cand.dtype[name].shape)
+        for name in cand.dtype.names
+    ]
+    out = np.zeros(cand.shape[0], dtype=fields)
+    for name in cand.dtype.names:
+        out[name] = cand[name][:, :length] if name == prop else cand[name]
+    return out
+
+
+def s8b(fx):
+    for s in cl.T1_SNAPSHOTS:
+        fx[s][1] = _member_length(fx[s][1], "SFHMassDisk", L - 1)
+    return (
+        "history length: the candidate's SFHMassDisk member of length L - 1 = 63",
+        "has 63 elements per galaxy, the reference's L is 64",
+        {},
+    )
+
+
+def s8c(fx):
+    return (
+        "history length: the reference's SFHMassDisk NumSnapshots attribute 63",
+        "NumSnapshots attribute 63, not L = 64",
+        {"num_snapshots": {"SFHMassDisk": L - 1}},
+    )
+
+
+def s8d(fx):
+    for s in cl.T1_SNAPSHOTS:
+        fx[s][0]["SFHMassDisk"] = fx[s][0]["SFHMassDisk"][:, 0].copy()
+    return (
+        "history shape: the reference's SFHMassDisk written one-dimensional (its bin 0)",
+        "the field map declares a history array, of shape (n, L) with L = 64",
+        {},
+    )
+
+
+def s8e(fx):
+    return (
+        "history length: a reference without Header/snapshot_redshifts",
+        "reference has no Header/snapshot_redshifts",
+        {"redshifts": False},
+    )
+
+
+ERROR_CONTROLS = (
+    ("S8b", s8b),
+    ("S8c", s8c),
+    ("S8d", s8d),
+    ("S8e", s8e),
 )
 
 
@@ -604,7 +891,9 @@ def build(out, comparator):
         cdir = os.path.join(out, name)
         os.makedirs(cdir)
         ref_path = os.path.join(cdir, "reference.hdf5")
-        cl.write_reference(ref_path, {s: fx[s][0] for s in cl.T1_SNAPSHOTS}, ORDER)
+        cl.write_reference(
+            ref_path, {s: fx[s][0] for s in cl.T1_SNAPSHOTS}, ORDER, history=HISTORIES
+        )
         cl.write_candidate(
             os.path.join(cdir, "candidate"), {s: fx[s][1] for s in cl.T1_SNAPSHOTS}, PARTITIONS
         )
@@ -621,6 +910,8 @@ def build(out, comparator):
         }
         if name in OUTLIER_ROWS:
             expect["outlier_rows"] = OUTLIER_ROWS[name]
+        if name in OUTLIER_INDICES:
+            expect["outlier_indices"] = OUTLIER_INDICES[name]
         doc = cl.expectation(
             name,
             description,
@@ -632,9 +923,37 @@ def build(out, comparator):
             expect=expect,
         )
         cl.write_expectation(cdir, doc)
-        print("built %-4s %s" % (name, description))
+        print("built %-5s %s" % (name, description))
         if name == "S0":
             build_s0e(out, comparator, ref_path, os.path.join(cdir, "candidate"))
+    for name, make in ERROR_CONTROLS:
+        build_error_control(out, comparator, name, make)
+
+
+def build_error_control(out, comparator, name, make):
+    """Build one rule 3 error control: the fixture as altered by ``make``."""
+    fx = base()
+    description, error_contains, ref_options = make(fx)
+    cdir = os.path.join(out, name)
+    os.makedirs(cdir)
+    ref_path = os.path.join(cdir, "reference.hdf5")
+    cl.write_reference(
+        ref_path, {s: fx[s][0] for s in cl.T1_SNAPSHOTS}, ORDER, history=HISTORIES, **ref_options
+    )
+    candidate = os.path.join(cdir, "candidate")
+    cl.write_candidate(candidate, {s: fx[s][1] for s in cl.T1_SNAPSHOTS}, PARTITIONS)
+    doc = cl.expectation(
+        name,
+        description,
+        comparator,
+        ref_path,
+        cl.sha256_file(ref_path),
+        candidate,
+        partitions=PARTITIONS,
+        expect={"verdict": "error", "exit": 2, "error_contains": error_contains},
+    )
+    cl.write_expectation(cdir, doc)
+    print("built %-5s %s" % (name, description))
 
 
 def build_s0e(out, comparator, ref_path, candidate):
@@ -655,7 +974,7 @@ def build_s0e(out, comparator, ref_path, candidate):
         },
     )
     cl.write_expectation(cdir, doc)
-    print("built S0e  S0's files with the T1 reference's digest")
+    print("built S0e   S0's files with the T1 reference's digest")
 
 
 def main(argv=None):

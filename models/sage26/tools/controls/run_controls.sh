@@ -5,14 +5,15 @@
 #   T1_REFERENCE=/path/to/model_0.hdf5 sh models/sage26/tools/controls/run_controls.sh
 #   sh models/sage26/tools/controls/run_controls.sh --synthetic
 #
-# Builds each control under a new directory output/instrument-controls/run-<UTC stamp>/
-# (nothing outside output/instrument-controls/ is written, and nothing is deleted), runs
+# Builds each control under a new directory $CONTROLS_OUT_BASE/run-<UTC stamp>/, where the
+# optional environment variable CONTROLS_OUT_BASE names the output base (default
+# output/instrument-controls; nothing outside it is written, and nothing is deleted), runs
 # compare_sage26.py on each with the mimic_venv Python, and prints each control's
 # expected and actual verdict, exit status and the facts its criterion names. With no
 # argument it runs every control, which needs the T1 reference (SAGE26's model_0.hdf5 in
 # its default configuration, not in the repository) named by the environment variable
 # T1_REFERENCE; its SHA-256 is printed before and after the run. With --synthetic it runs
-# only the 23 synthetic controls (S0-S7c), which need no reference.
+# only the 45 synthetic controls (S0-S11b), which need no reference.
 #
 # Exit status: 0 when every control meets its expectation and the reference digest is
 # unchanged; 1 when any control misses its expectation or the digest changed; 2 when the
@@ -27,13 +28,18 @@ INSTRUMENT=$(dirname "$HERE")
 COMPARATOR=$INSTRUMENT/compare_sage26.py
 PY=./mimic_venv/bin/python
 T1_REFERENCE=${T1_REFERENCE:-}
-# The comparator's T1_REFERENCE_SHA256, repeated here because this is shell; the Python
-# generators read it from compare_sage26.py itself.
+# The digest of the reference the reference-derived controls (G1 to B10c) were built for,
+# repeated here because this is shell; the Python generators read the comparator's
+# T1_REFERENCE_SHA256 from compare_sage26.py itself. This is still the SAGE26 11b1ae8
+# reference's digest, not the comparator's v1.0.1 T1_REFERENCE_SHA256, until the
+# reference-derived controls are rebuilt for the v1.0.1 reference.
 T1_SHA256=19977093c0497339b954cb4fc0417ff249fde0de794319c224a8b9ea9e001d18
-OUT_BASE=output/instrument-controls
+OUT_BASE=${CONTROLS_OUT_BASE:-output/instrument-controls}
 
 CONTROLS="S0 S0e S1a S1b S1c S1d S1e S1f S1g S2a S2b S3a S3b S3c S4a S4b S5a S5b S5c S6
-S7a S7b S7c G1 G1s63 B1 B2 B3 B4 G2 B5 B6 B7 B8a B8b B8c B9 B10a B10b B10c"
+S7a S7b S7c S8a S8b S8c S8d S8e S9a S9b S9c S9d S9e S9f S9g
+S10a S10b S10c S10c2 S10d S10e S10f S10g S11a S11b
+G1 G1s63 B1 B2 B3 B4 G2 B5 B6 B7 B8a B8b B8c B9 B10a B10b B10c"
 
 SYNTHETIC=0
 case "$#:${1:-}" in

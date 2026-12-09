@@ -20,6 +20,9 @@ Expectation keys (all under ``expect``):
 - ``groups``: ``{label, items: [{path, equals}]}``, printed as one line each.
 - ``outlier_rows``: ``{"Snap <N>: <dataset>": rows}``, the exact number of rows the
   outliers CSV holds for each snapshot and dataset; the CSV must hold no other row.
+- ``outlier_indices``: ``{"Snap <N>: <dataset>": {"<index>": rows}}``, for each snapshot
+  and dataset named, the exact number of the CSV's rows carrying each value of its
+  ``index`` column (empty for a scalar property, the bin k for a history array).
 - ``notes``: lines printed as they are.
 
 A ``path`` is a list of JSON keys; ``snap=<N>`` selects the snapshot table of snapshot N
@@ -120,6 +123,25 @@ class Checker:
             got == Counter(expected),
             "outliers CSV rows: expected %s, actual %s" % (dict(expected), dict(got)),
         )
+
+    def outlier_indices(self, path, expected):
+        """The CSV's ``index`` values, counted per named snapshot and dataset."""
+        try:
+            with open(path, newline="", encoding="utf-8") as fh:
+                rows = list(csv.DictReader(fh))
+        except OSError as exc:
+            self.line(False, "outliers CSV index column: cannot read %s (%s)" % (path, exc))
+            return
+        for key, want in expected.items():
+            got = Counter(
+                row.get("index", "<no index column>")
+                for row in rows
+                if "Snap %s: %s" % (row["snapshot"], row["property"]) == key
+            )
+            self.line(
+                got == Counter(want),
+                "outliers CSV index column, %s: expected %s, actual %s" % (key, want, dict(got)),
+            )
 
     def tables(self, doc, expected):
         tables = doc.get("snapshot_tables", [])
@@ -257,6 +279,8 @@ def run_control(control_dir):
         c.line(os.path.isfile(paths["outliers.csv"]), "outliers CSV written")
     if "outlier_rows" in expect:
         c.outlier_rows(paths["outliers.csv"], expect["outlier_rows"])
+    if "outlier_indices" in expect:
+        c.outlier_indices(paths["outliers.csv"], expect["outlier_indices"])
     for f in expect.get("facts", []):
         c.fact(doc, f)
     for g in expect.get("groups", []):

@@ -2,11 +2,13 @@
 """T1 parity instrument: compare a Mimic ``sage26`` run against SAGE26 galaxy by galaxy.
 
 The reference is one SAGE26 worker file (``model_0.hdf5``: groups ``Snap_<N>`` of
-one-dimensional datasets). The candidate is a Mimic HDF5 run directory holding K
-partition files ``<basename>_<NNN>.hdf5``, each with ``Snap<NNN>/Galaxies`` compound
-tables. Galaxies are matched one to one per snapshot by their position and type, every
-mapped property is compared under the rules stated in this directory's README.md, and
-the run ends with a numerical verdict:
+one-dimensional datasets and of the two-dimensional history arrays, galaxies by L, where L
+is the length of ``Header/snapshot_redshifts``). The candidate is a Mimic HDF5 run
+directory holding K partition files ``<basename>_<NNN>.hdf5``, each with
+``Snap<NNN>/Galaxies`` compound tables, in which a history array is a member of shape
+(L,). Galaxies are matched one to one per snapshot by their position and type, every
+mapped property (every element of a history array) is compared under the rules stated in
+this directory's README.md, and the run ends with a numerical verdict:
 
     pass   every threshold holds at every compared snapshot       exit status 0
     fail   at least one threshold does not hold                   exit status 1
@@ -45,8 +47,9 @@ else:
 # Constants fixed by the comparison rules
 # ---------------------------------------------------------------------------
 
-#: SHA-256 of the T1 reference worker file (rule 10).
-T1_REFERENCE_SHA256 = "19977093c0497339b954cb4fc0417ff249fde0de794319c224a8b9ea9e001d18"
+#: SHA-256 of the T1 reference worker file (rule 10): SAGE26 v1.0.1 (``d71022d``) in its
+#: default configuration on mini-Millennium.
+T1_REFERENCE_SHA256 = "b1d96f4518a42846e2b26331482fd8cd447678a174a37915b54aec8f6a0a728b"
 
 #: T1's eight snapshots, the default ``--snapshots`` (rule 10).
 T1_SNAPSHOTS = (63, 37, 32, 27, 23, 20, 18, 16)
@@ -60,7 +63,8 @@ ZERO_BAND = 1e-10
 #: Rule 8 thresholds, as exact rationals.
 COUNT_TOLERANCE = Fraction(1, 1000)  # |N_cand - N_ref| <= 0.001 N_ref
 MATCH_MINIMUM = Fraction(999, 1000)  # M >= 0.999 N_ref and M >= 0.999 N_cand
-FLOAT_GATE = Fraction(9, 10)  # >= 90% within tolerance, over M and over M_sig
+FLOAT_GATE = Fraction(9, 10)  # >= 90% within tolerance: over M and M_sig, or over a history
+#                               array's elements and its significant elements
 INT_GATE = Fraction(995, 1000)  # >= 99.5% exactly equal, over M
 
 #: The eight uncompared SAGE26 datasets (rule 7) and, where SAGE26's creation value is
@@ -79,6 +83,15 @@ CREATION_VALUES = {"mergeType": 0, "g_max": 0, "mergeIntoID": -1, "mergeIntoSnap
 
 #: The datasets the matching key and the snapshot check need (rules 3 and 4).
 KEY_POSITION_DATASETS = ("Posx", "Posy", "Posz")
+
+#: The field map's ``shape`` of a history array, the only shape it declares (rules 3 and 7).
+HISTORY = "history"
+
+#: The reference dataset whose length is L, a history array's second dimension (rule 3).
+SNAPSHOT_REDSHIFTS = "Header/snapshot_redshifts"
+
+#: The attribute of a reference history dataset that must equal L (rule 3).
+NUM_SNAPSHOTS_ATTRIBUTE = "NumSnapshots"
 
 EXIT_PASS, EXIT_FAIL, EXIT_ERROR = 0, 1, 2
 
@@ -113,6 +126,7 @@ _MAPPING_KEYS = {
     "unit_check",
     "factor_citation",
     "transform",
+    "shape",
 }
 _REQUIRED_MAPPING_KEYS = {"kind", "mimic", "source", "sage26_type", "mimic_type", "factor"}
 
@@ -194,7 +208,7 @@ def validate_field_map(raw):
 
     Each returned entry is a dict: ``{"uncompared": reason}`` or ``{"kind", "mimic",
     "component" (int or None), "source", "sage26_type", "mimic_type", "factor"
-    (float)}``.
+    (float), "transform" (str or None), "shape" ("history" or None)}``.
     """
     entries = {}
     for ds, e in raw.items():
@@ -254,6 +268,26 @@ def validate_field_map(raw):
             raise InstrumentError(
                 "field map %s: the only transform is abs, on an int property" % ds
             )
+        shape = e.get("shape")
+        if shape is not None:
+            if shape != HISTORY:
+                raise InstrumentError("field map %s: the only shape is %s" % (ds, HISTORY))
+            history_form = (
+                kind == "float"
+                and e["sage26_type"] == "float32"
+                and e["mimic_type"] == "float32"
+                and component is None
+                and transform is None
+                and e["source"] == "model"
+                and factor == 1.0
+            )
+            if not history_form:
+                # Rule 7: a history array is a float32 package property compared at factor 1.
+                raise InstrumentError(
+                    "field map %s: a history array takes kind float, sage26_type float32, "
+                    "mimic_type float32, source model and factor 1, and no component or "
+                    "transform (rule 7)" % ds
+                )
         entries[ds] = {
             "kind": kind,
             "mimic": e["mimic"],
@@ -263,6 +297,7 @@ def validate_field_map(raw):
             "mimic_type": e["mimic_type"],
             "factor": factor,
             "transform": transform,
+            "shape": shape,
         }
 
     uncompared = {ds for ds, e in entries.items() if "uncompared" in e}
@@ -352,14 +387,47 @@ def _signed_int64(values):
     return values.astype(np.int64)
 
 
+def history_length(ref):
+    """Rule 3: L, the length of the reference's ``Header/snapshot_redshifts``."""
+    if SNAPSHOT_REDSHIFTS not in ref:
+        raise InstrumentError(
+            "reference has no %s, whose length L is a history array's (rule 3)" % SNAPSHOT_REDSHIFTS
+        )
+    obj = ref[SNAPSHOT_REDSHIFTS]
+    if not isinstance(obj, h5py.Dataset) or obj.ndim != 1:
+        raise InstrumentError("reference %s is not a one-dimensional dataset" % SNAPSHOT_REDSHIFTS)
+    return int(obj.shape[0])
+
+
+def _check_num_snapshots(obj, where, length):
+    """Rule 3 and reading 11: a history dataset's ``NumSnapshots`` attribute equals L."""
+    if NUM_SNAPSHOTS_ATTRIBUTE not in obj.attrs:
+        raise InstrumentError(
+            "reference %s has no %s attribute (rule 3)" % (where, NUM_SNAPSHOTS_ATTRIBUTE)
+        )
+    value = np.asarray(obj.attrs[NUM_SNAPSHOTS_ATTRIBUTE])
+    if value.size != 1 or value.dtype.kind not in "iu" or int(value.reshape(-1)[0]) != length:
+        raise InstrumentError(
+            "reference %s has %s attribute %s, not L = %d (rule 3)"
+            % (where, NUM_SNAPSHOTS_ATTRIBUTE, value.tolist(), length)
+        )
+
+
 def read_reference_snapshot(ref, snap, fmap):
-    """Read and check ``Snap_<N>`` (rules 3, 7 and 9); return ``{dataset: array}``."""
+    """Read and check ``Snap_<N>`` (rules 3, 7 and 9); return ``{dataset: array}``.
+
+    A one-dimensional dataset is returned as an array of length n, a history array (a
+    mapping the field map declares ``shape: history``) as a float array of shape (n, L),
+    L being the length of the reference's ``Header/snapshot_redshifts``; every array is in
+    native byte order.
+    """
     group_name = "Snap_%d" % snap
     if group_name not in ref:
         raise InstrumentError("reference has no group %s" % group_name)
     group = ref[group_name]
     if not isinstance(group, h5py.Group):
         raise InstrumentError("reference %s is not a group" % group_name)
+    history_len = history_length(ref)
     names = list(group.keys())
     unmapped = sorted(set(names) - set(fmap))
     if unmapped:
@@ -375,9 +443,21 @@ def read_reference_snapshot(ref, snap, fmap):
     length = None
     for name in names:
         obj = group[name]
-        if not isinstance(obj, h5py.Dataset) or obj.ndim != 1:
+        where = "%s/%s" % (group_name, name)
+        if not isinstance(obj, h5py.Dataset):
+            raise InstrumentError("reference %s is not a dataset" % where)
+        e = fmap[name]
+        if e.get("shape") == HISTORY:
+            if obj.ndim != 2 or obj.shape[1] != history_len:
+                raise InstrumentError(
+                    "reference %s has shape %s; the field map declares a history array, "
+                    "of shape (n, L) with L = %d (rule 3)" % (where, obj.shape, history_len)
+                )
+            _check_num_snapshots(obj, where, history_len)
+        elif obj.ndim != 1:
             raise InstrumentError(
-                "reference %s/%s is not a one-dimensional dataset" % (group_name, name)
+                "reference %s has shape %s: it is not one-dimensional, and the field map does "
+                "not declare it a history array (rules 3 and 7)" % (where, obj.shape)
             )
         if length is None:
             length = obj.shape[0]
@@ -389,7 +469,6 @@ def read_reference_snapshot(ref, snap, fmap):
             raise InstrumentError(
                 "reference %s/%s has non-numeric type %s" % (group_name, name, obj.dtype)
             )
-        e = fmap[name]
         if "uncompared" not in e and not _type_matches(obj.dtype, e["sage26_type"]):
             raise InstrumentError(
                 "reference %s/%s is stored as %s, the field map declares %s"
@@ -404,7 +483,10 @@ def read_candidate_snapshot(handles, snap, fmap):
     """Read and check ``Snap<NNN>/Galaxies`` across all partitions (rules 2, 3 and 9).
 
     Returns ``{mimic_property: array}`` for every mapped Mimic property, concatenated
-    over the partitions in partition order (the row order carries no meaning).
+    over the partitions in partition order (the row order carries no meaning): of length
+    n for a scalar member, of shape (n, 3) for a vector, and for a history array (a
+    member of shape (L,)) a float array of shape (n, L). This reader does not know the
+    reference's L; ``compare_snapshot`` checks that the two sides' L agree (rule 3).
     """
     table_name = "Snap%03d/Galaxies" % snap
     layout = None
@@ -445,8 +527,12 @@ def read_candidate_snapshot(handles, snap, fmap):
                 "field-map property %s (for %s) absent from candidate %s" % (prop, ds, table_name)
             )
         sub = tables[0].dtype.fields[prop][0]
-        want_shape = (3,) if e["component"] is not None else ()
-        if sub.shape != want_shape or not _type_matches(sub.base, e["mimic_type"]):
+        if e.get("shape") == HISTORY:
+            shape_ok, want_shape = len(sub.shape) == 1, "(L,)"
+        else:
+            want = (3,) if e["component"] is not None else ()
+            shape_ok, want_shape = sub.shape == want, str(want)
+        if not shape_ok or not _type_matches(sub.base, e["mimic_type"]):
             raise InstrumentError(
                 "candidate %s field %s is stored as %s%s, the field map declares %s%s for %s"
                 % (table_name, prop, sub.base, sub.shape, e["mimic_type"], want_shape, ds)
@@ -534,6 +620,29 @@ def _stat(values):
     if values.size == 0:
         return None, None
     return float(np.median(values)), float(np.percentile(values, 99))
+
+
+def _difference_statistics(r, m):
+    """Rule 11 and reading 1: the ungated difference statistics of float64 arrays r and m.
+
+    Returns ``(relative_difference, abs_candidate_where_reference_zero)``, the two JSON
+    blocks, over every pair (or, for a history array, every element) of r and m.
+    """
+    with np.errstate(all="ignore"):
+        rel_set = np.isfinite(r) & (r != 0) & np.isfinite(m)
+        rel = np.abs(m[rel_set] - r[rel_set]) / np.abs(r[rel_set])
+        zero_set = (r == 0) & np.isfinite(m)
+        zero_abs = np.abs(m[zero_set])
+    rel_med, rel_p99 = _stat(rel)
+    zero_med, zero_p99 = _stat(zero_abs)
+    relative = {"pairs": int(rel_set.sum()), "median": rel_med, "p99": rel_p99}
+    zero = {
+        "pairs": int(zero_set.sum()),
+        "pairs_nonfinite_candidate": int(((r == 0) & ~np.isfinite(m)).sum()),
+        "median": zero_med,
+        "p99": zero_p99,
+    }
+    return relative, zero
 
 
 # ---------------------------------------------------------------------------
@@ -640,8 +749,79 @@ def _check_snapnum(values, snap, side):
         )
 
 
+def _check_history_lengths(snap, ref, cand, fmap):
+    """Rule 3: every history array's L is the same on the two sides."""
+    for ds, e in fmap.items():
+        if e.get("shape") != HISTORY:
+            continue
+        ref_len = int(ref[ds].shape[1])
+        cand_len = int(cand[e["mimic"]].shape[1])
+        if cand_len != ref_len:
+            raise InstrumentError(
+                "Snap %d: candidate %s (for %s) has %d elements per galaxy, the reference's "
+                "L is %d (rule 3)" % (snap, e["mimic"], ds, cand_len, ref_len)
+            )
+
+
+def _compare_history(ds, e, r_stored, m, m_unrounded, threshold):
+    """The *History arrays* paragraph: compare one history array element by element.
+
+    ``r_stored`` is the SAGE26 dataset at the M matched pairs, shape (M, L), as stored;
+    ``m`` and ``m_unrounded`` are the Mimic values of rule 6 at the same pairs. Records the
+    two element gates through ``threshold`` and returns ``(property, outlier_block)``,
+    where the outlier block lists every element outside tolerance, row by row and, within
+    a row, by index k.
+    """
+    r = r_stored.astype(np.float64)
+    within = within_tolerance(r, m)
+    sig = significant(r, m)
+    n_elements = int(within.size)
+    n_within = int(within.sum())
+    n_sig = int(sig.sum())
+    n_within_sig = int((within & sig).sum())
+    ok_elements = _at_least(n_within, n_elements, FLOAT_GATE)
+    ok_sig = n_sig == 0 or _at_least(n_within_sig, n_sig, FLOAT_GATE)
+    threshold("float:%s:over_elements" % ds, ok_elements, within=n_within, denominator=n_elements)
+    threshold("float:%s:over_elements_sig" % ds, ok_sig, within=n_within_sig, denominator=n_sig)
+    n_bits = int(bit_identical(r_stored, m, e["sage26_type"]).sum())
+    relative, zero = _difference_statistics(r, m)
+    prop = {
+        "kind": "float",
+        "shape": HISTORY,
+        "mimic": e["mimic"],
+        "length": int(r.shape[1]),
+        "elements": n_elements,
+        "within_tolerance": n_within,
+        "within_tolerance_fraction": _fraction(n_within, n_elements),
+        "M_sig": n_sig,
+        "within_tolerance_sig": n_within_sig,
+        "within_tolerance_sig_fraction": _fraction(n_within_sig, n_sig),
+        "bit_identical": n_bits,
+        "bit_identical_fraction": _fraction(n_bits, n_elements),
+        "relative_difference": relative,
+        "abs_candidate_where_reference_zero": zero,
+        "galaxies_within_tolerance": int(within.all(axis=1).sum()),
+        "outside_tolerance_by_index": [int(c) for c in (~within).sum(axis=0)],
+        "passed_over_elements": ok_elements,
+        "passed_over_elements_sig": ok_sig,
+        "passed": ok_elements and ok_sig,
+    }
+    if STORAGE_TYPES[e["mimic_type"]][1] > STORAGE_TYPES[e["sage26_type"]][1]:
+        n_unr = int(within_tolerance(r, m_unrounded).sum())
+        prop["within_tolerance_unrounded"] = n_unr
+        prop["within_tolerance_unrounded_fraction"] = _fraction(n_unr, n_elements)
+    rows, columns = np.nonzero(~within)
+    return prop, (rows, columns, r[rows, columns], m[rows, columns])
+
+
 def compare_snapshot(snap, ref, cand, fmap):
-    """Compare one snapshot (rules 3 to 8, 11); return ``(table, outlier_blocks)``."""
+    """Compare one snapshot (rules 3 to 8, 11 and the *History arrays* paragraph).
+
+    Returns ``(table, outlier_blocks)``; each outlier block is ``(dataset, kind,
+    reference rows, indices, r, m)``, with ``indices`` the history index k of each row, or
+    None for a scalar property.
+    """
+    _check_history_lengths(snap, ref, cand, fmap)
     n_ref = int(ref["SnapNum"].shape[0])
     sn = fmap["SnapNum"]
     cand_snapnum, _ = candidate_values(cand, sn)
@@ -691,6 +871,13 @@ def compare_snapshot(snap, ref, cand, fmap):
         r_stored = ref[ds][ri]
         m_all, m_unrounded_all = candidate_values(cand, e)
         m = m_all[ci]
+        if e.get("shape") == HISTORY:
+            properties[ds], (rows, columns, r_out, m_out) = _compare_history(
+                ds, e, r_stored, m, m_unrounded_all[ci], threshold
+            )
+            if rows.size:
+                outliers.append((ds, "float", ri[rows], columns, r_out, m_out))
+            continue
         if e["kind"] == "int":
             r = _signed_int64(r_stored)
             equal = r == m
@@ -719,13 +906,7 @@ def compare_snapshot(snap, ref, cand, fmap):
             threshold("float:%s:over_M" % ds, ok_m, within=n_within, denominator=m_pairs)
             threshold("float:%s:over_M_sig" % ds, ok_sig, within=n_within_sig, denominator=m_sig)
             n_bits = int(bit_identical(r_stored, m, e["sage26_type"]).sum())
-            with np.errstate(all="ignore"):
-                rel_set = np.isfinite(r) & (r != 0) & np.isfinite(m)
-                rel = np.abs(m[rel_set] - r[rel_set]) / np.abs(r[rel_set])
-                zero_set = (r == 0) & np.isfinite(m)
-                zero_abs = np.abs(m[zero_set])
-            rel_med, rel_p99 = _stat(rel)
-            zero_med, zero_p99 = _stat(zero_abs)
+            relative, zero = _difference_statistics(r, m)
             prop = {
                 "kind": "float",
                 "mimic": e["mimic"],
@@ -737,17 +918,8 @@ def compare_snapshot(snap, ref, cand, fmap):
                 "within_tolerance_sig_fraction": _fraction(n_within_sig, m_sig),
                 "bit_identical": n_bits,
                 "bit_identical_fraction": _fraction(n_bits, m_pairs),
-                "relative_difference": {
-                    "pairs": int(rel_set.sum()),
-                    "median": rel_med,
-                    "p99": rel_p99,
-                },
-                "abs_candidate_where_reference_zero": {
-                    "pairs": int(zero_set.sum()),
-                    "pairs_nonfinite_candidate": int(((r == 0) & ~np.isfinite(m)).sum()),
-                    "median": zero_med,
-                    "p99": zero_p99,
-                },
+                "relative_difference": relative,
+                "abs_candidate_where_reference_zero": zero,
                 "passed_over_M": ok_m,
                 "passed_over_M_sig": ok_sig,
                 "passed": ok_m and ok_sig,
@@ -759,7 +931,7 @@ def compare_snapshot(snap, ref, cand, fmap):
             properties[ds] = prop
             bad = np.nonzero(~within)[0]
         if bad.size:
-            outliers.append((ds, e["kind"], ri[bad], r[bad], m[bad]))
+            outliers.append((ds, e["kind"], ri[bad], None, r[bad], m[bad]))
 
     uncompared = {}
     for ds in UNCOMPARED_DATASETS:
@@ -831,7 +1003,7 @@ def _csv_number(value):
     return repr(value)
 
 
-#: The outliers CSV's columns (rule 11 and reading 2).
+#: The outliers CSV's columns (rule 11, reading 2 and the *History arrays* paragraph).
 OUTLIER_COLUMNS = (
     "snapshot",
     "Type",
@@ -840,6 +1012,7 @@ OUTLIER_COLUMNS = (
     "Posz",
     "SimulationHaloIndex",
     "property",
+    "index",
     "kind",
     "r",
     "m",
@@ -849,10 +1022,12 @@ OUTLIER_COLUMNS = (
 def write_outlier_rows(writer, snap, ref, block):
     """Rule 11 and reading 2: one row per matched pair and property outside tolerance.
 
-    Writes one snapshot's rows as soon as it is compared, so the run holds one snapshot's
-    reference and candidate arrays at a time, never the whole run's.
+    For a history array, one row per element outside tolerance, its index k in the
+    ``index`` column, which is empty for a scalar property. Writes one snapshot's rows as
+    soon as it is compared, so the run holds one snapshot's reference and candidate arrays
+    at a time, never the whole run's.
     """
-    for ds, kind, rows, r, m in block:
+    for ds, kind, rows, indices, r, m in block:
         typ = ref["Type"][rows]
         px, py, pz = (ref[d][rows] for d in KEY_POSITION_DATASETS)
         shi = ref["SimulationHaloIndex"][rows]
@@ -866,6 +1041,7 @@ def write_outlier_rows(writer, snap, ref, block):
                     _csv_number(pz[i]),
                     int(shi[i]),
                     ds,
+                    "" if indices is None else int(indices[i]),
                     kind,
                     _csv_number(r[i]),
                     _csv_number(m[i]),
@@ -931,9 +1107,9 @@ def build_parser():
         epilog=(
             "Exit status: 0 = pass (every threshold holds at every compared snapshot); "
             "1 = fail (at least one threshold does not hold); 2 = error (the instrument "
-            "cannot measure: wrong reference digest, incomplete candidate, type mismatch, "
-            "unmapped or absent field, snapshot mix-up, M = 0, unreadable file, or a usage "
-            "error). An error writes the JSON with the verdict, message and input "
+            "cannot measure: wrong reference digest, incomplete candidate, type or shape "
+            "mismatch (a history array's length included), unmapped or absent field, "
+            "snapshot mix-up, M = 0, unreadable file, or a usage error). An error writes the JSON with the verdict, message and input "
             "identities but no per-snapshot tables, and no outliers CSV. A pass whose "
             "inputs are not T1's (reference digest and all eight snapshots) prints "
             "'pass (not T1-eligible)'."
