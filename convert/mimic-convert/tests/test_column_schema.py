@@ -1222,7 +1222,11 @@ class PropertyGeneratorVocabularyTests(unittest.TestCase):
         cls.generator = generate_properties
 
     def test_declarable_types_are_exactly_the_generator_numeric_types(self):
-        self.assertEqual(set(cs.EXTRA_TYPES), set(self.generator.TYPE_MAP))
+        # The per-snapshot array types are excluded: a converter column is never an array.
+        generator_types = {
+            name for name, info in self.generator.TYPE_MAP.items() if not info.get("per_snapshot")
+        }
+        self.assertEqual(set(cs.EXTRA_TYPES), generator_types)
 
     def test_declared_widths_and_shapes_match_the_generator(self):
         for type_name, spec in cs.EXTRA_TYPES.items():

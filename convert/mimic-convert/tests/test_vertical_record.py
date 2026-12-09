@@ -88,7 +88,13 @@ class RecordLayoutTests(RecordTestCase):
     def test_every_generator_type_takes_its_c_size_and_alignment(self):
         import generate_properties
 
-        self.assertEqual(set(RECORD_TYPES), set(generate_properties.TYPE_MAP))
+        # The per-snapshot array types are excluded: a converter record has no array column.
+        generator_types = {
+            name
+            for name, info in generate_properties.TYPE_MAP.items()
+            if not info.get("per_snapshot")
+        }
+        self.assertEqual(set(RECORD_TYPES), generator_types)
         entries = [
             {"name": "a", "type": "int"},
             {"name": "b", "type": "double"},
