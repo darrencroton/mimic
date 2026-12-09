@@ -5,8 +5,8 @@
  * Seven SAGE26 switches select physics the package either always runs or does not run at all:
  *
  *   - ReionizationOn and DiskInstabilityOn accept only 1. The package switches the physics off by
- *     leaving its module out of the run file, so a 0 is refused with a message that names the
- *     module to remove.
+ *     removing its module and its keys from the run file, so a 0 is refused with a message that
+ *     names the module and the keys to remove.
  *   - SupernovaRecipeOn accepts only 1. Leaving sage26_calculate_supernova_feedback out switches
  *     off only the disk path's feedback, so a 0 is refused as unsupported.
  *   - KarpovModeOn, H2DepletionMode, DarkSAGEMode and DustySAGEMode accept only 0, SAGE26's
@@ -23,7 +23,7 @@
 #include "error.h"
 
 /**
- * @brief Refuse a switch whose physics is switched off by leaving its module out
+ * @brief Refuse a switch whose physics is switched off by removing its module and its keys
  *
  * @param module_name   The reading module, which the refusal names as the one to remove
  * @param parameter     The switch's name

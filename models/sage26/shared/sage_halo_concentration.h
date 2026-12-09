@@ -7,9 +7,9 @@
  * (Vmax / Vvir)^2 = A c / mu(c), mu(c) = ln(1 + c) - c / (1 + c), by a fixed 60-step bisection on
  * [1, 200], and get_halo_concentration for the two modes the package supports: ConcentrationOn 0
  * returns 0, and ConcentrationOn 3 inverts the galaxy's Vmax/Vvir (Type 0) or its infall-frozen
- * infallVmax/infallVvir (any other Type). Modes 1 (the Ishiyama et al. 2021 table) and 2
- * (Vmax/Vvir for every Type) are not supported and are refused by
- * mimic_sage_validate_concentration_on.
+ * infallVmax/infallVvir (any other Type). Modes 1 (the Ishiyama et al. 2021 table), 2
+ * (Vmax/Vvir for every Type) and 4 (DarkSage's concentration) are not supported and are refused
+ * by mimic_sage_validate_concentration_on.
  *
  * Each helper takes its inputs as arguments and reads no module state. The caller narrows each
  * core-owned double velocity to the float SAGE26 holds and passes the Type the galaxy had before

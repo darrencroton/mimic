@@ -12,7 +12,7 @@ module:
       - Mvir
       - HaloBaryonFraction
     parameters:
-      - ReionizationOn    # required: 1 (0 is switched off by leaving this module out)
+      - ReionizationOn    # required: 1 (to switch reionization off, remove this module with ReionizationOn, Reionization_z0 and Reionization_zr)
       - GlobalBaryonFraction
       - Reionization_z0   # required: finite, > -1, above Reionization_zr
       - Reionization_zr   # required: finite, > -1, below Reionization_z0
