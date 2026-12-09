@@ -120,9 +120,8 @@ int sage26_calculate_cooling_budget_process(struct ModuleContext *ctx, struct Ha
 
   struct Halo *halo = &halos[0];
 
-  // SAGE parity: cooling runs for every non-merged galaxy, Type 2 orphans
-  // included, before the merger pass. An orphan keeps its last Rvir and Vvir, and
-  // the outer guard needs only HotGas > 0 and Vvir > 0.
+  // SAGE parity: every non-merged galaxy cools, Type 2 orphans included; the outer guard needs
+  // only HotGas > 0 and Vvir > 0
   if (halo->galaxy == NULL) {
     return 0;
   }

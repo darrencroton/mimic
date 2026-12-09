@@ -260,9 +260,8 @@ int sage26_resolve_mergers_and_disruption_merge(struct ModuleContext *ctx, struc
     // SAGE parity: the target's bulge radius is synchronised after the addition and the burst
     (void)mimic_sage_get_bulge_radius(target, &sizes, NULL);
     if (major_merger) {
-      /* SAGE parity: the whole disk history moves to the bulge, after the event's burst has
-       * written the bulge bins; then the whole stellar mass becomes a merger bulge with the
-       * remnant radius, and the radii are synchronised; DiskScaleRadius is not zeroed */
+      /* SAGE parity: the whole disk history moves to the bulge after the event's burst;
+       * DiskScaleRadius is not zeroed */
       mimic_sage_move_disk_histories_to_bulge(target, 1.0);
       mimic_sage_make_bulge_from_burst(target);
       target->MergerBulgeRadius = (float)new_merger_radius;
@@ -281,9 +280,8 @@ int sage26_resolve_mergers_and_disruption_merge(struct ModuleContext *ctx, struc
       }
     }
   } else {
-    /* SAGE parity: with BulgeSizeOn 0 every get_bulge_radius of the transaction zeroes the
-     * radii, so the remnant radius SAGE26 forms before the addition never reaches the state and
-     * is not formed here */
+    /* SAGE parity: with BulgeSizeOn 0 the remnant radius SAGE26 forms never reaches the state,
+     * so it is not formed here */
     mimic_sage_reset_bulge_radii(target);
     if (major_merger) {
       // SAGE parity: the whole disk history moves to the bulge just before the merger bulge
@@ -430,8 +428,7 @@ int sage26_resolve_mergers_and_disruption_pass(struct ModuleContext *ctx, struct
     }
 
     /* SAGE parity: the event time Age[SnapNum] - (step + 0.5) * (deltaT / N) from the
-     * satellite's own interval, the expression the black-hole growth of a disk instability uses
-     * with its galaxy's (shared/sage_agn_physics.h) */
+     * satellite's own interval */
     const double event_time = mimic_sage_substep_event_time(ctx->time, deltaT, step, num_substeps);
     if (record != NULL) {
       record->event_time = event_time;

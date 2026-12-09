@@ -156,9 +156,8 @@ int sage26_quasar_mode_process(struct ModuleContext *ctx, struct Halo *halos, in
      * only merger events reach this module — no event_id check needed. */
     const double merger_ratio = event->value0;
 
-    /* SAGE parity: grow_black_hole on the merger target, its quasar wind included, for
-     * every merger, a ratio of 0 included, at the merger's event time; the target is the wind
-     * host, whose own Regime selects the wind's pair */
+    /* SAGE parity: grow_black_hole on the merger target, its wind included, for every merger,
+     * ratio 0 included, at the event time */
     (void)mimic_apply_black_hole_growth(event_halo, merger_ratio, merger_event_time,
                                         BLACK_HOLE_GROWTH_RATE, QUASAR_MODE_EFFICIENCY, ctx,
                                         SF_PRESCRIPTION, CGM_RECIPE_ON, NULL);
@@ -185,13 +184,8 @@ int sage26_quasar_mode_process(struct ModuleContext *ctx, struct Halo *halos, in
     return 0;
   }
 
-  /* SAGE parity: the instability's gas branch grows the black hole of the unstable galaxy
-   * itself, its quasar wind included, before the burst; sage26_disk_instability hands the
-   * fraction on through UnstableDiskGasFraction. The unstable galaxy is the wind host, whose own
-   * Regime selects the wind's pair. The trigger is never positive on an FFB row: SAGE26 runs no
-   * instability check after its FFB call, and sage26_disk_instability writes nothing on that
-   * row, which keeps the per-snapshot reset value 0. The merger channel above runs on an FFB
-   * target as on any other (SAGE26's merger routines do not read FFBRegime). */
+  /* SAGE parity: the instability's gas branch grows the unstable galaxy's own black hole, its
+   * wind included, before the burst */
   if (gal->UnstableDiskGasFraction > 0.0) {
     /* SAGE parity: the time is the substep's lookback time from the unstable galaxy's own
      * interval, as SAGE26's driver passes it to check_disk_instability */

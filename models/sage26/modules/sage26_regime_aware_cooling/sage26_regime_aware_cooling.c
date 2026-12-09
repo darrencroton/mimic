@@ -234,9 +234,8 @@ int sage26_regime_aware_cooling_run(struct Halo *halo, const struct MimicConfig 
   t->hot_returned = hot_cooling;
   t->cgm_returned = cgm_cooling;
 
-  // SAGE parity: the CGM mass is applied before the hot mass, the CGM mass capped to CGMgas and
-  // the hot mass to the HotGas the hot AGN left, each moved with its reservoir's metallicity,
-  // without the classic transfer's "move all metals on equality" branch
+  // SAGE parity: the CGM mass is applied before the hot mass, each capped and moved at its
+  // reservoir's metallicity, with no "move all metals on equality" branch
   if (cgm_cooling > 0.0) {
     t->cgm_apply = SAGE26_RAC_APPLY_UNCAPPED;
     t->cgm_reservoir = galaxy->CGMgas;

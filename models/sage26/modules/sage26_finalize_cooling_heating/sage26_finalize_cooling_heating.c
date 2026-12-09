@@ -42,9 +42,7 @@ static int has_merged(const struct Halo *halo) { return halo->Type == 3; }
  * @brief The output mdot rates from the raw float rates, as SAGE26's writer forms them
  *
  * SAGE parity: evaluated left to right in double from the widened float raw rate and narrowed to
- * the float output, as SAGE26's writer does, so the output fields declare no output_convert;
- * SEC_PER_YEAR (3.155e7) and SOLAR_MASS (1.989e33) equal SAGE26's. A rate never assigned is the
- * raw creation value 0, written as 0.
+ * float, as SAGE26's writer does
  */
 static void write_mdot_rates(struct GalaxyData *galaxy, const struct MimicConfig *params) {
   galaxy->mdot_cool = (float)(galaxy->mdot_cool_raw * params->UnitMass_in_g /

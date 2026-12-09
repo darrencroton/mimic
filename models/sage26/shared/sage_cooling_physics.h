@@ -363,9 +363,8 @@ static inline int mimic_sage_hot_cooling_budget(struct Halo *halo, const struct 
   const double lambda = get_metaldependent_cooling_rate(log10(temp), logZ);
   l->lambda = lambda;
 
-  // SAGE parity: the lambda <= 0 and rho_rcool <= 0 early returns skip the rest of the routine,
-  // so RcoolToRvir, Cooling and CoolingRate keep their previous values (with CGMrecipeOn 1 the
-  // regime-aware wrapper overwrites CoolingRate)
+  // SAGE parity: the lambda <= 0 and rho_rcool <= 0 early returns leave RcoolToRvir, Cooling and
+  // CoolingRate as they were
   if (lambda <= 0.0) {
     l->path = SAGE_COOLING_PATH_LAMBDA;
     return 0;
@@ -484,6 +483,7 @@ static inline double mimic_sage_cgm_cooling_budget(struct Halo *halo,
   l->cooling_precap = NAN;
   l->cap = MIMIC_SAGE_CAP_NOT_REACHED;
 
+  // SAGE parity: only CGMgas and Vvir are tested; SAGE26 has no positive Mvir or Rvir guard
   if (galaxy->CGMgas > 0.0 && vvir > 0.0) {
     l->entered = 1;
     const double temp = SAGE_TVIR_K_PER_SQKMS * vvir * vvir; // T_vir in Kelvin
@@ -638,12 +638,12 @@ static inline void mimic_sage_agn_accretion_compute(const struct Halo *halo, con
 struct MimicSageAgnLocals {
   int suppressed; /**< 1 when the radius suppression formula ran, 0 when zeroed */
   int saturated;  /**< 1 when the CGMrecipeOn 1 saturation zeroed it (Rheat >= 0.99 rcool) */
-  double coolingGas_suppressed; /**< after the suppression */
-  int reservoir_positive;       /**< HotGas was positive */
-  double accreted;              /**< agn_accretion_compute's AGNaccreted; 0 when not formed */
-  double heating;               /**< its AGNheating; 0 when not formed */
-  double uncapped;              /**< its accretion before the heating cap; 0 when not formed */
-  int ratchet_raised;           /**< 1 when the ratchet raised Rheat */
+  double cooling_gas_suppressed; /**< after the suppression */
+  int reservoir_positive;        /**< HotGas was positive */
+  double accreted;               /**< agn_accretion_compute's AGNaccreted; 0 when not formed */
+  double heating;                /**< its AGNheating; 0 when not formed */
+  double uncapped;               /**< its accretion before the heating cap; 0 when not formed */
+  int ratchet_raised;            /**< 1 when the ratchet raised Rheat */
 };
 
 /** @brief Whether SAGE26's heating-radius suppression applies */
@@ -703,7 +703,7 @@ mimic_sage_do_agn_heating_hot(struct Halo *halo, const struct MimicConfig *param
   } else {
     coolingGas = 0.0;
   }
-  l->coolingGas_suppressed = coolingGas;
+  l->cooling_gas_suppressed = coolingGas;
 
   l->reservoir_positive = (galaxy->HotGas > 0.0) ? 1 : 0;
   if (galaxy->HotGas > 0.0) {

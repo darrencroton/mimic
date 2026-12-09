@@ -20,9 +20,9 @@
  *   three bulge radii;
  * - mimic_sage_disrupt_satellite_to_ics(): disrupt_satellite_to_ICS.
  *
- * sage26_resolve_mergers_and_disruption composes the first seven into deal_with_galaxy_merger and
- * calls the last from its pass. The struct GALAXY members are float, so a sum of two members
- * rounds in float before any widening, as in SAGE26.
+ * sage26_resolve_mergers_and_disruption composes the other six of the first seven (all but the
+ * burst channel) into deal_with_galaxy_merger and calls the last from its pass. The struct GALAXY
+ * members are float, so a sum of two members rounds in float before any widening, as in SAGE26.
  *
  * Physics from SAGE26 (MIT; Copyright (c) 2019-2026 Semi-Analytic Galaxy Evolution (SAGE)); see
  * models/sage26/LICENSE-SAGE26.

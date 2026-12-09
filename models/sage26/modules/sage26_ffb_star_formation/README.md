@@ -5,7 +5,7 @@ Forms the stars of a feedback-free-burst (FFB) galaxy, `FFBRegime` 1 as set by `
 ## Physics
 
 1. `reff = StarFormingDiskFactor * DiskScaleRadius` and `tdyn = reff / Vvir` from the galaxy's own `Vvir`; `tdyn` is 0 unless `reff` and `Vvir` are both positive.
-2. `H2gas` is set to 0 and `H1gas` is the H I block of `shared/sage_hi_physics.h`.
+2. `H2gas` is set to 0 and `H1gas` is the H I block of `shared/sage_hi_physics.h`, formed from the whole cold hydrogen with the ionisation cut; `H2DepletionTime_Gyr` is not written. The `SFprescription 1` hydrogen clamp of the commits (step 6) still applies.
 3. `stars = EnhancedSFEfficiency * ColdGas / tdyn * dt`, capped at `ColdGas`; a NaN or infinite input, a zero `tdyn`, or a NaN, infinite or negative result gives 0.
 4. The disk history is sampled in the substep's bin (`shared/sage_sfr_history.h`).
 5. The FFB supernova budget (`shared/sage_ffb_feedback_physics.h`, with `EtaSNcode` and `EnergySNcode` formed from the required parameters `EnergySN` and `EtaSN`, each finite and positive), against the cold gas before the star-formation commit, applies the FIRE scaling from the galaxy's own `Vvir` and the redshift of the snapshot being evolved to, the capped loading (stored in `MassLoading`), the reheated mass `loading * stars`, the stars capped at the cold gas, and the energy-driven ejection from those stars and that reheated mass (Muratov et al. 2015; Hirschmann et al. 2016). Stars plus reheated mass are not balanced against the cold gas: the burst is feedback-free, so the reheated mass does not limit the stars.

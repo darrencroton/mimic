@@ -9,7 +9,7 @@ Both modes use the forming galaxy's own `Vvir`, also for satellites and orphans,
 - `FIREmodeOn 0`: `reheated = FeedbackReheatingEpsilon * stars` and `ejected = (FeedbackEjectionEfficiency * EtaSNcode * EnergySNcode / Vvir^2 - FeedbackReheatingEpsilon) * stars`.
 - `FIREmodeOn 1` (`shared/sage_fire_feedback_physics.h`): the scaling `(1 + z)^1.25 * (max(Vvir, 1) / 60)^beta`, with `beta` -3.2 below 60 km/s and -1.0 at and above, and `z` the redshift of the snapshot being evolved to, the module context's `snapshot_number` (zero scaling for a non-positive `Vvir` or a negative redshift). The reheating loading `FeedbackReheatingEpsilon * scaling` is capped at `2 * EtaSNcode * EnergySNcode / Vvir^2`, the whole supernova budget, stored in `MassLoading` on every call (also with no stars), and `reheated = loading * stars`. The ejection is energy-driven: with the coupling `min(FeedbackEjectionEfficiency * scaling, 2)`, `E_FB = coupling * 0.5 * stars * EtaSNcode * EnergySNcode` and `E_lift = 0.5 * reheated * Vvir^2`, `ejected = (E_FB - E_lift) / (0.5 * Vvir^2)` when `E_FB > E_lift`, else 0. The reheating can therefore consume all the coupled energy and leave nothing to eject.
 
-The 1 km/s floor applies to the scaling only. The reheated gas goes to the FoF central's reservoir, and the ejection is capped against it, in `sage26_apply_star_formation_supernova`.
+The 1 km/s floor applies to the scaling only. The reheated gas goes to the FoF central's reservoir, and the ejection is capped against it, in `sage26_apply_star_formation_supernova`. A feedback-free-burst row (`FFBRegime` 1, which occurs only with `EnhancedStarFormationOn` 1) gets no `MassLoading` and no transport field here; `sage26_ffb_star_formation` runs its own FFB feedback.
 
 ## Processing Contract
 

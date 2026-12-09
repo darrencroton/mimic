@@ -137,9 +137,8 @@ static int join_galaxy(struct Halo *halos, const int i, const int fof_central_id
 
   case 1:
     if (previous_type == 0) {
-      // SAGE parity: the infall values of a central becoming a satellite; the core writes
-      // infallMvir/Vvir/Vmax, the package these two. TimeOfInfall is the descendant halo's
-      // snapshot number as a float
+      // SAGE parity: a central becoming a satellite takes SAGE26's infall values; TimeOfInfall is
+      // the descendant halo's snapshot number as a float
       gal->infallStellarMassState = gal->StellarMass;
       gal->TimeOfInfallState = (float)ctx->snapshot_number;
     }

@@ -51,7 +51,7 @@
  * Reference: Croton et al. (2006, 2016) - SAGE model
  *
  * @author  Mimic Development Team
- * @date    2025-12-18 (Refactored for comprehensive physics validation)
+ * @date    2025-12-18
  */
 
 #include "../../../../tests/framework/test_framework.h"
@@ -616,9 +616,8 @@ int test_null_galaxy_pointer(void) {
 // FIREmodeOn TESTS (the FIRE scaling, capped loading and energy-based ejection)
 // ============================================================================
 
-/* SAGE parity: the high-velocity term is 1.0 / x, not libm pow(x, -1.0). This Vvir gives
- * x = (double)Vvir / 60 = 0x1.0000cp+0, where the two differ in the last bit; the expected bits
- * are those of 1.0 / x, SAGE26's value */
+/* SAGE parity: the high-velocity term is 1.0 / x, not pow(x, -1.0); this Vvir is where the two
+ * differ */
 #define FIRE_TEST_VVIR_DIVISION_SEPARATOR 0x1.e00168p+5f
 #define FIRE_TEST_V_TERM_DIVISION_BITS 0x3fefffe80011fff3ULL
 
@@ -878,6 +877,9 @@ int test_fire_helpers_independent_expectations(void) {
  * @test    test_fire_high_velocity_division
  * @brief   The high-velocity term is 1.0 / x as SAGE26 computes it, not libm pow(x, -1.0),
  *          which differs for this Vvir on some platforms
+ *
+ * FIRE_TEST_VVIR_DIVISION_SEPARATOR gives x = (double)Vvir / 60 = 0x1.0000cp+0, where the two
+ * differ in the last bit; FIRE_TEST_V_TERM_DIVISION_BITS are the bits of 1.0 / x, SAGE26's value.
  */
 int test_fire_high_velocity_division(void) {
   const float vvir = FIRE_TEST_VVIR_DIVISION_SEPARATOR;

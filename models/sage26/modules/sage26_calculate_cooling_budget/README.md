@@ -8,6 +8,8 @@ The isothermal cooling model of Croton et al. (2006), through `mimic_sage_hot_co
 
 The cooling functions are the Sutherland & Dopita (1993) collisional-ionisation-equilibrium tables at eight metallicities, primordial to super-solar, loaded from `CoolFunctions/` at `init()` (`cooling_tables.c`). `log10(T)` below 4.0 is raised to 4.0, above the last grid point (8.5) the rate extrapolates linearly along the final interval, and `log10(Z)` is clamped to the grid.
 
+Cooling runs before the merger pass, and a Type 2 orphan cools from the last `Rvir` and `Vvir` it kept.
+
 ## Processing Contract
 
 - Supported mode: `process_by_galaxy`

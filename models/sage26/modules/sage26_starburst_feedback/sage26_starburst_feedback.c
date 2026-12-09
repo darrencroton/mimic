@@ -244,9 +244,7 @@ int sage26_starburst_feedback_init(void) {
                 " sage26_quasar_mode not present as process_per_event)");
   }
 
-  /* SAGE parity: AGNrecipeOn 0 skips grow_black_hole in the post-minor-merger recheck,
-   * so the follow-up grows no black hole. A deliberate
-   * AGNrecipe 0 run with the quasar module present gets no warning. */
+  /* SAGE parity: AGNrecipeOn 0 skips grow_black_hole in the post-minor-merger recheck */
   POST_MERGER_QUASAR_FOLLOWUP_ENABLED =
       POST_MERGER_DISK_INSTABILITY_RECHECK_ENABLED && quasar_present && AGN_RECIPE_ON > 0;
 
@@ -371,9 +369,8 @@ int sage26_starburst_feedback_process(struct ModuleContext *ctx, struct Halo *ha
      * added, which the resolver carries with the event in MergerDiskDominated */
     const int burst_to_merger_bulge = mimic_sage_merger_burst_channel(
         event->value0, THRESHOLD_MAJOR_MERGER, gal->MergerDiskDominated);
-    /* SAGE parity: SAGE26's old_disk_radius is the target's DiskScaleRadius saved before
-     * add_galaxies_together; nothing since has written it (file comment), so the target's
-     * field is that value */
+    /* SAGE parity: old_disk_radius is the target's DiskScaleRadius saved before
+     * add_galaxies_together, which nothing since has written */
     const double old_disk_radius = gal->DiskScaleRadius;
     /* SAGE26's whole burst transaction, the post-minor-merger instability recheck before
      * the yield included */
@@ -442,9 +439,8 @@ int sage26_starburst_feedback_process(struct ModuleContext *ctx, struct Halo *ha
      * interval (halo->dT), like disk SF; the outflow is committed undivided.
      * The substep interval disk_dt
      * is the bulge history's denominator. */
-    /* SAGE parity: the instability's burst, mode 1 into the instability channel
-     * (burst_to_merger_bulge 0) with the galaxy's current DiskScaleRadius as its
-     * old_disk_radius, after sage26_quasar_mode's black-hole growth; no merger event time */
+    /* SAGE parity: the instability burst is mode 1 into the instability channel, with the current
+     * DiskScaleRadius, after the quasar module's growth */
     if (mimic_apply_collisional_starburst(gal->UnstableDiskGasFraction, halo, central_halo, 1, 0,
                                           (double)gal->DiskScaleRadius, halo->dT, sfr_bin, disk_dt,
                                           NAN, ctx, &params, NULL) != 0) {

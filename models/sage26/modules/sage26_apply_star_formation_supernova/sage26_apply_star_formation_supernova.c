@@ -174,10 +174,8 @@ int sage26_apply_star_formation_supernova_process(struct ModuleContext *ctx, str
     return 0;
   }
 
-  /* SAGE parity: SAGE26 hands an FFBRegime 1 row to starformation_ffb before its ordinary
-   * history sample and commits, so this module writes nothing on that row;
-   * sage26_ffb_star_formation samples and commits it. FFBRegime is 1 only with
-   * EnhancedStarFormationOn 1. */
+  /* SAGE parity: an FFBRegime 1 row goes to starformation_ffb before the history sample and
+   * commits, so this module writes nothing on it */
   if (halo->galaxy->FFBRegime == 1) {
     return 0;
   }
@@ -212,9 +210,8 @@ int sage26_apply_star_formation_supernova_process(struct ModuleContext *ctx, str
   double reheated_mass = gal->SupernovaReheatedMass;
   const double ejected_mass = gal->SupernovaEjectedMass;
 
-  /* SAGE parity: star formation and feedback are committed on every ordinary (non-FFB) call,
-   * also when no stars formed; a zero event still runs the clamps and caps, which can move a
-   * negative or -0.0 metal reservoir. */
+  /* SAGE parity: the commits run on every ordinary (non-FFB) call, zero stars included, so
+   * their clamps and caps still run */
 
   // ========================================================================
   // STAR FORMATION: Update gas and stars with recycling
@@ -224,9 +221,8 @@ int sage26_apply_star_formation_supernova_process(struct ModuleContext *ctx, str
   mimic_sage_update_from_star_formation(gal, stars, metallicity, RECYCLE_FRACTION, SF_PRESCRIPTION,
                                         NULL);
 
-  /* SAGE parity: the per-snapshot disk histories take the stars committed, with the metallicity
-   * from before the commit, in the bin of the snapshot being evolved to (never the row's stored
-   * SnapNum, which is still its progenitor's) */
+  /* SAGE parity: the disk histories take the committed stars, with the pre-commit metallicity,
+   * in the bin of the snapshot being evolved to */
   (void)mimic_sage_record_history_stars(gal, MIMIC_SAGE_HISTORY_DISK, ctx->snapshot_number, stars,
                                         metallicity, RECYCLE_FRACTION);
 

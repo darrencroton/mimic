@@ -110,9 +110,8 @@ int sage26_radio_mode_heating_process(struct ModuleContext *ctx, struct Halo *ha
 
   struct Halo *halo = &halos[0];
 
-  // SAGE parity: radio-mode heating suppresses a galaxy's own cooling with its
-  // own black hole for every non-merged galaxy, Type 2 orphans included: SAGE26
-  // calls do_AGN_heating from cooling_recipe_hot for every galaxy it cools.
+  // SAGE parity: radio-mode heating suppresses each non-merged galaxy's own cooling with its own
+  // black hole, Type 2 orphans included
   if (halo->galaxy == NULL) {
     return 0;
   }

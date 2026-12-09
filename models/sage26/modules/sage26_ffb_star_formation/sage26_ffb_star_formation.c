@@ -426,6 +426,10 @@ int sage26_ffb_star_formation_process(struct ModuleContext *ctx, struct Halo *ha
   struct Sage26FfbStarFormationTrace t;
   trace_init(&t);
 
+  // ========================================================================
+  // 1. The substep interval, the history bin and the redshift, checked before any write
+  // ========================================================================
+
   double dt = 0.0;
   const enum MimicObjectTimeStatus dt_status = mimic_object_substep_dt(halo, ctx, &dt);
   if (dt_status == MIMIC_OBJECT_TIME_SKIP_INITIAL) {
@@ -472,8 +476,7 @@ int sage26_ffb_star_formation_process(struct ModuleContext *ctx, struct Halo *ha
   // ========================================================================
 
   /* SAGE parity: FFB bypasses the BR06 law and leaves H2gas 0; the H I block then forms H1gas
-   * from the whole cold hydrogen with the ionisation cut. The prescription-1 hydrogen clamp of the
-   * commits below still applies. H2DepletionTime_Gyr is not written. */
+   * from the whole cold hydrogen */
   gal->H2gas = 0.0f;
   mimic_sage_calculate_h1gas(gal, ctx->params->Hubble_h);
 

@@ -4,7 +4,7 @@ Suppresses the hot-halo cooling mass with radio-mode AGN heating, following SAGE
 
 ## Physics
 
-The radio mode follows Croton et al. (2006, 2016). The module acts only with `AGNrecipe 2` and a positive cooling mass; otherwise it leaves every field unchanged.
+The radio mode follows Croton et al. (2006, 2016). SAGE26 calls `do_AGN_heating` from `cooling_recipe_hot` for every galaxy it cools, so each galaxy's cooling is suppressed by its own black hole. The module acts only with `AGNrecipe 2` and a positive cooling mass; otherwise it leaves every field unchanged.
 
 1. **Suppression.** With `Rheat < Rcool` the cooling mass becomes `(1 - Rheat / Rcool) * CoolingGas`; otherwise it is 0.
 2. **Accretion** (only with `HotGas > 0`). The Bondi-Hoyle rate `2.5 pi G (0.375 * 0.6 x) BlackHoleMass * RadioModeEfficiency` uses the cooling coefficient `x` carried in `CoolingX` from `sage26_calculate_cooling_budget`. It is capped at the Eddington rate, multiplied by the timestep, and capped at the hot gas. With `Vvir > 0` the heating mass is `(1.34e5 / Vvir)^2` times the accreted mass, capped at the suppressed cooling mass, which lowers the accreted mass to match.

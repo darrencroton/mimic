@@ -36,8 +36,8 @@ static double GLOBAL_BARYON_FRAC;
 
 /* The Reionization_z0 and Reionization_zr parameters; a0 and ar are derived from them in init(),
  * as SAGE26 does. */
-static double reionization_z0;
-static double reionization_zr;
+static double REIONIZATION_Z0;
+static double REIONIZATION_ZR;
 static double REIONIZATION_A0;
 static double REIONIZATION_AR;
 
@@ -141,9 +141,7 @@ static double do_reionization(const struct ModuleContext *ctx, const double Zcur
   const double xZ = omegaZ - 1.0;
   // Bryan & Norman (1998) overdensity criterion
   const double deltacritZ = 18.0 * M_PI * M_PI + BN98_DELTA_LIN * xZ - BN98_DELTA_QUAD * xZ * xZ;
-  /* SAGE parity: Hubble is H0 in code units with no factor of h, as SAGE26 sets
-   * it (run_params->Hubble = HUBBLE * UnitTime_in_s); using 100*h here would
-   * inflate Mchar by 1/h. */
+  /* SAGE parity: Hubble is H0 in code units with no factor of h, as SAGE26 sets it */
   const double HubbleZ = ctx->params->Hubble * sqrt(ctx->params->Omega * SAGE26_CUBE(1.0 + Zcurr) +
                                                     ctx->params->OmegaLambda);
 
@@ -172,13 +170,13 @@ int sage26_reionization_init(void) {
   LOAD_AND_VALIDATE_RANGE_EXCLUSIVE("GlobalBaryonFraction", GLOBAL_BARYON_FRAC, 0.0, 1.0,
                                     "cosmic baryon fraction must be physical");
 
-  LOAD_PARAM_DOUBLE("Reionization_z0", reionization_z0);
-  LOAD_PARAM_DOUBLE("Reionization_zr", reionization_zr);
-  if (sage26_validate_reionization_redshifts(reionization_z0, reionization_zr) != 0) {
+  LOAD_PARAM_DOUBLE("Reionization_z0", REIONIZATION_Z0);
+  LOAD_PARAM_DOUBLE("Reionization_zr", REIONIZATION_ZR);
+  if (sage26_validate_reionization_redshifts(REIONIZATION_Z0, REIONIZATION_ZR) != 0) {
     return -1;
   }
-  REIONIZATION_A0 = 1.0 / (1.0 + reionization_z0);
-  REIONIZATION_AR = 1.0 / (1.0 + reionization_zr);
+  REIONIZATION_A0 = 1.0 / (1.0 + REIONIZATION_Z0);
+  REIONIZATION_AR = 1.0 / (1.0 + REIONIZATION_ZR);
 
   /* Ordering: reionization writes HaloBaryonFraction, so it must run before any same-phase
      consumer. sage26_prepare_infall_budget is the pre_timestep consumer; later-phase consumers
@@ -194,7 +192,7 @@ int sage26_reionization_init(void) {
 
   VERBOSE_LOG("SAGE reionization module initialized");
   VERBOSE_LOG("  GlobalBaryonFraction = %.4f", GLOBAL_BARYON_FRAC);
-  VERBOSE_LOG("  Reionization_z0 = %g, Reionization_zr = %g", reionization_z0, reionization_zr);
+  VERBOSE_LOG("  Reionization_z0 = %g, Reionization_zr = %g", REIONIZATION_Z0, REIONIZATION_ZR);
   VERBOSE_LOG("  Physics: HaloBaryonFraction = GlobalBaryonFraction * f_reion(Mvir, z)");
 
   return 0;

@@ -123,10 +123,8 @@ int sage26_disk_instability_process(struct ModuleContext *ctx, struct Halo *halo
   if (gal == NULL) {
     return 0;
   }
-  /* SAGE parity: SAGE26's starformation_ffb returns with no disk-instability check, so this
-   * module writes nothing on an FFBRegime 1 row; UnstableDiskGasFraction keeps its per-snapshot
-   * reset value 0, so the quasar and burst entries do not act on it. The post-merger recheck
-   * inside the burst transaction runs on an FFB target too. */
+  /* SAGE parity: SAGE26's starformation_ffb runs no instability check, so this module writes
+   * nothing on an FFBRegime 1 row */
   if (gal->FFBRegime == 1) {
     return 0;
   }
