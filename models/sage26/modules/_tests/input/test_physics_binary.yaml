@@ -7,7 +7,8 @@
 # committed galaxy-physics baseline can catch drift in sage26 output.
 #
 # Used by: models/sage26/modules/_tests/test_scientific_sage26_physics_baseline.py
-# That test asserts that this file's SubSteps and modules block (every phase,
+# That test asserts that this file's timestep keys (SubSteps, TimestepScheme,
+# MinDynamicSubsteps and MaxDynamicSubsteps) and modules block (every phase,
 # module, processing mode, parameter and value, in order) equal the package's
 # vertical run file, models/sage26/input/sage26_mini-millennium.yaml. Only the
 # simulation and output sections and the comments may differ, so a deliberate
@@ -37,6 +38,9 @@ output:
   snapshot_list: [63, 16]             # z=0, and snapshot 16 (z=7.27), the one among five of the package run file's eight output snapshots (16, 18, 20, 23 and 27) holding the most FFBRegime 1 rows on these trees
 
 SubSteps: 10
+TimestepScheme: dynamic  # SAGE26 v1.0.1's adaptive substep rule as Mimic's dynamic scheme: each
+MinDynamicSubsteps: 10   # FoF group runs N = min(Max, max(Min, ceil(SubSteps dT / t_dyn))), so
+MaxDynamicSubsteps: 30   # the package runs SAGE26's rule rather than a fixed SubSteps per interval
 
 modules:
 

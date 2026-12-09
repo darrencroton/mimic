@@ -27,6 +27,9 @@ output:
   snapshot_list: [6, 5, 4, 2]                       # the final two snapshots and two before them
 
 SubSteps: 10
+TimestepScheme: dynamic  # SAGE26 v1.0.1's adaptive substep rule as Mimic's dynamic scheme: each
+MinDynamicSubsteps: 10   # FoF group runs N = min(Max, max(Min, ceil(SubSteps dT / t_dyn))), so
+MaxDynamicSubsteps: 30   # the package runs SAGE26's rule rather than a fixed SubSteps per interval
 
 modules:
 

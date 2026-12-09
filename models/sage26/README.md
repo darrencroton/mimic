@@ -39,11 +39,11 @@ The package does not implement SAGE26's other options. Each value below is refus
 
 A parameter that only one of these refused modes reads (`H2DiskAreaOption`, `ConcentrationScatter`, `DustSNIIYields`, `DustSNIaYields`, `DustBinaryFraction`, `DustGrowthMaxDtoZ`) is not a package parameter: a run file that carries one is refused, naming the key, as is any key no configured module reads.
 
-SAGE26's adaptive substep count has no package parameter: see [Notes on Behaviour](#notes-on-behaviour).
+SAGE26's adaptive substep count is set by the run files' timestep keys, not by a package parameter: see [Notes on Behaviour](#notes-on-behaviour).
 
 ## Agreement with SAGE26
 
-Measured on mini-Millennium against SAGE26 in its default configuration on the same trees, under the vertical driver with [`input/sage26_mini-millennium.yaml`](input/sage26_mini-millennium.yaml) (at Mimic commit `d0f51d62`):
+Measured on mini-Millennium against SAGE26 in its default configuration on the same trees, under the vertical driver with [`input/sage26_mini-millennium.yaml`](input/sage26_mini-millennium.yaml) (at Mimic commit `d0f51d62`, when that file carried Mimic's fixed scheme, `SubSteps: 10`; these measurements have not been repeated under the dynamic scheme the run files now carry):
 
 - With Mimic's core and the package's random draws aligned to SAGE26's in a throwaway build (Mimic's core given SAGE26's per-halo substep count, float halo state, inheritance resets, written halo values and particle-mass constant, and SAGE26's random draws replayed), the package reproduces SAGE26 bit for bit in every compared property, 67 float and 6 integer, for every galaxy (36,534 at z = 0) at all 56 snapshots from 8 to 63.
 - On Mimic's own core, as shipped, the two agree at the population level: at z = 0 the stellar-mass, hot-gas, CGM and intracluster-star totals differ by 0.45%, 0.37%, 1.75% and 1.51%, and 23 of 102 mass-function bins (stellar, cold-gas and black-hole; 0.25 dex, holding at least 20 galaxies) by more than 1%. The difference comes mainly through the realisation of the CGM-regime draw, which is keyed per galaxy here (see [Notes on Behaviour](#notes-on-behaviour)) so that no galaxy's regime is SAGE26's realisation: the four totals (judged beyond 0.2%) and the 102 bins (beyond 1%) make 106 readings, of which 27 lie beyond on Mimic's own core, against 25 with the core aligned and only the random draws left unaligned, and 8 to 31 when SAGE26 itself is run with a changed random stream.
@@ -54,7 +54,7 @@ Other simulations, compilers and platforms are not measured against SAGE26.
 ## Notes on Behaviour
 
 - **Random draws.** Each galaxy carries two uniform deviates fixed when it is created, `RegimeDraw` for the CGM/hot classification and `FFBDraw` for the feedback-free-burst classification. Each is SAGE26's `halo_uniform`, a SplitMix64 hash of the creating halo's `MostBoundID`, its snapshot and a stream number ([`shared/sage_regime_draws.h`](shared/sage_regime_draws.h)), set by the classifier the first time it sees the galaxy and carried unchanged for life. A draw is a pure function of that halo's data, so both drivers, any MPI layout and any traversal order classify a galaxy alike; the package consumes no global random stream.
-- **Substeps.** The run files use Mimic's fixed scheme, `SubSteps: 10`; SAGE26 adapts its substep count per halo between 10 and 30.
+- **Substeps.** The run files carry SAGE26 v1.0.1's adaptive rule as Mimic's dynamic scheme: `TimestepScheme: dynamic` with `SubSteps: 10`, `MinDynamicSubsteps: 10` and `MaxDynamicSubsteps: 30` gives each FoF group N = min(30, max(10, ceil(10 dT / t_dyn))) substeps over a snapshot interval dT, with t_dyn = `Rvir` / `Vvir` of the group's halo as Mimic's core computes it. A run file without `TimestepScheme` runs Mimic's fixed scheme, exactly `SubSteps` substeps per interval.
 - **Precision.** Eight core properties that SAGE26 holds and writes as float (`dT`, `Mvir`, `CentralMvir`, `Rvir`, `Vvir`, `infallMvir`, `infallVvir` and `infallVmax`) are double in Mimic's core and written as float64. The package's own reservoirs are float, as SAGE26's.
 - **Undefined reads are refused.** The redshift of the snapshot being evolved to is read from the run's redshift table, `ZZ[snapshot_number]`; the package refuses a snapshot outside the table with an error naming it, a defensive bounds check.
 - **Parameters have no defaults.** Every parameter is required except `MergerTimeFactor` (default 2.0), `KarpovModeOn` and `H2DepletionMode` (default 0, SAGE26's defaults). Values SAGE26 accepts but the package does not implement are refused at initialisation (the table under [Scientific Scope](#scientific-scope)).
@@ -63,7 +63,7 @@ Other simulations, compilers and platforms are not measured against SAGE26.
 ## Package Contents
 
 - `model_properties.yaml`: the package's galaxy property metadata: reservoirs, transport properties, SAGE26's diagnostics and outputs. Edit it when the galaxy state changes, then run `make MODEL=sage26 SIMULATION=<name> generate`.
-- `input/`: a run file for every supported simulation package, under both drivers: mini-Millennium, full Millennium, micro-Uchuu (L-Halo binary, HDF5 forests and ASCII trees), mini-Uchuu, full Uchuu and Shin-Uchuu. Every file configures the same pipeline and parameters.
+- `input/`: a run file for every supported simulation package, under both drivers: mini-Millennium, full Millennium, micro-Uchuu (L-Halo binary, HDF5 forests and ASCII trees), mini-Uchuu, full Uchuu and Shin-Uchuu. Every file configures the same pipeline and parameters. The integration test [`modules/_tests/test_integration_sage26_run_file_consistency.py`](modules/_tests/test_integration_sage26_run_file_consistency.py) holds each file, and the distributed identity gate's `forest_blocks_sage26.yaml`, to the same modules block, model parameters and timestep keys as the mini-Millennium run file of its driver.
 - `modules/`: the 26 runtime modules. Each has its own directory with C source, `module_info.yaml`, README and `_tests/` with its unit and integration tests.
 - `modules/_tests/`: the package's shared tests (processing-mode and dependency contracts, the central parameter-refusal and placement tables, mixed-interval timesteps), the shared test fixture header, and the full-physics baseline input with its committed reference output.
 - `shared/`: model-local helper headers (SAGE26's physics kernels, the regime draws, constants), described in [`shared/README.md`](shared/README.md), with their unit tests in `shared/_tests/`. They are not framework APIs.
@@ -92,7 +92,7 @@ Modules refuse a missing or misplaced partner at initialisation, naming it (each
 - `sage26_finalize_cooling_heating`, `sage26_finalize_sfr_histories` and `sage26_record_transition_state` must each appear once, in `post_timestep`, the recorder last; `sage26_finalize_sfr_histories` and `sage26_resolve_mergers_and_disruption` need `sage26_initialise_merger_clock` in `pre_timestep`, and a resolver configured in `pre_timestep` must follow it.
 - The merger-event consumers `sage26_quasar_mode` and `sage26_starburst_feedback` need `sage26_resolve_mergers_and_disruption` in their substep phase, the quasar consumer first.
 
-`SubSteps: 10` with no `TimestepScheme` is Mimic's fixed scheme, exactly 10 substeps per snapshot interval (see [Notes on Behaviour](#notes-on-behaviour)).
+`TimestepScheme: dynamic` with `SubSteps: 10`, `MinDynamicSubsteps: 10` and `MaxDynamicSubsteps: 30` runs between 10 and 30 substeps per snapshot interval for each FoF group, SAGE26's adaptive rule (see [Notes on Behaviour](#notes-on-behaviour)).
 
 ## Parameters
 
