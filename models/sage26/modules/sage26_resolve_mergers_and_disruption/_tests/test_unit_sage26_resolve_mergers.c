@@ -923,7 +923,7 @@ int test_merger_history_transfer_and_move(void) {
       /* the burst inside the emission */
       if (s == BURST_COLUMN) {
         bulge = (float)fma(1.0 - BURST_RECYCLE, BURST_STARS, (double)bulge);
-        const double metals_product = BURST_Z * (1.0 - BURST_RECYCLE) * BURST_STARS;
+        const double metals_product = fma(BURST_Z * (1.0 - BURST_RECYCLE), BURST_STARS, 0.0);
         metals_bulge = (float)((double)metals_bulge + metals_product);
       }
       TEST_ASSERT(emitted.disk[s] == t0.SFHMassDisk[s] &&

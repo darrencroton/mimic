@@ -364,8 +364,8 @@ enum MimicSageHistoryComponent {
  * SAGE parity: the arithmetic is SAGE26's as its -O2 build computes it. The mass bin is one
  * multiply-add, fma(1 - RecycleFraction, stars, bin), rounded to float. The metal bin's product
  * metallicity * (1 - RecycleFraction) * stars is fused with locked_dust there, then added to the
- * bin; locked_dust is +0 without DustySAGEMode 2 (which the package does not support), so that
- * fma is the rounded product, which is added to the bin separately, never fused with it.
+ * bin in a separate, second rounding; locked_dust is +0 without DustySAGEMode 2 (which the package
+ * does not support), so the package writes that fma with a +0 addend, then the add.
  *
  * @param gal               The galaxy forming the stars (SAGE26's p or merger_centralgal)
  * @param component         MIMIC_SAGE_HISTORY_DISK (disk and feedback-free-burst star
@@ -396,8 +396,13 @@ static inline int mimic_sage_record_history_stars(struct GalaxyData *gal,
   const double locked_fraction = 1.0 - recycle_fraction;
   *mass_bin = (float)fma(locked_fraction, stars, (double)*mass_bin);
 
-  /* The rounded product, in its own statement so that it is not contracted with the add */
-  const double locked_metals = metallicity * locked_fraction * stars;
+  /* SAGE26's fma(metallicity * (1 - R), stars, locked_dust) with locked_dust = +0: an explicit
+   * fma is rounded on every conforming compiler, so the add below stays a second rounding. A plain
+   * product would not be: under -ffp-contract=fast (GCC's GNU-dialect default; the Makefile sets
+   * no -ffp-contract) the compiler may fuse it into the add, even across statements. No compiler
+   * may fold fma(a, b, +0.0) to a * b without -fno-signed-zeros, since the two differ when a * b
+   * is -0. */
+  const double locked_metals = fma(metallicity * locked_fraction, stars, 0.0);
   *metal_bin = (float)((double)*metal_bin + locked_metals);
   return 0;
 }

@@ -435,7 +435,7 @@ static void sage26_ffb_written_out(struct GalaxyData *g, struct GalaxyData *c, c
     const int snapnum = evolved_to_snapshot;
     const double locked = 1.0 - TEST_RECYCLE;
     g->SFHMassDisk[snapnum] = (float)fma(locked, commit_stars, (double)g->SFHMassDisk[snapnum]);
-    const double metals_in_stars = metallicity * locked * commit_stars;
+    const double metals_in_stars = fma(metallicity * locked, commit_stars, 0.0);
     g->MHMetalsDisk[snapnum] = (float)((double)g->MHMetalsDisk[snapnum] + metals_in_stars);
   }
   g->StarFormationRate += commit_stars / in->dT; /* the package's diagnostic */
@@ -1247,7 +1247,7 @@ int test_history_disk_bins(void) {
   const double z = (double)before.MetalsColdGas / (double)before.ColdGas;
   const float mass_expected =
       (float)fma(1.0 - TEST_RECYCLE, stars, (double)before.SFHMassDisk[snap]);
-  const double metals_product = z * (1.0 - TEST_RECYCLE) * stars;
+  const double metals_product = fma(z * (1.0 - TEST_RECYCLE), stars, 0.0);
   const float metals_expected = (float)((double)before.MHMetalsDisk[snap] + metals_product);
   TEST_ASSERT(same_f32(gal.SFHMassDisk[snap], mass_expected) &&
                   same_f32(gal.MHMetalsDisk[snap], metals_expected),

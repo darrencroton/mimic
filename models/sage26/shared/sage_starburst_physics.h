@@ -27,8 +27,8 @@
  *     H1gas overwritten with the atomic remainder, floored at zero;
  *  8. for a minor merger burst (ratio strictly below ThreshMajorMerger), the post-merger
  *     check_disk_instability on the host, whose stellar transfer moves its share of the disk
- *     histories to the bulge (sage_disk_instability_physics.h) and whose gas branch grows the black
- * hole, at the merger's event time, and bursts again in mode 1;
+ *     histories to the bulge (sage_disk_instability_physics.h) and whose gas branch grows the
+ *     black hole, at the merger's event time, and bursts again in mode 1;
  *  9. only then the burst's metal yield: partly retained in the host's cold gas for a minor
  *     burst whose host keeps more than 1e-8 of cold gas, otherwise all escaping to the FoF
  *     central's selected metals.

@@ -274,7 +274,8 @@ int test_record_history_stars_columns(void) {
     const float metal_prior = bulge ? before.MHMetalsBulge[c] : before.MHMetalsDisk[c];
     const float mass_expected =
         (float)fma(1.0 - rows[r].recycle, rows[r].stars, (double)mass_prior);
-    const double metals_product = rows[r].metallicity * (1.0 - rows[r].recycle) * rows[r].stars;
+    const double metals_product =
+        fma(rows[r].metallicity * (1.0 - rows[r].recycle), rows[r].stars, 0.0);
     const float metal_expected = (float)((double)metal_prior + metals_product);
     const float mass_got = bulge ? gal.SFHMassBulge[c] : gal.SFHMassDisk[c];
     const float metal_got = bulge ? gal.MHMetalsBulge[c] : gal.MHMetalsDisk[c];

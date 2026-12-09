@@ -2287,7 +2287,7 @@ int test_burst_writes_bulge_history_bins(void) {
   const double stars = 2.5; /* 0.5 * 10 renormalised by 10 / (5 + 15) */
   const double metallicity = (double)0.2f / (double)10.0f;
   const float mass_expected = (float)fma(1.0 - 0.43, stars, (double)before.SFHMassBulge[snap]);
-  const double metals_product = metallicity * (1.0 - 0.43) * stars;
+  const double metals_product = fma(metallicity * (1.0 - 0.43), stars, 0.0);
   const float metals_expected = (float)((double)before.MHMetalsBulge[snap] + metals_product);
   TEST_ASSERT(gal.SFHMassBulge[snap] == mass_expected,
               "SFHMassBulge[41] gains (1 - RecycleFraction) * stars, as SAGE26 rounds it");

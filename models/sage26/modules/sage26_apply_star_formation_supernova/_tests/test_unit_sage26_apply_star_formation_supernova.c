@@ -1107,11 +1107,6 @@ int test_ffb_row_bypassed(void) {
 }
 
 /**
- * @brief   Main test runner
- *
- * Executes all sage26_apply_star_formation_supernova unit tests and reports results.
- */
-/**
  * @test    test_snapshot_history_column
  * @brief   The per-snapshot disk histories take the committed stars at the snapshot being
  *          evolved to, never at the row's stored (progenitor's) SnapNum
@@ -1159,7 +1154,7 @@ int test_snapshot_history_column(void) {
     gal.SupernovaReheatedMass = 0.0;
     gal.SupernovaEjectedMass = 0.0;
     mass_expected = (float)fma(1.0 - recycle, stars, (double)mass_expected);
-    const double metals_product = z * (1.0 - recycle) * stars;
+    const double metals_product = fma(z * (1.0 - recycle), stars, 0.0);
     metals_expected = (float)((double)metals_expected + metals_product);
     TEST_ASSERT(sage26_apply_star_formation_supernova_process(&ctx, &halo, 1) == 0,
                 "process should succeed");
@@ -1193,6 +1188,11 @@ int test_snapshot_history_column(void) {
   return TEST_PASS;
 }
 
+/**
+ * @brief   Main test runner
+ *
+ * Executes all sage26_apply_star_formation_supernova unit tests and reports results.
+ */
 int main(void) {
   printf("%s", BLUE);
   printf("============================================================\n");
