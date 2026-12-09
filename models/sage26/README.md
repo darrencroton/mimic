@@ -161,13 +161,13 @@ source mimic_venv/bin/activate
 python plot/mimic-plot/mimic-plot.py --param-file=models/sage26/input/sage26_mini-millennium.yaml
 ```
 
-The registry holds 48 figures: 30 snapshot figures and 18 evolution figures. Twenty-two are Mimic's standard galaxy and halo diagnostics; of these, `baryon_fraction` and `mass_reservoir_scatter` add the `CGMgas` reservoir and `gas_mass_function` adds model H2 and H I mass functions from `H2gas` and `H1gas`, as SAGE26's counterpart figures draw them. The other 26 follow figures of SAGE26's own plotting scripts: twelve z = 0 figures of `allresults-local.py`, thirteen evolution figures of `allresults-history.py`, and `ffb_fraction_cut_down`, a cut-down version of plot 23c of `paper_plots.py` drawn without SAGE26's comparison run.
+The registry holds 49 figures: 31 snapshot figures and 18 evolution figures. Twenty-two are Mimic's standard galaxy and halo diagnostics; of these, `baryon_fraction` and `mass_reservoir_scatter` add the `CGMgas` reservoir and `gas_mass_function` adds model H2 and H I mass functions from `H2gas` and `H1gas`, as SAGE26's counterpart figures draw them. Twenty-six follow figures of SAGE26's own plotting scripts: twelve z = 0 figures of `allresults-local.py`, thirteen evolution figures of `allresults-history.py`, and `ffb_fraction_cut_down`, a cut-down version of plot 23c of `paper_plots.py` drawn without SAGE26's comparison run. The last, `star_formation_history`, is the package's own figure of its star-formation history arrays, which SAGE26's plotting scripts do not draw.
 
-The profile `plots/profiles/default.yaml` lists the 48 figures in registry order and gives the figures that follow SAGE26 no `axes` entry, so each sets SAGE26's own axis window, or none where SAGE26 sets none.
+The profile `plots/profiles/default.yaml` lists the 49 figures in registry order and gives the figures that follow SAGE26 no `axes` entry, so each sets SAGE26's own axis window, or none where SAGE26 sets none.
 
 The evolution figures read the run's output snapshots (the run file's `snapshot_list`) in increasing redshift. A figure that bins by redshift uses SAGE26's fifteen redshift bins, so a bin that holds no written snapshot draws nothing, and on Millennium's snapshot list z = 0 falls in none of them, as in SAGE26; a figure drawn at the snapshot nearest a target redshift takes the nearest written snapshot and labels its actual redshift.
 
-The figures in registry order, the 30 snapshot figures first. In the *Follows* column, a SAGE26 entry names the script in SAGE26's `plotting/` directory and the figure there; a Mimic diagnostic marked "covers" is the package's figure for that SAGE26 figure.
+The figures in registry order, the 31 snapshot figures first. In the *Follows* column, a SAGE26 entry names the script in SAGE26's `plotting/` directory and the figure there; a Mimic diagnostic marked "covers" is the package's figure for that SAGE26 figure.
 
 | Figure | What it shows | Follows |
 |---|---|---|
@@ -201,6 +201,7 @@ The figures in registry order, the 30 snapshot figures first. In the *Follows* c
 | `cgm_fraction_vs_mvir` | SAGE26's CGM-fraction quantity against halo mass. | `allresults-local.py` `cgm_fraction_vs_mvir` |
 | `ejection_efficiency_vs_vvir` | Ejection efficiency against virial velocity. | `allresults-local.py` `ejection_efficiency_vs_vvir` |
 | `disk_radius_vs_stellar_mass` | Effective disk radius against virial radius for galaxies of stellar mass 10^9.3 to 10^11.3 Msun, with Somerville et al. (2018). | `allresults-local.py` `disk_radius_vs_stellar_mass` |
+| `star_formation_history` | Mean star formation net of recycling against cosmic age of the galaxies in four stellar-mass bins, from the `SFHMassDisk` and `SFHMassBulge` histories. | The package's own figure. |
 | `hmf_evolution` | Halo mass function at up to four of the written snapshots, those nearest z = 0, 1, 2 and 3. | Mimic diagnostic; covers `allresults-history.py` `HaloMassFunctionEvolution` |
 | `smf_evolution` | Stellar mass function at several redshifts. | Mimic diagnostic; covers `allresults-history.py` `StellarMassFunction_z` |
 | `sfr_density_evolution` | Cosmic star formation rate density against redshift. | Mimic diagnostic; covers `allresults-history.py` `History-SFR-density` |

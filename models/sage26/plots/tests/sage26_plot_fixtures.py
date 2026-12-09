@@ -11,7 +11,8 @@ truth: centrals, satellites and orphans; both ``Regime`` values (satellites keep
 "unclassified" regime); haloes above 6e11 Msun; positive star formation, cold gas, H2, H I and
 circumgalactic gas; bulges split into merger- and instability-driven parts; positive mass loading,
 cooling rate, gas accretion and concentration; both defined (non-negative) and undefined (negative)
-rcool / Rvir; positions inside the 62.5 Mpc/h box.
+rcool / Rvir; positive star-formation histories (SFHMassDisk and SFHMassBulge, one positive bin
+for every snapshot of the simulation's list); positions inside the 62.5 Mpc/h box.
 Fields no figure selects on are left at zero.
 """
 
@@ -222,18 +223,24 @@ def build_catalogue(seed=20261107, n_halos=1500, epoch=0.0):
     catalogue = np.zeros(n, dtype=record_dtype()).view(np.recarray)
     for name, array in values.items():
         catalogue[name] = array
+
+    # Star-formation histories, 1e10 Msun/h formed in each snapshot interval: positive in every bin,
+    # drawn after every field above so that each of those keeps its bytes
+    for name in ("SFHMassDisk", "SFHMassBulge"):
+        catalogue[name] = rng.uniform(1.0e-4, 1.0e-2, catalogue[name].shape)
     return catalogue
 
 
 def run_parameters():
-    """Return the cosmology entries of the engine's run parameters and the module parameters the
-    figures read from the run file's modules.parameters (mimic-plot.py stores the modules section
-    as EnabledModules), at the shipped run files' values
+    """Return the cosmology entries and the scale-factor list of the engine's run parameters and the
+    module parameters the figures read from the run file's modules.parameters (mimic-plot.py stores
+    the modules section as EnabledModules), at the shipped run files' values
     (models/sage26/input/sage26_mini-millennium.yaml)."""
     return {
         "Hubble_h": HUBBLE_H,
         "Omega": OMEGA_MATTER,
         "OmegaLambda": OMEGA_LAMBDA,
+        "FileWithSnapList": str(A_LIST),
         "EnabledModules": {
             "parameters": {
                 "GlobalBaryonFraction": 0.17,
