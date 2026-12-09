@@ -685,6 +685,8 @@ For the shipped mini-Millennium/sage16 configuration, common output conventions 
 
 Do not assume these lists are universal for every model. Treat the property metadata and HDF5 `FieldMetadata` as the source of truth.
 
+**Per-snapshot array properties.** A property of type `float_per_snapshot` or `double_per_snapshot` is one column of N values per galaxy, where N is the number of entries in the compiled simulation package's snapshot list (64 for the Millennium packages, 50 for the Uchuu packages and 70 for the Shin-Uchuu packages); a run file's own snapshot list never sets it. `sage26`'s four history arrays (`SFHMassDisk`, `SFHMassBulge`, `MHMetalsDisk` and `MHMetalsBulge`) are the shipped example. The two sections below say how each output format holds one.
+
 ### Reading HDF5 Output
 
 ```python
@@ -705,6 +707,8 @@ with h5py.File("output/sage16-mini-millennium/model_000.hdf5", "r") as f:
     print(f"Mvir unit: {units['Mvir']}")
     print(f"Loaded {len(galaxies)} objects")
 ```
+
+A per-snapshot array property is one member of the `Galaxies` table, so h5py gives `galaxies["SFHMassDisk"]` as an `(ngal, N)` array, one row of N values per galaxy.
 
 Per-file HDF5 output contains:
 
@@ -804,6 +808,8 @@ with path.open("rb") as f:
 print(f"Read {len(galaxies)} objects")
 print(f"Mvir unit: {units['Mvir']}")
 ```
+
+A per-snapshot array property occupies N contiguous values of the record, and `metadata/output_schema.json` gives it `shape: [N]`; `dtype_from_schema` builds it as a sub-array field, so `galaxies["SFHMassDisk"]` is an `(ngal, N)` array, as in HDF5.
 
 ---
 
