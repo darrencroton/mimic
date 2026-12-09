@@ -21,7 +21,7 @@ MODEL_FREE_TARGETS := clean tidy help check-docs check-format test-clean summary
 # Most users work with one model/simulation pair: leave these defaults as your
 # primary pair and run plain `make`. Override per-invocation with
 # `make MODEL=<name> SIMULATION=<name>`, or change these lines if your primary
-# packages are not sage/mini-Millennium.
+# packages are not sage16/mini-Millennium.
 DEFAULT_MODEL := sage16
 MODEL ?= $(DEFAULT_MODEL)
 
@@ -540,7 +540,7 @@ help:
 	@echo ""
 	@echo "  Property metadata (simulations/<simulation>/halo_properties.yaml and models/<model>/model_properties.yaml):"
 	@echo "    - src/include/generated/property_defs.h"
-	@echo "    - src/include/generated/init_*_properties.inc"
+	@echo "    - src/include/generated/populate_halo_payload.inc"
 	@echo "    - src/include/generated/copy_to_output.inc"
 	@echo "    - src/include/generated/hdf5_field_*.inc"
 	@echo "    - src/include/generated/output_schema_writer.inc"
