@@ -6,12 +6,16 @@ in Mimic's layout, rows in reference row order), alters the candidate side only,
 written with the same documented partition shuffle as G1. "The first n galaxies" always
 means by row order of the reference's ``Snap_<N>`` group. Every count read from the
 reference is recomputed from it and checked by ``require`` against its literal, the value
-the SAGE26 v1.0.1 T1 reference gives (the instrument README's Controls table), before
-anything is written: the perturbed counts 7306 (B1), 62 (B2), 359 (B3), 4093 (B4) and
-3348 (G2); N_ref 37203 at 37 and the pairs within there, 33110 (B4) and 33855 (G2); M =
-3905 at 16 (B7); 34611 zero-``HotGas`` galaxies at 63 (B10a to B10c), and B10c's M_sig
-3918 and 34529 pairs within; N_ref 35882 at 32 (B9's message). B10c's 2000 is chosen,
-not read, and is checked only against the zero-``HotGas`` galaxies available.
+the SAGE26 v1.0.1 T1 reference gives (the instrument README's Controls table), before the
+control that uses it is written. The checks are not all made before any write: G1 is
+written by ``to_mimic_layout.py`` before this script starts, the pass-or-fail controls are
+written one by one, and the error controls (whose B9 count is checked first) after them,
+so a failing check leaves the controls built before it in place. The counts: the perturbed
+counts 7306 (B1), 62 (B2), 359 (B3), 4093 (B4) and 3348 (G2); N_ref 37203 at 37 and the
+pairs within there, 33110 (B4) and 33855 (G2); M = 3905 at 16 (B7); 34611 zero-``HotGas``
+galaxies at 63 (B10a to B10c), and B10c's M_sig 3918 and 34529 pairs within; N_ref 35882
+at 32 (B9's message). B10c's 2000 is chosen, not read, and is checked only against the
+zero-``HotGas`` galaxies available.
 
 Pass-or-fail controls carry the control's own expected tables (``control_lib.evaluate``)
 and the facts their criterion names; error controls carry the message fragment that

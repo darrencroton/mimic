@@ -30,7 +30,8 @@ PY=./mimic_venv/bin/python
 T1_REFERENCE=${T1_REFERENCE:-}
 # The digest of the reference the reference-derived controls (G1 to B10c) are built for,
 # the SAGE26 v1.0.1 (d71022d) reference: the comparator's T1_REFERENCE_SHA256, repeated
-# here because this is shell; the Python generators read it from compare_sage26.py itself.
+# here because this is shell. to_mimic_layout.py takes it from here (--reference-sha256
+# below); perturb.py reads T1_REFERENCE_SHA256 from compare_sage26.py itself.
 T1_SHA256=b1d96f4518a42846e2b26331482fd8cd447678a174a37915b54aec8f6a0a728b
 OUT_BASE=${CONTROLS_OUT_BASE:-output/instrument-controls}
 
