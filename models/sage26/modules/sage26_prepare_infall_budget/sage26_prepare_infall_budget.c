@@ -111,8 +111,8 @@ static double infall_recipe(struct Halo *halos, int ngal, int central_idx) {
       }
       gal->ICS = gal->MetalsICS = 0.0f;
 
-      // SAGE parity: with CGMrecipeOn 1 a satellite keeps its CGM, lost only through stripping;
-      // otherwise it is zeroed here
+      // SAGE parity: with CGMrecipeOn 1 a satellite keeps its CGM, neither zeroed nor given to
+      // the central; otherwise it is zeroed here
       if (CGM_RECIPE_ON != MIMIC_SAGE_CGM_RECIPE_ON) {
         gal->CGMgas = gal->MetalsCGMgas = 0.0f;
       }

@@ -40,7 +40,7 @@ Off is a no-op: with EnhancedStarFormationOn 0, the minimal pipeline with the mo
 pipeline without it give byte-identical output in every field of every row of both snapshots.
 
 On writes its domain (the observable list), with EnhancedStarFormationOn 1:
-  - On the FFBRegime 1 rows at snapshot S = 16, each finite and non-negative: ColdGas,
+  - On the FFBRegime 1 rows at snapshot 16, each finite and non-negative: ColdGas,
     MetalsColdGas, StellarMass, MetalsStellarMass, H1gas, StarFormationRate and
     SupernovaOutflowRate (the last written by the shared feedback commit the transaction calls).
     Domains: each is a mass or rate, with range [0.0, ...] and creation value 0. MetalsColdGas
@@ -51,13 +51,13 @@ On writes its domain (the observable list), with EnhancedStarFormationOn 1:
     below -1e-15 still fails.
   - Witnesses: at least one FFBRegime 1 row with StarFormationRate > 0, and at least one with
     SupernovaOutflowRate > 0 (the feedback commit's outflow accumulation ran).
-  - H2gas: exactly 0 on every FFBRegime 1 row at S. The transaction writes 0.0f, its creation value,
-    and sage26_calculate_star_formation returns at once on an FFBRegime 1 row.
-  - MassLoading: finite and non-negative on the FFBRegime 1 rows at S, with no witness. It is
-    written only with a valid FIRE scaling and otherwise left stale.
+  - H2gas: exactly 0 on every FFBRegime 1 row at snapshot 16. The transaction writes 0.0f, its
+    creation value, and sage26_calculate_star_formation returns at once on an FFBRegime 1 row.
+  - MassLoading: finite and non-negative on the FFBRegime 1 rows at snapshot 16, with no witness. It
+    is written only with a valid FIRE scaling and otherwise left stale.
   - The FoF central's reservoirs that feedback credits, HotGas, MetalsHotGas, CGMgas, MetalsCGMgas,
-    EjectedGas and MetalsEjectedGas: finite and non-negative on every row at S, since other modules
-    write them too.
+    EjectedGas and MetalsEjectedGas: finite and non-negative on every row at snapshot 16, since
+    other modules write them too.
   - Excluded: SfrDisk and SfrDiskZ, which sage26_finalize_sfr_histories writes from the non-output
     history bins; that module is not in the pipeline. The transaction's carried values (the stars
     formed, the metallicities before and after the star-formation commit, the reheated and ejected
@@ -213,7 +213,8 @@ def test_off_is_noop():
 
 
 def test_on_writes_domain():
-    """At EnhancedStarFormationOn 1 the FFB rows at S hold their domains and the witnesses."""
+    """At EnhancedStarFormationOn 1 the FFB rows at snapshot 16 hold their domains and the
+    witnesses."""
     require_pair()
     require_mimic()
     with mimic_run(f"{MODULE}_on", MINIMAL, parameters_for(MINIMAL)) as run:

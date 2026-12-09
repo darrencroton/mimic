@@ -24,16 +24,18 @@ make tests
 make tests-unit          # C unit tests
 make tests-integration   # Python integration tests
 make tests-scientific    # Scientific validation
-make tests-converter     # manual: converter self-tests (convert/mimic-convert/tests/); not run by make tests
-make tests-bench         # manual: bench self-tests (bench/mimic-bench/tests/); not run by make tests (the tests that run ./mimic skip unless it is built for sage16 on mini-millennium and the mini-millennium trees are present)
-make tests-horizontal-v3  # v3 reader, retention and identity battery + package tests (including the chunked-sweep test) on fixtures (own CI job, which also runs the integration tier on `mini-millennium-horizontal`, `make tests-snapshot-global` and `make tests-distributed`)
-make tests-snapshot-global  # post_snapshot phase, typed callback/schema, sham_rank_match and hod_populate batteries on fixtures
-make tests-snapshot-global-sham  # sham_rank_match unit and end-to-end tests (also run by tests-snapshot-global)
-make tests-snapshot-global-hod  # hod_populate unit and end-to-end tests (also run by tests-snapshot-global)
-make tests-snapshot-global-identity  # manual: disabled-mode output identity vs the pre-feature reference commit
-make tests-distributed  # needs MPI (CI runs it in the horizontal-v3 job): serial vs MPI identity at -np 1,2,3,4,8, plus chunked legs (forest_chunks 2,3,8 and -np 2x2, 3x3), on the forest_blocks fixture, for five models and an array-fixture leg (a halos-only test build whose per-snapshot TestFixtureHistory and created records are compared and checked) (MPIRUN="mpirun --oversubscribe" on small machines)
-make tests-rate  # manual, needs MPI: the rate fixtures and test_rate_jump on halos-only: vertical vs horizontal driver, task and chunk counts, module order and record creation (CI runs it in the horizontal-v3 job; MPIRUN="mpirun --oversubscribe" on small machines)
+make tests-converter     # manual: converter self-tests; not run by make tests
+make tests-bench         # manual: bench self-tests; not run by make tests
+make tests-horizontal-v3  # v3 reader, retention and identity battery + package tests (own CI job)
+make tests-snapshot-global  # post_snapshot phase, sham_rank_match and hod_populate batteries
+make tests-snapshot-global-sham  # sham_rank_match unit and end-to-end tests
+make tests-snapshot-global-hod  # hod_populate unit and end-to-end tests
+make tests-snapshot-global-identity  # manual: disabled-mode output identity
+make tests-distributed  # needs MPI: serial versus MPI identity on the forest_blocks fixture
+make tests-rate  # manual, needs MPI: the rate fixtures and test_rate_jump on halos-only
 ```
+
+The manual and CI-only targets in detail: `tests-converter` runs the converter self-tests in `convert/mimic-convert/tests/`, and `tests-bench` the bench self-tests in `bench/mimic-bench/tests/`, whose tests that run `./mimic` skip unless it is built for `sage16` on `mini-millennium` and the mini-millennium trees are present. `tests-horizontal-v3` runs the v3 reader, retention and identity battery and the package tests (the chunked-sweep test among them) on fixtures, in its own CI job, which also runs the integration tier on `mini-millennium-horizontal`, `make tests-snapshot-global` and `make tests-distributed`. `tests-snapshot-global` runs the `post_snapshot` phase, typed callback/schema, `sham_rank_match` and `hod_populate` batteries on fixtures, `tests-snapshot-global-sham` and `tests-snapshot-global-hod` among them; `tests-snapshot-global-identity` compares disabled-mode output with the pre-feature reference commit. `tests-distributed` (CI runs it in the horizontal-v3 job) checks serial versus MPI identity at -np 1, 2, 3, 4 and 8, plus chunked legs (`forest_chunks` 2, 3 and 8, and -np 2x2 and 3x3), on the forest_blocks fixture, for five models, and an array-fixture leg (a halos-only test build whose per-snapshot `TestFixtureHistory` and created records are compared and checked). `tests-rate` runs the rate fixtures and `test_rate_jump` on halos-only: vertical versus horizontal driver, task and chunk counts, module order and record creation (CI runs it in the horizontal-v3 job). On small machines run the two MPI targets with `MPIRUN="mpirun --oversubscribe"`.
 
 Append "summary" to suppress most output and only show warnings, failures, skipped tests, and final suite outcomes (e.g. `make tests summary`).
 

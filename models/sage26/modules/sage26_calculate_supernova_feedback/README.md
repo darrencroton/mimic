@@ -30,7 +30,7 @@ The 1 km/s floor applies to the scaling only. The reheated gas goes to the FoF c
 
 ## Properties
 
-- Reads: `FFBRegime`, `Vvir`, `ColdGas`, `NewStellarMass`, and with `FIREmodeOn 1` `dT` (and `SnapNum` for the boundary state); `HaloNr` and `Type` in log messages only
+- Reads: `FFBRegime`, `Vvir`, `ColdGas`, `NewStellarMass`, and with `FIREmodeOn 1` `dT` and `SnapNum` for the boundary state's check only; `HaloNr` and `Type` in log messages only
 - Writes: `NewStellarMass` (when renormalised), `SupernovaReheatedMass`, `SupernovaEjectedMass`, and with `FIREmodeOn 1` `MassLoading`
 
 ## Parameters

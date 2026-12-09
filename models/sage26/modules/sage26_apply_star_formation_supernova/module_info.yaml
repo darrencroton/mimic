@@ -23,7 +23,7 @@ module:
       - MetalsHotGas
       - CGMgas
       - MetalsCGMgas
-      - Regime          # read (CGMrecipeOn 1): the FoF central's selects the feedback's pair
+      - Regime          # read (CGMrecipeOn 1): the FoF central's Regime selects the feedback pair
       - EjectedGas
       - MetalsEjectedGas
       - H1gas

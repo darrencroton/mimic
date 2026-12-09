@@ -18,6 +18,8 @@
  *     renormalised, ejection positive, the minor-burst yield branch, a metal-rich galaxy):
  *     every reservoir against a hand-computed value, mass and metal conservation, bulge growth
  *     equal to stellar growth through the instability channel, the trigger left untouched
+ *   - test_energy_and_eta_are_parameters: EnergySN and EtaSN set the burst's supernova codes;
+ *     with SAGE26's values the ejection is bit for bit the formula's; a doubled value changes it
  *   - test_burst_rates_use_full_interval: the burst's StarFormationRate divides by the host's
  *     full snapshot interval for both channels, independent of the substep count and of the
  *     merger event's dt; the outflow is the undivided reheated mass

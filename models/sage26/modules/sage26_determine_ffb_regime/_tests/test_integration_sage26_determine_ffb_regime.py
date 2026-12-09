@@ -34,7 +34,7 @@ pipeline without it give byte-identical output in every field of every row of bo
 On writes its domain (the observable list):
   - FFBRegime: in {0, 1} on every output row of both snapshots (range [0, 1], creation value 0;
     README.md, "Properties": "Writes: FFBRegime").
-  - Witness: at least one row with FFBRegime 1 at snapshot S = 16.
+  - Witness: at least one row with FFBRegime 1 at snapshot 16.
   - Exceptions: none. FFBRegime is the only output property the module writes (it also sets the
     internal FFBDraw, which is not output).
 
@@ -149,7 +149,7 @@ def test_off_is_noop():
 
 
 def test_on_writes_domain():
-    """At EnhancedStarFormationOn 1 every FFBRegime is 0 or 1; snapshot S has an FFB row."""
+    """At EnhancedStarFormationOn 1 every FFBRegime is 0 or 1; snapshot 16 has an FFB row."""
     require_pair()
     require_mimic()
     with mimic_run(f"{MODULE}_on", MINIMAL, parameters_for(MINIMAL)) as run:

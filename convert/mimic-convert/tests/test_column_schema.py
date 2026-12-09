@@ -1221,7 +1221,7 @@ class PropertyGeneratorVocabularyTests(unittest.TestCase):
 
         cls.generator = generate_properties
 
-    def test_declarable_types_are_exactly_the_generator_numeric_types(self):
+    def test_declarable_types_are_exactly_the_generator_scalar_and_vector_types(self):
         # The per-snapshot array types are excluded: a converter column is never an array.
         generator_types = {
             name for name, info in self.generator.TYPE_MAP.items() if not info.get("per_snapshot")

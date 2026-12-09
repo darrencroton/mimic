@@ -749,7 +749,7 @@ static void free_phases(void) {
  * @test    test_initial_boundary_matches_classic
  * @brief   No positive interval (stored SnapNum -1, dT -1; MIMIC_OBJECT_TIME_SKIP_INITIAL)
  *
- * SAGE26 is undefined there (it reads Age[-1]). The classic trio with
+ * SAGE26 evolves such a galaxy from z = 1000; the package does not. The classic trio with
  * CGMrecipeOn 0 writes only its no-cooling transport there; with CGMrecipeOn 1 the budget, radio,
  * apply and transaction together must write exactly the same, and read no table: Snaplistlen 0
  * makes any ZZ read a refusal of an out-of-range snapshot.

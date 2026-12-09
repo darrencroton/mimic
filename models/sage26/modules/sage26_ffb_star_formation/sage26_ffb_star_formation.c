@@ -433,8 +433,8 @@ int sage26_ffb_star_formation_process(struct ModuleContext *ctx, struct Halo *ha
   double dt = 0.0;
   const enum MimicObjectTimeStatus dt_status = mimic_object_substep_dt(halo, ctx, &dt);
   if (dt_status == MIMIC_OBJECT_TIME_SKIP_INITIAL) {
-    // SAGE parity: SAGE26 is undefined in this state (it would index the snapshot -1); the
-    // package writes nothing, as its SF, SN and burst modules do
+    // No positive interval (the core's snapshot-zero birth): the package writes nothing, as its
+    // SF, SN and burst modules do; SAGE26 evolves a snapshot-0 galaxy from z = 1000
     observe(&t);
     return 0;
   }
@@ -595,6 +595,8 @@ int sage26_ffb_star_formation_process(struct ModuleContext *ctx, struct Halo *ha
 }
 
 int sage26_ffb_star_formation_cleanup(void) {
+  test_observer = NULL;
+  test_observer_user = NULL;
   VERBOSE_LOG("SAGE FFB star formation module cleaned up");
   return 0;
 }

@@ -211,17 +211,25 @@ static int test_ffb_feedback_low_velocity_floor(void) {
 static int test_ffb_feedback_invalid_vvir(void) {
   const float velocities[2] = {0.0f, -5.0f};
   for (int k = 0; k < 2; k++) {
+    char msg[160];
     struct MimicSageFfbFeedbackLocals l;
     struct ffb_expected got;
+    snprintf(msg, sizeof(msg),
+             "Vvir = %g: invalid scaling (Vvir <= 0): outputs equal SAGE26's expressions",
+             (double)velocities[k]);
     TEST_ASSERT(
-        run_and_compare(velocities[k], 1.0, 1000.0f, 0.5, TEST_ENERGY_SN_CODE_HIGH, &l, &got),
-        "invalid scaling (Vvir <= 0): outputs equal SAGE26's expressions");
+        run_and_compare(velocities[k], 1.0, 1000.0f, 0.5, TEST_ENERGY_SN_CODE_HIGH, &l, &got), msg);
+    snprintf(msg, sizeof(msg),
+             "Vvir = %g: SAGE parity: an invalid scaling leaves MassLoading stale",
+             (double)velocities[k]);
     TEST_ASSERT(same_f32(got.mass_loading, SEEDED_MASS_LOADING) && l.mass_loading_written == 0,
-                "SAGE parity: an invalid scaling leaves MassLoading stale");
-    TEST_ASSERT(same_f64(got.reheated, 0.0) && same_f64(got.ejected, 0.0) &&
-                    same_f64(got.stars, 0.5),
-                "no reheating, no ejection, the stars unchanged");
-    TEST_ASSERT(l.fire.scaling_valid == 0 && l.ejection_evaluated == 0, "no FIRE scaling");
+                msg);
+    snprintf(msg, sizeof(msg), "Vvir = %g: no reheating, no ejection, the stars unchanged",
+             (double)velocities[k]);
+    TEST_ASSERT(
+        same_f64(got.reheated, 0.0) && same_f64(got.ejected, 0.0) && same_f64(got.stars, 0.5), msg);
+    snprintf(msg, sizeof(msg), "Vvir = %g: no FIRE scaling", (double)velocities[k]);
+    TEST_ASSERT(l.fire.scaling_valid == 0 && l.ejection_evaluated == 0, msg);
   }
   return TEST_PASS;
 }
@@ -383,26 +391,47 @@ static int test_yield_above_floor_routing(void) {
     int cgm_recipe_on, regime, to_cgm;
   } runs[3] = {{1, 0, 1}, {1, 1, 0}, {0, 0, 0}};
   for (int k = 0; k < 3; k++) {
+    char msg[160];
     struct GalaxyData gal = yield_galaxy(1.0f, 1 - runs[k].regime);
     struct GalaxyData central = yield_galaxy(1.0f, runs[k].regime);
     struct MimicSageDiskYieldLocals l;
     mimic_sage_apply_disk_yield(&gal, &central, 0.0f, 1.0, 0.25, 0.25, runs[k].cgm_recipe_on, &l);
-    TEST_ASSERT(gal.MetalsColdGas == 0.5f + 0.1875f, "retained metals to the cold gas");
-    TEST_ASSERT(gal.MetalsHotGas == 0.25f && gal.MetalsCGMgas == 0.125f,
-                "the forming galaxy's own hot and CGM metals untouched");
-    TEST_ASSERT(gal.NewStellarMass == 99.0f, "NewStellarMass neither read nor written");
+    snprintf(msg, sizeof(msg), "CGMrecipeOn %d, central Regime %d: retained metals to the cold gas",
+             runs[k].cgm_recipe_on, runs[k].regime);
+    TEST_ASSERT(gal.MetalsColdGas == 0.5f + 0.1875f, msg);
+    snprintf(msg, sizeof(msg),
+             "CGMrecipeOn %d, central Regime %d: the forming galaxy's own hot and CGM metals "
+             "untouched",
+             runs[k].cgm_recipe_on, runs[k].regime);
+    TEST_ASSERT(gal.MetalsHotGas == 0.25f && gal.MetalsCGMgas == 0.125f, msg);
+    snprintf(msg, sizeof(msg),
+             "CGMrecipeOn %d, central Regime %d: NewStellarMass neither read nor written",
+             runs[k].cgm_recipe_on, runs[k].regime);
+    TEST_ASSERT(gal.NewStellarMass == 99.0f, msg);
     if (runs[k].to_cgm) {
-      TEST_ASSERT(central.MetalsCGMgas == 0.125f + 0.0625f && central.MetalsHotGas == 0.25f,
-                  "CGMrecipeOn 1, central Regime 0: escaping metals to the central's CGM metals");
+      snprintf(msg, sizeof(msg),
+               "CGMrecipeOn %d, central Regime %d: CGMrecipeOn 1, central Regime 0: escaping "
+               "metals to the central's CGM metals",
+               runs[k].cgm_recipe_on, runs[k].regime);
+      TEST_ASSERT(central.MetalsCGMgas == 0.125f + 0.0625f && central.MetalsHotGas == 0.25f, msg);
     } else {
-      TEST_ASSERT(central.MetalsHotGas == 0.25f + 0.0625f && central.MetalsCGMgas == 0.125f,
-                  "escaping metals to the central's hot metals");
+      snprintf(msg, sizeof(msg),
+               "CGMrecipeOn %d, central Regime %d: escaping metals to the central's hot metals",
+               runs[k].cgm_recipe_on, runs[k].regime);
+      TEST_ASSERT(central.MetalsHotGas == 0.25f + 0.0625f && central.MetalsCGMgas == 0.125f, msg);
     }
+    snprintf(msg, sizeof(msg),
+             "CGMrecipeOn %d, central Regime %d: the central's other fields untouched",
+             runs[k].cgm_recipe_on, runs[k].regime);
     TEST_ASSERT(central.MetalsColdGas == 0.5f && central.HotGas == 4.0f && central.CGMgas == 2.0f,
-                "the central's other fields untouched");
+                msg);
+    snprintf(msg, sizeof(msg),
+             "CGMrecipeOn %d, central Regime %d: locals: above the floor, FracZleaveDiskVal 0.25, "
+             "the selection",
+             runs[k].cgm_recipe_on, runs[k].regime);
     TEST_ASSERT(l.coldgas_above_threshold == 1 && same_f64(l.frac_z_leave_disk_val, 0.25) &&
                     l.reservoir_cgm == runs[k].to_cgm,
-                "locals: above the floor, FracZleaveDiskVal 0.25, the selection");
+                msg);
   }
   /* A positive central Mvir: FracZleaveDiskVal = FracZleaveDisk * exp(-1.0 * Mvir / 30.0) with the
    * float Mvir */
@@ -422,15 +451,21 @@ static int test_yield_above_floor_routing(void) {
 static int test_yield_below_floor(void) {
   const float colds[2] = {0.0f, 1.0e-9f};
   for (int k = 0; k < 2; k++) {
+    char msg[160];
     struct GalaxyData gal = yield_galaxy(colds[k], 0);
     struct GalaxyData central = yield_galaxy(1.0f, 0);
     struct MimicSageDiskYieldLocals l;
     mimic_sage_apply_disk_yield(&gal, &central, 0.0f, 2.0, 0.25, 0.25, 1, &l);
-    TEST_ASSERT(gal.MetalsColdGas == 0.5f, "ColdGas <= 1e-8: the cold metals untouched");
-    TEST_ASSERT(central.MetalsCGMgas == 0.125f + 0.5f && central.MetalsHotGas == 0.25f,
-                "all metals Yield * stars = 0.5 to the central's selected (CGM) metals");
-    TEST_ASSERT(l.coldgas_above_threshold == 0 && isnan(l.frac_z_leave_disk_val),
-                "locals: below the floor, no FracZleaveDiskVal");
+    snprintf(msg, sizeof(msg), "ColdGas = %g: ColdGas <= 1e-8: the cold metals untouched",
+             (double)colds[k]);
+    TEST_ASSERT(gal.MetalsColdGas == 0.5f, msg);
+    snprintf(msg, sizeof(msg),
+             "ColdGas = %g: all metals Yield * stars = 0.5 to the central's selected (CGM) metals",
+             (double)colds[k]);
+    TEST_ASSERT(central.MetalsCGMgas == 0.125f + 0.5f && central.MetalsHotGas == 0.25f, msg);
+    snprintf(msg, sizeof(msg), "ColdGas = %g: locals: below the floor, no FracZleaveDiskVal",
+             (double)colds[k]);
+    TEST_ASSERT(l.coldgas_above_threshold == 0 && isnan(l.frac_z_leave_disk_val), msg);
   }
   return TEST_PASS;
 }

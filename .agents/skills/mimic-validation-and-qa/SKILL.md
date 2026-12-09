@@ -178,10 +178,12 @@ grep -n "BASELINE_RTOL_DEFAULT\|BASELINE_ATOL_DEFAULT" tests/framework/harness.p
 grep -n "MIMIC_BASELINE_RTOL" .github/workflows/ci.yml     # CI tolerance still 1e-3
 sed -n '65,95p' tests/framework/runner.py                  # string-return -> WARN; abort_on_failure
 grep -n -i "never regenerate" scripts/regenerate_baseline.sh
-sed -n '15,30p' models/sage16/modules/_tests/test_scientific_sage_physics_baseline.py  # refresh recipe
+# refresh recipe:
+sed -n '15,30p' models/sage16/modules/_tests/test_scientific_sage_physics_baseline.py
 ls tests/framework/*template* models/sage16/modules/_tests/sage_test_fixtures.h
 grep -n "strict" scripts/generate_test_registry.py | head -3
-ls simulations/micro-uchuu-ascii-horizontal/_tests/scientific/test_cross_format_identity.py scripts/compare_cross_format_identity.py tests/scientific/test_compare_cross_format_identity.py
+ls simulations/micro-uchuu-ascii-horizontal/_tests/scientific/test_cross_format_identity.py \
+  scripts/compare_cross_format_identity.py tests/scientific/test_compare_cross_format_identity.py
 ```
 
 Tier runtimes and the gating set are the most drift-prone facts; the marker protocol and placement rules are framework architecture and durable.
