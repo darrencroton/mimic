@@ -561,8 +561,10 @@ static void describe(const struct parameter_case *row, char *out, const size_t s
  *
  * Checked for the supernova and reionization parameters, for every switch and for the radial-grid
  * settings H2RadialNBins and H2RadialRMaxFactor, whose messages state both ("EnergySN = -1e+51",
- * "SFprescription = 7", "H2RadialNBins = 24"): the value is printed with %g, as the validators
- * print it; a nan or inf, which the run-file loader refuses first, is quoted as read.
+ * "SFprescription = 7", "H2RadialNBins = 24"): the check prints the value with %g, as the
+ * supernova and reionization validators print it, and the switches' and H2RadialNBins' %d and
+ * H2RadialRMaxFactor's %.17g give the same text for the whole numbers and short decimals the cases
+ * use; a nan or inf, which the run-file loader refuses first, is quoted as read.
  * A missing key has no value to name.
  */
 static int names_value(const struct parameter_case *row, const char *log) {
