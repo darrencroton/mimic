@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "generated_by": "scripts/generate_properties.py",
-  "source_md5": "a9e7b52010d4a95ec030373fc1026cc9",
+  "source_md5": "f51b93c0d7a3b1ceacc57473e3746a36",
   "model": "sage26",
   "model_path": "models/sage26",
   "reference_units": {
@@ -12,7 +12,7 @@
   },
   "record": {
     "c_struct": "HaloOutput",
-    "binary_record_size": 400,
+    "binary_record_size": 1424,
     "byte_order": "native",
     "alignment": "native_c_compiler"
   },
@@ -774,13 +774,61 @@
       "description": "Mean metallicity (metal mass / cold gas mass) of the cold gas forming bulge stars, averaged over the snapshot substeps"
     },
     {
+      "name": "SFHMassDisk",
+      "category": "galaxy",
+      "c_type": "float",
+      "metadata_type": "float_per_snapshot",
+      "numpy_type": "float32",
+      "shape": [64],
+      "offset": 348,
+      "size": 256,
+      "units": "1e10 Msun/h",
+      "description": "Stellar mass formed into the disk in each snapshot, binned by snapshot number, recycled fraction excluded; a disk-to-bulge move carries its share of every bin, and a merger the satellite's whole history, to SFHMassBulge"
+    },
+    {
+      "name": "SFHMassBulge",
+      "category": "galaxy",
+      "c_type": "float",
+      "metadata_type": "float_per_snapshot",
+      "numpy_type": "float32",
+      "shape": [64],
+      "offset": 604,
+      "size": 256,
+      "units": "1e10 Msun/h",
+      "description": "Stellar mass formed into the bulge in each snapshot, binned by snapshot number, recycled fraction excluded; a merger adds the satellite's whole history, and a disk-to-bulge move its share of every SFHMassDisk bin"
+    },
+    {
+      "name": "MHMetalsDisk",
+      "category": "galaxy",
+      "c_type": "float",
+      "metadata_type": "float_per_snapshot",
+      "numpy_type": "float32",
+      "shape": [64],
+      "offset": 860,
+      "size": 256,
+      "units": "1e10 Msun/h",
+      "description": "Metal mass locked in the stars formed into the disk in each snapshot, binned by snapshot number, recycled fraction excluded; a disk-to-bulge move carries its share of every bin, and a merger the satellite's bins, to MHMetalsBulge"
+    },
+    {
+      "name": "MHMetalsBulge",
+      "category": "galaxy",
+      "c_type": "float",
+      "metadata_type": "float_per_snapshot",
+      "numpy_type": "float32",
+      "shape": [64],
+      "offset": 1116,
+      "size": 256,
+      "units": "1e10 Msun/h",
+      "description": "Metal mass locked in the stars formed into the bulge in each snapshot, binned by snapshot number, recycled fraction excluded; a merger adds the satellite's whole history, and a disk-to-bulge move its share of every MHMetalsDisk bin"
+    },
+    {
       "name": "MassLoading",
       "category": "galaxy",
       "c_type": "float",
       "metadata_type": "float",
       "numpy_type": "float32",
       "shape": [],
-      "offset": 348,
+      "offset": 1372,
       "size": 4,
       "units": "dimensionless",
       "description": "Supernova mass-loading factor eta, the ratio of reheated gas mass to stars formed in the current star formation episode"
@@ -792,7 +840,7 @@
       "metadata_type": "float",
       "numpy_type": "float32",
       "shape": [],
-      "offset": 352,
+      "offset": 1376,
       "size": 4,
       "units": "Mpc/h",
       "description": "Effective (half-mass) radius of the bulge, 0 for a galaxy with no bulge mass"
@@ -804,7 +852,7 @@
       "metadata_type": "float",
       "numpy_type": "float32",
       "shape": [],
-      "offset": 356,
+      "offset": 1380,
       "size": 4,
       "units": "Mpc/h",
       "description": "Half-mass radius of the merger-built (classical) bulge, 0 for a galaxy with no bulge mass"
@@ -816,7 +864,7 @@
       "metadata_type": "float",
       "numpy_type": "float32",
       "shape": [],
-      "offset": 360,
+      "offset": 1384,
       "size": 4,
       "units": "Mpc/h",
       "description": "Half-mass radius of the disk-instability-built (pseudo) bulge, 0 for a galaxy with no bulge mass"
@@ -828,7 +876,7 @@
       "metadata_type": "float",
       "numpy_type": "float32",
       "shape": [],
-      "offset": 364,
+      "offset": 1388,
       "size": 4,
       "units": "1e10 Msun/h",
       "description": "Stellar mass of the bulge built through mergers"
@@ -840,7 +888,7 @@
       "metadata_type": "float",
       "numpy_type": "float32",
       "shape": [],
-      "offset": 368,
+      "offset": 1392,
       "size": 4,
       "units": "1e10 Msun/h",
       "description": "Stellar mass of the bulge built through disk instabilities (the instability channel of BulgeMass)"
@@ -852,7 +900,7 @@
       "metadata_type": "float",
       "numpy_type": "float32",
       "shape": [],
-      "offset": 372,
+      "offset": 1396,
       "size": 4,
       "units": "1e10 Msun/h",
       "description": "In-situ ICS, the cumulative satellite stellar mass stripped directly into this halo's ICS reservoir"
@@ -864,7 +912,7 @@
       "metadata_type": "float",
       "numpy_type": "float32",
       "shape": [],
-      "offset": 376,
+      "offset": 1400,
       "size": 4,
       "units": "1e10 Msun/h",
       "description": "Ex-situ ICS, the cumulative already-formed ICS brought into this halo by infalling or merging satellites"
@@ -876,7 +924,7 @@
       "metadata_type": "float",
       "numpy_type": "float32",
       "shape": [],
-      "offset": 380,
+      "offset": 1404,
       "size": 4,
       "units": "Internal",
       "description": "Mass-weighted sum of m*t at ICS deposition, in 1e10 Msun/h times code time; divide by ICS_disrupt + ICS_accrete for the mean assembly lookback"
@@ -888,7 +936,7 @@
       "metadata_type": "float",
       "numpy_type": "float32",
       "shape": [],
-      "offset": 384,
+      "offset": 1408,
       "size": 4,
       "units": "1e10 Msun/h",
       "description": "Stellar mass of the galaxy when it became a satellite; SAGE26 writes 0 for centrals (Type 0)"
@@ -900,7 +948,7 @@
       "metadata_type": "float",
       "numpy_type": "float32",
       "shape": [],
-      "offset": 388,
+      "offset": 1412,
       "size": 4,
       "units": "index",
       "description": "Snapshot number at which the galaxy last became a satellite (not a time); -1 = never; SAGE26 writes 0 for centrals (Type 0)"
@@ -912,7 +960,7 @@
       "metadata_type": "float",
       "numpy_type": "float32",
       "shape": [],
-      "offset": 392,
+      "offset": 1416,
       "size": 4,
       "units": "dimensionless",
       "description": "NFW halo concentration, set at joining for a new FoF central that was a Type 0 or 1 by SAGE26's Vmax/Vvir inversion (ConcentrationOn 3; a former satellite's infall pair), 0 if (Vmax/Vvir)^2 < 1; 0 throughout with ConcentrationOn 0"
