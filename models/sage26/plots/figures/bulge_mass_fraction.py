@@ -37,9 +37,7 @@ def plot(
         params: Dictionary with Mimic parameters
         output_dir: Output directory for the plot
         output_format: File format for the output
-
-    verbose: Whether to print verbose output
-
+        verbose: Whether to print verbose output
 
     Returns:
         Tuple of (plot_path, skip_message):

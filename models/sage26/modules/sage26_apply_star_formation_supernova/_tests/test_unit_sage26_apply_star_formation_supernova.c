@@ -242,19 +242,19 @@ static uint32_t f32_bits(const float value) {
  * @test    test_sf_commit_fused_rounding
  * @brief   The shared SF commit rounds each update once, as SAGE26 does
  *
- * SAGE26's update_from_star_formation updates [ColdGas, StellarMass] += [-(1-R), (1-R)] * stars
- * and [MetalsColdGas, MetalsStellarMass] += [-(Z(1-R)), Z(1-R)] * stars with one rounding per
- * update. The inputs lie near a float rounding midpoint, where a fused and an unfused commit
- * round to different floats: case 0 differs in StellarMass, cases 1 and 2 in ColdGas and
- * StellarMass, case 3 in MetalsColdGas and MetalsStellarMass. R is 0.43. The expected bit
- * patterns were produced by executing SAGE26's own update_from_star_formation.
+ * SAGE26's update_from_star_formation updates [ColdGas, StellarMass] += [-(1-R), (1-R)] * stars and
+ * [MetalsColdGas, MetalsStellarMass] += [-(Z(1-R)), Z(1-R)] * stars with one rounding per update.
+ * The inputs lie near a float rounding midpoint, where a fused and an unfused commit round to
+ * different floats: case 0 differs in StellarMass, cases 1 and 2 in ColdGas and StellarMass, case 3
+ * in MetalsColdGas and MetalsStellarMass. R is 0.43. The expected bit patterns are the results of
+ * SAGE26's own update_from_star_formation at these inputs.
  */
 int test_sf_commit_fused_rounding(void) {
   static const struct {
     uint32_t in[4]; /* ColdGas, StellarMass, MetalsColdGas, MetalsStellarMass */
     uint64_t stars;
     uint64_t metallicity;
-    uint32_t sage26_out[4]; /* SAGE26's update_from_star_formation, executed */
+    uint32_t sage26_out[4]; /* SAGE26's update_from_star_formation at these inputs */
   } cases[] = {
       {{0x3f800000, 0x3dcccccd, 0x00000000, 0x00000000},
        0x3fc1f707f9435e4fULL,

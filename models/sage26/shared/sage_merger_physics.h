@@ -135,7 +135,7 @@ struct MimicSageMergerLocals {
   int mass_ratio_path;      /**< 0 mi / ma, 1 the ma <= 0 < mi branch, 2 both zero */
   double central_disk_mass; /**< the target's float disk mass before the addition */
   int is_disk_dominated;    /**< central_disk_mass > 0.5 * StellarMass */
-  int major_merger;         /**< mass_ratio > ThreshMajorMerger */
+  int major_merger;         /**< mass_ratio > ThresholdMajorMerger */
   double old_disk_radius;   /**< the target's float DiskScaleRadius before the addition */
   /** BulgeSizeOn 3 only: the remnant radius's locals; all absent in mode 0, where the
    *  radius is not formed (get_bulge_radius zeroes every radius after it) */

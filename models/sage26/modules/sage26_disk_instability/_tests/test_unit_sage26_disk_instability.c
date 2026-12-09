@@ -353,11 +353,10 @@ int test_unstable_disk_transfer(void) {
  * MetalsBulgeMass one rounding above StellarMass or MetalsStellarMass. SAGE26 keeps
  * that; it has no cap on the transfer and no clamp of the bulge.
  *
- * The expected bit patterns below were produced by executing SAGE26's own
- * check_disk_instability on exactly these inputs, with G = 43007.1, AGNrecipeOn 2 and
- * BulgeSizeOn 0. ColdGas = 0 keeps SAGE26's routine from reaching its black-hole and
- * burst calls, so its end state is the transfer alone. SAGE26 leaves the bulge radii
- * (set to 0.25, 0.125 and 0.0625) unchanged.
+ * The expected bit patterns below are SAGE26's own check_disk_instability results at exactly these
+ * inputs, with G = 43007.1, AGNrecipeOn 2 and BulgeSizeOn 0. ColdGas = 0 keeps SAGE26's routine
+ * from reaching its black-hole and burst calls, so its end state is the transfer alone. SAGE26
+ * leaves the bulge radii (set to 0.25, 0.125 and 0.0625) unchanged.
  * --------------------------------------------------------------------------- */
 
 static uint32_t f32_bits(const float value) {
