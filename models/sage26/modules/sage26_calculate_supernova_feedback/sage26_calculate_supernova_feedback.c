@@ -67,8 +67,14 @@ int sage26_calculate_supernova_feedback_init(void) {
   /* Required, no default: a missing key fails here */
   int supernova_recipe_on;
   LOAD_PARAM_INT("SupernovaRecipeOn", supernova_recipe_on);
-  if (mimic_sage_validate_module_switch("sage26_calculate_supernova_feedback", "SupernovaRecipeOn",
-                                        supernova_recipe_on, "supernova feedback", "") != 0) {
+  /* Removing this module removes only the disk path's feedback: the bursts of
+   * sage26_starburst_feedback and sage26_ffb_star_formation keep theirs */
+  if (mimic_sage_validate_always_on(
+          "sage26_calculate_supernova_feedback", "SupernovaRecipeOn", supernova_recipe_on,
+          "supernova feedback",
+          "removing sage26_calculate_supernova_feedback removes only the disk-path feedback; the "
+          "starburst and feedback-free-burst feedback of sage26_starburst_feedback and "
+          "sage26_ffb_star_formation stays on") != 0) {
     return -1;
   }
   /* Optional: absent means SAGE26's default 0, the only supported value */

@@ -2,10 +2,12 @@
 """
 Integration test of the sage26 physics switches that act through the run file's contents.
 
-Three switches select physics that a run file switches off by leaving a module out:
-ReionizationOn (sage26_reionization), SupernovaRecipeOn (sage26_calculate_supernova_feedback)
-and DiskInstabilityOn (sage26_disk_instability). Each accepts only 1, and its refusal of 0 says
-to remove the module and the key. Mimic refuses a run file key that no configured module reads,
+Three switches are read by one module each: ReionizationOn (sage26_reionization), SupernovaRecipeOn
+(sage26_calculate_supernova_feedback) and DiskInstabilityOn (sage26_disk_instability). Each
+accepts only 1. A run file that leaves the module and the key out starts in all three cases;
+ReionizationOn and DiskInstabilityOn at 0 are refused with the way to switch the physics off
+(remove the module and the key), SupernovaRecipeOn at 0 as unsupported, because removing its
+module removes only the disk path's feedback and the bursts keep theirs. Mimic refuses a run file key that no configured module reads,
 in main() and not in any module's init(), so these cases run the binary on the package's
 mini-Millennium run file, redirected to a temporary output directory and to its first tree file.
 
@@ -20,8 +22,9 @@ Test cases:
       sage26_reionization the two redshifts only it reads), the run starts and completes
     - test_reionization_removed_without_its_redshifts_is_refused: removing sage26_reionization and
       ReionizationOn but not Reionization_z0 and Reionization_zr is refused naming the redshift
-    - test_switch_zero_refusal_names_the_removal: each switch at 0 with its module present is
-      refused with a message that names the module to remove and the key that goes with it
+    - test_switch_zero_refusal_names_the_route: each switch at 0 with its module present is
+      refused, naming the module, the key and the value: with the removal route for two switches,
+      as unsupported for SupernovaRecipeOn
     - test_parameter_of_a_refused_mode_is_refused: each of the six parameters is refused naming
       the key
 """
@@ -91,7 +94,7 @@ def edited_run(name, remove_modules=(), remove_keys=(), set_keys=None):
     temp_dir = Path(tempfile.mkdtemp(prefix=f"sage26_switch_{name}_"))
     TEMP_DIRS.append(temp_dir)
     document["output"]["output_directory"] = str(temp_dir / "output")
-    document["input"] = {"first_file": 0, "last_file": 0}
+    document.setdefault("input", {}).update({"first_file": 0, "last_file": 0})
 
     def without(entries):
         return [entry for entry in entries if next(iter(entry)) not in remove_modules]
@@ -149,16 +152,27 @@ def test_reionization_removed_without_its_redshifts_is_refused():
         assert f"'{key}' is not read by any configured module" in output, output[-1500:]
 
 
-def test_switch_zero_refusal_names_the_removal():
-    """Each switch at 0 with its module present: refused, naming the module and the key to remove."""
+def test_switch_zero_refusal_names_the_route():
+    """Each switch at 0 with its module present is refused, naming the module, key and value.
+
+    ReionizationOn and DiskInstabilityOn say to remove the module with the key; SupernovaRecipeOn
+    says the package does not support switching supernova feedback off, because the starburst and
+    feedback-free-burst feedback stays on without sage26_calculate_supernova_feedback.
+    """
     require_pair()
     for switch, (module, _own_keys) in MODULE_SWITCHES.items():
         returncode, output = edited_run(f"zero_{switch}", set_keys={switch: 0})
         assert returncode != 0, f"{switch} = 0 must be refused"
         assert f"{module}: {switch} = 0 is not supported" in output, output[-1500:]
-        assert (
-            f"removing {module} from the run file's modules together with {switch}" in output
-        ), output[-1500:]
+        if switch == "SupernovaRecipeOn":
+            assert (
+                "the package does not support switching supernova feedback off" in output
+            ), output[-1500:]
+            assert "is switched off by removing" not in output, output[-1500:]
+        else:
+            assert (
+                f"removing {module} from the run file's modules together with {switch}" in output
+            ), output[-1500:]
 
 
 def test_parameter_of_a_refused_mode_is_refused():
@@ -180,7 +194,7 @@ def main():
                 test_module_left_out_with_key_kept_is_refused,
                 test_module_and_key_removed_starts,
                 test_reionization_removed_without_its_redshifts_is_refused,
-                test_switch_zero_refusal_names_the_removal,
+                test_switch_zero_refusal_names_the_route,
                 test_parameter_of_a_refused_mode_is_refused,
             ],
             "sage26 Physics Switch Refusals (test_integration_sage26_switch_refusals.py)",

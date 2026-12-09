@@ -38,7 +38,7 @@ The 1 km/s floor applies to the scaling only. The reheated gas goes to the FoF c
 - `FeedbackReheatingEpsilon`: the reheating efficiency (mass reheated per unit stellar mass, before the FIRE scaling); required, finite and >= 0; the run files hold 2.9.
 - `FeedbackEjectionEfficiency`: the fraction of supernova energy available for ejection (before the FIRE scaling); required, within [0, 100]; the run files hold 0.3.
 - `FIREmodeOn`: required, 0 (fixed efficiency) or 1 (FIRE scaling, the run files' value). Any other value, or a missing key, fails initialisation naming the parameter. `sage26_starburst_feedback` reads the same parameter for every burst.
-- `SupernovaRecipeOn`: required, 1. The package switches supernova feedback off by leaving this module out of the run file together with `SupernovaRecipeOn`, so a 0 is refused, naming the parameter and the value and saying so; any other value is refused too.
+- `SupernovaRecipeOn`: required, 1. A 0 is refused, naming the module, the parameter and the value, because the package does not support switching supernova feedback off: leaving this module and the key out of the run file removes only the disk-path feedback, and the burst feedback of `sage26_starburst_feedback` and the feedback-free-burst feedback of `sage26_ffb_star_formation` stay on; any other value is refused too.
 - `KarpovModeOn`: optional, absent meaning SAGE26's default 0, the only supported value; 1 and every other value are refused at initialisation naming the parameter and the value (SAGE26's Karpov et al. model is not implemented).
 
 ## Tests

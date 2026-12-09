@@ -601,22 +601,28 @@ static int names_value(const struct parameter_case *row, const char *log) {
 }
 
 /**
- * @brief Whether the refusal of a module switch set to 0 names the module to remove and the key
- *        that goes with it
+ * @brief Whether the refusal of a module switch set to 0 states the way the physics is switched
+ *        off, or that it cannot be
  *
- * ReionizationOn, SupernovaRecipeOn and DiskInstabilityOn at 0 are refused with the way the
- * physics is switched off: remove the reading module and the key from the run file. Every other
- * row passes.
+ * ReionizationOn and DiskInstabilityOn at 0 are refused with the way the physics is switched off:
+ * remove the reading module and the key from the run file. SupernovaRecipeOn at 0 is refused as
+ * unsupported, naming the module and saying that removing it removes only the disk-path
+ * feedback. Every other row passes.
  */
 static int names_removal(const struct parameter_case *row, const char *log) {
   static const struct {
     const char *key;
     const char *module;
   } REMOVAL[] = {{"ReionizationOn", "sage26_reionization"},
-                 {"SupernovaRecipeOn", "sage26_calculate_supernova_feedback"},
                  {"DiskInstabilityOn", "sage26_disk_instability"}};
   if (row->value == NULL || strcmp(row->value, "0") != 0) {
     return 1;
+  }
+  if (strcmp(row->key, "SupernovaRecipeOn") == 0) {
+    return strstr(log, "sage26_calculate_supernova_feedback: SupernovaRecipeOn = 0 is not "
+                       "supported: the package does not support switching supernova feedback "
+                       "off (removing sage26_calculate_supernova_feedback removes only the "
+                       "disk-path feedback") != NULL;
   }
   for (size_t i = 0; i < COUNT(REMOVAL); i++) {
     if (strcmp(row->key, REMOVAL[i].key) == 0) {
@@ -651,7 +657,7 @@ int test_parameter_refusals(void) {
     TEST_ASSERT(strstr(log, row->key) != NULL, message);
     snprintf(message, sizeof(message), "%s: the error must name the value", label);
     TEST_ASSERT(names_value(row, log), message);
-    snprintf(message, sizeof(message), "%s: the error must name the module to remove", label);
+    snprintf(message, sizeof(message), "%s: the error must give the switch-off route", label);
     TEST_ASSERT(names_removal(row, log), message);
     char refuser[160];
     snprintf(refuser, sizeof(refuser), "Module '%s' initialization failed", row->readers[0]);
@@ -674,7 +680,7 @@ int test_parameter_refusals(void) {
       snprintf(message, sizeof(message), "%s: %s's error must name the value", label,
                row->readers[k]);
       TEST_ASSERT(names_value(row, log), message);
-      snprintf(message, sizeof(message), "%s: %s's error must name the module to remove", label,
+      snprintf(message, sizeof(message), "%s: %s's error must give the switch-off route", label,
                row->readers[k]);
       TEST_ASSERT(names_removal(row, log), message);
     }

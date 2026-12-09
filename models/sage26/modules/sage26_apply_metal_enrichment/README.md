@@ -33,7 +33,7 @@ A fraction `f_Z = FracZleaveDisk * exp(-Mvir_central / 30)` of the new metals es
 - `Yield`: metal mass produced per unit stellar mass formed; required, within [0, 1]; the run files hold 0.025.
 - `FracZleaveDisk`: the maximum fraction of new metals ejected straight to the central's halo; required, within [0, 1]; the run files hold 0.0, so every new metal stays in the cold gas while it exceeds the threshold.
 - `CGMrecipeOn`: required, 0 or 1; 1 (the run files' value) routes the escaping metals by the central's `Regime`, 0 always to `MetalsHotGas`. Any other value, or a missing key, fails initialisation naming the parameter.
-- `DustySAGEMode`: required, 0; SAGE26's dust modes 1 and 2 are not implemented, and 1, 2 and every other value, or a missing key, fail initialisation naming the parameter and the value.
+- `DustySAGEMode`: required, 0; SAGE26's dust modes 1 and 2 are not implemented, and 1, 2 and every other value fail initialisation naming the parameter and the value, and a missing key fails naming the parameter.
 
 ## Tests
 

@@ -4,9 +4,11 @@
  *
  * Seven SAGE26 switches select physics the package either always runs or does not run at all:
  *
- *   - ReionizationOn, SupernovaRecipeOn and DiskInstabilityOn accept only 1. The package switches
- *     the physics off by leaving its module out of the run file, so a 0 is refused with a message
- *     that names the module to remove.
+ *   - ReionizationOn and DiskInstabilityOn accept only 1. The package switches the physics off by
+ *     leaving its module out of the run file, so a 0 is refused with a message that names the
+ *     module to remove.
+ *   - SupernovaRecipeOn accepts only 1. Leaving sage26_calculate_supernova_feedback out switches
+ *     off only the disk path's feedback, so a 0 is refused as unsupported.
  *   - KarpovModeOn, H2DepletionMode, DarkSAGEMode and DustySAGEMode accept only 0, SAGE26's
  *     default; every other value selects physics the package does not implement.
  *
@@ -42,6 +44,35 @@ static inline int mimic_sage_validate_module_switch(const char *module_name, con
               "modules together with %s%s from modules.parameters (a key no module reads is "
               "refused)",
               module_name, parameter, physics, module_name, parameter, own_keys);
+    return -1;
+  }
+  ERROR_LOG("%s: %s = %d is not supported: the package accepts only 1 (%s on)", module_name,
+            parameter, value, physics);
+  return -1;
+}
+
+/**
+ * @brief Refuse a switch at 0 whose physics the package cannot switch off
+ *
+ * Accepts only 1. A 0 is refused with a message that says so and why, naming the module, the
+ * parameter and the value.
+ *
+ * @param module_name  The reading module, for the error message
+ * @param parameter    The switch's name
+ * @param value        The loaded value
+ * @param physics      What the switch selects, for the message ("supernova feedback")
+ * @param why          Why leaving the module out does not switch the physics off
+ * @return 0 for 1; -1 (with an error naming the module, the parameter and the value) otherwise
+ */
+static inline int mimic_sage_validate_always_on(const char *module_name, const char *parameter,
+                                                const int value, const char *physics,
+                                                const char *why) {
+  if (value == 1) {
+    return 0;
+  }
+  if (value == 0) {
+    ERROR_LOG("%s: %s = 0 is not supported: the package does not support switching %s off (%s)",
+              module_name, parameter, physics, why);
     return -1;
   }
   ERROR_LOG("%s: %s = %d is not supported: the package accepts only 1 (%s on)", module_name,

@@ -40,7 +40,7 @@ Both laws use the star-forming radius `reff = StarFormingDiskFactor * DiskScaleR
 - `H2RadialIntegrationOn` (1), `H2RadialNBins` (25), `H2RadialRMaxFactor` (5.0): the radial integration, required and accepted only at these values (the single-slab branch is not supported); the integration runs over 25 bins out to 5 disk scale radii.
 - `H2DepletionMode`: optional, absent meaning SAGE26's default 0, the only supported value; 1 to 5 and every other value are refused at initialisation naming the parameter and the value (the molecular depletion-time laws are not implemented).
 
-A missing key, or a value outside the accepted ones (also when `SFprescription` is 0), fails initialisation naming the parameter.
+A missing required key, or a value outside the accepted ones (also when `SFprescription` is 0), fails initialisation naming the parameter; `H2DepletionMode` is optional.
 
 ## Notes
 
