@@ -4,8 +4,8 @@
 SAGE26 Cooling Rate Against Halo Mass Plot
 
 Follows the "Plotting tcool/tff vs Mvir" section of SAGE26's plotting script: the cooling rate of
-galaxies against halo mass on a logarithmic axis, the circumgalactic-medium regime in blue and the
-hot regime in red; a galaxy of any other regime is drawn coloured by virial temperature, with a
+centrals against halo mass on a logarithmic axis, the circumgalactic-medium regime in blue and the
+hot regime in red; a central of any other regime is drawn coloured by virial temperature, with a
 colour bar, only where there is one. Where it differs from SAGE26 the difference is stated below.
 
 Requires: CoolingRate, Mvir, Rvir, Regime, Vvir, Type
@@ -16,7 +16,8 @@ Msun as SAGE26 converts it: x 1e10 / hubble_h), Rvir (Mpc/h, only to select), Ty
 centrals are drawn), Regime (0 circumgalactic medium, 1 hot) and Vvir (km/s; the virial temperature
 is 35.9 Vvir^2 K). Regime is set each snapshot for a central; a satellite or an orphan keeps the
 value it had at its last snapshot as a central, which describes its halo at infall, not the halo its
-point stands at.
+point stands at, and a galaxy that was never a central keeps -1, the property's init_value
+(models/sage26/model_properties.yaml).
 
 Differences from SAGE26: only centrals (Type 0) are drawn, in the regime series and in the
 unclassified series alike, where SAGE26's script draws every galaxy whatever its Type; beyond that,

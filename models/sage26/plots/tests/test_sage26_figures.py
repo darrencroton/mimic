@@ -17,9 +17,11 @@ Validates: the generic cases of tests/framework/plot_checks.py for every registe
            selection of stellar_vs_halo_mass_by_regime and tcool_vs_mvir, which draw the regime
            series, and the unclassified series of tcool_vs_mvir, from centrals only)
            the labels where they carry a unit or a convention that differs from SAGE26's; the
-           colour bar of tcool_vs_mvir; the run parameters the rcool figure reads; the sampling cap
-           of each sampled figure; a unit case for each figure-local helper and for the shared
-           binning helpers; the bin, threshold and window constants a figure holds only inline;
+           colour bar of tcool_vs_mvir, absent with only regimes 0 and 1 and present on the default
+           catalogue, whose centrals of Regime -1 (rows 10, 20, ...) the fixture's rule makes; the
+           run parameters the rcool figure reads; the sampling cap of each sampled figure; a unit
+           case for each figure-local helper and for the shared binning helpers; the bin,
+           threshold and window constants a figure holds only inline;
            the snapshot-selection helpers (inclusive z-range ends, empty bins, nearest snapshot,
            its tie, order independence); end-to-end wiring cases for the evolution figures,
            each a one-snapshot catalogue whose plotted point is a hand-derived literal; and the
@@ -197,6 +199,21 @@ def test_labels__tcool_vs_mvir_with_only_regimes_0_and_1_has_no_colour_bar():
     assert run.skip is None and run.fig is not None, f"tcool_vs_mvir skipped: {run.skip}"
     data, bars = describe_figure(run.fig)
     assert bars == [], f"colour-bar labels {bars}"
+    assert len(data) == 1, f"{len(data)} data axes"
+
+
+def test_labels__default_catalogue_has_unclassified_centrals_and_tcool_vs_mvir_its_colour_bar():
+    """The fixture's rule (every tenth central from row 10 is of Regime -1) keeps the unclassified
+    series of tcool_vs_mvir drawn: the default catalogue holds centrals (Type 0) of Regime -1, and
+    the figure drawn from it carries the T_vir colour bar. A satellite or an orphan is never of
+    Regime -1 there, so the colour bar comes from the centrals the Type 0 selection keeps."""
+    catalogue = build_catalogue()
+    central = catalogue.Type == 0
+    unclassified = int(np.count_nonzero(catalogue.Regime[central] == -1))
+    assert unclassified == 149, f"{unclassified} centrals of Regime -1, expected 149"
+    assert not np.any(catalogue.Regime[~central] == -1), "a satellite or orphan of Regime -1"
+    data, bars = describe_figure(HARNESS.render("tcool_vs_mvir").fig)
+    assert bars == [r"$T_{\rm vir}$ (K)"], f"colour-bar labels {bars}"
     assert len(data) == 1, f"{len(data)} data axes"
 
 
@@ -1731,6 +1748,7 @@ CASES = [
     test_reservoir_helper_returns_seven_reservoirs_and_their_exact_sum,
     test_labels__units_and_conventions_that_differ_from_sage26,
     test_labels__tcool_vs_mvir_with_only_regimes_0_and_1_has_no_colour_bar,
+    test_labels__default_catalogue_has_unclassified_centrals_and_tcool_vs_mvir_its_colour_bar,
     test_run_parameters__rcool_title_and_selection_use_the_runs_mshock_msun,
     test_run_parameters__missing_key_warns_and_uses_the_fallback,
     test_cap__sampled_figures_hold_their_literal_cap_and_sample_to_it,

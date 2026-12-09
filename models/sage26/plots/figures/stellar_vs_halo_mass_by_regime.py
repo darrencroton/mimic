@@ -4,7 +4,7 @@
 SAGE26 Stellar Mass Against Halo Mass By Regime Plot
 
 Follows the "Plotting stellar mass vs halo mass colored by regime" section of SAGE26's plotting
-script: the stellar mass of galaxies against the mass of their halo, the circumgalactic-medium
+script: the stellar mass of centrals against the mass of their halo, the circumgalactic-medium
 regime in blue and the hot regime in red. Where it differs from SAGE26 the difference is stated
 below.
 
@@ -14,7 +14,8 @@ Fields read (units): Mvir and StellarMass (1e10 Msun/h, converted to Msun as SAG
 1e10 / hubble_h), Type (0 central; only centrals are drawn) and Regime (0 circumgalactic medium, 1
 hot; other values are drawn in neither series). Regime is set each snapshot for a central; a
 satellite or an orphan keeps the value it had at its last snapshot as a central, which describes
-its halo at infall, not the halo its point stands at.
+its halo at infall, not the halo its point stands at, and a galaxy that was never a central keeps
+-1, the property's init_value (models/sage26/model_properties.yaml).
 
 Differences from SAGE26: only centrals (Type 0) are drawn, where SAGE26's script draws every galaxy
 of Regime 0 or 1 whatever its Type; the sample comes from one random.Random(2222) per figure, not

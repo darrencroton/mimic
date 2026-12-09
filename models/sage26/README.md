@@ -221,7 +221,7 @@ The figures in registry order, the 31 snapshot figures first. In the *Follows* c
 | `quenched_central_satellite_counts` | Average numbers of quenched centrals and satellites per redshift bin. | `allresults-history.py` `QuenchedCentralSatelliteCounts` |
 | `ffb_fraction_cut_down` | Fraction of resolved galaxies in the feedback-free-burst regime against redshift at the run's eight snapshots: a cut-down version of figure 8 of SAGE26's `paper2_plots.py`, without its MBK25 comparison run. | `paper2_plots.py` figure 8 (listed in its header as `plot_23c_ffb_fraction_bk25`), cut down |
 
-SAGE26's `StellarMassFunctionEvolution` and `SFRFunctionEvolution` have no counterpart: each draws a redshift bin only where the standard error over the bin's snapshots is positive, which needs more than one written snapshot per bin. The other figures of `paper1_plots.py` (figures 2 to 12 and the referee-letter figures) and of `paper2_plots.py` (figures 1 to 7 and `FFBPropertiesContours_Combined`) have no counterpart: the package draws none of them.
+SAGE26's `StellarMassFunctionEvolution` and `SFRFunctionEvolution` have no counterpart: each draws a redshift bin only where the standard error over the bin's snapshots is positive, which needs more than one written snapshot per bin. The other figures of `paper1_plots.py` (figures 2 to 12 and the referee-letter figures) and of `paper2_plots.py` (figures 1 to 7 and `FFBPropertiesContours_Combined`) are followed by no registered figure; several of the same relations appear among the figures that follow `allresults-local.py` and `allresults-history.py`.
 
 ## Build, Run, and Test
 
