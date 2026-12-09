@@ -153,7 +153,7 @@ The generalised converter (`convert/mimic-convert/convert_trees.py`, format vers
 
 | Package | Legs | Result |
 |---|---|---|
-| `mini-millennium-horizontal` | `halos-only`, `sage16` and `sage26`, fixed and dynamic (six legs) | all 11 stages and all six legs PASS on complete real gapped data (2026-12-09), bitwise per `UniqueGalaxyID` over the eight output snapshots: `halos-only` 292,163 galaxies in 20 fields, fixed and dynamic; `sage16` 187,832 (fixed) and 187,817 (dynamic) galaxies in 42 fields; the two `sage26` legs 187,833 galaxies each (fixed and dynamic) in all 79 fields |
+| `mini-millennium-horizontal` | `halos-only`, `sage16` and `sage26`, fixed and dynamic (six legs) | all 11 stages and all six legs PASS on complete real gapped data (2026-12-10), bitwise per `UniqueGalaxyID` over the eight output snapshots: `halos-only` 292,163 galaxies in 20 fields, fixed and dynamic; `sage16` 187,832 (fixed) and 187,817 (dynamic) galaxies in 42 fields; the two `sage26` legs 187,833 galaxies each (fixed and dynamic) in all 79 fields |
 | `micro-uchuu-horizontal` | `halos-only`, fixed and dynamic | PASS on complete real data (2026-11-22) |
 | `micro-uchuu-hdf5-horizontal` | `halos-only`, fixed and dynamic | PASS on complete real data (2026-09-29) |
 | `millennium-horizontal` | `halos-only`, fixed and dynamic | PASS on complete real data, all 512 files (2026-10-02; 15 minutes) |
