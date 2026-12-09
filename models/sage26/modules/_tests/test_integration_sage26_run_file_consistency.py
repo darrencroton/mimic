@@ -8,8 +8,9 @@ Validates: each of the package's run files (models/sage26/input/sage26_*.yaml) a
            (every phase, every entry and its processing mode, in order), the same model
            parameters with the same values and the same timestep keys (TIMESTEP_KEYS) as the
            mini-Millennium run file of its driver: sage26_mini-millennium.yaml for a vertical
-           simulation package, sage26_mini-millennium-horizontal.yaml for a horizontal one. The driver is the file's simulation package's input.processing_order,
-           read by scripts/discovery.py (package_processing_order), never inferred from a name.
+           simulation package, sage26_mini-millennium-horizontal.yaml for a horizontal one.
+           The driver is the file's simulation package's input.processing_order, read by
+           scripts/discovery.py (package_processing_order), never inferred from a name.
            The model parameters are the keys the package's module_info.yaml files declare under
            dependencies.parameters, read from those files; a parameter is compared by presence and
            value, so an optional parameter absent from both files agrees. A parameter key in a run
@@ -20,9 +21,9 @@ Validates: each of the package's run files (models/sage26/input/sage26_*.yaml) a
 The test reads files only: it runs no Mimic and needs no build, and it compares every file under
 whichever pair runs it. Registered in this directory's module_info.yaml, it runs in the
 integration tier of the pairs whose model tests are registered (FULL_MODEL_TEST_SIMULATIONS in
-scripts/discovery.py), the horizontal files included, and from any pair when run directly. Each file compared emits its own result marker, and three
-known-bad copies, written to a temporary directory, show that the comparison fails naming the
-file and the key.
+scripts/discovery.py), the horizontal files included, and from any pair when run directly. Each
+file compared emits its own result marker, and three known-bad copies, written to a temporary
+directory, show that the comparison fails naming the file and the key.
 
 Test cases:
     - test_matches_reference__<file>: one per run file compared, the file agrees with its driver's
