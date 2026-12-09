@@ -425,6 +425,71 @@ def test_differing_nan_payloads_are_a_difference():
     print("  ✓ differing NaN payloads are detected")
 
 
+def make_history_records(ids):
+    """Build one snapshot's records with a 64-element history array, one per id.
+
+    Every element of every record holds a distinct non-zero value (history
+    elements ``100 * row + 1`` to ``100 * row + 64``), so a comparator that
+    visited only some columns of the array, or confused one column or record for
+    another, would still see a changed element. The record type is
+    ``RECORD_DTYPE`` followed by a per-snapshot history array of 64 float32
+    elements, the shape of a model's star-formation-history fields.
+    """
+    dtype = numpy.dtype(RECORD_DTYPE.descr + [("SFHMassDisk", "<f4", (64,))])
+    rows = numpy.arange(len(ids))
+    records = numpy.zeros(len(ids), dtype=dtype)
+    records["UniqueGalaxyID"] = ids
+    records["StellarMass"] = rows + 0.5
+    records["Type"] = 70 + rows
+    records["Len"] = 80 + rows
+    records["SFHMassDisk"] = numpy.arange(64, dtype="<f4") + 1 + 100 * rows[:, numpy.newaxis]
+    return records
+
+
+def test_identical_history_arrays_compare_equal():
+    """Two runs whose records, history arrays included, are identical compare equal."""
+    print("Testing identical history arrays...")
+    with scratch() as root:
+        records = make_history_records([1_000_000_001, 1_000_000_002, 1_000_000_003])
+        left, right = build_pair(root, [{0: records}], [{0: records.copy()}])
+        status, report = compare(left, right)
+        assert_status(status, IDENTICAL, report, "identical history arrays")
+        assert "PASSED" in report, f"identical history arrays did not report PASSED\n{report}"
+    print("  ✓ identical history arrays compare equal")
+
+
+def test_one_changed_history_element_is_detected():
+    """A one-ulp change to the last element of one galaxy's history array is a difference."""
+    print("Testing one changed history element...")
+    with scratch() as root:
+        left_records = make_history_records([1_000_000_001, 1_000_000_002, 1_000_000_003])
+        right_records = left_records.copy()
+        right_records["SFHMassDisk"][1, 63] = numpy.nextafter(
+            right_records["SFHMassDisk"][1, 63], numpy.float32(numpy.inf)
+        )
+
+        # Guard the premise: the two runs differ in exactly one element, column 63
+        # of the second galaxy's history, and in nothing else. Elements are
+        # compared as bit patterns, one element per (record, column), so a
+        # fixture that changed any other element of any field fails here.
+        changed = []
+        for name in left_records.dtype.names:
+            bits = f"<u{left_records.dtype[name].base.itemsize}"
+            left_bits = numpy.ascontiguousarray(left_records[name]).view(bits)
+            right_bits = numpy.ascontiguousarray(right_records[name]).view(bits)
+            differs = (left_bits != right_bits).reshape(len(left_records), -1)
+            changed += [(name, int(row), int(column)) for row, column in numpy.argwhere(differs)]
+        assert changed == [("SFHMassDisk", 1, 63)], f"the fixture changed {changed}"
+
+        left, right = build_pair(root, [{0: left_records}], [{0: right_records}])
+        status, report = compare(left, right)
+        assert_status(status, DIFFERENT, report, "one changed history element")
+        assert (
+            "SFHMassDisk: 1 record(s) differ" in report
+        ), f"the differing history field was not named\n{report}"
+    print("  ✓ one changed element of a history array is detected and the field is named")
+
+
 # --------------------------------------------------------------------------
 # Structural disagreements
 # --------------------------------------------------------------------------
@@ -1529,6 +1594,8 @@ def main():
             test_signed_zero_is_a_difference,
             test_identical_nan_payloads_are_not_a_difference,
             test_differing_nan_payloads_are_a_difference,
+            test_identical_history_arrays_compare_equal,
+            test_one_changed_history_element_is_detected,
             test_snapshot_set_mismatch_is_detected,
             test_schema_mismatch_is_detected,
             test_task_suffixed_partitions_are_aggregated_in_snapshot_task_order,
