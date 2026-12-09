@@ -135,7 +135,7 @@ def plot(
     ax.set_xlabel(r"Spin Parameter", fontsize=AXIS_LABEL_SIZE)
     ax.set_ylabel(r"Number", fontsize=AXIS_LABEL_SIZE)
 
-    # Set the x and y axis minor ticks with MaxNLocator to avoid excessive ticks
+    # Set the x-axis minor ticks
     ax.xaxis.set_minor_locator(MultipleLocator(0.01))
     # Use MaxNLocator instead to prevent too many ticks
     ax.yaxis.set_minor_locator(MaxNLocator(10))

@@ -300,7 +300,7 @@ def plot(
     ax.set_xlabel(r"Central log$_{10}$ M$_{\rm vir}$ [M$_{\odot}$]", fontsize=AXIS_LABEL_SIZE)
     ax.set_ylabel(r"Baryon Fraction", fontsize=AXIS_LABEL_SIZE)
 
-    # Set the x and y axis minor ticks with MaxNLocator to avoid excessive ticks
+    # Set the x- and y-axis minor ticks; MaxNLocator keeps the y axis from excessive ticks
     ax.xaxis.set_minor_locator(MultipleLocator(0.5))
     ax.yaxis.set_minor_locator(MaxNLocator(10))
 

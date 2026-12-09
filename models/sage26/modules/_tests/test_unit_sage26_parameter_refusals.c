@@ -21,9 +21,9 @@
  * The rows cover, for every parameter, a missing key where the key is required, every value that is
  * out of range or unsupported, and each distinct bound a parameter has (for example the three
  * different upper bounds of FeedbackEjectionEfficiency). A second table holds the accepted values:
- * every supported switch value, the inclusive edges of each range and the optional key left out
- * each initialise the whole pipeline, so a refusal cannot pass because the pipeline itself is
- * broken.
+ * every supported switch value, one or both inclusive edges of the ranges it lists, and the
+ * optional key left out each initialise the whole pipeline, so a refusal cannot pass because the
+ * pipeline itself is broken.
  *
  * Test cases:
  *   - test_parameter_refusals: the refusal rows
@@ -394,8 +394,8 @@ static const struct parameter_case REFUSALS[] = {
     {"DustySAGEMode", "-1", NULL, NULL, DUSTY_SAGE_MODE},
 };
 
-/* Configurations that must initialise: the unchanged defaults, each supported switch value, the
- * inclusive edges of the ranges and the optional key left out */
+/* Configurations that must initialise: the unchanged defaults, each supported switch value, one or
+ * both inclusive edges of the ranges it lists, and the optional key left out */
 static const struct parameter_case ACCEPTED[] = {
     {NULL, NULL, NULL, NULL, NULL},
     {"CGMrecipeOn", "0", NULL, NULL, NULL},

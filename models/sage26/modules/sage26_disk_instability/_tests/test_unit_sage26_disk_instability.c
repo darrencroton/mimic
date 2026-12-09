@@ -31,7 +31,7 @@
  * test_unit_sage26_parameter_refusals.c.
  */
 
-#include "../../tests/framework/test_framework.h"
+#include "../../../../tests/framework/test_framework.h"
 #include "core/module_registry.h"
 #include "../../../../tests/framework/test_phase_config.h"
 #include "core/module_interface.h"
