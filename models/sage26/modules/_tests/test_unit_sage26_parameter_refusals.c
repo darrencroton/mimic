@@ -355,8 +355,10 @@ static const struct parameter_case REFUSALS[] = {
     {"EnhancedSFEfficiency", "nan", NULL, NULL, ENHANCED_SF_EFFICIENCY},
 
     /* The switches with one supported value. ReionizationOn, SupernovaRecipeOn and
-     * DiskInstabilityOn accept only 1; KarpovModeOn and H2DepletionMode are optional and accept
-     * only 0; DarkSAGEMode and DustySAGEMode are required and accept only 0 */
+     * DiskInstabilityOn accept only 1 (a 0 gives the removal route for ReionizationOn and
+     * DiskInstabilityOn and the "not supported" wording for SupernovaRecipeOn); KarpovModeOn and
+     * H2DepletionMode are optional and accept only 0; DarkSAGEMode and DustySAGEMode are required
+     * and accept only 0 */
     {"ReionizationOn", NULL, NULL, NULL, REIONIZATION_ON},
     {"ReionizationOn", "0", NULL, NULL, REIONIZATION_ON},
     {"ReionizationOn", "2", NULL, NULL, REIONIZATION_ON},

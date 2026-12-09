@@ -7,9 +7,10 @@ Three switches are read by one module each: ReionizationOn (sage26_reionization)
 accepts only 1. A run file that leaves the module and the key out starts in all three cases;
 ReionizationOn and DiskInstabilityOn at 0 are refused with the way to switch the physics off
 (remove the module and the key), SupernovaRecipeOn at 0 as unsupported, because removing its
-module removes only the disk path's feedback and the bursts keep theirs. Mimic refuses a run file key that no configured module reads,
-in main() and not in any module's init(), so these cases run the binary on the package's
-mini-Millennium run file, redirected to a temporary output directory and to its first tree file.
+module removes only the disk path's feedback and the bursts keep theirs. Mimic refuses a run
+file key that no configured module reads, in main() and not in any module's init(), so these
+cases run the binary on the package's mini-Millennium run file, redirected to a temporary output
+directory and to its first tree file.
 
 Six parameters that only a mode the package refuses would read (H2DiskAreaOption,
 ConcentrationScatter, DustSNIIYields, DustSNIaYields, DustBinaryFraction, DustGrowthMaxDtoZ) are
@@ -128,7 +129,11 @@ def test_module_left_out_with_key_kept_is_refused():
 
 
 def test_module_and_key_removed_starts():
-    """Each module removed with its switch: the run starts and completes (the physics is off)."""
+    """Each module removed with its switch: the run starts and completes.
+
+    The physics is then off for ReionizationOn and DiskInstabilityOn; for SupernovaRecipeOn only
+    the disk path's feedback is, and the bursts keep theirs.
+    """
     require_pair()
     for switch, (module, own_keys) in MODULE_SWITCHES.items():
         returncode, output = edited_run(

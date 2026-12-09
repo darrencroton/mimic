@@ -123,7 +123,7 @@ modules:
     # Supernova Feedback
     EnergySN: 1.0e51                    # Energy per supernova [erg]
     EtaSN: 5.0e-3                       # Supernovae per solar mass of stars formed
-    SupernovaRecipeOn: 1                # Supernova feedback (1 only; 0 is switched off by leaving sage26_calculate_supernova_feedback out)
+    SupernovaRecipeOn: 1                # Supernova feedback (1 only; 0 is not supported: removing sage26_calculate_supernova_feedback removes only the disk-path feedback)
     FeedbackReheatingEpsilon: 2.9       # Reheating efficiency
     FeedbackEjectionEfficiency: 0.3     # Ejection efficiency
     FIREmodeOn: 1                       # SN feedback (0=fixed efficiency, 1=FIRE mass loading)
