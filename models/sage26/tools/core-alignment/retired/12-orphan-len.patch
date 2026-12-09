@@ -1,0 +1,35 @@
+core-alignment patch 12-orphan-len (git apply ignores this header)
+
+Item 12: the orphan Len. The half of the first import's inheritance item that v1.0.1 did not
+retire. It applies last.
+
+SAGE26 v1.0.1 behaviour: the orphan branch of join_galaxies_of_progenitors
+(R/src/core_build_model.c:326-342) sets deltaMvir, Mvir, possibly MergTime and the infall values,
+and Type = 2, but never assigns Len, so an orphan keeps the Len it last had as a Type 0 or 1; the
+only stores to a galaxy's Len are at creation (R/src/model_misc.c:99) and on the first-occupied
+update (R/src/core_build_model.c:263).
+
+Mimic behaviour replaced: inherit_descendant_halos (src/core/inheritance.c:148-197) calls
+make_orphan for a Type 0 or 1 row of a progenitor that is not the main branch (:179), and
+make_orphan sets Len = 0 (:86).
+
+What the patch changes: around that make_orphan call the row's Len is kept and restored.
+make_orphan itself is unchanged (its other callers keep Len = 0), and no type changes.
+
+What it would change in other packages: any package that writes Type 2 rows (sage16, halos-only)
+would write an orphan's last Len instead of 0.
+
+diff --git a/src/core/inheritance.c b/src/core/inheritance.c
+index 0f40b718..6db41dd0 100644
+--- a/src/core/inheritance.c
++++ b/src/core/inheritance.c
+@@ -188,5 +188,9 @@ int64_t inherit_descendant_halos(struct GalaxyPool *pool, struct Halo *workspace
+         apply_descendant_properties(&workspace[end], descendant);
+       } else {
++        /* core-alignment 12: SAGE26's orphan branch never assigns Len, so an orphan keeps its
++         * last Len (R/src/core_build_model.c:326-342) */
++        const int len = workspace[end].Len;
+         make_orphan(&workspace[end]);
++        workspace[end].Len = len;
+       }
+     }
