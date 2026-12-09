@@ -5,7 +5,8 @@ Gate the distributed horizontal driver on per-UniqueGalaxyID identity with the s
 Usage::
 
     MODEL=<caller model> SIMULATION=<caller simulation> [MPIRUN="mpirun --oversubscribe"] \\
-        python tests/manual/test_distributed_identity.py [--only halos-only|sage16|sage26|sham|hod]
+        python tests/manual/test_distributed_identity.py \\
+        [--only halos-only|sage16|sage26|sham|hod|array-fixture]
 
 ``make tests-distributed`` runs it. ``--only`` (repeatable) is a development aid: a filtered run
 is not the gate, so it ends with a ``PARTIAL:`` summary and exit status 3 even when every check
@@ -39,10 +40,11 @@ Steps, each reported as ``MIMIC_RESULT:`` markers and gated:
    with N > 0. Every count's output must pass
    ``scripts/compare_cross_format_identity.py --compare-created`` against the serial output, and
    for ``hod`` the comparator must report created rows (``UniqueGalaxyID < 0``) on both sides, so
-   the created-record path is never compared vacuously. Both binaries of a leg are production
-   builds (``TEST_BUILD=no``); the non-MPI one is built with ``USE-MPI=`` given explicitly and any
-   ``USE-MPI`` in the environment removed, so the serial reference is non-MPI whatever the caller
-   exported (the Makefile enables MPI for any non-empty value).
+   the created-record path is never compared vacuously. Both binaries of a model leg are
+   production builds (``TEST_BUILD=no``; the array-fixture leg of step 4 alone is a test build);
+   the non-MPI one is built with ``USE-MPI=`` given explicitly and any ``USE-MPI`` in the
+   environment removed, so the serial reference is non-MPI whatever the caller exported (the
+   Makefile enables MPI for any non-empty value).
 3. Chunked legs (``input.forest_chunks``, set by editing the parsed run file) for ``halos-only``,
    ``sage16``, ``sage26`` and ``hod``: with the non-MPI binary, serial runs at ``forest_chunks`` 2,
    3 and 8 (run directories ``chunks<G>``), and with the MPI binary, ``-np 2`` at
@@ -63,6 +65,23 @@ Steps, each reported as ``MIMIC_RESULT:`` markers and gated:
    ``hod`` run file, one serial launch at ``forest_chunks: 2`` must fail at configuration with the
    snapshot-scope refusal (``never holds a whole snapshot`` and ``needs forest_chunks: 1``) and
    never log ``Opened horizontal run`` (``chunked_refused_``).
+4. The ``array-fixture`` leg, after the model legs: ``halos-only`` built as a test build
+   (``TEST_BUILD=yes``, both binaries, labelled ``array-fixture_<simulation>``), running
+   ``simulations/mini-millennium-horizontal/_tests/input/forest_blocks_array_fixture.yaml``, in
+   which the framework fixture ``test_fixture`` (``process_full_halo`` in ``pre_timestep``) writes
+   the per-snapshot array ``TestFixtureHistory`` and creates one record per Type 0 row at every
+   snapshot. It runs every step of step 2 and the chunked legs of step 3 (no refusal), with the
+   leg name ``array-fixture`` where a model leg's markers carry the model and run directories under
+   ``array-fixture/``, and the comparator must report created rows on both sides at every
+   comparison, so the array is compared byte for byte on tree and created rows across every task
+   and chunk count. Its serial reference is also checked by ``check_array_history`` at the
+   compiled width (``scripts/snapshot_arrays.py`` on the simulation package's snapshot list, 64
+   here; the run file's own list holds 7): at every output snapshot s a created row
+   (``UniqueGalaxyID < 0``) holds exactly one non-zero element, ``-(c + 1)`` at c <= s, and a tree
+   row's non-zero elements are ``k + 1`` at k <= s (``array_fixture_rows``, naming any offending
+   snapshot, row and element); and four totals over the output snapshots must each be above zero,
+   created rows with c = s, tree rows holding s + 1 at s, tree rows holding an element written
+   before s, and created rows with c < s (``array_fixture_counts``).
 
 Every build and launch runs in its own session (process group) under a timeout (``RUN_TIMEOUT``
 for a run, short because the fixture runs take seconds; ``BUILD_TIMEOUT`` for a build). The first
@@ -82,7 +101,8 @@ on each run).
 The caller's generated code (``MODEL``/``SIMULATION`` from the environment, else the Makefile
 defaults) is regenerated in a ``finally`` block, and SIGHUP/SIGINT/SIGQUIT/SIGTERM are converted
 to SystemExit so that block runs on an interrupt too. A failed restore fails the run. The
-executable is left the last leg's MPI build: rebuild it with ``make``.
+executable is left the last leg's MPI build (after a full run, the array-fixture leg's MPI test
+build): rebuild it with ``make``.
 """
 
 from __future__ import annotations
@@ -93,6 +113,9 @@ import re
 import shlex
 import sys
 from pathlib import Path
+from typing import NamedTuple
+
+import h5py
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO_ROOT / "tests"))
@@ -126,6 +149,17 @@ MODELS = ("halos-only", "sage16", "sage26", "sham", "hod")
 CHUNKED_MODELS = ("halos-only", "sage16", "sage26", "hod")
 CHUNK_REFUSED_MODELS = ("sham", "hod")
 CHUNKED_RUN_FILE = {"hod": "forest_blocks_hod_chunked.yaml"}
+# The array-fixture leg, after the model legs: halos-only as a test build, whose framework fixture
+# writes the per-snapshot array ARRAY_FIELD and creates records. Its name keys its markers, run
+# directories and build label; its model is the build's MODEL. It is not a model, so it is in none
+# of the model lists above: it has chunked legs and needs created rows in every comparison.
+ARRAY_LEG = "array-fixture"
+ARRAY_LEG_MODEL = "halos-only"
+ARRAY_LEG_RUN_FILE = "forest_blocks_array_fixture.yaml"
+ARRAY_FIELD = "TestFixtureHistory"
+LEGS = (*MODELS, ARRAY_LEG)
+# How many of the array-fixture reference's rule violations a failing marker quotes.
+VIOLATIONS_SHOWN = 10
 WORK_ROOT = REPO_ROOT / "output" / "distributed-identity" / "gate"
 LOG_PATH = REPO_ROOT / "build" / "distributed_tests.log"
 
@@ -159,6 +193,151 @@ OPENED_LINE = "Opened horizontal run"
 SHAM_AUDIT_RE = re.compile(r"SHAM audit z=\S+ candidates=(\d+) assigned=(\d+) masked=(\d+)")
 MARKER_RE = re.compile(r"^MIMIC_RESULT: (PASS|WARN|FAIL|ERROR|SKIP|NA)\b.*$", re.MULTILINE)
 RUN_TIMEOUT = 60  # fixture runs take seconds; a hang must cost little of the CI job's budget
+
+
+class LegSpec(NamedTuple):
+    """What one leg runs, keyed by its name (a model leg's name is its model's)."""
+
+    name: str  # the leg's name: its markers, run directories and build label carry it
+    model: str  # the build's MODEL
+    run_file: str  # the fixture run file under the battery's RUN_FILE_DIR
+    test_build: bool  # TEST_BUILD=yes for both binaries
+    chunked: bool  # the chunked serial and MPI legs run
+    chunk_refused: bool  # the run file at forest_chunks: 2 must be refused
+    need_created: bool  # every comparison must report created rows on both sides
+
+
+def leg_spec(name: str) -> LegSpec:
+    """The spec of one of LEGS: a model leg as the model lists set it, or the array-fixture leg."""
+    if name == ARRAY_LEG:
+        return LegSpec(ARRAY_LEG, ARRAY_LEG_MODEL, ARRAY_LEG_RUN_FILE, True, True, False, True)
+    return LegSpec(
+        name,
+        name,
+        f"forest_blocks_{name}.yaml",
+        False,
+        name in CHUNKED_MODELS,
+        name in CHUNK_REFUSED_MODELS,
+        name == "hod",
+    )
+
+
+def compiled_array_width() -> int:
+    """The compiled length of SIMULATION's per-snapshot properties, as the generator resolves it
+    from the package's snapshot list (scripts/snapshot_arrays.py), not from a run file's list."""
+    scripts_dir = str(REPO_ROOT / "scripts")
+    if scripts_dir not in sys.path:
+        sys.path.append(scripts_dir)
+    import snapshot_arrays
+
+    return snapshot_arrays.resolve_snapshot_array_length(
+        REPO_ROOT / "simulations" / SIMULATION
+    ).length
+
+
+class ArrayHistoryReport(NamedTuple):
+    """What check_array_history found in one run's ARRAY_FIELD."""
+
+    rows_checked: dict[int, int]  # output snapshot -> rows read
+    counts: dict[str, dict[int, int]]  # count name -> output snapshot -> rows counted
+    violations: list[str]  # each names the snapshot, the row and the element (or the width)
+
+
+# The four counts check_array_history keeps, each of which must total above zero over the output
+# snapshots: a record created at s, a tree row written at s, a tree row holding an element written
+# at an earlier snapshot (inheritance), and a record created at an earlier snapshot (inherited).
+ARRAY_COUNTS = ("created_at_s", "tree_at_s", "tree_inherited", "created_inherited")
+
+
+def check_array_history(master: Path, snapshots, width: int) -> ArrayHistoryReport:
+    """Check ARRAY_FIELD at every output snapshot of one run against the fixture's rules.
+
+    ``master`` is the run's master file (``<run dir>/<base>.hdf5``, the form ``read_master`` is
+    given); every ``Snap<NNN>/File*/Galaxies`` table it links is read, in group order. At output
+    snapshot s the field's width (the second dimension of its ``Galaxies`` column) must be
+    ``width``; a created row (``UniqueGalaxyID < 0``) must hold exactly one non-zero element, at an
+    index c <= s, equal to -(c + 1); and a tree row's non-zero elements must be k + 1 at indices
+    k <= s. Every departure is a violation naming the snapshot, the row (its index in the
+    snapshot's concatenated tables and its UniqueGalaxyID) and the element. Returns the rows read,
+    the ARRAY_COUNTS per snapshot and the violations, and emits nothing, so it can be called on
+    its own.
+    """
+    rows_checked: dict[int, int] = {}
+    counts: dict[str, dict[int, int]] = {key: {} for key in ARRAY_COUNTS}
+    violations: list[str] = []
+    if not master.exists():
+        violations.append(f"master {master} does not exist")
+        return ArrayHistoryReport(rows_checked, counts, violations)
+    with h5py.File(master, "r") as handle:
+        for snap in snapshots:
+            for key in ARRAY_COUNTS:
+                counts[key][snap] = 0
+            rows_checked[snap] = 0
+            group = handle.get(f"Snap{snap:03d}", {})
+            names = sorted(key for key in group if key.startswith("File"))
+            if not names:
+                violations.append(f"snapshot {snap}: the master holds no File* group")
+            row = 0
+            for name in names:
+                galaxies = group[name].get("Galaxies")
+                if galaxies is None:
+                    violations.append(f"snapshot {snap}: {name}/Galaxies does not resolve")
+                    continue
+                uids = galaxies["UniqueGalaxyID"][()]
+                history = galaxies[ARRAY_FIELD][()]
+                if history.ndim != 2 or history.shape[1] != width:
+                    violations.append(
+                        f"snapshot {snap}: {name}/Galaxies {ARRAY_FIELD} has shape "
+                        f"{history.shape}, expected (rows, {width})"
+                    )
+                    row += len(uids)
+                    continue
+                for uid, values in zip(uids, history, strict=True):
+                    where = f"snapshot {snap}, row {row} (UniqueGalaxyID {int(uid)})"
+                    nonzero = [int(index) for index in values.nonzero()[0]]
+                    if uid < 0:
+                        violations += created_row_violations(where, snap, values, nonzero)
+                        if len(nonzero) == 1:
+                            created = nonzero[0]
+                            counts["created_at_s"][snap] += int(created == snap)
+                            counts["created_inherited"][snap] += int(created < snap)
+                    else:
+                        violations += tree_row_violations(where, snap, values, nonzero)
+                        counts["tree_at_s"][snap] += int(snap < width and values[snap] == snap + 1)
+                        counts["tree_inherited"][snap] += int(
+                            any(k < snap and values[k] == k + 1 for k in nonzero)
+                        )
+                    row += 1
+            rows_checked[snap] = row
+    return ArrayHistoryReport(rows_checked, counts, violations)
+
+
+def created_row_violations(where: str, snap: int, values, nonzero: list[int]) -> list[str]:
+    """A created row holds exactly one non-zero element: -(c + 1) at its creation snapshot c <= s,
+    the snapshot s it is read at."""
+    if len(nonzero) != 1:
+        found = {k: float(values[k]) for k in nonzero}
+        return [f"{where}: a created row holds {len(nonzero)} non-zero elements {found}, not 1"]
+    created = nonzero[0]
+    found = []
+    if created > snap:
+        found.append(f"{where}: element {created} is non-zero, past the snapshot")
+    if values[created] != -(created + 1):
+        found.append(
+            f"{where}: element {created} is {float(values[created])}, not {-(created + 1)}"
+        )
+    return found
+
+
+def tree_row_violations(where: str, snap: int, values, nonzero: list[int]) -> list[str]:
+    """A tree row's non-zero elements are k + 1 at indices k <= s."""
+    found = []
+    for k in nonzero:
+        if k > snap:
+            found.append(f"{where}: element {k} is {float(values[k])}, past the snapshot")
+        elif values[k] != k + 1:
+            found.append(f"{where}: element {k} is {float(values[k])}, not {k + 1}")
+    return found
 
 
 class Gate(Battery):
@@ -205,22 +384,25 @@ class Gate(Battery):
             f"{bad} FAIL/ERROR/SKIP/NA/WARN markers",
         )
 
-    def leg(self, model: str) -> None:
+    def leg(self, name: str) -> None:
         """Serial reference, the chunked serial runs, then the MPI build at every rank count and
-        every chunked rank count, for one model. The first launch or comparison that times out
-        ends the leg (LegStopped), with no further build or launch for the model."""
-        self.say(f"--- {model} x {SIMULATION}")
+        every chunked rank count, for one of LEGS. The first launch or comparison that times out
+        ends the leg (LegStopped), with no further build or launch for the leg."""
+        spec = leg_spec(name)
+        title = name if name == spec.model else f"{name} ({spec.model} test build)"
+        self.say(f"--- {title} x {SIMULATION}")
         try:
-            self.leg_steps(model)
+            self.leg_steps(spec)
         except LegStopped:
             pass
 
-    def leg_steps(self, model: str) -> None:
-        config = load_run_file(f"forest_blocks_{model}.yaml")
+    def leg_steps(self, spec: LegSpec) -> None:
+        model = spec.name  # every marker, run directory and label below carries the leg's name
+        config = load_run_file(spec.run_file)
         base = config["output"]["output_filename"]
         snapshots = sorted(int(snap) for snap in config["output"]["snapshot_list"])
 
-        if not self.build_pair(model, mpi=False):
+        if not self.build_pair(spec, mpi=False):
             return
         serial_dir = WORK_ROOT / model / "serial"
         status, output = self.launch(None, write_run_file(config, serial_dir), f"{model} serial")
@@ -236,13 +418,15 @@ class Gate(Battery):
             f"the serial master's TotHalosPerSnap sums to {serial_halos}; "
             "every later comparison would be vacuous",
         )
-        if model in CHUNK_REFUSED_MODELS:
+        if model == ARRAY_LEG:
+            self.check_array_fixture(serial_dir / f"{base}.hdf5", snapshots)
+        if spec.chunk_refused:
             self.chunked_refusal(model, config)
         chunked = None
-        if model in CHUNKED_MODELS:
-            chunked = self.chunked_serial(model, config, serial_dir, serial_totals)
+        if spec.chunked:
+            chunked = self.chunked_serial(spec, config, serial_dir, serial_totals)
 
-        if not self.build_pair(model, mpi=True):
+        if not self.build_pair(spec, mpi=True):
             return
         for ntask in NP_COUNTS:
             run_dir = WORK_ROOT / model / f"np{ntask}"
@@ -255,13 +439,14 @@ class Gate(Battery):
                 self.check_serial_layout(name, run_dir, base, snapshots, output)
             else:
                 self.check_task_layout(name, run_dir, base, snapshots, ntask, serial_totals, output)
-            self.compare_run(model, name, serial_dir / base, run_dir / base)
+            self.compare_run(spec, name, serial_dir / base, run_dir / base)
         if chunked is not None:
-            self.chunked_mpi(model, *chunked)
+            self.chunked_mpi(spec, *chunked)
 
-    def build_pair(self, model: str, mpi: bool) -> bool:
-        """Build one production binary of a model on the fixture package."""
-        return self.build(model, SIMULATION, mpi, False, f"{model}_{SIMULATION}")
+    def build_pair(self, spec: LegSpec, mpi: bool) -> bool:
+        """Build one binary of a leg's model on the fixture package: a production build for a
+        model leg, a test build for the array-fixture leg; labelled with the leg's name."""
+        return self.build(spec.model, SIMULATION, mpi, spec.test_build, f"{spec.name}_{SIMULATION}")
 
     def run_marker(self, status: int, name: str) -> bool:
         """The PASS/FAIL marker for one launch's exit status; a timeout also ends the leg (a hang
@@ -271,7 +456,7 @@ class Gate(Battery):
             raise LegStopped(name)
         return ok
 
-    def chunked_serial(self, model, config, serial_dir, serial_totals):
+    def chunked_serial(self, spec, config, serial_dir, serial_totals):
         """Serial runs at every CHUNK_COUNTS value against the serial forest_chunks: 1 run.
 
         Each must be identical per UniqueGalaxyID and hold every partition's rows in the
@@ -280,6 +465,7 @@ class Gate(Battery):
         (config, reference directory, reference totals) the chunked MPI runs compare with, or None
         when the variant's reference failed and the chunked legs are recorded as not run.
         """
+        model = spec.name
         if model in CHUNKED_RUN_FILE:
             config = load_run_file(CHUNKED_RUN_FILE[model])
             base = config["output"]["output_filename"]
@@ -309,14 +495,15 @@ class Gate(Battery):
             if not self.run_marker(status, f"serial_run_{name}"):
                 continue
             self.check_chunk_log(name, output, CHUNKED_PARTITION_LINE, 1, nchunk)
-            self.compare_run(model, name, serial_dir / base, run_dir / base)
+            self.compare_run(spec, name, serial_dir / base, run_dir / base)
             self.check_row_order(name, serial_dir, run_dir, base)
         return config, serial_dir, serial_totals
 
-    def chunked_mpi(self, model, config, serial_dir, serial_totals) -> None:
+    def chunked_mpi(self, spec, config, serial_dir, serial_totals) -> None:
         """MPI runs at each NP_CHUNK_PAIRS (rank count, forest_chunks) against the serial
         forest_chunks: 1 run, with the task-layout checks and the row order of every snapshot
         (the task partitions concatenated in task order against the serial partition)."""
+        model = spec.name
         base = config["output"]["output_filename"]
         snapshots = sorted(int(snap) for snap in config["output"]["snapshot_list"])
         for ntask, nchunk in NP_CHUNK_PAIRS:
@@ -331,7 +518,7 @@ class Gate(Battery):
             self.check_task_layout(
                 name, run_dir, base, snapshots, ntask, serial_totals, output, nchunk=nchunk
             )
-            self.compare_run(model, name, serial_dir / base, run_dir / base)
+            self.compare_run(spec, name, serial_dir / base, run_dir / base)
             self.check_row_order(name, serial_dir, run_dir, base)
 
     def chunked_refusal(self, model: str, config: dict) -> None:
@@ -350,11 +537,42 @@ class Gate(Battery):
         if status == TIMEOUT_STATUS:
             raise LegStopped(f"chunked_refused_{model}")
 
-    def compare_run(self, model: str, name: str, reference: Path, output: Path) -> None:
+    def compare_run(self, spec: LegSpec, name: str, reference: Path, output: Path) -> None:
         """Compare one run with its serial reference, created rows included (and required on
-        both sides for hod)."""
-        label = name.removeprefix(f"{model}_")
-        self.compare(name, reference, output, "serial", label, True, model == "hod")
+        both sides for hod and the array-fixture leg)."""
+        label = name.removeprefix(f"{spec.name}_")
+        self.compare(name, reference, output, "serial", label, True, spec.need_created)
+
+    def check_array_fixture(self, master: Path, snapshots) -> None:
+        """The array-fixture leg's serial reference against the fixture's rules
+        (check_array_history), at the compiled width: no violation, and every ARRAY_COUNTS total
+        above zero."""
+        try:
+            width = compiled_array_width()
+        except (ValueError, ImportError) as error:
+            self.marker(False, "array_fixture_rows", f"cannot resolve the compiled width: {error}")
+            self.marker(False, "array_fixture_counts", "not counted: no compiled width")
+            return
+        report = check_array_history(master, snapshots, width)
+        shown = "; ".join(report.violations[:VIOLATIONS_SHOWN])
+        more = len(report.violations) - VIOLATIONS_SHOWN
+        self.marker(
+            not report.violations,
+            "array_fixture_rows",
+            f"{len(report.violations)} violation(s) of the {ARRAY_FIELD} rules at width {width} "
+            f"(rows checked per snapshot {report.rows_checked}): {shown}"
+            + (f"; and {more} more" if more > 0 else ""),
+        )
+        totals = {key: sum(per_snap.values()) for key, per_snap in report.counts.items()}
+        self.marker(
+            all(total > 0 for total in totals.values()),
+            "array_fixture_counts",
+            "; ".join(
+                f"{key} total {totals[key]} (per snapshot {report.counts[key]})"
+                for key in ARRAY_COUNTS
+            )
+            + " -- every total must be above zero",
+        )
 
     def check_sham_audit(self, output: str) -> None:
         audits = [tuple(map(int, m.groups())) for m in SHAM_AUDIT_RE.finditer(output)]
@@ -429,9 +647,10 @@ class Gate(Battery):
 
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.strip().splitlines()[0])
-    parser.add_argument("--only", choices=MODELS, action="append")
+    parser.add_argument("--only", choices=LEGS, action="append")
     args = parser.parse_args(argv)
-    models = [model for model in MODELS if not args.only or model in args.only]
+    legs = [name for name in LEGS if not args.only or name in args.only]
+    models = [name for name in legs if name in MODELS]
 
     if WORK_ROOT.exists():
         remove_tree(WORK_ROOT)
@@ -441,8 +660,8 @@ def main(argv=None) -> int:
 
     def steps():
         gate.control_test()
-        for model in models:
-            gate.leg(model)
+        for name in legs:
+            gate.leg(name)
 
     gate.execute(steps)
 
@@ -450,15 +669,16 @@ def main(argv=None) -> int:
         return 1
     if args.only:
         gate.say(
-            f"PARTIAL: tests-distributed (models {', '.join(models)} only; {gate.passes} checks "
+            f"PARTIAL: tests-distributed (models {', '.join(legs)} only; {gate.passes} checks "
             f"passed, but a filtered run is not the gate; log: {LOG_PATH})"
         )
         return 3
     pairs = ", ".join(f"-np {ntask} x {nchunk}" for ntask, nchunk in NP_CHUNK_PAIRS)
     gate.say(
         f"PASS: tests-distributed ({gate.passes} checks: MPI control test, "
-        f"{len(models)} model(s) at -np {', '.join(map(str, NP_COUNTS))}, "
-        f"chunked legs ({', '.join(CHUNKED_MODELS)}) at forest_chunks "
+        f"{len(models)} model(s) and the {ARRAY_LEG} leg ({ARRAY_LEG_MODEL} test build, "
+        f"{ARRAY_FIELD} and created rows) at -np {', '.join(map(str, NP_COUNTS))}, "
+        f"chunked legs ({', '.join(CHUNKED_MODELS)}, {ARRAY_LEG}) at forest_chunks "
         f"{', '.join(map(str, CHUNK_COUNTS))} serial and {pairs}, "
         f"chunked refusal ({', '.join(CHUNK_REFUSED_MODELS)}); "
         f"no skips; log: {LOG_PATH})"
