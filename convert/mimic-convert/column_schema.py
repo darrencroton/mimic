@@ -130,9 +130,8 @@ class _TypeSpec:
     is_integer: bool
 
 
-#: Declarable extra/payload types, matching the property generator's
-#: ``TYPE_MAP`` entries in scripts/generate_properties.py that are not
-#: per-snapshot arrays exactly --
+#: Declarable extra/payload types: exactly the property generator's ``TYPE_MAP`` entries in
+#: scripts/generate_properties.py that are not per-snapshot arrays --
 #: any type this converter can emit must be a type the consuming property
 #: system can declare. There is no expression language and no other type.
 EXTRA_TYPES: Dict[str, _TypeSpec] = {

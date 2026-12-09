@@ -12,6 +12,8 @@
  * - test_fixed_epsilon_budgets: reheating (epsilon * stars), no renormalisation with ample cold
  *   gas, and ejection from the forming galaxy's own Vvir, as in SAGE26, for a standard galaxy,
  *   epsilon 0, no stars, a very high Vvir (negative ejection floored at 0) and an own Vvir of 0
+ * - test_energy_and_eta_are_parameters: EnergySN and EtaSN set EnergySNcode and EtaSNcode: at
+ *   SAGE26's values the ejection is bit for bit the formula's, and another value changes it
  * - test_renormalization_triggered: stars and reheating scaled together when they exceed ColdGas
  * - test_ejection_calculation: a satellite's ejection from its own Vvir, squared in float, on a
  *   Vvir a float holds exactly and one it does not

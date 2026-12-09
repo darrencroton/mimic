@@ -14,7 +14,7 @@ module:
       - FFBRegime       # read: 1 returns at once, writing nothing (SAGE26's FFB dispatch)
       - HaloNr          # read: error log only
       - SnapNum         # read: the boundary state's check only; the FIRE redshift is the context's snapshot
-      - dT              # read (FIREmodeOn 1): the substep interval dT / num_substeps
+      - dT              # read (FIREmodeOn 1): the boundary state's check only
       - Type            # read: debug log only
       - Vvir
       - ColdGas

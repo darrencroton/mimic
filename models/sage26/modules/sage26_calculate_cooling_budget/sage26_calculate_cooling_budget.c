@@ -131,7 +131,7 @@ int sage26_calculate_cooling_budget_process(struct ModuleContext *ctx, struct Ha
   // With CGMrecipeOn 1 SAGE26 calls cooling_recipe_regime_aware instead of cooling_recipe_hot,
   // which sage26_regime_aware_cooling owns whole. The carried state says no cooling, so
   // sage26_radio_mode_heating (CoolingGas > 0 gate) and sage26_apply_cooling (path -1, zero
-  // mass) write nothing, and no galaxy property is written here.
+  // mass) write nothing; this module writes only that no-cooling transport.
   if (CGM_RECIPE_ON == 1) {
     galaxy->CoolingGas = 0.0;
     galaxy->CoolingX = 0.0;

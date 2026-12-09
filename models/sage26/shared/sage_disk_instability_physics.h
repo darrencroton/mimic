@@ -133,6 +133,7 @@ static inline double mimic_sage_check_disk_instability_with_sizes(
        * float rounding above StellarMass */
       gal->BulgeMass += unstable_stars;
       gal->InstabilityBulgeMass += unstable_stars;
+      /* SAGE parity: the bulge-metal update is one multiply-add, as SAGE26's build computes it */
       gal->MetalsBulgeMass = (float)fma(metallicity, unstable_stars, (double)gal->MetalsBulgeMass);
 
       /* The instability-bulge radius follows the three stores; with BulgeSizeOn 0 it

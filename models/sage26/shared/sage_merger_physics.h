@@ -161,6 +161,7 @@ struct MimicSageAddLocals {
                                                         tracks_h2 is its guard */
 };
 
+/** @brief Mark every value of a merger locals record as not formed */
 static inline void mimic_sage_merger_locals_reset(struct MimicSageMergerLocals *locals) {
   if (locals == NULL) {
     return;
@@ -176,6 +177,7 @@ static inline void mimic_sage_merger_locals_reset(struct MimicSageMergerLocals *
   mimic_sage_remnant_locals_reset(&locals->remnant);
 }
 
+/** @brief Mark every value of an add_galaxies_together locals record as not formed */
 static inline void mimic_sage_add_locals_reset(struct MimicSageAddLocals *locals) {
   if (locals == NULL) {
     return;
@@ -486,7 +488,7 @@ struct MimicSageDisruptLocals {
  * stellar metals added to the target's ICS. Positive stars are booked as disrupted with
  * StellarMass * time into ICS_sum_mt; the black hole is transferred; a positive existing ICS is
  * booked as accreted with its deposit-time accumulator. Then exactly SAGE26's fields of the
- * satellite are zeroed: the two bulge channels, the radii, H1gas, H2gas,
+ * satellite are zeroed; the two bulge channels, the radii, H1gas, H2gas,
  * QuasarModeBHaccretionMass, the outflow rate, the timestamps and the histories (the SFR step
  * bins and the per-snapshot SFHMass and MHMetals bins) are not, and no history goes to the target.
  * The caller marks the satellite merged (SAGE26's mergeType 4).

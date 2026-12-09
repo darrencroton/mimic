@@ -313,15 +313,15 @@ int sage26_regime_aware_cooling_init(void) {
 }
 
 int sage26_regime_aware_cooling_process(struct ModuleContext *ctx, struct Halo *halos, int ngal) {
+  if (ngal != 1) {
+    ERROR_LOG("process_by_galaxy expects ngal=1, got %d", ngal);
+    return -1;
+  }
+
   // SAGE parity: with CGMrecipeOn 0 SAGE26 calls cooling_recipe_hot, which the classic modules
   // run; this module writes nothing
   if (CGM_RECIPE_ON == 0) {
     return 0;
-  }
-
-  if (ngal != 1) {
-    ERROR_LOG("process_by_galaxy expects ngal=1, got %d", ngal);
-    return -1;
   }
 
   struct Halo *halo = &halos[0];
@@ -335,9 +335,9 @@ int sage26_regime_aware_cooling_process(struct ModuleContext *ctx, struct Halo *
   double dt_obj = 0.0;
   const enum MimicObjectTimeStatus dt_status = mimic_object_substep_dt(halo, ctx, &dt_obj);
   if (dt_status == MIMIC_OBJECT_TIME_SKIP_INITIAL) {
-    // No positive interval (the core's snapshot-zero birth; SAGE26 is undefined there, reading
-    // Age[-1]): as the classic trio with CGMrecipeOn 0, which
-    // writes only its transport there, the transaction reads no table and writes nothing
+    // No positive interval (the core's snapshot-zero birth, which SAGE26 evolves from z = 1000):
+    // as the classic trio with CGMrecipeOn 0, which writes only its transport there, the
+    // transaction reads no table and writes nothing
     return 0;
   }
   if (dt_status != MIMIC_OBJECT_TIME_OK) {

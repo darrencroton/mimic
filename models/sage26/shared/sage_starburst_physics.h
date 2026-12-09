@@ -420,8 +420,8 @@ static inline int mimic_apply_collisional_starburst(
                                         metallicity_sf, p->recycle_fraction);
 
   /* The locked stars go to the bulge and the selected channel; the instability channel's
-   * radius follows at once, the merger channel writes no radius here. SAGE parity: the
-   * bulge-metal update is one fma, as SAGE26 evaluates it. */
+   * radius follows at once, the merger channel writes no radius here. The bulge-metal update
+   * is one fma narrowed to float; SAGE26 rounds the product before adding it to the reservoir. */
   const double recycled_stars = (1.0 - p->recycle_fraction) * stars;
   gal->BulgeMass += recycled_stars;
   gal->MetalsBulgeMass = (float)fma(metallicity_sf, recycled_stars, (double)gal->MetalsBulgeMass);
@@ -523,6 +523,7 @@ static inline int mimic_apply_collisional_starburst(
     const float central_mvir = (float)central_halo->Mvir;
     frac_z_leave_disk_val =
         p->frac_z_leave_disk * exp(-1.0 * central_mvir / SAGE_METAL_EJECTION_MVIR_SCALE);
+    /* SAGE parity: the retained metals are one multiply-add, as SAGE26's build computes them */
     gal->MetalsColdGas =
         (float)fma(p->yield * (1.0 - frac_z_leave_disk_val), stars, (double)gal->MetalsColdGas);
     yield_metals_to_hot = p->yield * frac_z_leave_disk_val * stars;

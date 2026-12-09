@@ -8,11 +8,9 @@
  * These tests validate that the test fixture behaves correctly.
  *
  * Validates:
- * - Module registration works
- * - Module lifecycle (init/cleanup) works
- * - Parameter reading works
- * - Property access works
- * - Snapshot callback (dual mode) writes every entry and accepts count zero
+ * - module_system_init succeeds with the fixture placed by galaxy in a substep phase
+ * - The snapshot callback (dual mode) writes the configured TestFixtureDummyParameter into every
+ *   entry, any Type, and accepts count zero with a NULL population
  * - The optional TestFixtureCreateRecords parameter: absent, zero and positive
  *   initialise, negative is refused (record creation itself is exercised by
  *   tests/unit/test_record_creation.c)
@@ -23,7 +21,6 @@
  *   every Type 0 row and nowhere else, idempotently, and refuses a snapshot outside the array;
  *   absent, and in the snapshot callback, the array is not written (the created-record write is
  *   exercised through a real run by tests/integration/test_snapshot_array_properties.py)
- * - No memory leaks
  */
 
 #include "framework/test_framework.h"
@@ -40,7 +37,6 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <math.h>
 
 /* Snapshot-family callback of this dual-mode fixture (test_fixture.c) */
 extern int test_fixture_process_snapshot(const struct SnapshotContext *ctx,
@@ -105,105 +101,6 @@ int test_module_initialization(void) {
 
   /* ===== VALIDATE ===== */
   TEST_ASSERT(result == 0, "Module system init should succeed");
-
-  /* ===== CLEANUP ===== */
-  module_system_cleanup();
-  check_memory_leaks();
-
-  return TEST_PASS;
-}
-
-/**
- * @test    test_parameter_reading
- * @brief   Test that module parameters are read correctly
- *
- * Expected: Module reads DummyParameter from config
- */
-int test_parameter_reading(void) {
-  /* ===== SETUP ===== */
-  reset_config();
-  init_memory_system(0);
-  ensure_modules_registered();
-
-  /* Set custom parameter value via centralized system */
-  set_test_fixture_params(3.14, 0);
-
-  /* Configure test_fixture module in a substep phase (for testing) */
-  test_phase_add("galaxy_physics", "test_fixture", PROCESSING_MODE_BY_GALAXY);
-  MimicConfig.SubSteps = 1;
-
-  /* ===== EXECUTE ===== */
-  int result = module_system_init();
-
-  /* ===== VALIDATE ===== */
-  TEST_ASSERT(result == 0, "Module init should succeed with custom parameters");
-  /* Parameter is internal to module, we validated it initialized without error */
-
-  /* ===== CLEANUP ===== */
-  module_system_cleanup();
-  check_memory_leaks();
-
-  return TEST_PASS;
-}
-
-/**
- * @test    test_property_access
- * @brief   Test that TestDummyProperty is accessible
- *
- * Expected: Property can be read/written without crashes
- * Note: Full property setting tested in integration tests
- */
-int test_property_access(void) {
-  /* ===== SETUP ===== */
-  init_memory_system(0);
-
-  /* Create test halo and galaxy */
-  struct Halo test_halo;
-  memset(&test_halo, 0, sizeof(test_halo));
-  test_halo.Type = 0; /* Central galaxy */
-
-  struct GalaxyData test_galaxy;
-  memset(&test_galaxy, 0, sizeof(test_galaxy));
-  test_halo.galaxy = &test_galaxy;
-
-  /* ===== EXECUTE ===== */
-  /* Test property access (should not crash) */
-  test_galaxy.TestDummyProperty = 1.5f;
-  float value = test_galaxy.TestDummyProperty;
-
-  /* ===== VALIDATE ===== */
-  TEST_ASSERT(fabs(value - 1.5f) < 1e-6, "Property access should work correctly");
-
-  /* ===== CLEANUP ===== */
-  check_memory_leaks();
-
-  return TEST_PASS;
-}
-
-/**
- * @test    test_memory_safety
- * @brief   Test that module has no memory leaks
- *
- * Expected: No memory leaks after init/cleanup cycle
- */
-int test_memory_safety(void) {
-  /* ===== SETUP ===== */
-  reset_config();
-  init_memory_system(0);
-  ensure_modules_registered();
-  set_test_fixture_params(2.5, 0);
-
-  /* Configure test_fixture module in a substep phase (for testing) */
-  test_phase_add("galaxy_physics", "test_fixture", PROCESSING_MODE_BY_GALAXY);
-  MimicConfig.SubSteps = 1;
-
-  /* ===== EXECUTE ===== */
-  int result = module_system_init();
-  TEST_ASSERT(result == 0, "Module initialization should succeed");
-
-  /* ===== VALIDATE ===== */
-  /* Module initialized successfully without memory leaks */
-  /* (Full pipeline processing tested in integration tests) */
 
   /* ===== CLEANUP ===== */
   module_system_cleanup();
@@ -511,9 +408,6 @@ int main(void) {
 
   /* Run tests */
   TEST_RUN(test_module_initialization);
-  TEST_RUN(test_parameter_reading);
-  TEST_RUN(test_property_access);
-  TEST_RUN(test_memory_safety);
   TEST_RUN(test_snapshot_callback);
   TEST_RUN(test_create_records_parameter_is_optional);
   TEST_RUN(test_created_content_parameter_is_validated);

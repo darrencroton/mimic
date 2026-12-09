@@ -175,8 +175,8 @@ int sage26_calculate_supernova_feedback_process(struct ModuleContext *ctx, struc
     double substep_dt = 0.0;
     if (ctx != NULL &&
         mimic_object_substep_dt(halo, ctx, &substep_dt) == MIMIC_OBJECT_TIME_SKIP_INITIAL) {
-      // SAGE parity: SAGE26 is undefined in this state (it would index the snapshot -1), so
-      // the package follows its SKIP_INITIAL convention, as the SF and burst modules do.
+      // The package's SF and burst modules skip this state too; SAGE26 evolves a snapshot-0
+      // galaxy over the interval from z = 1000
       return 0;
     }
     double z_fire = 0.0;

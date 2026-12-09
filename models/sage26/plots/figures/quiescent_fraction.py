@@ -65,7 +65,7 @@ def plot(
         params, "quiescent_fraction", (9.5, 12.0), (0.0, 1.05)
     )
 
-    # Define the sSFR cutoff for quiescent galaxies (same as in original code)
+    # Define the sSFR cutoff for quiescent galaxies
     sSFRcut = -11.0  # Log10 of specific SFR in yr^-1
 
     # Define the central halo mass (CentralMvir) threshold, log10 Msun, that splits satellites
@@ -162,9 +162,6 @@ def plot(
 
             # Calculate fraction
             satellite_fraction.append(quiescent_satellite_count / satellite_bin_count)
-
-            # For satellites, the original code used the count of ALL satellites as denominator
-            # for both the satellite fraction and the lo/hi satellite fractions
 
             # Low-mass halo satellites
             low_mass_mask = satellite_bin_mask & (CentralMvir < groupscale)
