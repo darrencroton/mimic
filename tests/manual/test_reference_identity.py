@@ -16,7 +16,12 @@ twelve legs, {halos-only, sage16, sage26} x {vertical, horizontal mini-Millenniu
 dynamic}, and runs those of the selected models (every model unless ``REFERENCE_IDENTITY_MODELS``
 names some, below): each is the committed run file
 ``models/<model>/input/<model>_mini-millennium.yaml`` (or ``...-horizontal``) with only
-``output_directory`` redirected, and the dynamic leg is ``dynamic_variant()`` of it. The
+``output_directory`` redirected, taken through ``fixed_variant()`` for the fixed leg and
+``dynamic_variant()`` for the dynamic leg (``tests/framework/parity_gate.py``). A file declaring no
+``TimestepScheme`` runs as it is in the fixed leg and with one line ``TimestepScheme: dynamic``
+added after its ``SubSteps:`` line in the dynamic leg; a file declaring one scheme runs as it is in
+that scheme's leg and with that one line set to the other scheme in the other leg, every other
+line (``MinDynamicSubsteps`` and ``MaxDynamicSubsteps`` included) unchanged. The
 reference and HEAD each run that file on the real data the two simulation packages' ``snapshots``
 links point to; the test fails, never skips, when a dataset is absent, because a gate whose only
 defence is the data it verifies must not report success on an empty comparison.
@@ -114,6 +119,7 @@ from framework.parity_gate import (  # noqa: E402
     compare_outputs,
     decoded,
     dynamic_variant,
+    fixed_variant,
     git,
     head_worktree,
     point_output_at,
@@ -577,11 +583,16 @@ class ReferenceIdentity:
                 )
 
     def run_file_for(self, leg: Leg) -> Path:
-        """The one run file both runs of a leg use: the committed file, output redirected."""
+        """The one run file both runs of a leg use: the committed file, output redirected.
+
+        The redirected copy (``fixed/``) is taken through ``fixed_variant()`` for a fixed leg
+        (variant, if any, in ``fixed-variant/``) and ``dynamic_variant()`` for a dynamic leg
+        (variant, if any, in ``dynamic/``).
+        """
         fixed = self.scratch("run-files", leg.name, "fixed") / RUN_FILE_NAME
         fixed.write_text(self.run_texts[leg.run_file])
         if leg.scheme == "fixed":
-            return fixed
+            return fixed_variant(fixed, self.scratch("run-files", leg.name, "fixed-variant"))
         return dynamic_variant(fixed, self.scratch("run-files", leg.name, "dynamic"))
 
     def leg(self, leg: Leg) -> None:
