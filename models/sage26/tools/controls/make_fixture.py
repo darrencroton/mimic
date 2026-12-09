@@ -37,9 +37,11 @@ value is a float32), and the candidate is derived from that stored value, so
 the Mimic float32 and float64 properties hold it exactly and the unperturbed fixture is
 bit-identical. Integer datasets take the literal per-galaxy rules in ``FIELDS``.
 
-Each control's expected outcome is computed by ``control_lib.evaluate`` from the
-control's own tables (the expected pairing is known by construction), and checked
-against the outcome the control is designed to give before anything is written.
+Each pass-or-fail control's expected outcome is computed by ``control_lib.evaluate`` from
+the control's own tables (the expected pairing is known by construction), and checked
+against the outcome the control is designed to give before anything is written. The error
+controls (S0e, S8b-S8e) are built without ``evaluate``: each expects ``error`` and a
+fragment of its message.
 """
 
 import argparse
@@ -214,7 +216,7 @@ HISTORIES = [mp.ds for mp in MAPPINGS if mp.history]
 UNCOMPARED = [row[0] for row in FIELDS if row[2] is None]
 BY_DS = {mp.ds: mp for mp in MAPPINGS}
 MIMIC_DTYPE = cl.mimic_dtype(MAPPINGS)
-SNAP = 63  # the snapshot every perturbation acts on; the other seven stay as written
+SNAP = 63  # the snapshot most controls perturb; the early history controls use EARLY = 16
 
 
 def reference_snapshot(s):
@@ -277,7 +279,8 @@ def _scale(cand, prop, rows, factor):
 
 
 # ---------------------------------------------------------------------------
-# The synthetic controls: each perturbs snapshot 63 of a fresh base fixture and
+# The synthetic controls: each but S0 and S8a perturbs one snapshot of a fresh base
+# fixture, 63 or (the early history controls) 16, leaving the other seven as written, and
 # returns (description, designed verdict, designed failures, facts).
 # ---------------------------------------------------------------------------
 
