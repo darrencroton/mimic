@@ -16,6 +16,10 @@ Six parameters that only a mode the package refuses would read (H2DiskAreaOption
 ConcentrationScatter, DustSNIIYields, DustSNIaYields, DustBinaryFraction, DustGrowthMaxDtoZ) are
 not package parameters, so a run file that carries one is refused naming it.
 
+SAGE26's UseM200c, which selects its halo mass definition, is not a package parameter either:
+Mimic takes the definition from the simulation package, so a run file that carries the key is
+refused at any value, naming it.
+
 Test cases:
     - test_module_left_out_with_key_kept_is_refused: each module removed, its switch kept, the run
       is refused naming the switch as read by no module
@@ -28,6 +32,8 @@ Test cases:
       as unsupported for SupernovaRecipeOn
     - test_parameter_of_a_refused_mode_is_refused: each of the six parameters is refused naming
       the key
+    - test_halo_mass_definition_switch_is_refused: UseM200c at 1 and at 0 is refused naming the
+      key; the run file without it starts and completes
 """
 
 import copy
@@ -191,6 +197,27 @@ def test_parameter_of_a_refused_mode_is_refused():
         ), f"the refusal must name {key}:\n{output[-1500:]}"
 
 
+def test_halo_mass_definition_switch_is_refused():
+    """SAGE26's UseM200c is refused at start-up naming the key, at 1 and at 0; the run file
+    without it starts.
+
+    Mimic takes the halo mass definition from the simulation package, so no module reads the key
+    and a run file that carries it is refused at any value; the unread-key refusal names the key,
+    not the value.
+    """
+    require_pair()
+    returncode, output = edited_run("without_UseM200c")
+    assert returncode == 0, f"the run file without UseM200c must start:\n{output[-1500:]}"
+    assert "Mimic completed successfully" in output, output[-1500:]
+    assert check_no_memory_leaks(output), "the run file without UseM200c: mimic reported a leak"
+    for value in (1, 0):
+        returncode, output = edited_run(f"carries_UseM200c_{value}", set_keys={"UseM200c": value})
+        assert returncode != 0, f"a run file carrying UseM200c = {value} must be refused"
+        assert (
+            "'UseM200c' is not read by any configured module" in output
+        ), f"the refusal of UseM200c = {value} must name the key:\n{output[-1500:]}"
+
+
 def main():
     """Run this file's tests via the shared framework runner."""
     try:
@@ -201,6 +228,7 @@ def main():
                 test_reionization_removed_without_its_redshifts_is_refused,
                 test_switch_zero_refusal_names_the_route,
                 test_parameter_of_a_refused_mode_is_refused,
+                test_halo_mass_definition_switch_is_refused,
             ],
             "sage26 Physics Switch Refusals (test_integration_sage26_switch_refusals.py)",
         )
