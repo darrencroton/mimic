@@ -840,7 +840,7 @@ static void seed_snapshot_histories(struct GalaxyData *gal, const float scale) {
 }
 
 /* The stand-in burst's column, stars, metallicity and recycled fraction */
-#define BURST_COLUMN 63
+#define BURST_COLUMN (MIMIC_SNAPSHOT_ARRAY_LENGTH - 1) /* the last snapshot: 63 on Millennium */
 #define BURST_STARS 0.375
 #define BURST_Z 0.0175
 #define BURST_RECYCLE 0.43

@@ -123,7 +123,9 @@ static void setup_module_context(struct ModuleContext *ctx, struct Halo *central
   ctx->params = &MimicConfig;
   ctx->redshift = 0.0;
   ctx->time = 13.8; /* Gyr */
-  ctx->snapshot_number = 63;
+  /* The last snapshot of the compiled list (63 on Millennium, 49 on micro-Uchuu): the commit
+   * writes the per-snapshot history bin of the snapshot being evolved to, which must exist */
+  ctx->snapshot_number = MIMIC_SNAPSHOT_ARRAY_LENGTH - 1;
   ctx->substep_number = 0;
   ctx->num_substeps = 1;
 }

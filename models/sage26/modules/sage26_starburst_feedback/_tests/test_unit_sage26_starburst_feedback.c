@@ -180,8 +180,10 @@ static void init_unit_constants(void) {
 static double sb_energy_sn = TEST_SAGE26_ENERGY_SN;
 static double sb_eta_sn = TEST_SAGE26_ETA_SN;
 
-/** The snapshot being evolved to, which setup_test_context gives every context; reset to 63 */
-#define DEFAULT_SB_SNAPSHOT 63
+/** The snapshot being evolved to, which setup_test_context gives every context: the last of the
+ *  compiled list (63 on Millennium, 49 on micro-Uchuu), since every burst writes its per-snapshot
+ *  history bin */
+#define DEFAULT_SB_SNAPSHOT (MIMIC_SNAPSHOT_ARRAY_LENGTH - 1)
 static int sb_snapshot = DEFAULT_SB_SNAPSHOT;
 
 /**
@@ -2313,12 +2315,13 @@ int test_burst_writes_bulge_history_bins(void) {
  * @test    test_recheck_reaches_history_bins
  * @brief   The post-minor-merger recheck moves disk history and its burst writes the bulge bin
  *
- * The minor-merger scenario (ratio 0.2 below ThresholdMajorMerger 0.3) at snapshot 63, with seeded
- * per-snapshot bins. Without the recheck (sage26_disk_instability not configured) the merger
- * burst writes only SFHMassBulge[63] and MHMetalsBulge[63], and no disk bin moves: a minor merger
- * moves no disk history. With it, the recheck runs check_disk_instability on the target inside
+ * The minor-merger scenario (ratio 0.2 below ThresholdMajorMerger 0.3) at the last snapshot of the
+ * compiled list (63 on Millennium), with seeded per-snapshot bins. Without the recheck
+ * (sage26_disk_instability not configured) the merger burst writes only that snapshot's
+ * SFHMassBulge and MHMetalsBulge bins, and no disk bin moves: a minor merger moves no disk
+ * history. With it, the recheck runs check_disk_instability on the target inside
  * the burst: its unstable stars take the same fraction of every disk bin to the bulge
- * (move_disk_sfh_to_bulge), and its gas branch bursts again into the bulge bin of snapshot 63.
+ * (move_disk_sfh_to_bulge), and its gas branch bursts again into the bulge bin of that snapshot.
  * Both are reached only because they sit in the shared helpers the burst calls; a write in the
  * sage26_disk_instability or sage26_starburst_feedback entry point would miss the recheck.
  */
@@ -2360,7 +2363,7 @@ int test_recheck_reaches_history_bins(void) {
                   "each bulge bin gains what its disk bin lost");
     }
   }
-  /* Bin 63 also holds the two bursts: the merger burst's and the recheck's own */
+  /* That bin also holds the two bursts: the merger burst's and the recheck's own */
   const double moved_into_snap = (double)seeded.SFHMassDisk[snap] - recheck.SFHMassDisk[snap];
   TEST_ASSERT(recheck.SFHMassBulge[snap] - moved_into_snap > merger_only.SFHMassBulge[snap] + 1e-7,
               "the recheck's burst adds to the merger burst's bulge bin");
