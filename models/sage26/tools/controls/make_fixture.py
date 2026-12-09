@@ -31,9 +31,9 @@ the same galaxy differ by the ratio of their (f + 1), at least 1/88 relative, fa
 outside the 1e-6 tolerance, and so do the three components of ``Pos``, ``Vel`` and
 ``Spin`` and the non-empty bins of two history arrays; a swapped field, a swapped
 component or a wrong factor in the field map therefore moves every affected pair (every
-non-empty element of a history array) outside tolerance. Each value is stored in the reference as the
-float32 nearest the formula evaluated in float64 (not every formula value is a float32),
-and the candidate is derived from that stored value, so
+non-empty element of a history array) outside tolerance. Each value is stored in the
+reference as the float32 nearest the formula evaluated in float64 (not every formula
+value is a float32), and the candidate is derived from that stored value, so
 the Mimic float32 and float64 properties hold it exactly and the unperturbed fixture is
 bit-identical. Integer datasets take the literal per-galaxy rules in ``FIELDS``.
 

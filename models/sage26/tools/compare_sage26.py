@@ -1109,8 +1109,9 @@ def build_parser():
             "1 = fail (at least one threshold does not hold); 2 = error (the instrument "
             "cannot measure: wrong reference digest, incomplete candidate, type or shape "
             "mismatch (a history array's length included), unmapped or absent field, "
-            "snapshot mix-up, M = 0, unreadable file, or a usage error). An error writes the JSON with the verdict, message and input "
-            "identities but no per-snapshot tables, and no outliers CSV. A pass whose "
+            "snapshot mix-up, M = 0, unreadable file, or a usage error). An error writes "
+            "the JSON with the verdict, message and input identities but no per-snapshot "
+            "tables, and no outliers CSV. A pass whose "
             "inputs are not T1's (reference digest and all eight snapshots) prints "
             "'pass (not T1-eligible)'."
         ),
