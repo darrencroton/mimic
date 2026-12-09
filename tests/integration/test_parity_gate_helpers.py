@@ -12,6 +12,7 @@ Needs no dataset or build. Run with: python3 tests/integration/test_parity_gate_
 """
 
 import hashlib
+import importlib.util
 import json
 import os
 import shutil
@@ -46,6 +47,7 @@ from framework.parity_gate import (  # noqa: E402
     compare_outputs,
     dataset_variant,
     dynamic_variant,
+    fixed_variant,
     flatten_keys,
     functional_lines,
     head_worktree,
@@ -85,7 +87,7 @@ def _refuses(call) -> bool:
     return False
 
 
-def test_dynamic_variant_adds_one_line_and_refuses_existing_scheme():
+def test_dynamic_variant_adds_one_line_and_never_a_second_scheme():
     with tempfile.TemporaryDirectory() as tmp:
         scratch = Path(tmp)
         base = _write(scratch, "base.yaml", VERTICAL)
@@ -93,7 +95,210 @@ def test_dynamic_variant_adds_one_line_and_refuses_existing_scheme():
         assert len(added) == len(VERTICAL.splitlines()) + 1, "expected exactly one added line"
         assert "TimestepScheme: dynamic" in added, "the added line is not the dynamic scheme"
         carrying = _write(scratch, "carrying.yaml", VERTICAL + "TimestepScheme: fixed\n")
-        assert _refuses(lambda: dynamic_variant(carrying, scratch)), "accepted a second scheme"
+        lines = dynamic_variant(carrying, scratch).read_text().splitlines()
+        schemes = [line for line in lines if line.startswith("TimestepScheme:")]
+        assert schemes == ["TimestepScheme: dynamic"], f"a declaring file ran {schemes}"
+
+
+#: Run files that declare their scheme as a ``sage26`` run file will: the scheme line between
+#: ``SubSteps`` and the dynamic bounds, which must survive either leg's variant unchanged.
+DECLARING_DYNAMIC = VERTICAL.replace(
+    "SubSteps: 1\n",
+    "SubSteps: 10\nTimestepScheme: dynamic\nMinDynamicSubsteps: 10\nMaxDynamicSubsteps: 30\n",
+)
+DECLARING_FIXED = DECLARING_DYNAMIC.replace("TimestepScheme: dynamic", "TimestepScheme: fixed")
+
+
+def _top_level_scheme(path: Path):
+    """The parsed top-level ``TimestepScheme`` of a run file, or None when it carries none."""
+    return yaml.safe_load(path.read_text()).get("TimestepScheme")
+
+
+def test_fixed_variant_returns_a_file_declaring_no_scheme_as_it_is():
+    """Rule 2: the fixed leg of a file declaring no scheme runs the given path, writing nothing."""
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        base, scratch = _write(root, "base.yaml", VERTICAL), root / "scratch"
+        scratch.mkdir()
+        assert fixed_variant(base, scratch) == base, "the fixed leg did not run the given path"
+        assert base.read_text() == VERTICAL, "the given file changed"
+        assert not any(scratch.iterdir()), f"wrote {sorted(scratch.iterdir())}"
+
+
+def test_a_file_declaring_dynamic_runs_as_it_is_dynamic_and_set_to_fixed_otherwise():
+    """Rule 3: the dynamic leg runs the given path; the fixed leg a copy whose one scheme line
+    reads fixed, every other line (the dynamic bounds included) unchanged."""
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        base, scratch = _write(root, "base.yaml", DECLARING_DYNAMIC), root / "scratch"
+        scratch.mkdir()
+        assert dynamic_variant(base, scratch) == base, "the dynamic leg did not run the given path"
+        assert not any(scratch.iterdir()), f"the dynamic leg wrote {sorted(scratch.iterdir())}"
+        variant = fixed_variant(base, scratch)
+        assert variant == scratch / "base_fixed.yaml", variant
+        assert variant.read_text() == DECLARING_FIXED, variant.read_text()
+        assert _top_level_scheme(variant) == "fixed", _top_level_scheme(variant)
+        written = variant.read_text().splitlines()
+        assert "MinDynamicSubsteps: 10" in written and "MaxDynamicSubsteps: 30" in written
+        mixed = _write(root, "mixed.yaml", DECLARING_DYNAMIC.replace("dynamic", "Dynamic"))
+        assert dynamic_variant(mixed, scratch) == mixed, "case-insensitive 'Dynamic' not dynamic"
+
+
+def test_a_file_declaring_fixed_runs_as_it_is_fixed_and_set_to_dynamic_otherwise():
+    """Rule 3, the mirror image: the fixed leg runs the given path; the dynamic leg a copy whose
+    one scheme line reads dynamic, with no line added and the dynamic bounds unchanged."""
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        base, scratch = _write(root, "base.yaml", DECLARING_FIXED), root / "scratch"
+        scratch.mkdir()
+        assert fixed_variant(base, scratch) == base, "the fixed leg did not run the given path"
+        assert not any(scratch.iterdir()), f"the fixed leg wrote {sorted(scratch.iterdir())}"
+        variant = dynamic_variant(base, scratch)
+        assert variant == scratch / "base_dynamic.yaml", variant
+        assert variant.read_text() == DECLARING_DYNAMIC, variant.read_text()
+        assert _top_level_scheme(variant) == "dynamic", _top_level_scheme(variant)
+        written = variant.read_text().splitlines()
+        assert "MinDynamicSubsteps: 10" in written and "MaxDynamicSubsteps: 30" in written
+        mixed = _write(root, "mixed.yaml", DECLARING_FIXED.replace("fixed", "FIXED"))
+        assert fixed_variant(mixed, scratch) == mixed, "case-insensitive 'FIXED' not fixed"
+
+
+def _assert_both_refuse(texts: tuple[str, ...], reason: str) -> None:
+    """Rule 4: ``fixed_variant`` and ``dynamic_variant`` each refuse every text, naming the file
+    and ``reason``, and write no variant."""
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        scratch = root / "scratch"
+        scratch.mkdir()
+        for number, text in enumerate(texts):
+            run_file = _write(root, f"refused{number}.yaml", text)
+            for function in (fixed_variant, dynamic_variant):
+                message = _refusal(partial(function, run_file, scratch))
+                assert str(run_file) in message and reason in message, (function, message)
+        assert not any(scratch.iterdir()), f"a refused file wrote {sorted(scratch.iterdir())}"
+
+
+def test_both_variants_refuse_an_unknown_scheme():
+    _assert_both_refuse((VERTICAL + "TimestepScheme: adaptive\n",), "neither 'fixed' nor")
+
+
+def test_both_variants_refuse_a_doubled_scheme_line():
+    doubled = DECLARING_DYNAMIC.replace(
+        "TimestepScheme: dynamic\n", "TimestepScheme: dynamic\nTimestepScheme: dynamic\n"
+    )
+    _assert_both_refuse((doubled,), "2 lines start 'TimestepScheme:'")
+
+
+def test_both_variants_refuse_a_parsed_key_with_no_plain_line():
+    quoted = VERTICAL + '"TimestepScheme": dynamic\n'
+    flow = "{TimestepScheme: dynamic, SubSteps: 10, output: {output_directory: output/run}}\n"
+    _assert_both_refuse((quoted, flow), "(a quoted key or a flow mapping)")
+
+
+def test_both_variants_refuse_a_plain_line_with_no_top_level_key():
+    nested = VERTICAL + "  TimestepScheme: dynamic\n"
+    _assert_both_refuse((nested,), "(an indented or nested key)")
+
+
+#: The reference-identity gate, loaded from its path for the wiring case.
+REFERENCE_GATE_PATH = REPO_ROOT / "tests" / "manual" / "test_reference_identity.py"
+
+
+def _load_reference_gate():
+    """The reference-identity gate's module, registered in ``sys.modules`` before it runs, as an
+    import would, because its dataclasses look their module up there."""
+    spec = importlib.util.spec_from_file_location(
+        "reference_identity_helpers_gate", REFERENCE_GATE_PATH
+    )
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_reference_identity_legs_take_their_run_files_through_the_two_variants():
+    """Rule 5, the reference-identity gate: ``run_file_for`` gives the fixed leg a file parsing as
+    fixed (or carrying no scheme) and the dynamic leg one parsing as dynamic, for a file declaring
+    ``dynamic`` and for one declaring no scheme."""
+    gate_module = _load_reference_gate()
+    cases = (
+        (
+            DECLARING_DYNAMIC,
+            {"fixed": "fixed-variant/identity_fixed.yaml", "dynamic": "fixed/identity.yaml"},
+            {"fixed": "fixed", "dynamic": "dynamic"},
+        ),
+        (
+            VERTICAL,
+            {"fixed": "fixed/identity.yaml", "dynamic": "dynamic/identity_dynamic.yaml"},
+            {"fixed": None, "dynamic": "dynamic"},
+        ),
+    )
+    for text, paths, schemes in cases:
+        with tempfile.TemporaryDirectory() as tmp:
+            gate = gate_module.ReferenceIdentity(("halos-only",), None)
+            gate.root = Path(tmp)
+            for scheme in ("fixed", "dynamic"):
+                leg = gate_module.Leg("halos-only", "vertical", "mini-millennium", scheme)
+                gate.run_texts = {leg.run_file: text}
+                ran = gate.run_file_for(leg)
+                assert ran == gate.root / "run-files" / leg.name / paths[scheme], ran
+                assert _top_level_scheme(ran) == schemes[scheme], (scheme, ran.read_text())
+
+
+def test_parity_gate_legs_take_their_run_files_through_the_two_variants():
+    """Rule 5, the cross-format gate: ``execute_run`` hands ``run_in_worktree`` a fixed-leg file
+    parsing as fixed (or carrying no scheme) and a dynamic-leg file parsing as dynamic, for a file
+    declaring ``dynamic`` and for one declaring no scheme, read from a fake worktree."""
+    package = GatePackage(
+        vertical="vert",
+        horizontal="horiz",
+        alist="horiz.a_list",
+        evidence="none",
+        file_range=(0, 3),
+        override_vertical_range=False,
+        format_version=3,
+        source_format="lhalo_binary",
+        column_mapping_sha256="0" * 64,
+        links_adjacent=1,
+        halos=0,
+        forests=0,
+        gapped_descendants=0,
+        max_descendant_span=1,
+        required_free_bytes=0,
+    )
+    cases = (
+        (
+            DECLARING_DYNAMIC,
+            {"fixed": "halos-only__vert__fixed/halos-only_vert_fixed.yaml", "dynamic": None},
+            {"fixed": "fixed", "dynamic": "dynamic"},
+        ),
+        (
+            VERTICAL,
+            {"fixed": None, "dynamic": "halos-only__vert__dynamic/halos-only_vert_dynamic.yaml"},
+            {"fixed": None, "dynamic": "dynamic"},
+        ),
+    )
+    for text, paths, schemes in cases:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            gate = ParityGate(package)
+            worktree = root / "worktree"
+            run_file = worktree / gate.committed_run_file("halos-only", "vert").relative_to(
+                REPO_ROOT
+            )
+            run_file.parent.mkdir(parents=True)
+            run_file.write_text(text)
+            gate.scratch = root / "scratch"
+            gate.worktrees[gate.pair_key("halos-only", "vert")] = worktree
+            for scheme in ("fixed", "dynamic"):
+                with mock.patch.object(gate, "run_in_worktree") as stub:
+                    gate.execute_run("halos-only", "vert", scheme)
+                given = [call.args[2] for call in stub.call_args_list]
+                expected = run_file
+                if paths[scheme] is not None:
+                    expected = gate.scratch / "run-files" / paths[scheme]
+                assert given == [expected], (scheme, given)
+                assert _top_level_scheme(given[0]) == schemes[scheme], (scheme, given)
 
 
 def test_range_override_rewrites_only_the_range_keys():
@@ -990,7 +1195,16 @@ if __name__ == "__main__":
     sys.exit(
         run_test_suite(
             [
-                test_dynamic_variant_adds_one_line_and_refuses_existing_scheme,
+                test_dynamic_variant_adds_one_line_and_never_a_second_scheme,
+                test_fixed_variant_returns_a_file_declaring_no_scheme_as_it_is,
+                test_a_file_declaring_dynamic_runs_as_it_is_dynamic_and_set_to_fixed_otherwise,
+                test_a_file_declaring_fixed_runs_as_it_is_fixed_and_set_to_dynamic_otherwise,
+                test_both_variants_refuse_an_unknown_scheme,
+                test_both_variants_refuse_a_doubled_scheme_line,
+                test_both_variants_refuse_a_parsed_key_with_no_plain_line,
+                test_both_variants_refuse_a_plain_line_with_no_top_level_key,
+                test_reference_identity_legs_take_their_run_files_through_the_two_variants,
+                test_parity_gate_legs_take_their_run_files_through_the_two_variants,
                 test_range_override_rewrites_only_the_range_keys,
                 test_horizontal_diff_accepts_two_keys_and_rejects_a_third,
                 test_horizontal_diff_admits_the_dataset_override_keys_only_with_an_override,
