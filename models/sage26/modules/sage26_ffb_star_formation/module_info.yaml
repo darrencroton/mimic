@@ -71,10 +71,12 @@ module:
       - EnhancedStarFormationOn    # required: 0 (nothing written) or 1 (FFB star formation)
       - EnhancedSFEfficiency       # required: finite, within [0, 1]
       - StarFormingDiskFactor
-      - SFprescription
+      - SFprescription  # required: 0 or 1
       - RecycleFraction
       - CGMrecipeOn                # required: 0 or 1
       - FIREmodeOn                 # required: 1 at EnhancedStarFormationOn 1
+      - EnergySN                   # required: finite, > 0
+      - EtaSN                      # required: finite, > 0
       - FeedbackReheatingEpsilon
       - FeedbackEjectionEfficiency
       - Yield

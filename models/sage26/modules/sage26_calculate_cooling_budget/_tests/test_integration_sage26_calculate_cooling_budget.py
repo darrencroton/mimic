@@ -53,7 +53,13 @@ BUDGET_CHAIN = {
     "satellite_mergers": [],
     "post_timestep": [],
 }
-BUDGET_PARAMS = {"GlobalBaryonFraction": 0.17, "CGMrecipeOn": 0}
+BUDGET_PARAMS = {
+    "GlobalBaryonFraction": 0.17,
+    "Reionization_z0": 8.0,
+    "Reionization_zr": 7.0,
+    "ReionizationOn": 1,
+    "CGMrecipeOn": 0,
+}
 
 
 # The hot recipe's tcool in Gyr/h: the code time unit, UnitTime_in_s 3.08568e19 (Mpc/h over

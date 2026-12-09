@@ -19,7 +19,7 @@ module:
       - infallVvir      # read (narrowed to SAGE26's float)
       - Concentration   # written (ConcentrationOn 3 only)
     parameters:
-      - ConcentrationOn # required: 0 (off) or 3 (the Vmax/Vvir inversion)
+      - ConcentrationOn # required: 0 (off) or 3 (the Vmax/Vvir inversion); 1, 2 and 4 are refused
 
   tests:
     unit: _tests/test_unit_sage26_set_halo_concentration.c

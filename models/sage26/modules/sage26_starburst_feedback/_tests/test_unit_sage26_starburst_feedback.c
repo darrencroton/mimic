@@ -164,6 +164,12 @@ static void init_unit_constants(void) {
                                   (MimicConfig.UnitTime_in_s * MimicConfig.UnitTime_in_s);
 }
 
+/* SAGE26's EnergySN [erg] and EtaSN, the values the run files carry; reset_config restores them */
+#define TEST_SAGE26_ENERGY_SN 1.0e51
+#define TEST_SAGE26_ETA_SN 5.0e-3
+static double sb_energy_sn = TEST_SAGE26_ENERGY_SN;
+static double sb_eta_sn = TEST_SAGE26_ETA_SN;
+
 /** The snapshot being evolved to, which setup_test_context gives every context; reset to 63 */
 #define DEFAULT_SB_SNAPSHOT 63
 static int sb_snapshot = DEFAULT_SB_SNAPSHOT;
@@ -173,6 +179,8 @@ static int sb_snapshot = DEFAULT_SB_SNAPSHOT;
  */
 static void reset_config(void) {
   sb_snapshot = DEFAULT_SB_SNAPSHOT;
+  sb_energy_sn = TEST_SAGE26_ENERGY_SN;
+  sb_eta_sn = TEST_SAGE26_ETA_SN;
   memset(&MimicConfig, 0, sizeof(MimicConfig));
   init_unit_constants(); /* Always initialize unit constants after reset */
 
@@ -245,6 +253,11 @@ static void setup_test_parameters(double reheating_eps, double ejection_eff, dou
                                   double yield, double frac_z_leave, double threshold_major) {
   /* Set model parameters in MimicConfig */
   int idx = 0;
+
+  snprintf(MimicConfig.ModelParams[idx].param_name, MAX_STRING_LEN, "EnergySN");
+  snprintf(MimicConfig.ModelParams[idx++].value, MAX_STRING_LEN, "%.17g", sb_energy_sn);
+  snprintf(MimicConfig.ModelParams[idx].param_name, MAX_STRING_LEN, "EtaSN");
+  snprintf(MimicConfig.ModelParams[idx++].value, MAX_STRING_LEN, "%.17g", sb_eta_sn);
 
   snprintf(MimicConfig.ModelParams[idx].param_name, MAX_STRING_LEN, "FeedbackReheatingEpsilon");
   snprintf(MimicConfig.ModelParams[idx++].value, MAX_STRING_LEN, "%.6f", reheating_eps);
@@ -615,6 +628,58 @@ int test_disk_instability_starburst(void) {
 
     sage26_starburst_feedback_cleanup();
   }
+  check_memory_leaks();
+  return TEST_PASS;
+}
+
+/**
+ * @test    test_energy_and_eta_are_parameters
+ * @brief   EnergySN and EtaSN set the burst's supernova codes: the Vvir 100 burst of
+ *          test_disk_instability_starburst ejects the amount SAGE26's formula gives from them
+ *
+ * Stars 2.5 and FeedbackEjectionEfficiency 0.5 give ejected = (0.5 * EtaSNcode * EnergySNcode /
+ * Vvir^2 - 3) * 2.5 with the codes formed as SAGE26 forms them, in the module's operand order
+ * (the float Vvir squared in float) and narrowed to the float EjectedGas. Known-good: EnergySN
+ * 1.0e51 and EtaSN 5.0e-3 give, bit for bit, the codes formed from those values. Known-bad: with
+ * EnergySN or EtaSN doubled the ejected mass differs from it and equals, bit for bit, the formula
+ * with the doubled code, so a parameter the module ignored would be caught.
+ */
+int test_energy_and_eta_are_parameters(void) {
+  static const double sets[3][2] = {
+      {TEST_SAGE26_ENERGY_SN, TEST_SAGE26_ETA_SN},
+      {2.0 * TEST_SAGE26_ENERGY_SN, TEST_SAGE26_ETA_SN},
+      {TEST_SAGE26_ENERGY_SN, 2.0 * TEST_SAGE26_ETA_SN},
+  };
+  float ejected[3];
+  init_memory_system(0);
+  for (int i = 0; i < 3; i++) {
+    reset_config();
+    sb_energy_sn = sets[i][0];
+    sb_eta_sn = sets[i][1];
+    setup_test_parameters(3.0, 0.5, 0.43, 0.03, 0.5, 0.3);
+    TEST_ASSERT(sage26_starburst_feedback_init() == 0, "Module init should succeed");
+    struct Halo halo;
+    struct GalaxyData gal;
+    setup_test_galaxy(&halo, &gal, 0, 100.0, 100.0, 10.0, 0.2, 5.0, 1.0, 50.0, 1.0);
+    gal.UnstableDiskGasFraction = 0.5;
+    struct ModuleContext ctx;
+    setup_test_context(&ctx, &halo);
+    TEST_ASSERT(sage26_starburst_feedback_process(&ctx, &halo, 1) == 0, "Process should succeed");
+    ejected[i] = gal.EjectedGas;
+    sage26_starburst_feedback_cleanup();
+
+    const double energy_code = sets[i][0] / MimicConfig.UnitEnergy_in_cgs * MimicConfig.Hubble_h;
+    const double eta_code =
+        sets[i][1] * (MimicConfig.UnitMass_in_g / SOLAR_MASS) / MimicConfig.Hubble_h;
+    const float vvir = 100.0f;
+    const double expected_double = (0.5 * (eta_code * energy_code) / (vvir * vvir) - 3.0) * 2.5;
+    const float expected = (float)expected_double;
+    TEST_ASSERT(expected > 0.0f, "the row ejects, so the codes matter");
+    TEST_ASSERT(memcmp(&ejected[i], &expected, sizeof(float)) == 0,
+                "The ejected mass is SAGE26's formula from EnergySN and EtaSN, bit for bit");
+  }
+  TEST_ASSERT(ejected[1] != ejected[0], "A different EnergySN must change the ejection");
+  TEST_ASSERT(ejected[2] != ejected[0], "A different EtaSN must change the ejection");
   check_memory_leaks();
   return TEST_PASS;
 }
@@ -1187,6 +1252,10 @@ int test_module_initialization(void) {
 
   /* Set required parameters */
   int idx = 0;
+  snprintf(MimicConfig.ModelParams[idx].param_name, MAX_STRING_LEN, "EnergySN");
+  snprintf(MimicConfig.ModelParams[idx++].value, MAX_STRING_LEN, "1.0e51");
+  snprintf(MimicConfig.ModelParams[idx].param_name, MAX_STRING_LEN, "EtaSN");
+  snprintf(MimicConfig.ModelParams[idx++].value, MAX_STRING_LEN, "5.0e-3");
   snprintf(MimicConfig.ModelParams[idx].param_name, MAX_STRING_LEN, "FeedbackReheatingEpsilon");
   snprintf(MimicConfig.ModelParams[idx++].value, MAX_STRING_LEN, "3.0");
   snprintf(MimicConfig.ModelParams[idx].param_name, MAX_STRING_LEN, "FeedbackEjectionEfficiency");
@@ -1957,8 +2026,10 @@ static int sb_fire_init(const char *value) {
 
 /** @brief The module's own EtaSNcode * EnergySNcode budget, for the module-level expectations */
 static double sb_fire_module_esn(void) {
-  return mimic_sage_eta_sn_code(MimicConfig.UnitMass_in_g, MimicConfig.Hubble_h) *
-         mimic_sage_energy_sn_code(MimicConfig.UnitEnergy_in_cgs, MimicConfig.Hubble_h);
+  return mimic_sage_eta_sn_code(TEST_SAGE26_ETA_SN, MimicConfig.UnitMass_in_g,
+                                MimicConfig.Hubble_h) *
+         mimic_sage_energy_sn_code(TEST_SAGE26_ENERGY_SN, MimicConfig.UnitEnergy_in_cgs,
+                                   MimicConfig.Hubble_h);
 }
 
 /**
@@ -2404,6 +2475,7 @@ int main(void) {
 
   /* The disk-instability burst */
   TEST_RUN(test_disk_instability_starburst);
+  TEST_RUN(test_energy_and_eta_are_parameters);
   TEST_RUN(test_burst_rates_use_full_interval);
   TEST_RUN(test_merger_burst_bulge_channel);
 

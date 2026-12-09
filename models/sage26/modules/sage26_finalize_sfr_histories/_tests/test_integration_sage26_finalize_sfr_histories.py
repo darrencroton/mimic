@@ -79,10 +79,18 @@ WITHOUT_FINALISER = {**WITH_FINALISER, "post_timestep": []}
 
 MODEL_PARAMS = {
     "GlobalBaryonFraction": 0.17,
+    "Reionization_z0": 8.0,
+    "Reionization_zr": 7.0,
     "AGNrecipe": 2,
     "RadioModeEfficiency": 0.08,
     "SfrEfficiency": 0.05,
     "StarFormingDiskFactor": 3.0,
+    "EnergySN": 1.0e51,
+    "EtaSN": 5.0e-3,
+    "ReionizationOn": 1,
+    "SupernovaRecipeOn": 1,
+    "DarkSAGEMode": 0,
+    "DustySAGEMode": 0,
     "FeedbackReheatingEpsilon": 2.9,
     "FeedbackEjectionEfficiency": 0.3,
     "FIREmodeOn": 0,  # required by the SN module, the fixed-epsilon feedback

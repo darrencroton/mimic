@@ -71,6 +71,8 @@ WITH_REINCORPORATION = pipeline(INFALL + REINCORPORATION + COOLING_AND_STARS)
 
 PARAMS_WITHOUT_REINCORPORATION = {
     "GlobalBaryonFraction": 0.17,
+    "Reionization_z0": 8.0,
+    "Reionization_zr": 7.0,
     "CGMrecipeOn": 0,
     "AGNrecipe": 2,
     "RadioModeEfficiency": 0.08,
@@ -81,6 +83,12 @@ PARAMS_WITHOUT_REINCORPORATION = {
     "H2RadialRMaxFactor": 5.0,
     "SfrEfficiency": 0.02,
     "StarFormingDiskFactor": 3.0,
+    "EnergySN": 1.0e51,
+    "EtaSN": 5.0e-3,
+    "ReionizationOn": 1,
+    "SupernovaRecipeOn": 1,
+    "DarkSAGEMode": 0,
+    "DustySAGEMode": 0,
     "FeedbackReheatingEpsilon": 3.0,
     "FeedbackEjectionEfficiency": 0.3,
     "FIREmodeOn": 0,

@@ -15,6 +15,10 @@
  *   - test_global_baryon_fraction_used: the accepted GlobalBaryonFraction values 1.0 (the
  *     inclusive upper bound) and 0.20 scale HaloBaryonFraction. The refused values are in
  *     test_unit_sage26_parameter_refusals.c
+ *   - test_reionization_redshifts_are_parameters: Reionization_z0 and Reionization_zr, at
+ *     SAGE26's 8 and 7, give HaloBaryonFraction bit for bit the value of the filter written out
+ *     with those redshifts; other values give a different one. The refused values are in
+ *     test_unit_sage26_parameter_refusals.c
  *   - test_reionization_modifier_table: exact HaloBaryonFraction across mass, the three
  *     f_of_a redshift branches (z <= 7, 7 < z < 8, z >= 8) and the characteristic-mass branch
  *   - test_physics_calculation_type1_satellite: each Type 0, 1 and 2 halo uses its own Mvir, and
@@ -53,6 +57,12 @@ extern int sage26_reionization_process(struct ModuleContext *, struct Halo *, in
 /** @brief HaloBaryonFraction for GlobalBaryonFraction 1 at z = 0, Mvir = 100: 0.974958096077 */
 #define MODIFIER_Z0_MVIR100 0.974958096077
 
+/** @brief SAGE26's Reionization_z0 and Reionization_zr, which configure_module() loads */
+#define SAGE26_REIONIZATION_Z0 8.0
+#define SAGE26_REIONIZATION_ZR 7.0
+static double fixture_z0 = SAGE26_REIONIZATION_Z0;
+static double fixture_zr = SAGE26_REIONIZATION_ZR;
+
 /**
  * @brief Configure the module for GlobalBaryonFraction `global_baryon_frac` without initialising
  *
@@ -80,6 +90,12 @@ static void configure_module(double global_baryon_frac) {
     if (strcmp(MimicConfig.ModelParams[i].param_name, "GlobalBaryonFraction") == 0) {
       snprintf(MimicConfig.ModelParams[i].value, sizeof(MimicConfig.ModelParams[i].value), "%.6f",
                global_baryon_frac);
+    } else if (strcmp(MimicConfig.ModelParams[i].param_name, "Reionization_z0") == 0) {
+      snprintf(MimicConfig.ModelParams[i].value, sizeof(MimicConfig.ModelParams[i].value), "%.17g",
+               fixture_z0);
+    } else if (strcmp(MimicConfig.ModelParams[i].param_name, "Reionization_zr") == 0) {
+      snprintf(MimicConfig.ModelParams[i].value, sizeof(MimicConfig.ModelParams[i].value), "%.17g",
+               fixture_zr);
     }
   }
 }
@@ -144,6 +160,102 @@ int test_global_baryon_fraction_used(void) {
     check_memory_leaks();
   }
 
+  return TEST_PASS;
+}
+
+/**
+ * @brief The filter written out with the given reionization redshifts, as SAGE26 writes it
+ *
+ * a0 = 1 / (1 + z0) and ar = 1 / (1 + zr), the three branches of f_of_a, the Jeans and
+ * characteristic masses, and the suppression 1 / (1 + 0.26 M / Mvir)^3, in the order SAGE26
+ * evaluates them, for the fixture cosmology.
+ */
+static double written_out_modifier(const double z0, const double zr, const double redshift,
+                                   const float mvir) {
+  const double alpha = 6.0;
+  const double a0 = 1.0 / (1.0 + z0);
+  const double ar = 1.0 / (1.0 + zr);
+  const double a = 1.0 / (1.0 + redshift);
+  const double a_on_a0 = a / a0;
+  const double a_on_ar = a / ar;
+  double f_of_a;
+  if (a <= a0) {
+    f_of_a = 3.0 * a / ((2.0 + alpha) * (5.0 + 2.0 * alpha)) * pow(a_on_a0, alpha);
+  } else if (a > a0 && a < ar) {
+    f_of_a = (3.0 / a) * a0 * a0 *
+                 (1.0 / (2.0 + alpha) - 2.0 * pow(a_on_a0, -0.5) / (5.0 + 2.0 * alpha)) +
+             a * a / 10.0 - (a0 * a0 / 10.0) * (5.0 - 4.0 * pow(a_on_a0, -0.5));
+  } else {
+    f_of_a = (3.0 / a) *
+             (a0 * a0 * (1.0 / (2.0 + alpha) - 2.0 * pow(a_on_a0, -0.5) / (5.0 + 2.0 * alpha)) +
+              (ar * ar / 10.0) * (5.0 - 4.0 * pow(a_on_ar, -0.5)) -
+              (a0 * a0 / 10.0) * (5.0 - 4.0 / sqrt(a_on_a0)) + a * ar / 3.0 -
+              (ar * ar / 3.0) * (3.0 - 2.0 / sqrt(a_on_ar)));
+  }
+  const double omega = 0.25;
+  const double omega_lambda = 0.75;
+  const double Mjeans = 25.0 / sqrt(omega) * 2.21;
+  const double Mfiltering = Mjeans * pow(f_of_a, 1.5);
+  const double Vchar = sqrt(1e4 / 36.0);
+  const double c1 = 1.0 + redshift;
+  const double omegaZ = omega * (c1 * c1 * c1 / (omega * (c1 * c1 * c1) + omega_lambda));
+  const double xZ = omegaZ - 1.0;
+  const double deltacritZ = 18.0 * M_PI * M_PI + 82.0 * xZ - 39.0 * xZ * xZ;
+  const double HubbleZ = 100.0 * sqrt(omega * (c1 * c1 * c1) + omega_lambda);
+  const double Mchar = Vchar * Vchar * Vchar / (FIXTURE_CODE_G * HubbleZ * sqrt(0.5 * deltacritZ));
+  const double mass_to_use = (Mfiltering > Mchar) ? Mfiltering : Mchar;
+  const double c2 = 1.0 + 0.26 * (mass_to_use / mvir);
+  return 1.0 / (c2 * c2 * c2);
+}
+
+/**
+ * @test    test_reionization_redshifts_are_parameters
+ * @brief   Reionization_z0 and Reionization_zr set the filter: SAGE26's 8 and 7 reproduce the
+ *          filter written out with them bit for bit, and other values change it
+ *
+ * Redshifts 9 (a <= a0), 7.5 (a0 < a < ar) and 2 (a >= ar) take the filter's three branches.
+ * Known-good: with Reionization_z0 8 and Reionization_zr 7 the stored float is the float of
+ * GlobalBaryonFraction times the written-out modifier. Known-bad: with (9, 6) the value at every
+ * redshift, and with (8, 5) the value at z = 2 (Reionization_zr enters only for a >= ar), differs
+ * from the one at (8, 7), and each equals the written-out value of its own redshifts, so a module
+ * that kept constants would fail both.
+ */
+int test_reionization_redshifts_are_parameters(void) {
+  static const double redshifts[] = {9.0, 7.5, 2.0};
+  static const double sets[3][2] = {{8.0, 7.0}, {9.0, 6.0}, {8.0, 5.0}};
+  float stored[3][3];
+
+  for (int s = 0; s < 3; s++) {
+    fixture_z0 = sets[s][0];
+    fixture_zr = sets[s][1];
+    configure_module(FIXTURE_GLOBAL_BARYON_FRACTION);
+    TEST_ASSERT(module_system_init() == 0, "The redshift pair must initialise");
+    for (int r = 0; r < 3; r++) {
+      struct Halo halo = create_test_halo(0, 1.0f);
+      struct ModuleContext ctx;
+      memset(&ctx, 0, sizeof(ctx));
+      ctx.redshift = redshifts[r];
+      ctx.params = &MimicConfig;
+      TEST_ASSERT(sage26_reionization_process(&ctx, &halo, 1) == 0, "Process should succeed");
+      stored[s][r] = halo.galaxy->HaloBaryonFraction;
+      const float expected =
+          (float)(written_out_modifier(sets[s][0], sets[s][1], redshifts[r], 1.0f) *
+                  strtod("0.17", NULL));
+      TEST_ASSERT(memcmp(&stored[s][r], &expected, sizeof(float)) == 0,
+                  "HaloBaryonFraction is the written-out filter's value, bit for bit");
+      free_test_halo(&halo);
+    }
+    module_system_cleanup();
+    check_memory_leaks();
+  }
+  fixture_z0 = SAGE26_REIONIZATION_Z0;
+  fixture_zr = SAGE26_REIONIZATION_ZR;
+  for (int r = 0; r < 3; r++) {
+    TEST_ASSERT(stored[1][r] != stored[0][r],
+                "A different Reionization_z0 must change the filter at every redshift");
+  }
+  /* Reionization_zr enters the filter only for a >= ar, so only the z = 2 value moves */
+  TEST_ASSERT(stored[2][2] != stored[0][2], "A different Reionization_zr must change the filter");
   return TEST_PASS;
 }
 
@@ -346,6 +458,7 @@ int main(void) {
   initialize_error_handling(LOG_LEVEL_WARNING, NULL);
 
   TEST_RUN(test_global_baryon_fraction_used);
+  TEST_RUN(test_reionization_redshifts_are_parameters);
   TEST_RUN(test_reionization_modifier_table);
   TEST_RUN(test_physics_calculation_type1_satellite);
   TEST_RUN(test_zero_mass_halos);

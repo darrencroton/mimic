@@ -39,6 +39,7 @@ The arithmetic lives in `shared/sage_disk_instability_physics.h`, which the burs
 
 - `StarFormingDiskFactor`: the number of disk scale radii in the critical mass; required, within [0, 10]; the run files hold 3.0.
 - `BulgeSizeOn`: required, 0 (no bulge sizes) or 3 (Tonini et al. 2016 merger and instability bulges, the run files' value); modes 1 and 2 are not supported and, like any other value or a missing key, are refused at initialisation naming the parameter. Mode 3 also reads the core's `Hubble_h`.
+- `DiskInstabilityOn`: required, 1. The package switches the disk instability off by leaving this module out of the run file together with `DiskInstabilityOn`, so a 0 is refused, naming the parameter and the value and saying so; any other value is refused too.
 
 ## Notes
 

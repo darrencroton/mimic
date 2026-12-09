@@ -43,7 +43,7 @@
 #include <math.h>
 
 /* Shared sage26 test fixture boilerplate (counters, module registration); this file keeps its
- * own reset_config(), which adds the module's required BulgeSizeOn at 0 */
+ * own reset_config(), which adds the module's required BulgeSizeOn and DarkSAGEMode at 0 */
 #define SAGE_TEST_LOCAL_RESET_CONFIG
 #include "modules/_tests/sage_test_fixtures.h"
 
@@ -54,7 +54,9 @@ static void reset_config(void) {
   memset(&MimicConfig, 0, sizeof(MimicConfig));
   snprintf(MimicConfig.ModelParams[0].param_name, MAX_STRING_LEN, "BulgeSizeOn");
   snprintf(MimicConfig.ModelParams[0].value, MAX_STRING_LEN, "%d", 0);
-  MimicConfig.NumModelParams = 1;
+  snprintf(MimicConfig.ModelParams[1].param_name, MAX_STRING_LEN, "DarkSAGEMode");
+  snprintf(MimicConfig.ModelParams[1].value, MAX_STRING_LEN, "%d", 0);
+  MimicConfig.NumModelParams = 2;
 }
 
 /* Module functions (extern declarations for direct testing) */
@@ -382,7 +384,7 @@ int test_module_initialization(void) {
   MimicConfig.num_pre_timestep = 1;
   MimicConfig.SubSteps = 1;
 
-  /* The module's one parameter, BulgeSizeOn, is set by reset_config() (0) */
+  /* The module's parameters, BulgeSizeOn and DarkSAGEMode, are set by reset_config() (0) */
 
   /* ===== EXECUTE ===== */
   int result = module_system_init();

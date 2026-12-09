@@ -89,6 +89,10 @@ static char sn_phase_name[] = "galaxy_physics";
 static struct PhaseModuleConfig sn_physics_pipeline[2];
 static struct ModulePhaseConfig sn_substep_phase;
 
+/* SAGE26's EnergySN [erg] and EtaSN, the values the run files carry */
+#define TEST_ENERGY_SN 1.0e51
+#define TEST_ETA_SN 5.0e-3
+
 /* Physics constants (computed during init) */
 static double energy_sn_code_test;
 static double eta_sn_code_test;
@@ -175,8 +179,8 @@ static void init_test_constants(void) {
                                   (MimicConfig.UnitTime_in_s * MimicConfig.UnitTime_in_s);
 
   /* Unit conversions (from module initialization) */
-  energy_sn_code_test = ENERGY_SN / MimicConfig.UnitEnergy_in_cgs * MimicConfig.Hubble_h;
-  eta_sn_code_test = ETA_SN * (MimicConfig.UnitMass_in_g / SOLAR_MASS) / MimicConfig.Hubble_h;
+  energy_sn_code_test = TEST_ENERGY_SN / MimicConfig.UnitEnergy_in_cgs * MimicConfig.Hubble_h;
+  eta_sn_code_test = TEST_ETA_SN * (MimicConfig.UnitMass_in_g / SOLAR_MASS) / MimicConfig.Hubble_h;
 
   /* Minimal pipeline config: the SN dependency check requires the apply step
    * to be visible in MimicConfig even when init is called directly. */
@@ -374,6 +378,78 @@ int test_fixed_epsilon_budgets(void) {
     TEST_ASSERT_DOUBLE_EQUAL(test_galaxy.SupernovaEjectedMass, expected_ejected, 1e-10,
                              "Ejected mass should match the own-Vvir formula");
   }
+  return TEST_PASS;
+}
+
+/**
+ * @brief   The ejected mass of one standard galaxy (own Vvir 150 km/s, 1 stars, ample cold gas)
+ *          at FIREmodeOn 0, with one run-file parameter changed
+ *
+ * @param   name   Parameter to change, or NULL for none
+ * @param   value  Its value
+ * @return  The ejected mass [1e10 Msun/h]
+ */
+static double standard_ejection_with(const char *name, const double value) {
+  init_test_constants();
+  set_test_model_parameters();
+  if (name != NULL) {
+    set_test_parameter_value(name, value);
+  }
+  set_test_parameter_value("FeedbackReheatingEpsilon", 3.0);
+  set_test_parameter_value("FeedbackEjectionEfficiency", 0.3);
+  sage26_test_append_model_parameter("FIREmodeOn", "0");
+  if (sage26_calculate_supernova_feedback_init() != 0) {
+    return -1.0;
+  }
+  struct Halo test_halo, central_halo;
+  struct GalaxyData test_galaxy, central_galaxy;
+  setup_test_halo(&central_halo, &central_galaxy, 0, 100.0, 200.0, 100.0, 0.0);
+  setup_test_halo(&test_halo, &test_galaxy, 0, 100.0, 150.0, 100.0, 1.0);
+  struct ModuleContext ctx;
+  setup_module_context(&ctx, &central_halo, 0.01);
+  if (sage26_calculate_supernova_feedback_process(&ctx, &test_halo, 1) != 0) {
+    return -1.0;
+  }
+  return test_galaxy.SupernovaEjectedMass;
+}
+
+/**
+ * @test    test_energy_and_eta_are_parameters
+ * @brief   EnergySN and EtaSN set EnergySNcode and EtaSNcode: at SAGE26's values the ejection is
+ *          bit for bit the one the codes formed from 1.0e51 and 5.0e-3 give, and another value
+ * changes it
+ *
+ * Known-good: with EnergySN 1.0e51 and EtaSN 5.0e-3 the ejection equals, bit for bit, the formula
+ * with the codes formed from those literals as SAGE26 forms them. Known-bad: with EnergySN or
+ * EtaSN doubled the ejection differs from that, and equals the formula with the doubled code, so a
+ * parameter the module ignored would be caught.
+ */
+int test_energy_and_eta_are_parameters(void) {
+  const double base = standard_ejection_with(NULL, 0.0);
+  const double expected = expected_fixed_epsilon_ejection(3.0, 0.3, 150.0, 1.0);
+  TEST_ASSERT(expected > 0.0, "the standard galaxy ejects, so the codes matter");
+  TEST_ASSERT(memcmp(&base, &expected, sizeof(double)) == 0,
+              "At SAGE26's values the ejection is bit-identical to the constants' formula");
+
+  const double energy_saved = energy_sn_code_test;
+  const double eta_saved = eta_sn_code_test;
+
+  const double doubled_energy = standard_ejection_with("EnergySN", 2.0 * TEST_ENERGY_SN);
+  energy_sn_code_test = 2.0 * TEST_ENERGY_SN / MimicConfig.UnitEnergy_in_cgs * MimicConfig.Hubble_h;
+  const double expected_energy = expected_fixed_epsilon_ejection(3.0, 0.3, 150.0, 1.0);
+  energy_sn_code_test = energy_saved;
+  TEST_ASSERT(doubled_energy != base, "A different EnergySN must change the ejection");
+  TEST_ASSERT(memcmp(&doubled_energy, &expected_energy, sizeof(double)) == 0,
+              "EnergySN must enter through EnergySNcode");
+
+  const double doubled_eta = standard_ejection_with("EtaSN", 2.0 * TEST_ETA_SN);
+  eta_sn_code_test =
+      2.0 * TEST_ETA_SN * (MimicConfig.UnitMass_in_g / SOLAR_MASS) / MimicConfig.Hubble_h;
+  const double expected_eta = expected_fixed_epsilon_ejection(3.0, 0.3, 150.0, 1.0);
+  eta_sn_code_test = eta_saved;
+  TEST_ASSERT(doubled_eta != base, "A different EtaSN must change the ejection");
+  TEST_ASSERT(memcmp(&doubled_eta, &expected_eta, sizeof(double)) == 0,
+              "EtaSN must enter through EtaSNcode");
   return TEST_PASS;
 }
 
@@ -581,10 +657,11 @@ static int fire_process_captured(struct Halo *halo, const char **log) {
 
 /** @brief SAGE26's EtaSNcode and EnergySNcode, as the module derives them */
 static double fire_eta_sn(void) {
-  return mimic_sage_eta_sn_code(MimicConfig.UnitMass_in_g, MimicConfig.Hubble_h);
+  return mimic_sage_eta_sn_code(TEST_ETA_SN, MimicConfig.UnitMass_in_g, MimicConfig.Hubble_h);
 }
 static double fire_energy_sn(void) {
-  return mimic_sage_energy_sn_code(MimicConfig.UnitEnergy_in_cgs, MimicConfig.Hubble_h);
+  return mimic_sage_energy_sn_code(TEST_ENERGY_SN, MimicConfig.UnitEnergy_in_cgs,
+                                   MimicConfig.Hubble_h);
 }
 
 /**
@@ -1127,6 +1204,7 @@ int main(void) {
   /* Physics calculation tests */
   printf("\n%s--- Physics Calculation Tests ---%s\n", BLUE, NC);
   TEST_RUN(test_fixed_epsilon_budgets);
+  TEST_RUN(test_energy_and_eta_are_parameters);
   TEST_RUN(test_renormalization_triggered);
   TEST_RUN(test_ejection_calculation);
 

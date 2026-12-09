@@ -37,6 +37,7 @@
 #include "shared/sage_cgm_routing.h"
 #include "shared/sage_constants.h"
 #include "shared/sage_metal_yield_physics.h"
+#include "shared/sage_physics_switches.h"
 #include "module_system/parameter_helpers.h"
 
 // ============================================================================
@@ -55,6 +56,13 @@ static int CGM_RECIPE_ON;
 // ============================================================================
 
 int sage26_apply_metal_enrichment_init(void) {
+  /* Required, no default: a missing key fails here */
+  int dusty_sage_mode;
+  LOAD_PARAM_INT("DustySAGEMode", dusty_sage_mode);
+  if (mimic_sage_validate_switch_off("sage26_apply_metal_enrichment", "DustySAGEMode",
+                                     dusty_sage_mode, "dust") != 0) {
+    return -1;
+  }
   LOAD_AND_VALIDATE_RANGE_INCLUSIVE("Yield", YIELD, 0.0, 1.0, "metal yield");
   LOAD_AND_VALIDATE_RANGE_INCLUSIVE("FracZleaveDisk", FRAC_Z_LEAVE_DISK, 0.0, 1.0,
                                     "metal outflow fraction");

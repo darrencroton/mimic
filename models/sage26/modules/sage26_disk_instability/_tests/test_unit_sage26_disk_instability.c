@@ -61,6 +61,9 @@ static void setup_test_parameters(double disk_factor) {
   /* The required bulge-size mode: BulgeSizeOn 0 (no sizes) */
   snprintf(MimicConfig.ModelParams[idx].param_name, MAX_STRING_LEN, "BulgeSizeOn");
   snprintf(MimicConfig.ModelParams[idx++].value, MAX_STRING_LEN, "%d", 0);
+  /* The required disk-instability switch: DiskInstabilityOn 1 */
+  snprintf(MimicConfig.ModelParams[idx].param_name, MAX_STRING_LEN, "DiskInstabilityOn");
+  snprintf(MimicConfig.ModelParams[idx++].value, MAX_STRING_LEN, "%d", 1);
   MimicConfig.NumModelParams = idx;
 }
 

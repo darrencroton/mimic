@@ -22,9 +22,13 @@ module:
       - SupernovaEjectedMass
       - MassLoading
     parameters:
+      - SupernovaRecipeOn  # required: 1 (0 is not supported: bursts keep their feedback without this module)
+      - KarpovModeOn       # optional: absent means 0, the only supported value
+      - EnergySN        # required: finite, > 0
+      - EtaSN           # required: finite, > 0
       - FeedbackReheatingEpsilon
       - FeedbackEjectionEfficiency
-      - FIREmodeOn
+      - FIREmodeOn      # required: 0 or 1
 
   tests:
     unit: _tests/test_unit_sage26_calculate_supernova_feedback.c

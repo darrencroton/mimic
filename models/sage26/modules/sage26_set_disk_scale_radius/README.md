@@ -29,6 +29,7 @@ Immediately after, the bulge radii are synchronised (`shared/sage_bulge_size_phy
 ## Parameters
 
 - `BulgeSizeOn` (required, 0 or 3): 3 (the shipped value and SAGE26's default) computes the Tonini et al. (2016) merger and instability bulge sizes, also reading the core's `Hubble_h`; 0 computes none, though the disk radius is still set and the bulge radii are zeroed. SAGE26's modes 1 and 2 are not supported; any other value or a missing key is refused at initialisation, naming the parameter.
+- `DarkSAGEMode` (required, 0): SAGE26's radially resolved discs are not implemented; 1 to 3 and every other value are refused at initialisation naming the parameter and the value, and a missing key naming the parameter.
 
 ## Tests
 

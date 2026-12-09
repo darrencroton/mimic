@@ -24,7 +24,7 @@ module:
       - Heating
     parameters:
       - RadioModeEfficiency
-      - AGNrecipe
+      - AGNrecipe                         # required: 0 or 2
 
   tests:
     unit: _tests/test_unit_sage26_radio_mode_heating.c

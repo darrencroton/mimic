@@ -39,7 +39,13 @@ SUPPLY_PRE_TIMESTEP = [
 ]
 SUPPLY_PHASE = [("sage26_apply_infall", "process_full_halo")]
 STRIPPING_PHASE = SUPPLY_PHASE + [("sage26_satellite_stripping", "process_by_galaxy")]
-PARAMETERS = {"GlobalBaryonFraction": 0.20, "CGMrecipeOn": 0}
+PARAMETERS = {
+    "GlobalBaryonFraction": 0.20,
+    "Reionization_z0": 8.0,
+    "Reionization_zr": 7.0,
+    "ReionizationOn": 1,
+    "CGMrecipeOn": 0,
+}
 
 SUPPLY_ONLY_RUN = {
     "phase_config": {

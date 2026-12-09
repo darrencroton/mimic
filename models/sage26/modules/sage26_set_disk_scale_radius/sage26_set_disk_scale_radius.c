@@ -26,6 +26,7 @@
 #include "module_system/parameter_helpers.h"
 #include "types.h"
 #include "shared/sage_bulge_size_physics.h"
+#include "shared/sage_physics_switches.h"
 
 // ============================================================================
 // CONSTANTS
@@ -82,6 +83,13 @@ static double get_disk_radius(const float Spin[3], const float Vvir, const float
 // ============================================================================
 
 int sage26_set_disk_scale_radius_init(void) {
+  /* Required, no default: a missing key fails here */
+  int dark_sage_mode;
+  LOAD_PARAM_INT("DarkSAGEMode", dark_sage_mode);
+  if (mimic_sage_validate_switch_off("sage26_set_disk_scale_radius", "DarkSAGEMode", dark_sage_mode,
+                                     "the radially resolved disc") != 0) {
+    return -1;
+  }
   LOAD_PARAM_INT("BulgeSizeOn", BULGE_SIZE_ON);
   if (mimic_sage_validate_bulge_size_on("sage26_set_disk_scale_radius", BULGE_SIZE_ON) != 0) {
     return -1;

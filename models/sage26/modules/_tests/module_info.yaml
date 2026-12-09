@@ -41,6 +41,7 @@ module:
 
     integration:
       - test_integration_processing_mode_contracts.py
+      - test_integration_sage26_switch_refusals.py
 
     scientific:
       - test_scientific_sage26_physics_baseline.py

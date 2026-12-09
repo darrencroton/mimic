@@ -38,7 +38,7 @@ module:
     parameters:
       - CGMrecipeOn         # required: 0 (writes nothing) or 1 (the transaction)
       - MShockMsun          # required: the streams' shock mass in physical Msun, positive and finite
-      - AGNrecipe           # the hot recipe's AGN recipe (as sage26_radio_mode_heating)
+      - AGNrecipe           # required: 0 or 2 (as sage26_radio_mode_heating)
       - RadioModeEfficiency # the radio-mode efficiency (as sage26_radio_mode_heating)
 
   tests:

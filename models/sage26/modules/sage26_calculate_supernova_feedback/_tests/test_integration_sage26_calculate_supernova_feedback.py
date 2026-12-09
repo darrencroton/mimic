@@ -87,6 +87,8 @@ def feedback_params(epsilon, eta):
     return {
         # The gas supply (SFprescription 0)
         "GlobalBaryonFraction": 0.17,
+        "Reionization_z0": 8.0,
+        "Reionization_zr": 7.0,
         "AGNrecipe": 2,
         "RadioModeEfficiency": 0.08,
         "BulgeSizeOn": 0,
@@ -98,6 +100,11 @@ def feedback_params(epsilon, eta):
         "H2RadialRMaxFactor": 5.0,
         "SfrEfficiency": 0.02,
         "StarFormingDiskFactor": 3.0,
+        "EnergySN": 1.0e51,
+        "EtaSN": 5.0e-3,
+        "ReionizationOn": 1,
+        "SupernovaRecipeOn": 1,
+        "DarkSAGEMode": 0,
         "FeedbackReheatingEpsilon": epsilon,
         "FeedbackEjectionEfficiency": eta,
         "FIREmodeOn": 0,  # required by the SN module (the fixed-epsilon feedback)

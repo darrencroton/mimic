@@ -234,6 +234,7 @@ static int cgm_init(const char *cgm) {
   sage26_test_append_model_parameter("Yield", "0.5");
   sage26_test_append_model_parameter("FracZleaveDisk", "0.5");
   sage26_test_append_model_parameter("CGMrecipeOn", cgm);
+  sage26_test_append_model_parameter("DustySAGEMode", "0");
   return sage26_apply_metal_enrichment_init();
 }
 

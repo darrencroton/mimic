@@ -84,7 +84,9 @@ static double FEEDBACK_EJECTION_EFFICIENCY;
 static double YIELD;
 static double FRAC_Z_LEAVE_DISK;
 
-/* SAGE26's EnergySNcode and EtaSNcode */
+/* The EnergySN and EtaSN parameters, and SAGE26's EnergySNcode and EtaSNcode */
+static double energy_sn_erg;
+static double eta_sn_per_msun;
 static double energy_sn_code;
 static double eta_sn_code;
 
@@ -361,6 +363,8 @@ int sage26_ffb_star_formation_init(void) {
               MODULE_NAME, FIRE_MODE_ON, ENHANCED_STAR_FORMATION_ON);
     return -1;
   }
+  LOAD_PARAM_DOUBLE("EnergySN", energy_sn_erg);
+  LOAD_PARAM_DOUBLE("EtaSN", eta_sn_per_msun);
   LOAD_PARAM_DOUBLE("FeedbackReheatingEpsilon", FEEDBACK_REHEATING_EPSILON);
   if (mimic_sage_validate_feedback_reheating_epsilon(MODULE_NAME, FEEDBACK_REHEATING_EPSILON) !=
       0) {
@@ -379,9 +383,12 @@ int sage26_ffb_star_formation_init(void) {
     return -1;
   }
 
-  // SAGE26's EnergySNcode and EtaSNcode
-  energy_sn_code = mimic_sage_energy_sn_code(MimicConfig.UnitEnergy_in_cgs, MimicConfig.Hubble_h);
-  eta_sn_code = mimic_sage_eta_sn_code(MimicConfig.UnitMass_in_g, MimicConfig.Hubble_h);
+  // SAGE26's EnergySNcode and EtaSNcode, from the EnergySN and EtaSN parameters
+  if (mimic_sage_derive_sn_codes(MODULE_NAME, energy_sn_erg, eta_sn_per_msun,
+                                 MimicConfig.UnitEnergy_in_cgs, MimicConfig.UnitMass_in_g,
+                                 MimicConfig.Hubble_h, &energy_sn_code, &eta_sn_code) != 0) {
+    return -1;
+  }
 
   VERBOSE_LOG("SAGE FFB star formation module initialized");
   VERBOSE_LOG("  EnhancedStarFormationOn = %d%s", ENHANCED_STAR_FORMATION_ON,
