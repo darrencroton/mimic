@@ -21,6 +21,9 @@ output:
   snapshot_list: [49, 28, 23, 16, 12, 10, 8, 7]
 
 SubSteps: 10
+TimestepScheme: dynamic  # SAGE26 v1.0.1's adaptive substep rule as Mimic's dynamic scheme,
+MinDynamicSubsteps: 10   # N = min(30, max(10, ceil(10 dT / t_dyn))) per halo, so the package
+MaxDynamicSubsteps: 30   # runs SAGE26's substep counts rather than a fixed 10 per interval
 
 modules:
 

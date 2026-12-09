@@ -5,8 +5,9 @@ sage26 full-physics galaxy-output baseline, and the validity of full-physics out
 Validates: the package's complete default pipeline, run on the committed single-file test trees,
            reproduces the committed galaxy-physics baseline: every property of every row at each
            output snapshot (63, and 16, the snapshot holding the most FFBRegime 1 rows); the
-           input's SubSteps and modules block equal the package's vertical run file's, value for
-           value and in order; the baseline covers the default pipeline's CGM-regime, FFB,
+           input's timestep keys (SubSteps, TimestepScheme, MinDynamicSubsteps and
+           MaxDynamicSubsteps) and modules block equal the package's vertical run file's, value
+           for value and in order; the baseline covers the default pipeline's CGM-regime, FFB,
            concentration, FIRE-feedback and merger-path physics (FFBRegime 1 rows at snapshot 16;
            Regime 1 rows, non-zero Concentration, MassLoading and H2gas, satellites, merger bulges
            and quasar-mode accretion at 63); and the fresh output holds no NaN or Inf and no value
@@ -37,8 +38,9 @@ still names another model, or the input writes anywhere but CURRENT_DIR.
 
 Test cases:
   - test_input_matches_run_file: the input and the committed baseline name this package (not the
-    package this file was copied from), and the input's SubSteps and modules block equal the run
-    file's, so a deliberate run-file change fails here until the baseline is refreshed with it
+    package this file was copied from), and the input's timestep keys (TIMESTEP_KEYS) and
+    modules block equal the run file's, so a deliberate run-file change fails here until the
+    baseline is refreshed with it
   - test_sage26_physics_baseline: a fresh run of the input matches the committed baseline at
     every output snapshot, and the baseline covers the default pipeline's physics; the output
     field names are the baseline's followed by the test fixtures' output fields (the tier runs a
@@ -69,7 +71,8 @@ Run: make MODEL=sage26 SIMULATION=mini-millennium TEST_BUILD=yes && \\
      python3 models/sage26/modules/_tests/test_scientific_sage26_physics_baseline.py
 
 If the baseline case fails after a DELIBERATE, validated change to sage26 output, refresh the
-baseline. If the run file changed, first copy its SubSteps and modules block into the input
+baseline. If the run file changed, first copy its timestep keys (SubSteps, TimestepScheme,
+MinDynamicSubsteps and MaxDynamicSubsteps) and modules block into the input
 (models/sage26/modules/_tests/input/test_physics_binary.yaml). Capture the baseline with an
 ordinary build (make MODEL=sage26 SIMULATION=mini-millennium), not a test build, then rerun the
 input twice into different output directories and require the two outputs byte-identical before
@@ -133,6 +136,10 @@ INPUT = TESTS_DIR / "input" / "test_physics_binary.yaml"
 RUN_FILE = PACKAGE_DIR / "input" / f"{BASELINE_MODEL}_{BASELINE_SIMULATION}.yaml"
 BASELINE_DIR = TESTS_DIR / "baseline" / "physics-binary"
 CURRENT_DIR = REPO_ROOT / "output" / f"{BASELINE_MODEL}-physics-binary"
+
+# The run-file keys that set the substep count: the input must carry the run file's, or the
+# baseline would pin a different timestep scheme from the one the package ships
+TIMESTEP_KEYS = ("SubSteps", "TimestepScheme", "MinDynamicSubsteps", "MaxDynamicSubsteps")
 
 # The input's output snapshots and the binary file Mimic writes for each (model_z<z>_0, z from
 # tests/data/input/mini-millennium.a_list). FFB_SNAPSHOT is the snapshot, among five of the package
@@ -234,7 +241,7 @@ def _load_yaml(path):
 
 
 def test_input_matches_run_file():
-    """The input and baseline name this package; the input's pipeline equals its run file's."""
+    """Input and baseline name this package; its timestep keys and modules equal the run file's."""
     assert INPUT.exists(), f"Full-physics input not found: {INPUT}"
     assert RUN_FILE.exists(), f"Package run file not found: {RUN_FILE}"
     test_input = _load_yaml(INPUT)
@@ -257,15 +264,16 @@ def test_input_matches_run_file():
         f"package's '{BASELINE_MODEL}': capture this package's own baseline{NC}"
     )
 
-    for key in ("SubSteps", "modules"):
+    for key in TIMESTEP_KEYS + ("modules",):
         assert key in run_file, f"run file {RUN_FILE.name} has no '{key}'"
         assert key in test_input, f"input {INPUT.name} has no '{key}'"
         assert _typed(test_input[key]) == _typed(run_file[key]), (
             f"{RED}input '{key}' differs from {RUN_FILE.name}: refresh the input and the baseline "
             f"together (see this file's docstring){NC}"
         )
+    timestep = ", ".join(f"{key}={run_file[key]}" for key in TIMESTEP_KEYS)
     print(
-        f"  SubSteps={run_file['SubSteps']}; modules block equal "
+        f"  timestep keys equal ({timestep}); modules block equal "
         f"({len(run_file['modules']['parameters'])} parameters, "
         f"phases {list(run_file['modules']['phases'])})"
     )
