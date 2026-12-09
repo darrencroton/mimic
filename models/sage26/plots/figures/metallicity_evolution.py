@@ -94,9 +94,8 @@ def plot(snapshots, params, output_dir="plots", output_format=".png", verbose=Fa
             galaxies, _volume, metadata = snapshots[snap]
             hubble_h = metadata["hubble_h"]
             stellar_mass = galaxies.StellarMass * 1.0e10 / hubble_h
-            # SAGE parity: SAGE26 reads MetalsStellarMass, the stellar metal mass in 1e10 Msun/h,
-            # with no x 1e10 / hubble_h and no division by the stellar mass, yet the y axis is
-            # labelled log10 Z, a metallicity. Mirrored as written.
+            # SAGE parity: SAGE26 plots raw MetalsStellarMass under a log10 Z label, with no
+            # x 1e10 / hubble_h and no division by the stellar mass.
             metals = galaxies.MetalsStellarMass
             w = select_with_metals(stellar_mass, metals)
             if len(w) > 0:

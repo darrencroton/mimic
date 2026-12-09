@@ -15,6 +15,9 @@ hubble_h), SfrDisk and SfrBulge (Msun/yr; the rate is their sum).
 
 Differences from SAGE26: the sample comes from one random.Random(2222) per figure, not from SAGE26's
 script-wide stream (seeded once), so the drawn subset differs when the candidates exceed DILUTE.
+Because SAGE26 indexes the full arrays (StellarMass[w2]) with positions drawn from range(len(w2)),
+above DILUTE candidates it draws arbitrary galaxies, zero-mass ones included (mapped to -99 and left
+out); a run with fewer candidates than DILUTE (the mini-Millennium run, for example) is not sampled.
 """
 
 import random
@@ -133,9 +136,6 @@ def plot_density_contours(ax, x, y, color, label, clip_above=None, clip_below=No
         return
     alphas = [0.3, 0.5, 0.7]
 
-    # Plot filled contours. SAGE26 passes `label=label` to the last contourf; Matplotlib 3.10 does
-    # not use it (it warns that the keyword is unused), so no legend entry results, in SAGE26's
-    # figure as in this one.
     # SAGE parity: SAGE26 passes label= to contourf, which gives no legend entry under
     # Matplotlib 3.10, so "Quiescent" and "Star-forming" never appear.
     for i, (level, alpha) in enumerate(zip(levels, alphas, strict=False)):
@@ -214,10 +214,8 @@ def plot(
     sfr_bulge = galaxies.SfrBulge
 
     w2 = np.where(stellar_mass > 0.0)[0]
-    # SAGE parity: SAGE26 samples positions from range(len(w2)) and then indexes the full arrays
-    # with them (StellarMass[w2]), so above DILUTE candidates it draws arbitrary galaxies, zero-mass
-    # ones included (mapped to -99 and left out). A run with fewer candidates than DILUTE (the
-    # mini-Millennium run, for example) is not sampled.
+    # SAGE parity: SAGE26 samples positions from range(len(w2)) and indexes the full arrays with
+    # them.
     w2 = draw_sample_positions(w2, rng, DILUTE)
     # A zero-mass galaxy the sampled branch can reach has log10 = -inf, which is not drawn
     with np.errstate(divide="ignore"):

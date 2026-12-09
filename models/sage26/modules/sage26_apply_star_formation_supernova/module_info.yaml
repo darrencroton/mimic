@@ -15,7 +15,6 @@ module:
       - SnapNum         # read: the time guard's initial-boundary test, and logs
       - Type            # read: debug log only
       - dT
-      - Mvir
       - ColdGas
       - MetalsColdGas
       - StellarMass

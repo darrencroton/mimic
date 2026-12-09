@@ -1,9 +1,9 @@
 #!/usr/bin/env python
 
 """
-SAGE Baryonic Tully-Fisher Relationship Plot
+Mimic Baryonic Tully-Fisher Relationship Plot
 
-This module generates a baryonic Tully-Fisher plot from SAGE galaxy data.
+This module generates a baryonic Tully-Fisher plot from Mimic galaxy data.
 """
 
 from random import seed
@@ -38,7 +38,7 @@ def plot(
         galaxies: Galaxy data as a numpy recarray
         volume: Simulation volume in (Mpc/h)^3
         metadata: Dictionary with additional metadata
-        params: Dictionary with SAGE parameters
+        params: Dictionary with Mimic parameters
         output_dir: Output directory for the plot
         output_format: File format for the output
         dilute: Maximum number of points to plot for visual clarity (default: 7500).

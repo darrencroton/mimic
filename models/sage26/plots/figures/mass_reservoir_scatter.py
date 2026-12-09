@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 
 """
-SAGE Mass Reservoir Scatter Plot
+Mimic Mass Reservoir Scatter Plot
 
 This module generates a scatter plot showing the mass in different galaxy components vs. halo mass.
 """
@@ -38,7 +38,7 @@ def plot(
         galaxies: Galaxy data as a numpy recarray
         volume: Simulation volume in (Mpc/h)^3
         metadata: Dictionary with additional metadata
-        params: Dictionary with SAGE parameters
+        params: Dictionary with Mimic parameters
         output_dir: Output directory for the plot
         output_format: File format for the output
 
@@ -140,7 +140,6 @@ def plot(
     # NOW create the figure (only if validation passed)
     fig, ax = setup_figure()
 
-    # Print some debug information
     # Print some debug information if verbose mode is enabled
     if verbose:
         print(f"  Number of galaxies plotted: {len(mvir)}")

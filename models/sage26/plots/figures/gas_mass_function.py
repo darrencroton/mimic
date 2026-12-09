@@ -1,9 +1,9 @@
 #!/usr/bin/env python
 
 """
-SAGE Gas Mass Function Plot
+Mimic Gas Mass Function Plot
 
-This module generates a gas mass function plot from SAGE galaxy data.
+This module generates a gas mass function plot from Mimic galaxy data.
 """
 
 import numpy as np
@@ -35,7 +35,7 @@ def plot(
         galaxies: Galaxy data as a numpy recarray
         volume: Simulation volume in (Mpc/h)^3
         metadata: Dictionary with additional metadata
-        params: Dictionary with SAGE parameters
+        params: Dictionary with Mimic parameters
         output_dir: Output directory for the plot
         output_format: File format for the output
 

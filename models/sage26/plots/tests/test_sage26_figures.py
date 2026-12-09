@@ -770,7 +770,7 @@ def test_selection__empty_bin_returns_no_snapshot():
     assert module.all_snapshots({}) == [], "all of no snapshot"
 
 
-def test_selection__nearest_snapshot_for_the_targets_of_the_plan():
+def test_selection__nearest_snapshot_for_the_target_redshifts():
     """SAGE26's target redshifts (0, 2, 6) and (0.1, 1, 2, 4, 6, 8) on the written snapshots:
     0 -> 63, 2 -> 32, 6 -> 18; 0.1 -> 63, 1.0 -> 37, 2.0 -> 32, 4.0 -> 23, 6.0 -> 18, 8.0 -> 16."""
     helper = selection_module().nearest_snapshot
@@ -806,7 +806,7 @@ def test_selection__nearest_tie_returns_the_lower_snapshot_number():
 # --------------------------------------------------------------------------------------
 
 
-def test_unit__arange_constants_of_the_new_bins():
+def test_unit__arange_bin_edge_constants():
     """The edges SAGE26 builds, written from its np.arange calls: (0.0, 2.2, 0.05),
     (8.0 / 7.2 to 12.5), (10.0 to 15.0), (6.0 to 11.5), (8.0 / 7.2 to 13.5) and (7.2 to 12.5).
     np.arange stops short of its stop when the
@@ -1614,7 +1614,7 @@ def ramp_history(i, snap):
     return 1.0e-3 * snap * (i + 1) / 10.0, 1.0e-4 * snap * (1 + i % 2)
 
 
-def sfh_record_of_the_plan(outside=True):
+def sfh_record(outside=True):
     """Ten galaxies of log10(M_*) 11.2 (bin 11 to 11.5), nine of 10.7 (bin 10.5 to 11) and, when
     ``outside``, one of 11.7 (above every bin) holding 10 (1e10 Msun/h) in every disk and bulge
     bin, far above the mean of the ten."""
@@ -1647,7 +1647,7 @@ def test_figure__star_formation_history_points_are_the_interval_midpoint_and_the
     t_62) x 1e9) = 6.041096e8 / 2.63370e8 = 2.293764 Msun/yr.
     The curve holds 63 points, bins 1 to 63 (bin 0 has no interval).
     """
-    lines, _fig, skip = sfh_lines(sfh_record_of_the_plan(), "sfh-points")
+    lines, _fig, skip = sfh_lines(sfh_record(), "sfh-points")
     assert skip is None, skip
     assert len(lines) == 1, f"{len(lines)} lines, expected the one bin of ten galaxies"
     x, y = lines[0].get_xdata(), lines[0].get_ydata()
@@ -1659,7 +1659,7 @@ def test_figure__star_formation_history_points_are_the_interval_midpoint_and_the
 def test_figure__star_formation_history_draws_no_bin_of_fewer_than_10_galaxies():
     """The nine galaxies of 10^10.7 Msun draw no line: one line, labelled with the 11 to 11.5 bin
     of the ten galaxies, and no label of the 10.5 to 11 bin. Ten galaxies draw one."""
-    lines, fig, _skip = sfh_lines(sfh_record_of_the_plan(), "sfh-nine")
+    lines, fig, _skip = sfh_lines(sfh_record(), "sfh-nine")
     assert [line.get_label() for line in lines] == [r"$11 \leq \log_{10} M_{*} < 11.5$"]
     ten_of_each = history_record([(10.7, 10, ramp_history), (11.2, 10, ramp_history)])
     lines, _fig, _skip = sfh_lines(ten_of_each, "sfh-ten")
@@ -1672,8 +1672,8 @@ def test_figure__star_formation_history_draws_no_bin_of_fewer_than_10_galaxies()
 def test_figure__star_formation_history_a_galaxy_of_no_bin_changes_no_point():
     """The galaxy of 10^11.7 Msun, whose every bin is 10 (far above the mean of 7e-4 x snap), is in
     no bin: the points are those of the record without it."""
-    with_galaxy, _fig, _skip = sfh_lines(sfh_record_of_the_plan(), "sfh-outside")
-    without, _fig, _skip = sfh_lines(sfh_record_of_the_plan(outside=False), "sfh-no-outside")
+    with_galaxy, _fig, _skip = sfh_lines(sfh_record(), "sfh-outside")
+    without, _fig, _skip = sfh_lines(sfh_record(outside=False), "sfh-no-outside")
     assert len(with_galaxy) == len(without) == 1
     close(with_galaxy[0].get_xdata(), without[0].get_xdata(), rel=1e-12)
     close(with_galaxy[0].get_ydata(), without[0].get_ydata(), rel=1e-12)
@@ -1694,7 +1694,7 @@ def test_figure__star_formation_history_plots_the_snapshot_of_the_redshift():
     test above at the scale factors read from the file, not from the figure."""
     a_list = [float(line) for line in fixtures.A_LIST.read_text().split()]
     metadata = fixtures.snapshot_metadata(redshift=1.0 / a_list[37] - 1.0)
-    lines, _fig, skip = sfh_lines(sfh_record_of_the_plan(), "sfh-z37", metadata=metadata)
+    lines, _fig, skip = sfh_lines(sfh_record(), "sfh-z37", metadata=metadata)
     assert skip is None, skip
     assert len(lines[0].get_xdata()) == 37, f"{len(lines[0].get_xdata())} points, expected 37"
     ages = [
@@ -1710,7 +1710,7 @@ def test_figure__star_formation_history_axes_legend_and_labels():
     """The x axis reads "Age of the universe (Gyr)" over 0 to 14; the y axis "Mean star formation
     net of recycling (Msun/yr)" over 0 to 1000 on a symmetric logarithmic scale linear up to 0.01;
     the legend title gives the redshift of the snapshot, to two decimals."""
-    _lines, fig, _skip = sfh_lines(sfh_record_of_the_plan(), "sfh-axes")
+    _lines, fig, _skip = sfh_lines(sfh_record(), "sfh-axes")
     (ax,) = data_axes(fig)
     assert ax.get_xlabel() == "Age of the universe (Gyr)"
     assert ax.get_ylabel() == r"Mean star formation net of recycling (M$_{\odot}$ yr$^{-1}$)"
@@ -1730,13 +1730,13 @@ def test_figure__star_formation_history_skips_with_the_cause_named():
 
     params = fixtures.run_parameters()
     del params["FileWithSnapList"]
-    _lines, fig, skip = sfh_lines(sfh_record_of_the_plan(), "sfh-no-list", params=params)
+    _lines, fig, skip = sfh_lines(sfh_record(), "sfh-no-list", params=params)
     assert fig is None and skip and "FileWithSnapList" in skip, skip
 
     for key in ("Omega", "OmegaLambda", "Hubble_h"):
         params = fixtures.run_parameters()
         del params[key]
-        _lines, fig, skip = sfh_lines(sfh_record_of_the_plan(), "sfh-no-" + key, params=params)
+        _lines, fig, skip = sfh_lines(sfh_record(), "sfh-no-" + key, params=params)
         assert fig is None and skip and "Omega" in skip, f"{key}: {skip}"
 
     sparse = history_record([(11.2, 9, ramp_history), (10.7, 1, ramp_history)])
@@ -1765,9 +1765,9 @@ CASES = [
     test_threshold__stellar_mass_cuts_and_windows_of_the_scatter_figures,
     test_selection__z_range_includes_both_ends,
     test_selection__empty_bin_returns_no_snapshot,
-    test_selection__nearest_snapshot_for_the_targets_of_the_plan,
+    test_selection__nearest_snapshot_for_the_target_redshifts,
     test_selection__nearest_tie_returns_the_lower_snapshot_number,
-    test_unit__arange_constants_of_the_new_bins,
+    test_unit__arange_bin_edge_constants,
     test_unit__rcool_helpers,
     test_legend__rcool_to_rvir_above_mshock,
     test_legend__entries_that_name_the_redshifts_drawn,

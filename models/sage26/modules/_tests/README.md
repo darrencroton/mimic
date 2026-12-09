@@ -15,12 +15,7 @@ This directory contains **shared tests only**:
 - **Scientific Tests** (`test_scientific_*.py`): Shared scientific validations, if needed
 - **Input Fixtures** (`input/*.yaml`): Module-pipeline-specific run files, such as the full sage26 physics baseline input
 
-Module-specific tests belong in the owning module directory:
-`models/<model>/modules/<module>/_tests/`.
-Broad model-level fixtures belong beside the owning model tests, typically in
-`models/<model>/modules/_tests/input/`. Shared core and simulation fixtures are
-generated under `build/generated/test_inputs/`.
-Retired tests belong in `archive/src-modules/_archive/`.
+Module-specific tests belong in the owning module directory: `models/<model>/modules/<module>/_tests/`. Broad model-level fixtures belong beside the owning model tests, typically in `models/<model>/modules/_tests/input/`. Shared core and simulation fixtures are generated under `build/generated/test_inputs/`. Retired tests belong in `archive/src-modules/_archive/`.
 
 The shared tests of this package, registered in `module_info.yaml`:
 

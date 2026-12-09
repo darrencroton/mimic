@@ -63,7 +63,7 @@ FH = "process_full_halo"
 
 # The substeps per interval of Mimic's fixed scheme (the value of SubSteps in the vertical run
 # file, whose dynamic scheme these runs do not use) and the snapshots written, with their binary
-# output files on mini-millennium's committed test trees (16 is the FFB snapshot S, z = 7.272)
+# output files on mini-millennium's committed test trees (16 is the FFB snapshot, z = 7.272)
 SUBSTEPS = 10
 OUTPUT_FILES = {63: "model_z0.000_0", 16: "model_z7.272_0"}
 

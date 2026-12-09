@@ -309,7 +309,12 @@ def test_quasar_consumer_receives_merger_events():
 
 
 def test_starburst_consumer_receives_merger_events():
-    """Disabling the satellite_mergers starburst consumer must remove merger-driven bulge growth."""
+    """Disabling the satellite_mergers starburst consumer must remove merger-driven bulge growth.
+
+    In SAGE26's deal_with_galaxy_merger the quasar wind (grow_black_hole -> quasar_mode_wind)
+    ejects cold gas before the burst, so the net cold-gas reduction attributable to the burst is a
+    few M_sun/h (~-4.7 here).
+    """
     base = merger_run("merger_event_base", BASE_PHASES)
     no_starburst = merger_run("merger_event_no_starburst", NO_STARBURST_PHASES)
     base_halos = load_output_halos(base.output_dir)
@@ -339,10 +344,9 @@ def test_starburst_consumer_receives_merger_events():
     assert (
         stellar_delta > 5.0
     ), "satellite_mergers starburst consumer should form additional stars in merger remnants"
-    # The burst net-consumes a few M_sun/h of cold gas. SAGE parity: the merger quasar
-    # wind (grow_black_hole -> quasar_mode_wind) fires before the starburst in SAGE26's
-    # deal_with_galaxy_merger and ejects some cold gas first, so the net cold-gas
-    # reduction attributable to the burst is a few M_sun/h (~-4.7 here).
+    # The burst net-consumes a few M_sun/h of cold gas.
+    # SAGE parity: the merger quasar wind fires before the starburst and ejects some cold gas
+    # first.
     assert (
         cold_gas_delta < -3.0
     ), "satellite_mergers starburst consumer should net-consume cold gas in merger remnants"
