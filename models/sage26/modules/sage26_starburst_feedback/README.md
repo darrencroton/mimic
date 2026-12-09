@@ -35,6 +35,7 @@ There is no early return on a zero trigger, cold gas or stellar mass. The packag
 
 All are required with no default; a missing key or a value outside the accepted range fails initialisation naming the parameter. The four marked conditional are read only when the post-minor-merger recheck needs them.
 
+- `EnergySN` (1.0e51 erg in the run files) and `EtaSN` (5.0e-3), each finite and positive: the energy per supernova and the supernovae per solar mass of stars formed, which form SAGE26's `EnergySNcode` and `EtaSNcode` through `shared/sage_sf_feedback_physics.h`, as in `sage26_calculate_supernova_feedback` and `sage26_ffb_star_formation`.
 - `FeedbackReheatingEpsilon` (finite, >= 0): the reheating efficiency.
 - `FeedbackEjectionEfficiency` (in [0, 10]), `RecycleFraction` (in [0, 1]), `Yield` (in [0, 1]), `FracZleaveDisk` (in [0, 1]), `ThresholdMajorMerger` (in [0, 1]): the ejection efficiency, recycled fraction, metal yield, fraction of the yield leaving the disk, and major-merger threshold.
 - `StarFormingDiskFactor` (in [0, 10]; conditional on `sage26_disk_instability` as `process_by_galaxy`): the recheck's critical-mass factor.

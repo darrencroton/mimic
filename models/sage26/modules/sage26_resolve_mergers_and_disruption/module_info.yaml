@@ -115,7 +115,7 @@ module:
     parameters:
       - ThresholdMajorMerger
       - ThresholdSatDisruption
-      - BulgeSizeOn
+      - BulgeSizeOn     # required: 0 or 3
       - CGMrecipeOn     # required: 0 or 1
       - SFprescription  # required: 0 or 1, the merger's hydrogen clamp
 

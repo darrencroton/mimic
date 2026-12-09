@@ -42,7 +42,9 @@ In turn, with `EnhancedStarFormationOn 1`, `sage26_determine_ffb_regime`'s `init
 - `EnhancedStarFormationOn`: required, 0 (nothing written) or 1 (FFB star formation, the run files' value); any other value is refused, naming it.
 - `EnhancedSFEfficiency`: the FFB star-formation efficiency per dynamical time; required, finite and within [0, 1]; the run files hold 0.2.
 - `FIREmodeOn`: required; at `EnhancedStarFormationOn 1` only 1 is accepted, since the fixed-efficiency FFB feedback is not supported; 0 is refused at initialisation.
-- Shared keys, each with its usual validation: `StarFormingDiskFactor`, `SFprescription`, `RecycleFraction`, `CGMrecipeOn`, `FeedbackReheatingEpsilon`, `FeedbackEjectionEfficiency`, `Yield`, `FracZleaveDisk`.
+- `EnergySN` (1.0e51 erg in the run files) and `EtaSN` (5.0e-3): required, each finite and positive, or `init()` refuses the run naming the parameter and the value; they form `EnergySNcode` and `EtaSNcode` through `shared/sage_sf_feedback_physics.h`, as in `sage26_calculate_supernova_feedback` and `sage26_starburst_feedback`.
+- `SFprescription` (0 or 1) and `CGMrecipeOn` (0 or 1): required; any other value is refused, naming the parameter and the value.
+- Shared keys, each with its usual validation: `StarFormingDiskFactor`, `RecycleFraction`, `FeedbackReheatingEpsilon`, `FeedbackEjectionEfficiency`, `Yield`, `FracZleaveDisk`.
 
 ## Notes
 

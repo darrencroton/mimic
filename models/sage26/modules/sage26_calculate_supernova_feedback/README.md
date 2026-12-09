@@ -35,6 +35,7 @@ The 1 km/s floor applies to the scaling only. The reheated gas goes to the FoF c
 
 ## Parameters
 
+- `EnergySN` (energy per supernova, 1.0e51 erg in the run files) and `EtaSN` (supernovae per solar mass of stars formed, 5.0e-3): required, each finite and positive, or `init()` refuses the run naming the parameter and the value. They are package parameters, not constants, and form SAGE26's `EnergySNcode` and `EtaSNcode` through `shared/sage_sf_feedback_physics.h`, as in `sage26_ffb_star_formation` and `sage26_starburst_feedback`.
 - `FeedbackReheatingEpsilon`: the reheating efficiency (mass reheated per unit stellar mass, before the FIRE scaling); required, finite and >= 0; the run files hold 2.9.
 - `FeedbackEjectionEfficiency`: the fraction of supernova energy available for ejection (before the FIRE scaling); required, within [0, 100]; the run files hold 0.3.
 - `FIREmodeOn`: required, 0 (fixed efficiency) or 1 (FIRE scaling, the run files' value). Any other value, or a missing key, fails initialisation naming the parameter. `sage26_starburst_feedback` reads the same parameter for every burst.

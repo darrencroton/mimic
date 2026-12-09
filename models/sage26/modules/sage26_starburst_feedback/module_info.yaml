@@ -90,10 +90,10 @@ module:
       - BlackHoleGrowthRate
       - QuasarModeEfficiency
       - ThresholdMajorMerger
-      - BulgeSizeOn
-      - SFprescription
-      - StarburstColdGasOn
-      - FIREmodeOn
+      - BulgeSizeOn     # required: 0 or 3
+      - SFprescription  # required: 0 or 1
+      - StarburstColdGasOn  # required: 1
+      - FIREmodeOn      # required: 0 or 1
       - CGMrecipeOn     # required: 0 or 1
       - AGNrecipe       # read with the recheck and the quasar consumer: 0 or 2
 

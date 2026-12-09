@@ -26,10 +26,10 @@ module:
     parameters:
       - SfrEfficiency
       - StarFormingDiskFactor
-      - SFprescription
-      - H2RadialIntegrationOn
-      - H2RadialNBins
-      - H2RadialRMaxFactor
+      - SFprescription    # required: 0 or 1
+      - H2RadialIntegrationOn  # required: 1
+      - H2RadialNBins     # required: 25
+      - H2RadialRMaxFactor  # required: 5.0
       - H2DepletionMode   # optional: absent means 0, the only supported value
 
   tests:

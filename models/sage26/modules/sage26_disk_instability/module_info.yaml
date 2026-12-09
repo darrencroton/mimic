@@ -27,7 +27,7 @@ module:
     parameters:
       - DiskInstabilityOn  # required: 1 (0 is switched off by leaving this module out)
       - StarFormingDiskFactor
-      - BulgeSizeOn
+      - BulgeSizeOn        # required: 0 or 3
 
   tests:
     unit: _tests/test_unit_sage26_disk_instability.c

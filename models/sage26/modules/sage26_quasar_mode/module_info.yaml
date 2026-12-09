@@ -30,7 +30,7 @@ module:
     parameters:
       - BlackHoleGrowthRate
       - QuasarModeEfficiency
-      - SFprescription
+      - SFprescription  # required: 0 or 1
       - CGMrecipeOn     # required: 0 or 1
       - AGNrecipe       # required: 0 (no black-hole growth) or 2
 

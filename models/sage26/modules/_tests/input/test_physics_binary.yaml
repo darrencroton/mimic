@@ -149,7 +149,7 @@ modules:
     # Supernova Feedback
     EnergySN: 1.0e51                    # Energy per supernova [erg]
     EtaSN: 5.0e-3                       # Supernovae per solar mass of stars formed
-    SupernovaRecipeOn: 1                # Supernova feedback (1 only; 0 is not supported: removing sage26_calculate_supernova_feedback removes only the disk-path feedback)
+    SupernovaRecipeOn: 1                # Supernova feedback (1 only; 0 is not supported)
     FeedbackReheatingEpsilon: 2.9       # Reheating efficiency
     FeedbackEjectionEfficiency: 0.3     # Ejection efficiency
     FIREmodeOn: 1                       # SN feedback of the disk path and every burst: 1 = FIRE scaling, capped loading and energy-based ejection, the package default; 0 = fixed-epsilon Croton et al. 2016; required

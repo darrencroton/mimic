@@ -28,7 +28,7 @@ module:
       - EtaSN           # required: finite, > 0
       - FeedbackReheatingEpsilon
       - FeedbackEjectionEfficiency
-      - FIREmodeOn
+      - FIREmodeOn      # required: 0 or 1
 
   tests:
     unit: _tests/test_unit_sage26_calculate_supernova_feedback.c
