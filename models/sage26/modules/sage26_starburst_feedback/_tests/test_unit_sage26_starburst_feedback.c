@@ -7,11 +7,12 @@
  * process_per_event), its feedback and yield arithmetic, the guards on bad state, and the
  * bulge star-formation history, FIRE, hydrogen and CGM routing wiring.
  *
- * Expected values are hand-computed from SAGE26's expressions (or written inline in the test
- * with SAGE26's operand order), never obtained by calling the module's own helpers. Reservoirs
- * are floats, so exact-arithmetic expectations are compared with close_to(): within 1e-6 of the
- * expected value's magnitude, or an absolute 1e-6 where that magnitude is below 1; bit-pattern
- * comparisons are exact.
+ * Expected values are hand-computed from SAGE26's expressions (or written inline in the test with
+ * SAGE26's operand order), never obtained by calling the module's own helpers. The bit patterns of
+ * test_consecutive_bursts_bulge_excess_grows are SAGE26's results at the inputs its comment states.
+ * Reservoirs are floats, so exact-arithmetic expectations are compared with close_to(): within 1e-6
+ * of the expected value's magnitude, or an absolute 1e-6 where that magnitude is below 1;
+ * bit-pattern comparisons are exact.
  *
  * Test cases:
  *   - test_disk_instability_starburst: a disk-instability burst of four galaxies (feedback
@@ -1506,15 +1507,14 @@ int test_post_merger_recheck_samples_with_event_dt(void) {
  * @brief   Consecutive bursts can leave BulgeMass more than one float above StellarMass
  *
  * A burst adds the rounded double recycled_stars to BulgeMass while StellarMass takes the same
- * product through a differently rounded update, so each burst can move BulgeMass - StellarMass
- * by one float, and the excess can accumulate over consecutive bursts. SAGE26's own
- * collisional_starburst_recipe gives it with SAGE26's default parameters: ColdGas 1,
- * StellarMass = BulgeMass = 0x3f800001, three mode-1 bursts, each fed the previous output; the
- * expected bits below were produced by executing that routine. The shared burst transaction must
- * give the same bits: StellarMass/BulgeMass 0x3f800001/0x3f800002, then 0x3f800002/0x3f800003, then
- * 0x3f800002/0x3f800004, a two-float excess. Those bits depend only on ColdGas, the ratios,
- * FeedbackReheatingEpsilon and RecycleFraction (the ejection, the hot gas and the metals do not
- * feed the host's ColdGas, StellarMass or BulgeMass).
+ * product through a differently rounded update, so each burst can move BulgeMass - StellarMass by
+ * one float, and the excess can accumulate over consecutive bursts. With SAGE26's default
+ * parameters, ColdGas 1, StellarMass = BulgeMass = 0x3f800001 and three mode-1 bursts, each fed the
+ * previous output, SAGE26's collisional_starburst_recipe gives these bits, and the shared burst
+ * transaction must give the same: StellarMass/BulgeMass 0x3f800001/0x3f800002, then
+ * 0x3f800002/0x3f800003, then 0x3f800002/0x3f800004, a two-float excess. Those bits depend only on
+ * ColdGas, the ratios, FeedbackReheatingEpsilon and RecycleFraction (the ejection, the hot gas and
+ * the metals do not feed the host's ColdGas, StellarMass or BulgeMass).
  *
  * The integration tests' bulge bound (test_integration_sage26_starburst_feedback.py,
  * bulge_upper_bound) therefore grows with the number of bursts; this case pins why a
@@ -2383,7 +2383,7 @@ int test_recheck_reaches_history_bins(void) {
 // make the instability burst exact: FeedbackReheatingEpsilon 1, FeedbackEjectionEfficiency 0 (the
 // ejection (0 - 1) * stars is floored to 0), RecycleFraction 0.5, Yield 0.5,
 // FracZleaveDisk 1 with the central's Mvir 0 (FracZleaveDiskVal = 1 * exp(-0 / 30) = 1),
-// ThreshMajorMerger 0.3, a host with ColdGas 1 and no cold metals:
+// ThresholdMajorMerger 0.3, a host with ColdGas 1 and no cold metals:
 //   instability (mode 1, fraction 0.25): eburst 0.25, stars 0.25, reheated 0.25,
 //   no renormalisation (0.5 <= 1); the host keeps 1 - 0.125 - 0.25 = 0.625 of cold gas, so the
 //   yield takes the retained branch with nothing retained and 0.5 * 1 * 0.25 = 0.125
@@ -2483,12 +2483,12 @@ int test_cgm_burst_module_channels(void) {
  * @brief   The recheck's wind selects by the host's Regime; every burst's feedback and yield, the
  *          nested instability burst's included, by the FoF central's
  *
- * The minor merger of recheck_growth_burst (ratio 0.2 below ThreshMajorMerger 0.3, a gas-unstable
- * host disk) runs the recheck, its black-hole growth and wind on the host and its nested mode-1
- * burst. Each galaxy's two
- * pairs hold the same input. The central's selected pair receives both bursts; its unselected pair
- * must keep its input, and so must the host's pair its wind does not select. The site selections
- * are the transaction's locals, each compared with the Regime of the galaxy that must route it.
+ * The minor merger of recheck_growth_burst (ratio 0.2 below ThresholdMajorMerger 0.3, a
+ * gas-unstable host disk) runs the recheck, its black-hole growth and wind on the host and its
+ * nested mode-1 burst. Each galaxy's two pairs hold the same input. The central's selected pair
+ * receives both bursts; its unselected pair must keep its input, and so must the host's pair its
+ * wind does not select. The site selections are the transaction's locals, each compared with the
+ * Regime of the galaxy that must route it.
  */
 int test_cgm_burst_recheck_sites(void) {
   const struct {

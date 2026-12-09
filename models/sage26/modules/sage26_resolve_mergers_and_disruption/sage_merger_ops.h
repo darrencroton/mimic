@@ -107,7 +107,7 @@ struct MimicSagePassRecord {
   double event_time;     /**< the event time */
   int step_bin;          /**< the merger's history bin */
   double dt;             /**< the merger's substep interval */
-  int major_merger;      /**< the merger's split, mass_ratio > ThreshMajorMerger */
+  int major_merger;      /**< the merger's split, mass_ratio > ThresholdMajorMerger */
 };
 
 /**

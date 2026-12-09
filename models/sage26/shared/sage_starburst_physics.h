@@ -25,7 +25,7 @@
  *     by its Regime (sage_cgm_routing.h);
  *  7b. for a prescription that tracks H2, the hydrogen refresh: H2gas capped at ColdGas * 0.74 and
  *     H1gas overwritten with the atomic remainder, floored at zero;
- *  8. for a minor merger burst (ratio strictly below ThreshMajorMerger), the post-merger
+ *  8. for a minor merger burst (ratio strictly below ThresholdMajorMerger), the post-merger
  *     check_disk_instability on the host, whose stellar transfer moves its share of the disk
  *     histories to the bulge (sage_disk_instability_physics.h) and whose gas branch grows the
  *     black hole, at the merger's event time, and bursts again in mode 1;
@@ -465,7 +465,7 @@ static inline int mimic_apply_collisional_starburst(
   }
 
   /* SAGE parity: the post-minor-merger instability check runs inside the burst, before its yield,
-   * only for a ratio strictly below ThreshMajorMerger, with no FFBRegime test */
+   * only for a ratio strictly below ThresholdMajorMerger, with no FFBRegime test */
   const int instability_recheck_ran =
       p->disk_instability_on && mode == 0 && mass_ratio < p->threshold_major_merger;
   /* The recheck growth's hydrogen-cap locals, for tests only (no effect on the state): the cap

@@ -3,12 +3,11 @@
  * @brief   Behavioural tests of sage26_determine_ffb_regime
  *
  * Each runs the module's process() or one of its two steps, through its test seam
- * (sage26_determine_ffb_regime.h) where a test must place the compared deviate exactly or see
- * which rows were classified. Every expectation is derived independently of the module: literal
- * inputs and the halo_uniform deviates of SAGE26's routine (the expected values were produced by
- * executing it), or SAGE26's own expressions written here with their operand order (the
- * threshold, the fraction and the comparison), never by calling the module or its shared
- * helpers.
+ * (sage26_determine_ffb_regime.h) where a test must place the compared deviate exactly or see which
+ * rows were classified. Every expectation is derived independently of the module: literal inputs
+ * and the halo_uniform deviates of SAGE26's routine (the expected values are SAGE26's routine's
+ * results at these inputs), or SAGE26's own expressions written here with their operand order (the
+ * threshold, the fraction and the comparison), never by calling the module or its shared helpers.
  *
  * Software quality:
  * - test_module_lifecycle: registration, module_system_init with the module in pre_timestep,
@@ -81,7 +80,8 @@ extern int sage26_determine_ffb_regime_cleanup(void);
 /* The mini-Millennium Hubble_h */
 #define TEST_HUBBLE_H 0.73
 
-/* halo_uniform deviates of stream 3 as f64 bit patterns, produced by executing SAGE26's routine */
+/* halo_uniform deviates of stream 3 as f64 bit patterns; SAGE26's routine gives these deviates at
+ * these inputs */
 #define DEVIATE_ID0_SNAP0 0x3fb8330d235a798cULL    /* (0, 0, 3): ~0.0945 */
 #define DEVIATE_IDM1_SNAP63 0x3fe588242da6467aULL  /* (-1, 63, 3): ~0.6729 */
 #define DEVIATE_ID123_SNAP16 0x3fd61ce84452c0a7ULL /* (123456789012, 16, 3): ~0.3455 */
