@@ -24,7 +24,7 @@
  * calls the last from its pass. The struct GALAXY members are float, so a sum of two members
  * rounds in float before any widening, as in SAGE26.
  *
- * Ported from SAGE26 (MIT; Copyright (c) 2019-2026 Semi-Analytic Galaxy Evolution (SAGE)); see
+ * Physics from SAGE26 (MIT; Copyright (c) 2019-2026 Semi-Analytic Galaxy Evolution (SAGE)); see
  * models/sage26/LICENSE-SAGE26.
  */
 

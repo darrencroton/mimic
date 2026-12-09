@@ -8,8 +8,8 @@
 # Makefile does for TEST_BUILD=yes and run_tests.sh sets unconditionally).
 #
 # Keeping the property here, rather than in any models/<model>/model_properties.yaml,
-# means production model packages no longer carry test-only metadata and a new
-# model does not have to declare a dummy property just to compile the fixtures.
+# keeps test-only metadata out of the model packages, and a new model does not have to
+# declare a dummy property just to compile the fixtures.
 # See src/module_system/test_fixture/module_info.yaml (depends on TestDummyProperty).
 #
 # The RateFixture* properties are the state of the model-neutral rate fixture:

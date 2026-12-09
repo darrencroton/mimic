@@ -139,7 +139,7 @@ modules:
     EnhancedSFEfficiency: 0.2           # FFB star-formation efficiency epsilon_FFB of SAGE26's starformation_ffb (SAGE26 default); read only with EnhancedStarFormationOn 1, but always required and validated (finite, within [0, 1])
 
     # Halo concentration
-    ConcentrationOn: 3                  # NFW halo concentration: 0 = off, Concentration keeps its creation value 0; 3 = the Vmax/Vvir inversion, infall-frozen for a former satellite; 1 and 2 not supported; required
+    ConcentrationOn: 3                  # NFW halo concentration: 0 = off, Concentration keeps its creation value 0; 3 = the Vmax/Vvir inversion, infall-frozen for a former satellite; 1, 2 and 4 not supported; required
 
     # Star Formation
     SfrEfficiency: 0.05                 # Star formation efficiency

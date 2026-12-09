@@ -27,7 +27,9 @@ box:
   first_file: 0
   last_file: 7
 
-# No substeps: SubSteps is held at the template's value (10).
+# No substeps: SubSteps is held at the template's value (10). The template runs the dynamic
+# scheme (TimestepScheme: dynamic, MinDynamicSubsteps: 10, MaxDynamicSubsteps: 30), which the spec
+# does not vary: those keys reach every run as the template has them.
 
 # --- What is varied ----------------------------------------------------------------------
 # The searched parameters, their ranges and scales are models/sage26/parameter_ranges.yaml's (the
@@ -150,7 +152,7 @@ statistics:
         err_sum_3: {function: none, note: "h power not stated, as for y", scale: log10}
 
   - name: smf_z1p25
-    # Held back (D4 item 7): kept out of every fit, an independent check of a calibration.
+    # Held back: kept out of every fit, an independent check of a calibration.
     held_back: true
     kind: mass_function
     property: StellarMass
@@ -177,7 +179,7 @@ statistics:
         err_low: {function: none, note: "mass units and h power not stated", scale: log10}
 
   - name: smf_z2p25
-    # Held back (D4 item 7): kept out of every fit, an independent check of a calibration.
+    # Held back: kept out of every fit, an independent check of a calibration.
     held_back: true
     kind: mass_function
     property: StellarMass
@@ -203,7 +205,7 @@ statistics:
         err_low: {function: none, note: "mass units and h power not stated", scale: log10}
 
   - name: smd
-    # Held back (D4 item 7): kept out of every fit, an independent check of a calibration.
+    # Held back: kept out of every fit, an independent check of a calibration.
     held_back: true
     kind: density
     property: StellarMass

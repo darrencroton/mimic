@@ -1251,7 +1251,7 @@ def assert_build_flags(worktree: Path, flags: dict[str, str]) -> dict[str, str]:
         if not path.is_file():
             raise AssertionError(
                 f"no build mode marker at {path}: the build did not complete, or the commit's "
-                "Makefile predates the markers (15d7e8c4, 2026-06-12)"
+                "Makefile carries no build-mode markers"
             )
         text = path.read_text()
         recorded = dict(line.split("=", 1) for line in text.splitlines() if "=" in line)

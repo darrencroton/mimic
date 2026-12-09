@@ -60,7 +60,7 @@
  * be the FoF central. The merger's addition routes the satellite's hot and CGM gas by the TARGET's
  * regime the same way with CGMrecipeOn 1, and moves hot to hot and CGM to CGM with CGMrecipeOn 0.
  *
- * Ported from SAGE26 (MIT; Copyright (c) 2019-2026 Semi-Analytic Galaxy Evolution (SAGE)); see
+ * Physics from SAGE26 (MIT; Copyright (c) 2019-2026 Semi-Analytic Galaxy Evolution (SAGE)); see
  * models/sage26/LICENSE-SAGE26.
  */
 

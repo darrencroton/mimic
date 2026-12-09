@@ -944,7 +944,7 @@ int test_explicit_vertical_processing_order(void) {
 
 /**
  * @test    test_ntask_multi_accepts_horizontal_processing_order
- * @brief   Test that NTask > 1 no longer rejects a horizontal configuration at config time.
+ * @brief   Test that NTask > 1 accepts a horizontal configuration at config time.
  *
  * Expected: the configuration fails here only on what this harness cannot
  *           provide (HDF5 output), never on NTask.
@@ -987,7 +987,7 @@ int test_ntask_multi_accepts_horizontal_processing_order(void) {
               "NTask=2 with a horizontal configuration should raise nothing about NTask");
   TEST_ASSERT(read_parameter_file_fatal_message_contains_with_ntask(
                   fixture_path, 2, "horizontal runs are serial") == 0,
-              "The serial-only rejection should be gone");
+              "NTask=2 with a horizontal configuration must not hit a serial-only rejection");
 
   printf("  NTask=2 + horizontal -> accepted at configuration\n");
 
