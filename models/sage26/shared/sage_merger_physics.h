@@ -296,16 +296,20 @@ static inline int mimic_sage_merger_burst_channel(const double mass_ratio,
  * target's, and its remaining disk stars into the instability channel if the target's
  * post-addition disk fraction exceeds 0.5, the instability channel then updating the target's
  * instability-bulge radius from its own disk radius (a no-op in BulgeSizeOn 0), else the merger
- * channel; and each bin of the satellite's disk and bulge histories into the target's bulge
- * histories. The satellite's other reservoirs are left as they are, as in SAGE26, and its
- * component radii are not averaged into the target's.
+ * channel; each bin of the satellite's disk and bulge SFR step histories into the target's
+ * bulge step histories; and each bin of the satellite's per-snapshot disk and bulge histories
+ * (SFHMassDisk + SFHMassBulge, MHMetalsDisk + MHMetalsBulge) into the target's bulge bins
+ * (mimic_sage_add_satellite_histories, shared/sage_sfr_history.h). The satellite's other
+ * reservoirs and its histories are left as they are, as in SAGE26, and its component radii are not
+ * averaged into the target's.
  *
  * The hot-phase gas: with CGMrecipeOn 1 the satellite's HotGas and CGMgas, with their metals, both
  * go to the reservoir of the TARGET's regime, its CGM pair for Regime 0 and its hot pair
  * otherwise, as infall and stripping route by regime; with CGMrecipeOn 0 hot goes to hot and CGM
  * to CGM.
  *
- * Not run: the full star-formation history needs SaveFullSFH, which is not supported.
+ * SAGE26's SaveFullSFH and SaveFullMH transfers are always run: the package always carries the
+ * per-snapshot histories.
  *
  * @param target           SAGE26's t
  * @param satellite        SAGE26's p
@@ -416,6 +420,9 @@ mimic_sage_add_galaxies_together(struct GalaxyData *target, struct GalaxyData *s
         *mimic_sage_sfr_history(satellite, MIMIC_SFR_HISTORY_BULGE_COLD_GAS_METALS, bin);
   }
 
+  // SAGE parity: every per-snapshot bin of both satellite histories into the target's bulge bins
+  (void)mimic_sage_add_satellite_histories(target, satellite);
+
   if (locals != NULL) {
     locals->satellite_disk_mass = satellite_disk_mass;
     locals->disk_mass_post = disk_mass;
@@ -433,8 +440,10 @@ mimic_sage_add_galaxies_together(struct GalaxyData *target, struct GalaxyData *s
  *
  * After a major merger the whole stellar mass is a merger-built bulge: BulgeMass and
  * MergerBulgeMass take the final StellarMass, InstabilityBulgeMass is zeroed, the bulge
- * metals take the stellar metals, and each bin of the disk histories is added into the
- * bulge histories and then zeroed.
+ * metals take the stellar metals, and each bin of the disk SFR step histories is added into the
+ * bulge step histories and then zeroed. The per-snapshot histories are not touched here: the
+ * caller moves the whole disk history to the bulge just before
+ * (mimic_sage_move_disk_histories_to_bulge with fraction 1), as deal_with_galaxy_merger does.
  */
 static inline void mimic_sage_make_bulge_from_burst(struct GalaxyData *gal) {
   gal->BulgeMass = gal->StellarMass;
@@ -478,8 +487,9 @@ struct MimicSageDisruptLocals {
  * StellarMass * time into ICS_sum_mt; the black hole is transferred; a positive existing ICS is
  * booked as accreted with its deposit-time accumulator. Then exactly SAGE26's fields of the
  * satellite are zeroed: the two bulge channels, the radii, H1gas, H2gas,
- * QuasarModeBHaccretionMass, the outflow rate, the timestamps and the histories are not. The
- * caller marks the satellite merged (SAGE26's mergeType 4).
+ * QuasarModeBHaccretionMass, the outflow rate, the timestamps and the histories (the SFR step
+ * bins and the per-snapshot SFHMass and MHMetals bins) are not, and no history goes to the target.
+ * The caller marks the satellite merged (SAGE26's mergeType 4).
  *
  * @param target         SAGE26's centralgal (the pass's merger_centralgal), whose Regime selects
  *                       the pair

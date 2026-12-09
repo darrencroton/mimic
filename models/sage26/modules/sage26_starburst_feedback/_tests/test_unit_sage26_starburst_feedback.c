@@ -70,7 +70,16 @@
  *   - test_fire_burst_wiring_recheck: the post-minor-merger recheck's own burst takes the FIRE
  *     branch with the host's values
  *   - test_fire_burst_snapshot_refused: a snapshot being evolved to of -1 or the table size is
- *     refused through a burst, naming it and the table size, and the burst writes nothing
+ *     refused through a burst, naming it and the table size, and the burst writes nothing; with
+ *     FIREmodeOn 0 the same snapshot is a fatal per-snapshot history column (rewritten: it
+ *     asserted a FIREmodeOn 0 burst there succeeds, which the history write now refuses)
+ *   - test_burst_writes_bulge_history_bins: a burst writes SFHMassBulge and MHMetalsBulge of the
+ *     bursting galaxy at the snapshot being evolved to (not its stored SnapNum), with SAGE26's
+ *     values, after the commit; no disk bin and no other column changes
+ *   - test_recheck_reaches_history_bins: a minor merger moves no disk history without the
+ *     recheck; with it, the recheck's stellar transfer moves the same fraction of every disk bin
+ *     to the bulge and its own burst adds to the merger burst's bulge bin, all through the shared
+ *     helpers the burst calls (not a module entry point)
  *   - test_cgm_burst_module_channels: CGMrecipeOn 1 against 0 on the same input, through the
  *     module's two channels: the feedback and the escaping yield reach the FoF central's CGM
  *     pair (its Regime 0) or hot pair (Regime 1, or CGMrecipeOn 0); the burst host holds the
@@ -98,6 +107,7 @@
  */
 
 #include "../../../../tests/framework/test_framework.h"
+#include "../../../../tests/framework/child_capture.h"
 #include "core/module_registry.h"
 #include "../../../../tests/framework/test_phase_config.h"
 #include "core/module_interface.h"
@@ -409,6 +419,19 @@ static int bulge_history_zero_outside(struct GalaxyData *gal, const int bin) {
   return 1;
 }
 
+/**
+ * @brief Seed distinct non-zero per-snapshot bins (SFHMassDisk, SFHMassBulge, MHMetalsDisk,
+ *        MHMetalsBulge), so a write to the wrong array or column, or a move, shows
+ */
+static void seed_snapshot_histories(struct GalaxyData *gal) {
+  for (int s = 0; s < MIMIC_SNAPSHOT_ARRAY_LENGTH; s++) {
+    gal->SFHMassDisk[s] = 0.01f * (float)(s + 1);
+    gal->SFHMassBulge[s] = 0.003f * (float)(s + 1);
+    gal->MHMetalsDisk[s] = 0.0002f * (float)(s + 1);
+    gal->MHMetalsBulge[s] = 0.00006f * (float)(s + 1);
+  }
+}
+
 // ============================================================================
 // THE MINOR MERGER SCENARIO
 // ============================================================================
@@ -429,6 +452,7 @@ struct minor_merger {
   int num_substeps;         /**< the context's substep count */
   int substep_number;       /**< the context's substep */
   double merger_event_time; /**< the target's MergerEventTime, as the resolver writes it */
+  int seed_histories;       /**< seed the target's per-snapshot bins (seed_snapshot_histories) */
 };
 
 /** The default scenario: no consumers, a ratio of 0.2 (below ThresholdMajorMerger 0.3), one substep
@@ -494,6 +518,9 @@ static int run_minor_merger(const struct minor_merger *cfg, struct GalaxyData *t
   target_gal.BlackHoleMass = MINOR_TARGET_BLACK_HOLE;
   target_gal.FFBRegime = cfg->ffb_regime;
   target_gal.MergerEventTime = cfg->merger_event_time;
+  if (cfg->seed_histories) {
+    seed_snapshot_histories(&target_gal);
+  }
 
   struct ModuleContext ctx;
   setup_test_context(&ctx, &central);
@@ -2125,12 +2152,26 @@ int test_fire_burst_wiring_recheck(void) {
   return TEST_PASS;
 }
 
+/** @brief Child body: a FIREmodeOn 0 burst at the snapshot being evolved to that `arg` names */
+static void fire_off_burst_body(const char *arg) {
+  struct Halo host, central;
+  struct GalaxyData host_gal, central_gal;
+  sb_fire_pair(&host, &host_gal, &central, &central_gal);
+  sb_snapshot = atoi(arg);
+  struct ModuleContext ctx;
+  setup_test_context(&ctx, &central);
+  const struct MimicStarburstParams off = sb_fire_params(MIMIC_SAGE_FIRE_MODE_OFF, 0);
+  (void)mimic_apply_collisional_starburst(0.1, &host, &central, 1, 0, 0.0, 0.0, 0, 0.01, NAN, &ctx,
+                                          &off, NULL);
+}
+
 /**
  * @test    test_fire_burst_snapshot_refused
  * @brief   Through a burst, a snapshot being evolved to of -1 or the table size (64) is refused
  *          with an error naming the snapshot and the table, and writes nothing, though the
- *          host's stored SnapNum (40) is inside the table; FIREmodeOn 0 reads no redshift and
- *          bursts; the merger channel's process() fails on the refusal
+ *          host's stored SnapNum (40) is inside the table; FIREmodeOn 0 reads no redshift, but
+ *          its per-snapshot history column is out of range, which is fatal, naming the property
+ *          and the column; the merger channel's process() fails on the refusal
  */
 int test_fire_burst_snapshot_refused(void) {
   reset_config();
@@ -2164,10 +2205,14 @@ int test_fire_burst_snapshot_refused(void) {
     TEST_ASSERT(memcmp(&host_before, &host_gal, sizeof(host_gal)) == 0 &&
                     memcmp(&central_before, &central_gal, sizeof(central_gal)) == 0,
                 "a refused burst writes nothing");
-    const struct MimicStarburstParams off = sb_fire_params(MIMIC_SAGE_FIRE_MODE_OFF, 0);
-    TEST_ASSERT(mimic_apply_collisional_starburst(0.1, &host, &central, 1, 0, 0.0, 0.0, 0, 0.01,
-                                                  NAN, &ctx, &off, NULL) == 0,
-                "FIREmodeOn 0 reads no redshift and bursts");
+    /* FIREmodeOn 0 reads no redshift, but the burst's per-snapshot history write needs the
+     * snapshot as its column: outside [0, MIMIC_SNAPSHOT_ARRAY_LENGTH) that is fatal, naming
+     * the property and the column */
+    char snapshot[16], column[32];
+    snprintf(snapshot, sizeof(snapshot), "%d", refused[k]);
+    snprintf(column, sizeof(column), "column %d is outside", refused[k]);
+    TEST_ASSERT(expect_fatal(snapshot, fire_off_burst_body, "SFHMassBulge", column) == 1,
+                "FIREmodeOn 0 at that snapshot ends fatally, naming SFHMassBulge and the column");
   }
 
   TEST_ASSERT(sb_fire_init("1") == 0, "init must succeed with FIREmodeOn 1");
@@ -2194,6 +2239,132 @@ int test_fire_burst_snapshot_refused(void) {
   }
   TEST_ASSERT(status != 0, "the merger channel's process() fails on the refusal");
   sage26_starburst_feedback_cleanup();
+  return TEST_PASS;
+}
+
+// ============================================================================
+// PER-SNAPSHOT STAR-FORMATION AND METALLICITY HISTORIES
+// ============================================================================
+
+/**
+ * @test    test_burst_writes_bulge_history_bins
+ * @brief   A burst adds its stars and their locked metals to the bursting galaxy's per-snapshot
+ *          BULGE bins at the snapshot being evolved to
+ *
+ * SAGE26's collisional_starburst_recipe, after update_from_star_formation and before BulgeMass
+ * grows:
+ *   SFHMassBulge[snapnum] += (1.0 - RecycleFraction) * stars;
+ *   MHMetalsBulge[snapnum] += metallicity * (1.0 - RecycleFraction) * stars + locked_dust;
+ * with snapnum the snapshot being evolved to (41 here; the host's stored SnapNum is 40). As
+ * SAGE26's -O2 build computes them: the mass bin one multiply-add, the metal product (fused with
+ * locked_dust, 0 here) rounded and then added. The scenario of
+ * test_instability_burst_samples_bulge_history: a mode-1 burst of trigger 0.5 on ColdGas 10 at
+ * FeedbackReheatingEpsilon 3, renormalised to stars 2.5, RecycleFraction 0.43, metallicity
+ * 0.2 / 10 before the commit.
+ */
+int test_burst_writes_bulge_history_bins(void) {
+  init_memory_system(0);
+  reset_config();
+  setup_test_parameters(3.0, 0.5, 0.43, 0.03, 0.5, 0.3);
+  TEST_ASSERT(sage26_starburst_feedback_init() == 0, "Module init should succeed");
+
+  struct Halo halo;
+  struct GalaxyData gal;
+  setup_test_galaxy(&halo, &gal, 0, 100.0, 300.0, 10.0, 0.2, 5.0, 1.0, 50.0, 1.0);
+  seed_snapshot_histories(&gal);
+  halo.SnapNum = 40; /* the progenitor's; the burst's column is the snapshot being evolved to */
+  gal.UnstableDiskGasFraction = 0.5;
+  sb_snapshot = 41;
+  struct ModuleContext ctx;
+  setup_test_context(&ctx, &halo);
+  const struct GalaxyData before = gal;
+
+  TEST_ASSERT(sage26_starburst_feedback_process(&ctx, &halo, 1) == 0, "Process should succeed");
+
+  const int snap = 41;
+  const double stars = 2.5; /* 0.5 * 10 renormalised by 10 / (5 + 15) */
+  const double metallicity = (double)0.2f / (double)10.0f;
+  const float mass_expected = (float)fma(1.0 - 0.43, stars, (double)before.SFHMassBulge[snap]);
+  const double metals_product = metallicity * (1.0 - 0.43) * stars;
+  const float metals_expected = (float)((double)before.MHMetalsBulge[snap] + metals_product);
+  TEST_ASSERT(gal.SFHMassBulge[snap] == mass_expected,
+              "SFHMassBulge[41] gains (1 - RecycleFraction) * stars, as SAGE26 rounds it");
+  TEST_ASSERT(gal.MHMetalsBulge[snap] == metals_expected,
+              "MHMetalsBulge[41] gains the pre-commit metallicity times the locked stars");
+  TEST_ASSERT(close_to(gal.BulgeMass - before.BulgeMass, (1.0 - 0.43) * stars),
+              "the bulge grows by the same locked stars the bin records");
+  for (int s = 0; s < MIMIC_SNAPSHOT_ARRAY_LENGTH; s++) {
+    TEST_ASSERT(gal.SFHMassDisk[s] == before.SFHMassDisk[s] &&
+                    gal.MHMetalsDisk[s] == before.MHMetalsDisk[s],
+                "no disk bin changes: burst stars are bulge stars");
+    if (s != snap) {
+      TEST_ASSERT(gal.SFHMassBulge[s] == before.SFHMassBulge[s] &&
+                      gal.MHMetalsBulge[s] == before.MHMetalsBulge[s],
+                  "no other bulge column changes (not the stored SnapNum's, 40)");
+    }
+  }
+
+  sage26_starburst_feedback_cleanup();
+  check_memory_leaks();
+  return TEST_PASS;
+}
+
+/**
+ * @test    test_recheck_reaches_history_bins
+ * @brief   The post-minor-merger recheck moves disk history and its burst writes the bulge bin
+ *
+ * The minor-merger scenario (ratio 0.2 below ThresholdMajorMerger 0.3) at snapshot 63, with seeded
+ * per-snapshot bins. Without the recheck (sage26_disk_instability not configured) the merger
+ * burst writes only SFHMassBulge[63] and MHMetalsBulge[63], and no disk bin moves: a minor merger
+ * moves no disk history. With it, the recheck runs check_disk_instability on the target inside
+ * the burst: its unstable stars take the same fraction of every disk bin to the bulge
+ * (move_disk_sfh_to_bulge), and its gas branch bursts again into the bulge bin of snapshot 63.
+ * Both are reached only because they sit in the shared helpers the burst calls; a write in the
+ * sage26_disk_instability or sage26_starburst_feedback entry point would miss the recheck.
+ */
+int test_recheck_reaches_history_bins(void) {
+  init_memory_system(0);
+  struct minor_merger cfg = MINOR_MERGER_DEFAULT;
+  cfg.seed_histories = 1;
+  struct GalaxyData seeded, merger_only, recheck;
+  memset(&seeded, 0, sizeof(seeded));
+  seed_snapshot_histories(&seeded);
+  TEST_ASSERT(run_minor_merger(&cfg, &merger_only, NULL) == 0, "merger-only run should succeed");
+  cfg.disk_instability = 1;
+  TEST_ASSERT(run_minor_merger(&cfg, &recheck, NULL) == 0, "recheck run should succeed");
+
+  const int snap = DEFAULT_SB_SNAPSHOT;
+  for (int s = 0; s < MIMIC_SNAPSHOT_ARRAY_LENGTH; s++) {
+    TEST_ASSERT(merger_only.SFHMassDisk[s] == seeded.SFHMassDisk[s] &&
+                    merger_only.MHMetalsDisk[s] == seeded.MHMetalsDisk[s],
+                "without the recheck no disk bin moves: a minor merger moves no disk history");
+    if (s != snap) {
+      TEST_ASSERT(merger_only.SFHMassBulge[s] == seeded.SFHMassBulge[s],
+                  "without the recheck only the merger burst's bulge column changes");
+    }
+  }
+  TEST_ASSERT(merger_only.SFHMassBulge[snap] > seeded.SFHMassBulge[snap],
+              "the merger burst writes the bulge bin of the snapshot being evolved to");
+
+  /* The recheck's move: one fraction f of every disk bin, so each disk bin keeps (1 - f) */
+  const double kept0 = (double)recheck.SFHMassDisk[0] / (double)seeded.SFHMassDisk[0];
+  TEST_ASSERT(kept0 > 0.0 && kept0 < 1.0, "the recheck moves part of the disk history");
+  for (int s = 0; s < MIMIC_SNAPSHOT_ARRAY_LENGTH; s++) {
+    const double kept = (double)recheck.SFHMassDisk[s] / (double)seeded.SFHMassDisk[s];
+    const double kept_metals = (double)recheck.MHMetalsDisk[s] / (double)seeded.MHMetalsDisk[s];
+    TEST_ASSERT(fabs(kept - kept0) <= 1e-6 && fabs(kept_metals - kept0) <= 1e-6,
+                "every disk mass and metal bin keeps the same fraction");
+    if (s != snap) {
+      TEST_ASSERT(close_to(recheck.SFHMassBulge[s] - seeded.SFHMassBulge[s],
+                           seeded.SFHMassDisk[s] - recheck.SFHMassDisk[s]),
+                  "each bulge bin gains what its disk bin lost");
+    }
+  }
+  /* Bin 63 also holds the two bursts: the merger burst's and the recheck's own */
+  const double moved_into_snap = (double)seeded.SFHMassDisk[snap] - recheck.SFHMassDisk[snap];
+  TEST_ASSERT(recheck.SFHMassBulge[snap] - moved_into_snap > merger_only.SFHMassBulge[snap] + 1e-7,
+              "the recheck's burst adds to the merger burst's bulge bin");
+  check_memory_leaks();
   return TEST_PASS;
 }
 
@@ -2507,6 +2678,8 @@ int main(void) {
   TEST_RUN(test_fire_burst_wiring_by_channel);
   TEST_RUN(test_fire_burst_wiring_recheck);
   TEST_RUN(test_fire_burst_snapshot_refused);
+  TEST_RUN(test_burst_writes_bulge_history_bins);
+  TEST_RUN(test_recheck_reaches_history_bins);
 
   /* CGM routing */
   TEST_RUN(test_cgm_burst_module_channels);

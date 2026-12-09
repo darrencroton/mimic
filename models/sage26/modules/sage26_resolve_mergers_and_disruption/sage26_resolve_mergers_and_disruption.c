@@ -39,8 +39,10 @@
  *      burst's history bin and the event time carried on the target (MergerEventTime) for the
  *      black-hole growth's TimeOfLastQuasarBurst;
  *   6. with BulgeSizeOn 3, get_bulge_radius on the target; then for a ratio strictly above
- *      ThresholdMajorMerger, make_bulge_from_burst, the remnant radius into MergerBulgeRadius,
- *      get_bulge_radius and TimeOfLastMajorMerger; otherwise TimeOfLastMinorMerger and, onto a
+ *      ThresholdMajorMerger, the move of every per-snapshot disk history bin into the bulge bins
+ *      (move_disk_sfh_to_bulge with fraction 1, in both BulgeSizeOn modes), make_bulge_from_burst,
+ *      the remnant radius into MergerBulgeRadius, get_bulge_radius and TimeOfLastMajorMerger;
+ *      otherwise (a minor merger, which moves no disk history) TimeOfLastMinorMerger and, onto a
  *      target that was disk-dominated before the addition, get_bulge_radius alone (the remnant
  *      radius is discarded), onto a spheroid-dominated one the remnant radius into
  *      MergerBulgeRadius and get_bulge_radius. DiskScaleRadius is never zeroed. With
@@ -258,8 +260,10 @@ int sage26_resolve_mergers_and_disruption_merge(struct ModuleContext *ctx, struc
     // SAGE parity: the target's bulge radius is synchronised after the addition and the burst
     (void)mimic_sage_get_bulge_radius(target, &sizes, NULL);
     if (major_merger) {
-      /* SAGE parity: the whole stellar mass becomes a merger bulge with the remnant radius,
-       * then the radii are synchronised; DiskScaleRadius is not zeroed */
+      /* SAGE parity: the whole disk history moves to the bulge, after the event's burst has
+       * written the bulge bins; then the whole stellar mass becomes a merger bulge with the
+       * remnant radius, and the radii are synchronised; DiskScaleRadius is not zeroed */
+      mimic_sage_move_disk_histories_to_bulge(target, 1.0);
       mimic_sage_make_bulge_from_burst(target);
       target->MergerBulgeRadius = (float)new_merger_radius;
       (void)mimic_sage_get_bulge_radius(target, &sizes, NULL);
@@ -282,6 +286,8 @@ int sage26_resolve_mergers_and_disruption_merge(struct ModuleContext *ctx, struc
      * is not formed here */
     mimic_sage_reset_bulge_radii(target);
     if (major_merger) {
+      // SAGE parity: the whole disk history moves to the bulge just before the merger bulge
+      mimic_sage_move_disk_histories_to_bulge(target, 1.0);
       mimic_sage_make_bulge_from_burst(target);
       mimic_sage_reset_bulge_radii(target);
       target->TimeOfLastMajorMerger = event_time;

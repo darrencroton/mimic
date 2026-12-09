@@ -20,6 +20,9 @@
  *   - test_unstable_disk_transfer: a table of unstable disks, each asserting the stars moved,
  *     their metals, the instability-bulge mass and the unstable gas fraction
  *   - test_sage26_transfer_bits: SAGE26's bit patterns for a full-disk transfer: no cap, no clamp
+ *   - test_unstable_disk_moves_history: the transfer moves the fraction
+ *     unstable_stars / (StellarMass - BulgeMass), taken before BulgeMass grows, of every
+ *     per-snapshot disk bin (mass and metals) into the bulge bin
  *   - test_ffb_row_bypassed: a row whose FFBRegime is 1 leaves itself and its FoF central
  *     bytewise unchanged on an unstable disk (no transfer, UnstableDiskGasFraction keeps 0); the
  *     same row with FFBRegime 0 gets SAGE26's check_disk_instability trigger, written inline
@@ -541,6 +544,72 @@ int test_ffb_row_bypassed(void) {
 }
 
 /**
+ * @test    test_unstable_disk_moves_history
+ * @brief   The moved stars take their share of every per-snapshot disk bin to the bulge
+ *
+ * SAGE26 v1.0.1's check_disk_instability, when unstable_stars > 0:
+ *   disk_stars = StellarMass - BulgeMass;            (the float difference)
+ *   if(disk_stars > 0.0) move_disk_sfh_to_bulge(p, unstable_stars / disk_stars);
+ *   BulgeMass += unstable_stars; ...
+ * so the fraction uses the bulge before it grows. The disk of test_unstable_disk_transfer's first
+ * row (Vmax 200, ColdGas 5, StellarMass 10, BulgeMass 2, DiskScaleRadius 0.03, factor 3): its
+ * unstable stars are formed here with SAGE26's expressions, and each bin moves
+ * (float)(f * bin) with f = unstable_stars / 8. Taken after the bulge grows, the fraction would
+ * exceed 1 and empty every disk bin.
+ */
+int test_unstable_disk_moves_history(void) {
+  setup_module_for_physics_test(3.0);
+  struct Halo test_halo = create_test_halo(200.0f, 5.0f, 10.0f, 2.0f, 0.03f);
+  struct GalaxyData *gal = test_halo.galaxy;
+  for (int s = 0; s < MIMIC_SNAPSHOT_ARRAY_LENGTH; s++) {
+    gal->SFHMassDisk[s] = 0.1f * (float)(s + 1);
+    gal->SFHMassBulge[s] = 0.03f * (float)(s + 1);
+    gal->MHMetalsDisk[s] = 0.002f * (float)(s + 1);
+    gal->MHMetalsBulge[s] = 0.0006f * (float)(s + 1);
+  }
+  const struct GalaxyData before = *gal;
+
+  /* SAGE26's locals, written out */
+  const double diskmass = gal->ColdGas + (gal->StellarMass - gal->BulgeMass);
+  double mcrit = test_halo.Vmax * test_halo.Vmax * (3.0 * gal->DiskScaleRadius) / MimicConfig.G;
+  if (mcrit > diskmass) {
+    mcrit = diskmass;
+  }
+  const double gas_fraction = gal->ColdGas / diskmass;
+  const double unstable_stars = (1.0 - gas_fraction) * (diskmass - mcrit);
+  const double disk_stars = gal->StellarMass - gal->BulgeMass;
+  const double f = unstable_stars / disk_stars;
+  TEST_ASSERT(f > 0.0 && f < 1.0, "the case moves part of the disk");
+
+  struct ModuleContext ctx;
+  memset(&ctx, 0, sizeof(ctx));
+  ctx.params = &MimicConfig;
+  ctx.central_galaxy = &test_halo;
+  TEST_ASSERT(sage26_disk_instability_process(&ctx, &test_halo, 1) == 0, "process succeeds");
+  TEST_ASSERT(fabs(gal->BulgeMass - (2.0 + unstable_stars)) <= 2.0 * FLT_EPSILON * 10.0,
+              "the bulge grows by the unstable stars");
+
+  for (int s = 0; s < MIMIC_SNAPSHOT_ARRAY_LENGTH; s++) {
+    const float moved = (float)(f * before.SFHMassDisk[s]);
+    const float moved_metals = (float)(f * before.MHMetalsDisk[s]);
+    const float disk_expected = before.SFHMassDisk[s] - moved;
+    const float bulge_expected = before.SFHMassBulge[s] + moved;
+    const float metals_disk_expected = before.MHMetalsDisk[s] - moved_metals;
+    const float metals_bulge_expected = before.MHMetalsBulge[s] + moved_metals;
+    TEST_ASSERT(f32_bits(gal->SFHMassDisk[s]) == f32_bits(disk_expected) &&
+                    f32_bits(gal->SFHMassBulge[s]) == f32_bits(bulge_expected),
+                "each mass bin moves (float)(f * disk), f taken before the bulge grows");
+    TEST_ASSERT(f32_bits(gal->MHMetalsDisk[s]) == f32_bits(metals_disk_expected) &&
+                    f32_bits(gal->MHMetalsBulge[s]) == f32_bits(metals_bulge_expected),
+                "each metal bin moves the same fraction");
+  }
+  free_test_halo(&test_halo);
+  module_system_cleanup();
+  check_memory_leaks();
+  return TEST_PASS;
+}
+
+/**
  * @brief   Main test runner
  *
  * Executes all sage26_disk_instability comprehensive tests and reports results.
@@ -560,6 +629,7 @@ int main(void) {
   TEST_RUN(test_stable_disk_no_transfer);
   TEST_RUN(test_unstable_disk_transfer);
   TEST_RUN(test_sage26_transfer_bits);
+  TEST_RUN(test_unstable_disk_moves_history);
   TEST_RUN(test_ffb_row_bypassed);
 
   /* Print summary and return result */

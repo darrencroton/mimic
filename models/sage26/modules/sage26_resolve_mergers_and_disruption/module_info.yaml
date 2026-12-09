@@ -112,6 +112,10 @@ module:
       - SfrBulgeColdGasMetalsBin7
       - SfrBulgeColdGasMetalsBin8
       - SfrBulgeColdGasMetalsBin9
+      - SFHMassDisk     # read: the satellite's, into the target's bulge; a major merger moves it
+      - SFHMassBulge    # written: the satellite's two histories added; a major merger's move
+      - MHMetalsDisk    # read and moved, as SFHMassDisk
+      - MHMetalsBulge   # written, as SFHMassBulge
     parameters:
       - ThresholdMajorMerger
       - ThresholdSatDisruption

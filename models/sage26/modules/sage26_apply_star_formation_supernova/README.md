@@ -4,7 +4,7 @@ Commits the disk star formation and supernova feedback computed by `sage26_calcu
 
 ## Physics
 
-Before any reservoir changes, the module samples the disk history in the substep's bin, `(substep * 10) / num_substeps` capped at 9: `SfrDiskBin<k>` gains `NewStellarMass / dt`, and `SfrDiskColdGasBin<k>` and `SfrDiskColdGasMetalsBin<k>` record the cold gas and its metals; `sage26_finalize_sfr_histories` averages them after the last substep. It then applies SAGE26's `update_from_star_formation` and `update_from_feedback` (`shared/sage_sf_feedback_physics.h`, which both starburst channels share):
+Before any reservoir changes, the module samples the disk history in the substep's bin, `(substep * 10) / num_substeps` capped at 9: `SfrDiskBin<k>` gains `NewStellarMass / dt`, and `SfrDiskColdGasBin<k>` and `SfrDiskColdGasMetalsBin<k>` record the cold gas and its metals; `sage26_finalize_sfr_histories` averages them after the last substep. It then applies SAGE26's `update_from_star_formation` and `update_from_feedback` (`shared/sage_sf_feedback_physics.h`, which both starburst channels share). Between the two, as SAGE26's `SaveFullSFH` and `SaveFullMH` blocks do, the stars committed go into the per-snapshot history `SFHMassDisk` as `(1 - RecycleFraction) * stars`, and their locked metals, at the cold-gas metallicity from before the commit, into `MHMetalsDisk`, both in the bin of the snapshot being evolved to (the module context's `snapshot_number`, never the row's stored `SnapNum`, which is still its progenitor's):
 
 - `(1 - RecycleFraction) * NewStellarMass` moves from the cold gas to the stellar mass at the cold gas's metallicity; with `SFprescription 1`, `H2gas` is then capped at the hydrogen of the cold gas left, 0.74 of it, and `H1gas` at what is left of that hydrogen after `H2gas`, so that together they fit within it.
 - The reheated mass, clamped to the cold gas left, moves from the galaxy's cold gas to the FoF central's hot reservoir (with `SFprescription 1`, `H2gas` and `H1gas` are fitted into the hydrogen of the cold gas left in the same way), or with `CGMrecipeOn 1` and a central in `Regime` 0 to its CGM reservoir; the central's regime selects the reservoir, whatever the forming galaxy's own.
@@ -19,7 +19,7 @@ Both commits run on every substep a galaxy takes the ordinary chain, also when n
 - Expected phase: `galaxy_physics`, after `sage26_calculate_star_formation` and `sage26_calculate_supernova_feedback`
 - Receives one galaxy at a time and uses the FoF central for the feedback transfers
 - A feedback-free-burst row (`FFBRegime` 1) is skipped and nothing on it is written: `sage26_ffb_star_formation` runs that row's transaction
-- Without a positive interval (the core's snapshot-zero birth) nothing is sampled or committed; any other non-positive interval is an error. With no FoF central galaxy the module samples the history but commits nothing
+- Without a positive interval (the core's snapshot-zero birth) nothing is sampled or committed; any other non-positive interval is an error. With no FoF central galaxy the module samples the history but commits nothing and writes no per-snapshot bin
 
 ## Ordering
 
@@ -36,7 +36,7 @@ Both commits run on every substep a galaxy takes the ordinary chain, also when n
 ## Properties
 
 - Reads: `FFBRegime`, `dT`, `SnapNum`, `ColdGas`, `MetalsColdGas`, `NewStellarMass`, `SupernovaReheatedMass`, `SupernovaEjectedMass`, the FoF central's `Regime` and its selected `HotGas`/`MetalsHotGas` or `CGMgas`/`MetalsCGMgas`, and with `SFprescription 1` `H2gas` and `H1gas`; `HaloNr` and `Type` in log messages only
-- Writes: `ColdGas`, `MetalsColdGas`, `StellarMass`, `MetalsStellarMass`, the central's selected pair, `EjectedGas`, `MetalsEjectedGas`, `StarFormationRate`, `SupernovaOutflowRate`, `SupernovaReheatedMass` and `SupernovaEjectedMass` (zeroed after the commit), `H2gas` and `H1gas` (`SFprescription 1`), the history bins `SfrDiskBin<k>`, `SfrDiskColdGasBin<k>`, `SfrDiskColdGasMetalsBin<k>`, and `NewStellarMass` only when the cold-gas cap below binds
+- Writes: `ColdGas`, `MetalsColdGas`, `StellarMass`, `MetalsStellarMass`, the central's selected pair, `EjectedGas`, `MetalsEjectedGas`, `StarFormationRate`, `SupernovaOutflowRate`, `SupernovaReheatedMass` and `SupernovaEjectedMass` (zeroed after the commit), `H2gas` and `H1gas` (`SFprescription 1`), the history bins `SfrDiskBin<k>`, `SfrDiskColdGasBin<k>`, `SfrDiskColdGasMetalsBin<k>`, the per-snapshot bins `SFHMassDisk` and `MHMetalsDisk` of the snapshot being evolved to, and `NewStellarMass` only when the cold-gas cap below binds
 
 ## Parameters
 
@@ -50,6 +50,6 @@ Both commits run on every substep a galaxy takes the ordinary chain, also when n
 
 ## Tests
 
-- `_tests/test_unit_sage26_apply_star_formation_supernova.c`: the transfers and their edge cases (the zero event included), the hydrogen clamp after each commit, the disk history sampling over a multi-substep snapshot, the `CGMrecipeOn` feedback destinations with the ejection and metal caps, the skipped FFB row and the lifecycle.
+- `_tests/test_unit_sage26_apply_star_formation_supernova.c`: the transfers and their edge cases (the zero event included), the hydrogen clamp after each commit, the disk history sampling over a multi-substep snapshot, the per-snapshot disk bins at the snapshot being evolved to for a row whose stored `SnapNum` is its progenitor's, the `CGMrecipeOn` feedback destinations with the ejection and metal caps, the skipped FFB row and the lifecycle.
 - `_tests/test_integration_sage26_apply_star_formation_supernova.py`: a run that supplies cold gas through the star-formation chain, checking that stars and metals are bounded by what was formed, that every reservoir is populated, finite and non-negative, and that a galaxy without cold gas forms no stars; a second run without the supernova calculator checks that the cold-gas cap leaves no reservoir negative.
 - The `CGMrecipeOn` refusals are covered at package level by `../_tests/test_unit_sage26_parameter_refusals.c`.

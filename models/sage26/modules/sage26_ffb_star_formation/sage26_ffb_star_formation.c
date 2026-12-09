@@ -16,6 +16,7 @@
  *   compute_sn_feedback_ffb against the cold gas before the commit: the reheated
  *           mass from the stars, the stars capped at that cold gas, the ejection
  *   metallicity = Z(cold gas); update_from_star_formation(stars, metallicity)
+ *   the per-snapshot disk histories from the stars committed and that metallicity
  *   metallicity = Z(cold gas left by the commit)
  *   the reheated mass clamped to the remaining cold gas
  *   update_from_feedback(reheated, ejected, that metallicity)
@@ -24,7 +25,9 @@
  * With EnhancedStarFormationOn 1, init() requires this module immediately before
  * sage26_calculate_star_formation (by galaxy, same substep phase) and sage26_determine_ffb_regime
  * in pre_timestep; with 0 it writes nothing. No transport property is written. SAGE26's
- * SaveFullSFH block is not supported.
+ * SaveFullSFH and SaveFullMH block is always run: after the commit, the stars and their locked
+ * metals go into the disk bins of the per-snapshot histories (SFHMassDisk, MHMetalsDisk) at the
+ * snapshot being evolved to.
  *
  * Reference: Li et al. (2024); Croton et al. (2016)
  *
@@ -528,6 +531,11 @@ int sage26_ffb_star_formation_process(struct ModuleContext *ctx, struct Halo *ha
   t.metallicity = metallicity;
   mimic_sage_update_from_star_formation(gal, stars, metallicity, RECYCLE_FRACTION, SF_PRESCRIPTION,
                                         &t.sf_caps);
+
+  /* SAGE parity: the per-snapshot DISK histories take the burst's stars, after the commit and
+   * with the metallicity from before it, in the bin of the snapshot being evolved to */
+  (void)mimic_sage_record_history_stars(gal, MIMIC_SAGE_HISTORY_DISK, ctx->snapshot_number, stars,
+                                        metallicity, RECYCLE_FRACTION);
 
   // ========================================================================
   // 8. The package's StarFormationRate diagnostic (not a SAGE26 output)

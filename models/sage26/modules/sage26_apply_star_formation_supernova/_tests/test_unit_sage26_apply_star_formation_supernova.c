@@ -38,6 +38,10 @@
  *     every call over a 13-substep snapshot, zero-star calls included
  *   - test_disk_history_without_central: the Mimic-only no-central path still samples
  *   - test_disk_history_initial_boundary: no interval (snapshot-zero birth) samples nothing
+ *   - test_snapshot_history_column: over two substeps of one snapshot, the committed stars and
+ *     their locked metals go into SFHMassDisk and MHMetalsDisk at ctx->snapshot_number (41), the
+ *     snapshot being evolved to, for a row whose stored SnapNum is its progenitor's (40); no other
+ *     column and no bulge bin changes; with no FoF central (nothing committed) no bin changes
  *   - test_cgm_feedback_destination: CGMrecipeOn 1 against 0 on the same input: the feedback into
  *     the FoF central's CGM pair (central Regime 0) or hot pair (Regime 1, or CGMrecipeOn 0), the
  *     ejection cap and the metal cap binding and not, the unselected pair and the satellite's own
@@ -1105,6 +1109,88 @@ int test_ffb_row_bypassed(void) {
  *
  * Executes all sage26_apply_star_formation_supernova unit tests and reports results.
  */
+/**
+ * @test    test_snapshot_history_column
+ * @brief   The per-snapshot disk histories take the committed stars at the snapshot being
+ *          evolved to, never at the row's stored (progenitor's) SnapNum
+ *
+ * SAGE26 v1.0.1's starformation_and_feedback, after update_from_star_formation:
+ *   SFHMassDisk[SnapNum] += (1.0 - RecycleFraction) * stars;
+ *   MHMetalsDisk[SnapNum] += metallicity * (1.0 - RecycleFraction) * stars + locked_dust;
+ * where evolve_galaxies has already set SnapNum to the halo's snapshot (the one being evolved
+ * to), the metallicity is the cold gas's before the commit and locked_dust is 0. Its -O2 build
+ * computes the mass bin as one multiply-add and the metal bin as the rounded product added to
+ * the bin. In Mimic the row's stored SnapNum stays its progenitor's (40) during physics, and the
+ * snapshot being evolved to is ctx->snapshot_number (41): two substeps both add to bin 41.
+ */
+int test_snapshot_history_column(void) {
+  reset_config();
+  const double recycle = 0.43;
+  setup_test_parameters(recycle);
+  TEST_ASSERT(sage26_apply_star_formation_supernova_init() == 0, "init should succeed");
+
+  struct Halo halo;
+  struct GalaxyData gal;
+  setup_test_halo(&halo, &gal, 0, 100.0, 0.13, 10.0, 50.0, 5.0, 20.0, 0.2, 0.5, 0.1, 0.3, 0.0, 0.0,
+                  0.0);
+  halo.SnapNum = 40; /* the progenitor's snapshot */
+  for (int s = 0; s < MIMIC_SNAPSHOT_ARRAY_LENGTH; s++) {
+    gal.SFHMassDisk[s] = 0.001f * (float)(s + 1);
+    gal.SFHMassBulge[s] = 0.002f * (float)(s + 1);
+    gal.MHMetalsDisk[s] = 0.00001f * (float)(s + 1);
+    gal.MHMetalsBulge[s] = 0.00002f * (float)(s + 1);
+  }
+  struct ModuleContext ctx;
+  setup_module_context(&ctx, &halo, 0.01);
+  ctx.snapshot_number = 41; /* the snapshot being evolved to */
+  ctx.num_substeps = 2;
+  const struct GalaxyData seeded = gal;
+
+  float mass_expected = seeded.SFHMassDisk[41];
+  float metals_expected = seeded.MHMetalsDisk[41];
+  const double stars_per_substep[2] = {0.25, 0.125};
+  for (int step = 0; step < 2; step++) {
+    ctx.substep_number = step;
+    const double stars = stars_per_substep[step];
+    const double z = (double)gal.MetalsColdGas / (double)gal.ColdGas; /* before the commit */
+    gal.NewStellarMass = stars;
+    gal.SupernovaReheatedMass = 0.0;
+    gal.SupernovaEjectedMass = 0.0;
+    mass_expected = (float)fma(1.0 - recycle, stars, (double)mass_expected);
+    const double metals_product = z * (1.0 - recycle) * stars;
+    metals_expected = (float)((double)metals_expected + metals_product);
+    TEST_ASSERT(sage26_apply_star_formation_supernova_process(&ctx, &halo, 1) == 0,
+                "process should succeed");
+  }
+  TEST_ASSERT(gal.SFHMassDisk[41] == mass_expected,
+              "SFHMassDisk[41] holds both substeps' (1 - R) * stars, as SAGE26 rounds them");
+  TEST_ASSERT(gal.MHMetalsDisk[41] == metals_expected,
+              "MHMetalsDisk[41] holds both substeps' pre-commit Z * (1 - R) * stars");
+  for (int s = 0; s < MIMIC_SNAPSHOT_ARRAY_LENGTH; s++) {
+    if (s != 41) {
+      TEST_ASSERT(gal.SFHMassDisk[s] == seeded.SFHMassDisk[s] &&
+                      gal.MHMetalsDisk[s] == seeded.MHMetalsDisk[s],
+                  "no other disk column changes, the stored SnapNum's (40) included");
+    }
+    TEST_ASSERT(gal.SFHMassBulge[s] == seeded.SFHMassBulge[s] &&
+                    gal.MHMetalsBulge[s] == seeded.MHMetalsBulge[s],
+                "disk star formation writes no bulge bin");
+  }
+
+  /* With no FoF central the module commits nothing, so it writes no per-snapshot bin */
+  const struct GalaxyData committed = gal;
+  setup_module_context(&ctx, NULL, 0.01);
+  ctx.snapshot_number = 41;
+  gal.NewStellarMass = 0.5;
+  TEST_ASSERT(sage26_apply_star_formation_supernova_process(&ctx, &halo, 1) == 0,
+              "process should succeed without a central");
+  TEST_ASSERT(memcmp(gal.SFHMassDisk, committed.SFHMassDisk, sizeof(gal.SFHMassDisk)) == 0 &&
+                  memcmp(gal.MHMetalsDisk, committed.MHMetalsDisk, sizeof(gal.MHMetalsDisk)) == 0,
+              "without a central (no commit) no per-snapshot bin is written");
+  sage26_apply_star_formation_supernova_cleanup();
+  return TEST_PASS;
+}
+
 int main(void) {
   printf("%s", BLUE);
   printf("============================================================\n");
@@ -1129,6 +1215,7 @@ int main(void) {
   TEST_RUN(test_disk_history_sampled_every_call);
   TEST_RUN(test_disk_history_without_central);
   TEST_RUN(test_disk_history_initial_boundary);
+  TEST_RUN(test_snapshot_history_column);
 
   /* CGMrecipeOn routing */
   TEST_RUN(test_cgm_feedback_destination);

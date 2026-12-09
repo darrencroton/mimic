@@ -753,6 +753,59 @@ galaxy_properties:
     range: [0.0, 1.0]  # Metal mass fraction of cold gas
 
   # -----------------------------------------------------------------------------
+  # SAGE26 per-snapshot star-formation and metallicity histories
+  # -----------------------------------------------------------------------------
+  # SAGE26's four float arrays SFHMassDisk, SFHMassBulge, MHMetalsDisk and
+  # MHMetalsBulge (SaveFullSFH 1, SaveFullMH 1), one bin per snapshot of the
+  # compiled simulation's snapshot list. Modules reach them only through
+  # shared/sage_sfr_history.h. Created zero, carried whole from progenitor to
+  # descendant and never reset; a disrupted satellite keeps its bins.
+
+  - name: SFHMassDisk
+    type: float_per_snapshot  # SAGE parity: SAGE26's float SFHMassDisk[ABSOLUTEMAXSNAPS]
+    units: 1e10 Msun/h
+    description: Stellar mass formed into the disk in each snapshot, binned by snapshot number, recycled fraction excluded; a disk-to-bulge move carries its share of every bin, and a merger the satellite's whole history, to SFHMassBulge
+    notes: Per-snapshot bins, not cumulative sums (SAGE26's HDF5 Description says Cumulative). sage26_apply_star_formation_supernova and sage26_ffb_star_formation add (1 - RecycleFraction) * stars into the bin of the snapshot being evolved to (ctx->snapshot_number); a major merger (sage26_resolve_mergers_and_disruption) moves every bin to SFHMassBulge and a disk instability (sage26_disk_instability and the burst's post-merger recheck) moves the fraction unstable_stars / (StellarMass - BulgeMass) of each. Always computed and written; SAGE26's SaveFullSFH is not read
+    output: true
+    init_source: default
+    init_value: 0.0
+    output_source: galaxy_property
+    range: [0.0, 100000.0]  # As StellarMass
+
+  - name: SFHMassBulge
+    type: float_per_snapshot  # SAGE parity: SAGE26's float SFHMassBulge[ABSOLUTEMAXSNAPS]
+    units: 1e10 Msun/h
+    description: Stellar mass formed into the bulge in each snapshot, binned by snapshot number, recycled fraction excluded; a merger adds the satellite's whole history, and a disk-to-bulge move its share of every SFHMassDisk bin
+    notes: Per-snapshot bins, not cumulative sums (SAGE26's HDF5 Description says Cumulative). Every collisional starburst (merger, disk instability and post-merger recheck, shared/sage_starburst_physics.h) adds (1 - RecycleFraction) * stars into the bin of the snapshot being evolved to; add_galaxies_together adds the satellite's SFHMassDisk + SFHMassBulge per bin; the disk-to-bulge moves add what they take from SFHMassDisk. Always computed and written; SAGE26's SaveFullSFH is not read
+    output: true
+    init_source: default
+    init_value: 0.0
+    output_source: galaxy_property
+    range: [0.0, 100000.0]  # As StellarMass
+
+  - name: MHMetalsDisk
+    type: float_per_snapshot  # SAGE parity: SAGE26's float MHMetalsDisk[ABSOLUTEMAXSNAPS]
+    units: 1e10 Msun/h
+    description: Metal mass locked in the stars formed into the disk in each snapshot, binned by snapshot number, recycled fraction excluded; a disk-to-bulge move carries its share of every bin, and a merger the satellite's bins, to MHMetalsBulge
+    notes: Per-snapshot bins, not cumulative sums. The disk star-formation sites add metallicity * (1 - RecycleFraction) * stars, the cold-gas metallicity taken before the commit, beside SFHMassDisk; the moves take the same fraction of each bin as of SFHMassDisk. The metal yield never enters it. Always computed and written; SAGE26's SaveFullMH is not read
+    output: true
+    init_source: default
+    init_value: 0.0
+    output_source: galaxy_property
+    range: [0.0, 100000.0]  # As MetalsStellarMass
+
+  - name: MHMetalsBulge
+    type: float_per_snapshot  # SAGE parity: SAGE26's float MHMetalsBulge[ABSOLUTEMAXSNAPS]
+    units: 1e10 Msun/h
+    description: Metal mass locked in the stars formed into the bulge in each snapshot, binned by snapshot number, recycled fraction excluded; a merger adds the satellite's whole history, and a disk-to-bulge move its share of every MHMetalsDisk bin
+    notes: Per-snapshot bins, not cumulative sums. Every collisional starburst adds metallicity * (1 - RecycleFraction) * stars beside SFHMassBulge; add_galaxies_together adds the satellite's MHMetalsDisk + MHMetalsBulge per bin; the moves add what they take from MHMetalsDisk. The metal yield never enters it. Always computed and written; SAGE26's SaveFullMH is not read
+    output: true
+    init_source: default
+    init_value: 0.0
+    output_source: galaxy_property
+    range: [0.0, 100000.0]  # As MetalsStellarMass
+
+  # -----------------------------------------------------------------------------
   # SAGE26 per-substep star-formation histories (package-private)
   # -----------------------------------------------------------------------------
   # SAGE26's six float arrays of STEPS = 10 bins, one float scalar per element

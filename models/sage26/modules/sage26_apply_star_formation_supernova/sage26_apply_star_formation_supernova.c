@@ -224,6 +224,12 @@ int sage26_apply_star_formation_supernova_process(struct ModuleContext *ctx, str
   mimic_sage_update_from_star_formation(gal, stars, metallicity, RECYCLE_FRACTION, SF_PRESCRIPTION,
                                         NULL);
 
+  /* SAGE parity: the per-snapshot disk histories take the stars committed, with the metallicity
+   * from before the commit, in the bin of the snapshot being evolved to (never the row's stored
+   * SnapNum, which is still its progenitor's) */
+  (void)mimic_sage_record_history_stars(gal, MIMIC_SAGE_HISTORY_DISK, ctx->snapshot_number, stars,
+                                        metallicity, RECYCLE_FRACTION);
+
   // Accumulate the package's snapshot-averaged StarFormationRate diagnostic (not a
   // SAGE26 output; SAGE26's SFR outputs come from its per-substep histories)
   if (halo->dT > 0.0) {
