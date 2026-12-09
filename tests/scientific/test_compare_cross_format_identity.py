@@ -430,8 +430,10 @@ def make_history_records(ids):
 
     Every element of every record holds a distinct non-zero value (history
     elements ``100 * row + 1`` to ``100 * row + 64``), so a comparator that
-    visited only some columns of the array, or confused one column or record for
-    another, would still see a changed element. The record type is
+    confused one column or record for another would compare unequal values, and
+    the one-element guard and the reported record count are unambiguous. The
+    known-bad case changes the last column, so a comparator that visits only some
+    columns of the array misses the change and that case fails. The record type is
     ``RECORD_DTYPE`` followed by a per-snapshot history array of 64 float32
     elements, the shape of a model's star-formation-history fields.
     """
