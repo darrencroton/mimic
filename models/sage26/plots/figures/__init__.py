@@ -157,6 +157,7 @@ from . import (
     specific_star_formation_rate,
     spin_distribution,
     star_formation_efficiency,
+    star_formation_history,
     star_formation_rate,
     stellar_mass_density_evolution,
     stellar_mass_function,
@@ -200,6 +201,8 @@ SNAPSHOT_PLOTS = [
     "cgm_fraction_vs_mvir",
     "ejection_efficiency_vs_vvir",
     "disk_radius_vs_stellar_mass",
+    # The package's own figure of its star-formation history arrays
+    "star_formation_history",
 ]
 
 EVOLUTION_PLOTS = [
@@ -269,7 +272,7 @@ PLOT_REQUIREMENTS = {
     "spatial_distribution_3d_box": ["Mvir", "StellarMass", "Pos"],
     "star_formation_rate": ["StellarMass", "SfrDisk", "SfrBulge"],
     "mass_loading_vs_vvir": ["StellarMass", "MassLoading", "Vvir"],
-    "stellar_vs_halo_mass_by_regime": ["Mvir", "StellarMass", "Regime"],
+    "stellar_vs_halo_mass_by_regime": ["Mvir", "StellarMass", "Regime", "Type"],
     "specific_star_formation_rate": ["StellarMass", "SfrDisk", "SfrBulge"],
     "concentration_vs_mvir": ["Concentration", "Mvir", "StellarMass", "Type"],
     "sfr_vs_halo_accretion_rate": [
@@ -279,10 +282,12 @@ PLOT_REQUIREMENTS = {
         "mdot_stream",
         "StellarMass",
     ],
-    "tcool_vs_mvir": ["CoolingRate", "Mvir", "Rvir", "Regime", "Vvir"],
+    "tcool_vs_mvir": ["CoolingRate", "Mvir", "Rvir", "Regime", "Vvir", "Type"],
     "cgm_fraction_vs_mvir": ["CGMgas", "Mvir"],
     "ejection_efficiency_vs_vvir": ["SfrDisk", "SfrBulge", "MassLoading", "Vvir", "Mvir"],
     "disk_radius_vs_stellar_mass": ["DiskScaleRadius", "StellarMass", "Rvir"],
+    # The package's own figure of its star-formation history arrays
+    "star_formation_history": ["StellarMass", "SFHMassDisk", "SFHMassBulge"],
     "sfr_density_evolution": ["StarFormationRate", "StellarMass"],
     "stellar_mass_density_evolution": ["StellarMass"],
     # Figures that follow SAGE26's history plotting script
@@ -372,6 +377,7 @@ PLOT_FUNCS = {
     "cgm_fraction_vs_mvir": cgm_fraction_vs_mvir.plot,
     "ejection_efficiency_vs_vvir": ejection_efficiency_vs_vvir.plot,
     "disk_radius_vs_stellar_mass": disk_radius_vs_stellar_mass.plot,
+    "star_formation_history": star_formation_history.plot,
     "sfr_density_evolution": sfr_density_evolution.plot,
     "stellar_mass_density_evolution": stellar_mass_density_evolution.plot,
     "rcool_to_rvir_above_mshock": rcool_to_rvir_above_mshock.plot,

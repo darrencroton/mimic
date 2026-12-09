@@ -7,11 +7,14 @@ evolution figure reads. The record has one field for every output property decla
 ``vec3_*`` type is a 3-element field), so a figure that reads any output property finds it.
 
 The values are chosen to populate every registered figure's selections, not to be physical
-truth: centrals, satellites and orphans; both ``Regime`` values (satellites keep -1, the
-"unclassified" regime); haloes above 6e11 Msun; positive star formation, cold gas, H2, H I and
-circumgalactic gas; bulges split into merger- and instability-driven parts; positive mass loading,
-cooling rate, gas accretion and concentration; both defined (non-negative) and undefined (negative)
-rcool / Rvir; positions inside the 62.5 Mpc/h box.
+truth: centrals, satellites and orphans; both ``Regime`` values on every kind of galaxy (a
+satellite or orphan keeps the value of its last snapshot as a central, as the model leaves it) and
+-1, the "unclassified" regime, on every tenth central from row 10; haloes above 6e11 Msun; positive
+star formation, cold gas, H2, H I and circumgalactic gas; bulges split into merger- and
+instability-driven parts; positive mass loading, cooling rate, gas accretion and concentration;
+both defined (non-negative) and undefined (negative) rcool / Rvir; positive star-formation
+histories (SFHMassDisk and SFHMassBulge, one positive bin for every snapshot of the simulation's
+list); positions inside the 62.5 Mpc/h box.
 Fields no figure selects on are left at zero.
 """
 
@@ -150,7 +153,10 @@ def build_catalogue(seed=20261107, n_halos=1500, epoch=0.0):
     spin_direction /= np.linalg.norm(spin_direction, axis=1)[:, None]
     spin = spin_direction * (spin_lambda * np.sqrt(2.0) * vvir * rvir)[:, None]
 
-    regime = np.where(is_central, rng.integers(0, 2, n), -1).astype(np.int32)
+    # Every row draws its Regime, 0 or 1 (a satellite or orphan keeps the value it had as a
+    # central); every tenth central, from row 10, is unclassified (-1) by a rule, not a draw
+    regime = rng.integers(0, 2, n).astype(np.int32)
+    regime[10:n_halos:10] = -1
     regime[:2] = [0, 1]  # both Regime values are always present among the centrals
 
     # Fields of the SAGE26 z = 0 figures
@@ -222,18 +228,24 @@ def build_catalogue(seed=20261107, n_halos=1500, epoch=0.0):
     catalogue = np.zeros(n, dtype=record_dtype()).view(np.recarray)
     for name, array in values.items():
         catalogue[name] = array
+
+    # Star-formation histories, 1e10 Msun/h formed in each snapshot interval: positive in every bin,
+    # drawn after every field above so that each of those keeps its bytes
+    for name in ("SFHMassDisk", "SFHMassBulge"):
+        catalogue[name] = rng.uniform(1.0e-4, 1.0e-2, catalogue[name].shape)
     return catalogue
 
 
 def run_parameters():
-    """Return the cosmology entries of the engine's run parameters and the module parameters the
-    figures read from the run file's modules.parameters (mimic-plot.py stores the modules section
-    as EnabledModules), at the shipped run files' values
+    """Return the cosmology entries and the scale-factor list of the engine's run parameters and the
+    module parameters the figures read from the run file's modules.parameters (mimic-plot.py stores
+    the modules section as EnabledModules), at the shipped run files' values
     (models/sage26/input/sage26_mini-millennium.yaml)."""
     return {
         "Hubble_h": HUBBLE_H,
         "Omega": OMEGA_MATTER,
         "OmegaLambda": OMEGA_LAMBDA,
+        "FileWithSnapList": str(A_LIST),
         "EnabledModules": {
             "parameters": {
                 "GlobalBaryonFraction": 0.17,

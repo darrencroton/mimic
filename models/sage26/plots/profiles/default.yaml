@@ -30,6 +30,7 @@ plots:
     - cgm_fraction_vs_mvir
     - ejection_efficiency_vs_vvir
     - disk_radius_vs_stellar_mass
+    - star_formation_history
   evolution:
     - hmf_evolution
     - smf_evolution

@@ -163,13 +163,13 @@ source mimic_venv/bin/activate
 python plot/mimic-plot/mimic-plot.py --param-file=models/sage26/input/sage26_mini-millennium.yaml
 ```
 
-The registry holds 48 figures: 30 snapshot figures and 18 evolution figures. Twenty-two are Mimic's standard galaxy and halo diagnostics; of these, `baryon_fraction` and `mass_reservoir_scatter` add the `CGMgas` reservoir and `gas_mass_function` adds model H2 and H I mass functions from `H2gas` and `H1gas`, as SAGE26's counterpart figures draw them. The other 26 follow figures of SAGE26's own plotting scripts: twelve z = 0 figures of `allresults-local.py`, thirteen evolution figures of `allresults-history.py`, and `ffb_fraction_cut_down`, a cut-down version of plot 23c of `paper_plots.py` drawn without SAGE26's comparison run.
+The registry holds 49 figures: 31 snapshot figures and 18 evolution figures. Twenty-two are Mimic's standard galaxy and halo diagnostics; of these, `baryon_fraction` and `mass_reservoir_scatter` add the `CGMgas` reservoir and `gas_mass_function` adds model H2 and H I mass functions from `H2gas` and `H1gas`, as SAGE26's counterpart figures draw them. Twenty-six follow figures of SAGE26's own plotting scripts: twelve z = 0 figures of `allresults-local.py`, thirteen evolution figures of `allresults-history.py`, and `ffb_fraction_cut_down`, a cut-down version of figure 8 of `paper2_plots.py` (its header lists it as `plot_23c_ffb_fraction_bk25`) drawn without SAGE26's comparison run. The last, `star_formation_history`, is the package's own figure of its star-formation history arrays, which SAGE26's plotting scripts do not draw.
 
-The profile `plots/profiles/default.yaml` lists the 48 figures in registry order and gives the figures that follow SAGE26 no `axes` entry, so each sets SAGE26's own axis window, or none where SAGE26 sets none.
+The profile `plots/profiles/default.yaml` lists the 49 figures in registry order and gives the figures that follow SAGE26 no `axes` entry, so each sets SAGE26's own axis window, or none where SAGE26 sets none.
 
 The evolution figures read the run's output snapshots (the run file's `snapshot_list`) in increasing redshift. A figure that bins by redshift uses SAGE26's fifteen redshift bins, so a bin that holds no written snapshot draws nothing, and on Millennium's snapshot list z = 0 falls in none of them, as in SAGE26; a figure drawn at the snapshot nearest a target redshift takes the nearest written snapshot and labels its actual redshift.
 
-The figures in registry order, the 30 snapshot figures first. In the *Follows* column, a SAGE26 entry names the script in SAGE26's `plotting/` directory and the figure there; a Mimic diagnostic marked "covers" is the package's figure for that SAGE26 figure.
+The figures in registry order, the 31 snapshot figures first. In the *Follows* column, a SAGE26 entry names the script in SAGE26's `plotting/` directory and the figure there; a Mimic diagnostic marked "covers" is the package's figure for that SAGE26 figure.
 
 | Figure | What it shows | Follows |
 |---|---|---|
@@ -195,14 +195,15 @@ The figures in registry order, the 30 snapshot figures first. In the *Follows* c
 | `spatial_distribution_3d_box` | Galaxy positions in the 3-D box, coloured by local density. | `allresults-local.py` `SpatialDistribution3D_Box` |
 | `star_formation_rate` | Star formation rate against stellar mass. | `allresults-local.py` `StarFormationRate` |
 | `mass_loading_vs_vvir` | Supernova mass-loading factor against virial velocity. | `allresults-local.py` `mass_loading_vs_vvir` |
-| `stellar_vs_halo_mass_by_regime` | Stellar mass against halo mass, coloured by CGM or hot regime. | `allresults-local.py` `stellar_vs_halo_mass_by_regime` |
+| `stellar_vs_halo_mass_by_regime` | Stellar mass against halo mass of centrals, coloured by CGM or hot regime. | `allresults-local.py` `stellar_vs_halo_mass_by_regime` |
 | `specific_star_formation_rate` | Density of galaxies in specific SFR against stellar mass, with the quiescent cut. | `allresults-local.py` `specific_star_formation_rate` |
 | `concentration_vs_mvir` | Halo concentration against halo mass for centrals and satellites, coloured by stellar mass. | `allresults-local.py` `concentration_vs_mvir` |
 | `sfr_vs_halo_accretion_rate` | Star formation rate against gas accretion rate (cooling plus cold streams). | `allresults-local.py` `sfr_vs_halo_accretion_rate` |
-| `tcool_vs_mvir` | Cooling rate against halo mass by regime. | `allresults-local.py` `tcool_vs_mvir` |
+| `tcool_vs_mvir` | Cooling rate against halo mass of centrals, by regime. | `allresults-local.py` `tcool_vs_mvir` |
 | `cgm_fraction_vs_mvir` | SAGE26's CGM-fraction quantity against halo mass. | `allresults-local.py` `cgm_fraction_vs_mvir` |
 | `ejection_efficiency_vs_vvir` | Ejection efficiency against virial velocity. | `allresults-local.py` `ejection_efficiency_vs_vvir` |
 | `disk_radius_vs_stellar_mass` | Effective disk radius against virial radius for galaxies of stellar mass 10^9.3 to 10^11.3 Msun, with Somerville et al. (2018). | `allresults-local.py` `disk_radius_vs_stellar_mass` |
+| `star_formation_history` | Mean star formation net of recycling against cosmic age of the galaxies in four stellar-mass bins, from the `SFHMassDisk` and `SFHMassBulge` histories. | The package's own figure. |
 | `hmf_evolution` | Halo mass function at up to four of the written snapshots, those nearest z = 0, 1, 2 and 3. | Mimic diagnostic; covers `allresults-history.py` `HaloMassFunctionEvolution` |
 | `smf_evolution` | Stellar mass function at several redshifts. | Mimic diagnostic; covers `allresults-history.py` `StellarMassFunction_z` |
 | `sfr_density_evolution` | Cosmic star formation rate density against redshift. | Mimic diagnostic; covers `allresults-history.py` `History-SFR-density` |
@@ -220,9 +221,9 @@ The figures in registry order, the 30 snapshot figures first. In the *Follows* c
 | `central_satellite_fraction` | Central and satellite fractions against redshift. | `allresults-history.py` `CentralSatelliteFraction` |
 | `central_satellite_fraction_massive_quiescent` | Central and satellite fractions among the most massive quiescent galaxies against redshift. | `allresults-history.py` `CentralSatelliteFraction_MassiveQuiescent` |
 | `quenched_central_satellite_counts` | Average numbers of quenched centrals and satellites per redshift bin. | `allresults-history.py` `QuenchedCentralSatelliteCounts` |
-| `ffb_fraction_cut_down` | Fraction of resolved galaxies in the feedback-free-burst regime against redshift at the run's eight snapshots: a cut-down version of SAGE26's paper figure 23c, without its MBK25 comparison run. | `paper_plots.py` plot 23c (`plot_23c_ffb_fraction_bk25`), cut down |
+| `ffb_fraction_cut_down` | Fraction of resolved galaxies in the feedback-free-burst regime against redshift at the run's eight snapshots: a cut-down version of figure 8 of SAGE26's `paper2_plots.py`, without its MBK25 comparison run. | `paper2_plots.py` figure 8 (listed in its header as `plot_23c_ffb_fraction_bk25`), cut down |
 
-SAGE26's `StellarMassFunctionEvolution` and `SFRFunctionEvolution` have no counterpart: each draws a redshift bin only where the standard error over the bin's snapshots is positive, which needs more than one written snapshot per bin. The other figures of `paper_plots.py` need output the run does not write (a snapshot near z = 10, every snapshot of the simulation) or comparison runs the package does not make.
+SAGE26's `StellarMassFunctionEvolution` and `SFRFunctionEvolution` have no counterpart: each draws a redshift bin only where the standard error over the bin's snapshots is positive, which needs more than one written snapshot per bin. The other figures of `paper1_plots.py` (figures 2 to 12 and the referee-letter figures) and of `paper2_plots.py` (figures 1 to 7 and `FFBPropertiesContours_Combined`) are followed by no registered figure; several of the same relations appear among the figures that follow `allresults-local.py` and `allresults-history.py`.
 
 ## Build, Run, and Test
 
