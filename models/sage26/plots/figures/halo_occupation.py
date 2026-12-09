@@ -192,7 +192,7 @@ def plot(
     ax.set_xlabel(r"log$_{10}$ M$_{\rm halo}$ [M$_{\odot}$]", fontsize=AXIS_LABEL_SIZE)
     ax.set_ylabel(r"Mean occupation number $\langle N \rangle$", fontsize=AXIS_LABEL_SIZE)
 
-    # Set the x and y axis minor ticks with MaxNLocator to avoid excessive ticks
+    # Set the x-axis minor ticks
     ax.xaxis.set_minor_locator(MultipleLocator(0.1))
 
     # Set axis limits

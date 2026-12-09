@@ -423,6 +423,8 @@ static inline int mimic_apply_collisional_starburst(
    * radius follows at once, the merger channel writes no radius here. The bulge-metal update
    * is one fma narrowed to float; SAGE26 rounds the product before adding it to the reservoir. */
   const double recycled_stars = (1.0 - p->recycle_fraction) * stars;
+  /* SAGE parity: no clamp of the bulge, so BulgeMass can end above StellarMass by float rounding,
+   * the excess growing over consecutive bursts */
   gal->BulgeMass += recycled_stars;
   gal->MetalsBulgeMass = (float)fma(metallicity_sf, recycled_stars, (double)gal->MetalsBulgeMass);
   if (burst_to_merger_bulge) {
