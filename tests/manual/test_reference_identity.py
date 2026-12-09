@@ -9,9 +9,9 @@ A manual acceptance test (tests/manual/ is never globbed into ``make tests``)::
 It is the byte gate for any change that must not move a result: an optimisation, a build-flag
 change, a refactor. ``REFERENCE_COMMIT`` is required (there is no pinned default: this is an
 instrument, not a feature's own gate) and must be an ancestor of HEAD whose Makefile writes the
-build-mode markers the gate asserts (``15d7e8c4``, 2026-06-12, or later) and that carries every
+build-mode markers the gate asserts and that carries every
 selected leg's package (``check_selected_paths()``) with run files of the same text as HEAD's
-(``committed_run_file()``); for the ``sage26`` legs that means 2026-11-09 or later. The gate has
+(``committed_run_file()``): a commit at or after the last change to those run files. The gate has
 twelve legs, {halos-only, sage16, sage26} x {vertical, horizontal mini-Millennium} x {fixed,
 dynamic}, and runs those of the selected models (every model unless ``REFERENCE_IDENTITY_MODELS``
 names some, below): each is the committed run file
