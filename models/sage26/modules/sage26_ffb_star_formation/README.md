@@ -21,7 +21,7 @@ As in SAGE26, the history, the committed stars, the supernova masses and the yie
 - Expected phase: a substep phase, once, immediately before `sage26_calculate_star_formation`
 - Receives one galaxy at a time and uses the FoF central for the feedback and yield
 - On an FFB galaxy `sage26_calculate_star_formation`, `sage26_calculate_supernova_feedback`, `sage26_apply_star_formation_supernova`, `sage26_disk_instability` and `sage26_apply_metal_enrichment` each write nothing, so its `UnstableDiskGasFraction` stays 0 and the by-galaxy quasar and burst entries do not act on it; merger consumers are not bypassed
-- In the core's first-snapshot boundary state (stored `SnapNum` -1, `dT` 0) the module writes nothing; any other invalid interval, or a snapshot outside the run's redshift table, is an error. With no FoF central galaxy it writes `H2gas`, `H1gas` and the history sample and commits nothing
+- In the core's first-snapshot boundary state (stored `SnapNum` negative, `dT` not positive) the module writes nothing; any other invalid interval, or a snapshot outside the run's redshift table, is an error. With no FoF central galaxy it writes `H2gas`, `H1gas` and the history sample and commits nothing
 
 ## Ordering
 

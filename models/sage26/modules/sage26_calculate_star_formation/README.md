@@ -25,7 +25,7 @@ Both laws use the star-forming radius `reff = StarFormingDiskFactor * DiskScaleR
 
 1. `sage26_apply_star_formation_supernova` must be configured somewhere in the pipeline — without it `NewStellarMass` is never committed to the reservoirs (silent output loss).
 
-**Not refused:** the apply step's position (its own `init()` requires this module before it in the same substep phase); `sage26_calculate_supernova_feedback` absent or anywhere (its own `init()` checks the order); `sage26_ffb_star_formation` absent (with `EnhancedStarFormationOn 1`, `sage26_determine_ffb_regime` and the FFB module refuse that).
+**Not refused:** the apply step's position (its own `init()` requires this module before it in the same substep phase); `sage26_calculate_supernova_feedback` absent or anywhere (its own `init()` checks the order); `sage26_ffb_star_formation` absent (with `EnhancedStarFormationOn 1`, `sage26_determine_ffb_regime` refuses that).
 
 ## Properties
 

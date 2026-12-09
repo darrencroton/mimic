@@ -6,7 +6,7 @@ Implements SAGE26's black-hole growth and quasar-mode wind, `grow_black_hole` an
 
 Black holes grow by cold-gas accretion triggered by mergers and disk instabilities (Kauffmann & Haehnelt 2000), driving an energy-limited quasar wind (Croton et al. 2016).
 
-- Nothing happens with `AGNrecipe 0`, or unless the galaxy has `ColdGas > 0`. The trigger is the merger's mass ratio (a ratio of 0 included) or the instability's `UnstableDiskGasFraction`; a zero trigger accretes nothing but still runs the wind.
+- Nothing happens with `AGNrecipe 0`, or unless the galaxy has `ColdGas > 0`. The trigger is the merger's mass ratio (a ratio of 0 included) or the instability's `UnstableDiskGasFraction`, which the instability channel acts on only when positive; a zero merger ratio accretes nothing but still runs the wind.
 - `BHaccrete = BlackHoleGrowthRate * trigger / (1 + (280 / Vvir)^2) * ColdGas`, capped at `ColdGas`. The black hole gains it; the cold gas and its metals (at the cold-gas metallicity, floored at zero) lose it, and it is added to `QuasarModeBHaccretionMass`.
 - With `SFprescription 1`, after the accretion and before the wind, `H2gas` is capped at 0.74 of the remaining cold gas and `H1gas` at what `H2gas` leaves of it, so the two fit within that hydrogen.
 - A positive `BHaccrete` sets `TimeOfLastQuasarBurst` to the lookback time of the growth's substep (written multiplied by `UnitTime_in_Megayears`, -1 times that factor for a galaxy that never had one): for the instability, the middle of the substep from the galaxy's own `dT`; for a merger, the merger's event time, which `sage26_resolve_mergers_and_disruption` forms from the satellite's `dT` and carries on the target in `MergerEventTime`. A zero accretion leaves it as it was.
@@ -22,8 +22,8 @@ Black holes grow by cold-gas accretion triggered by mergers and disk instabiliti
 
 - `process_per_event` requires `sage26_resolve_mergers_and_disruption` as `process_full_halo` in the same substep phase; `init()` refuses a run without it.
 - When this module and `sage26_starburst_feedback` are both `process_per_event` in one substep phase, this module must come first; `sage26_resolve_mergers_and_disruption`'s `init()` refuses the other order.
-- When `process_by_galaxy` and `sage26_disk_instability` share a substep phase, the instability must come first; its `init()` refuses the other order. Without `sage26_disk_instability`, `UnstableDiskGasFraction` stays 0 and this entry writes nothing. Its position against `sage26_starburst_feedback` is not checked.
-- Either mode alone is accepted. Without the `process_per_event` entry no merger grows a black hole; `sage26_starburst_feedback`'s `init()` then warns, because its post-minor-merger recheck also skips black-hole growth.
+- When `process_by_galaxy` is configured and a substep phase holds `sage26_disk_instability`, that phase must hold this entry after the instability; the instability's `init()` refuses the other order and a phase without this entry. Without `sage26_disk_instability`, `UnstableDiskGasFraction` stays 0 and this entry writes nothing. Its position against `sage26_starburst_feedback` is not checked.
+- Either mode alone is accepted. Without the `process_per_event` entry no merger grows a black hole; `sage26_starburst_feedback`'s `init()` then warns when `sage26_disk_instability` is configured, because its post-minor-merger recheck also skips black-hole growth.
 
 ## Properties
 
