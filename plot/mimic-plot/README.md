@@ -143,15 +143,7 @@ in your Mimic YAML parameter file at the SAGE output directory:
 python mimic-plot.py --param-file=sage.yaml --input-format=sage-hdf5
 ```
 
-The SAGE-native reader (`sage_native_hdf5.py`) is an isolated add-on. It
-maps SAGE field names to Mimic field names (e.g. `IntraClusterStars` →
-`ICS`, `EjectedMass` → `EjectedGas`), reconstructs `Pos`/`Vel`/`Spin`
-from the per-component datasets SAGE writes, and combines
-`SfrDisk + SfrBulge` into Mimic's `StarFormationRate`. Mimic-only fields
-that SAGE does not export remain zero-filled and the standard validation
-helpers automatically skip plots that need them. To remove SAGE-native
-support, delete `sage_native_hdf5.py` and the `>>> SAGE-NATIVE-HDF5 >>>`
-... `<<< SAGE-NATIVE-HDF5 <<<` blocks in `mimic-plot.py`.
+The SAGE-native reader (`sage_native_hdf5.py`) is an isolated add-on. It maps SAGE field names to Mimic field names (e.g. `IntraClusterStars` → `ICS`, `EjectedMass` → `EjectedGas`), reconstructs `Pos`/`Vel`/`Spin` from the per-component datasets SAGE writes, and combines `SfrDisk + SfrBulge` into Mimic's `StarFormationRate`. SAGE's two-dimensional per-snapshot datasets are read into the Mimic field of the same name when their width matches the field's and refused with `SageNativeWidthError` otherwise. Mimic-only fields that SAGE does not export remain zero-filled and the standard validation helpers automatically skip plots that need them. To remove SAGE-native support, delete `sage_native_hdf5.py` and the `>>> SAGE-NATIVE-HDF5 >>>` ... `<<< SAGE-NATIVE-HDF5 <<<` blocks in `mimic-plot.py`.
 
 **Note:** By default, both snapshot and evolution plots are generated if neither `--evolution-plots` nor `--snapshot-plots` is specified. The evolution stage returns at once, reading no snapshots, when no registered evolution figure is selected (a model registry with no evolution figures, or `--plots` naming only snapshot figures). Snapshot figures receive `metadata["redshift"]`, the redshift of the plotted snapshot from the package's `a_list`, as evolution figures do.
 
