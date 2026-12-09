@@ -37,7 +37,7 @@ Every row whose new `Type` is not 0 keeps its value, so a satellite carries its 
 
 ## Parameters
 
-- `ConcentrationOn` (required, 0 or 3): 3 (the shipped value and SAGE26's default) assigns the `Vmax/Vvir` inversion; 0 assigns none. SAGE26's modes 1 (the Ishiyama et al. 2021 table) and 2 (`Vmax/Vvir` for every Type) are not supported; any other value or a missing key is refused at initialisation, naming the parameter.
+- `ConcentrationOn` (required, 0 or 3): 3 (the shipped value and SAGE26's default) assigns the `Vmax/Vvir` inversion; 0 assigns none. SAGE26's modes 1 (the Ishiyama et al. 2021 table), 2 (`Vmax/Vvir` for every Type) and 4 (DarkSage's concentration) are not supported; any other value or a missing key is refused at initialisation, naming the parameter.
 
 ## Tests
 

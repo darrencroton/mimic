@@ -81,7 +81,7 @@ modules:
 
   parameters:
     # Reionisation
-    ReionizationOn: 1                   # Reionization (1 only; 0 is switched off by leaving sage26_reionization out)
+    ReionizationOn: 1                   # Reionization (1 only; to switch it off, remove sage26_reionization and its keys)
     GlobalBaryonFraction: 0.17          # Cosmic baryon fraction (Planck 2018)
     Reionization_z0: 8.0                # Redshift at which the filtering mass peaks
     Reionization_zr: 7.0                # Redshift at which reionization completes
@@ -139,6 +139,6 @@ modules:
     BulgeSizeOn: 3                      # Bulge sizes (0=none, 3=Tonini et al. 2016)
 
     # Disk instability, radially resolved discs and dust
-    DiskInstabilityOn: 1                # Disk instability (1 only; 0 is switched off by leaving sage26_disk_instability out)
+    DiskInstabilityOn: 1                # Disk instability (1 only; to switch it off, remove sage26_disk_instability and its key)
     DarkSAGEMode: 0                     # Radially resolved discs (0 only)
     DustySAGEMode: 0                    # Dust (0 only)
