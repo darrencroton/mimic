@@ -22,7 +22,7 @@
  * exactly 1.0 and no concentration strictly between 1 and 2.5546875 is ever produced. NaN
  * velocities pass the guards, so a NaN ratio_sq returns 1.0.
  *
- * Ported from SAGE26 (MIT; Copyright (c) 2019-2026 Semi-Analytic Galaxy Evolution (SAGE)); see
+ * Physics from SAGE26 (MIT; Copyright (c) 2019-2026 Semi-Analytic Galaxy Evolution (SAGE)); see
  * models/sage26/LICENSE-SAGE26.
  */
 

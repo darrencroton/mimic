@@ -14,7 +14,7 @@
  * sage26_initialise_merger_clock in pre_timestep: its reset at joining is the histories' only
  * reset, without which they would accumulate across snapshots.
  *
- * Ported from SAGE26 (MIT; Copyright (c) 2019-2026 Semi-Analytic Galaxy Evolution (SAGE)); see
+ * Physics from SAGE26 (MIT; Copyright (c) 2019-2026 Semi-Analytic Galaxy Evolution (SAGE)); see
  * models/sage26/LICENSE-SAGE26.
  */
 

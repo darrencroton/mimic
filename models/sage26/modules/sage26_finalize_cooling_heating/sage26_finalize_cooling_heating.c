@@ -17,7 +17,7 @@
  * exactly one post_timestep entry as process_full_halo and no other entry: in a substep phase it
  * would multiply by 1/dT every substep. With CGMrecipeOn 0 the raw rates and outputs stay 0.
  *
- * Ported from SAGE26 (MIT; Copyright (c) 2019-2026 Semi-Analytic Galaxy Evolution (SAGE)); see
+ * Physics from SAGE26 (MIT; Copyright (c) 2019-2026 Semi-Analytic Galaxy Evolution (SAGE)); see
  * models/sage26/LICENSE-SAGE26.
  */
 

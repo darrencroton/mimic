@@ -9,7 +9,7 @@
  *
  * Reference: Gnedin (2000), Kravtsov et al. (2004), Croton et al. (2016)
  *
- * Ported from SAGE26 (MIT; Copyright (c) 2019-2026 Semi-Analytic Galaxy Evolution (SAGE)); see
+ * Physics from SAGE26 (MIT; Copyright (c) 2019-2026 Semi-Analytic Galaxy Evolution (SAGE)); see
  * models/sage26/LICENSE-SAGE26.
  */
 
@@ -64,7 +64,7 @@ static inline double sage26_dmax(const double x, const double y) { return (x > y
  *
  * The filter forms 1 / (1 + z) of each redshift, so each must be finite and above -1. Its
  * piecewise filtering-mass integral is built for a0 <= a < ar (a0 = 1 / (1 + Reionization_z0),
- * ar = 1 / (1 + Reionization_zr)): its middle interval is empty and its last branch is no longer
+ * ar = 1 / (1 + Reionization_zr)): its middle interval is empty and its last branch is not
  * the integral if ar < a0, so Reionization_zr must be below Reionization_z0.
  *
  * @param z0  Reionization_z0

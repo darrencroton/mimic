@@ -32,7 +32,7 @@
  * Every local is a double; Vvir and ColdGas are SAGE26's floats, widened at each read; only
  * MassLoading is a float store.
  *
- * Ported from SAGE26 (MIT; Copyright (c) 2019-2026 Semi-Analytic Galaxy Evolution (SAGE)); see
+ * Physics from SAGE26 (MIT; Copyright (c) 2019-2026 Semi-Analytic Galaxy Evolution (SAGE)); see
  * models/sage26/LICENSE-SAGE26.
  */
 

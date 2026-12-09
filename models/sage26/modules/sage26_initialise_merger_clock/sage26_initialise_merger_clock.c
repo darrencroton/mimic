@@ -31,7 +31,7 @@
  * The clock estimate is shared/sage_merger_clock.h, scaled by MergerTimeFactor (SAGE26's
  * default 2.0 when the run file omits it).
  *
- * Ported from SAGE26 (MIT; Copyright (c) 2019-2026 Semi-Analytic Galaxy Evolution (SAGE)); see
+ * Physics from SAGE26 (MIT; Copyright (c) 2019-2026 Semi-Analytic Galaxy Evolution (SAGE)); see
  * models/sage26/LICENSE-SAGE26.
  */
 

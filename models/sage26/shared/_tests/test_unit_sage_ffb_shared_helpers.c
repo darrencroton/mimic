@@ -313,7 +313,7 @@ static struct GalaxyData hi_galaxy(const float cold, const float h2, const float
   return g;
 }
 
-/** What a row's expected ionised fraction must be (the oracle is checked, not only used) */
+/** What a row's expected ionised fraction must be (the expectation is checked, not only used) */
 enum f_ion_class { F_ION_ANY, F_ION_ZERO, F_ION_PARTIAL, F_ION_ONE };
 
 static int test_hi_paths(void) {

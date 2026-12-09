@@ -9,8 +9,9 @@ test_unit_sage26_parameter_refusals.c.
 
 Every configuration sets every key its modules read, explicitly. The keys come from each configured
 module's module_info.yaml `parameters` list, which `make lint-parameters` holds to the code, with
-the vertical run file's values (models/sage26/input/sage26_mini-millennium.yaml). Runs use the run
-file's SubSteps (10) and write snapshots 63 and 16.
+the vertical run file's values (models/sage26/input/sage26_mini-millennium.yaml). Runs use
+Mimic's fixed scheme at 10 substeps per interval, the value of SubSteps in the vertical run file,
+whose dynamic scheme they do not use, and write snapshots 63 and 16.
 
 Minimal pipeline (Off, On; ConcentrationOn 3 for On), in the run file's order:
   pre_timestep:  sage26_set_halo_concentration
@@ -65,8 +66,9 @@ MODULE = "sage26_set_halo_concentration"
 RECORDER = "sage26_record_transition_state"
 FH = "process_full_halo"
 
-# The vertical run file's SubSteps and the snapshots written, with their binary output files on
-# mini-millennium's committed test trees (16 is the FFB snapshot S, z = 7.272)
+# The substeps per interval of Mimic's fixed scheme (the value of SubSteps in the vertical run
+# file, whose dynamic scheme these runs do not use) and the snapshots written, with their binary
+# output files on mini-millennium's committed test trees (16 is the FFB snapshot S, z = 7.272)
 SUBSTEPS = 10
 OUTPUT_FILES = {63: "model_z0.000_0", 16: "model_z7.272_0"}
 

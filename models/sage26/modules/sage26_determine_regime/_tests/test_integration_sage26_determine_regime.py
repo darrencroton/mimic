@@ -7,8 +7,9 @@ CGMrecipeOn 1 it writes only its domain, Regime, and both regimes occur at the f
 
 Every configuration sets every key its modules read, explicitly. The keys come from each configured
 module's module_info.yaml `parameters` list, which `make lint-parameters` holds to the code, with
-the vertical run file's values (models/sage26/input/sage26_mini-millennium.yaml). The run uses the
-run file's SubSteps (10) and writes snapshots 63 and 16.
+the vertical run file's values (models/sage26/input/sage26_mini-millennium.yaml). The run uses
+Mimic's fixed scheme at 10 substeps per interval, the value of SubSteps in the vertical run file,
+whose dynamic scheme it does not use, and writes snapshots 63 and 16.
 
 Minimal pipeline (CGMrecipeOn 1):
   pre_timestep: sage26_determine_regime
@@ -60,8 +61,9 @@ from sage26_run_helpers import (  # noqa: E402
 MODULE = "sage26_determine_regime"
 FH = "process_full_halo"
 
-# The vertical run file's SubSteps and the snapshots written, with their binary output files on
-# mini-millennium's committed test trees (16 is the FFB snapshot S, z = 7.272)
+# The substeps per interval of Mimic's fixed scheme (the value of SubSteps in the vertical run
+# file, whose dynamic scheme these runs do not use) and the snapshots written, with their binary
+# output files on mini-millennium's committed test trees (16 is the FFB snapshot S, z = 7.272)
 SUBSTEPS = 10
 OUTPUT_FILES = {63: "model_z0.000_0", 16: "model_z7.272_0"}
 

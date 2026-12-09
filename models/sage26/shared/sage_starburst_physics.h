@@ -40,7 +40,7 @@
  * The package's StarFormationRate diagnostic (stars / rate_dt) has no SAGE26 counterpart;
  * it is written beside the commit and changes no SAGE26 field.
  *
- * Ported from SAGE26 (MIT; Copyright (c) 2019-2026 Semi-Analytic Galaxy Evolution (SAGE)); see
+ * Physics from SAGE26 (MIT; Copyright (c) 2019-2026 Semi-Analytic Galaxy Evolution (SAGE)); see
  * models/sage26/LICENSE-SAGE26.
  */
 

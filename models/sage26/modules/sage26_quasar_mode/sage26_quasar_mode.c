@@ -38,7 +38,7 @@
  *   - Kauffmann & Haehnelt (2000) - BH growth model
  *   - Croton et al. (2006, 2016) - SAGE model papers
  *
- * Ported from SAGE26 (MIT; Copyright (c) 2019-2026 Semi-Analytic Galaxy Evolution (SAGE)); see
+ * Physics from SAGE26 (MIT; Copyright (c) 2019-2026 Semi-Analytic Galaxy Evolution (SAGE)); see
  * models/sage26/LICENSE-SAGE26.
  */
 

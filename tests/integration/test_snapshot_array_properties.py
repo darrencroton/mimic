@@ -388,7 +388,7 @@ def test_startup_guard_refuses_a_longer_list():
     found = _FOUND_SNAPSHOTS.search(log)
     assert found, f"the run logs its snapshot list's length:\n{log}"
     fixture_count = int(found.group(1))
-    assert fixture_count <= compiled_count, "an accepted list is no longer than the compiled one"
+    assert fixture_count <= compiled_count, "an accepted list is not longer than the compiled one"
     print(
         f"  ✓ committed fixture run accepted: {fixture_count} snapshots against "
         f"{compiled_count} compiled"

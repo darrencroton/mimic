@@ -16,7 +16,7 @@
  * @note Used by sage26_disk_instability (every substep) and by the minor-merger
  *       instability recheck in sage_starburst_physics.h.
  *
- * Ported from SAGE26 (MIT; Copyright (c) 2019-2026 Semi-Analytic Galaxy Evolution (SAGE)); see
+ * Physics from SAGE26 (MIT; Copyright (c) 2019-2026 Semi-Analytic Galaxy Evolution (SAGE)); see
  * models/sage26/LICENSE-SAGE26.
  */
 

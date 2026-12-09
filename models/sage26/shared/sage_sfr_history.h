@@ -37,7 +37,7 @@
  * - mimic_sage_move_disk_histories_to_bulge(): move_disk_sfh_to_bulge, a fraction of every disk
  *   bin into the bulge bin, for a major merger (fraction 1) and a disk instability.
  *
- * Ported from SAGE26 (MIT; Copyright (c) 2019-2026 Semi-Analytic Galaxy Evolution (SAGE)); see
+ * Physics from SAGE26 (MIT; Copyright (c) 2019-2026 Semi-Analytic Galaxy Evolution (SAGE)); see
  * models/sage26/LICENSE-SAGE26.
  */
 
