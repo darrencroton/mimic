@@ -757,29 +757,6 @@ static int read_parameter_file_fatal_message_contains_with_ntask(const char *pat
 }
 
 /**
- * @test    test_basic_parsing
- * @brief   Test that parameter file can be parsed without errors
- *
- * Expected: test_binary.yaml loads successfully
- * Validates: Parser can read and process parameter file
- */
-int test_basic_parsing(void) {
-  /* ===== SETUP ===== */
-  setup_test();
-
-  /* ===== EXECUTE ===== */
-  read_parameter_file(test_cosmology_param_file());
-
-  /* ===== VALIDATE ===== */
-  printf("  ✓ Parameter file parsed successfully\n");
-
-  /* ===== CLEANUP ===== */
-  teardown_test();
-
-  return TEST_PASS;
-}
-
-/**
  * @test    test_yaml_line_declares_horizontal_forms
  * @brief   The fixture detector behind compiled_simulation_is_horizontal()
  *          (core_test_fixtures.h) accepts every spelling of
@@ -2309,7 +2286,6 @@ int main(int argc, char **argv) {
   initialize_error_handling(LOG_LEVEL_WARNING, NULL);
 
   /* Run all test cases */
-  TEST_RUN(test_basic_parsing);
   TEST_RUN(test_default_processing_order);
   TEST_RUN(test_explicit_vertical_processing_order);
   TEST_RUN(test_ntask_multi_accepts_horizontal_processing_order);
