@@ -1,7 +1,7 @@
 core-alignment patch 12-orphan-len (git apply ignores this header)
 
 Item 12: the orphan Len. The half of the first import's inheritance item that v1.0.1 did not
-retire. It applies last.
+retire. In the measured candidate set it applied last; retired, it is no longer applied.
 
 SAGE26 v1.0.1 behaviour: the orphan branch of join_galaxies_of_progenitors
 (R/src/core_build_model.c:326-342) sets deltaMvir, Mvir, possibly MergTime and the infall values,

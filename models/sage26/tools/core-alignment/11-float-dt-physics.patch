@@ -25,6 +25,10 @@ setup_module_context (:244, so item 04 reads the unrounded interval and rounds i
 before the module pipeline (:251), every workspace row's dT is saved and replaced by
 (double)(float)dT; after the pipeline each row's double dT is restored, so the written dT is still
 item 03's to round. memory.h is included for the scratch array (mymalloc and myfree).
+Rows created inside the pipeline by module_create_record, appended at [base_count, count)
+(src/core/fof_workspace.h:37-40), are neither rounded nor restored; no sage26 module creates
+records, so the case does not arise for this package, and such a row's written dT would still be
+item 03's to round.
 
 What it would change in other packages: sage16's output (every dt-scaled quantity would use the
 float-rounded interval); halos-only has no physics reading dT, so its output would not change.
