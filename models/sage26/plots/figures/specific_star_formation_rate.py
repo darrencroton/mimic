@@ -14,10 +14,11 @@ Fields read (units): StellarMass (1e10 Msun/h, converted to Msun as SAGE26 conve
 hubble_h), SfrDisk and SfrBulge (Msun/yr; the rate is their sum).
 
 Differences from SAGE26: the sample comes from one random.Random(2222) per figure, not from SAGE26's
-script-wide stream (seeded once), so the drawn subset differs when the candidates exceed DILUTE.
-Because SAGE26 indexes the full arrays (StellarMass[w2]) with positions drawn from range(len(w2)),
-above DILUTE candidates it draws arbitrary galaxies, zero-mass ones included (mapped to -99 and left
-out); a run with fewer candidates than DILUTE (the mini-Millennium run, for example) is not sampled.
+script-wide stream (seeded once), so the drawn subset differs when the candidates exceed DILUTE. The
+figure keeps SAGE26's indexing: SAGE26 indexes the full arrays (StellarMass[w2]) with positions
+drawn from range(len(w2)), so above DILUTE candidates it draws arbitrary galaxies, zero-mass ones
+included (mapped to -99 and left out); a run with fewer candidates than DILUTE (the mini-Millennium
+run, for example) is not sampled.
 """
 
 import random

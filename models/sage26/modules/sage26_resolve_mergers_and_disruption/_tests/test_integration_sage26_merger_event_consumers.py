@@ -345,8 +345,7 @@ def test_starburst_consumer_receives_merger_events():
         stellar_delta > 5.0
     ), "satellite_mergers starburst consumer should form additional stars in merger remnants"
     # The burst net-consumes a few M_sun/h of cold gas.
-    # SAGE parity: the merger quasar wind fires before the starburst and ejects some cold gas
-    # first.
+    # SAGE parity: the merger quasar wind fires before the starburst and ejects some cold gas first.
     assert (
         cold_gas_delta < -3.0
     ), "satellite_mergers starburst consumer should net-consume cold gas in merger remnants"
