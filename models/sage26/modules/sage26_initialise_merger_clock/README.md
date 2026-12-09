@@ -8,7 +8,7 @@ The transitions follow SAGE26's `join_galaxies_of_progenitors`:
 
 - Every row, whatever its previous or new Type (an orphan and a row that becomes an orphan included): the sixty SFR history elements (`shared/sage_sfr_history.h`) are zeroed, before any other write. This is the histories' only reset after creation, so no row carries the last snapshot's star formation into a merger.
 - Type 0 or 1 that becomes a Type 0: `MergTime = 999.9`.
-- Type 0 that becomes a Type 1: `infallStellarMass = StellarMass` and `TimeOfInfall` = the snapshot number, as a float.
+- Type 0 that becomes a Type 1: `infallStellarMass = StellarMass` and `TimeOfInfall` = the snapshot number, as a float; the core writes the other infall values, `infallMvir`, `infallVvir` and `infallVmax`.
 - Type 0, or Type 1 with `MergTime > 999`, that becomes a Type 1: `MergTime` is estimated (below).
 - Type 0, or Type 1 with `MergTime > 999`, that becomes a Type 2: `MergTime = 0` and `infallStellarMass` is recorded; `TimeOfInfall` is kept.
 - Type 1 with `MergTime <= 999` keeps its clock and infall values; a Type 2 keeps its clock and infall values; a galaxy the core created this snapshot (`PreviousType` -1) keeps its creation clock 999.9.

@@ -1,9 +1,9 @@
 #!/usr/bin/env python
 
 """
-SAGE Specific Star Formation Rate Plot
+Mimic Specific Star Formation Rate Plot
 
-This module generates a specific star formation rate plot from SAGE galaxy data.
+This module generates a specific star formation rate plot from Mimic galaxy data.
 """
 
 from random import seed
@@ -45,7 +45,7 @@ def plot(
         galaxies: Galaxy data as a numpy recarray
         volume: Simulation volume in (Mpc/h)^3
         metadata: Dictionary with additional metadata
-        params: Dictionary with SAGE parameters
+        params: Dictionary with Mimic parameters
         output_dir: Output directory for the plot
         output_format: File format for the output
         dilute: Maximum number of points to plot (for clarity)

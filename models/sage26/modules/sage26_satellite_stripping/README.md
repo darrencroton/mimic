@@ -4,14 +4,16 @@ Strips excess gas from Type 1 satellites and transfers it to the FoF central, fo
 
 ## Physics
 
-Every live Type 1 satellite is called, whatever its gas. Each substep it gives `-(HaloBaryonFraction * Mvir - baryons) / N` of gas to the central when that is positive, where `HaloBaryonFraction` is the satellite's own (from `sage26_reionization`, used even when zero) and `baryons` is the sum of its stars, cold, hot, CGM, ejected, black-hole and ICS mass. The stripped gas is capped at the source reservoir and carries metals at the source's metallicity.
+Every live Type 1 satellite is called, whatever its gas. Each substep it gives `-(HaloBaryonFraction * Mvir - baryons) / N` of gas to the central when that is positive, where `HaloBaryonFraction` is the satellite's own (from `sage26_reionization`, used even when zero) and `baryons` is the sum of its stars, cold, hot, CGM, ejected, black-hole and ICS mass. A satellite's CGM is zero when the CGM recipe is off; with it on, a satellite keeps its CGM (`sage26_prepare_infall_budget`), so the term counts. The stripped gas is capped at the source reservoir and carries metals at the source's metallicity.
 
 With `CGMrecipeOn 1` the source is the satellite's CGM if the satellite is in `Regime` 0 and its hot gas otherwise, and the destination is the central's CGM if the FoF central is in `Regime` 0 and its hot gas otherwise, chosen independently. Classification moves no gas, so a satellite whose regime changed can be stripped from an empty reservoir while its gas sits in the other. With `CGMrecipeOn 0` both are the hot gas.
 
 Two SAGE26 behaviours are kept deliberately (`SAGE parity:` in the source):
 
-- **Asymmetric metal transfer.** The satellite is debited the metals of the uncapped gas, capped at its own metals, while the central is credited the capped gas times the original metallicity; when the gas cap engages with metals above gas, metals are not conserved.
-- **Substep-dependent stripped fraction.** The excess is recomputed and divided by the substep count every substep, so one snapshot interval strips `1 - (1 - 1/N)^N` of the initial excess rather than a fixed fraction.
+- **Asymmetric metal transfer**, on whichever pairs are selected. The satellite is debited the metals of the uncapped gas, capped at its own metals, while the central is credited the capped gas times the original metallicity; when the gas cap engages with metals above gas (the metallicity capped at 1), the two differ and metals are not conserved.
+- **Substep-dependent stripped fraction.** The excess is recomputed and divided by the substep count every substep, not a fixed budget partitioned once as in `sage26_apply_infall`, so one snapshot interval strips `1 - (1 - 1/N)^N` of the initial excess rather than a fixed fraction: all of it at `N = 1`, converging to about 63% (`1 - 1/e`) as `N` grows. SAGE26's own comment says the per-snapshot fraction does not depend on `N`; this recurrence is what its code implements.
+
+Because the FoF central is normally processed earlier in the galaxy loop, it has already cooled before its satellites strip, so the stripped gas reaches the central's selected reservoir (its hot gas, or its CGM with `CGMrecipeOn 1` and the central's `Regime` 0) and cools on the next substep, not the current one.
 
 ## Processing Contract
 

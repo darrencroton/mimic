@@ -11,7 +11,7 @@ Before any reservoir changes, the module samples the disk history in the substep
 - The ejected mass, capped at that reservoir's gas after reheating, moves from it to the central's `EjectedGas` at the reservoir's metallicity, with the metals capped separately; the reservoir not selected is untouched.
 - `SupernovaOutflowRate` accumulates the reheated mass, which `sage26_finalize_cooling_heating` turns into a rate; `StarFormationRate` accumulates `NewStellarMass / dT`, a snapshot-averaged diagnostic.
 
-Both commits run on every substep a galaxy takes the ordinary chain, also when no stars formed.
+Both commits run on every substep a galaxy takes the ordinary chain, also when no stars formed: a zero event still runs their clamps and caps, which can move a negative or -0.0 metal reservoir. A feedback-free-burst row (`FFBRegime` 1, which occurs only with `EnhancedStarFormationOn` 1) is sampled and committed by `sage26_ffb_star_formation` instead.
 
 ## Processing Contract
 

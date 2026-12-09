@@ -1,12 +1,12 @@
 #!/usr/bin/env python
 
 """
-SAGE26 Feedback-Free-Burst Fraction Plot (cut down from paper figure 23c)
+SAGE26 Feedback-Free-Burst Fraction Plot (cut down from figure 8 of SAGE26's paper2_plots.py)
 
-Follows SAGE26's paper figure 23c (`plot_23c_ffb_fraction_bk25`): the fraction of resolved
-galaxies that are in the feedback-free-burst regime against redshift, drawn as one step per
-written snapshot in the plotting coordinate log10(1 + z), with SAGE26's x axes (bottom ticks at
-z = 0, 1, 2, 3, 5, 7, 10, 15; a twin top axis in log10(1 + z)) and a log y axis.
+Follows figure 8 of SAGE26's paper2_plots.py, listed in its header as `plot_23c_ffb_fraction_bk25`:
+the fraction of resolved galaxies that are in the feedback-free-burst regime against redshift, drawn
+as one step per written snapshot in the plotting coordinate log10(1 + z), with SAGE26's x axes
+(bottom ticks at z = 0, 1, 2, 3, 5, 7, 10, 15; a twin top axis in log10(1 + z)) and a log y axis.
 
 Requires: FFBRegime, Len
 

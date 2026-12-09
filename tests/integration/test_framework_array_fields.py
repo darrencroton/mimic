@@ -4,12 +4,12 @@ Array fields in the test framework's comparators and checks: how compare_halos_c
 (tests/framework/comparison.py), validate_range and find_nonfinite
 (tests/framework/data_loader.py) and record_dtype_of (tests/framework/plot_checks.py) judge a
 field with a second dimension, such as a per-snapshot property of width N (the simulation's
-snapshot count), beside the scalar and three-component vector fields they already judged.
+snapshot count), beside the scalar and three-component vector fields.
 
 "Width" is a field's second dimension. A field of width 3 is a vector, by width alone; any other
 width is an array, judged element by element. Each rule has a known-good and a known-bad case.
-The scalar and vector report is pinned to a literal captured from the comparator as it was
-before array fields were handled, on the input ``rule2_halos()`` builds.
+The scalar and vector report is pinned to a literal, the report compare_halos_comprehensive gives
+on the input ``rule2_halos()`` builds.
 
 Synthetic structured arrays only; needs no dataset, build or run.
 Run with: python3 tests/integration/test_framework_array_fields.py
@@ -202,7 +202,7 @@ def test_an_array_of_another_dtype_keeps_the_whole_field_report():
 
 
 # --------------------------------------------------------------------------------------
-# Rule 2: scalar and width-3 fields are reported exactly as before
+# Rule 2: scalar and width-3 fields are reported as the pinned literal states
 # --------------------------------------------------------------------------------------
 def rule2_halos():
     """The fixed (test, baseline) input whose report is pinned in RULE2_REPORT.
@@ -258,7 +258,7 @@ def rule2_halos():
 
 
 #: compare_halos_comprehensive(*rule2_halos(), "test", "baseline", rtol=1e-3, warn_rtol=1e-6,
-#: atol=1e-12) as reported before array fields were handled, colour codes stripped.
+#: atol=1e-12), colour codes stripped.
 RULE2_REPORT = (
     "\n"
     "Comparing 12 halos across all 5 properties...\n"
@@ -312,8 +312,8 @@ RULE2_REPORT = (
 )
 
 
-def test_scalar_and_vector_fields_report_exactly_as_before():
-    """The scalar and width-3 report equals the literal captured before array fields."""
+def test_scalar_and_vector_fields_report_matches_the_pinned_literal():
+    """The scalar and width-3 report equals the pinned literal RULE2_REPORT."""
     test, baseline = rule2_halos()
     passed, report = compare_halos_comprehensive(
         test, baseline, "test", "baseline", rtol=1e-3, warn_rtol=1e-6, atol=1e-12
@@ -586,7 +586,7 @@ if __name__ == "__main__":
                 test_a_float_element_within_rtol_but_beyond_warn_rtol_warns,
                 test_a_changed_integer_element_fails_exactly_ranked_by_gap,
                 test_an_array_of_another_dtype_keeps_the_whole_field_report,
-                test_scalar_and_vector_fields_report_exactly_as_before,
+                test_scalar_and_vector_fields_report_matches_the_pinned_literal,
                 test_a_shape_mismatch_fails_naming_both_shapes_in_either_order,
                 test_validate_range_counts_and_names_array_elements,
                 test_validate_range_keeps_the_vector_magnitude_and_the_scalar_row,

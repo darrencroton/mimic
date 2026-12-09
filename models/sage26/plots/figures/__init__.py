@@ -226,7 +226,8 @@ EVOLUTION_PLOTS = [
     "central_satellite_fraction",
     "central_satellite_fraction_massive_quiescent",
     "quenched_central_satellite_counts",
-    # SAGE26's paper figure 23c cut down to the snapshots a run writes (no MBK25 run)
+    # Figure 8 of SAGE26's paper2_plots.py (plot_23c_ffb_fraction_bk25), cut down to the snapshots a
+    # run writes (no MBK25 run)
     "ffb_fraction_cut_down",
 ]
 

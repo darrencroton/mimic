@@ -9,8 +9,8 @@
 # searched (true to vary it; false to hold it at the run file's value) and reason.
 #
 # Second-package check: this file exists so the bench's chain can run on a second package with a
-# small design; no range here is claimed as a calibration choice, and no result is quoted. The
-# rules that made it:
+# small design; no range here is claimed as a calibration choice, and no result is quoted. Its
+# entries follow these rules:
 #
 # * Every continuous parameter whose domain in README.md's parameter table is an interval has an
 #   entry. A setting whose domain is a single value (H2RadialRMaxFactor, 5.0; H2RadialNBins, 25)

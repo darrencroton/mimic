@@ -156,17 +156,14 @@ int sage26_calculate_supernova_feedback_process(struct ModuleContext *ctx, struc
 
   struct GalaxyData *gal = halo->galaxy;
 
-  /* SAGE parity: SAGE26 hands an FFBRegime 1 row to starformation_ffb before
-   * compute_sn_feedback, so this module writes nothing on that row (no MassLoading, no transport
-   * field); sage26_ffb_star_formation runs its own FFB feedback. FFBRegime is 1 only with
-   * EnhancedStarFormationOn 1. */
+  /* SAGE parity: an FFBRegime 1 row goes to starformation_ffb before compute_sn_feedback, so
+   * this module writes nothing on it */
   if (gal->FFBRegime == 1) {
     return 0;
   }
 
-  /* SAGE parity: the budgets read the forming galaxy's own Vvir, a float in SAGE26, also for
-   * satellites and orphans; the reheated gas still goes to the FoF central's hot gas, in the
-   * apply step */
+  /* SAGE parity: the budgets read the forming galaxy's own float Vvir, satellites and orphans
+   * included */
   const float vvir = (float)halo->Vvir;
   double stars = gal->NewStellarMass;
 

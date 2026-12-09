@@ -107,23 +107,23 @@ mimic_sage_estimate_merging_time(const struct Halo *satellite, const struct Halo
 
   const double sat_virial_mass = satellite->Mvir;
   // SAGE parity: double + widened float + widened float, left to right
-  const double SatelliteMass =
+  const double satellite_mass =
       sat_virial_mass + satellite->galaxy->StellarMass + satellite->galaxy->ColdGas;
-  const double SatelliteRadius = virial_radius_for_mass(mother->Mvir, redshift);
+  const double satellite_radius = virial_radius_for_mass(mother->Mvir, redshift);
 
   t->values_absent = 0;
   t->sat_virial_mass = sat_virial_mass;
   t->coulomb = coulomb;
-  t->satellite_mass = SatelliteMass;
-  t->satellite_radius = SatelliteRadius;
+  t->satellite_mass = satellite_mass;
+  t->satellite_radius = satellite_radius;
 
   double mergtime;
-  if (SatelliteMass > 0.0 && coulomb > 0.0 && satellite->Len >= MIMIC_SAGE_MIN_NUM_PART_SAT_HALO) {
+  if (satellite_mass > 0.0 && coulomb > 0.0 && satellite->Len >= MIMIC_SAGE_MIN_NUM_PART_SAT_HALO) {
     // SAGE parity: the mother's virial velocity is formed inside the guarded branch, and
     // the clock is one expression in SAGE26's operand order
-    const double mother_virial_velocity = virial_velocity_for(mother->Mvir, SatelliteRadius);
-    mergtime = merger_time_factor * 1.17 * SatelliteRadius * SatelliteRadius *
-               mother_virial_velocity / (coulomb * G * SatelliteMass);
+    const double mother_virial_velocity = virial_velocity_for(mother->Mvir, satellite_radius);
+    mergtime = merger_time_factor * 1.17 * satellite_radius * satellite_radius *
+               mother_virial_velocity / (coulomb * G * satellite_mass);
     t->guard_passed = 1;
     t->mother_virial_velocity_absent = 0;
     t->mother_virial_velocity = mother_virial_velocity;

@@ -15,7 +15,7 @@ Test cases:
   - test_parameters_configurable: HaloBaryonFraction scales with GlobalBaryonFraction
 
 Author: Mimic Development Team
-Date: 2025-12-17 (Refactored)
+Date: 2025-12-17
 """
 
 import math

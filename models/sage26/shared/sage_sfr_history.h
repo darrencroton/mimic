@@ -289,10 +289,10 @@ static inline void mimic_sage_average_sfr_histories(struct GalaxyData *gal,
   if (gal == NULL) {
     return;
   }
-  float tmp_SfrDisk = 0.0;
-  float tmp_SfrBulge = 0.0;
-  float tmp_SfrDiskZ = 0.0;
-  float tmp_SfrBulgeZ = 0.0;
+  float tmp_sfr_disk = 0.0;
+  float tmp_sfr_bulge = 0.0;
+  float tmp_sfr_disk_z = 0.0;
+  float tmp_sfr_bulge_z = 0.0;
   int disk_bins_skipped = 0;
   int bulge_bins_skipped = 0;
 
@@ -308,28 +308,28 @@ static inline void mimic_sage_average_sfr_histories(struct GalaxyData *gal,
     const float bulge_metals =
         *mimic_sage_sfr_history(gal, MIMIC_SFR_HISTORY_BULGE_COLD_GAS_METALS, step);
 
-    tmp_SfrDisk += sfr_disk * unit_mass_in_g / unit_time_in_s * MIMIC_SAGE_SEC_PER_YEAR /
-                   MIMIC_SAGE_SOLAR_MASS / sfr_norm;
-    tmp_SfrBulge += sfr_bulge * unit_mass_in_g / unit_time_in_s * MIMIC_SAGE_SEC_PER_YEAR /
+    tmp_sfr_disk += sfr_disk * unit_mass_in_g / unit_time_in_s * MIMIC_SAGE_SEC_PER_YEAR /
                     MIMIC_SAGE_SOLAR_MASS / sfr_norm;
+    tmp_sfr_bulge += sfr_bulge * unit_mass_in_g / unit_time_in_s * MIMIC_SAGE_SEC_PER_YEAR /
+                     MIMIC_SAGE_SOLAR_MASS / sfr_norm;
 
     if (disk_gas > 0.0) {
-      tmp_SfrDiskZ += disk_metals / disk_gas / met_norm;
+      tmp_sfr_disk_z += disk_metals / disk_gas / met_norm;
     } else {
       disk_bins_skipped++;
     }
 
     if (bulge_gas > 0.0) {
-      tmp_SfrBulgeZ += bulge_metals / bulge_gas / met_norm;
+      tmp_sfr_bulge_z += bulge_metals / bulge_gas / met_norm;
     } else {
       bulge_bins_skipped++;
     }
   }
 
-  gal->SfrDisk = tmp_SfrDisk;
-  gal->SfrBulge = tmp_SfrBulge;
-  gal->SfrDiskZ = tmp_SfrDiskZ;
-  gal->SfrBulgeZ = tmp_SfrBulgeZ;
+  gal->SfrDisk = tmp_sfr_disk;
+  gal->SfrBulge = tmp_sfr_bulge;
+  gal->SfrDiskZ = tmp_sfr_disk_z;
+  gal->SfrBulgeZ = tmp_sfr_bulge_z;
 
   if (locals != NULL) {
     locals->sfr_rate_divisor = sfr_norm;
@@ -361,11 +361,8 @@ enum MimicSageHistoryComponent {
  * where SAGE26 skips a write outside [0, ABSOLUTEMAXSNAPS) silently; the run's start-up guard
  * refuses a snapshot list longer than the length, so it never fires on a run that starts.
  *
- * SAGE parity: the arithmetic is SAGE26's as its -O2 build computes it. The mass bin is one
- * multiply-add, fma(1 - RecycleFraction, stars, bin), rounded to float. The metal bin's product
- * metallicity * (1 - RecycleFraction) * stars is fused with locked_dust there, then added to the
- * bin in a separate, second rounding; locked_dust is +0 without DustySAGEMode 2 (which the package
- * does not support), so the package writes that fma with a +0 addend, then the add.
+ * SAGE parity: the mass bin is one fma rounded to float; the metal bin's fma (a +0 addend) is
+ * added in a second rounding
  *
  * @param gal               The galaxy forming the stars (SAGE26's p or merger_centralgal)
  * @param component         MIMIC_SAGE_HISTORY_DISK (disk and feedback-free-burst star

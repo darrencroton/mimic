@@ -247,11 +247,7 @@ int test_orphan_hot_gas_retained(void) {
   TEST_ASSERT(run_process(halos, 2) == 0, "Process should succeed");
 
   /* ===== VALIDATE ===== */
-  /* SAGE parity: hot gas is NOT consolidated. The central keeps only its own
-   * hot gas, and the Type 2 orphan retains its hot gas (it cools it itself
-   * until it merges). SAGE26 infall_recipe consolidates satellites' ejected
-   * gas, ICS and, with CGMrecipeOn 0 (as here), CGM and adds the group's CGM to the central's
-   * hot gas; both CGM reservoirs are zero here. */
+  /* SAGE parity: hot gas is not consolidated; the orphan keeps its hot gas */
   TEST_ASSERT_DOUBLE_EQUAL(halos[0].galaxy->HotGas, 5.0, 0.01,
                            "Central keeps only its own hot gas");
   TEST_ASSERT_DOUBLE_EQUAL(halos[0].galaxy->MetalsHotGas, 0.1, 0.01,

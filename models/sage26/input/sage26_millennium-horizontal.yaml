@@ -92,7 +92,7 @@ modules:
 
   parameters:
     # Reionisation
-    ReionizationOn: 1                   # Reionization (1 only; to switch it off, remove sage26_reionization and its keys)
+    ReionizationOn: 1                   # Reionization (1 only; to switch it off, remove sage26_reionization with ReionizationOn, Reionization_z0 and Reionization_zr)
     GlobalBaryonFraction: 0.17          # Cosmic baryon fraction (Planck 2018)
     Reionization_z0: 8.0                # Redshift at which the filtering mass peaks
     Reionization_zr: 7.0                # Redshift at which reionization completes

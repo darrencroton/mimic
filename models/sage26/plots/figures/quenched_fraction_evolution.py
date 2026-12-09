@@ -23,7 +23,8 @@ draws it, so it is not computed here.
 
 Differences from SAGE26: none beyond drawing the figure from the snapshots the run writes, where
 SAGE26 reads all 64, so a bin may hold a single snapshot, and the one-sigma band then has zero
-width.
+width. The satellite curve keeps SAGE26's Type 1 selection, although the same script counts
+"orphans (Type 2) are satellites too" with `types >= 1` in its counts figures.
 """
 
 import warnings
@@ -146,10 +147,8 @@ def plot(snapshots, params, output_dir="plots", output_format=".png", verbose=Fa
                 with np.errstate(divide="ignore", invalid="ignore"):
                     quenched = is_quenched(sfr_total[w], stellar_mass[w])
                 gtype = galtype[w]
-                # SAGE parity: SAGE26 takes centrals as `gtype == 0` and satellites as
-                # `gtype == 1`, so orphans (Type 2) are in neither curve,
-                # whereas the same script counts "orphans (Type 2) are satellites too" with `types
-                # >= 1` in its counts figures. Mirrored as written.
+                # SAGE parity: centrals are `gtype == 0` and satellites `gtype == 1`, so orphans
+                # (Type 2) are in neither curve.
                 central_snapshots.append(
                     quenched_fraction_in_bins(masses, quenched, gtype == 0, mass_bins)
                 )

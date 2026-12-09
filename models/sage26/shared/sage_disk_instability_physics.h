@@ -122,17 +122,15 @@ static inline double mimic_sage_check_disk_instability_with_sizes(
         locals->metallicity = metallicity;
       }
 
-      /* SAGE parity: the moved stars take their share of the disk's per-snapshot histories,
-       * the fraction unstable_stars over the float disk mass StellarMass - BulgeMass, taken
-       * before BulgeMass grows; a disk mass not above zero moves nothing */
+      /* SAGE parity: the moved stars take their share of the disk histories, unstable_stars over
+       * the float disk mass before BulgeMass grows */
       const double disk_stars = gal->StellarMass - gal->BulgeMass;
       if (disk_stars > 0.0) {
         mimic_sage_move_disk_histories_to_bulge(gal, unstable_stars / disk_stars);
       }
 
-      /* SAGE parity: no cap on the transfer and no clamp of the bulge to the stellar
-       * totals, so BulgeMass can end one float rounding above StellarMass, as in SAGE26;
-       * the metals update is one fma, as SAGE26 evaluates it */
+      /* SAGE parity: no cap on the transfer and no clamp of the bulge, so BulgeMass can end one
+       * float rounding above StellarMass */
       gal->BulgeMass += unstable_stars;
       gal->InstabilityBulgeMass += unstable_stars;
       gal->MetalsBulgeMass = (float)fma(metallicity, unstable_stars, (double)gal->MetalsBulgeMass);

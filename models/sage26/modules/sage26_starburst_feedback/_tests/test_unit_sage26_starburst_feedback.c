@@ -71,8 +71,7 @@
  *     branch with the host's values
  *   - test_fire_burst_snapshot_refused: a snapshot being evolved to of -1 or the table size is
  *     refused through a burst, naming it and the table size, and the burst writes nothing; with
- *     FIREmodeOn 0 the same snapshot is a fatal per-snapshot history column (rewritten: it
- *     asserted a FIREmodeOn 0 burst there succeeds, which the history write now refuses)
+ *     FIREmodeOn 0 the same snapshot is a fatal per-snapshot history column
  *   - test_burst_writes_bulge_history_bins: a burst writes SFHMassBulge and MHMetalsBulge of the
  *     bursting galaxy at the snapshot being evolved to (not its stored SnapNum), with SAGE26's
  *     values, after the commit; no disk bin and no other column changes

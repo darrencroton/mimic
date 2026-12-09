@@ -32,7 +32,7 @@ snapshot s - 1. Where a halo's first progenitor lies more than one snapshot back
 1,444,004 haloes with a first progenitor in the mini-Millennium trees, 1.8 percent, all two
 snapshots back), the stars of that step all fall in its last bin, so that bin's rate is overstated.
 
-Differences from SAGE26: none to follow, SAGE26 v1.0.1's plotting scripts draw no history array.
+Differences from SAGE26: none; the figure has no SAGE26 counterpart.
 """
 
 import numpy as np

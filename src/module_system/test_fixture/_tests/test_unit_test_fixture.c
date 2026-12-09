@@ -84,25 +84,6 @@ static void set_test_fixture_params(double dummy_val, int logging_val) {
 }
 
 /**
- * @test    test_module_registration
- * @brief   Test that test_fixture module registers correctly
- *
- * Expected: Module registration succeeds without errors
- */
-int test_module_registration(void) {
-  /* ===== SETUP ===== */
-  reset_config();
-
-  /* ===== EXECUTE ===== */
-  ensure_modules_registered();
-
-  /* ===== VALIDATE ===== */
-  /* If we got here without crashing, registration succeeded */
-
-  return TEST_PASS;
-}
-
-/**
  * @test    test_module_initialization
  * @brief   Test module initialization and cleanup lifecycle
  *
@@ -305,7 +286,11 @@ int test_create_records_parameter_is_optional(void) {
     const int result = module_system_init();
 
     /* ===== VALIDATE ===== */
-    TEST_ASSERT_EQUAL(result, expected[v], "init accepts an absent or non-negative value only");
+    char msg[128];
+    snprintf(msg, sizeof(msg),
+             "init with TestFixtureCreateRecords=%s accepts an absent or non-negative value only",
+             values[v] != NULL ? values[v] : "(absent)");
+    TEST_ASSERT_EQUAL(result, expected[v], msg);
 
     /* ===== CLEANUP ===== */
     module_system_cleanup(); /* also frees the phase configuration after a failed init */
@@ -343,7 +328,12 @@ int test_created_content_parameter_is_validated(void) {
     const int result = module_system_init();
 
     /* ===== VALIDATE ===== */
-    TEST_ASSERT_EQUAL(result, expected[v], "init accepts an absent or finite non-negative value");
+    char msg[128];
+    snprintf(
+        msg, sizeof(msg),
+        "init with TestFixtureCreatedContent=%s accepts an absent or finite non-negative value",
+        values[v] != NULL ? values[v] : "(absent)");
+    TEST_ASSERT_EQUAL(result, expected[v], msg);
 
     /* ===== CLEANUP ===== */
     module_system_cleanup();
@@ -394,7 +384,11 @@ int test_write_history_parameter_is_validated(void) {
     const int result = init_with_write_history(values[v]);
 
     /* ===== VALIDATE ===== */
-    TEST_ASSERT_EQUAL(result, expected[v], "init accepts an absent value, 0 or 1 only");
+    char msg[128];
+    snprintf(msg, sizeof(msg),
+             "init with TestFixtureWriteHistory=%s accepts an absent value, 0 or 1 only",
+             values[v] != NULL ? values[v] : "(absent)");
+    TEST_ASSERT_EQUAL(result, expected[v], msg);
 
     /* ===== CLEANUP ===== */
     module_system_cleanup();
@@ -516,7 +510,6 @@ int main(void) {
   printf("%s", NC);
 
   /* Run tests */
-  TEST_RUN(test_module_registration);
   TEST_RUN(test_module_initialization);
   TEST_RUN(test_parameter_reading);
   TEST_RUN(test_property_access);

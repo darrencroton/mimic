@@ -14,7 +14,7 @@ with the vertical run file's values (models/sage26/input/sage26_mini-millennium.
 CGMrecipeOn, set to 0 because no CGM module is configured, so infall, cooling and feedback take the
 classic hot-gas routing. Runs use Mimic's fixed scheme at 10 substeps per interval, the value of
 SubSteps in the vertical run file, whose dynamic scheme they do not use, and write snapshots
-63 and 16 (the FFB snapshot S).
+63 and 16 (the FFB snapshot).
 
 Minimal pipeline (Off, On; EnhancedStarFormationOn 1 for On), in the run file's
 order:
@@ -100,7 +100,7 @@ BG = "process_by_galaxy"
 
 # The substeps per interval of Mimic's fixed scheme (the value of SubSteps in the vertical run
 # file, whose dynamic scheme these runs do not use) and the snapshots written, with their binary
-# output files on mini-millennium's committed test trees (16 is the FFB snapshot S, z = 7.272)
+# output files on mini-millennium's committed test trees (16 is the FFB snapshot, z = 7.272)
 SUBSTEPS = 10
 FFB_SNAPSHOT = 16
 OUTPUT_FILES = {63: "model_z0.000_0", FFB_SNAPSHOT: "model_z7.272_0"}

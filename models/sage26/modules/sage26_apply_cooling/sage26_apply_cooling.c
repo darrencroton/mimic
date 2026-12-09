@@ -81,9 +81,8 @@ int sage26_apply_cooling_process(struct ModuleContext *ctx, struct Halo *halos, 
 
   struct Halo *halo = &halos[0];
 
-  // SAGE parity: cooling is applied for every non-merged galaxy, Type 2 orphans
-  // included, before the merger pass. CoolingGas is 0 for a galaxy the budget module found
-  // could not cool.
+  // SAGE parity: every non-merged galaxy cools, Type 2 orphans included, before the merger
+  // pass
   if (halo->galaxy == NULL) {
     return 0;
   }
@@ -106,17 +105,14 @@ int sage26_apply_cooling_process(struct ModuleContext *ctx, struct Halo *halos, 
   const double coolingGas = galaxy->CoolingGas;
   const int path = galaxy->CoolingReturnPath;
 
-  // SAGE parity: the lambda <= 0 and rho_rcool <= 0 early returns skip the tail,
-  // leaving Cooling and CoolingRate as they were; an outer-guard failure reaches
-  // it with zero mass and writes CoolingRate 0. With CGMrecipeOn 1 the budget carries
-  // path -1, so the tail runs in sage26_regime_aware_cooling instead.
+  // SAGE parity: the lambda <= 0 and rho_rcool <= 0 early returns skip the tail, leaving
+  // Cooling and CoolingRate as they were
   if (path == SAGE_COOLING_PATH_TAIL || path == SAGE_COOLING_PATH_OUTER_GUARD) {
     cooling_recipe_tail(galaxy, (float)halo->Vvir, dt_obj, coolingGas, ctx->params);
   }
 
-  // SAGE parity: cool_gas_onto_galaxy applies for any coolingGas > 0.0. It is the
-  // CGMrecipeOn 0 transfer; with CGMrecipeOn 1 the budget carries zero mass, so nothing moves
-  // here and sage26_regime_aware_cooling applies the CGM and hot masses
+  // SAGE parity: cool_gas_onto_galaxy (the CGMrecipeOn 0 transfer) applies for any
+  // coolingGas > 0.0
   mimic_sage_cool_gas_onto_galaxy(galaxy, coolingGas);
 
   return 0;

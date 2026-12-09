@@ -27,7 +27,7 @@ Test cases:
 Reference: Croton et al. (2006, 2016) - SAGE model
 
 Author: Mimic Development Team
-Date: 2025-12-18 (Refactored for comprehensive physics validation)
+Date: 2025-12-18
 """
 
 import sys

@@ -22,7 +22,7 @@ This implements SAGE26's `add_infall_to_hot`, called each substep with `Infallin
 
 ## Properties
 
-- Reads: `Type`, `InfallingGas`, `HotGas`, `MetalsHotGas`, `EjectedGas`, `MetalsEjectedGas`, `CGMgas`, `MetalsCGMgas`, `Regime` (`CGMrecipeOn 1`)
+- Reads: `Type`, `InfallingGas`, `HotGas`, `MetalsHotGas`, `EjectedGas`, `MetalsEjectedGas`, `CGMgas`, `MetalsCGMgas`, `Regime` (`CGMrecipeOn 1`); `Mvir` in log messages only
 - Writes: `HotGas` and `MetalsHotGas`, or (`CGMrecipeOn 1`, `Regime` 0) `CGMgas` and `MetalsCGMgas`; `EjectedGas`, `MetalsEjectedGas`
 
 ## Parameters

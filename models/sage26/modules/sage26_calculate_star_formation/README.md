@@ -8,8 +8,9 @@ Both laws use the star-forming radius `reff = StarFormingDiskFactor * DiskScaleR
 
 - `SFprescription 0`: `strdot = SfrEfficiency * (ColdGas - cold_crit) / tdyn` above the critical mass `cold_crit = 0.19 * Vvir * reff`, and zero below it.
 - `SFprescription 1`: the molecular gas `H2gas` of an exponential disk integrated over radius (`shared/sage_h2_physics.h`), capped at `0.74 * ColdGas`, the hydrogen mass; `strdot = SfrEfficiency * H2gas / tdyn` with no critical-mass threshold. A non-positive `Vvir` or disk radius writes `H2gas` 0.
-- H I: `H1gas = max(0.74 * ColdGas - H2gas, 0) * (1 - f_ion)`, where `f_ion` is the ionised fraction of an exponential gas disk beyond the radius at which its surface density falls to 0.5 Msun/pc^2 (`shared/sage_hi_physics.h`).
+- H I: `H1gas = max(0.74 * ColdGas - H2gas, 0) * (1 - f_ion)`, where `f_ion` is the ionised fraction of an exponential gas disk beyond the radius at which its surface density falls to 0.5 Msun/pc^2 (`shared/sage_hi_physics.h`). It is formed on every ordinary (non-FFB) call, from the cold gas before this substep's star formation and the `H2gas` at that point (inherited under `SFprescription 0`, the BR06 value under `SFprescription 1`); under `SFprescription 0` it is not resynchronised after the depletion, so it can exceed the hydrogen left after star formation and feedback.
 - `NewStellarMass = strdot * dt`, floored at zero.
+- A feedback-free-burst row (`FFBRegime` 1, which occurs only with `EnhancedStarFormationOn` 1) gets no star formation, no H I block and no `NewStellarMass` here.
 
 ## Processing Contract
 

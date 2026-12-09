@@ -232,7 +232,21 @@ static inline void mimic_sage_starburst_locals_reset(struct MimicSageStarburstLo
   locals->recheck_bh_caps.h1_cap_binds = -1;
   mimic_sage_burst_fire_record_reset(&locals->fire);
   mimic_sage_burst_fire_record_reset(&locals->recheck_fire);
+  locals->feedback.reheated_mass_clamped = NAN;
+  locals->feedback.ejected_mass_capped = NAN;
+  locals->feedback.metallicity_selected = NAN;
+  locals->feedback.metals_to_eject = NAN;
+  locals->feedback.metals_to_eject_capped = NAN;
+  locals->feedback.selected_gas_at_cap = NAN;
+  locals->feedback.selected_metals_at_cap = NAN;
   locals->feedback.reservoir_cgm = -1;
+  locals->feedback.reheat_clamp_binds = -1;
+  locals->feedback.ejected_cap_binds = -1;
+  locals->feedback.metals_cap_binds = -1;
+  locals->feedback.hydrogen_caps.tracks_h2 = -1;
+  locals->feedback.hydrogen_caps.max_h = NAN;
+  locals->feedback.hydrogen_caps.h2_cap_binds = -1;
+  locals->feedback.hydrogen_caps.h1_cap_binds = -1;
   locals->yield_reservoir_cgm = -1;
   mimic_sage_quasar_wind_locals_reset(&locals->recheck_wind);
   locals->recheck_feedback_reservoir_cgm = -1;
@@ -400,10 +414,8 @@ static inline int mimic_apply_collisional_starburst(
                                         p->sf_prescription,
                                         locals != NULL ? &locals->sf_caps : NULL);
 
-  /* SAGE parity: the per-snapshot BULGE histories of the bursting galaxy take the burst's stars,
-   * after the commit and before BulgeMass grows, with the metallicity from before the commit, in
-   * the bin of the snapshot being evolved to; every caller (a merger, a disk instability's gas
-   * branch and the post-merger recheck) reaches it here */
+  /* SAGE parity: the bursting galaxy's bulge histories take the burst's stars after the commit,
+   * with the pre-commit metallicity, in the bin of the snapshot being evolved to */
   (void)mimic_sage_record_history_stars(gal, MIMIC_SAGE_HISTORY_BULGE, ctx->snapshot_number, stars,
                                         metallicity_sf, p->recycle_fraction);
 
@@ -431,10 +443,8 @@ static inline int mimic_apply_collisional_starburst(
                                   p->sf_prescription, p->cgm_recipe_on,
                                   locals != NULL ? &locals->feedback : NULL);
 
-  /* SAGE parity: after the feedback, a prescription that tracks H2 caps H2gas at
-   * ColdGas * 0.74 and overwrites H1gas with the atomic remainder (one fma, as SAGE26 evaluates
-   * it), with no ionisation correction; a negative H1gas is floored at zero. SFprescription 0
-   * skips it. */
+  /* SAGE parity: after the feedback, an H2-tracking prescription caps H2gas at ColdGas * 0.74 and
+   * sets H1gas to the remainder with no ionisation correction */
   struct MimicSageBurstHydrogenRefreshLocals hydrogen_refresh = {0, NAN, NAN, -1, -1};
   hydrogen_refresh.tracks_h2 = mimic_sage_sf_prescription_tracks_h2(p->sf_prescription);
   if (hydrogen_refresh.tracks_h2) {
@@ -454,11 +464,8 @@ static inline int mimic_apply_collisional_starburst(
     }
   }
 
-  /* SAGE parity: the post-minor-merger disk-instability check runs inside the burst, before
-   * its metal yield, only for a merger burst whose ratio is strictly below ThreshMajorMerger (a
-   * ratio equal to the threshold is a minor merger with no recheck). Its gas branch grows the
-   * black hole and bursts the unstable fraction in mode 1 from the host's current
-   * DiskScaleRadius. There is no FFBRegime test: an FFB host is rechecked as any other. */
+  /* SAGE parity: the post-minor-merger instability check runs inside the burst, before its yield,
+   * only for a ratio strictly below ThreshMajorMerger, with no FFBRegime test */
   const int instability_recheck_ran =
       p->disk_instability_on && mode == 0 && mass_ratio < p->threshold_major_merger;
   /* The recheck growth's hydrogen-cap locals, for tests only (no effect on the state): the cap
@@ -506,10 +513,8 @@ static inline int mimic_apply_collisional_starburst(
     }
   }
 
-  /* SAGE parity: the burst's yield (instantaneous recycling, SNII only): a minor burst whose
-   * host keeps more than 1e-8 of cold gas retains (1 - FracZleaveDiskVal) of it (one fma, as
-   * SAGE26 evaluates it) and the rest escapes; otherwise all of it escapes. The escaping metals
-   * go to the FoF central's CGM metals with CGMrecipeOn 1 and its Regime 0, its hot otherwise. */
+  /* SAGE parity: a minor burst whose host keeps more than 1e-8 cold gas retains
+   * (1 - FracZleaveDiskVal) of the yield; otherwise all of it escapes */
   double frac_z_leave_disk_val = NAN;
   double yield_metals_to_hot;
   const int yield_minor_branch =
