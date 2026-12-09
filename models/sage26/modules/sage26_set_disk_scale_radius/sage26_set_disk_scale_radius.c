@@ -6,7 +6,7 @@
  * spin parameter, and its float store into DiskScaleRadius, followed at once by the central's
  * bulge radius synchronisation, get_bulge_radius (shared/sage_bulge_size_physics.h): with
  * BulgeSizeOn 0 it zeroes the three bulge radii, with BulgeSizeOn 3 it recombines them from the
- * two bulge channels. Computed for the FOF central (Type 0) only.
+ * two bulge channels.
  *
  * SAGE parity: recomputed for the FoF central only; a Type 1 keeps the radius it last had as a
  * central
