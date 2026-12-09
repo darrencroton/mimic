@@ -109,6 +109,33 @@ def test_a_float_element_beyond_tolerance_fails_with_its_row_and_column():
     assert "❌ Property 'History' mismatches (showing worst 2 of 2" in text, text
 
 
+def test_an_array_float_element_inside_atol_passes_and_fails_without_it():
+    """The absolute floor applies to array elements: 1e-13 against 0 passes only at atol=1e-12."""
+    base = _history()
+    base[2, 40] = 0.0
+    test = base.copy()
+    test[2, 40] = 1e-13
+    halos1 = _record(History=(np.float64, test))
+    halos2 = _record(History=(np.float64, base))
+    passed, report = compare_halos_comprehensive(
+        halos1, halos2, "test", "baseline", rtol=1e-3, atol=1e-12
+    )
+    assert passed, _plain(report)
+    assert _halo_lines(report) == [], _plain(report)
+
+    passed, report = compare_halos_comprehensive(
+        halos1, halos2, "test", "baseline", rtol=1e-3, atol=0.0
+    )
+    text = _plain(report)
+    assert not passed, text
+    # Against a zero baseline rel_diff is |test| itself
+    assert _halo_lines(report) == [
+        "Halo 2 [40]: test=1.000000e-13, baseline=0.000000e+00 (rel_diff=1.00e-13)"
+    ], text
+    # 1 of 256 elements: 0.390625%
+    assert "  Summary: 1 element mismatches across 256 total elements (0.39%)" in text, text
+
+
 def test_a_float_element_within_rtol_but_beyond_warn_rtol_warns():
     """An element inside rtol but outside warn_rtol passes with a pooled warning."""
     base = _history()
@@ -523,16 +550,30 @@ def test_an_unresolvable_count_raises_naming_the_property():
 
 
 def test_an_unknown_type_raises_key_error_naming_it():
-    """A type string the table does not know raises KeyError naming it."""
+    """A type string the table does not know raises KeyError naming it.
+
+    Also when a per-snapshot property declared before it has no count and no simulation to
+    count from: the unknown type is reported, not the unresolvable count.
+    """
+    cases = {
+        "unknown type alone": [("Odd", "int_per_snapshot")],
+        "after an unresolvable per-snapshot property": [
+            ("SfrHistory", "float_per_snapshot"),
+            ("Odd", "int_per_snapshot"),
+        ],
+    }
     with tempfile.TemporaryDirectory() as tmp:
-        files = [_galaxy_properties(tmp, [("Odd", "int_per_snapshot")])]
-        for count in (None, 64):
-            try:
-                record_dtype_of(files, snapshot_count=count)
-            except KeyError as exc:
-                assert exc.args == ("int_per_snapshot",), exc
-            else:
-                raise AssertionError(f"count {count}: no KeyError")
+        for case, entries in cases.items():
+            files = [_galaxy_properties(tmp, entries)]
+            for count in (None, 64):
+                try:
+                    record_dtype_of(files, snapshot_count=count)
+                except KeyError as exc:
+                    assert exc.args == ("int_per_snapshot",), f"{case}, count {count}: {exc!r}"
+                except ValueError as exc:
+                    raise AssertionError(f"{case}, count {count}: ValueError {exc}") from exc
+                else:
+                    raise AssertionError(f"{case}, count {count}: no KeyError")
 
 
 if __name__ == "__main__":
@@ -541,6 +582,7 @@ if __name__ == "__main__":
             [
                 test_equal_width_64_float_and_integer_arrays_pass,
                 test_a_float_element_beyond_tolerance_fails_with_its_row_and_column,
+                test_an_array_float_element_inside_atol_passes_and_fails_without_it,
                 test_a_float_element_within_rtol_but_beyond_warn_rtol_warns,
                 test_a_changed_integer_element_fails_exactly_ranked_by_gap,
                 test_an_array_of_another_dtype_keeps_the_whole_field_report,

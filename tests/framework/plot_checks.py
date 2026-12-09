@@ -127,9 +127,11 @@ def record_dtype_of(property_files, snapshot_count=None):
             message names the property and the reason.
     """
     declared = output_property_declarations(property_files)
+    # Every type is looked up before any count is resolved, so an unknown one always raises KeyError
+    bases = {name: _DTYPES[ptype] for name, ptype in declared.items()}
     fields = []
     for name, ptype in declared.items():
-        base = _DTYPES[ptype]
+        base = bases[name]
         if ptype not in _PER_SNAPSHOT_TYPES:
             fields.append((name, base))
             continue
