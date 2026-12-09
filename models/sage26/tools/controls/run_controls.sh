@@ -28,12 +28,10 @@ INSTRUMENT=$(dirname "$HERE")
 COMPARATOR=$INSTRUMENT/compare_sage26.py
 PY=./mimic_venv/bin/python
 T1_REFERENCE=${T1_REFERENCE:-}
-# The digest of the reference the reference-derived controls (G1 to B10c) were built for,
-# repeated here because this is shell; the Python generators read the comparator's
-# T1_REFERENCE_SHA256 from compare_sage26.py itself. This is still the SAGE26 11b1ae8
-# reference's digest, not the comparator's v1.0.1 T1_REFERENCE_SHA256, until the
-# reference-derived controls are rebuilt for the v1.0.1 reference.
-T1_SHA256=19977093c0497339b954cb4fc0417ff249fde0de794319c224a8b9ea9e001d18
+# The digest of the reference the reference-derived controls (G1 to B10c) are built for,
+# the SAGE26 v1.0.1 (d71022d) reference: the comparator's T1_REFERENCE_SHA256, repeated
+# here because this is shell; the Python generators read it from compare_sage26.py itself.
+T1_SHA256=b1d96f4518a42846e2b26331482fd8cd447678a174a37915b54aec8f6a0a728b
 OUT_BASE=${CONTROLS_OUT_BASE:-output/instrument-controls}
 
 CONTROLS="S0 S0e S1a S1b S1c S1d S1e S1f S1g S2a S2b S3a S3b S3c S4a S4b S5a S5b S5c S6

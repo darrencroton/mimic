@@ -1,12 +1,16 @@
 #!/usr/bin/env python3
 """Known-good control G1: the T1 reference rewritten in Mimic's layout.
 
-Reads T1's eight snapshots from the SAGE26 reference and writes them as a Mimic-layout
-candidate using ``field_map.yaml``: each mapped dataset goes to its Mimic property with
-the map's Mimic storage type, divided by the map's factor (the factor inverted), and
-``Pos``, ``Vel`` and ``Spin`` become 3-element float32 arrays. The candidate holds only
-the mapped properties, and only T1's eight snapshots (as a Mimic mini-Millennium run
-does: it writes ``Snap016`` ... ``Snap063``).
+Reads T1's eight snapshots from the SAGE26 v1.0.1 reference and writes them as a
+Mimic-layout candidate using ``field_map.yaml`` (88 entries): each mapped dataset goes to
+its Mimic property with the map's Mimic storage type, divided by the map's factor (the
+factor inverted); ``Pos``, ``Vel`` and ``Spin`` become 3-element float32 arrays, and each
+of the four history arrays (``shape: history``, (n, L) in the reference) becomes a
+float32 compound member of shape (L,). L is the length of the reference's
+``Header/snapshot_redshifts``, and must equal ``control_lib.HISTORY_LENGTH`` (64), the
+member length ``control_lib.mimic_dtype`` writes. The candidate holds only the mapped
+properties, and only T1's eight snapshots (as a Mimic mini-Millennium run does: it writes
+``Snap016`` ... ``Snap063``).
 
 Rows go to 8 partition files in the documented shuffled order of
 ``control_lib.partition_rows``: per snapshot N, the rows are permuted with
@@ -54,15 +58,27 @@ def load_pairing(comparator):
                 e["component"],
                 e["mimic_type"],
                 e["factor"],
+                shape=e["shape"],
             )
         )
     return mappings, uncompared
 
 
 def read_reference(path, snapshots):
-    """``{snap: {dataset: array}}`` for the requested snapshots, in native byte order."""
+    """``{snap: {dataset: array}}`` for the requested snapshots, in native byte order.
+
+    Stops unless the reference's L (the length of ``Header/snapshot_redshifts``) is
+    ``control_lib.HISTORY_LENGTH``, the length of the history members the copy is written
+    with.
+    """
     out = {}
     with h5py.File(path, "r") as f:
+        length = f["Header/snapshot_redshifts"].shape[0]
+        if length != cl.HISTORY_LENGTH:
+            raise AssertionError(
+                "the reference's L is %d; the copy writes history members of length %d"
+                % (length, cl.HISTORY_LENGTH)
+            )
         for snap in snapshots:
             group = f["Snap_%d" % snap]
             data = {}
@@ -74,7 +90,11 @@ def read_reference(path, snapshots):
 
 
 def to_mimic(ref, mappings):
-    """The Mimic-layout table holding one snapshot's reference values, in row order."""
+    """The Mimic-layout table holding one snapshot's reference values, in row order.
+
+    A history array's (n, L) dataset fills its (L,) member row by row, column k into
+    element k.
+    """
     n = ref["SnapNum"].shape[0]
     cand = np.zeros(n, dtype=cl.mimic_dtype(mappings))
     for mp in mappings:
@@ -113,8 +133,11 @@ def snapshot_list(fixture, snapshots=cl.T1_SNAPSHOTS):
 
 
 def g1_facts(fixture, mappings, own, snapshots):
-    """G1's facts: sizes, bit-identity, factors other than 1, uncompared summaries."""
-    sizes, bits, other = [], [], []
+    """G1's facts: sizes, bit-identity, factors other than 1, uncompared summaries.
+
+    A history array's facts are over its elements: n x L of them, every one bit-identical.
+    """
+    sizes, bits, histories, other = [], [], [], []
     for s in snapshots:
         n = int(fixture[s][0]["SnapNum"].shape[0])
         t = ["snapshot_tables", "snap=%d" % s]
@@ -122,20 +145,31 @@ def g1_facts(fixture, mappings, own, snapshots):
             sizes.append({"path": t + [key], "equals": n})
         for mp in mappings:
             p = t + ["properties", mp.ds]
-            if mp.factor == 1.0:
+            if mp.history:
+                elements = int(fixture[s][0][mp.ds].size)
+                for key in ("elements", "within_tolerance", "bit_identical"):
+                    histories.append({"path": p + [key], "equals": elements})
+                histories.append({"path": p + ["galaxies_within_tolerance"], "equals": n})
+            elif mp.factor == 1.0:
                 key = "exact_equal" if mp.kind == "int" else "bit_identical"
                 bits.append({"path": p + [key], "equals": n})
             else:
                 other.append({"path": p + ["within_tolerance"], "equals": n})
                 b = own["tables"][str(s)]["properties"][mp.ds]["bit_identical"]
                 other.append({"path": p + ["bit_identical"], "equals": b})
-    n_factor1 = sum(1 for mp in mappings if mp.factor == 1.0)
+    n_factor1 = sum(1 for mp in mappings if mp.factor == 1.0 and not mp.history)
+    n_history = sum(1 for mp in mappings if mp.history)
     groups = [
         {"label": "M = N_ref = N_cand at every snapshot", "items": sizes},
         {
             "label": "every factor-1 mapping 100%% bit-identical (%d mappings x %d snapshots)"
             % (n_factor1, len(snapshots)),
             "items": bits,
+        },
+        {
+            "label": "every history array 100%% bit-identical over its n x L elements, every "
+            "galaxy's whole array within (%d arrays x %d snapshots)" % (n_history, len(snapshots)),
+            "items": histories,
         },
     ]
     notes = []

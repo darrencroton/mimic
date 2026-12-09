@@ -4,9 +4,14 @@
 Each control starts from ``to_mimic_layout.load`` (the T1 reference's eight snapshots
 in Mimic's layout, rows in reference row order), alters the candidate side only, and is
 written with the same documented partition shuffle as G1. "The first n galaxies" always
-means by row order of the reference's ``Snap_<N>`` group. Each count the plan states
-(7307, 62, 359, 4093, 3348, 2000) is recomputed from the reference and checked against
-the plan's literal before anything is written.
+means by row order of the reference's ``Snap_<N>`` group. Every count read from the
+reference is recomputed from it and checked by ``require`` against its literal, the value
+the SAGE26 v1.0.1 T1 reference gives (the instrument README's Controls table), before
+anything is written: the perturbed counts 7306 (B1), 62 (B2), 359 (B3), 4093 (B4) and
+3348 (G2); N_ref 37203 at 37 and the pairs within there, 33110 (B4) and 33855 (G2); M =
+3905 at 16 (B7); 34611 zero-``HotGas`` galaxies at 63 (B10a to B10c), and B10c's M_sig
+3918 and 34529 pairs within; N_ref 35882 at 32 (B9's message). B10c's 2000 is chosen,
+not read, and is checked only against the zero-``HotGas`` galaxies available.
 
 Pass-or-fail controls carry the control's own expected tables (``control_lib.evaluate``)
 and the facts their criterion names; error controls carry the message fragment that
@@ -29,8 +34,9 @@ def ceil_fraction(n, percent_times_10):
 
 
 def require(value, literal, what):
+    """``value``, after checking that it equals the stated ``literal``."""
     if value != literal:
-        raise AssertionError("%s is %r, the plan states %r" % (what, value, literal))
+        raise AssertionError("%s is %r, the stated value is %r" % (what, value, literal))
     return value
 
 
@@ -68,7 +74,7 @@ def nonzero_rows(ref, ds):
 
 def b1(fx):
     ref, cand, _ = fx[63]
-    n = require(ceil_fraction(ref["SnapNum"].size, 200), 7307, "20% of Snap_63, rounded up")
+    n = require(ceil_fraction(ref["SnapNum"].size, 200), 7306, "20% of Snap_63, rounded up")
     rows = nonzero_rows(ref, "StellarMass")[:n]
     scale_float32(cand, "StellarMass", rows, 1 + 1e-5)
     within = ref["SnapNum"].size - n
@@ -200,7 +206,7 @@ B10_FAIL = ("fail", ["Snap 63: float:HotGas:over_M_sig"])
 
 def b10a(fx):
     ref, cand, _ = fx[63]
-    zero = require(int((ref["HotGas"] == 0).sum()), 34452, "zero HotGas references at 63")
+    zero = require(int((ref["HotGas"] == 0).sum()), 34611, "zero HotGas references at 63")
     cand["HotGas"] = 0.0
     n_ref = ref["SnapNum"].size
     return (
@@ -212,7 +218,7 @@ def b10a(fx):
 
 def b10b(fx):
     ref, cand, _ = fx[63]
-    zero = require(int((ref["HotGas"] == 0).sum()), 34452, "zero HotGas references at 63")
+    zero = require(int((ref["HotGas"] == 0).sum()), 34611, "zero HotGas references at 63")
     cand["HotGas"] = np.float32(5e-11)
     n_ref = ref["SnapNum"].size
     return (
@@ -228,11 +234,12 @@ def b10c(fx):
     rows = np.nonzero(ref["HotGas"] == 0)[0][:2000]
     require(rows.size, 2000, "zero-reference HotGas galaxies at 63")
     cand["HotGas"][rows] = np.float32(1e-3)
-    sig = require(n_ref - 34452 + 2000, 4082, "M_sig at 63")
+    zero = require(int((ref["HotGas"] == 0).sum()), 34611, "zero HotGas references at 63")
+    sig = require(n_ref - zero + 2000, 3918, "M_sig at 63")
     return (
         "HotGas set to 1e-3 in the first 2000 galaxies whose reference HotGas is zero, at 63",
         B10_FAIL,
-        _b10_facts(require(n_ref - 2000, 34534, "within at 63"), sig, sig - 2000, n_ref),
+        _b10_facts(require(n_ref - 2000, 34529, "within at 63"), sig, sig - 2000, n_ref),
     )
 
 
@@ -309,6 +316,8 @@ def build_errors(out, comparator, reference, base):
     tables = {s: base[s][1] for s in cl.T1_SNAPSHOTS}
     mixed = dict(tables)
     mixed[37] = tables[32]
+    # Every one of snapshot 32's rows carries SnapNum 32, not 37.
+    n32 = require(base[32][0]["SnapNum"].size, 35882, "N_ref at 32")
     controls = (
         (
             "B5",
@@ -343,7 +352,7 @@ def build_errors(out, comparator, reference, base):
             "the candidate's Snap037 group holding snapshot 32's rows",
             mixed,
             {},
-            "Snap 37: 35882 rows carry another SnapNum (snapshot mix-up)",
+            "Snap 37: %d rows carry another SnapNum (snapshot mix-up)" % n32,
         ),
     )
     for name, description, data, options, fragment in controls:
