@@ -64,9 +64,9 @@ value when the column has fewer than :data:`MIN_COLUMN_PAIRS` pairs; then the jo
 ``bin_coverage`` clause are judged; with no ``u_SubSteps`` input the bins are not applied
 (:data:`BINS_NOT_APPLIED`). The point estimates are judged as declared; a passing clause is
 *marginal* when its interval crosses its threshold, and a passing verdict with a marginal clause is
-marginal too. With
-no masked column emulated, or none with real data, the verdict fails on the ``group`` clauses
-alone. A fit with no criterion is not judged (the verdict is None).
+marginal too. With no masked column emulated, or none with real data, the verdict fails on the
+``group`` clauses alone (and, when it is judged in bins, the ``bin_group`` and ``bin_coverage``
+clauses). A fit with no criterion is not judged (the verdict is None).
 
 The record is ``<store>/emulators/<id>/validation/<fit identity>/<SET>.json`` (the full
 fit-definition identity), replaced atomically by a validation of the same set under the same fit. A
@@ -531,7 +531,8 @@ def judge(
             the bin's position. Empty when the validation is not judged in bins.
 
     Returns:
-        The verdict; with no pair in ``measures``, only the ``group`` clauses.
+        The verdict; with no pair in ``measures``, only the ``group`` clauses, then the bin
+        clauses of ``bins``.
     """
     clauses: list[dict[str, Any]] = []
     bounds = [("sharpness", block.sharpness_max, operator.le)]

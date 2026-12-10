@@ -436,6 +436,20 @@ class TestSubstepsBins(FitCase):
         self.assertEqual(without.identity_document["definition"]["validation"], CRITERION)
         self.assertNotEqual(fit.identity, without.identity)
 
+    def test_known_bad_an_integer_exactly_on_a_bin_edge(self):
+        """Over [1, 4], 2 lies at exactly ``u = 0.5`` (log 2 / log 4), the lower edge of bin 2 of
+        4, so bin 1, [0.25, 0.5), holds no integer and 4 bins are refused; 2 bins load."""
+        spec_raw = substeps_spec_raw({"range": [1, 4], "scale": "log"})
+        block = {**CRITERION, "substeps_bins": 4}
+        message = self.refused(
+            {**good_fit(), "validation": block}, "validation.substeps_bins", spec_raw
+        )
+        self.assertIn("bin 1 ", message)
+        block = {**CRITERION, "substeps_bins": 2}
+        self.assertEqual(
+            self.fit(spec_raw, {**good_fit(), "validation": block}).validation.substeps_bins, 2
+        )
+
     def test_known_good_a_spec_without_a_range_accepts_the_key(self):
         """A fixed ``SubSteps`` and none at all (the template's held): 16 bins load too, to be not
         applied."""

@@ -791,6 +791,21 @@ class TestSubstepsBins(unittest.TestCase):
         self.assertEqual(whole.status, "pass")
         self.assertTrue(all(g.coverage.value > 0.88 for g in measures(arrays).groups))
 
+    def test_a_bin_coverage_interval_crossing_its_threshold_is_marginal(self):
+        """At ``coverage_min`` 0.935 the whole set's coverage intervals (over 4000 and 2000 pairs)
+        lie above it, but alpha's in bin 2 and beta's in bin 3 (each near 0.95, over 1000 and 500
+        pairs) cross it: the verdict passes, marginal on those two clauses alone, and the text
+        names their bins."""
+        block = dataclasses.replace(self.block, coverage_min=0.935)
+        bins = binned(self.arrays, self.units, 4)
+        verdict = judge(measures(self.arrays), block, ["alpha", "beta"], RUNS, bins)
+        self.assertEqual((verdict.status, verdict.marginal), ("pass", True))
+        marginal = [
+            (c["clause"], c["group"], c.get("bin")) for c in verdict.clauses if c["marginal"]
+        ]
+        self.assertEqual(marginal, [("bin_coverage", "alpha", 2), ("bin_coverage", "beta", 3)])
+        self.assertIn("marginal: bin_coverage alpha bin 2, bin_coverage beta bin 3", verdict.text())
+
     def test_a_bin_below_its_floor_of_pairs_or_runs_fails_its_group_clause(self):
         """Bin 1 of 3 holds runs 949 to 998 (50 runs): alpha's 200 pairs from 50 runs pass,
         beta's 100 pairs fail; bin 2 holds run 999 alone (fewer than 200 pairs). Then one group
