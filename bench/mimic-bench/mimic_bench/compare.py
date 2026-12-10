@@ -33,10 +33,11 @@ definition the code does not show:
   That null under-covers the support of a sparse table and is then anti-conservative, so a pair is
   judged only when each side's count averages at least :data:`MIN_CELL_MEAN` a cell over the cells
   either side occupies (:func:`dense_enough`); "above the null" is a count of the judged pairs.
-* Paired volume, only for regions of one sample size and seed that search the same parameters (the
-  same Sobol points): with ``b`` and ``c`` the points non-implausible only in A and only in B and
-  ``m = b + c``, the Clopper-Pearson interval of ``c / m`` mapped by ``(2 p - 1) m / n`` is a
-  nominal 95% binomial interval of the volume difference that covers the sampling only.
+* Paired volume, only for regions of one sample size and seed with the same coordinates on both
+  sides (the pairing's ``same``, so the same Sobol points): with ``b`` and ``c`` the points
+  non-implausible only in A and only in B and ``m = b + c``, the Clopper-Pearson interval of
+  ``c / m`` mapped by ``(2 p - 1) m / n`` is a nominal 95% binomial interval of the volume
+  difference that covers the sampling only.
 * Wasserstein-1 distance ``mean |q_A(p) - q_B(p)|`` over ``p = (k + 0.5) / QUANTILE_POINTS`` of the
   pooled unit-coordinate draws, beside each side's split-half distance (first against second half
   of the stored steps), its noise reference. That reference understates the noise of a chain that
@@ -229,7 +230,7 @@ def pair_parameters(
                 )
             if name in seen:
                 raise CompareError(
-                    f"{correspondence['file']}: {name!r} appears twice among the {side}s"
+                    f"{correspondence['file']}: {name!r} appears twice among the `{side}` entries"
                 )
             seen.add(name)
     named = {side: {entry[side] for entry in declared} for side in (A, B)}
