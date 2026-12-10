@@ -65,7 +65,7 @@ Required files: `simulation_info.yaml` (paths, cosmology, units, chunking defaul
 
 Commands, profiles and what each route's evidence covers: `convert/mimic-convert/README.md`.
 
-**The a_list contract**: one scale factor per line, earliest→latest (increasing a, decreasing z); the line count defines snapshot indices 0..N-1; the last line is normally a=1.0 (z=0). All redshift and timestep math derives from this file — ordering is critical.
+**The a_list contract**: one scale factor per line, earliest→latest (increasing a, decreasing z); the line count defines snapshot indices 0..N-1; the last line is normally a=1.0 (z=0). All redshift and timestep math derives from this file — ordering is critical. Its entry count (counted as `read_snap_list()` counts) is also the length of a per-snapshot array property in a build that declares one (`MIMIC_SNAPSHOT_ARRAY_LENGTH`, fixed when code is generated), so editing the list changes the generated galaxy record and a run whose own `input.snapshot_list_file` has more entries is refused at start-up.
 
 ## 2. The micro-Uchuu triplet — the cross-format validation asset
 

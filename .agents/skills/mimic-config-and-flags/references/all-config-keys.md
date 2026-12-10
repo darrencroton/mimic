@@ -1,6 +1,6 @@
 # All Configuration Keys — Verified Catalog
 
-Exhaustive per-key reference for Mimic's YAML configuration, transcribed from `src/core/read_parameter_file.c` (1437 lines) on 2026-07-04. If this file and the code disagree, the code wins. Line numbers drift; use the grep commands in the SKILL.md Provenance section to relocate.
+Exhaustive per-key reference for Mimic's YAML configuration, transcribed from `src/core/read_parameter_file.c` (1437 lines) on 2026-07-04. If this file and the code disagree, the code wins. The repeated-key refusal and the `MinDynamicSubsteps` attribute below were added on 2026-12-10 and checked against the code when added; the rest is as transcribed. Line numbers drift; use the grep commands in the SKILL.md Provenance section to relocate.
 
 ## How parsing works (load order and precedence)
 
@@ -12,6 +12,8 @@ Exhaustive per-key reference for Mimic's YAML configuration, transcribed from `s
 4. `validate_and_postprocess()` enforces required keys, model/simulation-vs-binary match, reader/processing-order compatibility, then reads the snapshot list and expands `output.snapshot_list`.
 
 **Unknown-key rejection** (`reject_unknown_keys`): each fixed-schema section is checked against its `valid_keys[]` whitelist; violation is `FATAL_ERROR("Unknown key '%s.%s'", section_name, key)` — e.g. `Unknown key 'output.snapshotlist'`. **TRAP: there is NO whitelist at the top level.** An unknown top-level key — including case typos like `substeps:` instead of `SubSteps:`, or a whole misnamed section — is silently ignored. Only keys INSIDE recognized sections are typo-safe.
+
+**Repeated keys** (`refuse_repeated_keys()`, called by `yaml_file_open()` as each YAML file loads, so for the run file and for the simulation config): a key that appears twice in one mapping, at any depth and at the top level, is `FATAL_ERROR` before any value is read, naming the key, the mapping's path and the file: `<parameter file|simulation config file> '<file>': key '<key>' appears more than once in mapping '<path>' (Mimic would read the first and the Python tools the last)` (`... at the top level` for a top-level key). Two scalar keys are equal when they are equal as C strings.
 
 All numeric scalars use strict parsers (`get_strict_int_value`, `get_strict_int64_value`, `get_strict_double_value`): trailing junk, overflow, or non-finite values are fatal with the field name in the message.
 
@@ -43,7 +45,7 @@ All numeric scalars use strict parsers (`get_strict_int_value`, `get_strict_int6
 | `tree_type` | string | Required. Resolved at parse time against **two** registries: `vertical_reader_lookup()` (`src/io/vertical/registry.c`) first, then `horizontal_reader_lookup()` (`src/io/horizontal/registry.c`). The name sets are disjoint, so the order fixes only which registry answers first. Unknown → FATAL naming both registries and reminding that HDF5 types need an HDF5-enabled build. Exactly one of `MimicConfig.vertical_reader` / `MimicConfig.horizontal_reader` is left non-NULL; `TreeExtension` is set only for vertical readers. Registered names: forest-ordered `lhalo_binary`, `lhalo_hdf5`, `consistent_trees_ascii`, `consistent_trees_hdf5`; horizontal `horizontal_hdf5` |
 | `processing_order` | string | Case-insensitive `vertical` (default) or `horizontal`; anything else fatal. Validated against the resolved reader's own declared `processing_order`, whichever registry answered it, so a mismatched reader/order pair is a config error. A correctly paired `horizontal` configuration passes configuration validation (including the three horizontal-only rejections below the table) and reaches the live horizontal driver, `run_horizontal_driver()` (`src/core/horizontal_driver.c`), which calls the reader's `open_run` before processing anything, so the dataset is fully validated and a bad file aborts naming the file, object, and value |
 | `simulation_dir` | string | Required. Directory containing the tree files |
-| `snapshot_list_file` | string | Required. Path to the `.a_list` scale-factor file; line count defines `MAXSNAPS` |
+| `snapshot_list_file` | string | Required. Path to the `.a_list` scale-factor file; entry count defines `MAXSNAPS`. A build that declares a per-snapshot galaxy property (`MIMIC_SNAPSHOT_ARRAY_LENGTH`, the entry count of the compiled simulation package's list) refuses a run whose list, this key's value, has more entries; `output.snapshot_list` is unrelated to it |
 | `max_tree_depth` | int | Default 500 (seeded in `parse_cli`). Recursion guard for `build_halo_tree` |
 | `forest_distribution_scheme` | string | `uniform` (default), `linear`, `quadratic`, `exponent`, `generic_power`; unknown value fatal listing the valid five. Consistent-Trees forest→task load balancing only; other readers ignore it, and the ASCII reader always splits uniformly |
 | `exponent_forest_dist_scheme` | double | Default 0.7. Exponent for the power-law schemes |
@@ -85,7 +87,7 @@ These are not separate `input:` keys — they are additional config-time checks 
 |---|---|---|---|
 | `SubSteps` | int 1 to 100000 | 1 | Fixed scheme: substeps per snapshot interval. Dynamic scheme: substeps per dynamical time (resolution) |
 | `TimestepScheme` | string | `fixed` | Case-insensitive `fixed` or `dynamic`; unknown value fatal; non-scalar fatal |
-| `MinDynamicSubsteps` | int 1 to 100000, ≤ `MaxDynamicSubsteps` | 1 (`DEFAULT_MIN_DYNAMIC_SUBSTEPS`, `src/include/constants.h`) | Floor only; ignored by `fixed`. Not an HDF5 `RunProperties` attribute (the attribute set is held fixed for the reference-identity gate); the run's `metadata/` copy of the run file records it |
+| `MinDynamicSubsteps` | int 1 to 100000, ≤ `MaxDynamicSubsteps` | 1 (`DEFAULT_MIN_DYNAMIC_SUBSTEPS`, `src/include/constants.h`) | Floor only; ignored by `fixed`. Recorded in the master file's HDF5 `RunProperties` group as an int32 attribute beside `SubSteps` and `MaxDynamicSubsteps` (`store_run_properties()`, `src/io/output/metadata_hdf5.c`) |
 | `MaxDynamicSubsteps` | int 1 to 100000 | 200 (`DEFAULT_MAX_DYNAMIC_SUBSTEPS`, `src/include/constants.h`) | Ceiling only. `compute_dynamic_substeps` (`src/core/timestep.c`): `n = ceil(dt × SubSteps / t_dyn)` clamped to `[MinDynamicSubsteps, MaxDynamicSubsteps]`, `t_dyn = Rvir/Vvir`, evaluated per FoF group; non-finite or non-positive inputs fall back to the floor. The 100000 bound is `MAX_SUBSTEPS_PER_SNAPSHOT` |
 
 ## `modules:` section — accepted keys: `pre_timestep`, `phases`, `post_timestep`, `post_snapshot`, `rate_integration`, `parameters`

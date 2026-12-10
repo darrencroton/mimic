@@ -107,6 +107,8 @@ Use existing Mimic naming where it is already established and works well. Treat 
 
 Comments should explain intent, contracts, ownership, units, scientific assumptions, edge cases, or non-obvious implementation choices. Avoid comments that restate the next line of code.
 
+Comments, messages and metadata say what the code does, not its history: no upstream line numbers or commit hashes, and no "ported", "updated from" or "no longer" narration. An upstream licence notice stays but is not worded as an event. This governs code comments, messages, metadata, and the guides and READMEs; dated records whose job is history (the `CHANGELOG.md`, a specification's corrections log, a skill's provenance notes, the failure-archaeology skill, and `docs/dev/`) are outside it.
+
 ### C Comments
 
 - Public headers, important source files, framework APIs, and test framework utilities should use Doxygen-style `/** ... */` comments for file headers and public contracts.
@@ -118,7 +120,7 @@ Comments should explain intent, contracts, ownership, units, scientific assumpti
 
 Good comment subjects:
 
-- `SAGE parity:` notes where behavior intentionally matches legacy SAGE.
+- `SAGE parity:` notes. A parity marker marks behaviour that looks wrong, or arithmetic whose form is deliberate, and is mirrored on purpose. It states the quirk in one or two lines, once per function or file when the same note would repeat; a longer explanation belongs in the module README.
 - Unit conversions and h-convention assumptions.
 - Sentinel values, valid zeroes, and physical range assumptions.
 - Processing order requirements that are also enforced in `init()`.
@@ -205,6 +207,7 @@ Documentation should help users and developers understand the active contract, n
 - Keep developer docs focused on ownership boundaries, extension points, contracts, and validation.
 - Module READMEs should document processing contract, ordering constraints, properties, parameters, and relevant scientific notes.
 - Simulation READMEs should document data provenance, units, snapshot lists, fixtures, and maintenance notes.
+- Figures and documents never mirror an upstream code's presentation mistakes (a mislabelled axis, a title that names a selection the figure does not apply, a unit with a stray factor); only deliberate physics quirks are mirrored, each marked `SAGE parity:`.
 - Markdown prose should not be manually hard-wrapped — write full paragraphs as single long lines; editors and rendered views soft-wrap automatically.
 - Code blocks and YAML/shell examples within Markdown follow the 100-character guideline; keep them readable without horizontal scrolling.
 - Apply these rules to all `.md` files: project docs, READMEs, and skill files.
@@ -224,7 +227,7 @@ Mimic should fail early on invalid configuration, invalid metadata, impossible p
 - Use `WARNING_LOG` for unusual but recoverable conditions that users should see.
 - Use `INFO_LOG` for major lifecycle or run milestones.
 - Use `VERBOSE_LOG` for diagnostic detail that should only appear with `--verbose` or `--debug`.
-- Use I/O-specific logging macros for file format and filesystem operations.
+- Core I/O code under `src/io/` may use the I/O-specific logging macros (`IO_*_LOG` in `src/util/error.h`) for file format and filesystem operations; model packages use the general macros above.
 - Error messages should include the relevant file, module, property, parameter, mode, or path.
 - Do not weaken errors into warnings merely to get a test or run to pass.
 

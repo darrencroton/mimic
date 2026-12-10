@@ -69,6 +69,9 @@ All of these except the mid-run rows (the callback-failure row and the `module_c
 | ERROR: per-event module has no subscriptions | `process_per_event` module consumes no event any producer emits | check `events.consumes` vs generated `src/module_system/generated/event_contracts.h` |
 | ERROR: event producer constraint | Producer must be full-halo AND in the SAME phase as its consumers | check phase placement in run YAML |
 | Module init fails: missing parameter | Parameters have NO defaults; every `model_get_*`/`LOAD_PARAM_*` param must be in `modules.parameters` | add the parameter to the run YAML |
+| `modules.parameters: '<name>' is not read by any configured module (value '<value>'; misspelt, its module not configured, or read only beside another module)` | A `modules.parameters` key no configured module reads: a misspelling, an entry left from a module removed from the phases, or a key only a module that is not configured reads; the value is in the message so the line can be found | compare the key with the module's README and `module_info.yaml` `dependencies.parameters`; fix the key or the pipeline |
+| `parameter file '<file>': key '<key>' appears more than once in mapping '<mapping>' (Mimic would read the first and the Python tools the last)` (or `... at the top level`; `simulation config file` for a simulation config) | A key given twice in one mapping of the run file or simulation config, refused at load before any value is read | delete the key you do not mean (a second `parameters:` under `modules:`, a second `SubSteps`, two substep phases of one name) |
+| `Snapshot list '<path>' has <n> entries, more than the <N> elements of this build's per-snapshot galaxy properties (MIMIC_SNAPSHOT_ARRAY_LENGTH, ...)` | The build declares a per-snapshot array property (`sage26`'s history arrays) and the run's scale-factor list, `input.snapshot_list_file`, has more entries than the compiled simulation package's list; `output.snapshot_list` is not the cause | build with the `SIMULATION=` of the run file, or give the run a list of at most N entries |
 | `Module '<m>' is configured with processing mode 'process_snapshot', which is not a FoF mode ...` | `process_snapshot` placed in `pre_timestep`, `post_timestep` or a `phases:` entry; it belongs only in `modules.post_snapshot` | move the entry under `modules.post_snapshot` |
 | `Module '<m>' is configured with processing mode '<x>'; only process_snapshot is allowed in this phase` | A FoF mode (`process_full_halo`/`process_per_event`/`process_by_galaxy`) listed under `modules.post_snapshot` | change the mode to `process_snapshot` (the module must declare it in `supported_processing_modes`) or move the module to a FoF phase |
 | `modules.post_snapshot lists N module(s) (first: '<m>'), but it runs only under the horizontal driver ...` | Non-empty `post_snapshot` with a vertical `tree_type`; the vertical driver never holds a complete snapshot | use a horizontal package/run file, or remove the phase (absent, `null` and `[]` are accepted) |
@@ -144,6 +147,7 @@ See the `mimic-run-and-operate` skill for output layout and reading recipes.
 |---|---|---|
 | ImportError / ModuleNotFoundError running mimic-plot | Virtualenv not active | `source mimic_venv/bin/activate` |
 | Plot silently missing from output | Two distinct skips: missing-property skip (printed pre-call with the missing fields) vs in-plot validation skip (reason shown only with `--verbose`) | rerun with `--verbose`; read every skip reason |
+| `mimic-plot --input-format=sage-hdf5` prints `SAGE-native dataset '<name>' in <file> has width <w>, but the Mimic field '<field>' has width <N>` and exits 1 | A SAGE dataset of a per-snapshot array field has a different width from the array in the `metadata/output_schema.json` beside the SAGE output (a different snapshot list); this is a refusal, not missing data | compare the SAGE run's snapshot count with that schema's `shape` |
 | Profile axis override has no effect | Trap (e): profile uses `xlim`/`ylim` keys but `get_profile_axes` reads only `xmin`/`xmax`/`ymin`/`ymax` scalars — `xlim`/`ylim` are silently ignored | verify keys in `plot/mimic-plot/output_utils.py` `get_profile_axes` |
 
 See the `mimic-plots-and-analysis` skill for the figure contract and profile stack.
@@ -153,7 +157,7 @@ See the `mimic-plots-and-analysis` skill for the figure contract and profile sta
 | Symptom | Likely cause | First command |
 |---|---|---|
 | Scientific baseline test fails locally | Real physics change, OR stale baseline, OR precision change with un-chased local copies (trap a) | rerun with the exact failing tolerance printed; then `git log` on touched physics files |
-| Passes locally (macOS), fails in CI (Linux) or vice versa | Tolerance story: local default rtol 1e-6 / atol 1e-10; CI runs `MIMIC_BASELINE_RTOL=1e-3` because the baselines are generated on macOS and Linux libm differs by up to ~6e-4 | compare against both tolerances before declaring a regression |
+| Passes locally (macOS), fails in CI (Linux) or vice versa | Tolerance story: local default rtol 1e-6 / atol 1e-10; CI runs `MIMIC_BASELINE_RTOL=1e-3` because the baselines are generated on macOS and Linux differs by up to 8.4e-4 (apart from sage26's `tcool` and `CoolingRate`, held to 1e-2) | compare against both tolerances before declaring a regression |
 | Need a looser/tighter comparison to bisect | `MIMIC_BASELINE_RTOL` env override on the scientific tier | `MIMIC_BASELINE_RTOL=1e-3 make tests-scientific summary` |
 
 Numbers before claims: never declare "regression" or "fixed" from eyeballing plots — quote the measured per-property deltas and tolerance. See the `mimic-scientific-method` skill.
@@ -215,7 +219,7 @@ When the cause is ambiguous, run the experiment that splits the hypothesis space
 
 ## Provenance and maintenance
 
-Facts verified against the live repo on 2026-07-04. Re-verify before trusting anything volatile:
+Facts verified against the live repo on 2026-07-04, except the three startup-refusal rows added on 2026-12-10 (unread parameter, repeated key, snapshot list longer than the arrays), whose messages were checked against `src/core/module_registry.c`, `src/core/read_parameter_file.c` and `src/core/init.c` then. Re-verify before trusting anything volatile:
 
 ```bash
 grep -n "Unknown key" src/core/read_parameter_file.c        # unknown-key rejection messages

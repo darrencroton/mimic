@@ -131,7 +131,7 @@ if (module_emit_event(ctx, SAGE_RESOLVE_MERGERS_AND_DISRUPTION_EVENT_MERGER,
 
 Parameters come from `modules.parameters` in the run YAML. There are **no defaults**: a missing required parameter fails the module's `init()` before any tree is processed — this is deliberate (reproducibility over convenience). Load and validate in `init()` with the macros from `src/module_system/parameter_helpers.h`, storing into module-private statics:
 
-`LOAD_PARAM_DOUBLE`, `LOAD_PARAM_DOUBLE_INTERNAL`, `LOAD_PARAM_INT`, `LOAD_PARAM_STRING`, `VALIDATE_RANGE_EXCLUSIVE`, `VALIDATE_RANGE_INCLUSIVE`, `VALIDATE_OPTION`, `LOAD_AND_VALIDATE_RANGE_EXCLUSIVE`, `LOAD_AND_VALIDATE_RANGE_INCLUSIVE`, `LOAD_AND_VALIDATE_RANGE_INCLUSIVE_INTERNAL`, `LOAD_AND_VALIDATE_OPTION`.
+`LOAD_PARAM_DOUBLE`, `LOAD_PARAM_DOUBLE_INTERNAL`, `LOAD_PARAM_INT`, `LOAD_PARAM_STRING`, `VALIDATE_RANGE_EXCLUSIVE`, `VALIDATE_RANGE_INCLUSIVE`, `VALIDATE_OPTION`, `LOAD_AND_VALIDATE_RANGE_EXCLUSIVE`, `LOAD_AND_VALIDATE_RANGE_INCLUSIVE`, `LOAD_AND_VALIDATE_RANGE_INCLUSIVE_INTERNAL`, `LOAD_AND_VALIDATE_OPTION`. The two range macros test "not inside the range", so a NaN is refused, and their context argument may be a literal `NULL` (`tests/unit/test_parameter_helpers.c`); a parameter two modules read has one accepted range, validated the same way in each (a shared validator in the model's `shared/` header, as `sage26`'s `FeedbackEjectionEfficiency`, [0, 10], is).
 
 The `*_INTERNAL` variants convert a dimensional parameter from the units declared in `models/<model>/parameter_units.yaml` into the internal reference basis on load (see `mimic-properties`; no shipped model declares one today, and neither `hod` nor `sham` uses an `*_INTERNAL` loader: `hod` loads nine ordinary doubles plus the integer seed `HODSeed`, and `sham` loads its nine as ordinary doubles, in the units their READMEs state). Declare every parameter in `dependencies.parameters`; `make lint-parameters` fails (exit 1) on used-but-undeclared and warns (exit 2) on declared-but-unused. Validate physical ranges locally — only the module knows its constraints.
 
@@ -167,7 +167,8 @@ A record a module creates is a full struct copy of its host (through `make_orpha
 - Constants: universal physics from `src/module_system/physical_constants.h` (G, c, Z_SUN, ENERGY_SN...); model-specific science constants in `models/<model>/shared/` (e.g. `sage_constants.h`), never inline magic numbers.
 - Memory: module-owned allocations via `mymalloc_cat(size, MEM_UTILITY)` and freed in `cleanup()` — the leak checker reports what you forget.
 - Treat all `ctx` fields as read-only (`ctx->substep_dt`, `ctx->central_galaxy`, `ctx->params`, ...).
-- Style: 2-space indent, 100-column, warning-clean under `-Wall -Wextra -Wshadow -Wformat-security -Wundef`; comments explain *why*, one line; mark intentional SAGE mirroring with `// SAGE parity:`.
+- Style: 2-space indent, 100-column, warning-clean under `-Wall -Wextra -Wshadow -Wformat-security -Wundef`; comments explain *why*, one line; mark a deliberately mirrored quirk (behaviour that looks wrong) or an arithmetic form that is deliberate (a fused multiply-add, a float rounding) with `// SAGE parity:`, in one or two lines, once per function or file when the same note would repeat (the long explanation belongs in the module README); comments say what the code does, not how it came to be.
+- First-snapshot state: the core gives a galaxy created at the first snapshot of the list no preceding interval (`SnapNum < 0`, `dT` not positive), and a module that evolves a galaxy over an interval returns early for it (`mimic_object_substep_dt()` in `models/sage26/shared/time_parity.h` reports `MIMIC_OBJECT_TIME_SKIP_INITIAL`; every `sage26` module that uses it returns on that status, and `sage26_quasar_mode` does not read `MergerEventTime` when `AGNrecipe` is 0).
 - Model-local shared helpers (`models/<model>/shared/*.h`) are the home for calculations several modules need; they are model-private, not framework API.
 
 ## 10. Checklists
@@ -194,7 +195,7 @@ rc=$?; echo "exit_code=$rc"
 
 ## Provenance and maintenance
 
-Verified against the live repo 2026-07-04; processing-mode and lifecycle sections re-verified 2026-10-02; record creation added 2026-10-04. Re-verify drift-prone specifics:
+Verified against the live repo 2026-07-04; processing-mode and lifecycle sections re-verified 2026-10-02; record creation added 2026-10-04; the range-macro and parity-marker notes added 2026-12-10 and checked against `parameter_helpers.h` and `docs/STYLE-GUIDE.md` then. Re-verify drift-prone specifics:
 
 ```bash
 grep -n "^#define LOAD\|^#define VALIDATE" src/module_system/parameter_helpers.h   # macro set

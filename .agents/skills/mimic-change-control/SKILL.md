@@ -34,7 +34,7 @@ Classify by what the change touches. Run gates in the order listed; each column'
 
 | Class | Typical files | Required gates, in order |
 |---|---|---|
-| Property/parameter metadata | `src/core/core_properties.yaml`, `simulations/<s>/halo_properties.yaml`, `models/<m>/model_properties.yaml`, `models/<m>/parameter_units.yaml` | `make generate` → `make check-generated` → `make` → `make tests-integration` + `make tests-scientific` → format/style/docs sweep |
+| Property/parameter metadata | `src/core/core_properties.yaml`, `simulations/<s>/halo_properties.yaml`, `models/<m>/model_properties.yaml`, `models/<m>/parameter_units.yaml` | `make generate` → `make check-generated` → `make` → `make tests-integration` + `make tests-scientific` → format/style/docs sweep; a per-snapshot array property makes the galaxy record depend on `SIMULATION` too, so the same selectors everywhere |
 | Module metadata | `models/<m>/modules/<mod>/module_info.yaml` | `make validate-modules` → `make lint-parameters` → `make generate` → `make check-generated` → `make` → module's own tests + affected tiers |
 | Module physics (C) | `models/<m>/modules/**/*.c`, `models/<m>/shared/` | build clean (`make clean && make`) → `make validate-modules` → `make lint-parameters` → all three tiers (unit, integration, scientific) → physics baseline verdict (see non-negotiable F) |
 | Core/framework | `src/core/`, `src/io/`, `src/util/`, `src/module_system/` (never `*/generated/`) | `make clean && make` → `make check-generated` → all three tiers → baseline comparisons must pass or be deliberately regenerated with justification |
@@ -131,7 +131,7 @@ Structural work is planned under the owner's development pathway in `docs/dev/`;
 
 ## 6. What CI runs (`.github/workflows/ci.yml`)
 
-Two jobs on `ubuntu-latest`, triggered on push/PR to `main` and `develop`. This is exactly what gates you remotely.
+Three jobs on `ubuntu-latest`, triggered on push/PR to `main` and `develop`. This is exactly what gates you remotely.
 
 Job `test` (Build and Test), default selectors, steps in order:
 
@@ -144,7 +144,7 @@ Job `test` (Build and Test), default selectors, steps in order:
 7. `make tests-bench` (not part of `make tests`)
 8. `make tests-unit`
 9. `make tests-integration`
-10. `make tests-scientific` with `MIMIC_BASELINE_RTOL=1e-3` — the physics baselines are generated on macOS and Linux libm/compiler reproduces them only approximately (up to 5.5e-4 relative for sage26; up to 6.8e-4 for the sage16 baseline before its 2026-11-12 regeneration, exactly for the regenerated one in an Ubuntu 24.04 gcc 13.3 container), so CI relaxes the gate above the measured noise floor; the strict 1e-6 default still applies locally, and diffs in (1e-6, 1e-3] surface as warnings.
+10. `make tests-scientific` with `MIMIC_BASELINE_RTOL=1e-3` — the physics baselines are generated on macOS and Linux libm/compiler reproduces them only approximately (up to 8.4e-4 relative for sage26, apart from `tcool` and `CoolingRate`, which its baseline test holds to 1e-2 under the relaxed gate; the regenerated sage16 baseline reproduced exactly in an Ubuntu 24.04 gcc 13.3 container), so CI relaxes the gate above the measured noise floor; the strict 1e-6 default still applies locally, and diffs in (1e-6, 1e-3] surface as warnings.
 
 Job `horizontal-v3` (45 min timeout), needs no real dataset:
 
@@ -154,11 +154,13 @@ Job `horizontal-v3` (45 min timeout), needs no real dataset:
 4. `make tests-distributed` with `MPIRUN="mpirun --oversubscribe"`
 5. `make tests-rate` with the same `MPIRUN` (the whole rate battery)
 
+Job `sage26`: `make MODEL=sage26 SIMULATION=mini-millennium` build, `check-generated` and `validate-modules`, the three tiers, with `make tests-scientific` at `MIMIC_BASELINE_RTOL=1e-3`, where the package's baseline test holds `tcool` and `CoolingRate` to 1e-2.
+
 Notes: `make` runs `lint-parameters` automatically as pre-build validation, so CI's build step covers it. Memory-leak gating happens inside the test suites themselves (C unit tests call `check_memory_leaks()` in-process; integration tests assert against each run's captured output). If local validation followed section 1, CI holds no surprises except the Linux-vs-macOS tolerance band.
 
 ## Provenance and maintenance
 
-Verified against the live repo on 2026-07-03; §6 re-verified against `ci.yml` on 2026-10-20. Re-verify before relying on volatile specifics:
+Verified against the live repo on 2026-07-03; §6 re-verified against `ci.yml` on 2026-10-20; the note on per-snapshot arrays added on 2026-12-10 and checked against `scripts/generate_properties.py` then. Re-verify before relying on volatile specifics:
 
 ```bash
 grep -n 'DEFAULT_MODEL\|DEFAULT_SIMULATION' Makefile             # current default selectors

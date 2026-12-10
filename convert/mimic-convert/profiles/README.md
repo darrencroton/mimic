@@ -45,7 +45,7 @@ Each entry has exactly `name`, `sources`, `type`, `units`, `h_convention` and `d
 
 - `name` is the emitted output name: ASCII `[A-Za-z][A-Za-z0-9_]*`, at most 63 bytes. Duplicates fail, and so does any collision with a reserved topology, identity or core payload name.
 - `sources` is one entry for a scalar `type`, three for a `vec3_*` type. Each is `{field: <source name>}` for a stored scalar, or `{field: <source name>, component: 0|1|2}` for one element of a stored vector. Repeating the same `(field, component)` pair inside one output field fails.
-- `type` is one of `int`, `long long`, `float`, `double`, `vec3_int`, `vec3_float` — the property generator's numeric types, so anything the converter can emit is something a simulation package can declare. Integers never pass through floating point.
+- `type` is one of `int`, `long long`, `float`, `double`, `vec3_int`, `vec3_float` — the property generator's scalar and three-vector types, so anything the converter can emit is something a simulation package can declare. The generator's per-snapshot array types (`float_per_snapshot`, `double_per_snapshot`) are galaxy-property types and are not converter types. Integers never pass through floating point.
 - `h_convention` is `carried`, `free` or `none`.
 - `units` and `description` are nonempty strings.
 

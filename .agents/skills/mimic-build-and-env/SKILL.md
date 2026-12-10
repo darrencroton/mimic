@@ -90,8 +90,8 @@ make
 
 ```bash
 make                                   # defaults: MODEL=sage16 SIMULATION=mini-millennium
-make MODEL=sham SIMULATION=micro-uchuu-ascii-horizontal   # another pair; keep the SAME pair for
-                                                          # generate / validate-modules / tests / run
+# another pair; keep the SAME pair for generate / validate-modules / tests / run
+make MODEL=sham SIMULATION=micro-uchuu-ascii-horizontal
 make SIM=mini-millennium               # SIM is shorthand for SIMULATION
 make USE-HDF5=no                       # binary output only (see consequences below)
 make USE-MPI=yes                       # requires mpicc (or CC=<mpi-wrapper>)
@@ -124,7 +124,7 @@ Clean semantics:
 
 Property and module registration code is generated from YAML metadata; **never hand-edit anything under a `generated/` directory** — route changes through the YAML and the generators (see the `mimic-properties` and `mimic-modules` skills).
 
-- Plain `make` regenerates automatically: stamp files (`build/generated/property_generation.stamp`, `build/generated/module_registry.stamp`) have a `FORCE` prerequisite, so the generators run on **every** make invocation; each generator then applies its own hash gate (e.g. `build/generated/property_hash.txt`) and prints "unchanged - skipping regeneration" when nothing changed. This is why switching MODEL/SIMULATION cannot reuse a stale schema.
+- Plain `make` regenerates automatically: stamp files (`build/generated/property_generation.stamp`, `build/generated/module_registry.stamp`) have a `FORCE` prerequisite, so the generators run on **every** make invocation; each generator then applies its own hash gate (e.g. `build/generated/property_hash.txt`) and prints "unchanged - skipping regeneration" when nothing changed. This is why switching MODEL/SIMULATION cannot reuse a stale schema; with a per-snapshot array property (`sage26`'s history arrays) the length of the simulation's scale-factor list is part of the generated record, so the record depends on SIMULATION as well as MODEL and `make check-generated` reports a stale build after a `SIMULATION` change until `generate` runs for the new pair.
 - Run `make MODEL=<m> SIMULATION=<s> generate` explicitly when you want regenerated files without compiling — e.g. to inspect generated headers after a YAML edit, or to refresh `tests/generated/` for tooling. It runs `generate_properties.py`, `generate_module_registry.py`, and `generate_test_inputs.py`.
 - `make check-generated` is the drift check (CI runs it): it recomputes the input hash and compares against the `Source MD5:` header embedded in each generated file. Failure means committed generated code does not match its YAML — fix by running `make generate` with the right selectors, never by editing the generated files.
 - `make lint-parameters` runs automatically before every build (`validate-build`), so a parameter declaration/usage mismatch fails the build itself.
