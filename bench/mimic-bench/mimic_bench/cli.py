@@ -379,6 +379,7 @@ def _run_compare(args: argparse.Namespace) -> int:
         b_check=args.b_check,
         a_confirm=args.a_confirm,
         b_confirm=args.b_confirm,
+        correspondence=args.correspondence,
     )
 
 
@@ -1002,6 +1003,13 @@ def build_parser() -> argparse.ArgumentParser:
             type=Path,
             help=f"side {side.upper()}'s confirm-<h>.json (given for both sides or neither)",
         )
+    compared.add_argument(
+        "--correspondence",
+        type=Path,
+        metavar="FILE",
+        help="a YAML file pairing side A's searched parameters with side B's, each pair with its "
+        "reason; two models compare only the pairs it declares",
+    )
     compared.add_argument(
         "--out", type=Path, required=True, help="the comparison directory (must not exist)"
     )

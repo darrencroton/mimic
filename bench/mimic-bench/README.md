@@ -166,7 +166,7 @@ bench compare --spec "$SPEC" --fit "$FIT" --b-fit <second fit> \
     --a-region <region A> --b-region <region B> --out "$WORK/compare-A-B"
 ```
 
-Read the limits under [compare](#compare) before paying for side B: what is withheld depends on what the two sides share.
+Read the limits under [compare](#compare) before paying for side B: what is withheld depends on what the two sides share. Two calibrations of different models (a model and a revision of it in another package, say) compare no parameter unless a correspondence file (`--correspondence`) declares which parameters are the same quantity.
 
 **10. After a rebuild of `./mimic`.**
 
@@ -590,18 +590,28 @@ Writes up the stored outputs with no emulator fit and no Mimic run: `report.md`,
 ```text
 compare --spec S --fit F --a-region DIR --b-region DIR --out DIR [--b-spec S2] [--b-fit F2]
         [--b-store PATH] [--a-benchmark FILE --b-benchmark FILE] [--a-check FILE --b-check FILE]
-        [--a-confirm FILE --b-confirm FILE]
+        [--a-confirm FILE --b-confirm FILE] [--correspondence FILE]
 ```
 
 Sets two calibrations' stored outputs side by side and reports each difference with its noise reference, never a verdict, with no emulator fit and no Mimic run. Side A is read with `--spec`, `--fit` and the top-level store; side B with `--b-spec` and `--b-fit` (each A's when not given) and its own store: `--b-store` when given, else the top-level `--store` or `MIMIC_BENCH_STORE` when one is set, else the `store:` of B's spec. Each side is a region written by `region --posterior` and, for both sides or neither, a benchmark, a check and a confirmation.
 
 **Limits: what the two sides must share, and what is withheld.**
 
-- **Refused** unless both posteriors record the same interval levels, and, when both sides search the same parameters, unless their regions use the same pair grid.
-- **Compared**: the parameters searched on both sides with the same scale and range (posterior intervals, Wasserstein-1 distance of the draws beside each side's split-half distance, best-point shifts). A parameter searched on one side only, or with another scale or range, is listed with each side's own summary, not compared.
-- **Withheld unless both sides search the same parameters in the same order**: the projected region shapes, the paired volume and the best-point distance.
+- **Refused** unless both posteriors record the same interval levels, and, when the two sides have the same coordinates (below), unless their regions use the same pair grid; and for a correspondence file that is not as described below.
+- **Paired**: within one model (both specs name the same `model`), each parameter searched on both sides pairs with itself. Across two models a name is not trusted: only the pairs a correspondence file declares are made, so two models with no file compare no parameter, and each parameter both search is listed as `different models: no declared correspondence`. A correspondence file may also rename a pair within one model; every other name still pairs with itself, and a parameter the file names on the other side only is listed as `named by the correspondence on the other side`.
+- **Compared**: each pair whose two parameters have the same scale and range (posterior intervals, Wasserstein-1 distance of the draws beside each side's split-half distance, best-point shifts and faces), each side looked up by its own name. Intervals and draws are compared in unit coordinates, so a pair of another scale or range is listed as `scale or range differ` with both names, not compared; nothing transforms one parameter into another. Every searched parameter in no compared pair is listed with each side's own summary and the reason.
+- **Withheld unless the two sides have the same coordinates**, every searched parameter of each side in a compared pair and A's i-th paired with B's i-th: the projected region shapes, the paired volume and the best-point distance.
 - **Withheld unless the two fit definitions are of one identity** (and the score rules agree): the score, check and confirmation differences. Each side's values are still shown.
 - **Paired volumes** need regions of the same `--n` and `--seed`; otherwise the output says `unpaired` and why.
+
+**The correspondence file** is YAML: a mapping with the one key `pairs`, a non-empty list of entries, each with exactly the keys `a` (a parameter searched on side A), `b` (one searched on side B) and `reason` (why they are the same quantity), all non-empty strings; no name may appear twice among the `a`s or among the `b`s:
+
+```yaml
+pairs:
+  - {a: <A's name>, b: <B's name>, reason: <why the two are the same quantity>}
+```
+
+Each declared pair is shown in `compare.md` with its reason, and the file's path and SHA-256 are recorded in `compare.json`. The file is the only place a pairing of two models is decided: the bench does not infer one from the parameters' descriptions.
 
 A pair of parameters' region shape is judged against its null only when both sides average at least 5 points per occupied cell; "above the null" is given as k of N judged pairs. The split-half distance understates the noise of an unconverged chain, so each side's convergence and lowest effective sample size are printed beside it. It writes `compare.json` and `compare.md` under `--out`, which must not exist or lie inside either store, and it takes no store lock.
 

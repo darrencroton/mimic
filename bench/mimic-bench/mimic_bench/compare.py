@@ -5,16 +5,22 @@ Each side is a spec, a fit definition and a store (B's default to A's) and the s
 calibration, read and checked by :func:`mimic_bench.report_inputs.load_inputs`; nothing is written
 to either store and nothing is recomputed.
 
-The *compared* parameters are those searched on both sides with the same scale and declared range;
-a parameter searched on one side only, or on both with another scale or range, is listed as not
-compared. Posterior coordinates and best-point shifts are compared over those. What needs the same
-coordinates on both sides, the projected shapes, the paired volume and the best-point distances, is
-withheld unless both sides search the same parameters in the same order; the score difference, and
-the check and confirmation differences, are withheld unless the two fit definitions are of one
-identity, since scores under two fits are not on one scale. A withheld section is a string giving
-the reason in its place; a withheld number is null, its reason under its section's ``withheld``.
-Two sides are refused (:class:`CompareError`) only when their posterior levels differ, or, when
-they search the same parameters, their pair grids (:func:`check_comparable`).
+The parameters are paired once (:func:`pair_parameters`), and every section uses that pairing. A
+correspondence file (:func:`load_correspondence`) pairs each of its entries' ``a``, searched on side
+A, with its ``b``, searched on side B. When both specs name the same model, a parameter searched on
+both sides and named by no entry pairs with itself; across two models a name is not trusted, so
+only declared pairs are made. A pair is *compared* only when its two parameters share scale and
+declared range, since intervals and draws are compared in unit coordinates; every searched parameter
+in no compared pair is listed as not compared, with its reason. Each compared pair is looked up on
+each side by that side's own name. What needs the same coordinates on both sides, the projected
+shapes, the paired volume and the best-point distances, is withheld unless every searched parameter
+of each side is in a compared pair and each pair joins A's i-th searched parameter with B's i-th;
+the score difference, and the check and confirmation differences, are withheld unless the two fit
+definitions are of one identity, since scores under two fits are not on one scale. A withheld
+section is a string giving the reason in its place; a withheld number is null, its reason under its
+section's ``withheld``. Two sides are refused (:class:`CompareError`) only for a correspondence file
+that is not as described, when their posterior levels differ, or, when they have the same
+coordinates, when their pair grids differ (:func:`check_comparable`).
 
 Every difference is B minus A and every ratio B over A; a value with no meaning (a ratio of a zero
 volume, the Jaccard index of two empty sets, an aggregate over no pair) is null. The measures whose
@@ -36,7 +42,7 @@ definition the code does not show:
   of the stored steps), its noise reference. That reference understates the noise of a chain that
   has not converged, so each side's ``converged`` and lowest effective sample size are given.
 
-``compare.json`` (``format_version`` 2) holds plain values; each section names under ``from`` the
+``compare.json`` (``format_version`` 3) holds plain values; each section names under ``from`` the
 files its numbers were read from, with their SHA-256, and ``files`` lists every file read. The
 Markdown is written from the JSON's values to six significant digits, so it holds no number the JSON
 lacks.
@@ -52,12 +58,15 @@ from pathlib import Path
 from typing import Any, Callable, Collection, Iterator, Mapping, Sequence
 
 import numpy as np
+import yaml
 from mimic_bench.calibration_spec import STORE_ENV
+from mimic_bench.provenance import sha256_bytes
 from mimic_bench.region import CONFIDENCE, VOLUME_INTERVAL_SCOPE
 from mimic_bench.report_inputs import Inputs, load_inputs
+from mimic_bench.yaml_loading import CoreSchemaLoader, SpecError
 from scipy.stats import binomtest
 
-FORMAT_VERSION = 2
+FORMAT_VERSION = 3
 COMPARE_JSON = "compare.json"
 COMPARE_MD = "compare.md"
 
@@ -80,8 +89,23 @@ NOT_RECORDED = "not recorded"
 NOT_GIVEN = "not given"
 """What an output the command was not given is shown as."""
 
-NOT_SAME_PARAMETERS = "the two sides do not search the same parameters (name, scale, range, order)"
+NOT_SAME_PARAMETERS = (
+    "the two sides' searched parameters are not compared one to one in the same order"
+)
 """Why what needs the same coordinates on both sides is withheld."""
+
+ENTRY_KEYS = ("a", "b", "reason")
+"""The keys of each entry of a correspondence file's ``pairs``."""
+
+OTHER_MODELS = "different models: no declared correspondence"
+"""Why a parameter both sides search is not compared when their specs name different models and no
+correspondence entry names it."""
+
+OTHER_SIDE = "named by the correspondence on the other side"
+"""Why a parameter is not compared when the correspondence names it on the other side only."""
+
+OTHER_SCALE = "scale or range differ"
+"""Why a pair is not compared when its two parameters differ in scale or declared range."""
 
 NOT_SAME_FIT = "the fit definitions differ, so scores under them are not on one scale"
 """Why the score, check and confirmation differences are withheld."""
@@ -110,10 +134,6 @@ def _plain(value: Any) -> Any:
     return value
 
 
-def _searched(inputs: Inputs) -> list[tuple[str, str, tuple[float, ...]]]:
-    return [(p.name, p.scale, tuple(p.range)) for p in inputs.spec.parameters.searched]
-
-
 def _rows(inputs: Inputs) -> dict[str, tuple[int, Any]]:
     """Each sampled coordinate's chain column and posterior summary row, by name."""
     return {row.name: (d, row) for d, row in enumerate(inputs.summary.parameters)}
@@ -122,32 +142,147 @@ def _rows(inputs: Inputs) -> dict[str, tuple[int, Any]]:
 # Parameters.
 
 
-def compare_parameters(a: Inputs, b: Inputs) -> dict[str, Any]:
-    """Whether the sides search the same parameters, the parameters compared (searched on both with
-    equal scale and range, in A's order) and those not compared, each with its sides' summaries."""
-    searched = {A: _searched(a), B: _searched(b)}
-    names = {side: [entry[0] for entry in searched[side]] for side in (A, B)}
-    compared = [entry[0] for entry in searched[A] if entry in searched[B]]
+def load_correspondence(path: Path) -> dict[str, Any]:
+    """A correspondence file: a mapping with the one key ``pairs``, a non-empty list of mappings,
+    each with exactly the keys ``a``, ``b`` and ``reason``, all non-empty strings. Returns its
+    ``file``, ``sha256`` and ``pairs`` (each entry as a dict). Whether its names are searched is
+    checked against the two sides by :func:`pair_parameters`.
 
-    def summary(inputs: Inputs, side: str, name: str) -> dict[str, Any] | None:
-        if name not in names[side]:
+    Raises:
+        CompareError: For an unreadable file, one that is not YAML (with the loader's message, which
+            names the key and line of a repeated or non-scalar key), or one not of that form, naming
+            the dotted key at fault (``pairs[2].b``).
+    """
+    try:
+        data = Path(path).read_bytes()
+        raw = yaml.load(data.decode("utf-8"), Loader=CoreSchemaLoader)  # a SafeLoader subclass
+    except OSError as exc:
+        raise CompareError(f"{path}: unreadable ({exc.strerror})") from exc
+    except (UnicodeDecodeError, yaml.YAMLError, SpecError) as exc:
+        raise CompareError(f"{path}: not readable as YAML ({exc})") from exc
+
+    def refuse(key: str, what: str) -> None:
+        raise CompareError(f"{path}: {key}: {what}")
+
+    def keys(node: dict, prefix: str, expected: Sequence[str]) -> None:
+        for name in node:
+            if name not in expected:
+                refuse(f"{prefix}{name}", "unknown key")
+        for name in expected:
+            if name not in node:
+                refuse(f"{prefix}{name}", "missing")
+
+    if not isinstance(raw, dict):
+        refuse("pairs", "missing (the file must be a mapping with the one key pairs)")
+    keys(raw, "", ("pairs",))
+    if not isinstance(raw["pairs"], list) or not raw["pairs"]:
+        refuse("pairs", "must be a non-empty list of mappings")
+    for i, entry in enumerate(raw["pairs"]):
+        if not isinstance(entry, dict):
+            refuse(f"pairs[{i}]", "must be a mapping with the keys a, b and reason")
+        keys(entry, f"pairs[{i}].", ENTRY_KEYS)
+        for name in ENTRY_KEYS:
+            if not isinstance(entry[name], str) or not entry[name].strip():
+                refuse(f"pairs[{i}].{name}", "must be a non-empty string")
+    return {"file": str(path), "sha256": sha256_bytes(data), "pairs": raw["pairs"]}
+
+
+def pair_parameters(
+    a: Inputs, b: Inputs, correspondence: Mapping[str, Any] | None = None
+) -> dict[str, Any]:
+    """The pairing of the two sides' searched parameters (see the module docstring): whether the
+    sides have the same coordinates (``same``), the compared pairs as ``(A's name, B's name,
+    reason)`` in A's order (``reason`` None for a pair made by name), and the parameters in no
+    compared pair as ``(A's name or None, B's name or None, why, declared reason or None)``.
+
+    Raises:
+        CompareError: For a correspondence entry whose ``a`` is not searched on A or whose ``b`` is
+            not searched on B, or a name repeated among the ``a``s or among the ``b``s.
+    """
+    searched = {
+        side: {p.name: (p.scale, tuple(p.range)) for p in inputs.spec.parameters.searched}
+        for side, inputs in ((A, a), (B, b))
+    }
+    declared = [] if correspondence is None else correspondence["pairs"]
+    for side in (A, B):
+        seen = set()
+        for i, entry in enumerate(declared):
+            name = entry[side]
+            if name not in searched[side]:
+                raise CompareError(
+                    f"{correspondence['file']}: pairs[{i}].{side}: {name!r} is not searched on "
+                    f"side {side.upper()}"
+                )
+            if name in seen:
+                raise CompareError(
+                    f"{correspondence['file']}: {name!r} appears twice among the {side}s"
+                )
+            seen.add(name)
+    named = {side: {entry[side] for entry in declared} for side in (A, B)}
+    candidates = {entry[A]: (entry[A], entry[B], entry["reason"]) for entry in declared}
+    if a.spec.model == b.spec.model:
+        for name in searched[A]:
+            if name in searched[B] and name not in named[A] | named[B]:
+                candidates[name] = (name, name, None)
+    pairs, unpaired = [], []
+    for name in searched[A]:
+        if name in candidates:
+            pair = candidates[name]
+            if searched[A][pair[0]] == searched[B][pair[1]]:
+                pairs.append(pair)
+            else:
+                unpaired.append((pair[0], pair[1], OTHER_SCALE, pair[2]))
+        elif name in named[B]:
+            unpaired.append((name, None, OTHER_SIDE, None))
+        elif name in searched[B]:  # two models: no pair by name
+            unpaired.append((name, name, OTHER_MODELS, None))
+        else:
+            unpaired.append((name, None, "searched in A only", None))
+    paired_b = {pair[1] for pair in candidates.values()}
+    for name in searched[B]:
+        if name in paired_b or (name in searched[A] and name not in named[A]):
+            continue
+        why = OTHER_SIDE if name in named[A] else "searched in B only"
+        unpaired.append((None, name, why, None))
+    same = len(searched[A]) == len(searched[B]) == len(pairs)
+    same = same and [p[:2] for p in pairs] == list(zip(searched[A], searched[B], strict=True))
+    return {"same": same, "pairs": pairs, "unpaired": unpaired}
+
+
+def compare_parameters(
+    a: Inputs, b: Inputs, pairing: Mapping[str, Any], correspondence: Mapping[str, Any] | None
+) -> dict[str, Any]:
+    """The pairing as ``compare.json`` holds it: whether the sides have the same coordinates, the
+    compared parameters (A's names), the compared pairs, the correspondence file, and the
+    parameters not compared, each row with its sides' summaries."""
+
+    def summary(inputs: Inputs, name: str | None) -> dict[str, Any] | None:
+        if name is None:
             return None
         row = _rows(inputs)[name][1]
         intervals = [{"level": i.level, "physical": list(i.physical)} for i in row.intervals]
         return {"scale": row.scale, "range": list(row.bounds), "intervals": intervals}
 
-    why = {(True, False): "searched in A only", (False, True): "searched in B only"}
     not_compared = [
         {
-            "name": name,
-            "why": why.get((name in names[A], name in names[B]), "scale or range differ"),
-            "a": summary(a, A, name),
-            "b": summary(b, B, name),
+            "name": name_a if name_a is not None else name_b,
+            "name_b": name_b,
+            "why": why,
+            "reason": reason,
+            "a": summary(a, name_a),
+            "b": summary(b, name_b),
         }
-        for name in [*names[A], *(n for n in names[B] if n not in names[A])]
-        if name not in compared
+        for name_a, name_b, why, reason in pairing["unpaired"]
     ]
-    return {"same": searched[A] == searched[B], "compared": compared, "not_compared": not_compared}
+    return {
+        "same": pairing["same"],
+        "compared": [pair[0] for pair in pairing["pairs"]],
+        "pairs": [dict(zip(ENTRY_KEYS, pair, strict=True)) for pair in pairing["pairs"]],
+        "correspondence": (
+            None if correspondence is None else {k: correspondence[k] for k in ("file", "sha256")}
+        ),
+        "not_compared": not_compared,
+    }
 
 
 # Region.
@@ -263,11 +398,11 @@ def _shape(a: Inputs, b: Inputs) -> dict[str, Any]:
     }
 
 
-def compare_regions(a: Inputs, b: Inputs) -> dict[str, Any]:
-    """The regions' volumes, projected shapes and paired volume (see the module docstring)."""
+def compare_regions(a: Inputs, b: Inputs, same_parameters: bool) -> dict[str, Any]:
+    """The regions' volumes, projected shapes and paired volume (see the module docstring); the
+    shapes and the paired volume need ``same_parameters``, the pairing's ``same``."""
     va, vb = a.region["volume"], b.region["volume"]
     fa, fb = va.number("fraction"), vb.number("fraction")
-    same_parameters = _searched(a) == _searched(b)
     same = {
         "n": a.region["settings"]["n"] == b.region["settings"]["n"],
         "seed": a.region["settings"]["seed"] == b.region["settings"]["seed"],
@@ -319,19 +454,23 @@ def _convergence(inputs: Inputs) -> dict[str, Any]:
     }
 
 
-def compare_posteriors(a: Inputs, b: Inputs, coordinates: Sequence[str]) -> dict[str, Any]:
+def compare_posteriors(
+    a: Inputs, b: Inputs, coordinates: Sequence[tuple[str, str]]
+) -> dict[str, Any]:
     """Each of ``coordinates``' intervals, median shift and Wasserstein-1 distance, with the
-    split-half distances as their noise reference, and each side's convergence."""
+    split-half distances as their noise reference, and each side's convergence. A coordinate is
+    ``(A's name, B's name)``, each looked up on its own side."""
     rows_a, rows_b = _rows(a), _rows(b)
     rows = []
-    for name in coordinates:
-        (da, row_a), (db, row_b) = rows_a[name], rows_b[name]
+    for name, name_b in coordinates:
+        (da, row_a), (db, row_b) = rows_a[name], rows_b[name_b]
         col_a, col_b = a.chain[:, :, da], b.chain[:, :, db]
         width = row_a.interval(0.68).width
         shift = float(np.median(col_b) - np.median(col_a))
         rows.append(
             {
                 "name": name,
+                "name_b": name_b,
                 "inert": row_a.inert,
                 "intervals": [
                     {
@@ -374,15 +513,17 @@ def _inside(unit: float, interval: Sequence[float]) -> bool:
 
 
 def compare_benchmarks(
-    a: Inputs, b: Inputs, compared: Sequence[str], same_parameters: bool
+    a: Inputs, b: Inputs, pairs: Sequence[tuple[str, str]], same_parameters: bool
 ) -> dict[str, Any]:
-    """The best scores and points, over the ``compared`` parameters, and the agreement blocks."""
+    """The best scores and points, over the compared ``pairs`` (``(A's name, B's name)``, each
+    looked up on its own side), and the agreement blocks. A pair is constrained in both when A's
+    name is constrained on A and B's on B."""
     best_a, best_b = a.benchmark["best"], b.benchmark["best"]
     rows_a, rows_b = _rows(a), _rows(b)
-    both = set(a.benchmark["constrained"]) & set(b.benchmark["constrained"])
-    unit_a = np.array([best_a["unit"].number(n) for n in compared])
-    unit_b = np.array([best_b["unit"].number(n) for n in compared])
-    keep = np.array([n in both for n in compared], dtype=bool)
+    constrained_a, constrained_b = set(a.benchmark["constrained"]), set(b.benchmark["constrained"])
+    unit_a = np.array([best_a["unit"].number(n) for n, _ in pairs])
+    unit_b = np.array([best_b["unit"].number(n) for _, n in pairs])
+    keep = np.array([na in constrained_a and nb in constrained_b for na, nb in pairs], dtype=bool)
     score_a, score_b = best_a.number("score"), best_b.number("score")
     scored = math.isfinite(score_a) and math.isfinite(score_b)
     withheld = {}
@@ -399,14 +540,15 @@ def compare_benchmarks(
     distances = scored and same_parameters
 
     parameters = []
-    for i, name in enumerate(compared):
-        row_a, row_b = rows_a[name][1], rows_b[name][1]
+    for i, (name, name_b) in enumerate(pairs):
+        row_a, row_b = rows_a[name][1], rows_b[name_b][1]
         shift = float(unit_b[i] - unit_a[i]) if scored else None
         width_a, width_b = row_a.interval(0.68).width, row_b.interval(0.68).width
-        phys_a, phys_b = best_a["physical"].number(name), best_b["physical"].number(name)
+        phys_a, phys_b = best_a["physical"].number(name), best_b["physical"].number(name_b)
         parameters.append(
             {
                 "name": name,
+                "name_b": name_b,
                 "unit_shift": shift,
                 "shift_in_a_widths": None if width_a == 0 or not scored else shift / width_a,
                 "shift_in_b_widths": None if width_b == 0 or not scored else shift / width_b,
@@ -414,7 +556,7 @@ def compare_benchmarks(
                 "a_inside_b_90": _inside(unit_a[i], row_b.interval(0.90).unit) if scored else None,
                 "b_inside_a_90": _inside(unit_b[i], row_a.interval(0.90).unit) if scored else None,
                 "face_a": _face(best_a, name),
-                "face_b": _face(best_b, name),
+                "face_b": _face(best_b, name_b),
             }
         )
     return {
@@ -538,8 +680,9 @@ def _validation(document: Mapping[str, Any] | None) -> Any:
 # The comparison.
 
 
-def check_comparable(a: Inputs, b: Inputs) -> None:
-    """Refuse two sides that cannot be compared (see the module docstring).
+def check_comparable(a: Inputs, b: Inputs, same_parameters: bool) -> None:
+    """Refuse two sides that cannot be compared (see the module docstring); their pair grids are
+    compared only with ``same_parameters``, the pairing's ``same``.
 
     Raises:
         CompareError: Naming both files and what differs.
@@ -557,7 +700,7 @@ def check_comparable(a: Inputs, b: Inputs) -> None:
             "posterior levels",
             (a.summary.levels, b.summary.levels),
         )
-    if _searched(a) == _searched(b) and (
+    if same_parameters and (
         not np.array_equal(a.region_npz["pairs"], b.region_npz["pairs"])
         or a.region_npz["grid_inside"].shape != b.region_npz["grid_inside"].shape
     ):
@@ -568,27 +711,33 @@ def check_comparable(a: Inputs, b: Inputs) -> None:
         )
 
 
-def compare_document(a: Inputs, b: Inputs) -> dict[str, Any]:
-    """``compare.json``'s content for two loaded sides (see the module docstring).
+def compare_document(
+    a: Inputs, b: Inputs, correspondence: Mapping[str, Any] | None = None
+) -> dict[str, Any]:
+    """``compare.json``'s content for two loaded sides and an optional correspondence, as
+    :func:`load_correspondence` returns it (see the module docstring).
 
     Raises:
         CompareError: If they cannot be compared.
     """
-    check_comparable(a, b)
+    pairing = pair_parameters(a, b, correspondence)
+    check_comparable(a, b, pairing["same"])
     sides = ((A, a), (B, b))
     files = {
         f"{side}.{tag}": {"file": str(path), "sha256": digest}
         for side, inputs in sides
         for tag, (path, digest) in inputs.files.items()
     }
+    if correspondence is not None:
+        files["correspondence"] = {k: correspondence[k] for k in ("file", "sha256")}
 
     def section(tags: Sequence[str], body: Mapping[str, Any]) -> dict[str, Any]:
         cited = (f"{side}.{tag}" for tag in tags for side, _ in sides)
         return {"from": {tag: files[tag] for tag in cited if tag in files}, **body}
 
-    parameters = compare_parameters(a, b)
+    pairs = [pair[:2] for pair in pairing["pairs"]]
     inert = [{row.name for row in i.summary.parameters if row.inert} for i in (a, b)]
-    coordinates = [*parameters["compared"], *sorted(inert[0] & inert[1])]
+    coordinates = [*pairs, *((name, name) for name in sorted(inert[0] & inert[1]))]
     document: dict[str, Any] = {
         "format_version": FORMAT_VERSION,
         "note": "every difference is B minus A and every ratio B over A; nothing here is a verdict",
@@ -610,8 +759,10 @@ def compare_document(a: Inputs, b: Inputs) -> dict[str, Any]:
                 for side, inputs in sides
             },
         ),
-        "parameters": section(("spec", "posterior"), parameters),
-        "regions": section(("region", "region.npz"), compare_regions(a, b)),
+        "parameters": section(
+            ("spec", "posterior"), compare_parameters(a, b, pairing, correspondence)
+        ),
+        "regions": section(("region", "region.npz"), compare_regions(a, b, pairing["same"])),
         "posteriors": section(("posterior", "draws"), compare_posteriors(a, b, coordinates)),
         "validation": section(
             ("region", "benchmark"),
@@ -626,10 +777,12 @@ def compare_document(a: Inputs, b: Inputs) -> dict[str, Any]:
             },
         ),
     }
+    if correspondence is not None:
+        document["parameters"]["from"]["correspondence"] = files["correspondence"]
     if a.benchmark is not None:
         document["benchmarks"] = section(
             ("benchmark", "posterior"),
-            compare_benchmarks(a, b, parameters["compared"], parameters["same"]),
+            compare_benchmarks(a, b, pairs, pairing["same"]),
         )
     if a.check is not None:
         document["checks"] = section(("check",), compare_checks(a, b))
@@ -731,22 +884,47 @@ def _headline_lines(document: Mapping[str, Any]) -> list[str]:
     return ["## Headline", "", *lines, ""]
 
 
+def _labelled(rows: Sequence[Mapping[str, Any]], a: str = "name", b: str = "name_b") -> list:
+    """``rows``, each with a ``label``: its A name, then its B name where that differs."""
+    return [
+        {**row, "label": row[a] if row[b] in (None, row[a]) else f"{row[a]} / {row[b]}"}
+        for row in rows
+    ]
+
+
 def _parameters_lines(parameters: Mapping[str, Any]) -> list[str]:
-    compared = ", ".join(_cell(name) for name in parameters["compared"]) or "none"
+    compared = ", ".join(_cell(p["label"]) for p in _labelled(parameters["pairs"], A, B))
     lines = [
         "## Parameters",
         "",
         (
-            "Both sides search the same parameters."
+            "Every searched parameter is compared, paired one to one in order."
             if parameters["same"]
-            else f"Compared (searched on both sides with equal scale and range): {compared}."
+            else f"Compared (paired, with equal scale and range; A / B where the names differ): "
+            f"{compared or 'none'}."
         ),
         "",
     ]
-    rows = parameters["not_compared"]
+    correspondence = parameters["correspondence"]
+    if correspondence is not None:
+        declared = [
+            *({**p, "compared": True} for p in parameters["pairs"] if p["reason"] is not None),
+            *(
+                {"a": r["name"], "b": r["name_b"], "reason": r["reason"], "compared": False}
+                for r in parameters["not_compared"]
+                if r["reason"] is not None
+            ),
+        ]
+        lines += [
+            f"Declared pairs, from {_cell(correspondence['file'])} (sha256 "
+            f"{_cell(correspondence['sha256'])}):",
+            "",
+            *_table(declared, "A=a; B=b; compared; reason"),
+        ]
+    rows = _labelled(parameters["not_compared"])
     if rows:
         levels = [entry["level"] for entry in (rows[0]["a"] or rows[0]["b"])["intervals"]]
-        columns = "parameter=name; not compared because=why"
+        columns = "parameter (A / B where they differ)=label; not compared because=why"
         for s in (A, B):
             columns += f"; {s.upper()} scale={s}.scale; {s.upper()} range={s}.range" + "".join(
                 f"; {s.upper()} at {_cell(level)}={s}.intervals.{i}.physical"
@@ -809,8 +987,8 @@ def _posteriors_lines(posteriors: Mapping[str, Any]) -> list[str]:
             "lowest ESS=lowest_ess",
         ),
         *_table(
-            rows,
-            f"coordinate=name; inert=inert{overlaps}; "
+            _labelled(rows),
+            f"coordinate (A / B where they differ)=label; inert=inert{overlaps}; "
             "median shift (A's `68%` widths)=median_shift_in_a_widths; Wasserstein-1=wasserstein1; "
             "split-half Wasserstein-1, A=split_half_wasserstein1_a; "
             "split-half Wasserstein-1, B=split_half_wasserstein1_b",
@@ -874,8 +1052,9 @@ def _benchmarks_lines(benchmarks: Mapping[str, Any]) -> list[str]:
         "",
         *_withheld(benchmarks["withheld"]),
         *_table(
-            benchmarks["parameters"],
-            "parameter=name; unit shift=unit_shift; in A's widths=shift_in_a_widths; "
+            _labelled(benchmarks["parameters"]),
+            "parameter (A / B where they differ)=label; unit shift=unit_shift; "
+            "in A's widths=shift_in_a_widths; "
             "in B's widths=shift_in_b_widths; physical ratio=physical_ratio; "
             "A inside B's `90%`=a_inside_b_90; B inside A's `90%`=b_inside_a_90; "
             "face A=face_a; face B=face_b",
@@ -1023,15 +1202,19 @@ def compare_command(
     b_check: Path | None = None,
     a_confirm: Path | None = None,
     b_confirm: Path | None = None,
+    correspondence: Path | None = None,
     report: Callable[[str], None] = print,
 ) -> int:
     """Run ``compare``: write ``compare.json`` and ``compare.md`` to a new ``out``. Returns 0.
 
     Side B is read with ``b_spec`` and ``b_fit`` (A's when None) and, when ``b_store`` is given,
-    with that store in place of its spec's ``store:`` and of any override side A is read with.
+    with that store in place of its spec's ``store:`` and of any override side A is read with. The
+    parameters are paired with the ``correspondence`` file when one is given
+    (:func:`load_correspondence`, :func:`pair_parameters`).
 
     Raises:
-        CompareError: For a refused option combination, comparison or ``out`` (exit 1).
+        CompareError: For a refused option combination, correspondence file, comparison or ``out``
+            (exit 1).
         ReportError, CalibrationSpecError, FitDefinitionError, ExtensionError, MetadataError: As
             :func:`mimic_bench.report_inputs.load_inputs` (exit 1).
     """
@@ -1048,6 +1231,7 @@ def compare_command(
             "--a-check, --a-confirm and their --b- options link their run to a benchmark: "
             "give --a-benchmark and --b-benchmark with them"
         )
+    declared = None if correspondence is None else load_correspondence(correspondence)
     sides = []
     for spec, fit, store, region, benchmark, check, confirm in (
         (spec_path, fit_path, None, a_region, a_benchmark, a_check, a_confirm),
@@ -1075,7 +1259,7 @@ def compare_command(
                     out_what="comparison",
                 )
             )
-    document = compare_document(*sides)
+    document = compare_document(*sides, declared)
     payloads = {
         COMPARE_JSON: _json_bytes(document),
         COMPARE_MD: compare_markdown(document).encode("utf-8"),
