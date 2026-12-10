@@ -86,11 +86,28 @@ The paper is a platform paper for PASA (its workspace is `mimic-paper-workspace/
 |---|---|---|---|---|
 | 0 | Re-pin and launch `lab-ladder` (Result 2); run Result 1 whenever the Studio is free | Owner, with a session | About an hour to re-pin | Nothing |
 | 1 | Phase G's WG1: the observations checked against their papers | **Owner**, with a session | 1 to 3 days | Nothing |
-| 2 | The owner's decisions | **Owner** decides; a session drafts | About half a day | Nothing (best after 1) |
-| 3 | Phase G's WG2 and WF7, and `sage26`'s ranges | A session; **owner signs off** | About 2 days and a few hundred runs | 2 |
+| 2 | The owner's decisions | **Owner** decides; a session drafts | About half a day | 1 (at least the Baldry decision) |
+| 3 | Phase G's WG2 and WF7, and `sage26`'s ranges | A session; **owner signs off** | About 2 days and a few hundred runs | 1 and 2 |
 | 4 | The bench work: [`BENCH-NUMERICS-PLAN.md`](BENCH-NUMERICS-PLAN.md) | A Project Manager | Five slices | Nothing; runs beside 1 to 3 |
 | 5 | Phase G's WG3, the exit test | A session | Mostly reuses the stored runs | 1 to 4 |
 | 6 | The Result 3 campaign: brief, then launch | Owner, with a session | Weeks (`calibration` alone ran 8 to 9 days) | 5 |
+
+Each step below ends with what marks it done; the next step starts only when every step it depends on is done.
+
+### Step 0: Results 1 and 2 (any time, independent of Result 3)
+
+**Result 1** needs `scripts/benchmark_matrix.py` at a commit after `f71608c2`, the trees on each machine, and a `--scratch` volume with hundreds of GB free.
+
+Done when:
+- a `summary.csv` exists from each machine, at one commit, covering the four boxes, both output modes and the chosen rank counts;
+- the paper's numbers are re-run on the release the paper describes (pathway step 5).
+
+**Result 2** needs the `lab-ladder` dossier and the re-pin and design points under *Result 2* above.
+
+Done when:
+- the brief is re-pinned, with the halo-mass-function start and the fixed-10 join added;
+- `campaign-preflight --owner` says `ready`, and the campaign is launched;
+- the campaign is signed off, with its findings and figures in its dossier.
 
 ### Step 1: The observations (the owner's)
 
@@ -106,6 +123,14 @@ The paper is a platform paper for PASA (its workspace is `mimic-paper-workspace/
    - The stellar mass density "cannot be passed by any model" (the review, *Executive Summary*).
    - Decide whether a missing table is worth adding: gas fractions, the Tully–Fisher relation, the HI mass function, the quiescent fraction or metallicity (WG4).
 
+Done when:
+- each of the five sidecars states its units, power of h, IMF and what its errors mean, from its paper, and its `checked:` names the paper consulted;
+- the conversions the specs declare agree with the sidecars;
+- the Baldry table is decided (kept, or replaced by a named table), with the reason written down;
+- Result 3's held-back checks are chosen, and any new table (WG4) is named or ruled out.
+
+Editing an observation file changes the identity of any fit that uses it. That is expected, since step 3 writes new fit definitions.
+
 ### Step 2: The owner's decisions
 
 - **The discrepancy floor.** Amend the review's decision 5 so that a numerics study's floor excludes the substep residual: the partial-box offset and the scatter between surveys only.
@@ -113,6 +138,15 @@ The paper is a platform paper for PASA (its workspace is `mimic-paper-workspace/
 - **The standard of a fit.** Which statistics are fitted and which held back, and to what tolerance. The owner writes their own answer first and keeps it outside every repository ([`MIMIC-COUPLED-RATE-FORMULATION-PLAN.md`](MIMIC-COUPLED-RATE-FORMULATION-PLAN.md), *To Settle*, item 1).
 - **The numerics axis for `sage26`.** Fixed `SubSteps` per point (a fixed-scheme template), or the dynamic scheme with its clamp widened. The bench plan's manual text recommends the fixed scheme for a step-count axis.
 - **Now or in the Result 3 brief:** the residue policy, the donor-on-central transfer or the physics change, and the compute limit per milestone.
+
+Depends on step 1, at least the Baldry decision, since the floor depends on the target.
+
+Done when:
+- decision 5 is amended in the review;
+- WF7 is confirmed;
+- the standard of a fit is decided, with the owner's own answer kept outside every repository;
+- the `sage26` axis is chosen;
+- the decisions are written into this step and committed.
 
 ### Step 3: Floors, IMF parameters and ranges (a session, signed off by the owner)
 
@@ -122,6 +156,15 @@ The paper is a platform paper for PASA (its workspace is `mimic-paper-workspace/
 - WF7 in `models/sage16/parameter_ranges.yaml`.
 - `sage26`'s real ranges with reasons, replacing the "second-package check".
 - The campaign labels in `bench/mimic-bench/specs/` removed (`D4 item 3/7`, `D9`). Specs are hashed whole, so this is batched here, where the identities change anyway.
+
+Done when:
+- each statistic's floor is set from the pilot, with its source, in a new fit definition with a `validation` block;
+- the spec and its check definition are committed;
+- `models/sage16/parameter_ranges.yaml` carries WF7, and `sage26` has real ranges with reasons;
+- the spec labels are removed;
+- `make tests-bench` passes and the owner has signed off.
+
+If step 4 has not yet landed, `validation.substeps_bins` is added to the fit definition when it does, before step 5.
 
 ### Step 4: The bench work
 
@@ -137,9 +180,22 @@ Left out on purpose:
 - `SubSteps` in every per-file output, because the bench records it in every run key and region, and the change would touch the identity gates;
 - a figure, because the paper draws its own.
 
+Done when:
+- all five slices are accepted by the Project Manager;
+- the branch is pushed, CI is green on Linux, and the branch is merged to `main`;
+- the plan is archived and the pathway records the landing.
+
 ### Step 5: Phase G's exit test (a session)
 
 Re-analyse the `sage16` demonstration on the calibration campaign's store under the new targets. The store is `/Volumes/Scratch/calibration-campaign/workspace/store/sage16-millennium-0-7/`, with runs at 10 to 50 substeps on Millennium files 0 to 7. This tests steps 1 to 4 together, and gives the Result 3 campaign its baseline: `sage16` calibrated at 10 substeps.
+
+Depends on steps 1 to 4, all committed and merged, and the store mounted.
+
+Done when:
+- the emulator is validated under the new fit, and its verdict is recorded (a pass, or a failure with what it implies);
+- the region and posterior at 10 substeps converge, the benchmark is run, and the held-back check is made;
+- `sage16`'s calibration at 10 substeps is a benchmark parameter set under `bench/calibrations/`, with its receipts;
+- the bench vision's "not yet delivered" list is emptied of what phase G owed, and the pathway marks phase G done.
 
 ### Step 6: The Result 3 campaign
 
@@ -163,3 +219,10 @@ The pathway's steps 2 to 4 (the `sage16rate` fork, the time-step study and the `
   - The sandbox policy allows ADS/SciX and its API token.
   - The hold-out list still keeps out what the campaign must not read.
   - The targets phase G froze stay out of its reach: it may read the literature around them, but never revise them.
+
+Done when:
+- the brief is approved, frozen by digest, `campaign-preflight --owner` says `ready`, and the campaign is launched;
+- each milestone has banked its result;
+- the campaign is signed off, with its findings in its dossier.
+
+The release follows (pathway step 5): Result 1 run on the release, Results 2 and 3 re-run by their scripts, and the paper re-pinned.
