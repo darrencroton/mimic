@@ -20,6 +20,9 @@ another fit.
 * A correspondence within one model that pairs two parameters of equal scale and range under other
   names looks each up on its own side, with benchmarks planted to differ in that pair, and leaves
   every other name paired with itself; a declared pair of other ranges is not compared.
+* The positional rule of the same coordinates: a swap of two alike parameters within one model is
+  compared but not aligned, and a correspondence of every parameter with itself aligns two models;
+  only aligned sides have their pair grids compared, and withheld results name why.
 * The pure functions are checked on synthetic arrays (a shifted sample, a shifted table, tables
   dense and sparse, a hand-worked volume interval) and ``check_comparable`` on stand-ins.
 * The refusals each exit 1 and write nothing, those of a correspondence file in one table; a
@@ -55,6 +58,7 @@ from common import (  # noqa: E402
 from fixtures import NUMBER, SAVED_EMULATOR, ReportCase, fit_of  # noqa: E402
 from mimic_bench.calibration_spec import STORE_ENV, load_calibration_spec  # noqa: E402
 from mimic_bench.compare import (  # noqa: E402
+    NOT_ALIGNED,
     OTHER_MODELS,
     OTHER_SCALE,
     OTHER_SIDE,
@@ -518,8 +522,10 @@ class TestSecondSpec(CompareCase):
         path = correspondence_file(
             tmp_path(self) / "pairs.yaml", [(self.narrowed, other, self.reasons[other])]
         )
-        parameters = compare_document(*self.sides(), load_correspondence(path))["parameters"]
+        document = compare_document(*self.sides(), load_correspondence(path))
+        parameters = document["parameters"]
         self.assertEqual(parameters["compared"], [])
+        self.assertIn(self.reasons[other], compare_markdown(document))
         row = next(r for r in parameters["not_compared"] if r["why"] == OTHER_SCALE)
         self.assertEqual(
             (row["name"], row["name_b"], row["reason"]), (self.narrowed, other, self.reasons[other])
@@ -535,13 +541,33 @@ class TestRenamedPair(CompareCase):
     A's ``X`` and B's ``Y`` on the upper face and constrained, B's ``X`` on the lower face and not
     constrained, so a lookup by one name gives other values."""
 
+    @staticmethod
+    def alike(spec) -> list:
+        """The first two of ``spec``'s searched parameters of equal scale and range."""
+        by_mapping = {}
+        for p in spec.parameters.searched:
+            by_mapping.setdefault((p.scale, tuple(p.range)), []).append(p.name)
+        return next(names for names in by_mapping.values() if len(names) > 1)[:2]
+
     @classmethod
     def setUpClass(cls):
         super().setUpClass()
-        by_mapping = {}
-        for p in cls.spec.parameters.searched:
-            by_mapping.setdefault((p.scale, tuple(p.range)), []).append(p.name)
-        cls.x, cls.y = next(names for names in by_mapping.values() if len(names) > 1)[:2]
+        cls.x, cls.y = cls.alike(cls.spec)
+
+    def test_a_block_scalar_reason_is_kept_whole_and_its_table_row_stays_one_row(self):
+        """A literal block with a ``|``, a backtick and two lines: verbatim in the JSON, one row of
+        the declared-pairs table's four cells in the Markdown."""
+        path = tmp_path(self) / "pairs.yaml"
+        path.write_text(
+            f"pairs:\n  - a: {self.x}\n    b: {self.y}\n    reason: |\n"
+            "      one | two with `tick`\n      second line\n"
+        )
+        document = compare_document(*self.loaded(), load_correspondence(path))
+        [declared] = [p for p in document["parameters"]["pairs"] if p["a"] == self.x]
+        self.assertEqual(declared["reason"], "one | two with `tick`\nsecond line\n")
+        [row] = [line for line in compare_markdown(document).splitlines() if "second line" in line]
+        self.assertIn("one \\| two with `tick` second line", row)
+        self.assertEqual(len(re.split(r"(?<!\\)\|", row)), 6, row)
 
     def test_each_side_is_looked_up_by_its_own_name_and_the_others_pair_with_themselves(self):
         a, b = self.loaded("benchmark")
@@ -576,12 +602,21 @@ class TestRenamedPair(CompareCase):
             self.why(parameters), {(self.y, None): OTHER_SIDE, (self.x, self.x): OTHER_SIDE}
         )
         self.assertFalse(parameters["same"])
+        summary_y = next(r for r in b.summary.parameters if r.name == self.y)
         [row] = [r for r in document["posteriors"]["coordinates"] if r["name"] == self.x]
         self.assertEqual(row["name_b"], self.y)
+        self.assertGreater(row["wasserstein1"], 0.0)
+        self.assertEqual(
+            [interval["b"] for interval in row["intervals"]],
+            [list(interval.unit) for interval in summary_y.intervals],
+        )
         benchmarks = document["benchmarks"]
         [row] = [r for r in benchmarks["parameters"] if r["name"] == self.x]
         self.assertEqual(row["name_b"], self.y)
         self.assertEqual(row["unit_shift"], best_b["unit"][self.y] - unit_x)
+        self.assertEqual(
+            row["shift_in_b_widths"], row["unit_shift"] / summary_y.interval(0.68).width
+        )
         self.assertNotEqual(row["unit_shift"], 0.0)
         self.assertEqual(row["physical_ratio"], 2.0)
         self.assertEqual((row["face_a"], row["face_b"]), ("upper", "upper"))
@@ -592,6 +627,89 @@ class TestRenamedPair(CompareCase):
         markdown = compare_markdown(document)
         self.assertIn("renamed", markdown)
         self.assertIn(f"{self.x} / {self.y}", markdown)
+
+
+class TestAlignment(CompareCase):
+    """The rule of the same coordinates on loaded sides: B's spec replaced by one naming another
+    range or model (only the pairing reads it), and the swap or identity correspondences of the
+    module docstring; the pair grids made incompatible by dropping a row and column of B's."""
+
+    BASE = "the two sides do not search the same parameters (name, scale, range, order)"
+    """``compare.json``'s withheld reason for sides whose searched parameters differ, unchanged."""
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls.names = [p.name for p in cls.spec.parameters.searched]
+        cls.x, cls.y = TestRenamedPair.alike(cls.spec)
+
+    @staticmethod
+    def respecified(inputs, model=None, ranges=None):
+        """``inputs`` with a spec of ``model`` (its own when None) whose searched parameters have
+        ``ranges`` (name to range) in place of their own."""
+        searched = [
+            SimpleNamespace(name=p.name, scale=p.scale, range=(ranges or {}).get(p.name, p.range))
+            for p in inputs.spec.parameters.searched
+        ]
+        inputs.spec = SimpleNamespace(
+            model=model or inputs.spec.model, parameters=SimpleNamespace(searched=searched)
+        )
+        return inputs
+
+    def file(self, pairs):
+        return load_correspondence(correspondence_file(tmp_path(self) / "pairs.yaml", pairs))
+
+    @staticmethod
+    def narrowed_grid(inputs):
+        inputs.region_npz["grid_inside"] = inputs.region_npz["grid_inside"][:, :-1, :-1].copy()
+        return inputs
+
+    def test_one_model_with_another_range_withholds_with_the_base_reason(self):
+        a, b = self.loaded("benchmark")
+        low, high = self.spec.parameters.searched[0].range
+        b = self.respecified(b, ranges={self.names[0]: (low, (low + high) / 2)})
+        document = compare_document(a, b)
+        self.assertEqual(self.why(document["parameters"])[(self.names[0],) * 2], OTHER_SCALE)
+        self.assertEqual(document["regions"]["shape"], "withheld: " + self.BASE)
+        self.assertEqual(document["benchmarks"]["withheld"]["distances"], self.BASE)
+
+    def test_a_swap_of_two_alike_parameters_is_compared_but_not_aligned(self):
+        """Both pairs compared, the coordinates withheld with the reason for alike searches, and
+        the incompatible pair grid not compared."""
+        a, b = self.loaded("benchmark")
+        swap = self.file([(self.x, self.y, "swapped"), (self.y, self.x, "swapped")])
+        document = compare_document(a, self.narrowed_grid(b), swap)
+        parameters = document["parameters"]
+        self.assertEqual(parameters["compared"], self.names)
+        self.assertEqual((parameters["same"], parameters["not_compared"]), (False, []))
+        self.assertEqual(
+            [p for p in parameters["pairs"] if p["reason"]],
+            [
+                {"a": self.x, "b": self.y, "reason": "swapped"},
+                {"a": self.y, "b": self.x, "reason": "swapped"},
+            ],
+        )
+        self.assertEqual(document["regions"]["shape"], "withheld: " + NOT_ALIGNED)
+        self.assertTrue(document["regions"]["paired"].startswith("unpaired"))
+        self.assertEqual(document["benchmarks"]["withheld"]["distances"], NOT_ALIGNED)
+
+    def test_two_models_align_only_through_a_correspondence_of_every_parameter(self):
+        """Without a file the reason names alike searches; with every parameter paired with itself
+        the coordinates are the same, so the shapes, paired volume and distances are given, and an
+        incompatible pair grid is refused."""
+        a, b = self.loaded("benchmark")
+        b = self.respecified(b, model="another")
+        unfiled = compare_document(a, b)
+        self.assertEqual(unfiled["regions"]["shape"], "withheld: " + NOT_ALIGNED)
+        everything = self.file([(n, n, "the same quantity") for n in self.names])
+        document = compare_document(a, b, everything)
+        self.assertTrue(document["parameters"]["same"])
+        self.assertIsInstance(document["regions"]["shape"], dict)
+        self.assertIsInstance(document["regions"]["paired"], dict)
+        self.assertEqual(document["benchmarks"]["distance_all"], 0.0)
+        with self.assertRaises(CompareError) as raised:
+            compare_document(a, self.narrowed_grid(b), everything)
+        self.assertIn("pair grids", str(raised.exception))
 
 
 class TestOtherOutputs(CompareCase):
@@ -739,7 +857,7 @@ class TestOtherOutputs(CompareCase):
         verdicts[np.flatnonzero(verdicts)[:3]] = False
         b.region_npz["non_implausible"] = verdicts
         n = verdicts.size
-        paired = compare_regions(a, b, True)["paired"]
+        paired = compare_regions(a, b, None)["paired"]
         high = (2 * (1 - 0.025 ** (1 / 3)) - 1) * 3 / n
         self.assertAlmostEqual(paired["difference"], -3 / n, delta=1e-12)
         self.assertAlmostEqual(paired["interval"][0], -3 / n, delta=1e-12)
@@ -807,6 +925,8 @@ class TestRefusals(CompareCase):
             ("b not searched on B", f"pairs: [{{a: {x}, b: Absent, reason: r}}]\n", "'Absent'"),
             ("a twice", f"pairs: [{entry}, {{a: {x}, b: {y}, reason: r}}]\n", repr(x)),
             ("b twice", f"pairs: [{entry}, {{a: {y}, b: {x}, reason: r}}]\n", repr(x)),
+            ("tag that fails", f"pairs: [{{a: {x}, b: {x}, reason: !!int abc}}]\n", "'abc'"),
+            ("unhashable key", "? !!set {k: null}\n: 1\n", "unhashable"),
         )
         a, b = self.loaded()
         region = str(self.own(self.region))

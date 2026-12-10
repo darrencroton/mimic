@@ -54,6 +54,7 @@ import contextlib
 import json
 import math
 import os
+import re
 from pathlib import Path
 from typing import Any, Callable, Collection, Iterator, Mapping, Sequence
 
@@ -63,7 +64,7 @@ from mimic_bench.calibration_spec import STORE_ENV
 from mimic_bench.provenance import sha256_bytes
 from mimic_bench.region import CONFIDENCE, VOLUME_INTERVAL_SCOPE
 from mimic_bench.report_inputs import Inputs, load_inputs
-from mimic_bench.yaml_loading import CoreSchemaLoader, SpecError
+from mimic_bench.yaml_loading import CoreSchemaLoader
 from scipy.stats import binomtest
 
 FORMAT_VERSION = 3
@@ -89,10 +90,16 @@ NOT_RECORDED = "not recorded"
 NOT_GIVEN = "not given"
 """What an output the command was not given is shown as."""
 
-NOT_SAME_PARAMETERS = (
-    "the two sides' searched parameters are not compared one to one in the same order"
+NOT_SAME_PARAMETERS = "the two sides do not search the same parameters (name, scale, range, order)"
+"""Why what needs the same coordinates on both sides is withheld when their searched parameters
+differ."""
+
+NOT_ALIGNED = (
+    "the two sides search the same parameters, but they are not paired each with its counterpart "
+    "in order (different models, or a correspondence that renames or reorders them)"
 )
-"""Why what needs the same coordinates on both sides is withheld."""
+"""Why what needs the same coordinates on both sides is withheld when their searched parameters
+are the same but the pairing does not align them."""
 
 ENTRY_KEYS = ("a", "b", "reason")
 """The keys of each entry of a correspondence file's ``pairs``."""
@@ -158,7 +165,9 @@ def load_correspondence(path: Path) -> dict[str, Any]:
         raw = yaml.load(data.decode("utf-8"), Loader=CoreSchemaLoader)  # a SafeLoader subclass
     except OSError as exc:
         raise CompareError(f"{path}: unreadable ({exc.strerror})") from exc
-    except (UnicodeDecodeError, yaml.YAMLError, SpecError) as exc:
+    except (yaml.YAMLError, ValueError, TypeError) as exc:
+        # ValueError covers the loader's SpecError, UnicodeDecodeError and a tagged scalar that
+        # fails to construct (``!!int abc``); TypeError an unhashable key (``!!set``).
         raise CompareError(f"{path}: not readable as YAML ({exc})") from exc
 
     def refuse(key: str, what: str) -> None:
@@ -191,9 +200,11 @@ def pair_parameters(
     a: Inputs, b: Inputs, correspondence: Mapping[str, Any] | None = None
 ) -> dict[str, Any]:
     """The pairing of the two sides' searched parameters (see the module docstring): whether the
-    sides have the same coordinates (``same``), the compared pairs as ``(A's name, B's name,
-    reason)`` in A's order (``reason`` None for a pair made by name), and the parameters in no
-    compared pair as ``(A's name or None, B's name or None, why, declared reason or None)``.
+    sides have the same coordinates (``same``) and, when they do not, why (``unaligned``:
+    :data:`NOT_SAME_PARAMETERS` when their searched parameters differ, else :data:`NOT_ALIGNED`),
+    the compared pairs as ``(A's name, B's name, reason)`` in A's order (``reason`` None for a pair
+    made by name), and the parameters in no compared pair as ``(A's name or None, B's name or
+    None, why, declared reason or None)``.
 
     Raises:
         CompareError: For a correspondence entry whose ``a`` is not searched on A or whose ``b`` is
@@ -246,7 +257,9 @@ def pair_parameters(
         unpaired.append((None, name, why, None))
     same = len(searched[A]) == len(searched[B]) == len(pairs)
     same = same and [p[:2] for p in pairs] == list(zip(searched[A], searched[B], strict=True))
-    return {"same": same, "pairs": pairs, "unpaired": unpaired}
+    alike = list(searched[A].items()) == list(searched[B].items())
+    unaligned = None if same else NOT_ALIGNED if alike else NOT_SAME_PARAMETERS
+    return {"same": same, "unaligned": unaligned, "pairs": pairs, "unpaired": unpaired}
 
 
 def compare_parameters(
@@ -398,15 +411,16 @@ def _shape(a: Inputs, b: Inputs) -> dict[str, Any]:
     }
 
 
-def compare_regions(a: Inputs, b: Inputs, same_parameters: bool) -> dict[str, Any]:
+def compare_regions(a: Inputs, b: Inputs, unaligned: str | None) -> dict[str, Any]:
     """The regions' volumes, projected shapes and paired volume (see the module docstring); the
-    shapes and the paired volume need ``same_parameters``, the pairing's ``same``."""
+    shapes and the paired volume need the same coordinates on both sides (``unaligned`` None, else
+    the pairing's reason why they are not)."""
     va, vb = a.region["volume"], b.region["volume"]
     fa, fb = va.number("fraction"), vb.number("fraction")
     same = {
         "n": a.region["settings"]["n"] == b.region["settings"]["n"],
         "seed": a.region["settings"]["seed"] == b.region["settings"]["seed"],
-        "searched parameters": same_parameters,
+        "searched parameters": unaligned is None,
     }
     return {
         "scope": VOLUME_INTERVAL_SCOPE,
@@ -417,7 +431,7 @@ def compare_regions(a: Inputs, b: Inputs, same_parameters: bool) -> dict[str, An
         "difference": fb - fa,
         "ratio": None if fa == 0 else fb / fa,
         "interval_overlap": interval_overlap(va.get("interval"), vb.get("interval")),
-        "shape": _shape(a, b) if same_parameters else "withheld: " + NOT_SAME_PARAMETERS,
+        "shape": _shape(a, b) if unaligned is None else "withheld: " + unaligned,
         "paired": (
             paired_volume(a.region_npz["non_implausible"], b.region_npz["non_implausible"])
             if all(same.values())
@@ -513,11 +527,12 @@ def _inside(unit: float, interval: Sequence[float]) -> bool:
 
 
 def compare_benchmarks(
-    a: Inputs, b: Inputs, pairs: Sequence[tuple[str, str]], same_parameters: bool
+    a: Inputs, b: Inputs, pairs: Sequence[tuple[str, str]], unaligned: str | None
 ) -> dict[str, Any]:
     """The best scores and points, over the compared ``pairs`` (``(A's name, B's name)``, each
     looked up on its own side), and the agreement blocks. A pair is constrained in both when A's
-    name is constrained on A and B's on B."""
+    name is constrained on A and B's on B. The distances need the same coordinates on both sides
+    (``unaligned`` None, else the pairing's reason why they are not)."""
     best_a, best_b = a.benchmark["best"], b.benchmark["best"]
     rows_a, rows_b = _rows(a), _rows(b)
     constrained_a, constrained_b = set(a.benchmark["constrained"]), set(b.benchmark["constrained"])
@@ -535,9 +550,9 @@ def compare_benchmarks(
         withheld["score difference"] = NOT_SAME_FIT
     elif a.benchmark["score_rule"] != b.benchmark["score_rule"]:
         withheld["score difference"] = "the benchmarks' score rules differ"
-    if not same_parameters:
-        withheld["distances"] = NOT_SAME_PARAMETERS
-    distances = scored and same_parameters
+    if unaligned is not None:
+        withheld["distances"] = unaligned
+    distances = scored and unaligned is None
 
     parameters = []
     for i, (name, name_b) in enumerate(pairs):
@@ -762,7 +777,7 @@ def compare_document(
         "parameters": section(
             ("spec", "posterior"), compare_parameters(a, b, pairing, correspondence)
         ),
-        "regions": section(("region", "region.npz"), compare_regions(a, b, pairing["same"])),
+        "regions": section(("region", "region.npz"), compare_regions(a, b, pairing["unaligned"])),
         "posteriors": section(("posterior", "draws"), compare_posteriors(a, b, coordinates)),
         "validation": section(
             ("region", "benchmark"),
@@ -782,7 +797,7 @@ def compare_document(
     if a.benchmark is not None:
         document["benchmarks"] = section(
             ("benchmark", "posterior"),
-            compare_benchmarks(a, b, pairs, pairing["same"]),
+            compare_benchmarks(a, b, pairs, pairing["unaligned"]),
         )
     if a.check is not None:
         document["checks"] = section(("check",), compare_checks(a, b))
@@ -807,7 +822,16 @@ def _cell(value: Any) -> str:
         return f"{value:.6g}"
     if isinstance(value, list):
         return " to ".join(_cell(v) for v in value)
-    return f"`{value}`"
+    return _code(str(value))
+
+
+def _code(text: str) -> str:
+    """``text`` as one code span safe in a table cell: its line breaks as spaces, ``|`` escaped,
+    and fenced by more backticks than any run of them inside it."""
+    text = re.sub(r"\s*\n\s*", " ", text.strip()).replace("|", "\\|")
+    fence = "`" * (max(map(len, re.findall("`+", text)), default=0) + 1)
+    pad = " " if text.startswith("`") or text.endswith("`") else ""
+    return f"{fence}{pad}{text}{pad}{fence}"
 
 
 def _pick(item: Any, path: str) -> Any:
@@ -847,6 +871,7 @@ def _headline_lines(document: Mapping[str, Any]) -> list[str]:
     regions, posteriors = document["regions"], document["posteriors"]
     shape, name = regions["shape"], posteriors["largest_wasserstein1_coordinate"]
     largest = next((r for r in posteriors["coordinates"] if r["name"] == name), {})
+    label = _labelled([largest])[0]["label"] if largest else name
     converged = "; ".join(
         f"{s.upper()} converged {_cell(posteriors[s]['converged'])}, lowest ESS "
         f"{_cell(posteriors[s]['lowest_ess'])}"
@@ -866,7 +891,7 @@ def _headline_lines(document: Mapping[str, Any]) -> list[str]:
             f"({_cell(shape['not_judged'])} pairs not judged)."
         ),
         f"- Posterior Wasserstein-1, largest: {_cell(largest.get('wasserstein1'))} "
-        f"({_cell(name)}); reference: that coordinate's split-half Wasserstein-1, A "
+        f"({_cell(label)}); reference: that coordinate's split-half Wasserstein-1, A "
         f"{_cell(largest.get('split_half_wasserstein1_a'))}, B "
         f"{_cell(largest.get('split_half_wasserstein1_b'))}, which understates the noise of a "
         f"chain that has not converged ({converged}).",
