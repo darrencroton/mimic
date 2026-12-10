@@ -8,6 +8,8 @@ The isothermal cooling model of Croton et al. (2006), through `mimic_sage_hot_co
 
 The cooling functions are the Sutherland & Dopita (1993) collisional-ionisation-equilibrium tables at eight metallicities, primordial to super-solar, loaded from `CoolFunctions/` at `init()` (`cooling_tables.c`). `log10(T)` below 4.0 is raised to 4.0, above the last grid point (8.5) the rate extrapolates linearly along the final interval, and `log10(Z)` is clamped to the grid.
 
+Cooling runs before the merger pass, and a Type 2 orphan cools from the last `Rvir` and `Vvir` it kept.
+
 ## Processing Contract
 
 - Supported mode: `process_by_galaxy`
@@ -36,10 +38,10 @@ The cooling functions are the Sutherland & Dopita (1993) collisional-ionisation-
 
 ## Notes
 
-The transport properties are not output and reset once per snapshot. `tcool` and `tff = sqrt(2) * tcool` are written with SAGE26's mass-rate conversion (`value * 1e10 / Hubble_h * SEC_PER_GIGAYEAR / UnitTime_in_s`), so neither is a time in Gyr. The early returns leave `RcoolToRvir`, `Cooling` and `CoolingRate` as they were. The `CGMrecipeOn 1` cooling pieces (the clustering-mass table, cold streams and bulk CGM cooling) live in the same shared header and are called by `sage26_regime_aware_cooling`.
+The transport properties are not output and reset once per snapshot. `tcool` and `tff = sqrt(2) * tcool` are written in Gyr/h (`value * UnitTime_in_s / SEC_PER_GIGAYEAR`), the conversion the CGM recipe uses; the physics keeps the code-unit `tcool`. The early returns leave `RcoolToRvir`, `Cooling` and `CoolingRate` as they were. The `CGMrecipeOn 1` cooling pieces (the clustering-mass table, cold streams and bulk CGM cooling) live in the same shared header and are called by `sage26_regime_aware_cooling`.
 
 ## Tests
 
-- `_tests/test_unit_sage26_calculate_cooling_budget.c`: the cooling tables (loading and interpolation in temperature and metallicity, out-of-range inputs), registration and lifecycle, the carried state on each return path, the hot-halo cooling branches, and the `CGMrecipeOn 1` no-cooling transport. The shared `CGMrecipeOn 1` cooling helpers are tested in `../../shared/_tests/test_unit_sage_cooling_physics.c`.
-- `_tests/test_integration_sage26_calculate_cooling_budget.py`: a `CGMrecipeOn 0` run of the budget behind the infall chain, checking that `tcool` is positive exactly where a galaxy has hot gas and a virial velocity, that `tff` is `sqrt(2) tcool`, and the `tcool` unit conversion on orphans.
+- `_tests/test_unit_sage26_calculate_cooling_budget.c`: the cooling tables (loading and interpolation in temperature and metallicity, out-of-range inputs), registration and lifecycle, the carried state on the normal-tail, outer-guard and no-interval return paths, the hot-halo cooling branches, and the `CGMrecipeOn 1` no-cooling transport. The shared `CGMrecipeOn 1` cooling helpers are tested in `../../shared/_tests/test_unit_sage_cooling_physics.c`.
+- `_tests/test_integration_sage26_calculate_cooling_budget.py`: a `CGMrecipeOn 0` run of the budget behind the infall chain, checking that `tcool` is positive exactly where a galaxy has hot gas and a virial velocity, that `tff` is `sqrt(2) tcool`, and the `tcool` conversion to Gyr/h on orphans.
 - The `CGMrecipeOn` refusals are covered at package level by `../_tests/test_unit_sage26_parameter_refusals.c`.

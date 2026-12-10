@@ -8,8 +8,9 @@ Both laws use the star-forming radius `reff = StarFormingDiskFactor * DiskScaleR
 
 - `SFprescription 0`: `strdot = SfrEfficiency * (ColdGas - cold_crit) / tdyn` above the critical mass `cold_crit = 0.19 * Vvir * reff`, and zero below it.
 - `SFprescription 1`: the molecular gas `H2gas` of an exponential disk integrated over radius (`shared/sage_h2_physics.h`), capped at `0.74 * ColdGas`, the hydrogen mass; `strdot = SfrEfficiency * H2gas / tdyn` with no critical-mass threshold. A non-positive `Vvir` or disk radius writes `H2gas` 0.
-- H I: `H1gas = max(0.74 * ColdGas - H2gas, 0) * (1 - f_ion)`, where `f_ion` is the ionised fraction of an exponential gas disk beyond the radius at which its surface density falls to 0.5 Msun/pc^2 (`shared/sage_hi_physics.h`).
+- H I: `H1gas = max(0.74 * ColdGas - H2gas, 0) * (1 - f_ion)`, where `f_ion` is the ionised fraction of an exponential gas disk beyond the radius at which its surface density falls to 0.5 Msun/pc^2 (`shared/sage_hi_physics.h`). It is formed on every ordinary (non-FFB) call, from the cold gas before this substep's star formation and the `H2gas` at that point (inherited under `SFprescription 0`, the BR06 value under `SFprescription 1`); under `SFprescription 0` it is not resynchronised after the depletion, so it can exceed the hydrogen left after star formation and feedback.
 - `NewStellarMass = strdot * dt`, floored at zero.
+- A feedback-free-burst row (`FFBRegime` 1, which occurs only with `EnhancedStarFormationOn` 1) gets no star formation, no H I block and no `NewStellarMass` here.
 
 ## Processing Contract
 
@@ -25,7 +26,7 @@ Both laws use the star-forming radius `reff = StarFormingDiskFactor * DiskScaleR
 
 1. `sage26_apply_star_formation_supernova` must be configured somewhere in the pipeline — without it `NewStellarMass` is never committed to the reservoirs (silent output loss).
 
-**Not refused:** the apply step's position (its own `init()` requires this module before it in the same substep phase); `sage26_calculate_supernova_feedback` absent or anywhere (its own `init()` checks the order); `sage26_ffb_star_formation` absent (with `EnhancedStarFormationOn 1`, `sage26_determine_ffb_regime` and the FFB module refuse that).
+**Not refused:** the apply step's position (its own `init()` requires this module before it in the same substep phase); `sage26_calculate_supernova_feedback` absent or anywhere (its own `init()` checks the order); `sage26_ffb_star_formation` absent (with `EnhancedStarFormationOn 1`, `sage26_determine_ffb_regime` refuses that).
 
 ## Properties
 
@@ -38,8 +39,9 @@ Both laws use the star-forming radius `reff = StarFormingDiskFactor * DiskScaleR
 - `StarFormingDiskFactor`: the number of disk scale radii over which stars form; required, within [0, 10]; the run files hold 3.0.
 - `SFprescription`: required, 0 (Croton et al. 2006) or 1 (Blitz & Rosolowsky 2006, the run files' value).
 - `H2RadialIntegrationOn` (1), `H2RadialNBins` (25), `H2RadialRMaxFactor` (5.0): the radial integration, required and accepted only at these values (the single-slab branch is not supported); the integration runs over 25 bins out to 5 disk scale radii.
+- `H2DepletionMode`: optional, absent meaning SAGE26's default 0, the only supported value; 1 to 5 and every other value are refused at initialisation naming the parameter and the value (the molecular depletion-time laws are not implemented).
 
-A missing key, or a value outside the accepted ones (also when `SFprescription` is 0), fails initialisation naming the parameter.
+A missing required key, or a value outside the accepted ones (also when `SFprescription` is 0), fails initialisation naming the parameter; `H2DepletionMode` is optional.
 
 ## Notes
 

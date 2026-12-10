@@ -21,7 +21,7 @@
  *
  * Reference: Croton et al. (2006, 2016)
  *
- * Ported from SAGE26 (MIT; Copyright (c) 2019-2026 Semi-Analytic Galaxy Evolution (SAGE)); see
+ * Physics from SAGE26 (MIT; Copyright (c) 2019-2026 Semi-Analytic Galaxy Evolution (SAGE)); see
  * models/sage26/LICENSE-SAGE26.
  */
 
@@ -36,6 +36,7 @@
 #include "shared/sage_constants.h"
 #include "shared/sage_h2_physics.h"
 #include "shared/sage_hi_physics.h"
+#include "shared/sage_physics_switches.h"
 #include "shared/time_parity.h"
 #include "module_system/parameter_helpers.h"
 
@@ -67,11 +68,8 @@ static const double KAUFFMANN96_SF_THRESHOLD = 0.19;
 /**
  * @brief SAGE26's H I block of starformation_and_feedback
  *
- * SAGE parity: H I is computed on every ordinary (non-FFB) call, from the cold gas before this
- * substep's star formation and the H2gas at that point (inherited under SFprescription 0, the
- * BR06 value under SFprescription 1). Under SFprescription 0 H I is not resynchronised after the
- * depletion, so it can exceed the hydrogen left after star formation and feedback: a deliberate
- * SAGE26 quirk.
+ * SAGE parity: H I is formed on every ordinary call from the pre-SF cold gas and, under
+ * SFprescription 0, not resynchronised after the depletion
  */
 static void calculate_h1gas(struct GalaxyData *gal, const double hubble_h) {
   /* ColdGas * HYDROGEN_MASS_FRAC - H2gas floored at zero, times 1 - ionized_gas_fraction */
@@ -132,6 +130,15 @@ static double sfr_br06(struct GalaxyData *gal, const float vvir, const double hu
 // ============================================================================
 
 int sage26_calculate_star_formation_init(void) {
+  /* Optional: absent means SAGE26's default 0, the only supported value */
+  int h2_depletion_mode = 0;
+  if (model_has_param("H2DepletionMode")) {
+    LOAD_PARAM_INT("H2DepletionMode", h2_depletion_mode);
+  }
+  if (mimic_sage_validate_switch_off("sage26_calculate_star_formation", "H2DepletionMode",
+                                     h2_depletion_mode, "a molecular depletion-time law") != 0) {
+    return -1;
+  }
   LOAD_AND_VALIDATE_RANGE_INCLUSIVE("SfrEfficiency", SFR_EFFICIENCY, 0.0, 1.0,
                                     "star formation efficiency");
   LOAD_AND_VALIDATE_RANGE_INCLUSIVE("StarFormingDiskFactor", STAR_FORMING_DISK_FACTOR, 0.0, 10.0,
@@ -187,10 +194,8 @@ int sage26_calculate_star_formation_process(struct ModuleContext *ctx, struct Ha
 
   struct GalaxyData *gal = halo->galaxy;
 
-  /* SAGE parity: SAGE26 hands an FFBRegime 1 row to starformation_ffb before its ordinary
-   * chain, so this module writes nothing on that row (no star formation, no H I block, no
-   * NewStellarMass); sage26_ffb_star_formation runs its whole transaction. FFBRegime is 1 only
-   * with EnhancedStarFormationOn 1. */
+  /* SAGE parity: an FFBRegime 1 row goes to starformation_ffb before this chain, so this module
+   * writes nothing on it */
   if (gal->FFBRegime == 1) {
     return 0;
   }

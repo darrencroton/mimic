@@ -22,9 +22,7 @@
  * and unphysical negative metallicities.
  * Enforces physical limit: metallicity ≤ 1.0 (100% metal mass fraction).
  *
- * SAGE parity (model_misc.c get_metallicity): double-precision arithmetic,
- * returns 0 unless both gas > 0 and metals > 0, caps at 1.0. Negative metal
- * reservoirs (possible from float cancellation) must yield Z = 0, not Z < 0.
+ * SAGE parity: double arithmetic; 0 unless gas > 0 and metals > 0; capped at 1.0
  *
  * @param gas     Total gas mass (e.g., HotGas, ColdGas, EjectedGas)
  * @param metals  Metal mass in the gas (e.g., MetalsHotGas)

@@ -16,7 +16,7 @@
  *
  * Reference: White & Frenk (1991), Croton et al. (2006, 2016)
  *
- * Ported from SAGE26 (MIT; Copyright (c) 2019-2026 Semi-Analytic Galaxy Evolution (SAGE)); see
+ * Physics from SAGE26 (MIT; Copyright (c) 2019-2026 Semi-Analytic Galaxy Evolution (SAGE)); see
  * models/sage26/LICENSE-SAGE26.
  */
 
@@ -120,9 +120,8 @@ int sage26_calculate_cooling_budget_process(struct ModuleContext *ctx, struct Ha
 
   struct Halo *halo = &halos[0];
 
-  // SAGE parity: cooling runs for every non-merged galaxy, Type 2 orphans
-  // included, before the merger pass. An orphan keeps its last Rvir and Vvir, and
-  // the outer guard needs only HotGas > 0 and Vvir > 0.
+  // SAGE parity: every non-merged galaxy cools, Type 2 orphans included; the outer guard needs
+  // only HotGas > 0 and Vvir > 0
   if (halo->galaxy == NULL) {
     return 0;
   }
@@ -132,7 +131,7 @@ int sage26_calculate_cooling_budget_process(struct ModuleContext *ctx, struct Ha
   // With CGMrecipeOn 1 SAGE26 calls cooling_recipe_regime_aware instead of cooling_recipe_hot,
   // which sage26_regime_aware_cooling owns whole. The carried state says no cooling, so
   // sage26_radio_mode_heating (CoolingGas > 0 gate) and sage26_apply_cooling (path -1, zero
-  // mass) write nothing, and no galaxy property is written here.
+  // mass) write nothing; this module writes only that no-cooling transport.
   if (CGM_RECIPE_ON == 1) {
     galaxy->CoolingGas = 0.0;
     galaxy->CoolingX = 0.0;
@@ -161,10 +160,11 @@ int sage26_calculate_cooling_budget_process(struct ModuleContext *ctx, struct Ha
   // SAGE26's cooling_recipe_hot up to the AGN step, with CGMrecipeOn 0: the shared
   // implementation writes tcool, tff and RcoolToRvir as SAGE26 does, including its early
   // returns, and never refuses with CGMrecipeOn 0 (only the CGMrecipeOn 1 streams read the
-  // stored snapshot's redshift).
+  // current snapshot's redshift).
   struct MimicSageHotCoolingLocals locals;
   double coolingGas = 0.0;
-  if (mimic_sage_hot_cooling_budget(halo, ctx->params, dt_obj, 0, 0.0, &locals, &coolingGas) != 0) {
+  if (mimic_sage_hot_cooling_budget(halo, ctx->params, ctx->snapshot_number, dt_obj, 0, 0.0,
+                                    &locals, &coolingGas) != 0) {
     return -1;
   }
 

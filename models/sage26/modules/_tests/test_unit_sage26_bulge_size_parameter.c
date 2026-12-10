@@ -83,6 +83,7 @@ int test_mode3_disk_radius_needs_configuration(void) {
   for (size_t v = 0; v < COUNT(values); v++) {
     reset_config();
     sage26_test_append_model_parameter("BulgeSizeOn", values[v]);
+    sage26_test_append_model_parameter("DarkSAGEMode", "0");
     TEST_ASSERT(sage26_set_disk_scale_radius_init() == 0, "init must accept 0 and 3");
     struct GalaxyData g;
     memset(&g, 0, sizeof(g));

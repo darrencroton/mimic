@@ -1,9 +1,9 @@
 #!/usr/bin/env python
 
 """
-SAGE Gas Fraction Plot
+Mimic Gas Fraction Plot
 
-This module generates a plot showing the gas fraction vs. stellar mass for SAGE galaxy data.
+This module generates a plot showing the gas fraction vs. stellar mass for Mimic galaxy data.
 """
 
 import random
@@ -37,12 +37,10 @@ def plot(
         galaxies: Galaxy data as a numpy recarray
         volume: Simulation volume in (Mpc/h)^3
         metadata: Dictionary with additional metadata
-        params: Dictionary with SAGE parameters
+        params: Dictionary with Mimic parameters
         output_dir: Output directory for the plot
         output_format: File format for the output
-
-    verbose: Whether to print verbose output
-
+        verbose: Whether to print verbose output
 
     Returns:
         Tuple of (plot_path, skip_message):

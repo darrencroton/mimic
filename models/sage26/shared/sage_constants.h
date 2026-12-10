@@ -31,9 +31,8 @@
 #define SAGE_MERGTIME_CEILING 998.0
 #define SAGE_MERGTIME_IMMEDIATE -1.0
 
-/* SAGE parity: the disk-SF yield and collisional_starburst_recipe (which also requires
- * the trigger ratio below ThreshMajorMerger) both gate the retained metals on this
- * cold-gas floor (1e10 Msun/h code units). */
+/* SAGE parity: the disk-SF yield and collisional_starburst_recipe both gate the retained metals
+ * on this cold-gas floor */
 #define SAGE_COLD_GAS_YIELD_THRESHOLD 1.0e-8
 
 /* Krumholz & Dekel (2011) metal-ejection halo-mass scale, in 1e10 Msun/h:

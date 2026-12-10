@@ -21,6 +21,9 @@ output:
   snapshot_list: [49, 28, 23, 16, 12, 10, 8, 7]
 
 SubSteps: 10
+TimestepScheme: dynamic  # SAGE26 v1.0.1's adaptive substep rule as Mimic's dynamic scheme: each
+MinDynamicSubsteps: 10   # FoF group runs N = min(Max, max(Min, ceil(SubSteps dT / t_dyn))), so
+MaxDynamicSubsteps: 30   # the package runs SAGE26's rule rather than a fixed SubSteps per interval
 
 modules:
 
@@ -89,7 +92,10 @@ modules:
 
   parameters:
     # Reionisation
+    ReionizationOn: 1                   # Reionization (1 only; to switch it off, remove sage26_reionization with ReionizationOn, Reionization_z0 and Reionization_zr)
     GlobalBaryonFraction: 0.17          # Cosmic baryon fraction (Planck 2018)
+    Reionization_z0: 8.0                # Redshift at which the filtering mass peaks
+    Reionization_zr: 7.0                # Redshift at which reionization completes
 
     # CGM regime
     CGMrecipeOn: 1                      # Two-regime CGM (0=off: classic hot-halo cooling, 1=on)
@@ -112,6 +118,9 @@ modules:
     StarburstColdGasOn: 1               # Starbursts consume the cold gas (1 only)
 
     # Supernova Feedback
+    EnergySN: 1.0e51                    # Energy per supernova [erg]
+    EtaSN: 5.0e-3                       # Supernovae per solar mass of stars formed
+    SupernovaRecipeOn: 1                # Supernova feedback (1 only; 0 is not supported)
     FeedbackReheatingEpsilon: 2.9       # Reheating efficiency
     FeedbackEjectionEfficiency: 0.3     # Ejection efficiency
     FIREmodeOn: 1                       # SN feedback (0=fixed efficiency, 1=FIRE mass loading)
@@ -139,3 +148,8 @@ modules:
 
     # Bulge Sizes
     BulgeSizeOn: 3                      # Bulge sizes (0=none, 3=Tonini et al. 2016)
+
+    # Disk instability, radially resolved discs and dust
+    DiskInstabilityOn: 1                # Disk instability (1 only; to switch it off, remove sage26_disk_instability and its key)
+    DarkSAGEMode: 0                     # Radially resolved discs (0 only)
+    DustySAGEMode: 0                    # Dust (0 only)

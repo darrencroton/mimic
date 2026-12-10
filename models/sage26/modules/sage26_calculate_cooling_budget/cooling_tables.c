@@ -61,9 +61,8 @@ static double get_rate(int tab, double logTemp) {
     logTemp = LOG_TEMP_MIN;
   }
 
-  // SAGE parity: only the low end is clamped. Above the last grid point (8.5) the
-  // index is capped to the final interval and the rate extrapolates linearly along
-  // it, as SAGE26's code does.
+  // SAGE parity: only the low end is clamped; above 8.5 the rate extrapolates linearly along
+  // the last interval
   int index = (int)((logTemp - LOG_TEMP_MIN) * inv_dlogT);
   if (index >= TEMP_INDEX_MAX) {
     index = TEMP_INDEX_MAX - 1;

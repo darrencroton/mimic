@@ -12,8 +12,9 @@ Every configuration sets every key its modules read, explicitly. The keys come f
 module's module_info.yaml `parameters` list, which `make lint-parameters` holds to the code,
 with the vertical run file's values (models/sage26/input/sage26_mini-millennium.yaml), except
 CGMrecipeOn, set to 0 because no CGM module is configured, so the star-formation modules take the
-classic hot-gas routing. Runs use the run file's SubSteps (10) and write snapshots
-63 and 16 (the FFB snapshot S).
+classic hot-gas routing. Runs use Mimic's fixed scheme at 10 substeps per interval, the value of
+SubSteps in the vertical run file, whose dynamic scheme they do not use, and write snapshots
+63 and 16 (the FFB snapshot).
 
 Minimal pipeline (Off, On; EnhancedStarFormationOn 1 for On), in the run file's order:
   pre_timestep:   sage26_determine_ffb_regime
@@ -33,8 +34,9 @@ pipeline without it give byte-identical output in every field of every row of bo
 On writes its domain (the observable list):
   - FFBRegime: in {0, 1} on every output row of both snapshots (range [0, 1], creation value 0;
     README.md, "Properties": "Writes: FFBRegime").
-  - Witness: at least one row with FFBRegime 1 at snapshot S = 16.
-  - Exceptions: none. FFBRegime is the only property the module writes.
+  - Witness: at least one row with FFBRegime 1 at snapshot 16.
+  - Exceptions: none. FFBRegime is the only output property the module writes (it also sets the
+    internal FFBDraw, which is not output).
 
 Runs: the file launches three, one per distinct configuration (Off with the module, Off without
 it, On).
@@ -69,8 +71,9 @@ TRANSACTION = "sage26_ffb_star_formation"
 FH = "process_full_halo"
 BG = "process_by_galaxy"
 
-# The vertical run file's SubSteps and the snapshots written, with their binary output files on
-# mini-millennium's committed test trees (16 is the FFB snapshot S, z = 7.272)
+# The substeps per interval of Mimic's fixed scheme (the value of SubSteps in the vertical run
+# file, whose dynamic scheme these runs do not use) and the snapshots written, with their binary
+# output files on mini-millennium's committed test trees (16 is the FFB snapshot, z = 7.272)
 SUBSTEPS = 10
 FFB_SNAPSHOT = 16
 OUTPUT_FILES = {63: "model_z0.000_0", FFB_SNAPSHOT: "model_z7.272_0"}
@@ -85,6 +88,13 @@ PARAMETER_VALUES = {
     "RecycleFraction": 0.43,
     "CGMrecipeOn": 0,
     "FIREmodeOn": 1,
+    "EnergySN": 1.0e51,
+    "EtaSN": 5.0e-3,
+    "ReionizationOn": 1,
+    "SupernovaRecipeOn": 1,
+    "DiskInstabilityOn": 1,
+    "DarkSAGEMode": 0,
+    "DustySAGEMode": 0,
     "FeedbackReheatingEpsilon": 2.9,
     "FeedbackEjectionEfficiency": 0.3,
     "Yield": 0.025,
@@ -139,7 +149,7 @@ def test_off_is_noop():
 
 
 def test_on_writes_domain():
-    """At EnhancedStarFormationOn 1 every FFBRegime is 0 or 1; snapshot S has an FFB row."""
+    """At EnhancedStarFormationOn 1 every FFBRegime is 0 or 1; snapshot 16 has an FFB row."""
     require_pair()
     require_mimic()
     with mimic_run(f"{MODULE}_on", MINIMAL, parameters_for(MINIMAL)) as run:

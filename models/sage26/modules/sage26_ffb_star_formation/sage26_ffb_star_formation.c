@@ -13,21 +13,25 @@
  *   stars = min(EnhancedSFEfficiency * ColdGas / tdyn * dt, ColdGas), with
  *           SAGE26's NaN, infinity and sign guards
  *   the disk history sampled from these stars and the cold gas
+ *   compute_sn_feedback_ffb against the cold gas before the commit: the reheated
+ *           mass from the stars, the stars capped at that cold gas, the ejection
  *   metallicity = Z(cold gas); update_from_star_formation(stars, metallicity)
- *   compute_sn_feedback_ffb against the remaining cold gas, which may reduce
- *           the local stars and the reheated mass
+ *   the per-snapshot disk histories from the stars committed and that metallicity
+ *   metallicity = Z(cold gas left by the commit)
  *   the reheated mass clamped to the remaining cold gas
- *   update_from_feedback(reheated, ejected, the same metallicity)
- *   the yield from the renormalised stars
+ *   update_from_feedback(reheated, ejected, that metallicity)
+ *   the yield from the stars committed
  *
  * With EnhancedStarFormationOn 1, init() requires this module immediately before
  * sage26_calculate_star_formation (by galaxy, same substep phase) and sage26_determine_ffb_regime
  * in pre_timestep; with 0 it writes nothing. No transport property is written. SAGE26's
- * SaveFullSFH block is not supported.
+ * SaveFullSFH and SaveFullMH block is always run: after the commit, the stars and their locked
+ * metals go into the disk bins of the per-snapshot histories (SFHMassDisk, MHMetalsDisk) at the
+ * snapshot being evolved to.
  *
  * Reference: Li et al. (2024); Croton et al. (2016)
  *
- * Ported from SAGE26 (MIT; Copyright (c) 2019-2026 Semi-Analytic Galaxy Evolution (SAGE)); see
+ * Physics from SAGE26 (MIT; Copyright (c) 2019-2026 Semi-Analytic Galaxy Evolution (SAGE)); see
  * models/sage26/LICENSE-SAGE26.
  */
 
@@ -83,7 +87,9 @@ static double FEEDBACK_EJECTION_EFFICIENCY;
 static double YIELD;
 static double FRAC_Z_LEAVE_DISK;
 
-/* SAGE26's EnergySNcode and EtaSNcode */
+/* The EnergySN and EtaSN parameters, and SAGE26's EnergySNcode and EtaSNcode */
+static double energy_sn_erg;
+static double eta_sn_per_msun;
 static double energy_sn_code;
 static double eta_sn_code;
 
@@ -272,13 +278,13 @@ static void trace_init(struct Sage26FfbStarFormationTrace *t) {
   t->metallicity = NAN;
   t->sf_caps = (struct MimicSageHydrogenCapLocals){-1, NAN, -1, -1};
 
+  t->feedback_metallicity = NAN;
+
   /* compute_sn_feedback_ffb's locals */
   mimic_sage_fire_locals_init(&t->feedback.fire);
   t->feedback.stars_in = NAN;
   t->feedback.mass_loading_written = -1;
-  t->feedback.reheated_pre_renorm = NAN;
-  t->feedback.renorm_binds = -1;
-  t->feedback.renorm_fac = NAN;
+  t->feedback.stars_cap_binds = -1;
   t->feedback.stars_out = NAN;
   t->feedback.reheated_out = NAN;
   t->feedback.ejection_evaluated = -1;
@@ -305,7 +311,6 @@ static void trace_init(struct Sage26FfbStarFormationTrace *t) {
   t->commit.metals_cap_binds = -1;
   t->commit.hydrogen_caps = (struct MimicSageHydrogenCapLocals){-1, NAN, -1, -1};
 
-  t->yield_stars = NAN;
   t->yield = (struct MimicSageDiskYieldLocals){-1, NAN, NAN, -1};
 }
 
@@ -361,6 +366,8 @@ int sage26_ffb_star_formation_init(void) {
               MODULE_NAME, FIRE_MODE_ON, ENHANCED_STAR_FORMATION_ON);
     return -1;
   }
+  LOAD_PARAM_DOUBLE("EnergySN", energy_sn_erg);
+  LOAD_PARAM_DOUBLE("EtaSN", eta_sn_per_msun);
   LOAD_PARAM_DOUBLE("FeedbackReheatingEpsilon", FEEDBACK_REHEATING_EPSILON);
   if (mimic_sage_validate_feedback_reheating_epsilon(MODULE_NAME, FEEDBACK_REHEATING_EPSILON) !=
       0) {
@@ -379,9 +386,12 @@ int sage26_ffb_star_formation_init(void) {
     return -1;
   }
 
-  // SAGE26's EnergySNcode and EtaSNcode
-  energy_sn_code = mimic_sage_energy_sn_code(MimicConfig.UnitEnergy_in_cgs, MimicConfig.Hubble_h);
-  eta_sn_code = mimic_sage_eta_sn_code(MimicConfig.UnitMass_in_g, MimicConfig.Hubble_h);
+  // SAGE26's EnergySNcode and EtaSNcode, from the EnergySN and EtaSN parameters
+  if (mimic_sage_derive_sn_codes(MODULE_NAME, energy_sn_erg, eta_sn_per_msun,
+                                 MimicConfig.UnitEnergy_in_cgs, MimicConfig.UnitMass_in_g,
+                                 MimicConfig.Hubble_h, &energy_sn_code, &eta_sn_code) != 0) {
+    return -1;
+  }
 
   VERBOSE_LOG("SAGE FFB star formation module initialized");
   VERBOSE_LOG("  EnhancedStarFormationOn = %d%s", ENHANCED_STAR_FORMATION_ON,
@@ -416,11 +426,15 @@ int sage26_ffb_star_formation_process(struct ModuleContext *ctx, struct Halo *ha
   struct Sage26FfbStarFormationTrace t;
   trace_init(&t);
 
+  // ========================================================================
+  // 1. The substep interval, the history bin and the redshift, checked before any write
+  // ========================================================================
+
   double dt = 0.0;
   const enum MimicObjectTimeStatus dt_status = mimic_object_substep_dt(halo, ctx, &dt);
   if (dt_status == MIMIC_OBJECT_TIME_SKIP_INITIAL) {
-    // SAGE parity: SAGE26 is undefined in this state (it would index the snapshot -1); the
-    // package writes nothing, as its SF, SN and burst modules do
+    // No positive interval (the core's snapshot-zero birth): the package writes nothing, as its
+    // SF, SN and burst modules do; SAGE26 evolves a snapshot-0 galaxy from z = 1000
     observe(&t);
     return 0;
   }
@@ -433,15 +447,15 @@ int sage26_ffb_star_formation_process(struct ModuleContext *ctx, struct Halo *ha
   }
   t.dt = dt;
 
-  /* Checked before anything is written: the substep's history bin, and the redshift of the row's
-   * stored snapshot that the FFB feedback reads, refused outside the run's redshift table */
+  /* Checked before anything is written: the substep's history bin, and the redshift of the
+   * snapshot being evolved to that the FFB feedback reads, refused outside the redshift table */
   t.bin = mimic_sage_sfr_step_bin(ctx->substep_number, ctx->num_substeps);
   if (t.bin < 0) {
     ERROR_LOG("Invalid FFB disk SF history bin for halo %lld (substep %d of %d)", halo->HaloNr,
               ctx->substep_number, ctx->num_substeps);
     return -1;
   }
-  if (mimic_sage_fire_stored_redshift(ctx->params, halo->SnapNum, &t.redshift) != 0) {
+  if (mimic_sage_fire_snapshot_redshift(ctx->params, ctx->snapshot_number, &t.redshift) != 0) {
     ERROR_LOG("%s: no FFB FIRE scaling for galaxy HaloNr %lld", MODULE_NAME, halo->HaloNr);
     return -1;
   }
@@ -462,8 +476,7 @@ int sage26_ffb_star_formation_process(struct ModuleContext *ctx, struct Halo *ha
   // ========================================================================
 
   /* SAGE parity: FFB bypasses the BR06 law and leaves H2gas 0; the H I block then forms H1gas
-   * from the whole cold hydrogen with the ionisation cut. The prescription-1 hydrogen caps of the
-   * commits below still apply. H2DepletionTime_Gyr is not written. */
+   * from the whole cold hydrogen */
   gal->H2gas = 0.0f;
   mimic_sage_calculate_h1gas(gal, ctx->params->Hubble_h);
 
@@ -471,14 +484,14 @@ int sage26_ffb_star_formation_process(struct ModuleContext *ctx, struct Halo *ha
   // 4. Star formation from the cold gas
   // ========================================================================
 
-  const double stars = ffb_stars(gal->ColdGas, vvir, reff, tdyn, dt, &t);
-  t.stars_formed = stars;
+  const double stars_formed = ffb_stars(gal->ColdGas, vvir, reff, tdyn, dt, &t);
+  t.stars_formed = stars_formed;
 
   // ========================================================================
   // 5. The disk history, from the stars formed and the cold gas before any commit
   // ========================================================================
 
-  if (mimic_sage_sample_disk_sfr(gal, t.bin, stars, dt) != 0) {
+  if (mimic_sage_sample_disk_sfr(gal, t.bin, stars_formed, dt) != 0) {
     ERROR_LOG("Invalid FFB disk SF history bin for halo %lld (substep %d of %d)", halo->HaloNr,
               ctx->substep_number, ctx->num_substeps);
     return -1;
@@ -496,45 +509,53 @@ int sage26_ffb_star_formation_process(struct ModuleContext *ctx, struct Halo *ha
   struct GalaxyData *central_gal = ctx->central_galaxy->galaxy;
 
   // ========================================================================
-  // 6. The star-formation commit with the pre-commit metallicity
+  // 6. The FFB feedback budget against the cold gas before the commit
   // ========================================================================
 
-  /* SAGE parity: this metallicity is computed once, before the commit, and reused by the feedback
-   * commit below; the ordinary path recomputes it after the commit */
+  /* The budget runs before the star-formation commit, against the cold gas it has not yet
+   * depleted, so the stars committed, the supernova masses and the yield all refer to the same
+   * burst. ffb_stars has already capped the stars at this cold gas, so, for ColdGas >= 0 (its
+   * declared range), the budget's cap of the stars returns them unchanged and the history sample
+   * above used the stars committed; a negative ColdGas, for which ffb_stars returns 0, would be
+   * capped to that negative value here */
+  double stars = stars_formed;
+  double reheated_mass = 0.0;
+  double ejected_mass = 0.0;
+  mimic_sage_ffb_sn_feedback(vvir, t.redshift, gal->ColdGas, FEEDBACK_REHEATING_EPSILON,
+                             FEEDBACK_EJECTION_EFFICIENCY, eta_sn_code, energy_sn_code, &stars,
+                             &reheated_mass, &ejected_mass, &gal->MassLoading, &t.feedback);
+  t.reheated_from_budget = reheated_mass;
+
+  // ========================================================================
+  // 7. The star-formation commit with the pre-commit metallicity
+  // ========================================================================
+
   const double metallicity = mimic_get_metallicity(gal->ColdGas, gal->MetalsColdGas);
   t.metallicity = metallicity;
   mimic_sage_update_from_star_formation(gal, stars, metallicity, RECYCLE_FRACTION, SF_PRESCRIPTION,
                                         &t.sf_caps);
 
+  /* SAGE parity: the per-snapshot DISK histories take the burst's stars, after the commit and
+   * with the metallicity from before it, in the bin of the snapshot being evolved to */
+  (void)mimic_sage_record_history_stars(gal, MIMIC_SAGE_HISTORY_DISK, ctx->snapshot_number, stars,
+                                        metallicity, RECYCLE_FRACTION);
+
   // ========================================================================
-  // 7. The package's StarFormationRate diagnostic (not a SAGE26 output)
+  // 8. The package's StarFormationRate diagnostic (not a SAGE26 output)
   // ========================================================================
 
-  // Accumulate the snapshot-averaged StarFormationRate from the stars formed, as
+  // Accumulate the snapshot-averaged StarFormationRate from the stars committed, as
   // sage26_apply_star_formation_supernova does for the ordinary path
   if (halo->dT > 0.0) {
     gal->StarFormationRate += stars / halo->dT;
   }
 
   // ========================================================================
-  // 8. The FFB feedback budget against the remaining cold gas
+  // 9. The feedback's metallicity and the reheated mass, from the cold gas the commit left
   // ========================================================================
 
-  /* SAGE parity: the budget runs after the star-formation commit and renormalises a local copy of
-   * the stars against the cold gas that commit left; the committed stellar mass and
-   * the history keep the stars formed, and only the yield uses the renormalised stars */
-  double yield_stars = stars;
-  double reheated_mass = 0.0;
-  double ejected_mass = 0.0;
-  mimic_sage_ffb_sn_feedback(vvir, t.redshift, gal->ColdGas, FEEDBACK_REHEATING_EPSILON,
-                             FEEDBACK_EJECTION_EFFICIENCY, eta_sn_code, energy_sn_code,
-                             &yield_stars, &reheated_mass, &ejected_mass, &gal->MassLoading,
-                             &t.feedback);
-  t.reheated_from_budget = reheated_mass;
-
-  // ========================================================================
-  // 9. The reheated mass clamped again to the remaining cold gas
-  // ========================================================================
+  const double feedback_metallicity = mimic_get_metallicity(gal->ColdGas, gal->MetalsColdGas);
+  t.feedback_metallicity = feedback_metallicity;
 
   /* SAGE parity: clamped here and again inside update_from_feedback */
   t.reheat_clamp_binds = reheated_mass > gal->ColdGas;
@@ -545,22 +566,21 @@ int sage26_ffb_star_formation_process(struct ModuleContext *ctx, struct Halo *ha
   t.ejected_to_commit = ejected_mass;
 
   // ========================================================================
-  // 10. The feedback commit to the FoF central's pair, with the step-6 metallicity
+  // 10. The feedback commit to the FoF central's pair
   // ========================================================================
 
   /* SAGE parity: the FoF central (SAGE26's centralgal) receives the feedback, and ITS Regime
    * selects the pair with CGMrecipeOn 1 */
-  mimic_sage_update_from_feedback(gal, central_gal, reheated_mass, ejected_mass, metallicity,
-                                  SF_PRESCRIPTION, CGM_RECIPE_ON, &t.commit);
+  mimic_sage_update_from_feedback(gal, central_gal, reheated_mass, ejected_mass,
+                                  feedback_metallicity, SF_PRESCRIPTION, CGM_RECIPE_ON, &t.commit);
 
   // ========================================================================
-  // 11. The yield from the renormalised stars
+  // 11. The yield from the stars committed
   // ========================================================================
 
   /* SAGE parity: the Krumholz & Dekel (2011) scale reads the FoF central's float Mvir */
-  t.yield_stars = yield_stars;
-  mimic_sage_apply_disk_yield(gal, central_gal, (float)ctx->central_galaxy->Mvir, yield_stars,
-                              YIELD, FRAC_Z_LEAVE_DISK, CGM_RECIPE_ON, &t.yield);
+  mimic_sage_apply_disk_yield(gal, central_gal, (float)ctx->central_galaxy->Mvir, stars, YIELD,
+                              FRAC_Z_LEAVE_DISK, CGM_RECIPE_ON, &t.yield);
 
   // ========================================================================
   // 12. No disk instability and no transport field
@@ -569,12 +589,14 @@ int sage26_ffb_star_formation_process(struct ModuleContext *ctx, struct Halo *ha
   t.path = SAGE26_FFB_PATH_COMPLETE;
   observe(&t);
 
-  DEBUG_LOG("Type=%d: FFB stars formed=%.3e, renormalised=%.3e, reheated=%.3e, ejected=%.3e",
-            halo->Type, stars, yield_stars, reheated_mass, ejected_mass);
+  DEBUG_LOG("Type=%d: FFB stars=%.3e, reheated=%.3e, ejected=%.3e", halo->Type, stars,
+            reheated_mass, ejected_mass);
   return 0;
 }
 
 int sage26_ffb_star_formation_cleanup(void) {
+  test_observer = NULL;
+  test_observer_user = NULL;
   VERBOSE_LOG("SAGE FFB star formation module cleaned up");
   return 0;
 }

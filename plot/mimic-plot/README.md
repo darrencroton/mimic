@@ -143,15 +143,7 @@ in your Mimic YAML parameter file at the SAGE output directory:
 python mimic-plot.py --param-file=sage.yaml --input-format=sage-hdf5
 ```
 
-The SAGE-native reader (`sage_native_hdf5.py`) is an isolated add-on. It
-maps SAGE field names to Mimic field names (e.g. `IntraClusterStars` →
-`ICS`, `EjectedMass` → `EjectedGas`), reconstructs `Pos`/`Vel`/`Spin`
-from the per-component datasets SAGE writes, and combines
-`SfrDisk + SfrBulge` into Mimic's `StarFormationRate`. Mimic-only fields
-that SAGE does not export remain zero-filled and the standard validation
-helpers automatically skip plots that need them. To remove SAGE-native
-support, delete `sage_native_hdf5.py` and the `>>> SAGE-NATIVE-HDF5 >>>`
-... `<<< SAGE-NATIVE-HDF5 <<<` blocks in `mimic-plot.py`.
+The SAGE-native reader (`sage_native_hdf5.py`) is an isolated add-on. It maps SAGE field names to Mimic field names (e.g. `IntraClusterStars` → `ICS`, `EjectedMass` → `EjectedGas`), reconstructs `Pos`/`Vel`/`Spin` from the per-component datasets SAGE writes, and combines `SfrDisk + SfrBulge` into Mimic's `StarFormationRate`. SAGE's two-dimensional per-snapshot datasets are read into the Mimic field of the same name when their width matches the field's and refused with `SageNativeWidthError` otherwise. Mimic-only fields that SAGE does not export remain zero-filled and the standard validation helpers automatically skip plots that need them. To remove SAGE-native support, delete `sage_native_hdf5.py` and the `>>> SAGE-NATIVE-HDF5 >>>` ... `<<< SAGE-NATIVE-HDF5 <<<` blocks in `mimic-plot.py`.
 
 **Note:** By default, both snapshot and evolution plots are generated if neither `--evolution-plots` nor `--snapshot-plots` is specified. The evolution stage returns at once, reading no snapshots, when no registered evolution figure is selected (a model registry with no evolution figures, or `--plots` naming only snapshot figures). Snapshot figures receive `metadata["redshift"]`, the redshift of the plotted snapshot from the package's `a_list`, as evolution figures do.
 
@@ -169,7 +161,7 @@ Figures are rendered with matplotlib's display-free Agg backend, so the tool nee
 
 ## Available Plots
 
-The plot registry is model-specific: it lives in the active model package at `models/<MODEL>/plots/figures/__init__.py`, which is the source of truth for registered plot names. The lists below summarise the shipped sage16 registry (18 snapshot plots and 4 evolution plots); the sage26 package registers 30 snapshot plots and 18 evolution plots (the sage16 figures and ports of figures from SAGE26's plotting scripts, listed in its README's *Plots* section); the sham package registers 8 snapshot plots and no evolution plots (`halo_mass_function`, `spin_distribution`, `velocity_distribution`, `spatial_distribution`, and the SHAM figures `stellar_mass_function`, `sham_stellar_halo_relation`, `sham_satellite_fraction` and `sham_correlation_function`), and the hod package registers 5 snapshot plots and no evolution plots (`halo_mass_function`, `spatial_distribution`, and the HOD figures `hod_occupation`, `hod_satellite_profile` and `hod_correlation_function`).
+The plot registry is model-specific: it lives in the active model package at `models/<MODEL>/plots/figures/__init__.py`, which is the source of truth for registered plot names. The lists below summarise the shipped sage16 registry (18 snapshot plots and 4 evolution plots); the sage26 package registers 31 snapshot plots and 18 evolution plots (the sage16 figures, figures that follow SAGE26's plotting scripts and one figure of its own, `star_formation_history`, listed in its README's *Plots* section); the sham package registers 8 snapshot plots and no evolution plots (`halo_mass_function`, `spin_distribution`, `velocity_distribution`, `spatial_distribution`, and the SHAM figures `stellar_mass_function`, `sham_stellar_halo_relation`, `sham_satellite_fraction` and `sham_correlation_function`), and the hod package registers 5 snapshot plots and no evolution plots (`halo_mass_function`, `spatial_distribution`, and the HOD figures `hod_occupation`, `hod_satellite_profile` and `hod_correlation_function`).
 
 ### Snapshot Plots (Single Redshift)
 

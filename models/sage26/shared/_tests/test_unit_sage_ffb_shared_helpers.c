@@ -12,17 +12,20 @@
  * FFB feedback budget (SAGE26's compute_sn_feedback_ffb):
  * - test_ffb_feedback_valid_capped: a valid scaling (Vvir 100 km/s, z 1) above 60 km/s: the
  *   division form of the velocity term, the eta cap binding, MassLoading written as the float
- *   eta, reheated = eta * stars, no renormalisation, E_FB below E_lift: no ejection
+ *   eta, reheated = eta * stars, the stars below the cold gas (no cap), E_FB below E_lift: no
+ *   ejection
  * - test_ffb_feedback_valid_ejects: the same with the eta cap not binding: E_FB above E_lift ejects
  * - test_ffb_feedback_low_velocity_floor: Vvir 0.5 km/s: the velocity floored at 1 for the scaling
  *   (pow(1/60, -3.2)), the unfloored Vvir in the eta cap and the ejection, the coupling capped
  * - test_ffb_feedback_invalid_vvir: Vvir 0 and -5: MassLoading keeps its seeded value, reheated 0,
  *   no ejection, stars unchanged
  * - test_ffb_feedback_invalid_redshift: z -0.5 with Vvir 100: the same, although Vvir > 0
- * - test_ffb_feedback_renormalised: stars + reheated above the cold gas the caller passes: both
- *   scaled by ColdGas / (stars + reheated), the ejection from the scaled values
- * - test_ffb_feedback_renorm_second_guard: cold gas -1, stars 0, an invalid scaling: the first
- *   guard holds and the second (stars + reheated > 0) does not, so nothing is scaled
+ * - test_ffb_feedback_stars_capped: stars above the cold gas the caller passes: the reheated mass
+ *   is eta times the stars as passed, then the stars alone are capped at the cold gas, and the
+ *   ejection is formed from the capped stars and that reheated mass; a balance of stars plus
+ *   reheated mass against the cold gas would give other values
+ * - test_ffb_feedback_no_balance: stars below the cold gas but stars + reheated above it: neither
+ *   the stars nor the reheated mass is reduced
  * H I block (SAGE26's calculate_h1gas and ionized_gas_fraction):
  * - test_hi_paths: a table of cold gas, H2 and radius rows, each H1gas equal to SAGE26's
  *   expression written here and nothing but H1gas written: the ionisation cut's general
@@ -72,15 +75,17 @@ static int same_f32(const float a, const float b) { return memcmp(&a, &b, sizeof
 // FFB FEEDBACK BUDGET
 // ============================================================================
 
-/** SAGE26's compute_sn_feedback_ffb with FIREmodeOn 1, written out */
+/** SAGE26's compute_sn_feedback_ffb with FIREmodeOn 1, written out; `balance` instead scales
+ *  stars and reheated mass together when their sum exceeds the cold gas (the main path's
+ *  balance), to show that an input discriminates */
 struct ffb_expected {
   double stars, reheated, ejected;
   float mass_loading;
 };
 
-static struct ffb_expected expected_ffb(const float vvir, const double z, const float cold_gas,
-                                        const double stars_in, const float mass_loading_in,
-                                        const double energy_sn) {
+static struct ffb_expected expected_ffb_with(const float vvir, const double z, const float cold_gas,
+                                             const double stars_in, const float mass_loading_in,
+                                             const double energy_sn, const int balance) {
   struct ffb_expected e = {stars_in, 0.0, 0.0, mass_loading_in};
   double fire_scaling = 0.0;
   int valid = 0;
@@ -105,10 +110,14 @@ static struct ffb_expected expected_ffb(const float vvir, const double z, const 
     e.mass_loading = (float)eta;
     e.reheated = eta * e.stars;
   }
-  if ((e.stars + e.reheated) > cold_gas && (e.stars + e.reheated) > 0.0) {
-    const double fac = cold_gas / (e.stars + e.reheated);
-    e.stars *= fac;
-    e.reheated *= fac;
+  if (balance) {
+    if ((e.stars + e.reheated) > cold_gas && (e.stars + e.reheated) > 0.0) {
+      const double fac = cold_gas / (e.stars + e.reheated);
+      e.stars *= fac;
+      e.reheated *= fac;
+    }
+  } else if (e.stars > cold_gas) {
+    e.stars = cold_gas;
   }
   if (vvir > 0.0 && valid) {
     double coupling = TEST_EJECTION_EFFICIENCY * fire_scaling;
@@ -123,6 +132,12 @@ static struct ffb_expected expected_ffb(const float vvir, const double z, const 
     e.ejected = 0.0;
   }
   return e;
+}
+
+static struct ffb_expected expected_ffb(const float vvir, const double z, const float cold_gas,
+                                        const double stars_in, const float mass_loading_in,
+                                        const double energy_sn) {
+  return expected_ffb_with(vvir, z, cold_gas, stars_in, mass_loading_in, energy_sn, 0);
 }
 
 /** @brief Run the helper and compare every output bit for bit with the written-out budget */
@@ -156,7 +171,7 @@ static int test_ffb_feedback_valid_capped(void) {
   TEST_ASSERT(l.fire.eta_cap_binds == 1 && same_f64(l.fire.eta, 0.4) && got.mass_loading == 0.4f,
               "the eta cap binds at 0.4 and MassLoading is its float");
   TEST_ASSERT(same_f64(got.reheated, 0.4 * 0.5), "reheated = eta * stars");
-  TEST_ASSERT(l.renorm_binds == 0 && same_f64(got.stars, 0.5), "no renormalisation");
+  TEST_ASSERT(l.stars_cap_binds == 0 && same_f64(got.stars, 0.5), "the stars are not capped");
   /* E_FB = 0.3 * scaling * 0.5 * 0.5 * 2000 is about 214, E_lift = 0.5 * 0.2 * 100^2 = 1000 */
   TEST_ASSERT(l.ejection_evaluated == 1 && l.fire.energy_ejects == 0 && same_f64(got.ejected, 0.0),
               "E_FB below E_lift ejects nothing");
@@ -196,17 +211,25 @@ static int test_ffb_feedback_low_velocity_floor(void) {
 static int test_ffb_feedback_invalid_vvir(void) {
   const float velocities[2] = {0.0f, -5.0f};
   for (int k = 0; k < 2; k++) {
+    char msg[160];
     struct MimicSageFfbFeedbackLocals l;
     struct ffb_expected got;
+    snprintf(msg, sizeof(msg),
+             "Vvir = %g: invalid scaling (Vvir <= 0): outputs equal SAGE26's expressions",
+             (double)velocities[k]);
     TEST_ASSERT(
-        run_and_compare(velocities[k], 1.0, 1000.0f, 0.5, TEST_ENERGY_SN_CODE_HIGH, &l, &got),
-        "invalid scaling (Vvir <= 0): outputs equal SAGE26's expressions");
+        run_and_compare(velocities[k], 1.0, 1000.0f, 0.5, TEST_ENERGY_SN_CODE_HIGH, &l, &got), msg);
+    snprintf(msg, sizeof(msg),
+             "Vvir = %g: SAGE parity: an invalid scaling leaves MassLoading stale",
+             (double)velocities[k]);
     TEST_ASSERT(same_f32(got.mass_loading, SEEDED_MASS_LOADING) && l.mass_loading_written == 0,
-                "SAGE parity: an invalid scaling leaves MassLoading stale");
-    TEST_ASSERT(same_f64(got.reheated, 0.0) && same_f64(got.ejected, 0.0) &&
-                    same_f64(got.stars, 0.5),
-                "no reheating, no ejection, the stars unchanged");
-    TEST_ASSERT(l.fire.scaling_valid == 0 && l.ejection_evaluated == 0, "no FIRE scaling");
+                msg);
+    snprintf(msg, sizeof(msg), "Vvir = %g: no reheating, no ejection, the stars unchanged",
+             (double)velocities[k]);
+    TEST_ASSERT(
+        same_f64(got.reheated, 0.0) && same_f64(got.ejected, 0.0) && same_f64(got.stars, 0.5), msg);
+    snprintf(msg, sizeof(msg), "Vvir = %g: no FIRE scaling", (double)velocities[k]);
+    TEST_ASSERT(l.fire.scaling_valid == 0 && l.ejection_evaluated == 0, msg);
   }
   return TEST_PASS;
 }
@@ -223,28 +246,41 @@ static int test_ffb_feedback_invalid_redshift(void) {
   return TEST_PASS;
 }
 
-static int test_ffb_feedback_renormalised(void) {
+static int test_ffb_feedback_stars_capped(void) {
   struct MimicSageFfbFeedbackLocals l;
   struct ffb_expected got;
-  /* stars 1, eta 0.4 (capped, as above): stars + reheated = 1.4 > ColdGas 0.7 */
-  TEST_ASSERT(run_and_compare(100.0f, 1.0, 0.7f, 1.0, TEST_ENERGY_SN_CODE_LOW, &l, &got),
-              "renormalised: outputs equal SAGE26's expressions bit for bit");
-  TEST_ASSERT(l.renorm_binds == 1 && same_f64(l.renorm_fac, (double)0.7f / (1.0 + 0.4)),
-              "fac = ColdGas / (stars + reheated)");
-  TEST_ASSERT(same_f64(got.stars, 1.0 * l.renorm_fac) && same_f64(got.reheated, 0.4 * l.renorm_fac),
-              "stars and reheated scaled by fac");
-  TEST_ASSERT(same_f64(l.stars_in, 1.0) && !same_f64(got.stars, 1.0),
-              "the renormalised stars differ from the stars passed");
+  /* stars 1 above ColdGas 0.7; eta = 2.9 * scaling (uncapped, eta_max 40) */
+  TEST_ASSERT(run_and_compare(100.0f, 1.0, 0.7f, 1.0, TEST_ENERGY_SN_CODE_HIGH, &l, &got),
+              "stars above the cold gas: outputs equal SAGE26's expressions bit for bit");
+  TEST_ASSERT(l.stars_cap_binds == 1 && same_f64(got.stars, (double)0.7f) &&
+                  same_f64(l.stars_in, 1.0),
+              "the stars are capped at the float cold gas");
+  TEST_ASSERT(same_f64(got.reheated, l.fire.eta * 1.0),
+              "the reheated mass is eta times the stars as passed, before the cap");
+  /* E_FB = coupling * 0.5 * 0.7 * (2 * 1e5) and E_lift = 0.5 * reheated * 100^2, written out */
+  const double e_fb = l.fire.coupling * 0.5 * (double)0.7f * (TEST_ETA_SN_CODE * 1.0e5);
+  const double e_lift = 0.5 * got.reheated * 100.0 * 100.0;
+  TEST_ASSERT(e_fb > e_lift && same_f64(got.ejected, (e_fb - e_lift) / (0.5 * 100.0 * 100.0)),
+              "the ejection is formed from the capped stars and the uncapped reheated mass");
+  /* The input discriminates: the balance of stars plus reheated mass gives other values */
+  const struct ffb_expected balanced =
+      expected_ffb_with(100.0f, 1.0, 0.7f, 1.0, SEEDED_MASS_LOADING, TEST_ENERGY_SN_CODE_HIGH, 1);
+  TEST_ASSERT(!same_f64(balanced.stars, got.stars) && !same_f64(balanced.reheated, got.reheated) &&
+                  !same_f64(balanced.ejected, got.ejected),
+              "a balance against the cold gas would change the stars, reheated and ejected mass");
   return TEST_PASS;
 }
 
-static int test_ffb_feedback_renorm_second_guard(void) {
+static int test_ffb_feedback_no_balance(void) {
   struct MimicSageFfbFeedbackLocals l;
   struct ffb_expected got;
-  TEST_ASSERT(run_and_compare(0.0f, 1.0, -1.0f, 0.0, TEST_ENERGY_SN_CODE_HIGH, &l, &got),
-              "second guard: outputs equal SAGE26's expressions");
-  TEST_ASSERT(l.renorm_binds == 0 && same_f64(got.stars, 0.0) && same_f64(got.reheated, 0.0),
-              "stars + reheated = 0 > ColdGas -1, but not > 0: nothing scaled");
+  /* stars 0.5 below ColdGas 0.7, reheated = eta * 0.5 above 0.2: stars + reheated > 0.7 */
+  TEST_ASSERT(run_and_compare(100.0f, 1.0, 0.7f, 0.5, TEST_ENERGY_SN_CODE_HIGH, &l, &got),
+              "stars + reheated above the cold gas: outputs equal SAGE26's expressions");
+  TEST_ASSERT(got.stars + got.reheated > (double)0.7f, "stars + reheated exceed the cold gas");
+  TEST_ASSERT(l.stars_cap_binds == 0 && same_f64(got.stars, 0.5) &&
+                  same_f64(got.reheated, l.fire.eta * 0.5),
+              "neither the stars nor the reheated mass is reduced");
   return TEST_PASS;
 }
 
@@ -254,7 +290,7 @@ static int test_ffb_feedback_renorm_second_guard(void) {
 
 /** SAGE26's ionized_gas_fraction, written out */
 static double expected_f_ion(const double cold, const double rs, const double h) {
-  if (cold <= 0.0 || rs <= 0.0 || 0.5 <= 0.0 || h <= 0.0) {
+  if (cold <= 0.0 || rs <= 0.0 || h <= 0.0) {
     return 0.0;
   }
   const double mgas = cold * 1.0e10 / h;
@@ -285,7 +321,7 @@ static struct GalaxyData hi_galaxy(const float cold, const float h2, const float
   return g;
 }
 
-/** What a row's expected ionised fraction must be (the oracle is checked, not only used) */
+/** What a row's expected ionised fraction must be (the expectation is checked, not only used) */
 enum f_ion_class { F_ION_ANY, F_ION_ZERO, F_ION_PARTIAL, F_ION_ONE };
 
 static int test_hi_paths(void) {
@@ -355,26 +391,47 @@ static int test_yield_above_floor_routing(void) {
     int cgm_recipe_on, regime, to_cgm;
   } runs[3] = {{1, 0, 1}, {1, 1, 0}, {0, 0, 0}};
   for (int k = 0; k < 3; k++) {
+    char msg[160];
     struct GalaxyData gal = yield_galaxy(1.0f, 1 - runs[k].regime);
     struct GalaxyData central = yield_galaxy(1.0f, runs[k].regime);
     struct MimicSageDiskYieldLocals l;
     mimic_sage_apply_disk_yield(&gal, &central, 0.0f, 1.0, 0.25, 0.25, runs[k].cgm_recipe_on, &l);
-    TEST_ASSERT(gal.MetalsColdGas == 0.5f + 0.1875f, "retained metals to the cold gas");
-    TEST_ASSERT(gal.MetalsHotGas == 0.25f && gal.MetalsCGMgas == 0.125f,
-                "the forming galaxy's own hot and CGM metals untouched");
-    TEST_ASSERT(gal.NewStellarMass == 99.0f, "NewStellarMass neither read nor written");
+    snprintf(msg, sizeof(msg), "CGMrecipeOn %d, central Regime %d: retained metals to the cold gas",
+             runs[k].cgm_recipe_on, runs[k].regime);
+    TEST_ASSERT(gal.MetalsColdGas == 0.5f + 0.1875f, msg);
+    snprintf(msg, sizeof(msg),
+             "CGMrecipeOn %d, central Regime %d: the forming galaxy's own hot and CGM metals "
+             "untouched",
+             runs[k].cgm_recipe_on, runs[k].regime);
+    TEST_ASSERT(gal.MetalsHotGas == 0.25f && gal.MetalsCGMgas == 0.125f, msg);
+    snprintf(msg, sizeof(msg),
+             "CGMrecipeOn %d, central Regime %d: NewStellarMass neither read nor written",
+             runs[k].cgm_recipe_on, runs[k].regime);
+    TEST_ASSERT(gal.NewStellarMass == 99.0f, msg);
     if (runs[k].to_cgm) {
-      TEST_ASSERT(central.MetalsCGMgas == 0.125f + 0.0625f && central.MetalsHotGas == 0.25f,
-                  "CGMrecipeOn 1, central Regime 0: escaping metals to the central's CGM metals");
+      snprintf(msg, sizeof(msg),
+               "CGMrecipeOn %d, central Regime %d: CGMrecipeOn 1, central Regime 0: escaping "
+               "metals to the central's CGM metals",
+               runs[k].cgm_recipe_on, runs[k].regime);
+      TEST_ASSERT(central.MetalsCGMgas == 0.125f + 0.0625f && central.MetalsHotGas == 0.25f, msg);
     } else {
-      TEST_ASSERT(central.MetalsHotGas == 0.25f + 0.0625f && central.MetalsCGMgas == 0.125f,
-                  "escaping metals to the central's hot metals");
+      snprintf(msg, sizeof(msg),
+               "CGMrecipeOn %d, central Regime %d: escaping metals to the central's hot metals",
+               runs[k].cgm_recipe_on, runs[k].regime);
+      TEST_ASSERT(central.MetalsHotGas == 0.25f + 0.0625f && central.MetalsCGMgas == 0.125f, msg);
     }
+    snprintf(msg, sizeof(msg),
+             "CGMrecipeOn %d, central Regime %d: the central's other fields untouched",
+             runs[k].cgm_recipe_on, runs[k].regime);
     TEST_ASSERT(central.MetalsColdGas == 0.5f && central.HotGas == 4.0f && central.CGMgas == 2.0f,
-                "the central's other fields untouched");
+                msg);
+    snprintf(msg, sizeof(msg),
+             "CGMrecipeOn %d, central Regime %d: locals: above the floor, FracZleaveDiskVal 0.25, "
+             "the selection",
+             runs[k].cgm_recipe_on, runs[k].regime);
     TEST_ASSERT(l.coldgas_above_threshold == 1 && same_f64(l.frac_z_leave_disk_val, 0.25) &&
                     l.reservoir_cgm == runs[k].to_cgm,
-                "locals: above the floor, FracZleaveDiskVal 0.25, the selection");
+                msg);
   }
   /* A positive central Mvir: FracZleaveDiskVal = FracZleaveDisk * exp(-1.0 * Mvir / 30.0) with the
    * float Mvir */
@@ -394,15 +451,21 @@ static int test_yield_above_floor_routing(void) {
 static int test_yield_below_floor(void) {
   const float colds[2] = {0.0f, 1.0e-9f};
   for (int k = 0; k < 2; k++) {
+    char msg[160];
     struct GalaxyData gal = yield_galaxy(colds[k], 0);
     struct GalaxyData central = yield_galaxy(1.0f, 0);
     struct MimicSageDiskYieldLocals l;
     mimic_sage_apply_disk_yield(&gal, &central, 0.0f, 2.0, 0.25, 0.25, 1, &l);
-    TEST_ASSERT(gal.MetalsColdGas == 0.5f, "ColdGas <= 1e-8: the cold metals untouched");
-    TEST_ASSERT(central.MetalsCGMgas == 0.125f + 0.5f && central.MetalsHotGas == 0.25f,
-                "all metals Yield * stars = 0.5 to the central's selected (CGM) metals");
-    TEST_ASSERT(l.coldgas_above_threshold == 0 && isnan(l.frac_z_leave_disk_val),
-                "locals: below the floor, no FracZleaveDiskVal");
+    snprintf(msg, sizeof(msg), "ColdGas = %g: ColdGas <= 1e-8: the cold metals untouched",
+             (double)colds[k]);
+    TEST_ASSERT(gal.MetalsColdGas == 0.5f, msg);
+    snprintf(msg, sizeof(msg),
+             "ColdGas = %g: all metals Yield * stars = 0.5 to the central's selected (CGM) metals",
+             (double)colds[k]);
+    TEST_ASSERT(central.MetalsCGMgas == 0.125f + 0.5f && central.MetalsHotGas == 0.25f, msg);
+    snprintf(msg, sizeof(msg), "ColdGas = %g: locals: below the floor, no FracZleaveDiskVal",
+             (double)colds[k]);
+    TEST_ASSERT(l.coldgas_above_threshold == 0 && isnan(l.frac_z_leave_disk_val), msg);
   }
   return TEST_PASS;
 }
@@ -440,8 +503,8 @@ int main(void) {
   TEST_RUN(test_ffb_feedback_low_velocity_floor);
   TEST_RUN(test_ffb_feedback_invalid_vvir);
   TEST_RUN(test_ffb_feedback_invalid_redshift);
-  TEST_RUN(test_ffb_feedback_renormalised);
-  TEST_RUN(test_ffb_feedback_renorm_second_guard);
+  TEST_RUN(test_ffb_feedback_stars_capped);
+  TEST_RUN(test_ffb_feedback_no_balance);
   TEST_RUN(test_hi_paths);
   TEST_RUN(test_yield_above_floor_routing);
   TEST_RUN(test_yield_below_floor);

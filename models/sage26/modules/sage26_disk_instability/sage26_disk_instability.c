@@ -19,7 +19,7 @@
  *
  * Reference: Mo, Mao & White (1998)
  *
- * Ported from SAGE26 (MIT; Copyright (c) 2019-2026 Semi-Analytic Galaxy Evolution (SAGE)); see
+ * Physics from SAGE26 (MIT; Copyright (c) 2019-2026 Semi-Analytic Galaxy Evolution (SAGE)); see
  * models/sage26/LICENSE-SAGE26.
  */
 
@@ -29,6 +29,7 @@
 #include "globals.h"
 #include "shared/sage_bulge_size_physics.h"
 #include "shared/sage_disk_instability_physics.h"
+#include "shared/sage_physics_switches.h"
 #include "module_system/parameter_helpers.h"
 #include "module_interface.h"
 #include "module_registry.h"
@@ -65,6 +66,13 @@ static int first_entry_in_mode(const char *name, const enum ProcessingMode mode,
 }
 
 int sage26_disk_instability_init(void) {
+  /* Required, no default: a missing key fails here */
+  int disk_instability_on;
+  LOAD_PARAM_INT("DiskInstabilityOn", disk_instability_on);
+  if (mimic_sage_validate_module_switch("sage26_disk_instability", "DiskInstabilityOn",
+                                        disk_instability_on, "disk instability", "") != 0) {
+    return -1;
+  }
   LOAD_AND_VALIDATE_RANGE_INCLUSIVE("StarFormingDiskFactor", STAR_FORMING_DISK_FACTOR, 0.0, 10.0,
                                     "star forming disk factor");
   LOAD_PARAM_INT("BulgeSizeOn", BULGE_SIZE_ON);
@@ -115,10 +123,8 @@ int sage26_disk_instability_process(struct ModuleContext *ctx, struct Halo *halo
   if (gal == NULL) {
     return 0;
   }
-  /* SAGE parity: SAGE26's starformation_ffb returns with no disk-instability check, so this
-   * module writes nothing on an FFBRegime 1 row; UnstableDiskGasFraction keeps its per-snapshot
-   * reset value 0, so the quasar and burst entries do not act on it. The post-merger recheck
-   * inside the burst transaction runs on an FFB target too. */
+  /* SAGE parity: SAGE26's starformation_ffb runs no instability check, so this module writes
+   * nothing on an FFBRegime 1 row */
   if (gal->FFBRegime == 1) {
     return 0;
   }

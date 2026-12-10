@@ -15,7 +15,6 @@ module:
       - SnapNum         # read: the time guard's initial-boundary test, and logs
       - Type            # read: debug log only
       - dT
-      - Mvir
       - ColdGas
       - MetalsColdGas
       - StellarMass
@@ -24,7 +23,7 @@ module:
       - MetalsHotGas
       - CGMgas
       - MetalsCGMgas
-      - Regime          # read (CGMrecipeOn 1): the FoF central's selects the feedback's pair
+      - Regime          # read (CGMrecipeOn 1): the FoF central's Regime selects the feedback pair
       - EjectedGas
       - MetalsEjectedGas
       - H1gas
@@ -64,9 +63,11 @@ module:
       - SfrDiskColdGasMetalsBin7
       - SfrDiskColdGasMetalsBin8
       - SfrDiskColdGasMetalsBin9
+      - SFHMassDisk     # written: the stars committed, at the snapshot being evolved to
+      - MHMetalsDisk    # written: their locked metals, beside SFHMassDisk
     parameters:
       - RecycleFraction
-      - SFprescription
+      - SFprescription  # required: 0 or 1
       - CGMrecipeOn     # required: 0 or 1
 
   tests:

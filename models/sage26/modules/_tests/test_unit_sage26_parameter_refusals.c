@@ -19,11 +19,11 @@
  *     is still caught.
  *
  * The rows cover, for every parameter, a missing key where the key is required, every value that is
- * out of range or unsupported, and each distinct bound a parameter has (for example the three
- * different upper bounds of FeedbackEjectionEfficiency). A second table holds the accepted values:
- * every supported switch value, the inclusive edges of each range and the optional key left out
- * each initialise the whole pipeline, so a refusal cannot pass because the pipeline itself is
- * broken.
+ * out of range or unsupported, and each distinct bound a parameter has (for example the two
+ * different upper bounds of FeedbackEjectionEfficiency, 100 and 10). A second table holds the
+ * accepted values: every supported switch value, one or both inclusive edges of the ranges it
+ * lists, and the optional key left out each initialise the whole pipeline, so a refusal cannot
+ * pass because the pipeline itself is broken.
  *
  * Test cases:
  *   - test_parameter_refusals: the refusal rows
@@ -40,6 +40,7 @@
 #include "util/error.h"
 #include "util/memory.h"
 
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -148,6 +149,9 @@ struct parameter_case {
 #define READERS(name, ...) static const char *const name[] = {__VA_ARGS__, NULL}
 
 READERS(GLOBAL_BARYON_FRACTION, M(reionization), M(prepare_infall_budget), M(satellite_stripping));
+READERS(REIONIZATION_REDSHIFT, M(reionization));
+READERS(SUPERNOVA_PARAMETER, M(ffb_star_formation), M(calculate_supernova_feedback),
+        M(starburst_feedback));
 READERS(CGM_RECIPE_ON, M(determine_regime), M(prepare_infall_budget), M(apply_infall),
         M(reincorporation), M(satellite_stripping), M(calculate_cooling_budget),
         M(regime_aware_cooling), M(ffb_star_formation), M(apply_star_formation_supernova),
@@ -163,7 +167,8 @@ READERS(SFR_EFFICIENCY, M(calculate_star_formation));
 READERS(STAR_FORMING_DISK_FACTOR, M(ffb_star_formation), M(calculate_star_formation),
         M(disk_instability), M(starburst_feedback));
 READERS(SF_PRESCRIPTION, M(ffb_star_formation), M(calculate_star_formation),
-        M(apply_star_formation_supernova), M(quasar_mode), M(starburst_feedback));
+        M(apply_star_formation_supernova), M(quasar_mode), M(starburst_feedback),
+        M(resolve_mergers_and_disruption));
 READERS(H2_RADIAL, M(calculate_star_formation));
 READERS(STARBURST_COLD_GAS, M(starburst_feedback));
 READERS(REHEATING_EPSILON, M(ffb_star_formation), M(calculate_supernova_feedback),
@@ -184,6 +189,13 @@ READERS(MERGER_TIME_FACTOR, M(initialise_merger_clock));
 READERS(CONCENTRATION_ON, M(set_halo_concentration));
 READERS(ENHANCED_STAR_FORMATION, M(determine_ffb_regime), M(ffb_star_formation));
 READERS(ENHANCED_SF_EFFICIENCY, M(ffb_star_formation));
+READERS(REIONIZATION_ON, M(reionization));
+READERS(SUPERNOVA_RECIPE_ON, M(calculate_supernova_feedback));
+READERS(DISK_INSTABILITY_ON, M(disk_instability));
+READERS(KARPOV_MODE_ON, M(calculate_supernova_feedback));
+READERS(H2_DEPLETION_MODE, M(calculate_star_formation));
+READERS(DARK_SAGE_MODE, M(set_disk_scale_radius));
+READERS(DUSTY_SAGE_MODE, M(apply_metal_enrichment));
 
 static const struct parameter_case REFUSALS[] = {
     /* Cosmic baryon fraction, (0, 1] */
@@ -192,9 +204,26 @@ static const struct parameter_case REFUSALS[] = {
     {"GlobalBaryonFraction", "-0.1", NULL, NULL, GLOBAL_BARYON_FRACTION},
     {"GlobalBaryonFraction", "1.5", NULL, NULL, GLOBAL_BARYON_FRACTION},
 
+    /* Reionization redshifts: each finite and above -1, Reionization_zr below Reionization_z0 */
+    {"Reionization_z0", NULL, NULL, NULL, REIONIZATION_REDSHIFT},
+    {"Reionization_z0", "-1.0", NULL, NULL, REIONIZATION_REDSHIFT},
+    {"Reionization_z0", "-2.5", NULL, NULL, REIONIZATION_REDSHIFT},
+    {"Reionization_z0", "nan", NULL, NULL, REIONIZATION_REDSHIFT},
+    {"Reionization_z0", "inf", NULL, NULL, REIONIZATION_REDSHIFT},
+    {"Reionization_z0", "7.0", NULL, NULL, REIONIZATION_REDSHIFT},
+    {"Reionization_z0", "6.0", NULL, NULL, REIONIZATION_REDSHIFT},
+    {"Reionization_zr", NULL, NULL, NULL, REIONIZATION_REDSHIFT},
+    {"Reionization_zr", "-1.0", NULL, NULL, REIONIZATION_REDSHIFT},
+    {"Reionization_zr", "-2.5", NULL, NULL, REIONIZATION_REDSHIFT},
+    {"Reionization_zr", "nan", NULL, NULL, REIONIZATION_REDSHIFT},
+    {"Reionization_zr", "inf", NULL, NULL, REIONIZATION_REDSHIFT},
+    {"Reionization_zr", "8.0", NULL, NULL, REIONIZATION_REDSHIFT},
+    {"Reionization_zr", "9.5", NULL, NULL, REIONIZATION_REDSHIFT},
+
     /* CGM recipe, 0 or 1 */
     {"CGMrecipeOn", NULL, NULL, NULL, CGM_RECIPE_ON},
     {"CGMrecipeOn", "2", NULL, NULL, CGM_RECIPE_ON},
+    {"CGMrecipeOn", "3", NULL, NULL, CGM_RECIPE_ON},
     {"CGMrecipeOn", "-1", NULL, NULL, CGM_RECIPE_ON},
     {"MShockMsun", NULL, NULL, NULL, MSHOCK_MSUN},
     {"MShockMsun", "0.0", NULL, NULL, MSHOCK_MSUN},
@@ -209,6 +238,7 @@ static const struct parameter_case REFUSALS[] = {
     {"AGNrecipe", NULL, NULL, NULL, AGN_RECIPE},
     {"AGNrecipe", "1", NULL, NULL, AGN_RECIPE},
     {"AGNrecipe", "3", NULL, NULL, AGN_RECIPE},
+    {"AGNrecipe", "4", NULL, NULL, AGN_RECIPE},
     {"AGNrecipe", "-1", NULL, NULL, AGN_RECIPE},
     {"RadioModeEfficiency", NULL, NULL, NULL, RADIO_MODE_EFFICIENCY},
     {"RadioModeEfficiency", "-0.1", NULL, NULL, RADIO_MODE_EFFICIENCY},
@@ -241,6 +271,9 @@ static const struct parameter_case REFUSALS[] = {
     {"SFprescription", NULL, NULL, NULL, SF_PRESCRIPTION},
     {"SFprescription", "2", NULL, NULL, SF_PRESCRIPTION},
     {"SFprescription", "3", NULL, NULL, SF_PRESCRIPTION},
+    {"SFprescription", "4", NULL, NULL, SF_PRESCRIPTION},
+    {"SFprescription", "5", NULL, NULL, SF_PRESCRIPTION},
+    {"SFprescription", "6", NULL, NULL, SF_PRESCRIPTION},
     {"SFprescription", "7", NULL, NULL, SF_PRESCRIPTION},
     {"SFprescription", "-1", NULL, NULL, SF_PRESCRIPTION},
     {"H2RadialIntegrationOn", NULL, NULL, NULL, H2_RADIAL},
@@ -258,6 +291,18 @@ static const struct parameter_case REFUSALS[] = {
     {"StarburstColdGasOn", "0", NULL, NULL, STARBURST_COLD_GAS},
     {"StarburstColdGasOn", "2", NULL, NULL, STARBURST_COLD_GAS},
 
+    /* Supernova energy and efficiency, each finite and above 0 */
+    {"EnergySN", NULL, NULL, NULL, SUPERNOVA_PARAMETER},
+    {"EnergySN", "0.0", NULL, NULL, SUPERNOVA_PARAMETER},
+    {"EnergySN", "-1.0e51", NULL, NULL, SUPERNOVA_PARAMETER},
+    {"EnergySN", "nan", NULL, NULL, SUPERNOVA_PARAMETER},
+    {"EnergySN", "inf", NULL, NULL, SUPERNOVA_PARAMETER},
+    {"EtaSN", NULL, NULL, NULL, SUPERNOVA_PARAMETER},
+    {"EtaSN", "0.0", NULL, NULL, SUPERNOVA_PARAMETER},
+    {"EtaSN", "-5.0e-3", NULL, NULL, SUPERNOVA_PARAMETER},
+    {"EtaSN", "nan", NULL, NULL, SUPERNOVA_PARAMETER},
+    {"EtaSN", "inf", NULL, NULL, SUPERNOVA_PARAMETER},
+
     /* Stellar feedback: reheating >= 0, ejection with a bound of 100 in the supernova and
      * feedback-free-burst modules and of 10 in the burst module, FIRE mode 0 or 1 (0 not
      * supported with feedback-free bursts) */
@@ -269,6 +314,7 @@ static const struct parameter_case REFUSALS[] = {
     {"FeedbackEjectionEfficiency", "50.0", NULL, NULL, EJECTION_ABOVE_10},
     {"FIREmodeOn", NULL, NULL, NULL, FIRE_MODE},
     {"FIREmodeOn", "2", NULL, NULL, FIRE_MODE},
+    {"FIREmodeOn", "3", NULL, NULL, FIRE_MODE},
     {"FIREmodeOn", "-1", NULL, NULL, FIRE_MODE},
     {"FIREmodeOn", "0", NULL, NULL, FFB_REQUIRES_FIRE},
 
@@ -297,18 +343,59 @@ static const struct parameter_case REFUSALS[] = {
     {"ConcentrationOn", NULL, NULL, NULL, CONCENTRATION_ON},
     {"ConcentrationOn", "1", NULL, NULL, CONCENTRATION_ON},
     {"ConcentrationOn", "2", NULL, NULL, CONCENTRATION_ON},
+    {"ConcentrationOn", "4", NULL, NULL, CONCENTRATION_ON},
     {"ConcentrationOn", "-1", NULL, NULL, CONCENTRATION_ON},
     {"EnhancedStarFormationOn", NULL, NULL, NULL, ENHANCED_STAR_FORMATION},
     {"EnhancedStarFormationOn", "2", NULL, NULL, ENHANCED_STAR_FORMATION},
+    {"EnhancedStarFormationOn", "3", NULL, NULL, ENHANCED_STAR_FORMATION},
     {"EnhancedStarFormationOn", "-1", NULL, NULL, ENHANCED_STAR_FORMATION},
     {"EnhancedSFEfficiency", NULL, NULL, NULL, ENHANCED_SF_EFFICIENCY},
     {"EnhancedSFEfficiency", "-0.1", NULL, NULL, ENHANCED_SF_EFFICIENCY},
     {"EnhancedSFEfficiency", "1.5", NULL, NULL, ENHANCED_SF_EFFICIENCY},
     {"EnhancedSFEfficiency", "nan", NULL, NULL, ENHANCED_SF_EFFICIENCY},
+
+    /* The switches with one supported value. ReionizationOn, SupernovaRecipeOn and
+     * DiskInstabilityOn accept only 1 (a 0 gives the removal route for ReionizationOn and
+     * DiskInstabilityOn and the "not supported" wording for SupernovaRecipeOn); KarpovModeOn and
+     * H2DepletionMode are optional and accept only 0; DarkSAGEMode and DustySAGEMode are required
+     * and accept only 0 */
+    {"ReionizationOn", NULL, NULL, NULL, REIONIZATION_ON},
+    {"ReionizationOn", "0", NULL, NULL, REIONIZATION_ON},
+    {"ReionizationOn", "2", NULL, NULL, REIONIZATION_ON},
+    {"ReionizationOn", "-1", NULL, NULL, REIONIZATION_ON},
+    {"SupernovaRecipeOn", NULL, NULL, NULL, SUPERNOVA_RECIPE_ON},
+    {"SupernovaRecipeOn", "0", NULL, NULL, SUPERNOVA_RECIPE_ON},
+    {"SupernovaRecipeOn", "2", NULL, NULL, SUPERNOVA_RECIPE_ON},
+    {"SupernovaRecipeOn", "-1", NULL, NULL, SUPERNOVA_RECIPE_ON},
+    {"DiskInstabilityOn", NULL, NULL, NULL, DISK_INSTABILITY_ON},
+    {"DiskInstabilityOn", "0", NULL, NULL, DISK_INSTABILITY_ON},
+    {"DiskInstabilityOn", "2", NULL, NULL, DISK_INSTABILITY_ON},
+    {"DiskInstabilityOn", "-1", NULL, NULL, DISK_INSTABILITY_ON},
+    {"KarpovModeOn", "1", NULL, NULL, KARPOV_MODE_ON},
+    {"KarpovModeOn", "2", NULL, NULL, KARPOV_MODE_ON},
+    {"KarpovModeOn", "-1", NULL, NULL, KARPOV_MODE_ON},
+    {"H2DepletionMode", "1", NULL, NULL, H2_DEPLETION_MODE},
+    {"H2DepletionMode", "2", NULL, NULL, H2_DEPLETION_MODE},
+    {"H2DepletionMode", "3", NULL, NULL, H2_DEPLETION_MODE},
+    {"H2DepletionMode", "4", NULL, NULL, H2_DEPLETION_MODE},
+    {"H2DepletionMode", "5", NULL, NULL, H2_DEPLETION_MODE},
+    {"H2DepletionMode", "6", NULL, NULL, H2_DEPLETION_MODE},
+    {"H2DepletionMode", "-1", NULL, NULL, H2_DEPLETION_MODE},
+    {"DarkSAGEMode", NULL, NULL, NULL, DARK_SAGE_MODE},
+    {"DarkSAGEMode", "1", NULL, NULL, DARK_SAGE_MODE},
+    {"DarkSAGEMode", "2", NULL, NULL, DARK_SAGE_MODE},
+    {"DarkSAGEMode", "3", NULL, NULL, DARK_SAGE_MODE},
+    {"DarkSAGEMode", "4", NULL, NULL, DARK_SAGE_MODE},
+    {"DarkSAGEMode", "-1", NULL, NULL, DARK_SAGE_MODE},
+    {"DustySAGEMode", NULL, NULL, NULL, DUSTY_SAGE_MODE},
+    {"DustySAGEMode", "1", NULL, NULL, DUSTY_SAGE_MODE},
+    {"DustySAGEMode", "2", NULL, NULL, DUSTY_SAGE_MODE},
+    {"DustySAGEMode", "3", NULL, NULL, DUSTY_SAGE_MODE},
+    {"DustySAGEMode", "-1", NULL, NULL, DUSTY_SAGE_MODE},
 };
 
-/* Configurations that must initialise: the unchanged defaults, each supported switch value, the
- * inclusive edges of the ranges and the optional key left out */
+/* Configurations that must initialise: the unchanged defaults, each supported switch value, one or
+ * both inclusive edges of the ranges it lists, and the optional key left out */
 static const struct parameter_case ACCEPTED[] = {
     {NULL, NULL, NULL, NULL, NULL},
     {"CGMrecipeOn", "0", NULL, NULL, NULL},
@@ -319,7 +406,30 @@ static const struct parameter_case ACCEPTED[] = {
     {"AGNrecipe", "0", NULL, NULL, NULL},
     {"BulgeSizeOn", "0", NULL, NULL, NULL},
     {"MergerTimeFactor", NULL, NULL, NULL, NULL},
+    {"ReionizationOn", "1", NULL, NULL, NULL},
+    {"SupernovaRecipeOn", "1", NULL, NULL, NULL},
+    {"DiskInstabilityOn", "1", NULL, NULL, NULL},
+    {"KarpovModeOn", "0", NULL, NULL, NULL},
+    {"H2DepletionMode", "0", NULL, NULL, NULL},
+    {"DarkSAGEMode", "0", NULL, NULL, NULL},
+    {"DustySAGEMode", "0", NULL, NULL, NULL},
+    {"CGMrecipeOn", "1", NULL, NULL, NULL},
+    {"EnhancedStarFormationOn", "1", NULL, NULL, NULL},
+    {"ConcentrationOn", "3", NULL, NULL, NULL},
+    {"SFprescription", "1", NULL, NULL, NULL},
+    {"FIREmodeOn", "1", NULL, NULL, NULL},
+    {"AGNrecipe", "2", NULL, NULL, NULL},
+    {"BulgeSizeOn", "3", NULL, NULL, NULL},
+    {"StarburstColdGasOn", "1", NULL, NULL, NULL},
+    {"H2RadialIntegrationOn", "1", NULL, NULL, NULL},
+    {"H2RadialNBins", "25", NULL, NULL, NULL},
+    {"H2RadialRMaxFactor", "5.0", NULL, NULL, NULL},
     {"GlobalBaryonFraction", "1.0", NULL, NULL, NULL},
+    {"Reionization_z0", "20.0", NULL, NULL, NULL},
+    {"Reionization_zr", "-0.5", NULL, NULL, NULL},
+    {"Reionization_zr", "6.999", NULL, NULL, NULL},
+    {"EnergySN", "2.0e51", NULL, NULL, NULL},
+    {"EtaSN", "1.0e-2", NULL, NULL, NULL},
     {"RadioModeEfficiency", "0.0", NULL, NULL, NULL},
     {"RadioModeEfficiency", "1.0", NULL, NULL, NULL},
     {"ReIncorporationFactor", "0.0", NULL, NULL, NULL},
@@ -345,19 +455,27 @@ static void free_pipeline(void) {
   test_free_post_timestep();
 }
 
-/** @brief Set a run-file parameter to `value`, or remove it when `value` is NULL */
+/**
+ * @brief Set a run-file parameter to `value`, or remove it when `value` is NULL; a key the run file
+ *        does not carry (an optional one) is added
+ */
 static void change_parameter(const char *key, const char *value) {
   int kept = 0;
+  int found = 0;
   for (int i = 0; i < MimicConfig.NumModelParams; i++) {
     if (strcmp(MimicConfig.ModelParams[i].param_name, key) == 0) {
       if (value == NULL) {
         continue;
       }
       snprintf(MimicConfig.ModelParams[i].value, MAX_STRING_LEN, "%s", value);
+      found = 1;
     }
     MimicConfig.ModelParams[kept++] = MimicConfig.ModelParams[i];
   }
   MimicConfig.NumModelParams = kept;
+  if (!found && value != NULL) {
+    sage26_test_append_model_parameter(key, value);
+  }
 }
 
 /** @brief Configure the complete default pipeline and parameters, then apply a row's changes */
@@ -439,6 +557,95 @@ static void describe(const struct parameter_case *row, char *out, const size_t s
 }
 
 /**
+ * @brief Whether a refusal of `row` names the value as well as the key
+ *
+ * Checked for the supernova and reionization parameters, for every switch and for the radial-grid
+ * settings H2RadialNBins and H2RadialRMaxFactor, whose messages state both ("EnergySN = -1e+51",
+ * "SFprescription = 7", "H2RadialNBins = 24"): the check prints the value with %g, as the
+ * supernova and reionization validators print it, and the switches' and H2RadialNBins' %d and
+ * H2RadialRMaxFactor's %.17g give the same text for the whole numbers and short decimals the cases
+ * use; a nan or inf, which the run-file loader refuses first, is quoted as read.
+ * A missing key has no value to name.
+ */
+static int names_value(const struct parameter_case *row, const char *log) {
+  static const char *const VALUE_NAMING[] = {"EnergySN",
+                                             "EtaSN",
+                                             "Reionization_z0",
+                                             "Reionization_zr",
+                                             "SFprescription",
+                                             "AGNrecipe",
+                                             "CGMrecipeOn",
+                                             "FIREmodeOn",
+                                             "EnhancedStarFormationOn",
+                                             "ConcentrationOn",
+                                             "BulgeSizeOn",
+                                             "StarburstColdGasOn",
+                                             "H2RadialIntegrationOn",
+                                             "H2RadialNBins",
+                                             "H2RadialRMaxFactor",
+                                             "ReionizationOn",
+                                             "SupernovaRecipeOn",
+                                             "DiskInstabilityOn",
+                                             "KarpovModeOn",
+                                             "H2DepletionMode",
+                                             "DarkSAGEMode",
+                                             "DustySAGEMode"};
+  if (row->value == NULL) {
+    return 1;
+  }
+  for (size_t i = 0; i < COUNT(VALUE_NAMING); i++) {
+    if (strcmp(row->key, VALUE_NAMING[i]) == 0) {
+      char expected[96];
+      snprintf(expected, sizeof(expected), "%s = %g", row->key, strtod(row->value, NULL));
+      if (strstr(log, expected) != NULL) {
+        return 1;
+      }
+      /* A nan or inf is refused by the run-file loader before the module sees it, which quotes
+       * the text it read */
+      snprintf(expected, sizeof(expected), "'%s'", row->value);
+      return !isfinite(strtod(row->value, NULL)) && strstr(log, expected) != NULL;
+    }
+  }
+  return 1;
+}
+
+/**
+ * @brief Whether the refusal of a module switch set to 0 states the way the physics is switched
+ *        off, or that it cannot be
+ *
+ * ReionizationOn and DiskInstabilityOn at 0 are refused with the way the physics is switched off:
+ * remove the reading module and the key from the run file. SupernovaRecipeOn at 0 is refused as
+ * unsupported, naming the module and saying that removing it removes only the disk-path
+ * feedback. Every other row passes.
+ */
+static int names_removal(const struct parameter_case *row, const char *log) {
+  static const struct {
+    const char *key;
+    const char *module;
+  } REMOVAL[] = {{"ReionizationOn", "sage26_reionization"},
+                 {"DiskInstabilityOn", "sage26_disk_instability"}};
+  if (row->value == NULL || strcmp(row->value, "0") != 0) {
+    return 1;
+  }
+  if (strcmp(row->key, "SupernovaRecipeOn") == 0) {
+    return strstr(log, "sage26_calculate_supernova_feedback: SupernovaRecipeOn = 0 is not "
+                       "supported: the package does not support switching supernova feedback "
+                       "off (removing sage26_calculate_supernova_feedback removes only the "
+                       "disk-path feedback") != NULL;
+  }
+  for (size_t i = 0; i < COUNT(REMOVAL); i++) {
+    if (strcmp(row->key, REMOVAL[i].key) == 0) {
+      char expected[160];
+      snprintf(expected, sizeof(expected),
+               "removing %s from the run file's modules together with %s", REMOVAL[i].module,
+               REMOVAL[i].key);
+      return strstr(log, expected) != NULL;
+    }
+  }
+  return 1;
+}
+
+/**
  * @test    test_parameter_refusals
  * @brief   Each row is refused by the pipeline's first reader of the parameter and by every
  *          listed module's own init(), each naming the parameter
@@ -457,6 +664,10 @@ int test_parameter_refusals(void) {
     TEST_ASSERT(status != 0, message);
     snprintf(message, sizeof(message), "%s: the error must name the parameter", label);
     TEST_ASSERT(strstr(log, row->key) != NULL, message);
+    snprintf(message, sizeof(message), "%s: the error must name the value", label);
+    TEST_ASSERT(names_value(row, log), message);
+    snprintf(message, sizeof(message), "%s: the error must give the switch-off route", label);
+    TEST_ASSERT(names_removal(row, log), message);
     char refuser[160];
     snprintf(refuser, sizeof(refuser), "Module '%s' initialization failed", row->readers[0]);
     snprintf(message, sizeof(message), "%s: the first reader, %s, must refuse it", label,
@@ -475,6 +686,12 @@ int test_parameter_refusals(void) {
       snprintf(message, sizeof(message), "%s: %s's error must name the parameter", label,
                row->readers[k]);
       TEST_ASSERT(strstr(log, row->key) != NULL, message);
+      snprintf(message, sizeof(message), "%s: %s's error must name the value", label,
+               row->readers[k]);
+      TEST_ASSERT(names_value(row, log), message);
+      snprintf(message, sizeof(message), "%s: %s's error must give the switch-off route", label,
+               row->readers[k]);
+      TEST_ASSERT(names_removal(row, log), message);
     }
   }
   return TEST_PASS;

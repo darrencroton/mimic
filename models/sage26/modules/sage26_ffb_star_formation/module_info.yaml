@@ -3,10 +3,11 @@ module:
   description: >-
     SAGE26's feedback-free-burst star formation (starformation_ffb with compute_sn_feedback_ffb) as
     one by-galaxy transaction for a row whose FFBRegime is 1: star formation from the cold gas at
-    EnhancedSFEfficiency over the disk's dynamical time, the history sample and the star-formation
-    commit, then the FFB FIRE feedback renormalised against the gas left, its commit to the FoF
-    central's pair with the pre-commit metallicity, and the yield from the renormalised stars, with
-    no disk instability; writes nothing with EnhancedStarFormationOn 0 or on any other row
+    EnhancedSFEfficiency over the disk's dynamical time, the history sample, the FFB FIRE feedback
+    budget against the cold gas before the commit, the star-formation commit, then the feedback's
+    commit to the FoF central's pair with the reheated mass clamped to the gas left and the
+    metallicity after the commit, and the yield from the stars committed, with no disk instability;
+    writes nothing with EnhancedStarFormationOn 0 or on any other row
 
   supported_processing_modes: [process_by_galaxy]
 
@@ -15,7 +16,7 @@ module:
       - HaloNr          # read: error logs only
       - Type            # read: debug log only
       - dT
-      - SnapNum         # read: the redshift of the row's stored snapshot (FIRE scaling)
+      - SnapNum         # read: the boundary state's check only; the FIRE redshift is the context's snapshot
       - Mvir            # read: the FoF central's (narrowed to SAGE26's float), for the yield
       - Vvir            # read: the row's own (narrowed to SAGE26's float)
       - FFBRegime       # read: 1 selects the transaction
@@ -66,14 +67,18 @@ module:
       - SfrDiskColdGasMetalsBin7
       - SfrDiskColdGasMetalsBin8
       - SfrDiskColdGasMetalsBin9
+      - SFHMassDisk     # written: the stars committed, at the snapshot being evolved to
+      - MHMetalsDisk    # written: their locked metals, beside SFHMassDisk
     parameters:
       - EnhancedStarFormationOn    # required: 0 (nothing written) or 1 (FFB star formation)
       - EnhancedSFEfficiency       # required: finite, within [0, 1]
       - StarFormingDiskFactor
-      - SFprescription
+      - SFprescription  # required: 0 or 1
       - RecycleFraction
       - CGMrecipeOn                # required: 0 or 1
       - FIREmodeOn                 # required: 1 at EnhancedStarFormationOn 1
+      - EnergySN                   # required: finite, > 0
+      - EtaSN                      # required: finite, > 0
       - FeedbackReheatingEpsilon
       - FeedbackEjectionEfficiency
       - Yield

@@ -2,9 +2,9 @@
  * @file time_parity.h
  * @brief Per-object substep timestep helper for SAGE parity
  *
- * Provides the substep dt with strict boundary handling matching SAGE's
- * initial-snapshot sentinel and multi-substep loop. Used by modules that
- * accumulate rates or apply physics per substep. The merger pass
+ * Provides the substep dt, dT / num_substeps, for SAGE26's multi-substep loop, with strict
+ * boundary handling: the initial-snapshot sentinel (SnapNum < 0, dT <= 0) returns SKIP_INITIAL.
+ * Used by modules that accumulate rates or apply physics per substep. The merger pass
  * (sage26_resolve_mergers_and_disruption) forms its own event time.
  */
 

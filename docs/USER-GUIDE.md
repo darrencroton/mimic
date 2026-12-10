@@ -685,6 +685,8 @@ For the shipped mini-Millennium/sage16 configuration, common output conventions 
 
 Do not assume these lists are universal for every model. Treat the property metadata and HDF5 `FieldMetadata` as the source of truth.
 
+**Per-snapshot array properties.** A property of type `float_per_snapshot` or `double_per_snapshot` is one column of N values per galaxy, where N is the number of entries in the compiled simulation package's snapshot list (64 for the Millennium packages, 50 for the Uchuu packages and 70 for the Shin-Uchuu packages); a run file's own snapshot list never sets it. `sage26`'s four history arrays (`SFHMassDisk`, `SFHMassBulge`, `MHMetalsDisk` and `MHMetalsBulge`) are the shipped example. The two sections below say how each output format holds one.
+
 ### Reading HDF5 Output
 
 ```python
@@ -705,6 +707,8 @@ with h5py.File("output/sage16-mini-millennium/model_000.hdf5", "r") as f:
     print(f"Mvir unit: {units['Mvir']}")
     print(f"Loaded {len(galaxies)} objects")
 ```
+
+A per-snapshot array property is one member of the `Galaxies` table, so h5py gives `galaxies["SFHMassDisk"]` as an `(ngal, N)` array, one row of N values per galaxy.
 
 Per-file HDF5 output contains:
 
@@ -805,6 +809,8 @@ print(f"Read {len(galaxies)} objects")
 print(f"Mvir unit: {units['Mvir']}")
 ```
 
+A per-snapshot array property occupies N contiguous values of the record, and `metadata/output_schema.json` gives it `shape: [N]`; `dtype_from_schema` builds it as a sub-array field, so `galaxies["SFHMassDisk"]` is an `(ngal, N)` array, as in HDF5.
+
 ---
 
 ## Plotting
@@ -836,7 +842,7 @@ deactivate
 
 Plots are written under the configured output directory, normally `output/sage16-mini-millennium/plots/` for the shipped example.
 
-The plot registry is model-specific — it lives in `models/<model>/plots/figures/` — so build Mimic with the same `MODEL` as the run file before plotting. The `halos-only` registry intentionally advertises only halo/catalogue diagnostics. The `hod` registry adds the mean occupation function with the analytic law overlaid (`hod_occupation`), the satellite radial and velocity profiles against their predictions (`hod_satellite_profile`) and the real-space correlation function (`hod_correlation_function`); the `sham` registry adds the stellar mass function against its target line, the stellar-to-halo mass relation and satellite fraction, and a correlation function by stellar-mass threshold (`sham_correlation_function`). Both sample-selected figures use `HODGhost == 0` or `ShamGhost == 0`; the `sage26` registry keeps the `sage16` diagnostics and adds ports of figures from SAGE26's own plotting scripts, 30 snapshot and 18 evolution figures in all. The SHAM run writes a single epoch, so its plot command is the plain one above; the evolution stage is skipped for packages that register no evolution figures. The detailed plotting manual is [plot/mimic-plot/README.md](../plot/mimic-plot/README.md): command-line options, available plot names, skipped-plot diagnostics, plotting native SAGE output for comparison, and adding new plot types.
+The plot registry is model-specific — it lives in `models/<model>/plots/figures/` — so build Mimic with the same `MODEL` as the run file before plotting. The `halos-only` registry intentionally advertises only halo/catalogue diagnostics. The `hod` registry adds the mean occupation function with the analytic law overlaid (`hod_occupation`), the satellite radial and velocity profiles against their predictions (`hod_satellite_profile`) and the real-space correlation function (`hod_correlation_function`); the `sham` registry adds the stellar mass function against its target line, the stellar-to-halo mass relation and satellite fraction, and a correlation function by stellar-mass threshold (`sham_correlation_function`). Both sample-selected figures use `HODGhost == 0` or `ShamGhost == 0`; the `sage26` registry keeps the `sage16` diagnostics and adds figures that follow SAGE26's own plotting scripts and one figure of its own, the star-formation histories of its history arrays, 31 snapshot and 18 evolution figures in all. The SHAM run writes a single epoch, so its plot command is the plain one above; the evolution stage is skipped for packages that register no evolution figures. The detailed plotting manual is [plot/mimic-plot/README.md](../plot/mimic-plot/README.md): command-line options, available plot names, skipped-plot diagnostics, plotting native SAGE output for comparison, and adding new plot types.
 
 ---
 

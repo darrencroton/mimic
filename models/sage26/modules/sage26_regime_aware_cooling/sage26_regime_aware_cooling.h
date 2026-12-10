@@ -7,7 +7,7 @@
  * entries:
  *
  * - struct Sage26RegimeAwareCoolingConfig, the run quantities the transaction reads
- *   (CGMrecipeOn, MShockMsun and the AGN configuration);
+ *   (CGMrecipeOn, MShockMsun and the hot recipe's AGN configuration);
  * - struct Sage26RegimeAwareCoolingTrace, SAGE26's wrapper locals and the locals of each nested
  *   call, for the behavioural tests;
  * - sage26_regime_aware_cooling_run(), the transaction on one galaxy with an explicit dt, which
@@ -26,13 +26,13 @@
 struct Sage26RegimeAwareCoolingConfig {
   int cgm_recipe_on;             /**< CGMrecipeOn; the transaction runs only with 1 */
   double mshock_msun;            /**< MShockMsun, the streams' shock mass in physical Msun */
-  struct MimicSageAgnConfig agn; /**< AGNrecipe and RadioModeEfficiency */
+  struct MimicSageAgnConfig agn; /**< AGNrecipe and RadioModeEfficiency of the hot recipe's AGN */
 };
 
 /** @brief How the CGM or hot application cap ended */
 #define SAGE26_RAC_APPLY_NOT_REACHED -1 /* the contribution was not positive: no apply */
 #define SAGE26_RAC_APPLY_UNCAPPED 0
-#define SAGE26_RAC_APPLY_CAPPED 1 /* capped to the post-AGN reservoir */
+#define SAGE26_RAC_APPLY_CAPPED 1 /* capped to the reservoir (for hot, as the hot AGN left it) */
 
 /** @brief SAGE26's wrapper locals of one call and the locals of its nested calls */
 struct Sage26RegimeAwareCoolingTrace {
@@ -47,7 +47,7 @@ struct Sage26RegimeAwareCoolingTrace {
   double cgm_returned;       /**< cooling_recipe_cgm's return; 0 when not called */
   int cgm_apply;             /**< SAGE26_RAC_APPLY_* of the CGM application */
   int hot_apply;             /**< SAGE26_RAC_APPLY_* of the hot application */
-  double cgm_metallicity;    /**< get_metallicity of the post-AGN CGM pair; NaN if none */
+  double cgm_metallicity;    /**< get_metallicity of the CGM pair; NaN if none */
   double hot_metallicity;    /**< get_metallicity of the post-AGN hot pair; NaN if none */
   double cgm_reservoir;      /**< the CGMgas the CGM cap compared; NaN if none */
   double hot_reservoir;      /**< the HotGas the hot cap compared; NaN if none */
@@ -57,7 +57,6 @@ struct Sage26RegimeAwareCoolingTrace {
   struct MimicSageHotCoolingLocals hot; /**< valid when hot_called */
   struct MimicSageAgnLocals hot_agn;    /**< valid when hot_called; suppressed -1 without AGN */
   struct MimicSageCgmCoolingLocals cgm; /**< valid when cgm_called */
-  struct MimicSageAgnLocals cgm_agn;    /**< valid when cgm_called; suppressed -1 without AGN */
 };
 
 /**
@@ -65,21 +64,24 @@ struct Sage26RegimeAwareCoolingTrace {
  *
  * The whole transaction with CGMrecipeOn 1, through the shared helpers
  * (shared/sage_cooling_physics.h): the mdot reset, the regime branch with the hot recipe and its
- * AGN, the saved hot diagnostics, the CGM recipe and its AGN (reading the BH mass and heating
- * radius the hot AGN changed), the diagnostic reset or restoration, the CGM then the hot
- * application, each capped to its post-AGN reservoir with its own metallicity, and the final
+ * AGN, the saved hot diagnostics, the CGM recipe (no AGN: it leaves the black hole, Heating and
+ * Rheat), the diagnostic reset or restoration, the CGM application capped to CGMgas then the hot
+ * application capped to the HotGas the hot AGN left, each with its own metallicity, and the final
  * CoolingRate. The raw float mdot rates go to mdot_cool_raw and mdot_stream_raw. The cooling tables
  * must be loaded (sage26_calculate_cooling_budget_init).
  *
- * @param halo    Halo whose galaxy cools (galaxy not NULL)
- * @param params  Run configuration (units, Hubble_h, G, Omega, ZZ, Snaplistlen)
- * @param cfg     The transaction's run quantities
- * @param dt      Substep interval, SAGE26's deltaT / effective_steps (positive)
- * @param trace   Optional trace (may be NULL)
- * @return 0, or -1 when the hot regime's streams refuse the stored SnapNum; the galaxy then
+ * @param halo      Halo whose galaxy cools (galaxy not NULL)
+ * @param params    Run configuration (units, Hubble_h, G, Omega, ZZ, Snaplistlen)
+ * @param snapshot  The snapshot being evolved to (ctx->snapshot_number), whose redshift the cold
+ *                  streams read
+ * @param cfg       The transaction's run quantities
+ * @param dt        Substep interval, SAGE26's deltaT / effective_steps (positive)
+ * @param trace     Optional trace (may be NULL)
+ * @return 0, or -1 when the hot regime's streams refuse the snapshot; the galaxy then
  *         holds the hot budget's partial diagnostic writes and the caller fails the run
  */
 int sage26_regime_aware_cooling_run(struct Halo *halo, const struct MimicConfig *params,
+                                    const int snapshot,
                                     const struct Sage26RegimeAwareCoolingConfig *cfg,
                                     const double dt, struct Sage26RegimeAwareCoolingTrace *trace);
 

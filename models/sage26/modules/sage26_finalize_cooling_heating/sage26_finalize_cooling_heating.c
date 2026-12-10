@@ -4,19 +4,20 @@
  *          SAGE26's written mdot rates
  *
  * Divides the Cooling and Heating energies and the SupernovaOutflowRate reheated mass, accumulated
- * undivided over the substeps, by the FoF's snapshot interval (the dT of its first galaxy), and
+ * undivided over the substeps, by each galaxy's own snapshot interval (that row's dT), and
  * writes the output mdot_cool and mdot_stream from the raw rates sage26_regime_aware_cooling
  * stores. Implements SAGE26's end-of-halo normalisation after its last substep and its HDF5
  * writer's mdot conversion:
  *
- *   Cooling *= 1/dT;  Heating *= 1/dT;  OutflowRate *= 1/dT   (every unmerged galaxy)
+ *   Cooling *= 1/dT;  Heating *= 1/dT;  OutflowRate *= 1/dT   (every unmerged galaxy, its own dT)
  *   mdot = (float)(raw * UnitMass_in_g / UnitTime_in_s * SEC_PER_YEAR / SOLAR_MASS)
  *
- * A galaxy that merged or was disrupted this snapshot (Type 3) is not normalised. init() requires
+ * A galaxy that merged or was disrupted this snapshot (Type 3) is not normalised, and a galaxy
+ * with no positive interval gets 0 for the three sums. init() requires
  * exactly one post_timestep entry as process_full_halo and no other entry: in a substep phase it
  * would multiply by 1/dT every substep. With CGMrecipeOn 0 the raw rates and outputs stay 0.
  *
- * Ported from SAGE26 (MIT; Copyright (c) 2019-2026 Semi-Analytic Galaxy Evolution (SAGE)); see
+ * Physics from SAGE26 (MIT; Copyright (c) 2019-2026 Semi-Analytic Galaxy Evolution (SAGE)); see
  * models/sage26/LICENSE-SAGE26.
  */
 
@@ -41,9 +42,7 @@ static int has_merged(const struct Halo *halo) { return halo->Type == 3; }
  * @brief The output mdot rates from the raw float rates, as SAGE26's writer forms them
  *
  * SAGE parity: evaluated left to right in double from the widened float raw rate and narrowed to
- * the float output, as SAGE26's writer does, so the output fields declare no output_convert;
- * SEC_PER_YEAR (3.155e7) and SOLAR_MASS (1.989e33) equal SAGE26's. A rate never assigned is the
- * raw creation value 0, written as 0.
+ * float, as SAGE26's writer does
  */
 static void write_mdot_rates(struct GalaxyData *galaxy, const struct MimicConfig *params) {
   galaxy->mdot_cool = (float)(galaxy->mdot_cool_raw * params->UnitMass_in_g /
@@ -111,48 +110,24 @@ int sage26_finalize_cooling_heating_process(struct ModuleContext *ctx, struct Ha
   }
   const struct MimicConfig *params = ctx->params;
 
-  // SAGE26's galaxies[0]: the FoF's first galaxy in the order Mimic holds the
-  // rows. Workspace rows without a galaxy are not galaxies and are skipped. Its
-  // interval is used even when it has merged itself.
-  int first = -1;
-  for (int i = 0; i < ngal; i++) {
-    if (halos[i].galaxy != NULL) {
-      first = i;
-      break;
-    }
-  }
-  if (first == -1) {
-    return 0;
-  }
-
-  const double deltaT = halos[first].dT;
-
-  // Where the core gives the first galaxy no positive interval (its snapshot-zero
-  // birth, dT = -1) no physics ran this snapshot, and the three sums are set to 0.
-  // SAGE26 always has a positive interval there: a core-boundary difference, not
-  // reproduced. The mdot rates are still written from their raw values, as SAGE26's
-  // writer writes every output galaxy's.
-  if (!(deltaT > 0.0)) {
-    for (int i = 0; i < ngal; i++) {
-      if (halos[i].galaxy == NULL || has_merged(&halos[i])) {
-        continue;
-      }
-      halos[i].galaxy->Cooling = 0.0;
-      halos[i].galaxy->Heating = 0.0;
-      halos[i].galaxy->SupernovaOutflowRate = 0.0f;
-      write_mdot_rates(halos[i].galaxy, params);
-    }
-    return 0;
-  }
-
-  const double inv_deltaT = 1.0 / deltaT;
-
+  // Each galaxy accumulated its rates over its own interval, so each row's sums are divided by
+  // that row's own dT. Workspace rows without a galaxy are not galaxies and are skipped.
   for (int i = 0; i < ngal; i++) {
     // Don't bother with galaxies that have already merged
     if (halos[i].galaxy == NULL || has_merged(&halos[i])) {
       continue;
     }
-    // In SAGE26's statement order
+    // Where the core gives a row no positive interval (its snapshot-zero birth, dT = -1) no
+    // physics ran for it this snapshot, and its three sums are set to 0. The mdot rates are
+    // still written from their raw values, as the writer writes every output galaxy's.
+    if (!(halos[i].dT > 0.0)) {
+      halos[i].galaxy->Cooling = 0.0;
+      halos[i].galaxy->Heating = 0.0;
+      halos[i].galaxy->SupernovaOutflowRate = 0.0f;
+      write_mdot_rates(halos[i].galaxy, params);
+      continue;
+    }
+    const double inv_deltaT = 1.0 / halos[i].dT;
     halos[i].galaxy->Cooling *= inv_deltaT;
     halos[i].galaxy->Heating *= inv_deltaT;
     halos[i].galaxy->SupernovaOutflowRate *= inv_deltaT;

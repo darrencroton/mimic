@@ -7,7 +7,7 @@
  * Test cases:
  *   - test_same_halo: equal halo numbers return -1 with nothing formed
  *   - test_formula: the clock is MergerTimeFactor * 1.17 R^2 V / (ln(1 + Nm/Ns) G M)
- *   - test_guards: one table of the guard `SatelliteMass > 0 && coulomb > 0 && Len >= 10`:
+ *   - test_guards: one table of the guard `satellite_mass > 0 && coulomb > 0 && Len >= 10`:
  *     Len 9 returns -1 and Len 10 a clock; a non-positive satellite mass, Len 0 (an infinite
  *     Coulomb logarithm formed first, without a trap, then refused by the particle floor) and
  *     a zero mother Len (log1p(0) = 0) each return -1 with the mother's velocity unformed

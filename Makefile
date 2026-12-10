@@ -21,7 +21,7 @@ MODEL_FREE_TARGETS := clean tidy help check-docs check-format test-clean summary
 # Most users work with one model/simulation pair: leave these defaults as your
 # primary pair and run plain `make`. Override per-invocation with
 # `make MODEL=<name> SIMULATION=<name>`, or change these lines if your primary
-# packages are not sage/mini-Millennium.
+# packages are not sage16/mini-Millennium.
 DEFAULT_MODEL := sage16
 MODEL ?= $(DEFAULT_MODEL)
 
@@ -513,8 +513,8 @@ help:
 	@echo "  make tests-snapshot-global-sham - Run the sham_rank_match unit and end-to-end tests under MODEL=sham on the micro-uchuu-ascii-horizontal fixture"
 	@echo "  make tests-snapshot-global-hod - Run the hod_populate unit and end-to-end tests under MODEL=hod on the micro-uchuu-ascii-horizontal fixture"
 	@echo "  make tests-snapshot-global-identity - Compare disabled-mode post_snapshot output with the pinned pre-feature reference commit (cached worktrees; about a minute; REFERENCE_COMMIT=<hash> overrides)"
-	@echo "  make tests-reference-identity REFERENCE_COMMIT=<hash> - Require byte-identical galaxy output between an ancestor commit and HEAD on real mini-Millennium (manual, 12 legs; the reference must carry halos-only, sage16 and sage26 with HEAD's run files; the byte gate for performance work; REFERENCE_IDENTITY_HEAD_EXTRA_CFLAGS/_LDFLAGS gate a candidate build)"
-	@echo "  make tests-distributed  - Run the distributed horizontal gate: the MPI collectives control test, serial-versus-MPI identity at -np 1, 2, 3, 4 and 8 for halos-only, sage16, sage26, sham and hod, chunked legs (input.forest_chunks 2, 3, 8 serial and -np 2 x 2, -np 3 x 3 for halos-only, sage16, sage26 and hod, with the sham/hod chunked refusal); needs mpicc/mpirun; MPIRUN=\"mpirun --oversubscribe\" for fewer cores; a few minutes; rebuild with make afterwards"
+	@echo "  make tests-reference-identity REFERENCE_COMMIT=<hash> - Require byte-identical galaxy output between an ancestor commit and HEAD on real mini-Millennium (manual, 12 legs, or the 4 legs of each model REFERENCE_IDENTITY_MODELS names; the reference must carry each selected model with HEAD's run files; the byte gate for performance work; REFERENCE_IDENTITY_HEAD_EXTRA_CFLAGS/_LDFLAGS gate a candidate build)"
+	@echo "  make tests-distributed  - Run the distributed horizontal gate: the MPI collectives control test, serial-versus-MPI identity at -np 1, 2, 3, 4 and 8 for halos-only, sage16, sage26, sham and hod, chunked legs (input.forest_chunks 2, 3, 8 serial and -np 2 x 2, -np 3 x 3 for halos-only, sage16, sage26 and hod, with the sham/hod chunked refusal), and an array-fixture leg (a halos-only test build whose per-snapshot TestFixtureHistory and created records are compared at every task and chunk count); needs mpicc/mpirun; MPIRUN=\"mpirun --oversubscribe\" for fewer cores; a few minutes; rebuild with make afterwards"
 	@echo "  make tests-rate         - Run the rate battery: the rate fixtures and test_rate_jump on halos-only, vertical against horizontal on the committed mini-Millennium tree file and its conversion (explicit fixed and dynamic, implicit fixed, and explicit with the rate coefficients scaled by 1e3) and the horizontal run in three orders of the rate modules, then on the forest_blocks fixture serial against -np 1, 2, 3, 4, 8 and forest_chunks 2, 3, 8, every order of the four rate modules under both schemes, and record creation (created rows with non-zero fixture state) across task counts; needs mpicc/mpirun; MPIRUN=\"mpirun --oversubscribe\" for fewer cores; rebuild with make afterwards. The integrator cost driver is separate: python3 tests/manual/run_rate_cost.py (needs a built tree)"
 	@echo "  make tests-converter    - Run the converter self-tests (manual, ~6 min; not run by make tests)"
 	@echo "  make tests-bench        - Run the bench self-tests (manual, ~7 min; the three test classes that run ./mimic need it built for sage16 on mini-millennium with the mini-millennium trees and otherwise skip; not run by make tests)"
@@ -540,7 +540,7 @@ help:
 	@echo ""
 	@echo "  Property metadata (simulations/<simulation>/halo_properties.yaml and models/<model>/model_properties.yaml):"
 	@echo "    - src/include/generated/property_defs.h"
-	@echo "    - src/include/generated/init_*_properties.inc"
+	@echo "    - src/include/generated/populate_halo_payload.inc"
 	@echo "    - src/include/generated/copy_to_output.inc"
 	@echo "    - src/include/generated/hdf5_field_*.inc"
 	@echo "    - src/include/generated/output_schema_writer.inc"

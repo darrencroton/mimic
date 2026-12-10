@@ -2,23 +2,25 @@
  * @file    test_unit_sage26_finalize_cooling_heating.c
  * @brief   Unit tests for sage26_finalize_cooling_heating
  *
- * Validates: the once-per-FoF normalisation of Cooling, Heating and SupernovaOutflowRate by the
- * first galaxy's interval (as SAGE26's model builder does), the package's boundary handling
- * (merged (Type 3) rows and rows without a galaxy are skipped, and a first galaxy without a
- * positive interval zeroes the three energies) and the written mdot rates.
+ * Validates: the once-per-FoF normalisation of Cooling, Heating and SupernovaOutflowRate by each
+ * galaxy's own interval (as SAGE26's model builder does), the package's boundary handling
+ * (merged (Type 3) rows and rows without a galaxy are skipped, and a row without a positive
+ * interval zeroes its three sums) and the written mdot rates.
  *
  * Test cases:
- *   - test_normalises_by_first_galaxy_interval: every live galaxy's Cooling, Heating and
- *     SupernovaOutflowRate use the first row's dT; the cooling diagnostics are not changed
+ *   - test_normalises_by_own_interval: in one FoF group of rows with four different intervals,
+ *     every live galaxy's Cooling, Heating and SupernovaOutflowRate use that row's own dT, not
+ *     the first row's; the cooling diagnostics are not changed
  *   - test_merged_galaxies_untouched: Type 3 rows keep their energies
- *   - test_first_galaxy_merged_sets_interval: a merged first galaxy still sets deltaT
+ *   - test_first_galaxy_merged_sets_no_interval: a merged first galaxy's interval is not used
  *   - test_rows_without_galaxy_skipped: NULL-galaxy rows are skipped, also as the first row
- *   - test_no_positive_interval_zeroes: a first galaxy dT of -1, 0 or NaN zeroes live galaxies'
- *     Cooling, Heating and SupernovaOutflowRate
+ *   - test_no_positive_interval_zeroes: a row whose dT is -1, 0 or NaN has its own Cooling,
+ *     Heating and SupernovaOutflowRate set to 0, whether it is the first row or not, and the
+ *     other rows keep their own scaling
  *   - test_empty_input: NULL halos or ngal 0 is a no-op
  *   - test_mdot_writer_conversion: the output mdot rates are SAGE26's writer expression of the
- *     raw rates, left to right, for every live galaxy, with a positive first-row interval and
- *     with none (where a never-assigned, zero raw rate is written as 0)
+ *     raw rates, left to right, for every live galaxy, with a positive interval and with none
+ * (where a never-assigned, zero raw rate is written as 0)
  *
  * The module's placement (once, in post_timestep) is refused, with diagnostics, by
  * test_unit_sage_dependency_contracts.c.
@@ -61,7 +63,7 @@ static void setup_rows(void) {
     halos[i].galaxy = &galaxies[i];
     halos[i].Type = (i == 0) ? 0 : 1;
     halos[i].SnapNum = 40 + i;
-    halos[i].dT = 0.25 + 0.25 * i; /* differs per row: only row 0's may be used */
+    halos[i].dT = 0.25 + 0.25 * i; /* differs per row: each row's own is used */
     galaxies[i].Cooling = 3.0 * (i + 1);
     galaxies[i].Heating = 1.5 * (i + 1);
     galaxies[i].SupernovaOutflowRate = 2.5f * (float)(i + 1);
@@ -69,11 +71,12 @@ static void setup_rows(void) {
 }
 
 /**
- * @test    test_normalises_by_first_galaxy_interval
+ * @test    test_normalises_by_own_interval
  * @brief   Cooling, Heating and SupernovaOutflowRate of every live galaxy are multiplied by
- *          1.0 / (first row's dT); the cooling diagnostics are not normalised
+ *          1.0 / (that row's own dT), the rows' intervals being 0.25, 0.5, 0.75 and 1.0; the
+ *          cooling diagnostics are not normalised
  */
-int test_normalises_by_first_galaxy_interval(void) {
+int test_normalises_by_own_interval(void) {
   setup_rows();
   for (int i = 0; i < NROWS; i++) {
     galaxies[i].tcool = -11.0f;
@@ -81,26 +84,34 @@ int test_normalises_by_first_galaxy_interval(void) {
     galaxies[i].RcoolToRvir = -33.0f;
     galaxies[i].CoolingRate = -44.0f;
   }
-  const double inv_deltaT = 1.0 / halos[0].dT;
 
   TEST_ASSERT(sage26_finalize_cooling_heating_process(&ctx, halos, NROWS) == 0,
               "process should succeed");
   for (int i = 0; i < NROWS; i++) {
+    const double inv_deltaT = 1.0 / halos[i].dT;
     double expected_cooling = 3.0 * (i + 1);
     double expected_heating = 1.5 * (i + 1);
     expected_cooling *= inv_deltaT;
     expected_heating *= inv_deltaT;
-    /* The rate is a float: 2.5 * (i + 1) times 4 (row 0's dT is 0.25) is exact */
-    const float expected_supernova = 10.0f * (float)(i + 1);
+    float expected_supernova = 2.5f * (float)(i + 1);
+    expected_supernova *= inv_deltaT;
     TEST_ASSERT(galaxies[i].Cooling == expected_cooling,
-                "Cooling must be the sum times 1.0/deltaT of the first galaxy, exactly");
+                "Cooling must be the sum times 1.0/dT of the row's own interval, exactly");
     TEST_ASSERT(galaxies[i].Heating == expected_heating,
-                "Heating must be the sum times 1.0/deltaT of the first galaxy, exactly");
+                "Heating must be the sum times 1.0/dT of the row's own interval, exactly");
     TEST_ASSERT(galaxies[i].SupernovaOutflowRate == expected_supernova,
-                "SupernovaOutflowRate must be the sum times 1.0/deltaT of the first galaxy");
+                "SupernovaOutflowRate must be the sum times 1.0/dT of the row's own interval");
     TEST_ASSERT(galaxies[i].tcool == -11.0f && galaxies[i].tff == -22.0f &&
                     galaxies[i].RcoolToRvir == -33.0f && galaxies[i].CoolingRate == -44.0f,
                 "diagnostics must be unchanged");
+    if (i > 0) {
+      /* Scaling by the first row's interval (0.25) would give another value: the known-bad
+       * reading fails these assertions */
+      TEST_ASSERT(galaxies[i].Cooling != 3.0 * (i + 1) * (1.0 / halos[0].dT) &&
+                      galaxies[i].Heating != 1.5 * (i + 1) * (1.0 / halos[0].dT) &&
+                      galaxies[i].SupernovaOutflowRate != 2.5f * (float)(i + 1) * 4.0f,
+                  "a row's rates are not scaled by the first row's interval");
+    }
   }
   return TEST_PASS;
 }
@@ -119,45 +130,42 @@ int test_merged_galaxies_untouched(void) {
   TEST_ASSERT(galaxies[2].Heating == 4.5, "merged galaxy's Heating must be unchanged");
   TEST_ASSERT(galaxies[2].SupernovaOutflowRate == 7.5f,
               "merged galaxy's SupernovaOutflowRate must be unchanged");
-  TEST_ASSERT(galaxies[1].Cooling == 6.0 * (1.0 / halos[0].dT), "live galaxy is normalised");
+  TEST_ASSERT(galaxies[1].Cooling == 6.0 * (1.0 / halos[1].dT), "live galaxy is normalised");
   return TEST_PASS;
 }
 
 /**
- * @test    test_first_galaxy_merged_sets_interval
- * @brief   SAGE26 takes deltaT from galaxy zero even when galaxy zero has merged
+ * @test    test_first_galaxy_merged_sets_no_interval
+ * @brief   A merged first galaxy keeps its energies and its interval is used by no other row
  */
-int test_first_galaxy_merged_sets_interval(void) {
+int test_first_galaxy_merged_sets_no_interval(void) {
   setup_rows();
   halos[0].Type = 3;
-  const double inv_deltaT = 1.0 / halos[0].dT;
 
   TEST_ASSERT(sage26_finalize_cooling_heating_process(&ctx, halos, NROWS) == 0,
               "process should succeed");
   TEST_ASSERT(galaxies[0].Cooling == 3.0, "merged first galaxy keeps its Cooling");
-  TEST_ASSERT(galaxies[1].Cooling == 6.0 * inv_deltaT,
-              "a live galaxy is normalised by the merged first galaxy's interval");
-  TEST_ASSERT(galaxies[3].Heating == 6.0 * inv_deltaT,
-              "a live galaxy is normalised by the merged first galaxy's interval");
+  TEST_ASSERT(galaxies[1].Cooling == 6.0 * (1.0 / halos[1].dT),
+              "a live galaxy is normalised by its own interval");
+  TEST_ASSERT(galaxies[3].Heating == 6.0 * (1.0 / halos[3].dT),
+              "a live galaxy is normalised by its own interval");
   return TEST_PASS;
 }
 
 /**
  * @test    test_rows_without_galaxy_skipped
- * @brief   Rows without a galaxy are skipped; the first row with a galaxy sets the interval
+ * @brief   Rows without a galaxy are skipped; each live row uses its own interval
  */
 int test_rows_without_galaxy_skipped(void) {
   setup_rows();
   halos[0].galaxy = NULL; /* the core can keep a row whose galaxy it discarded */
   halos[2].galaxy = NULL;
-  const double inv_deltaT = 1.0 / halos[1].dT;
 
   TEST_ASSERT(sage26_finalize_cooling_heating_process(&ctx, halos, NROWS) == 0,
               "process should succeed with NULL-galaxy rows");
-  TEST_ASSERT(galaxies[1].Cooling == 6.0 * inv_deltaT,
-              "the first row with a galaxy sets the interval");
-  TEST_ASSERT(galaxies[3].Cooling == 12.0 * inv_deltaT,
-              "every live galaxy uses the first galaxy row's interval");
+  TEST_ASSERT(galaxies[1].Cooling == 6.0 * (1.0 / halos[1].dT), "a live row uses its own interval");
+  TEST_ASSERT(galaxies[3].Cooling == 12.0 * (1.0 / halos[3].dT),
+              "every live galaxy uses its own row's interval");
   TEST_ASSERT(galaxies[0].Cooling == 3.0 && galaxies[2].Cooling == 9.0,
               "galaxies detached from their rows are not touched");
   return TEST_PASS;
@@ -165,27 +173,37 @@ int test_rows_without_galaxy_skipped(void) {
 
 /**
  * @test    test_no_positive_interval_zeroes
- * @brief   Where the first galaxy has no positive interval (dT = -1 at birth, 0 or NaN), the live
- *          galaxies' Cooling, Heating and SupernovaOutflowRate are set to 0, not scaled by an
- *          infinite or NaN 1/dT; merged rows are left alone
+ * @brief   A row with no positive interval (dT = -1 at birth, 0 or NaN) has its own Cooling,
+ *          Heating and SupernovaOutflowRate set to 0, not scaled by an infinite or NaN 1/dT, as
+ *          the first row or a later one; the other live rows keep their own scaling and merged
+ *          rows are left alone
  */
 int test_no_positive_interval_zeroes(void) {
-  const double first_dT[3] = {-1.0, 0.0, NAN};
+  const double bad_dT[3] = {-1.0, 0.0, NAN};
+  const int bad_row[2] = {0, 2};
   for (int r = 0; r < 3; r++) {
-    setup_rows();
-    halos[0].dT = first_dT[r];
-    halos[3].Type = 3;
+    for (int b = 0; b < 2; b++) {
+      setup_rows();
+      halos[bad_row[b]].dT = bad_dT[r];
+      halos[3].Type = 3;
 
-    TEST_ASSERT(sage26_finalize_cooling_heating_process(&ctx, halos, NROWS) == 0,
-                "process should succeed");
-    for (int i = 0; i < 3; i++) {
-      TEST_ASSERT(galaxies[i].Cooling == 0.0 && galaxies[i].Heating == 0.0 &&
-                      galaxies[i].SupernovaOutflowRate == 0.0f,
-                  "live galaxies' energies are zeroed without a positive interval");
+      TEST_ASSERT(sage26_finalize_cooling_heating_process(&ctx, halos, NROWS) == 0,
+                  "process should succeed");
+      for (int i = 0; i < 3; i++) {
+        if (i == bad_row[b]) {
+          TEST_ASSERT(galaxies[i].Cooling == 0.0 && galaxies[i].Heating == 0.0 &&
+                          galaxies[i].SupernovaOutflowRate == 0.0f,
+                      "a row without a positive interval has its energies zeroed");
+        } else {
+          TEST_ASSERT(galaxies[i].Cooling == 3.0 * (i + 1) * (1.0 / halos[i].dT) &&
+                          galaxies[i].Heating == 1.5 * (i + 1) * (1.0 / halos[i].dT),
+                      "the other rows keep their own interval's scaling");
+        }
+      }
+      TEST_ASSERT(galaxies[3].Cooling == 12.0 && galaxies[3].Heating == 6.0 &&
+                      galaxies[3].SupernovaOutflowRate == 10.0f,
+                  "merged galaxy is left alone");
     }
-    TEST_ASSERT(galaxies[3].Cooling == 12.0 && galaxies[3].Heating == 6.0 &&
-                    galaxies[3].SupernovaOutflowRate == 10.0f,
-                "merged galaxy is left alone");
   }
   return TEST_PASS;
 }
@@ -262,13 +280,13 @@ static void setup_mdot_rows(void) {
 /**
  * @test    test_mdot_writer_conversion
  * @brief   mdot_cool and mdot_stream are SAGE26's writer conversion of the raw float rates, with
- *          a positive first-row interval and on the branch where there is none
+ *          a positive interval and on the branch where there is none
  *
  * Expected: every live galaxy's outputs equal raw * UnitMass_in_g / UnitTime_in_s *
  * SEC_PER_YEAR / SOLAR_MASS evaluated left to right and narrowed (SAGE26's writer, with
  * 3.155e7 and 1.989e33); for row 0 that differs from the regrouped constant factor; a zero raw
- * rate is written 0 over the stale output; the merged row keeps its stale outputs. With the first
- * row's dT -1 the energies are zeroed and the conversion still runs.
+ * rate is written 0 over the stale output; the merged row keeps its stale outputs. With row 0's
+ * dT -1 its energies are zeroed and the conversion still runs.
  */
 int test_mdot_writer_conversion(void) {
   TEST_ASSERT(writer_value(f32_from_bits(T_RAW_COOL_BITS)) !=
@@ -278,7 +296,7 @@ int test_mdot_writer_conversion(void) {
               "precondition: the regrouped conversion rounds differently on row 0");
 
   static const struct {
-    double first_dT; /* row 0's dT; the setup's own 0.25 is positive */
+    double row0_dT; /* row 0's dT; the setup's own 0.25 is positive */
     double expected_cooling_row0;
   } rows[] = {
       {0.25, 12.0}, /* positive interval: the energies are normalised (3.0 / 0.25) */
@@ -287,27 +305,26 @@ int test_mdot_writer_conversion(void) {
   for (size_t r = 0; r < sizeof(rows) / sizeof(rows[0]); r++) {
     char msg[160];
     setup_mdot_rows();
-    halos[0].dT = rows[r].first_dT;
-    snprintf(msg, sizeof(msg), "row %zu (first dT %g): process should succeed", r,
-             rows[r].first_dT);
+    halos[0].dT = rows[r].row0_dT;
+    snprintf(msg, sizeof(msg), "row %zu (row 0 dT %g): process should succeed", r, rows[r].row0_dT);
     TEST_ASSERT(sage26_finalize_cooling_heating_process(&ctx, halos, NROWS) == 0, msg);
-    snprintf(msg, sizeof(msg), "row %zu (first dT %g): precondition: the expected branch ran", r,
-             rows[r].first_dT);
+    snprintf(msg, sizeof(msg), "row %zu (row 0 dT %g): precondition: the expected branch ran", r,
+             rows[r].row0_dT);
     TEST_ASSERT(galaxies[0].Cooling == rows[r].expected_cooling_row0, msg);
     for (int i = 0; i < 3; i++) {
       snprintf(msg, sizeof(msg),
-               "row %zu (first dT %g): galaxy %d's outputs are the writer conversion of its raw "
+               "row %zu (row 0 dT %g): galaxy %d's outputs are the writer conversion of its raw "
                "rates",
-               r, rows[r].first_dT, i);
+               r, rows[r].row0_dT, i);
       TEST_ASSERT(galaxies[i].mdot_cool == writer_value(galaxies[i].mdot_cool_raw) &&
                       galaxies[i].mdot_stream == writer_value(galaxies[i].mdot_stream_raw),
                   msg);
     }
-    snprintf(msg, sizeof(msg), "row %zu (first dT %g): a never-assigned rate is written 0", r,
-             rows[r].first_dT);
+    snprintf(msg, sizeof(msg), "row %zu (row 0 dT %g): a never-assigned rate is written 0", r,
+             rows[r].row0_dT);
     TEST_ASSERT(galaxies[1].mdot_cool == 0.0f && galaxies[1].mdot_stream == 0.0f, msg);
-    snprintf(msg, sizeof(msg), "row %zu (first dT %g): a merged galaxy is not finalised", r,
-             rows[r].first_dT);
+    snprintf(msg, sizeof(msg), "row %zu (row 0 dT %g): a merged galaxy is not finalised", r,
+             rows[r].row0_dT);
     TEST_ASSERT(galaxies[3].mdot_cool == -77.0f && galaxies[3].mdot_stream == -88.0f, msg);
   }
   return TEST_PASS;
@@ -322,9 +339,9 @@ int main(void) {
 
   initialize_error_handling(LOG_LEVEL_WARNING, NULL);
 
-  TEST_RUN(test_normalises_by_first_galaxy_interval);
+  TEST_RUN(test_normalises_by_own_interval);
   TEST_RUN(test_merged_galaxies_untouched);
-  TEST_RUN(test_first_galaxy_merged_sets_interval);
+  TEST_RUN(test_first_galaxy_merged_sets_no_interval);
   TEST_RUN(test_rows_without_galaxy_skipped);
   TEST_RUN(test_no_positive_interval_zeroes);
   TEST_RUN(test_empty_input);

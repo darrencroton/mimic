@@ -15,7 +15,7 @@ Test cases:
   - test_parameters_configurable: HaloBaryonFraction scales with GlobalBaryonFraction
 
 Author: Mimic Development Team
-Date: 2025-12-17 (Refactored)
+Date: 2025-12-17
 """
 
 import math
@@ -48,8 +48,13 @@ PIPELINE = {
     "satellite_mergers": [],
     "post_timestep": [],
 }
-BASELINE_PARAMS = {"GlobalBaryonFraction": 0.17}
-SCALED_PARAMS = {"GlobalBaryonFraction": 0.20}
+BASELINE_PARAMS = {
+    "ReionizationOn": 1,
+    "GlobalBaryonFraction": 0.17,
+    "Reionization_z0": 8.0,
+    "Reionization_zr": 7.0,
+}
+SCALED_PARAMS = {**BASELINE_PARAMS, "GlobalBaryonFraction": 0.20}
 
 # 0.26 times the Kravtsov et al. (2004) Appendix B filtering mass, 0.26 * 25 / sqrt(Omega) * 2.21 *
 # f(a)^1.5 in 1e10 Msun/h, is the value of Mvir * ((GlobalBaryonFraction / HaloBaryonFraction)^(1/3)

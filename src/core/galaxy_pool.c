@@ -31,10 +31,10 @@
 #define GALAXY_POOL_MIN_CHUNK 1024     /* smallest chunk we bother allocating */
 #define GALAXY_POOL_DEFAULT_CHUNK 8192 /* first chunk's size when no larger hint is given */
 
-/* Upper bound on chunk_capacity (2^22 galaxies; ~700 MB of GalaxyData at 176 B/
- * galaxy). Chunks grow geometrically to keep the tracked-block count small, but
- * an unbounded chunk would make a single mymalloc_cat() call arbitrarily large;
- * this caps that while keeping the block count well under the allocator's
+/* Upper bound on chunk_capacity (2^22 galaxies, so a chunk of at most
+ * 2^22 * sizeof(struct GalaxyData) bytes plus its header). Chunks grow geometrically to keep the
+ * tracked-block count small, but an unbounded chunk would make a single mymalloc_cat() call
+ * arbitrarily large; this caps that while keeping the block count well under the allocator's
  * 50,000-block table even for a ~315M-galaxy generation (well under 200 chunks
  * per pool). */
 #define GALAXY_POOL_MAX_CHUNK 4194304

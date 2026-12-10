@@ -69,7 +69,14 @@ _DTYPES = {
     "double": np.float64,
     "vec3_float": (np.float32, (3,)),
     "vec3_double": (np.float64, (3,)),
+    # A per-snapshot type maps to its base type: record_dtype_of gives the field one column per
+    # entry of the simulation's snapshot list
+    "float_per_snapshot": np.float32,
+    "double_per_snapshot": np.float64,
 }
+
+# The type strings of the per-snapshot properties (a key of _DTYPES each)
+_PER_SNAPSHOT_TYPES = ("float_per_snapshot", "double_per_snapshot")
 
 
 # --------------------------------------------------------------------------------------
@@ -102,14 +109,64 @@ def package_property_files(model, halo_properties):
     )
 
 
-def record_dtype_of(property_files):
+def record_dtype_of(property_files, snapshot_count=None):
     """Return the numpy dtype with one field per output property of the given files.
 
-    A ``vec3_*`` property is a 3-element field. A renamed or removed property changes the dtype,
-    so a figure that reads the old name fails loudly.
+    A ``vec3_*`` property is a 3-element field. A ``*_per_snapshot`` property is a field of its
+    base type with ``snapshot_count`` elements, one per entry of the simulation's snapshot list.
+    When ``snapshot_count`` is not given and such a property is declared, the count is that of
+    the one simulation among ``property_files``: the file named ``halo_properties.yaml`` whose
+    directory holds a ``simulation_info.yaml``, its snapshot list counted by
+    ``scripts/snapshot_arrays.py`` (imported only then). A renamed or removed property changes
+    the dtype, so a figure that reads the old name fails loudly.
+
+    Raises:
+        KeyError: a declared type string this table does not know.
+        ValueError: a per-snapshot property with no count given, and no such file among
+            ``property_files``, more than one, or a snapshot list the helper cannot count; the
+            message names the property and the reason.
     """
     declared = output_property_declarations(property_files)
-    return np.dtype([(name, _DTYPES[ptype]) for name, ptype in declared.items()])
+    # Every type is looked up before any count is resolved, so an unknown one always raises KeyError
+    bases = {name: _DTYPES[ptype] for name, ptype in declared.items()}
+    fields = []
+    for name, ptype in declared.items():
+        base = bases[name]
+        if ptype not in _PER_SNAPSHOT_TYPES:
+            fields.append((name, base))
+            continue
+        if snapshot_count is None:
+            simulations = sorted(
+                {
+                    Path(path).resolve().parent
+                    for path, _key in property_files
+                    if Path(path).name == "halo_properties.yaml"
+                    and (Path(path).parent / "simulation_info.yaml").is_file()
+                }
+            )
+            if len(simulations) != 1:
+                found = ", ".join(str(sim) for sim in simulations) or "none"
+                raise ValueError(
+                    f"Per-snapshot property '{name}' needs exactly one simulation's "
+                    f"halo_properties.yaml (beside its simulation_info.yaml) among the property "
+                    f"files to count its snapshots; found {len(simulations)}: {found}"
+                )
+            scripts_dir = str(REPO_ROOT / "scripts")
+            if scripts_dir not in sys.path:
+                sys.path.insert(0, scripts_dir)
+            import snapshot_arrays
+
+            try:
+                snapshot_count = snapshot_arrays.resolve_snapshot_array_length(
+                    simulations[0]
+                ).length
+            except ValueError as exc:
+                raise ValueError(
+                    f"Per-snapshot property '{name}': cannot count the snapshots of "
+                    f"{simulations[0]}: {exc}"
+                ) from exc
+        fields.append((name, (base, (snapshot_count,))))
+    return np.dtype(fields)
 
 
 def scale_factor_redshifts(a_list, snapshots):

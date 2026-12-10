@@ -6,7 +6,7 @@ Validates: the module's effect on a real run of mimic on the committed test tree
 
 The module normalises the Cooling, Heating and SupernovaOutflowRate sums, accumulated undivided over
 the substeps by sage26_apply_cooling and sage26_radio_mode_heating (and the feedback modules), once
-per FoF by the first galaxy's snapshot interval dT, as SAGE26 does. The run with the finaliser must
+per FoF by each galaxy's own snapshot interval dT, as SAGE26 does. The run with the finaliser must
 therefore differ from the same run without it only in those fields, and each output Cooling, a
 log10 of the energy rate, must rise by exactly -log10(dT) with dT in code time.
 
@@ -24,7 +24,7 @@ Heating normalisation is asserted by the module's C unit test.
 Test cases:
   - test_only_energies_change: with and without the finaliser, every field but Cooling and Heating
     is bit-identical, a zero energy stays zero, and every positive Cooling rises by -log10(dT)
-    of its FoF's first galaxy (its central), to 1e-9
+    of its own row, to 1e-9
 """
 
 import sys
@@ -59,6 +59,9 @@ PRE_TIMESTEP = [
 
 MODEL_PARAMS = {
     "GlobalBaryonFraction": 0.17,
+    "Reionization_z0": 8.0,
+    "Reionization_zr": 7.0,
+    "ReionizationOn": 1,
     "AGNrecipe": 2,
     "RadioModeEfficiency": 0.08,
     "CGMrecipeOn": 0,  # required by the infall modules (the CGM recipe off)
@@ -102,8 +105,8 @@ def test_only_energies_change():
 
     Expected: identical rows in both runs; every field but Cooling and Heating is bit-identical; a
     zero energy stays zero; a positive Cooling (log10 of an energy rate) is larger by exactly
-    -log10 of the first galaxy's dT in code time, which is the dT of the row's central: the
-    output dT is in Myr, so dT_code = dT_Myr * SEC_PER_MEGAYEAR / UNIT_TIME_IN_S.
+    -log10 of the row's own dT in code time: the output dT is in Myr, so
+    dT_code = dT_Myr * SEC_PER_MEGAYEAR / UNIT_TIME_IN_S.
     """
     raw = run_snapshot("sage26_finalize_raw", WITHOUT_FINALISER)
     fin = run_snapshot("sage26_finalize_norm", WITH_FINALISER)
@@ -121,24 +124,15 @@ def test_only_energies_change():
         zero = raw[field] == 0
         assert np.all(fin[field][zero] == 0), f"a zero {field} should stay zero"
 
-    # The FoF's first galaxy is its central: each row's interval is its central's dT
-    central_dT = {
-        int(galaxy_id): dT
-        for galaxy_id, dT, galaxy_type in zip(
-            raw["UniqueGalaxyID"], raw["dT"], raw["Type"], strict=True
-        )
-        if galaxy_type == 0
-    }
     positive = raw["Cooling"] > 0
     assert positive.sum() > 0, "some galaxies should cool"
-    first_dT_myr = np.array([central_dT[int(c)] for c in raw["UniqueCentralGalaxyID"][positive]])
-    first_dT_code = first_dT_myr * SEC_PER_MEGAYEAR / UNIT_TIME_IN_S
+    own_dT_code = raw["dT"][positive] * SEC_PER_MEGAYEAR / UNIT_TIME_IN_S
     rise = fin["Cooling"][positive] - raw["Cooling"][positive]
-    worst = float(np.max(np.abs(rise + np.log10(first_dT_code))))
+    worst = float(np.max(np.abs(rise + np.log10(own_dT_code))))
     print(
         f"  Cooling: {int(positive.sum())} of {len(raw)} galaxies, worst |rise + log10(dT)| {worst:.2e}"
     )
-    assert worst < 1e-9, f"Cooling must rise by -log10(dT of the first galaxy); worst error {worst}"
+    assert worst < 1e-9, f"Cooling must rise by -log10(dT of its own row); worst error {worst}"
 
 
 def main():

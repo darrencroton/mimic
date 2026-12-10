@@ -7,9 +7,9 @@
  * (Vmax / Vvir)^2 = A c / mu(c), mu(c) = ln(1 + c) - c / (1 + c), by a fixed 60-step bisection on
  * [1, 200], and get_halo_concentration for the two modes the package supports: ConcentrationOn 0
  * returns 0, and ConcentrationOn 3 inverts the galaxy's Vmax/Vvir (Type 0) or its infall-frozen
- * infallVmax/infallVvir (any other Type). Modes 1 (the Ishiyama et al. 2021 table) and 2
- * (Vmax/Vvir for every Type) are not supported and are refused by
- * mimic_sage_validate_concentration_on.
+ * infallVmax/infallVvir (any other Type). Modes 1 (the Ishiyama et al. 2021 table), 2
+ * (Vmax/Vvir for every Type) and 4 (DarkSage's concentration) are not supported and are refused
+ * by mimic_sage_validate_concentration_on.
  *
  * Each helper takes its inputs as arguments and reads no module state. The caller narrows each
  * core-owned double velocity to the float SAGE26 holds and passes the Type the galaxy had before
@@ -22,7 +22,7 @@
  * exactly 1.0 and no concentration strictly between 1 and 2.5546875 is ever produced. NaN
  * velocities pass the guards, so a NaN ratio_sq returns 1.0.
  *
- * Ported from SAGE26 (MIT; Copyright (c) 2019-2026 Semi-Analytic Galaxy Evolution (SAGE)); see
+ * Physics from SAGE26 (MIT; Copyright (c) 2019-2026 Semi-Analytic Galaxy Evolution (SAGE)); see
  * models/sage26/LICENSE-SAGE26.
  */
 
@@ -91,8 +91,8 @@ struct MimicSageHaloConcentrationLocals {
  * @brief Refuse a ConcentrationOn the package does not support, naming the parameter
  *
  * The package supports SAGE26's modes 0 (off) and 3 (the Vmax/Vvir inversion). Mode 1 (the
- * Ishiyama et al. 2021 table) and mode 2 (Vmax/Vvir for every Type) are not supported; there is
- * no fallback default.
+ * Ishiyama et al. 2021 table), mode 2 (Vmax/Vvir for every Type) and mode 4 (DarkSage's
+ * concentration) are not supported; there is no fallback default.
  *
  * @param module_name  The calling module, for the error message
  * @param value        The loaded ConcentrationOn
@@ -102,7 +102,8 @@ static inline int mimic_sage_validate_concentration_on(const char *module_name, 
   if (value != MIMIC_SAGE_CONCENTRATION_OFF && value != MIMIC_SAGE_CONCENTRATION_VMAX_VVIR) {
     ERROR_LOG("%s: ConcentrationOn = %d is not supported: the package supports only 0 (no "
               "concentration) and 3 (the Vmax/Vvir inversion); "
-              "modes 1 (Ishiyama et al. 2021 table) and 2 are not supported",
+              "modes 1 (Ishiyama et al. 2021 table), 2 and 4 (DarkSage's concentration) are not "
+              "supported",
               module_name, value);
     return -1;
   }

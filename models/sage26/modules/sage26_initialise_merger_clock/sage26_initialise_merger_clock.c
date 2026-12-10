@@ -7,8 +7,8 @@
  * halo values and infallMvir/Vvir/Vmax; the old Type is read from PreviousType, which
  * sage26_record_transition_state wrote at the end of the previous snapshot:
  *
- *   previous Type 2 (or 3)  nothing: SAGE26 copies a Type 2 unchanged
- *   new Type 0 or 1         the six SFR histories zeroed, first
+ *   every row               the six SFR histories zeroed, first, whatever its previous or new Type
+ *   previous Type 2 (or 3)  nothing else: its clock and infall values are kept
  *   new Type 0              MergTime = 999.9f
  *   new Type 1              previous Type 0: infallStellarMassState = StellarMass and
  *                           TimeOfInfallState = this snapshot's number;
@@ -24,13 +24,14 @@
  * warns.
  *
  * The histories are inherited package properties with no init_repeat, so this reset is their
- * only one after creation; no pre_timestep module reads or writes a history, so it precedes every
- * history access of the snapshot. The core-owned infall values are not changed here.
+ * only one after creation; an orphan's histories are zero when it merges. No pre_timestep module
+ * reads or writes a history, so it precedes every history access of the snapshot. The core-owned
+ * infall values are not changed here.
  *
  * The clock estimate is shared/sage_merger_clock.h, scaled by MergerTimeFactor (SAGE26's
  * default 2.0 when the run file omits it).
  *
- * Ported from SAGE26 (MIT; Copyright (c) 2019-2026 Semi-Analytic Galaxy Evolution (SAGE)); see
+ * Physics from SAGE26 (MIT; Copyright (c) 2019-2026 Semi-Analytic Galaxy Evolution (SAGE)); see
  * models/sage26/LICENSE-SAGE26.
  */
 
@@ -117,17 +118,15 @@ static int join_galaxy(struct Halo *halos, const int i, const int fof_central_id
   struct GalaxyData *gal = halos[i].galaxy;
   const int previous_type = gal->PreviousType;
 
-  // SAGE parity: joining's assignments run only for a galaxy that was a Type 0 or 1;
-  // a Type 2 is copied unchanged
+  /* Every carried row starts the snapshot with zero histories, an orphan's and a row that becomes
+   * an orphan included, so none carries last snapshot's star formation into a merger. None of the
+   * writes below reads them */
+  mimic_sage_reset_sfr_histories(gal);
+
+  // SAGE parity: the clock and infall assignments run only for a galaxy that was a Type 0 or 1;
+  // a Type 2 keeps its clock and infall values
   if (previous_type == 2 || previous_type == 3) {
     return 0;
-  }
-
-  /* SAGE parity: the histories are zeroed only on the first-occupied (main-branch) update,
-   * where the galaxy stays a Type 0 or 1; a galaxy that becomes an orphan keeps them and moves
-   * them in a merger this snapshot. None of the writes below reads them */
-  if (halos[i].Type == 0 || halos[i].Type == 1) {
-    mimic_sage_reset_sfr_histories(gal);
   }
 
   switch (halos[i].Type) {
@@ -138,9 +137,8 @@ static int join_galaxy(struct Halo *halos, const int i, const int fof_central_id
 
   case 1:
     if (previous_type == 0) {
-      // SAGE parity: the infall values of a central becoming a satellite; the core writes
-      // infallMvir/Vvir/Vmax, the package these two. TimeOfInfall is the descendant halo's
-      // snapshot number as a float
+      // SAGE parity: a central becoming a satellite takes SAGE26's infall values; TimeOfInfall is
+      // the descendant halo's snapshot number as a float
       gal->infallStellarMassState = gal->StellarMass;
       gal->TimeOfInfallState = (float)ctx->snapshot_number;
     }

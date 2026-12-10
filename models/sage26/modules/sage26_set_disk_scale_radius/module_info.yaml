@@ -20,7 +20,8 @@ module:
       - MergerBulgeRadius
       - InstabilityBulgeRadius
     parameters:
-      - BulgeSizeOn
+      - DarkSAGEMode      # required: 0, the only supported value
+      - BulgeSizeOn       # required: 0 or 3
 
   tests:
     unit: _tests/test_unit_sage26_set_disk_scale_radius.c

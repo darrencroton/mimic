@@ -19,8 +19,8 @@ Test cases:
   - test_only_sfr_outputs_change: with and without the finaliser, every field but the
     four averages is identical, and without it the four stay zero
   - test_disk_average_matches_formed_mass: SfrDisk equals StarFormationRate to float
-    rounding at 10 and at 13 substeps (bins shared) on every Type 0 and 1 row, and is at
-    least it on an orphan row, which keeps its earlier snapshots' bins; SfrBulge and
+    rounding at 10 and at 13 substeps (bins shared) on every row, orphans included, whose
+    histories joining zeroes; SfrBulge and
     SfrBulgeZ are zero without bursts, and SfrDiskZ is a metallicity in [0, 1]
 """
 
@@ -46,10 +46,9 @@ RUNS = SharedRuns()
 
 SFR_OUTPUTS = ("SfrDisk", "SfrBulge", "SfrDiskZ", "SfrBulgeZ")
 
-# The merger clock zeroes the histories of the rows SAGE26 resets at joining (a galaxy that
-# stays a Type 0 or 1): the histories are inherited, so without it
-# they would accumulate over the snapshots. The disk scale radius sets the star-forming disk
-# (reff = 3 r_s): without it no stars form
+# The merger clock zeroes the histories of every carried row at joining: the histories are
+# inherited, so without it they would accumulate over the snapshots. The disk scale radius sets
+# the star-forming disk (reff = 3 r_s): without it no stars form
 PRE_TIMESTEP = [
     ("sage26_initialise_merger_clock", "process_full_halo"),
     ("sage26_set_disk_scale_radius", "process_full_halo"),
@@ -80,10 +79,18 @@ WITHOUT_FINALISER = {**WITH_FINALISER, "post_timestep": []}
 
 MODEL_PARAMS = {
     "GlobalBaryonFraction": 0.17,
+    "Reionization_z0": 8.0,
+    "Reionization_zr": 7.0,
     "AGNrecipe": 2,
     "RadioModeEfficiency": 0.08,
     "SfrEfficiency": 0.05,
     "StarFormingDiskFactor": 3.0,
+    "EnergySN": 1.0e51,
+    "EtaSN": 5.0e-3,
+    "ReionizationOn": 1,
+    "SupernovaRecipeOn": 1,
+    "DarkSAGEMode": 0,
+    "DustySAGEMode": 0,
     "FeedbackReheatingEpsilon": 2.9,
     "FeedbackEjectionEfficiency": 0.3,
     "FIREmodeOn": 0,  # required by the SN module, the fixed-epsilon feedback
@@ -151,11 +158,9 @@ def test_disk_average_matches_formed_mass():
 
     Expected: at 10 and at 13 substeps (where several substeps share a bin and the
     rate divisor is 13), SfrDisk equals StarFormationRate to float rounding on every
-    row that stays a Type 0 or 1, whose histories joining zeroes, as in
-    SAGE26. This pipeline has no merger pass, so orphans
-    persist; an orphan keeps its histories from the snapshots before (SAGE26 resets them
-    only on the main branch), so its SfrDisk is at least the snapshot's own
-    StarFormationRate (StarFormationRate is reset on every row). With no burst module
+    row, whose histories joining zeroes every snapshot whatever its Type. This pipeline has
+    no merger pass, so orphans persist; an orphan's histories are zeroed like any other row's,
+    so its SfrDisk equals the snapshot's own StarFormationRate too. With no burst module
     SfrBulge and SfrBulgeZ are zero; SfrDiskZ lies in [0, 1] (a disk forming from
     metal-free gas has SfrDiskZ 0).
     """
@@ -164,28 +169,23 @@ def test_disk_average_matches_formed_mass():
 
         sfr = gal["StarFormationRate"].astype(np.float64)
         disk = gal["SfrDisk"].astype(np.float64)
-        reset = gal["Type"] <= 1
         orphan = gal["Type"] == 2
         assert np.all(np.isfinite(disk)) and np.all(disk >= 0), "SfrDisk is finite, >= 0"
-        assert np.sum(reset) > 0, "the run should write Type 0 and 1 rows"
+        assert np.sum(orphan) > 0, "the run should write orphan rows"
         assert np.allclose(
-            disk[reset], sfr[reset], rtol=1e-4, atol=1e-10
+            disk, sfr, rtol=1e-4, atol=1e-10
         ), f"SfrDisk should equal StarFormationRate to float rounding ({substeps} substeps)"
-        assert np.all(
-            disk[orphan] >= sfr[orphan] * (1.0 - 1e-4) - 1e-10
-        ), f"an orphan's kept histories hold at least the snapshot's rate ({substeps} substeps)"
         assert np.all(gal["SfrBulge"] == 0), "no burst module: SfrBulge is zero"
         assert np.all(gal["SfrBulgeZ"] == 0), "no burst module: SfrBulgeZ is zero"
         z = gal["SfrDiskZ"]
         assert np.all((z >= 0) & (z <= 1)), "SfrDiskZ is a metallicity in [0, 1]"
         forming = disk > 0
         assert np.sum(forming) > 0, f"some galaxies should form disk stars ({substeps} substeps)"
-        worst = np.max(np.abs(disk[reset] - sfr[reset]) / np.maximum(sfr[reset], 1e-30))
-        kept = int(np.sum(orphan & (disk > sfr * (1.0 + 1e-4) + 1e-10)))
+        worst = np.max(np.abs(disk - sfr) / np.maximum(sfr, 1e-30))
         print(
             f"  {substeps} substeps: {int(np.sum(forming))} of {len(gal)} forming, "
-            f"max relative difference {worst:.2e} on {int(np.sum(reset))} Type 0/1 rows; "
-            f"{kept} of {int(np.sum(orphan))} orphan rows carry earlier snapshots' rates"
+            f"max relative difference {worst:.2e} on {len(gal)} rows "
+            f"({int(np.sum(orphan))} orphans)"
         )
 
 

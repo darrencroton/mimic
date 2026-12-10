@@ -34,7 +34,7 @@ import os
 import re
 import sys
 from pathlib import Path
-from typing import Any, Dict, List, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 try:
     import yaml
@@ -51,7 +51,15 @@ from discovery import (
     parameter_unit_files,
     rel,
     simulation_halo_property_files,
+    simulation_root,
     test_property_files,
+)
+from snapshot_arrays import (
+    PER_SNAPSHOT_TYPES,
+    SnapshotArrayLength,
+    display_path,
+    resolve_for_build,
+    update_source_hash,
 )
 
 # ==============================================================================
@@ -99,7 +107,46 @@ TYPE_MAP = {
         "is_array": True,
         "array_size": 3,
     },
+    # Per-snapshot galaxy properties: an inline array of the base type, one element
+    # per entry of the compiled simulation's snapshot list (scripts/snapshot_arrays.py).
+    # Galaxy properties only; the HDF5 array type is created by the generated field
+    # definitions and closed by free_hdf5_ids().
+    "float_per_snapshot": {
+        "c_type": "float",
+        "c_array": "[MIMIC_SNAPSHOT_ARRAY_LENGTH]",
+        "numpy_type": "(np.float32, MIMIC_SNAPSHOT_ARRAY_LENGTH)",
+        "h5_type": "snapshot_array_float_tid",
+        "h5_base_type": "H5T_NATIVE_FLOAT",
+        "is_array": True,
+        "array_size": "MIMIC_SNAPSHOT_ARRAY_LENGTH",
+        "per_snapshot": True,
+    },
+    "double_per_snapshot": {
+        "c_type": "double",
+        "c_array": "[MIMIC_SNAPSHOT_ARRAY_LENGTH]",
+        "numpy_type": "(np.float64, MIMIC_SNAPSHOT_ARRAY_LENGTH)",
+        "h5_type": "snapshot_array_double_tid",
+        "h5_base_type": "H5T_NATIVE_DOUBLE",
+        "is_array": True,
+        "array_size": "MIMIC_SNAPSHOT_ARRAY_LENGTH",
+        "per_snapshot": True,
+    },
 }
+
+
+def is_per_snapshot(prop: Dict[str, Any]) -> bool:
+    """Return whether a property is declared with a per-snapshot array type."""
+    return bool(TYPE_MAP.get(prop.get("type"), {}).get("per_snapshot", False))
+
+
+# scripts/snapshot_arrays.py decides whether a build declares a per-snapshot property
+# from the type strings alone, without importing this module, so both must name the
+# same types.
+if {name for name, info in TYPE_MAP.items() if info.get("per_snapshot")} != set(PER_SNAPSHOT_TYPES):
+    raise RuntimeError(
+        "TYPE_MAP's per-snapshot types differ from snapshot_arrays.PER_SNAPSHOT_TYPES"
+    )
+
 
 VALID_INIT_SOURCES = [
     "default",
@@ -130,7 +177,7 @@ VIEW_TAKING_OUTPUT_FUNCTIONS = {
     "output_vvir_conditional",
 }
 
-NUMERIC_TYPES = {"float", "double", "vec3_float"}
+NUMERIC_TYPES = {"float", "double", "vec3_float", "float_per_snapshot", "double_per_snapshot"}
 H_CONVENTIONS = {"carried", "none", "free"}
 
 # Catalog storage types each integer core role accepts. A tree link may be stored
@@ -239,6 +286,9 @@ def validate_property(prop: Dict[str, Any], category: str) -> None:
     if not name.isidentifier():
         raise ValueError(f"Invalid property name '{name}': must be a valid C identifier")
 
+    if is_per_snapshot(prop):
+        validate_per_snapshot_property(prop, category)
+
     # Check init_source for halo properties
     if category == "halo" and "init_source" in prop:
         if prop["init_source"] not in VALID_INIT_SOURCES:
@@ -312,6 +362,55 @@ def validate_property(prop: Dict[str, Any], category: str) -> None:
                 "property; reservoir: applies to galaxy properties only"
             )
         validate_reservoir_mapping(prop)
+
+
+# Keys a per-snapshot property may not declare. Its array is held, inherited and
+# written as it is: no per-snapshot reset, no conversion or transform on output, no
+# sentinel exemption and no place in the reservoir ledger.
+PER_SNAPSHOT_REFUSED_KEYS = (
+    "init_repeat",
+    "output_convert",
+    "output_transform",
+    "sentinels",
+    "reservoir",
+)
+
+
+def validate_per_snapshot_property(prop: Dict[str, Any], category: str) -> None:
+    """Refuse what a per-snapshot property may not declare, naming the property and the key.
+
+    Only a galaxy property may be per-snapshot. It is initialised from
+    ``init_value`` (``init_source`` absent or ``default``) and written by the
+    default galaxy copy (``output_source`` absent or ``galaxy_property``). A
+    ``range``, when given, applies to every element. Units whose derived output
+    conversion is not the identity are refused by attach_output_conversions().
+    """
+    name = prop["name"]
+    prop_type = prop["type"]
+    if category != "galaxy":
+        raise ValueError(
+            f"Property '{name}' has type '{prop_type}', which only a galaxy property may use; "
+            f"it is declared as a {category} property"
+        )
+    for key in PER_SNAPSHOT_REFUSED_KEYS:
+        if key in prop:
+            raise ValueError(
+                f"Property '{name}' has type '{prop_type}' and declares '{key}', "
+                "which a per-snapshot property may not use"
+            )
+    init_source = prop.get("init_source", "default")
+    if init_source != "default":
+        raise ValueError(
+            f"Property '{name}' has type '{prop_type}' and declares 'init_source: "
+            f"{init_source}'; a per-snapshot property takes init_source 'default' only"
+        )
+    output_source = prop.get("output_source", "galaxy_property")
+    if output_source != "galaxy_property":
+        raise ValueError(
+            f"Property '{name}' has type '{prop_type}' and declares 'output_source: "
+            f"{output_source}'; a per-snapshot property takes output_source "
+            "'galaxy_property' only"
+        )
 
 
 # The `reservoir:` mapping of a galaxy property: its kind, the conserved total a
@@ -706,6 +805,11 @@ def normalize_catalog_contract(
             raise ValueError(f"Duplicate catalog property '{name}'")
         if prop.get("type") not in TYPE_MAP:
             raise ValueError(f"Catalog property '{name}' has unknown type '{prop.get('type')}'")
+        if is_per_snapshot(prop):
+            raise ValueError(
+                f"Catalog property '{name}' has type '{prop['type']}', which only a galaxy "
+                "property may use"
+            )
         # Catalog-only entries never reach validate_property(), so refuse here too.
         if "reservoir" in prop:
             raise ValueError(
@@ -851,6 +955,13 @@ def attach_output_conversions(
             f"output {category}.{prop['name']}",
         )
         if expr != "1.0":
+            if category == "galaxy" and is_per_snapshot(prop):
+                raise ValueError(
+                    f"Property '{prop['name']}' has type '{prop['type']}' and units "
+                    f"'{prop['units']}', whose output conversion from the reference "
+                    f"'{ref['label']}' is not the identity ({expr}); a per-snapshot property "
+                    "is written as it is held, so declare it in units that need no conversion"
+                )
             prop["_output_convert"] = expr
 
 
@@ -859,8 +970,15 @@ def attach_output_conversions(
 # ==============================================================================
 
 
-def compute_yaml_hash() -> str:
-    """Compute MD5 hash of property-generation inputs for validation."""
+def compute_yaml_hash(snapshot_array: Optional[SnapshotArrayLength]) -> str:
+    """Compute MD5 hash of property-generation inputs for validation.
+
+    Args:
+        snapshot_array: The build's resolved per-snapshot length, or None when it
+            declares no per-snapshot property. When given, its terms
+            (snapshot_arrays.update_source_hash) follow the property files. It has
+            no default, so no caller gets the no-array hash by leaving it out.
+    """
     md5 = hashlib.md5()
 
     generator_path = Path(__file__)
@@ -878,6 +996,7 @@ def compute_yaml_hash() -> str:
             md5.update(rel(yaml_file).encode("utf-8"))
             md5.update(f.read())
 
+    update_source_hash(md5, snapshot_array)
     return md5.hexdigest()
 
 
@@ -928,14 +1047,39 @@ def generate_header(yaml_hash: str):
 """
 
 
+def _require_snapshot_array_length(
+    galaxy_props: List[Dict], snapshot_array: Optional[SnapshotArrayLength]
+) -> bool:
+    """Return whether any galaxy property is per-snapshot, refusing one with no resolved length."""
+    declared = any(is_per_snapshot(prop) for prop in galaxy_props)
+    if declared and snapshot_array is None:
+        raise ValueError(
+            "a per-snapshot galaxy property is declared but no snapshot-array length was resolved"
+        )
+    return declared
+
+
 def generate_property_defs_h(
-    halo_props: List[Dict], galaxy_props: List[Dict], yaml_hash: str
+    halo_props: List[Dict],
+    galaxy_props: List[Dict],
+    yaml_hash: str,
+    snapshot_array: Optional[SnapshotArrayLength] = None,
 ) -> str:
-    """Generate property_defs.h with struct definitions."""
+    """Generate property_defs.h with struct definitions.
+
+    When a galaxy property is per-snapshot, the header also defines
+    MIMIC_SNAPSHOT_ARRAY_LENGTH from ``snapshot_array``; otherwise it does not.
+    """
 
     code = generate_header(yaml_hash)
     code += "#ifndef GENERATED_PROPERTY_DEFS_H\n"
     code += "#define GENERATED_PROPERTY_DEFS_H\n\n"
+
+    if _require_snapshot_array_length(galaxy_props, snapshot_array):
+        code += "/* Elements of every per-snapshot galaxy property: the entries of the compiled\n"
+        code += f" * simulation's snapshot list, {display_path(snapshot_array.snapshot_list)}.\n"
+        code += " * read_snap_list() refuses a run whose list is longer. */\n"
+        code += f"#define MIMIC_SNAPSHOT_ARRAY_LENGTH {snapshot_array.length}\n\n"
 
     # Forward declarations
     code += "/* Forward declarations */\n"
@@ -1020,7 +1164,12 @@ def generate_property_defs_h(
 
         if init_source == "default":
             init_value = prop.get("init_value", "0.0")
-            code += f"  galaxy->{name} = {init_value};\n"
+            if is_per_snapshot(prop):
+                code += "  for (int j = 0; j < MIMIC_SNAPSHOT_ARRAY_LENGTH; j++) {\n"
+                code += f"    galaxy->{name}[j] = {init_value};\n"
+                code += "  }\n"
+            else:
+                code += f"  galaxy->{name} = {init_value};\n"
             emitted_galaxy_default = True
     if not emitted_galaxy_default:
         code += "  (void)galaxy;\n"
@@ -1529,9 +1678,9 @@ def _test_seed_value(prop: Dict[str, Any]) -> str:
     """Return a non-init value for generated property tests."""
     init_value = prop.get("init_value", "0")
     prop_type = prop["type"]
-    if prop_type in {"float", "vec3_float"}:
+    if prop_type in {"float", "vec3_float", "float_per_snapshot"}:
         return f"((float)({init_value}) + 123.25f)"
-    if prop_type == "double":
+    if prop_type in {"double", "double_per_snapshot"}:
         return f"((double)({init_value}) + 123.25)"
     if prop_type == "long long":
         return f"((long long)({init_value}) + 123LL)"
@@ -1542,9 +1691,9 @@ def _test_init_compare_expr(accessor: str, prop: Dict[str, Any]) -> str:
     """Return a C expression comparing a generated field with its init value."""
     init_value = prop.get("init_value", "0")
     prop_type = prop["type"]
-    if prop_type in {"float", "vec3_float"}:
+    if prop_type in {"float", "vec3_float", "float_per_snapshot"}:
         return f"fabsf({accessor} - (float)({init_value})) <= 1.0e-6f"
-    if prop_type == "double":
+    if prop_type in {"double", "double_per_snapshot"}:
         return f"fabs({accessor} - (double)({init_value})) <= 1.0e-12"
     if prop_type == "long long":
         return f"{accessor} == (long long)({init_value})"
@@ -1628,6 +1777,10 @@ def generate_property_test_helpers(galaxy_props: List[Dict], yaml_hash: str) -> 
     return code
 
 
+# Types whose sentinel literals take C's `f` suffix in the generated output copy.
+FLOAT_SUFFIX_TYPES = ("float", "float_per_snapshot")
+
+
 def generate_copy_to_output(
     halo_props: List[Dict], galaxy_props: List[Dict], yaml_hash: str
 ) -> str:
@@ -1687,7 +1840,7 @@ def generate_copy_to_output(
             c_type = type_info["c_type"]
 
             # Determine type suffix for sentinel comparisons (f for float, nothing for double/int)
-            if prop["type"] == "float":
+            if prop["type"] in FLOAT_SUFFIX_TYPES:
                 type_suffix = "f"
             else:
                 type_suffix = ""
@@ -1711,7 +1864,7 @@ def generate_copy_to_output(
             sentinels = prop.get("sentinels", [])
 
             # Determine type suffix for sentinel comparisons
-            if prop["type"] == "float":
+            if prop["type"] in FLOAT_SUFFIX_TYPES:
                 type_suffix = "f"
             else:
                 type_suffix = ""
@@ -1737,7 +1890,13 @@ def generate_copy_to_output(
         name = prop["name"]
         type_info = TYPE_MAP[prop["type"]]
 
-        if output_source == "galaxy_property":
+        if output_source == "galaxy_property" and is_per_snapshot(prop):
+            # Copied element by element as held: validate_per_snapshot_property() and
+            # attach_output_conversions() refuse every conversion and transform.
+            code += "for (int j = 0; j < MIMIC_SNAPSHOT_ARRAY_LENGTH; j++) {\n"
+            code += f"  o->{name}[j] = g->galaxy->{name}[j];\n"
+            code += "}\n"
+        elif output_source == "galaxy_property":
             code += f"o->{name} = g->galaxy->{name};\n"
 
             # Apply unit conversion if output_convert is specified
@@ -1747,7 +1906,7 @@ def generate_copy_to_output(
                 c_type = type_info["c_type"]
 
                 # Determine type suffix for sentinel comparisons
-                if prop["type"] == "float":
+                if prop["type"] in FLOAT_SUFFIX_TYPES:
                     type_suffix = "f"
                 else:
                     type_suffix = ""
@@ -1770,7 +1929,7 @@ def generate_copy_to_output(
                 sentinels = prop.get("sentinels", [])
 
                 # Determine type suffix for sentinel comparisons
-                if prop["type"] == "float":
+                if prop["type"] in FLOAT_SUFFIX_TYPES:
                     type_suffix = "f"
                 else:
                     type_suffix = ""
@@ -1807,6 +1966,41 @@ def generate_hdf5_field_count(
     return code
 
 
+def _hdf5_snapshot_array_types(galaxy_props: List[Dict]) -> str:
+    """Return the statements creating one HDF5 array type per per-snapshot base type output.
+
+    Empty when no output galaxy property is per-snapshot. Each type is stored in
+    hdf5.c's hdf5_snapshot_array_tids and closed by free_hdf5_ids() at output
+    teardown: every file's tables are made from the stored field types after
+    calc_hdf5_props() returns, so the types outlive it.
+    """
+    in_use = []
+    for prop in galaxy_props:
+        if prop["output"] and is_per_snapshot(prop) and prop["type"] not in in_use:
+            in_use.append(prop["type"])
+    if not in_use:
+        return ""
+    code = "/* HDF5 array types of the per-snapshot galaxy properties, one per base type in use;\n"
+    code += " * stored for free_hdf5_ids(), which closes them at output teardown. */\n"
+    for prop_type in sorted(in_use, key=list(TYPE_MAP).index):
+        type_info = TYPE_MAP[prop_type]
+        tid = type_info["h5_type"]
+        code += (
+            f"hid_t {tid} = H5Tarray_create({type_info['h5_base_type']}, 1, "
+            "(hsize_t[]){MIMIC_SNAPSHOT_ARRAY_LENGTH});\n"
+        )
+        code += (
+            f"if ({tid} < 0 || hdf5_snapshot_array_tid_count >= HDF5_SNAPSHOT_ARRAY_TID_CAPACITY) "
+            "{\n"
+        )
+        code += (
+            f'  FATAL_ERROR("Failed to create the HDF5 array type of {prop_type} properties");\n'
+        )
+        code += "}\n"
+        code += f"hdf5_snapshot_array_tids[hdf5_snapshot_array_tid_count++] = {tid};\n"
+    return code + "\n"
+
+
 def generate_hdf5_field_definitions(
     halo_props: List[Dict], galaxy_props: List[Dict], yaml_hash: str
 ) -> str:
@@ -1815,6 +2009,7 @@ def generate_hdf5_field_definitions(
     code = generate_header(yaml_hash)
     code += "/* HDF5 field definitions for calc_hdf5_props() */\n"
     code += "/* Requires: struct HaloOutput galout; */\n\n"
+    code += _hdf5_snapshot_array_types(galaxy_props)
 
     for prop in halo_props:
         if not prop["output"]:
@@ -1960,6 +2155,8 @@ NUMPY_TYPE_NAMES = {
     "long long": "int64",
     "vec3_float": "float32",
     "vec3_int": "int32",
+    "float_per_snapshot": "float32",
+    "double_per_snapshot": "float64",
 }
 
 
@@ -1969,8 +2166,22 @@ def _json_string(value: Any) -> str:
     return json.dumps(json_literal)[1:-1]
 
 
-def _schema_shape(prop: Dict[str, Any]) -> str:
+def _schema_shape(
+    prop: Dict[str, Any], snapshot_array: Optional[SnapshotArrayLength] = None
+) -> str:
+    """Return a field's schema shape as JSON text: [] for a scalar, [n] for an array.
+
+    A per-snapshot property's n is the resolved length that property_defs.h
+    defines as MIMIC_SNAPSHOT_ARRAY_LENGTH in the same generation.
+    """
     type_info = TYPE_MAP[prop["type"]]
+    if type_info.get("per_snapshot"):
+        if snapshot_array is None:
+            raise ValueError(
+                f"Property '{prop['name']}' is per-snapshot but no snapshot-array length "
+                "was resolved"
+            )
+        return f"[{snapshot_array.length}]"
     if type_info.get("is_array"):
         return f"[{type_info['array_size']}]"
     return "[]"
@@ -1981,8 +2192,13 @@ def generate_output_schema_writer(
     galaxy_props: List[Dict],
     reference_units: Dict[str, Dict[str, Any]],
     yaml_hash: str,
+    snapshot_array: Optional[SnapshotArrayLength] = None,
 ) -> str:
-    """Generate C statements that write the run-local output schema JSON."""
+    """Generate C statements that write the run-local output schema JSON.
+
+    ``snapshot_array`` gives the shape of per-snapshot fields; it is required
+    when an output galaxy property is per-snapshot.
+    """
 
     code = generate_header(yaml_hash)
     code += "/* Writes metadata/output_schema.json for binary readers and plotting. */\n"
@@ -2040,7 +2256,8 @@ def generate_output_schema_writer(
             f'fprintf(schema_file, "      \\"numpy_type\\": '
             f"{_json_string(NUMPY_TYPE_NAMES[prop['type']])},\\n\");\n"
         )
-        code += f'fprintf(schema_file, "      \\"shape\\": {_schema_shape(prop)},\\n");\n'
+        shape = _schema_shape(prop, snapshot_array)
+        code += f'fprintf(schema_file, "      \\"shape\\": {shape},\\n");\n'
         code += (
             'fprintf(schema_file, "      \\"offset\\": %zu,\\n", '
             f"offsetof(struct HaloOutput, {name}));\n"
@@ -2086,12 +2303,19 @@ def write_file(path: Path, content: str) -> None:
 # ==============================================================================
 
 
-def _prop_to_validation_entry(prop: Dict[str, Any], category: str) -> Dict[str, Any]:
+def _prop_to_validation_entry(
+    prop: Dict[str, Any],
+    category: str,
+    snapshot_array: Optional[SnapshotArrayLength] = None,
+) -> Dict[str, Any]:
     """Convert a YAML property dict to a validation manifest entry.
 
     Supported optional fields in YAML:
-      - range: [min, max] (inclusive)
+      - range: [min, max] (inclusive; for a per-snapshot property, of every element)
       - sentinels: list of values to ignore for range checking (e.g., -1.0, 0.0)
+
+    A per-snapshot property is not a vector (``is_vector`` is false) and its
+    entry alone carries ``length``, the resolved number of elements.
     """
     prop_name = prop["name"]
     prop_type = prop["type"]
@@ -2101,8 +2325,14 @@ def _prop_to_validation_entry(prop: Dict[str, Any], category: str) -> Dict[str, 
         "category": category,
         "type": prop_type,
         "units": prop.get("units", ""),
-        "is_vector": TYPE_MAP[prop_type].get("is_array", False),
+        "is_vector": TYPE_MAP[prop_type].get("is_array", False) and not is_per_snapshot(prop),
     }
+    if is_per_snapshot(prop):
+        if snapshot_array is None:
+            raise ValueError(
+                f"Property '{prop_name}' is per-snapshot but no snapshot-array length was resolved"
+            )
+        entry["length"] = snapshot_array.length
 
     # Optional inclusive range
     rng = prop.get("range")
@@ -2129,7 +2359,14 @@ def _prop_to_validation_entry(prop: Dict[str, Any], category: str) -> Dict[str, 
             raise ValueError(f"Property '{prop_name}' sentinels must be a list")
 
         # Validate sentinel types match property type
-        is_numeric_type = prop_type in ["float", "double", "int", "long long"]
+        is_numeric_type = prop_type in [
+            "float",
+            "double",
+            "int",
+            "long long",
+            "float_per_snapshot",
+            "double_per_snapshot",
+        ]
         if is_numeric_type:
             for s in sentinels:
                 if not isinstance(s, (int, float)):
@@ -2152,7 +2389,10 @@ def _prop_to_validation_entry(prop: Dict[str, Any], category: str) -> Dict[str, 
 
 
 def generate_validation_manifest(
-    halo_props: List[Dict], galaxy_props: List[Dict], yaml_hash: str
+    halo_props: List[Dict],
+    galaxy_props: List[Dict],
+    yaml_hash: str,
+    snapshot_array: Optional[SnapshotArrayLength] = None,
 ) -> str:
     """Generate a JSON manifest consumed by scientific tests for range checks.
 
@@ -2168,7 +2408,7 @@ def generate_validation_manifest(
     # Galaxy output properties
     for prop in galaxy_props:
         if prop.get("output", False):
-            props[prop["name"]] = _prop_to_validation_entry(prop, "galaxy")
+            props[prop["name"]] = _prop_to_validation_entry(prop, "galaxy", snapshot_array)
 
     manifest = {
         "_metadata": {
@@ -2282,10 +2522,23 @@ def main():
         print(f"  Halo properties: {rel(path)}")
     for path in galaxy_yaml_files:
         print(f"  Galaxy properties: {rel(path)}")
+
+    # The galaxy property files are read for per-snapshot types before the hash is
+    # computed: a per-snapshot property makes the snapshot list's length a hash input.
+    try:
+        snapshot_array = resolve_for_build(galaxy_yaml_files, simulation_root())
+    except ValueError as e:
+        print(f"VALIDATION ERROR: {e}", file=sys.stderr)
+        sys.exit(1)
+    if snapshot_array is not None:
+        print(
+            f"  Per-snapshot length: {snapshot_array.length} "
+            f"({display_path(snapshot_array.snapshot_list)})"
+        )
     print()
 
     # Compute YAML hash for validation
-    yaml_hash = compute_yaml_hash()
+    yaml_hash = compute_yaml_hash(snapshot_array)
 
     # Check if regeneration is needed
     saved_hash = load_saved_hash()
@@ -2351,7 +2604,7 @@ def main():
     # C header files
     write_file(
         GENERATED_DIR / "property_defs.h",
-        generate_property_defs_h(halo_props, galaxy_props, yaml_hash),
+        generate_property_defs_h(halo_props, galaxy_props, yaml_hash, snapshot_array),
     )
     write_file(
         GENERATED_DIR / "reservoir_table.h",
@@ -2425,13 +2678,15 @@ def main():
     )
     write_file(
         GENERATED_DIR / "output_schema_writer.inc",
-        generate_output_schema_writer(halo_props, galaxy_props, reference_units, yaml_hash),
+        generate_output_schema_writer(
+            halo_props, galaxy_props, reference_units, yaml_hash, snapshot_array
+        ),
     )
 
     # Validation manifest for tests
     write_file(
         TESTS_GENERATED_DIR / "property_ranges.json",
-        generate_validation_manifest(halo_props, galaxy_props, yaml_hash),
+        generate_validation_manifest(halo_props, galaxy_props, yaml_hash, snapshot_array),
     )
 
     # Save hash for future comparison

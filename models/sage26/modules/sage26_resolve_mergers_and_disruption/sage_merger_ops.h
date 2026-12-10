@@ -32,9 +32,12 @@ typedef int (*MimicSageMergerEmitFn)(struct ModuleContext *ctx, struct Halo *hal
 /**
  * @brief SAGE26's deal_with_galaxy_merger with BulgeSizeOn 0 or 3
  *
- * With the module's BulgeSizeOn 3 the transaction ends with SAGE26's bulge-radius
- * synchronisation, remnant radius and major/minor assignment; with 0 it zeroes the three bulge
- * radii instead, as get_bulge_radius does there. Defined in
+ * With the module's BulgeSizeOn 3 the transaction forms the remnant radius from the two
+ * progenitors before add_galaxies_together and ends with SAGE26's bulge-radius synchronisation
+ * and major/minor assignment; with 0 it zeroes the three bulge radii instead, as
+ * get_bulge_radius does there. The addition uses the module's SFprescription and CGMrecipeOn.
+ * Immediately before the emission the target carries MergerDiskDominated and MergerEventTime
+ * (event_time). Defined in
  * sage26_resolve_mergers_and_disruption.c, where the pass calls it for each merging
  * satellite; exported so a unit test can run one transaction directly.
  *
@@ -43,7 +46,8 @@ typedef int (*MimicSageMergerEmitFn)(struct ModuleContext *ctx, struct Halo *hal
  * @param ngal           Rows in halos
  * @param satellite_idx  The merging satellite (SAGE26's p)
  * @param target_idx     The merger target (merger_centralgal)
- * @param event_time     The event time, a lookback time in code units (SAGE26's time)
+ * @param event_time     The event time, a lookback time in code units (SAGE26's time), written
+ *                       on the target as MergerEventTime before the emission
  * @param source_dt      The satellite's substep interval (SAGE26's dt), carried in the event
  * @param emit           The event sink (the module's own in production)
  * @param merger_locals  Optional: the ratio, morphology and split values, the target's
@@ -103,7 +107,7 @@ struct MimicSagePassRecord {
   double event_time;     /**< the event time */
   int step_bin;          /**< the merger's history bin */
   double dt;             /**< the merger's substep interval */
-  int major_merger;      /**< the merger's split, mass_ratio > ThreshMajorMerger */
+  int major_merger;      /**< the merger's split, mass_ratio > ThresholdMajorMerger */
 };
 
 /**

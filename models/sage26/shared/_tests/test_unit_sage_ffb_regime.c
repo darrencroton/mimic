@@ -1,18 +1,12 @@
 /**
  * @file    test_unit_sage_ffb_regime.c
- * @brief   Tests of shared/sage_ffb_regime.h, SAGE26's FFB threshold,
- *          fraction and SplitMix64 draw, and the EnhancedStarFormationOn validator
+ * @brief   Tests of shared/sage_ffb_regime.h, SAGE26's FFB threshold and fraction, and the
+ *          EnhancedStarFormationOn validator
  *
- * Every expectation is derived independently of the helpers: the draw's reference vectors (the
- * values SAGE26's own routine produces when executed), literal inputs whose result is exact, or
- * SAGE26's expressions written in this file with their operand order, never by calling the helper
- * under test.
+ * Every expectation is derived independently of the helpers: literal inputs whose result is
+ * exact, or SAGE26's expressions written in this file with their operand order, never by calling
+ * the helper under test.
  *
- * - test_draw_vectors: the 64 hashed bits and the deviate, bit for bit, of the eight reference
- *   vectors (the first is SplitMix64's published first output for seed 0) and of two negative
- *   snapshots, whose (uint32_t) conversion the result depends on
- * - test_deviate_endpoints: the deviate of the hashed bits 0 is 2^-54 and of all ones exactly 1.0
- *   (SAGE26's + 0.5 with no endpoint correction)
  * - test_threshold_inline: the threshold and its locals at literal redshifts equal SAGE26's
  *   expression written here; z 9 gives z_norm exactly 1
  * - test_fraction_guards: each guard gives exactly 0 on its own: Mvir +0, -0, negative and -inf,
@@ -79,61 +73,6 @@ static FFB_TEST_NOINLINE double sage26_fraction(const double mvir_in, const doub
   const double delta_log_M = 0.15;
   const double x = log10(Mvir / Mvir_ffb) / delta_log_M;
   return 1.0 / (1.0 + exp(-x));
-}
-
-/**
- * @test    test_draw_vectors
- * @brief   SAGE26's halo_uniform bits and deviate, bit for bit
- */
-int test_draw_vectors(void) {
-  const struct {
-    long long id;
-    int snap;
-    uint64_t bits;
-    uint64_t deviate;
-  } vectors[] = {
-      /* The draw's reference vectors */
-      {0LL, 0, 0xe220a8397b1dcdafULL, 0x3fec4415072f63baULL},
-      {1LL, 0, 0x910a2dec89025cc1ULL, 0x3fe22145bd91204cULL},
-      {0LL, 63, 0xe255b237b8bb18fbULL, 0x3fec4ab646f71764ULL},
-      {-1LL, 12, 0x6092f2d2b1aad496ULL, 0x3fd824bcb4ac6ab5ULL},
-      {INT64_MIN, 5, 0x4d7e6a268a67c5ffULL, 0x3fd35f9a89a299f1ULL},
-      {4611686018427400249LL, 27, 0x6552cb8b30f23ce3ULL, 0x3fd954b2e2cc3c8fULL},
-      {4896973LL, 12, 0x7218b70ad3eb71d1ULL, 0x3fdc862dc2b4faddULL},
-      {9391591LL, 16, 0x14bdcaf7d17309fbULL, 0x3fb4bdcaf7d1730cULL},
-      /* Negative snapshots: (uint32_t)-1 is 4294967295, not the sign-extended 64-bit -1;
-       * SAGE26's own bits for both */
-      {4896973LL, -1, 0xe8efcc1adad0340eULL, 0x3fed1df9835b5a06ULL},
-      {5LL, -1, 0x956865b57d4c09a2ULL, 0x3fe2ad0cb6afa982ULL},
-  };
-  for (size_t k = 0; k < sizeof(vectors) / sizeof(vectors[0]); k++) {
-    const uint64_t bits = mimic_sage_ffb_halo_uniform_bits(vectors[k].id, vectors[k].snap);
-    const double deviate = mimic_sage_ffb_halo_uniform(vectors[k].id, vectors[k].snap);
-    printf("\n  (%lld, %d): bits 0x%016llx, deviate 0x%016llx", vectors[k].id, vectors[k].snap,
-           (unsigned long long)bits, (unsigned long long)double_bits(deviate));
-    TEST_ASSERT(bits == vectors[k].bits, "the hashed bits must equal the frozen vector");
-    TEST_ASSERT(double_bits(deviate) == vectors[k].deviate,
-                "the deviate must equal the frozen vector");
-    TEST_ASSERT(double_bits(mimic_sage_ffb_uniform_from_bits(bits)) == vectors[k].deviate,
-                "the deviate from the bits must equal the composed draw");
-  }
-  return TEST_PASS;
-}
-
-/**
- * @test    test_deviate_endpoints
- * @brief   ((double)(x >> 11) + 0.5) * 2^-53: 2^-54 for x 0, and
- *          exactly 1.0 for x all ones (2^53 - 1 + 0.5 rounds to 2^53: no endpoint correction)
- */
-int test_deviate_endpoints(void) {
-  const double low = mimic_sage_ffb_uniform_from_bits(0);
-  const double high = mimic_sage_ffb_uniform_from_bits(UINT64_MAX);
-  const double next = mimic_sage_ffb_uniform_from_bits(1ULL << 11);
-  printf("\n  deviate(0) %a, deviate(1 << 11) %a, deviate(all ones) %a", low, next, high);
-  TEST_ASSERT(low == 0x1.0p-54, "the deviate of 0 must be 0.5 * 2^-53");
-  TEST_ASSERT(next == 0x1.8p-53, "the deviate of 1 << 11 must be 1.5 * 2^-53");
-  TEST_ASSERT(high == 1.0, "the deviate of all ones must round to exactly 1.0");
-  return TEST_PASS;
 }
 
 /**
@@ -272,8 +211,6 @@ int main(void) {
 
   initialize_error_handling(LOG_LEVEL_WARNING, NULL);
 
-  TEST_RUN(test_draw_vectors);
-  TEST_RUN(test_deviate_endpoints);
   TEST_RUN(test_threshold_inline);
   TEST_RUN(test_fraction_guards);
   TEST_RUN(test_fraction_inline);

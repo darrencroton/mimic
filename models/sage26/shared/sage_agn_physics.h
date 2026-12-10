@@ -14,9 +14,17 @@
  *     BHaccrete = min(BHaccrete, ColdGas)
  *     BlackHoleMass += BHaccrete; ColdGas -= BHaccrete;
  *     MetalsColdGas -= Z_cold * BHaccrete, floored at 0
- *     if SFprescription != 0 && != 2: H2gas, H1gas each capped at max_h_bh
+ *     if SFprescription != 0 && != 2: H2gas, then H1gas, fitted into the hydrogen of the
+ *         remaining cold gas (mimic_sage_clamp_phases_to_hydrogen)
  *     quasar_mode_wind(BHaccrete)
  *     QuasarModeBHaccretionMass += BHaccrete
+ *     if BHaccrete > 0: TimeOfLastQuasarBurst = time
+ *
+ * The time is the lookback time of the substep the growth belongs to,
+ * mimic_sage_substep_event_time() of the row whose interval the caller's chain uses: the
+ * unstable galaxy's own for a disk instability, the merging satellite's for a merger and for the
+ * burst's post-merger recheck (the merger pass's event time, carried on the target in
+ * MergerEventTime).
  *
  * quasar_mode_wind ejects the host's cold gas, and then its CGM or hot pair, when the wind
  * energy exceeds their binding energies (see mimic_apply_quasar_mode_wind). The host is the
@@ -25,7 +33,7 @@
  * Every reservoir is a float and every SAGE26 local a double, so each `+=`/`-=` widens the
  * reservoir, operates in double and narrows the result. Vvir is read as SAGE26's float.
  *
- * Ported from SAGE26 (MIT; Copyright (c) 2019-2026 Semi-Analytic Galaxy Evolution (SAGE)); see
+ * Physics from SAGE26 (MIT; Copyright (c) 2019-2026 Semi-Analytic Galaxy Evolution (SAGE)); see
  * models/sage26/LICENSE-SAGE26.
  */
 
@@ -47,6 +55,26 @@
 /* SAGE26's BH_GROWTH_V_KMS, the halo velocity below which black-hole growth is
  * suppressed, km/s */
 #define SAGE_BH_GROWTH_V_KMS 280.0
+
+/**
+ * @brief The lookback time at the middle of one substep of a row: SAGE26's event time
+ *
+ *   time = Age[SnapNum] - (step + 0.5) * (deltaT / N)
+ *
+ * with Age[SnapNum] the core's Age of the current snapshot (ctx->time) plus the row's dT. SAGE26's
+ * driver forms it once per row and substep, with the row's own deltaT, for the galaxy's physics
+ * and for a satellite's merger or disruption; its build computes the subtraction as one fma.
+ *
+ * @param time          The core's Age of the current snapshot (ctx->time), code units
+ * @param delta_t       The row's snapshot interval (its dT, SAGE26's deltaT)
+ * @param step          The substep (ctx->substep_number)
+ * @param num_substeps  The substep count (ctx->num_substeps), positive
+ * @return The event time, a lookback time in code units
+ */
+static inline double mimic_sage_substep_event_time(const double time, const double delta_t,
+                                                   const int step, const int num_substeps) {
+  return fma(-((double)step + 0.5), delta_t / num_substeps, time + delta_t);
+}
 
 /**
  * @brief The locals of one quasar_mode_wind call, for tests that inspect the intermediate values
@@ -76,7 +104,7 @@ struct MimicSageBlackHoleLocals {
   int coldgas_positive;      /**< 1 if ColdGas > 0.0 */
   int accretion_cap_binds;   /**< 1 if BHaccrete > ColdGas */
   int metals_floor_binds;    /**< 1 if MetalsColdGas < 0.0 after the debit */
-  struct MimicSageHydrogenCapLocals hydrogen_caps; /**< the accretion's hydrogen cap; tracks_h2
+  struct MimicSageHydrogenCapLocals hydrogen_caps; /**< the accretion's hydrogen clamp; tracks_h2
                                                         is its guard, SFprescription != 0 && != 2 */
   struct MimicSageQuasarWindLocals wind;           /**< the wind the growth calls */
 };
@@ -186,14 +214,18 @@ static inline void mimic_apply_quasar_mode_wind(struct Halo *halo, const double 
 /**
  * @brief SAGE26's grow_black_hole
  *
- * Accretes cold gas onto the black hole, caps the hydrogen for SFprescription 1, runs the
- * quasar wind with the accreted mass and then adds it to QuasarModeBHaccretionMass. A galaxy
- * with no positive ColdGas is left untouched. No guard on the trigger, the growth rate or Vvir:
- * SAGE26 has none, so a zero ratio accretes zero and still runs the wind.
+ * Accretes cold gas onto the black hole, fits H2gas and H1gas into the hydrogen of the remaining
+ * cold gas for SFprescription 1, runs the quasar wind with the accreted mass, adds it to
+ * QuasarModeBHaccretionMass and, when it is positive, records `time` as the galaxy's
+ * TimeOfLastQuasarBurst (a float store). A galaxy with no positive ColdGas is left untouched. No
+ * guard on the trigger, the growth rate or Vvir: SAGE26 has none, so a zero ratio accretes zero,
+ * still runs the wind and leaves TimeOfLastQuasarBurst as it was.
  *
  * @param halo                    Halo holding the galaxy (SAGE26's merger_centralgal or p);
  *                                its float Vvir is read
  * @param mass_ratio              The merger mass ratio or the unstable gas fraction
+ * @param time                    The lookback time of the growth's substep, SAGE26's time
+ *                                (mimic_sage_substep_event_time() of the chain's row), code units
  * @param black_hole_growth_rate  BlackHoleGrowthRate
  * @param quasar_mode_efficiency  QuasarModeEfficiency, for the wind
  * @param ctx                     Module context with UnitVelocity_in_cm_per_s, for the wind
@@ -203,10 +235,12 @@ static inline void mimic_apply_quasar_mode_wind(struct Halo *halo, const double 
  * @param locals                  Optional (NULL in production): receives the call's locals
  * @return The accreted mass, 0.0 where ColdGas is not positive
  */
-static inline double mimic_apply_black_hole_growth(
-    struct Halo *halo, const double mass_ratio, const double black_hole_growth_rate,
-    const double quasar_mode_efficiency, const struct ModuleContext *ctx, const int sf_prescription,
-    const int cgm_recipe_on, struct MimicSageBlackHoleLocals *locals) {
+static inline double
+mimic_apply_black_hole_growth(struct Halo *halo, const double mass_ratio, const double time,
+                              const double black_hole_growth_rate,
+                              const double quasar_mode_efficiency, const struct ModuleContext *ctx,
+                              const int sf_prescription, const int cgm_recipe_on,
+                              struct MimicSageBlackHoleLocals *locals) {
   if (locals != NULL) {
     locals->bh_accrete_pre_cap = NAN;
     locals->bh_accrete = NAN;
@@ -259,22 +293,12 @@ static inline double mimic_apply_black_hole_growth(
   if (metals_floor_binds) {
     gal->MetalsColdGas = 0.0;
   }
-  /* SAGE parity: before the wind, H2gas and H1gas are each capped on their own at the float
-   * max_h_bh of the remaining cold gas; SAGE26's guard here is SFprescription != 0 && != 2 */
+  /* Before the wind, H2gas and then H1gas are fitted into the hydrogen of the remaining cold gas.
+   * SAGE parity: the guard here is SFprescription != 0 && != 2, as SAGE26 writes it */
   struct MimicSageHydrogenCapLocals hydrogen_caps = {0, NAN, -1, -1};
   hydrogen_caps.tracks_h2 = sf_prescription != 0 && sf_prescription != 2;
   if (hydrogen_caps.tracks_h2) {
-    const float max_h_bh =
-        (float)((gal->ColdGas > 0.0f) ? gal->ColdGas * SAGE_HYDROGEN_MASS_FRAC : 0.0f);
-    hydrogen_caps.max_h = max_h_bh;
-    hydrogen_caps.h2_cap_binds = gal->H2gas > max_h_bh;
-    if (hydrogen_caps.h2_cap_binds) {
-      gal->H2gas = max_h_bh;
-    }
-    hydrogen_caps.h1_cap_binds = gal->H1gas > max_h_bh;
-    if (hydrogen_caps.h1_cap_binds) {
-      gal->H1gas = max_h_bh;
-    }
+    mimic_sage_clamp_phases_to_hydrogen(gal, &hydrogen_caps);
   }
 
   /* SAGE parity: the wind runs before the accreted mass is recorded, and nothing refreshes
@@ -283,6 +307,10 @@ static inline double mimic_apply_black_hole_growth(
                                locals != NULL ? &locals->wind : NULL);
 
   gal->QuasarModeBHaccretionMass += bh_accrete;
+  // Only a positive accretion is a quasar burst; the float store narrows the time
+  if (bh_accrete > 0.0) {
+    gal->TimeOfLastQuasarBurst = (float)time;
+  }
 
   if (locals != NULL) {
     locals->bh_accrete_pre_cap = bh_accrete_pre_cap;

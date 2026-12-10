@@ -71,6 +71,8 @@ void free_vertical_driver_scratch(void);
 void init(void);
 void set_units(void);
 void read_snap_list(void);
+int snapshot_list_exceeds_array_length(int snapshot_count, int array_length, const char *list_path,
+                                       char *message, size_t message_size);
 double time_to_present(double z);
 double integrand_time_to_present(double a, void *param);
 

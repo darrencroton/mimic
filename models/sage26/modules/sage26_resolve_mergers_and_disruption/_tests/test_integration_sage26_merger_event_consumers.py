@@ -44,8 +44,16 @@ from framework import (
 MERGER_MODEL_PARAMS = {
     "BulgeSizeOn": 0,
     "GlobalBaryonFraction": 0.17,
+    "Reionization_z0": 8.0,
+    "Reionization_zr": 7.0,
     "SfrEfficiency": 0.05,
     "StarFormingDiskFactor": 3.0,
+    "EnergySN": 1.0e51,
+    "EtaSN": 5.0e-3,
+    "ReionizationOn": 1,
+    "SupernovaRecipeOn": 1,
+    "DiskInstabilityOn": 1,
+    "DarkSAGEMode": 0,
     "FeedbackReheatingEpsilon": 3.0,
     "FeedbackEjectionEfficiency": 0.3,
     "FIREmodeOn": 0,  # required by the SN module, the fixed-epsilon feedback
@@ -171,12 +179,12 @@ BOUND_PHASES = build_phase_config(
     starburst_consumer=False, galaxy_physics=BOUND_GALAXY_PHYSICS_MODULES
 )
 # Mimic refuses a parameter no configured module reads: the metal-yield keys belong to modules
-# the bound pipeline omits (the burst module, the metal enrichment), and so does the cold-gas
-# burst switch
+# the bound pipeline omits (the burst module, the metal enrichment), and so do the cold-gas burst
+# switch and the disk-instability switch (the disk-instability module)
 BOUND_MODEL_PARAMS = {
     name: value
     for name, value in MERGER_MODEL_PARAMS.items()
-    if name not in ("Yield", "FracZleaveDisk", "StarburstColdGasOn")
+    if name not in ("Yield", "FracZleaveDisk", "StarburstColdGasOn", "DiskInstabilityOn")
 }
 
 # SAGE26's never-merged timestamp, -1
@@ -301,7 +309,12 @@ def test_quasar_consumer_receives_merger_events():
 
 
 def test_starburst_consumer_receives_merger_events():
-    """Disabling the satellite_mergers starburst consumer must remove merger-driven bulge growth."""
+    """Disabling the satellite_mergers starburst consumer must remove merger-driven bulge growth.
+
+    In SAGE26's deal_with_galaxy_merger the quasar wind (grow_black_hole -> quasar_mode_wind)
+    ejects cold gas before the burst, so the net cold-gas reduction attributable to the burst is a
+    few M_sun/h (~-4.7 here).
+    """
     base = merger_run("merger_event_base", BASE_PHASES)
     no_starburst = merger_run("merger_event_no_starburst", NO_STARBURST_PHASES)
     base_halos = load_output_halos(base.output_dir)
@@ -331,10 +344,8 @@ def test_starburst_consumer_receives_merger_events():
     assert (
         stellar_delta > 5.0
     ), "satellite_mergers starburst consumer should form additional stars in merger remnants"
-    # The burst net-consumes a few M_sun/h of cold gas. SAGE parity: the merger quasar
-    # wind (grow_black_hole -> quasar_mode_wind) fires before the starburst in SAGE26's
-    # deal_with_galaxy_merger and ejects some cold gas first, so the net cold-gas
-    # reduction attributable to the burst is a few M_sun/h (~-4.7 here).
+    # The burst net-consumes a few M_sun/h of cold gas.
+    # SAGE parity: the merger quasar wind fires before the starburst and ejects some cold gas first.
     assert (
         cold_gas_delta < -3.0
     ), "satellite_mergers starburst consumer should net-consume cold gas in merger remnants"

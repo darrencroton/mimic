@@ -12,8 +12,9 @@ Every configuration sets every key its modules read, explicitly. The keys come f
 module's module_info.yaml `parameters` list, which `make lint-parameters` holds to the code,
 with the vertical run file's values (models/sage26/input/sage26_mini-millennium.yaml), except
 CGMrecipeOn, set to 0 because no CGM module is configured, so infall, cooling and feedback take the
-classic hot-gas routing. Runs use the run file's SubSteps (10) and write snapshots
-63 and 16 (the FFB snapshot S).
+classic hot-gas routing. Runs use Mimic's fixed scheme at 10 substeps per interval, the value of
+SubSteps in the vertical run file, whose dynamic scheme they do not use, and write snapshots
+63 and 16 (the FFB snapshot).
 
 Minimal pipeline (Off, On; EnhancedStarFormationOn 1 for On), in the run file's
 order:
@@ -39,22 +40,27 @@ Off is a no-op: with EnhancedStarFormationOn 0, the minimal pipeline with the mo
 pipeline without it give byte-identical output in every field of every row of both snapshots.
 
 On writes its domain (the observable list), with EnhancedStarFormationOn 1:
-  - On the FFBRegime 1 rows at snapshot S = 16, each finite and non-negative: ColdGas,
+  - On the FFBRegime 1 rows at snapshot 16, each finite and non-negative: ColdGas,
     MetalsColdGas, StellarMass, MetalsStellarMass, H1gas, StarFormationRate and
     SupernovaOutflowRate (the last written by the shared feedback commit the transaction calls).
-    Domains: each is a mass or rate, with range [0.0, ...] and creation value 0.
+    Domains: each is a mass or rate, with range [0.0, ...] and creation value 0. MetalsColdGas
+    alone may lie down to -METALS_COLD_GAS_ATOL (1e-15, 1e-5 Msun/h): where the reheated mass
+    empties the cold gas, the metal debit at the metallicity Z = MetalsColdGas / ColdGas leaves
+    the rounding residue of Z * ColdGas, which can be just below zero (as in SAGE26, whose
+    mini-Millennium output holds such residues down to -7.4e-19, all with ColdGas == 0); a value
+    below -1e-15 still fails.
   - Witnesses: at least one FFBRegime 1 row with StarFormationRate > 0, and at least one with
     SupernovaOutflowRate > 0 (the feedback commit's outflow accumulation ran).
-  - H2gas: exactly 0 on every FFBRegime 1 row at S. The transaction writes 0.0f, its creation value,
-    and sage26_calculate_star_formation returns at once on an FFBRegime 1 row.
-  - MassLoading: finite and non-negative on the FFBRegime 1 rows at S, with no witness. It is
-    written only with a valid FIRE scaling and otherwise left stale.
+  - H2gas: exactly 0 on every FFBRegime 1 row at snapshot 16. The transaction writes 0.0f, its
+    creation value, and sage26_calculate_star_formation returns at once on an FFBRegime 1 row.
+  - MassLoading: finite and non-negative on the FFBRegime 1 rows at snapshot 16, with no witness. It
+    is written only with a valid FIRE scaling and otherwise left stale.
   - The FoF central's reservoirs that feedback credits, HotGas, MetalsHotGas, CGMgas, MetalsCGMgas,
-    EjectedGas and MetalsEjectedGas: finite and non-negative on every row at S, since other modules
-    write them too.
+    EjectedGas and MetalsEjectedGas: finite and non-negative on every row at snapshot 16, since
+    other modules write them too.
   - Excluded: SfrDisk and SfrDiskZ, which sage26_finalize_sfr_histories writes from the non-output
     history bins; that module is not in the pipeline. The transaction's carried values (the stars
-    formed, the pre-star-formation metallicity, the renormalised stars, the reheated and ejected
+    formed, the metallicities before and after the star-formation commit, the reheated and ejected
     masses) are locals of the call and never output.
 
 Runs: the file launches three, one per distinct configuration (Off with the module, Off without
@@ -92,8 +98,9 @@ APPLY_SF = "sage26_apply_star_formation_supernova"
 FH = "process_full_halo"
 BG = "process_by_galaxy"
 
-# The vertical run file's SubSteps and the snapshots written, with their binary output files on
-# mini-millennium's committed test trees (16 is the FFB snapshot S, z = 7.272)
+# The substeps per interval of Mimic's fixed scheme (the value of SubSteps in the vertical run
+# file, whose dynamic scheme these runs do not use) and the snapshots written, with their binary
+# output files on mini-millennium's committed test trees (16 is the FFB snapshot, z = 7.272)
 SUBSTEPS = 10
 FFB_SNAPSHOT = 16
 OUTPUT_FILES = {63: "model_z0.000_0", FFB_SNAPSHOT: "model_z7.272_0"}
@@ -108,6 +115,13 @@ PARAMETER_VALUES = {
     "RecycleFraction": 0.43,
     "CGMrecipeOn": 0,
     "FIREmodeOn": 1,
+    "EnergySN": 1.0e51,
+    "EtaSN": 5.0e-3,
+    "ReionizationOn": 1,
+    "SupernovaRecipeOn": 1,
+    "DiskInstabilityOn": 1,
+    "DarkSAGEMode": 0,
+    "DustySAGEMode": 0,
     "FeedbackReheatingEpsilon": 2.9,
     "FeedbackEjectionEfficiency": 0.3,
     "Yield": 0.025,
@@ -147,6 +161,8 @@ FFB_ROW_NON_NEGATIVE = (
     "SupernovaOutflowRate",
     "MassLoading",
 )
+# The floor MetalsColdGas may reach on an FFBRegime 1 row (see the module docstring)
+METALS_COLD_GAS_ATOL = 1e-15
 CENTRAL_RESERVOIRS = (
     "HotGas",
     "MetalsHotGas",
@@ -171,8 +187,9 @@ assert_outputs_identical = RUNS.assert_outputs_identical
 def assert_finite_non_negative(rows, props, where):
     for prop in props:
         values = rows[prop]
-        bad = int((~np.isfinite(values) | (values < 0)).sum())
-        assert bad == 0, f"{where}: {bad} rows with {prop} not finite and >= 0"
+        floor = -METALS_COLD_GAS_ATOL if prop == "MetalsColdGas" else 0.0
+        bad = int((~np.isfinite(values) | (values < floor)).sum())
+        assert bad == 0, f"{where}: {bad} rows with {prop} not finite and >= {floor:g}"
 
 
 # ============================================================================
@@ -196,7 +213,8 @@ def test_off_is_noop():
 
 
 def test_on_writes_domain():
-    """At EnhancedStarFormationOn 1 the FFB rows at S hold their domains and the witnesses."""
+    """At EnhancedStarFormationOn 1 the FFB rows at snapshot 16 hold their domains and the
+    witnesses."""
     require_pair()
     require_mimic()
     with mimic_run(f"{MODULE}_on", MINIMAL, parameters_for(MINIMAL)) as run:

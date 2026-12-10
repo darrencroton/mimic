@@ -180,9 +180,7 @@ int test_super_solar_metallicity(void) {
   TEST_ASSERT(isfinite(lambda), "Super-solar cooling must be finite");
 
   /* Should give same result as the maximum table metallicity, [Fe/H]=+0.5,
-   * i.e. logZ = 0.5 + log10(Z_sun). (The previous probe log10(0.063) sits just
-   * BELOW this boundary and only matched while a table-corruption bug shifted
-   * the boundary downward on re-init; see cooling_tables.c metallicities.) */
+   * i.e. logZ = 0.5 + log10(Z_sun). */
   double lambda_max = get_metaldependent_cooling_rate(logT, 0.5 + log10(0.02));
   TEST_ASSERT(fabs(lambda - lambda_max) < 1e-30, "Super-solar should clamp to maximum table");
 
@@ -261,8 +259,8 @@ int test_outer_guard_writes_carried_state(void) {
  * @brief   A cooling central reaches the normal tail with SAGE26's diagnostics
  *
  * Expected: path 0; positive post-cap mass no larger than HotGas; positive x and
- *           rcool; RcoolToRvir = float(rcool / float Rvir); tcool from the float
- *           Rvir / Vvir with SAGE26's conversion
+ *           rcool; RcoolToRvir = float(rcool / float Rvir); tcool the float Rvir / Vvir in Gyr/h
+ *           (times UnitTime_in_s / 3.155e16) and tff sqrt(2) times it
  */
 int test_tail_writes_carried_state(void) {
   struct Halo halo;
@@ -280,10 +278,10 @@ int test_tail_writes_carried_state(void) {
   TEST_ASSERT(gal.RcoolToRvir == (float)(gal.Rcool / (float)halo.Rvir),
               "RcoolToRvir is rcool over the float Rvir");
   const double tcool = (float)halo.Rvir / (float)halo.Vvir;
-  const float expected_tcool = (float)((tcool * 1.0e10 / MimicConfig.Hubble_h *
-                                        SAGE_SEC_PER_GIGAYEAR / MimicConfig.UnitTime_in_s));
-  TEST_ASSERT(gal.tcool == expected_tcool, "tcool uses the float Rvir / Vvir and SAGE26's factor");
-  TEST_ASSERT(gal.tff != -22.0f, "tff is written");
+  const float expected_tcool = (float)(tcool * MimicConfig.UnitTime_in_s / 3.155e16);
+  const float expected_tff = (float)(sqrt(2.0) * tcool * MimicConfig.UnitTime_in_s / 3.155e16);
+  TEST_ASSERT(gal.tcool == expected_tcool, "tcool is the float Rvir / Vvir in Gyr/h");
+  TEST_ASSERT(gal.tff == expected_tff, "tff is sqrt(2) Rvir / Vvir in Gyr/h");
 
   sage26_calculate_cooling_budget_cleanup();
   return TEST_PASS;

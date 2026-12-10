@@ -12,9 +12,10 @@ module:
       - SnapNum
       - dT
       - Vvir
-      - Rvir
       - CoolingGas
       - BlackHoleMass
+      - RadioModeBHaccretionMass          # written: the accretion after the heating cap
+      - RadioModeBHaccretionMassUncapped  # written: the accretion before the heating cap
       - HotGas
       - MetalsHotGas
       - CoolingX
@@ -23,7 +24,7 @@ module:
       - Heating
     parameters:
       - RadioModeEfficiency
-      - AGNrecipe
+      - AGNrecipe                         # required: 0 or 2
 
   tests:
     unit: _tests/test_unit_sage26_radio_mode_heating.c

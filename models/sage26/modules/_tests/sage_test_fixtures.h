@@ -65,12 +65,22 @@ static inline void set_test_model_parameters(void) {
   } params[] = {
       /* Cosmological */
       {"GlobalBaryonFraction", "0.17"},
+      {"Reionization_z0", "8.0"},
+      {"Reionization_zr", "7.0"},
+      /* Switches with one supported value */
+      {"ReionizationOn", "1"},
+      {"SupernovaRecipeOn", "1"},
+      {"DiskInstabilityOn", "1"},
+      {"DarkSAGEMode", "0"},
+      {"DustySAGEMode", "0"},
       /* Cooling & AGN feedback */
       {"RadioModeEfficiency", "0.01"},
       {"AGNrecipe", "2"}, /* Bondi: the package accepts only 0 and 2 */
       /* Star formation */
       {"SfrEfficiency", "0.02"},
       /* Stellar feedback */
+      {"EnergySN", "1.0e51"},
+      {"EtaSN", "5.0e-3"},
       {"FeedbackReheatingEpsilon", "3.0"},
       {"FeedbackEjectionEfficiency", "0.3"},
       /* Stellar evolution */
@@ -108,6 +118,13 @@ static const struct {
   const char *value;
 } SAGE26_TEST_RUN_FILE_PARAMETERS[] = {
     {"GlobalBaryonFraction", "0.17"},
+    {"Reionization_z0", "8.0"},
+    {"Reionization_zr", "7.0"},
+    {"ReionizationOn", "1"},
+    {"SupernovaRecipeOn", "1"},
+    {"DiskInstabilityOn", "1"},
+    {"DarkSAGEMode", "0"},
+    {"DustySAGEMode", "0"},
     {"CGMrecipeOn", "1"},
     {"MShockMsun", "6.0e11"},
     {"EnhancedStarFormationOn", "1"},
@@ -120,6 +137,8 @@ static const struct {
     {"H2RadialNBins", "25"},
     {"H2RadialRMaxFactor", "5.0"},
     {"StarburstColdGasOn", "1"},
+    {"EnergySN", "1.0e51"},
+    {"EtaSN", "5.0e-3"},
     {"FeedbackReheatingEpsilon", "2.9"},
     {"FeedbackEjectionEfficiency", "0.3"},
     {"FIREmodeOn", "1"},

@@ -16,13 +16,12 @@
  * The arithmetic is shared/sage_metal_yield_physics.h. The escaping metals go to the FoF
  * central's MetalsCGMgas with CGMrecipeOn 1 and the central's Regime 0, MetalsHotGas otherwise.
  *
- * SAGE parity: the yield is added after the disk-instability chain, so the instability starburst
- * sees the cold gas metallicity without this substep's disk-SF enrichment; init() enforces that
- * this module runs after sage26_starburst_feedback in the same substep phase.
+ * SAGE parity: the yield follows the disk-instability chain, so the instability burst sees the
+ * metallicity before this substep's disk-SF yield
  *
  * Reference: Croton et al. (2006, 2016)
  *
- * Ported from SAGE26 (MIT; Copyright (c) 2019-2026 Semi-Analytic Galaxy Evolution (SAGE)); see
+ * Physics from SAGE26 (MIT; Copyright (c) 2019-2026 Semi-Analytic Galaxy Evolution (SAGE)); see
  * models/sage26/LICENSE-SAGE26.
  */
 
@@ -37,6 +36,7 @@
 #include "shared/sage_cgm_routing.h"
 #include "shared/sage_constants.h"
 #include "shared/sage_metal_yield_physics.h"
+#include "shared/sage_physics_switches.h"
 #include "module_system/parameter_helpers.h"
 
 // ============================================================================
@@ -55,6 +55,13 @@ static int CGM_RECIPE_ON;
 // ============================================================================
 
 int sage26_apply_metal_enrichment_init(void) {
+  /* Required, no default: a missing key fails here */
+  int dusty_sage_mode;
+  LOAD_PARAM_INT("DustySAGEMode", dusty_sage_mode);
+  if (mimic_sage_validate_switch_off("sage26_apply_metal_enrichment", "DustySAGEMode",
+                                     dusty_sage_mode, "dust") != 0) {
+    return -1;
+  }
   LOAD_AND_VALIDATE_RANGE_INCLUSIVE("Yield", YIELD, 0.0, 1.0, "metal yield");
   LOAD_AND_VALIDATE_RANGE_INCLUSIVE("FracZleaveDisk", FRAC_Z_LEAVE_DISK, 0.0, 1.0,
                                     "metal outflow fraction");
@@ -108,10 +115,8 @@ int sage26_apply_metal_enrichment_process(struct ModuleContext *ctx, struct Halo
     return 0;
   }
 
-  /* SAGE parity: SAGE26 hands an FFBRegime 1 row to starformation_ffb before its ordinary
-   * yield, so this module writes nothing on that row (NewStellarMass is not consumed) and
-   * sage26_ffb_star_formation applies its yield. FFBRegime is 1 only with
-   * EnhancedStarFormationOn 1. */
+  /* SAGE parity: SAGE26 hands an FFBRegime 1 row to starformation_ffb before this yield, so
+   * this module writes nothing on it */
   if (halo->galaxy->FFBRegime == 1) {
     return 0;
   }

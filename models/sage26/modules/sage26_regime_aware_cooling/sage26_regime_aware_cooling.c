@@ -15,20 +15,20 @@
  *                CGMgas > 0 ? cooling_recipe_cgm
  *                           : reset_cgm_diagnostics if the hot diagnostics are invalid
  *                valid hot diagnostics: tcool = saved, tff = -1
- *   apply CGM, then hot, each capped to its post-AGN reservoir
+ *   apply CGM, capped to CGMgas, then hot, capped to the HotGas the hot AGN left
  *   CoolingRate = rate(CGM + hot)
  *
- * Each recipe runs with its AGN call, through the shared composed recipes
- * (shared/sage_cooling_physics.h: mimic_sage_cooling_recipe_hot and mimic_sage_cooling_recipe_cgm),
- * so the CGM AGN reads the black-hole mass and heating radius the hot AGN changed, and Cooling and
- * Heating accumulate inside the recipes, before the application caps. Every wrapper local is local
- * to the call; nothing is carried between modules. The hot recipe's float mdot stores go to the
- * raw state properties mdot_cool_raw and mdot_stream_raw, which sage26_finalize_cooling_heating
- * converts to the output mdot fields.
+ * The recipes are the shared composed ones (shared/sage_cooling_physics.h:
+ * mimic_sage_cooling_recipe_hot and mimic_sage_cooling_recipe_cgm). Only the hot recipe has a
+ * radio-mode AGN call; the CGM recipe, in either regime, leaves the black hole, Heating and Rheat
+ * as they are. Cooling and Heating accumulate inside the recipes, before the application caps.
+ * Every wrapper local is local to the call; nothing is carried between modules. The hot recipe's
+ * float mdot stores go to the raw state properties mdot_cool_raw and mdot_stream_raw, which
+ * sage26_finalize_cooling_heating converts to the output mdot fields.
  *
  * Reference: Croton et al. (2006, 2016); Dekel & Birnboim (2006); Carr et al. (2023)
  *
- * Ported from SAGE26 (MIT; Copyright (c) 2019-2026 Semi-Analytic Galaxy Evolution (SAGE)); see
+ * Physics from SAGE26 (MIT; Copyright (c) 2019-2026 Semi-Analytic Galaxy Evolution (SAGE)); see
  * models/sage26/LICENSE-SAGE26.
  */
 
@@ -154,7 +154,6 @@ static void trace_init(struct Sage26RegimeAwareCoolingTrace *t) {
   t->cgm_reservoir = NAN;
   t->hot_reservoir = NAN;
   t->hot_agn.suppressed = -1;
-  t->cgm_agn.suppressed = -1;
 }
 
 // ============================================================================
@@ -162,6 +161,7 @@ static void trace_init(struct Sage26RegimeAwareCoolingTrace *t) {
 // ============================================================================
 
 int sage26_regime_aware_cooling_run(struct Halo *halo, const struct MimicConfig *params,
+                                    const int snapshot,
                                     const struct Sage26RegimeAwareCoolingConfig *cfg,
                                     const double dt, struct Sage26RegimeAwareCoolingTrace *trace) {
   struct GalaxyData *galaxy = halo->galaxy;
@@ -183,8 +183,7 @@ int sage26_regime_aware_cooling_run(struct Halo *halo, const struct MimicConfig 
     /* The CGM regime cools its CGM pair only */
     t->cgm_regime = 1;
     if (galaxy->CGMgas > 0.0) {
-      cgm_cooling = mimic_sage_cooling_recipe_cgm(halo, params, &cfg->agn, cfg->cgm_recipe_on, dt,
-                                                  &t->cgm, &t->cgm_agn);
+      cgm_cooling = mimic_sage_cooling_recipe_cgm(halo, params, dt, &t->cgm);
       t->cgm_called = 1;
     } else {
       reset_cgm_diagnostics(galaxy);
@@ -193,10 +192,10 @@ int sage26_regime_aware_cooling_run(struct Halo *halo, const struct MimicConfig 
   } else {
     /* The hot recipe and its AGN, then the hot diagnostics it left */
     if (galaxy->HotGas > 0.0) {
-      if (mimic_sage_cooling_recipe_hot(halo, params, &cfg->agn, cfg->cgm_recipe_on,
+      if (mimic_sage_cooling_recipe_hot(halo, params, snapshot, &cfg->agn, cfg->cgm_recipe_on,
                                         cfg->mshock_msun, dt, &t->hot, &t->hot_agn,
                                         &hot_cooling) != 0) {
-        return -1; /* the stored SnapNum has no redshift */
+        return -1; /* the snapshot has no redshift */
       }
       t->hot_called = 1;
       if (t->hot.branch == MIMIC_SAGE_HOT_BRANCH_STREAMS) {
@@ -212,12 +211,10 @@ int sage26_regime_aware_cooling_run(struct Halo *halo, const struct MimicConfig 
       }
     }
 
-    // SAGE parity: residual CGM gas cools in a hot-regime galaxy too, after the hot AGN changed
-    // the black-hole mass and heating radius the CGM AGN reads; without CGM gas the diagnostics
-    // are reset only when the hot ones are invalid
+    // SAGE parity: residual CGM gas cools in a hot-regime galaxy too, with no AGN call; without
+    // CGM gas the diagnostics are reset only when the hot ones are invalid
     if (galaxy->CGMgas > 0.0) {
-      cgm_cooling = mimic_sage_cooling_recipe_cgm(halo, params, &cfg->agn, cfg->cgm_recipe_on, dt,
-                                                  &t->cgm, &t->cgm_agn);
+      cgm_cooling = mimic_sage_cooling_recipe_cgm(halo, params, dt, &t->cgm);
       t->cgm_called = 1;
     } else if (!hot_diagnostics_valid) {
       reset_cgm_diagnostics(galaxy);
@@ -237,9 +234,8 @@ int sage26_regime_aware_cooling_run(struct Halo *halo, const struct MimicConfig 
   t->hot_returned = hot_cooling;
   t->cgm_returned = cgm_cooling;
 
-  // SAGE parity: the CGM mass is applied before the hot mass, each capped to its reservoir as the
-  // AGN left it and moved with that reservoir's metallicity, without the classic transfer's
-  // "move all metals on equality" branch
+  // SAGE parity: the CGM mass is applied before the hot mass, each capped and moved at its
+  // reservoir's metallicity, with no "move all metals on equality" branch
   if (cgm_cooling > 0.0) {
     t->cgm_apply = SAGE26_RAC_APPLY_UNCAPPED;
     t->cgm_reservoir = galaxy->CGMgas;
@@ -317,15 +313,15 @@ int sage26_regime_aware_cooling_init(void) {
 }
 
 int sage26_regime_aware_cooling_process(struct ModuleContext *ctx, struct Halo *halos, int ngal) {
+  if (ngal != 1) {
+    ERROR_LOG("process_by_galaxy expects ngal=1, got %d", ngal);
+    return -1;
+  }
+
   // SAGE parity: with CGMrecipeOn 0 SAGE26 calls cooling_recipe_hot, which the classic modules
   // run; this module writes nothing
   if (CGM_RECIPE_ON == 0) {
     return 0;
-  }
-
-  if (ngal != 1) {
-    ERROR_LOG("process_by_galaxy expects ngal=1, got %d", ngal);
-    return -1;
   }
 
   struct Halo *halo = &halos[0];
@@ -339,9 +335,9 @@ int sage26_regime_aware_cooling_process(struct ModuleContext *ctx, struct Halo *
   double dt_obj = 0.0;
   const enum MimicObjectTimeStatus dt_status = mimic_object_substep_dt(halo, ctx, &dt_obj);
   if (dt_status == MIMIC_OBJECT_TIME_SKIP_INITIAL) {
-    // No positive interval (the core's snapshot-zero birth; SAGE26 is undefined there, reading
-    // Age[-1]): as the classic trio with CGMrecipeOn 0, which
-    // writes only its transport there, the transaction reads no table and writes nothing
+    // No positive interval (the core's snapshot-zero birth, which SAGE26 evolves from z = 1000):
+    // as the classic trio with CGMrecipeOn 0, which writes only its transport there, the
+    // transaction reads no table and writes nothing
     return 0;
   }
   if (dt_status != MIMIC_OBJECT_TIME_OK) {
@@ -357,10 +353,11 @@ int sage26_regime_aware_cooling_process(struct ModuleContext *ctx, struct Halo *
   cfg.mshock_msun = MSHOCK_MSUN;
   cfg.agn.recipe = AGN_RECIPE_ON;
   cfg.agn.efficiency = RADIO_MODE_EFFICIENCY;
-  if (sage26_regime_aware_cooling_run(halo, ctx->params, &cfg, dt_obj, NULL) != 0) {
-    ERROR_LOG("%s: halo %lld (SnapNum=%d) refused by the hot regime's cold streams: its "
-              "stored SnapNum is outside the run's redshift table",
-              MODULE_NAME, halo->HaloNr, halo->SnapNum);
+  if (sage26_regime_aware_cooling_run(halo, ctx->params, ctx->snapshot_number, &cfg, dt_obj,
+                                      NULL) != 0) {
+    ERROR_LOG("%s: halo %lld refused by the hot regime's cold streams: snapshot %d is "
+              "outside the run's redshift table",
+              MODULE_NAME, halo->HaloNr, ctx->snapshot_number);
     return -1;
   }
   return 0;

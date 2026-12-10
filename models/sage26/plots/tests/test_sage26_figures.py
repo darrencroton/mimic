@@ -13,19 +13,34 @@ Validates: the generic cases of tests/framework/plot_checks.py for every registe
            conversion; the CGM curve of baryon_fraction, the CGM series of
            mass_reservoir_scatter, the H2 and H I lines of gas_mass_function, and the selection
            and unit conversion of mass_loading_vs_vvir, stellar_vs_halo_mass_by_regime,
-           sfr_vs_halo_accretion_rate, tcool_vs_mvir and cgm_fraction_vs_mvir)
+           sfr_vs_halo_accretion_rate, tcool_vs_mvir and cgm_fraction_vs_mvir; the Type 0
+           selection of stellar_vs_halo_mass_by_regime and tcool_vs_mvir, which draw the regime
+           series, and the unclassified series of tcool_vs_mvir, from centrals only)
            the labels where they carry a unit or a convention that differs from SAGE26's; the
-           colour bar of tcool_vs_mvir; the run parameters the rcool figure reads; the sampling cap
-           of each sampled figure; a unit case for each figure-local helper and for the shared
-           binning helpers; the bin, threshold and window constants a figure holds only inline;
+           colour bar of tcool_vs_mvir, absent with only regimes 0 and 1 and present on the default
+           catalogue, whose centrals of Regime -1 (rows 10, 20, ...) the fixture's rule makes; the
+           run parameters the rcool figure reads; the sampling cap of each sampled figure; a unit
+           case for each figure-local helper and for the shared binning helpers; the bin,
+           threshold and window constants a figure holds only inline;
            the snapshot-selection helpers (inclusive z-range ends, empty bins, nearest snapshot,
-           its tie, order independence); and end-to-end wiring cases for the evolution figures,
-           each a one-snapshot catalogue whose plotted point is a hand-derived literal
+           its tie, order independence); end-to-end wiring cases for the evolution figures,
+           each a one-snapshot catalogue whose plotted point is a hand-derived literal; and the
+           cases of star_formation_history, each a hand-built record (ten galaxies in one
+           stellar-mass bin, nine in another and one in none): its plotted points at two
+           snapshots, the bin of nine galaxies that draws nothing, the galaxy of no bin that
+           changes no point, the bin of snapshot 0 that is not drawn, a mean of zero drawn as
+           zero, the snapshot plotted at a redshift other than 0, its axes, legend and labels,
+           and the skip for a width of 63 snapshots, for a missing scale-factor list or
+           cosmology and for a record with no bin of ten galaxies
 Tolerance: none for field sets, caps, selections and the reservoir helper (its literals are
            dyadic, so the sums are exact); plotted points of the derivation cases to a relative
            1e-5 (float32 input); helper unit cases to a relative 1e-12 (decimal literals) or
            exactly (dyadic literals); the smoothed-histogram peak to an absolute 2e-3; the cosmic
-           age to 5e-4 (4e-3 where the helper's trapezoid error of 0.31 percent is the limit)
+           age to 5e-4 (4e-3 where the helper's trapezoid error of 0.31 percent is the limit);
+           the plotted points of star_formation_history to a relative 3e-3 on both coordinates
+           (the helper's error on the difference of two ages, up to 2.0e-3, which a literal from
+           the closed form of the age must absorb, where its 0.31 percent on one age would be a
+           third of an interval)
 
 Every expectation is a literal written from the figure's source text or from SAGE26's plotting
 scripts, never computed from the code under test. Figures render with MPLBACKEND=Agg into a
@@ -176,7 +191,7 @@ def test_labels__units_and_conventions_that_differ_from_sage26():
 
 def test_labels__tcool_vs_mvir_with_only_regimes_0_and_1_has_no_colour_bar():
     """As in SAGE26: with only regimes 0 and 1 there is no colour bar (the default catalogue's
-    satellites, of regime -1, bring the T_vir colour bar; see the derivation case)."""
+    centrals of regime -1 bring the T_vir colour bar; see the derivation case)."""
     catalogue = build_catalogue()
     catalogue.Regime = np.where(np.isin(catalogue.Regime, (0, 1)), catalogue.Regime, 0)
     assert np.all(np.isin(catalogue.Regime, (0, 1))), "a Regime outside 0 and 1 remains"
@@ -184,6 +199,21 @@ def test_labels__tcool_vs_mvir_with_only_regimes_0_and_1_has_no_colour_bar():
     assert run.skip is None and run.fig is not None, f"tcool_vs_mvir skipped: {run.skip}"
     data, bars = describe_figure(run.fig)
     assert bars == [], f"colour-bar labels {bars}"
+    assert len(data) == 1, f"{len(data)} data axes"
+
+
+def test_labels__default_catalogue_has_unclassified_centrals_and_tcool_vs_mvir_its_colour_bar():
+    """The fixture's rule (every tenth central from row 10 is of Regime -1) keeps the unclassified
+    series of tcool_vs_mvir drawn: the default catalogue holds centrals (Type 0) of Regime -1, and
+    the figure drawn from it carries the T_vir colour bar. A satellite or an orphan is never of
+    Regime -1 there, so the colour bar comes from the centrals the Type 0 selection keeps."""
+    catalogue = build_catalogue()
+    central = catalogue.Type == 0
+    unclassified = int(np.count_nonzero(catalogue.Regime[central] == -1))
+    assert unclassified == 149, f"{unclassified} centrals of Regime -1, expected 149"
+    assert not np.any(catalogue.Regime[~central] == -1), "a satellite or orphan of Regime -1"
+    data, bars = describe_figure(HARNESS.render("tcool_vs_mvir").fig)
+    assert bars == [r"$T_{\rm vir}$ (K)"], f"colour-bar labels {bars}"
     assert len(data) == 1, f"{len(data)} data axes"
 
 
@@ -740,7 +770,7 @@ def test_selection__empty_bin_returns_no_snapshot():
     assert module.all_snapshots({}) == [], "all of no snapshot"
 
 
-def test_selection__nearest_snapshot_for_the_targets_of_the_plan():
+def test_selection__nearest_snapshot_for_the_target_redshifts():
     """SAGE26's target redshifts (0, 2, 6) and (0.1, 1, 2, 4, 6, 8) on the written snapshots:
     0 -> 63, 2 -> 32, 6 -> 18; 0.1 -> 63, 1.0 -> 37, 2.0 -> 32, 4.0 -> 23, 6.0 -> 18, 8.0 -> 16."""
     helper = selection_module().nearest_snapshot
@@ -776,7 +806,7 @@ def test_selection__nearest_tie_returns_the_lower_snapshot_number():
 # --------------------------------------------------------------------------------------
 
 
-def test_unit__arange_constants_of_the_new_bins():
+def test_unit__arange_bin_edge_constants():
     """The edges SAGE26 builds, written from its np.arange calls: (0.0, 2.2, 0.05),
     (8.0 / 7.2 to 12.5), (10.0 to 15.0), (6.0 to 11.5), (8.0 / 7.2 to 13.5) and (7.2 to 12.5).
     np.arange stops short of its stop when the
@@ -1550,10 +1580,175 @@ def test_figure__massive_quiescent_converts_the_mass_and_uses_the_run_cosmology(
     close(satellites.get_ydata(), [0.3, 0.3])
 
 
+# ---- star_formation_history ----
+SFH_WIDTH = 64  # the snapshots of the mini-Millennium scale-factor list
+
+
+def history_record(groups, width=SFH_WIDTH):
+    """Return a record of the three fields star_formation_history reads, one galaxy per row.
+
+    ``groups`` is a list of (log10 of the stellar mass in Msun, number of galaxies, history),
+    history a function of (galaxy number within its group, snapshot) returning the pair (disk,
+    bulge) of 1e10 Msun/h formed in that snapshot's interval.
+    """
+    rows = [(mass, i, history) for mass, count, history in groups for i in range(count)]
+    record = np.zeros(
+        len(rows),
+        dtype=[
+            ("StellarMass", np.float32),
+            ("SFHMassDisk", np.float32, (width,)),
+            ("SFHMassBulge", np.float32, (width,)),
+        ],
+    ).view(np.recarray)
+    for row, (log_mass, i, history) in enumerate(rows):
+        record.StellarMass[row] = 10.0**log_mass * HUBBLE_H / 1.0e10
+        for snap in range(width):
+            record.SFHMassDisk[row, snap], record.SFHMassBulge[row, snap] = history(i, snap)
+    return record
+
+
+def ramp_history(i, snap):
+    """Galaxy i's disk and bulge bins at snapshot snap, in 1e10 Msun/h: 1e-3 snap (i + 1) / 10 in
+    the disk and 1e-4 snap (1 + i mod 2) in the bulge, so the mean of ten galaxies (i = 0 to 9) is
+    5.5e-4 snap in the disk and 1.5e-4 snap in the bulge, 7e-4 snap in all."""
+    return 1.0e-3 * snap * (i + 1) / 10.0, 1.0e-4 * snap * (1 + i % 2)
+
+
+def sfh_record(outside=True):
+    """Ten galaxies of log10(M_*) 11.2 (bin 11 to 11.5), nine of 10.7 (bin 10.5 to 11) and, when
+    ``outside``, one of 11.7 (above every bin) holding 10 (1e10 Msun/h) in every disk and bulge
+    bin, far above the mean of the ten."""
+    groups = [(11.2, 10, ramp_history), (10.7, 9, ramp_history)]
+    if outside:
+        groups.append((11.7, 1, lambda i, snap: (10.0, 10.0)))
+    return history_record(groups)
+
+
+def sfh_lines(record, label, params=None, metadata=None):
+    """Return the lines star_formation_history draws from ``record``, its figure and its skip."""
+    run = HARNESS.call_figure(
+        "star_formation_history", record, label, params=params, metadata=metadata
+    )
+    return (model_lines(run.fig) if run.fig is not None else []), run.fig, run.skip
+
+
+def test_figure__star_formation_history_points_are_the_interval_midpoint_and_the_mean_rate():
+    """Ten galaxies of 10^11.2 Msun with the ramp history (mean 7e-4 snap x 1e10 / 0.73 Msun in
+    bin snap), nine of 10^10.7 Msun and one of 10^11.7 Msun, at z = 0 (snapshot 63).
+
+    The ages are not the helper's: they are the closed form of the flat Friedmann integral, t(a) =
+    (9.778 / h) (2 / (3 sqrt(OmegaLambda))) asinh(sqrt(OmegaLambda / Omega) a^1.5) Gyr, at h =
+    0.73, Omega = 0.25 and OmegaLambda = 0.75, at the scale factors of the file (a_29 = 0.27633,
+    a_30 = 0.292223, a_62 = 0.980457, a_63 = 1): t_29 = 2.567609, t_30 = 2.787158, t_62 =
+    13.315923, t_63 = 13.579293 Gyr.
+    Bin 30: x = (t_29 + t_30) / 2 = 2.677384 Gyr; rate = 7e-4 x 30 x 1e10 / 0.73 / ((t_30 - t_29)
+    x 1e9) = 2.876712e8 / 2.19549e8 = 1.310281 Msun/yr.
+    Bin 63: x = (t_62 + t_63) / 2 = 13.447608 Gyr; rate = 7e-4 x 63 x 1e10 / 0.73 / ((t_63 -
+    t_62) x 1e9) = 6.041096e8 / 2.63370e8 = 2.293764 Msun/yr.
+    The curve holds 63 points, bins 1 to 63 (bin 0 has no interval).
+    """
+    lines, _fig, skip = sfh_lines(sfh_record(), "sfh-points")
+    assert skip is None, skip
+    assert len(lines) == 1, f"{len(lines)} lines, expected the one bin of ten galaxies"
+    x, y = lines[0].get_xdata(), lines[0].get_ydata()
+    assert len(x) == 63 and len(y) == 63, f"{len(x)} points, expected bins 1 to 63"
+    close([x[29], x[62]], [2.677384, 13.447608], rel=3e-3)
+    close([y[29], y[62]], [1.310281, 2.293764], rel=3e-3)
+
+
+def test_figure__star_formation_history_draws_no_bin_of_fewer_than_10_galaxies():
+    """The nine galaxies of 10^10.7 Msun draw no line: one line, labelled with the 11 to 11.5 bin
+    of the ten galaxies, and no label of the 10.5 to 11 bin. Ten galaxies draw one."""
+    lines, fig, _skip = sfh_lines(sfh_record(), "sfh-nine")
+    assert [line.get_label() for line in lines] == [r"$11 \leq \log_{10} M_{*} < 11.5$"]
+    ten_of_each = history_record([(10.7, 10, ramp_history), (11.2, 10, ramp_history)])
+    lines, _fig, _skip = sfh_lines(ten_of_each, "sfh-ten")
+    assert [line.get_label() for line in lines] == [
+        r"$10.5 \leq \log_{10} M_{*} < 11$",
+        r"$11 \leq \log_{10} M_{*} < 11.5$",
+    ]
+
+
+def test_figure__star_formation_history_a_galaxy_of_no_bin_changes_no_point():
+    """The galaxy of 10^11.7 Msun, whose every bin is 10 (far above the mean of 7e-4 x snap), is in
+    no bin: the points are those of the record without it."""
+    with_galaxy, _fig, _skip = sfh_lines(sfh_record(), "sfh-outside")
+    without, _fig, _skip = sfh_lines(sfh_record(outside=False), "sfh-no-outside")
+    assert len(with_galaxy) == len(without) == 1
+    close(with_galaxy[0].get_xdata(), without[0].get_xdata(), rel=1e-12)
+    close(with_galaxy[0].get_ydata(), without[0].get_ydata(), rel=1e-12)
+
+
+def test_figure__star_formation_history_a_bin_of_zero_mean_is_drawn_as_zero():
+    """Ten galaxies whose every bin is 0 draw 63 points, every rate 0 (the symlog axis shows it)."""
+    record = history_record([(11.2, 10, lambda i, snap: (0.0, 0.0))])
+    lines, _fig, skip = sfh_lines(record, "sfh-zero")
+    assert skip is None, skip
+    assert len(lines) == 1 and len(lines[0].get_ydata()) == 63
+    assert np.all(lines[0].get_ydata() == 0.0), lines[0].get_ydata().tolist()
+
+
+def test_figure__star_formation_history_plots_the_snapshot_of_the_redshift():
+    """At the redshift of snapshot 37 (z = 1 / a_37 - 1) the curve holds bins 1 to 37, 37 points,
+    and its last x is the midpoint of the ages at a_36 and a_37, the ages of the closed form of the
+    test above at the scale factors read from the file, not from the figure."""
+    a_list = [float(line) for line in fixtures.A_LIST.read_text().split()]
+    metadata = fixtures.snapshot_metadata(redshift=1.0 / a_list[37] - 1.0)
+    lines, _fig, skip = sfh_lines(sfh_record(), "sfh-z37", metadata=metadata)
+    assert skip is None, skip
+    assert len(lines[0].get_xdata()) == 37, f"{len(lines[0].get_xdata())} points, expected 37"
+    ages = [
+        (9.778 / 0.73)
+        * (2.0 / (3.0 * math.sqrt(0.75)))
+        * math.asinh(math.sqrt(0.75 / 0.25) * a**1.5)
+        for a in a_list[36:38]
+    ]
+    close(lines[0].get_xdata()[-1], 0.5 * (ages[0] + ages[1]), rel=3e-3)
+
+
+def test_figure__star_formation_history_axes_legend_and_labels():
+    """The x axis reads "Age of the universe (Gyr)" over 0 to 14; the y axis "Mean star formation
+    net of recycling (Msun/yr)" over 0 to 1000 on a symmetric logarithmic scale linear up to 0.01;
+    the legend title gives the redshift of the snapshot, to two decimals."""
+    _lines, fig, _skip = sfh_lines(sfh_record(), "sfh-axes")
+    (ax,) = data_axes(fig)
+    assert ax.get_xlabel() == "Age of the universe (Gyr)"
+    assert ax.get_ylabel() == r"Mean star formation net of recycling (M$_{\odot}$ yr$^{-1}$)"
+    assert ax.get_xlim() == (0.0, 14.0) and ax.get_ylim() == (0.0, 1000.0)
+    assert ax.get_yscale() == "symlog"
+    assert ax.yaxis.get_transform().linthresh == 0.01
+    assert ax.get_legend().get_title().get_text() == "z = 0.00"
+
+
+def test_figure__star_formation_history_skips_with_the_cause_named():
+    """A history of 63 snapshots against the 64 of the scale-factor list names both; a run without
+    FileWithSnapList, one without its cosmology and a record with no bin of ten galaxies (the nine
+    of one bin and one of another) each return a message and draw nothing."""
+    narrow = history_record([(11.2, 10, ramp_history)], width=63)
+    _lines, fig, skip = sfh_lines(narrow, "sfh-narrow")
+    assert fig is None and skip and "63" in skip and "64" in skip, skip
+
+    params = fixtures.run_parameters()
+    del params["FileWithSnapList"]
+    _lines, fig, skip = sfh_lines(sfh_record(), "sfh-no-list", params=params)
+    assert fig is None and skip and "FileWithSnapList" in skip, skip
+
+    for key in ("Omega", "OmegaLambda", "Hubble_h"):
+        params = fixtures.run_parameters()
+        del params[key]
+        _lines, fig, skip = sfh_lines(sfh_record(), "sfh-no-" + key, params=params)
+        assert fig is None and skip and "Omega" in skip, f"{key}: {skip}"
+
+    sparse = history_record([(11.2, 9, ramp_history), (10.7, 1, ramp_history)])
+    _lines, fig, skip = sfh_lines(sparse, "sfh-sparse")
+    assert fig is None and skip and "10 galaxies" in skip, skip
+
+
 CASES = [
     test_reservoir_helper_returns_seven_reservoirs_and_their_exact_sum,
     test_labels__units_and_conventions_that_differ_from_sage26,
     test_labels__tcool_vs_mvir_with_only_regimes_0_and_1_has_no_colour_bar,
+    test_labels__default_catalogue_has_unclassified_centrals_and_tcool_vs_mvir_its_colour_bar,
     test_run_parameters__rcool_title_and_selection_use_the_runs_mshock_msun,
     test_run_parameters__missing_key_warns_and_uses_the_fallback,
     test_cap__sampled_figures_hold_their_literal_cap_and_sample_to_it,
@@ -1570,9 +1765,9 @@ CASES = [
     test_threshold__stellar_mass_cuts_and_windows_of_the_scatter_figures,
     test_selection__z_range_includes_both_ends,
     test_selection__empty_bin_returns_no_snapshot,
-    test_selection__nearest_snapshot_for_the_targets_of_the_plan,
+    test_selection__nearest_snapshot_for_the_target_redshifts,
     test_selection__nearest_tie_returns_the_lower_snapshot_number,
-    test_unit__arange_constants_of_the_new_bins,
+    test_unit__arange_bin_edge_constants,
     test_unit__rcool_helpers,
     test_legend__rcool_to_rvir_above_mshock,
     test_legend__entries_that_name_the_redshifts_drawn,
@@ -1607,6 +1802,13 @@ CASES = [
     test_figure__star_formation_efficiency_converts_masses_and_ages_the_snapshot,
     test_figure__quenched_counts_convert_the_mass_and_add_the_two_rates,
     test_figure__massive_quiescent_converts_the_mass_and_uses_the_run_cosmology,
+    test_figure__star_formation_history_points_are_the_interval_midpoint_and_the_mean_rate,
+    test_figure__star_formation_history_draws_no_bin_of_fewer_than_10_galaxies,
+    test_figure__star_formation_history_a_galaxy_of_no_bin_changes_no_point,
+    test_figure__star_formation_history_a_bin_of_zero_mean_is_drawn_as_zero,
+    test_figure__star_formation_history_plots_the_snapshot_of_the_redshift,
+    test_figure__star_formation_history_axes_legend_and_labels,
+    test_figure__star_formation_history_skips_with_the_cause_named,
 ]
 
 

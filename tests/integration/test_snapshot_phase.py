@@ -50,8 +50,9 @@ from pathlib import Path
 
 import yaml
 
-# Add framework to path
+# Add framework and scripts (for snapshot_arrays) to path
 sys.path.insert(0, str(Path(__file__).parent.parent))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
 
 from framework import (  # noqa: E402
     MIMIC_EXE,
@@ -66,6 +67,7 @@ from framework import (  # noqa: E402
     selected_package_is_horizontal,
     selected_package_test_config,
 )
+from snapshot_arrays import snapshot_list_path  # noqa: E402
 
 TEMP_DIR = None
 
@@ -81,12 +83,13 @@ DUAL_FIXTURE_RANGE_ERROR = 2
 #: Vertical-reader input used to put a horizontal package's run on the vertical driver.
 #: simulation_dir is replaced by an empty directory: the compiled horizontal package's
 #: halo layout is not the L-Halo binary record, so no tree file may be read, and the
-#: vertical driver refuses to start when no requested tree file exists.
+#: vertical driver refuses to start when no requested tree file exists. The snapshot list
+#: is the compiled package's own (vertical_input()), since a test build refuses at
+#: start-up a list longer than its per-snapshot properties, which are sized from it.
 VERTICAL_INPUT = {
     "tree_type": "lhalo_binary",
     "processing_order": "vertical",
     "tree_name": "trees_063",
-    "snapshot_list_file": "./tests/data/input/mini-millennium.a_list",
     "first_file": 0,
     "last_file": 0,
 }
@@ -140,6 +143,12 @@ _EMIT_REJECTION = "module_emit_event called during post_snapshot dispatch"
 # ---------------------------------------------------------------------------
 # Selection and fixture helpers
 # ---------------------------------------------------------------------------
+
+
+def vertical_input(simulation_dir):
+    """VERTICAL_INPUT with the given simulation_dir and the compiled package's snapshot list."""
+    a_list = snapshot_list_path(REPO_ROOT / "simulations" / compiled_simulation())
+    return dict(VERTICAL_INPUT, simulation_dir=str(simulation_dir), snapshot_list_file=str(a_list))
 
 
 def package_fixture():
@@ -623,7 +632,7 @@ def test_vertical_driver_rejects_non_empty_phase():
     if not vertical_package:
         empty_dir = Path(TEMP_DIR) / "no_tree_files"
         empty_dir.mkdir(exist_ok=True)
-        overrides = dict(VERTICAL_INPUT, simulation_dir=str(empty_dir))
+        overrides = vertical_input(empty_dir)
 
     param_file, _ = make_run(
         "vertical_non_empty",

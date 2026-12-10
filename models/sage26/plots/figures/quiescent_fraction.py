@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 
 """
-SAGE Quiescent Fraction Plot
+Mimic Quiescent Fraction Plot
 
 This module generates a plot showing the fraction of quiescent galaxies as a function of stellar mass.
 """
@@ -35,12 +35,10 @@ def plot(
         galaxies: Galaxy data as a numpy recarray
         volume: Simulation volume in (Mpc/h)^3
         metadata: Dictionary with additional metadata
-        params: Dictionary with SAGE parameters
+        params: Dictionary with Mimic parameters
         output_dir: Output directory for the plot
         output_format: File format for the output
-
-    verbose: Whether to print verbose output
-
+        verbose: Whether to print verbose output
 
     Returns:
         Tuple of (plot_path, skip_message):
@@ -65,7 +63,7 @@ def plot(
         params, "quiescent_fraction", (9.5, 12.0), (0.0, 1.05)
     )
 
-    # Define the sSFR cutoff for quiescent galaxies (same as in original code)
+    # Define the sSFR cutoff for quiescent galaxies
     sSFRcut = -11.0  # Log10 of specific SFR in yr^-1
 
     # Define the central halo mass (CentralMvir) threshold, log10 Msun, that splits satellites
@@ -162,9 +160,6 @@ def plot(
 
             # Calculate fraction
             satellite_fraction.append(quiescent_satellite_count / satellite_bin_count)
-
-            # For satellites, the original code used the count of ALL satellites as denominator
-            # for both the satellite fraction and the lo/hi satellite fractions
 
             # Low-mass halo satellites
             low_mass_mask = satellite_bin_mask & (CentralMvir < groupscale)

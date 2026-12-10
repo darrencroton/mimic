@@ -11,6 +11,12 @@ Covers:
   - Mimic-only fields stay zero-filled when SAGE omits them
   - Per-rank file iteration <base>_<N>.hdf5
   - Optional master file <base>.hdf5 with Core_<N>/Snap_<M>/... layout
+  - Per-snapshot array fields (schema metadata_type float_per_snapshot or
+    double_per_snapshot): a two-dimensional dataset of the field's width is read into
+    it; another width, or a one-dimensional dataset, is refused through
+    read_data_sage_native naming the field and both widths, a length-3 array included,
+    from a per-rank file and from a master file;
+    a vec3 field with a mis-shaped dataset of its name still yields no data
 
 Skipped when h5py is unavailable.
 """
@@ -119,8 +125,12 @@ def _build_params(tmpdir, num_simulation_tree_files=4):
     }
 
 
-def _write_output_schema(tmpdir):
-    """Write the Mimic schema required by the SAGE-native adapter tests."""
+def _write_output_schema(tmpdir, extra_fields=()):
+    """Write the Mimic schema required by the SAGE-native adapter tests.
+
+    extra_fields: further (name, numpy_type, shape, metadata_type) entries appended to the
+    record. The base fields carry no metadata_type, which the reader does not need for them.
+    """
     fields = [
         ("SnapNum", "int32", []),
         ("Type", "int32", []),
@@ -151,6 +161,8 @@ def _write_output_schema(tmpdir):
         ("DiskScaleRadius", "float32", []),
         ("MostBoundID", "int64", []),
     ]
+    metadata_types = {name: metadata_type for name, _, _, metadata_type in extra_fields}
+    fields += [(name, dtype, shape) for name, dtype, shape, _ in extra_fields]
     # Offsets are intentionally fake (stride-8). All callers pass binary=False
     # (HDF5 mode), where dtype_from_schema ignores offset and itemsize entirely.
     schema_fields = [
@@ -164,6 +176,9 @@ def _write_output_schema(tmpdir):
         }
         for idx, (name, dtype, shape) in enumerate(fields)
     ]
+    for entry in schema_fields:
+        if entry["name"] in metadata_types:
+            entry["metadata_type"] = metadata_types[entry["name"]]
     metadata_dir = os.path.join(tmpdir, "metadata")
     os.makedirs(metadata_dir, exist_ok=True)
     with open(os.path.join(metadata_dir, "output_schema.json"), "w") as f:
@@ -300,6 +315,143 @@ class TestSageMasterFileRead(unittest.TestCase):
             self.assertAlmostEqual(volume, 62.5**3, places=2)
 
 
+#: Per-snapshot array fields of the synthetic schema (one of length 3, the shape of a vec3),
+#: and a vec3 field that has no x/y/z split in SAGE, so a dataset of its own name is read
+#: into it directly.
+ARRAY_FIELD = "History"
+ARRAY_LENGTH = 64
+SHORT_ARRAY_FIELD = "ShortHistory"
+VEC3_FIELD = "Direction"
+ARRAY_SCHEMA_FIELDS = (
+    (ARRAY_FIELD, "float32", [ARRAY_LENGTH], "float_per_snapshot"),
+    (SHORT_ARRAY_FIELD, "float64", [3], "double_per_snapshot"),
+    (VEC3_FIELD, "float32", [3], "vec3_float"),
+)
+
+
+@unittest.skipUnless(HAVE_H5PY, "h5py not installed")
+class TestSageArrayWidth(unittest.TestCase):
+    """A per-snapshot array field reads a dataset of its width and refuses any other."""
+
+    snapshot = 63
+    ngal = 4
+
+    def _read(self, tmp, array_data=None, vec3_data=None, short_data=None):
+        """Write one per-rank file holding the given datasets and read it as mimic-plot does."""
+        import sage_native_hdf5
+
+        _write_output_schema(tmp, extra_fields=ARRAY_SCHEMA_FIELDS)
+        with h5py.File(os.path.join(tmp, "model_0.hdf5"), "w") as f:
+            group = f.create_group(f"Snap_{self.snapshot}")
+            _populate_snap_group(group, n=self.ngal, snap=self.snapshot, fnr=0)
+            if array_data is not None:
+                group.create_dataset(ARRAY_FIELD, data=array_data)
+            if vec3_data is not None:
+                group.create_dataset(VEC3_FIELD, data=vec3_data)
+            if short_data is not None:
+                group.create_dataset(SHORT_ARRAY_FIELD, data=short_data)
+        return sage_native_hdf5.read_data_sage_native(
+            os.path.join(tmp, "model_z0.000"),
+            first_file=0,
+            last_file=0,
+            params=_build_params(tmp),
+        )
+
+    def _history(self, width):
+        values = np.arange(self.ngal * width, dtype=np.float32)
+        return values.reshape(self.ngal, width) + 1.0
+
+    def test_matching_width_is_read(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            history = self._history(ARRAY_LENGTH)
+            galaxies, _, metadata = self._read(tmp, array_data=history)
+            self.assertEqual(galaxies[ARRAY_FIELD].shape, (self.ngal, ARRAY_LENGTH))
+            np.testing.assert_array_equal(galaxies[ARRAY_FIELD], history)
+            # The fields around it read as they do without the array
+            np.testing.assert_allclose(galaxies.StarFormationRate, 2.0)
+            self.assertTrue(np.all(galaxies.ICS > 0.0))
+            self.assertEqual(metadata["ngals"], self.ngal)
+
+    def test_other_width_is_refused_naming_field_and_widths(self):
+        import sage_native_hdf5
+
+        for width in (ARRAY_LENGTH - 14, ARRAY_LENGTH + 1):
+            with self.subTest(width=width), tempfile.TemporaryDirectory() as tmp:
+                with self.assertRaises(sage_native_hdf5.SageNativeWidthError) as caught:
+                    self._read(tmp, array_data=self._history(width))
+                message = str(caught.exception)
+                self.assertIn(f"'{ARRAY_FIELD}'", message)
+                self.assertIn(f"width {width}", message)
+                self.assertIn(f"width {ARRAY_LENGTH}", message)
+                print(f"  ✓ width {width} refused: {message}")
+
+    def test_one_dimensional_dataset_is_refused(self):
+        import sage_native_hdf5
+
+        with tempfile.TemporaryDirectory() as tmp:
+            with self.assertRaises(sage_native_hdf5.SageNativeWidthError) as caught:
+                self._read(tmp, array_data=np.ones(self.ngal, dtype=np.float32))
+            message = str(caught.exception)
+            self.assertIn(f"'{ARRAY_FIELD}'", message)
+            self.assertIn("width 1", message)
+            self.assertIn(f"width {ARRAY_LENGTH}", message)
+
+    def test_length_three_array_is_checked(self):
+        """A length-3 array is known by its metadata_type, not its shape, and width-checked."""
+        import sage_native_hdf5
+
+        with tempfile.TemporaryDirectory() as tmp:
+            short = self._history(3).astype(np.float64)
+            galaxies, _, _ = self._read(tmp, short_data=short)
+            np.testing.assert_array_equal(galaxies[SHORT_ARRAY_FIELD], short)
+        with tempfile.TemporaryDirectory() as tmp:
+            with self.assertRaises(sage_native_hdf5.SageNativeWidthError) as caught:
+                self._read(tmp, short_data=np.ones((self.ngal, 2)))
+            message = str(caught.exception)
+            self.assertIn(f"'{SHORT_ARRAY_FIELD}'", message)
+            self.assertIn("width 2", message)
+            self.assertIn("width 3", message)
+            print(f"  ✓ length-3 array, width 2 refused: {message}")
+
+    def test_master_file_refusal_reaches_caller(self):
+        """A wrong width in a master file's Core_0/Snap_<N> passes its file handler too."""
+        import sage_native_hdf5
+
+        with tempfile.TemporaryDirectory() as tmp:
+            _write_output_schema(tmp, extra_fields=ARRAY_SCHEMA_FIELDS)
+            with h5py.File(os.path.join(tmp, "model.hdf5"), "w") as f:
+                group = f.create_group("Core_0").create_group(f"Snap_{self.snapshot}")
+                _populate_snap_group(group, n=self.ngal, snap=self.snapshot, fnr=0)
+                group.create_dataset(ARRAY_FIELD, data=self._history(ARRAY_LENGTH - 1))
+            with self.assertRaises(sage_native_hdf5.SageNativeWidthError) as caught:
+                sage_native_hdf5.read_data_sage_native(
+                    os.path.join(tmp, "model_z0.000"),
+                    first_file=0,
+                    last_file=0,
+                    params=_build_params(tmp),
+                )
+            message = str(caught.exception)
+            self.assertIn("/Core_0/", message)
+            self.assertIn(f"'{ARRAY_FIELD}'", message)
+            self.assertIn(f"width {ARRAY_LENGTH - 1}", message)
+            self.assertIn(f"width {ARRAY_LENGTH}", message)
+            print(f"  ✓ master file, width {ARRAY_LENGTH - 1} refused: {message}")
+
+    def test_refusal_is_not_a_reader_error(self):
+        """The refusal passes the per-file (OSError, KeyError, ValueError) handlers."""
+        import sage_native_hdf5
+
+        self.assertFalse(
+            issubclass(sage_native_hdf5.SageNativeWidthError, (OSError, KeyError, ValueError))
+        )
+
+    def test_misshaped_vec3_dataset_still_yields_no_data(self):
+        """A vec3 field is not width-checked: a mis-shaped dataset of its name means no data."""
+        with tempfile.TemporaryDirectory() as tmp:
+            with self.assertRaises(FileNotFoundError):
+                self._read(tmp, vec3_data=np.ones((self.ngal, 2), dtype=np.float32))
+
+
 def test_rename_vector_sfr_snapnum_and_defaults():
     """Run the per-rank field mapping and default-value test."""
     _require_h5py()
@@ -322,6 +474,56 @@ def test_master_file_with_core_subgroups():
     ).test_master_file_with_core_subgroups()
 
 
+def test_array_matching_width_is_read():
+    """Run the per-snapshot array matching-width test."""
+    _require_h5py()
+    TestSageArrayWidth("test_matching_width_is_read").test_matching_width_is_read()
+
+
+def test_array_other_width_is_refused():
+    """Run the per-snapshot array width-refusal test."""
+    _require_h5py()
+    TestSageArrayWidth(
+        "test_other_width_is_refused_naming_field_and_widths"
+    ).test_other_width_is_refused_naming_field_and_widths()
+
+
+def test_array_one_dimensional_dataset_is_refused():
+    """Run the per-snapshot array one-dimensional refusal test."""
+    _require_h5py()
+    TestSageArrayWidth(
+        "test_one_dimensional_dataset_is_refused"
+    ).test_one_dimensional_dataset_is_refused()
+
+
+def test_array_of_length_three_is_checked():
+    """Run the length-3 per-snapshot array test."""
+    _require_h5py()
+    TestSageArrayWidth("test_length_three_array_is_checked").test_length_three_array_is_checked()
+
+
+def test_array_master_file_refusal_reaches_caller():
+    """Run the master-file width-refusal test."""
+    _require_h5py()
+    TestSageArrayWidth(
+        "test_master_file_refusal_reaches_caller"
+    ).test_master_file_refusal_reaches_caller()
+
+
+def test_array_refusal_is_not_a_reader_error():
+    """Run the refusal exception-type test."""
+    _require_h5py()
+    TestSageArrayWidth("test_refusal_is_not_a_reader_error").test_refusal_is_not_a_reader_error()
+
+
+def test_misshaped_vec3_dataset_still_yields_no_data():
+    """Run the vec3 mis-shaped dataset test."""
+    _require_h5py()
+    TestSageArrayWidth(
+        "test_misshaped_vec3_dataset_still_yields_no_data"
+    ).test_misshaped_vec3_dataset_still_yields_no_data()
+
+
 def main():
     """Run this file's tests via the shared framework runner."""
     return run_test_suite(
@@ -329,6 +531,13 @@ def main():
             test_rename_vector_sfr_snapnum_and_defaults,
             test_partial_read_volume_fraction,
             test_master_file_with_core_subgroups,
+            test_array_matching_width_is_read,
+            test_array_other_width_is_refused,
+            test_array_one_dimensional_dataset_is_refused,
+            test_array_of_length_three_is_checked,
+            test_array_master_file_refusal_reaches_caller,
+            test_array_refusal_is_not_a_reader_error,
+            test_misshaped_vec3_dataset_still_yields_no_data,
         ],
         "SAGE Native HDF5 Reader (test_sage_native_hdf5.py)",
     )

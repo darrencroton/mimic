@@ -6,7 +6,9 @@
  * burst calls: the disk mass, the critical mass Mcrit, the transfer of unstable disk
  * stars and their metals into the bulge and its instability channel, the
  * instability-bulge radius update that follows (update_instability_bulge_radius,
- * sage_bulge_size_physics.h), and the unstable cold-gas fraction the gas branch hands
+ * sage_bulge_size_physics.h), the move of the transferred stars' share of the per-snapshot disk
+ * histories into the bulge histories before the transfer (move_disk_sfh_to_bulge,
+ * sage_sfr_history.h), and the unstable cold-gas fraction the gas branch hands
  * to grow_black_hole and collisional_starburst_recipe. In the package those two
  * continuations are sage26_quasar_mode and sage26_starburst_feedback, which read the
  * fraction through the UnstableDiskGasFraction transport property.
@@ -14,7 +16,7 @@
  * @note Used by sage26_disk_instability (every substep) and by the minor-merger
  *       instability recheck in sage_starburst_physics.h.
  *
- * Ported from SAGE26 (MIT; Copyright (c) 2019-2026 Semi-Analytic Galaxy Evolution (SAGE)); see
+ * Physics from SAGE26 (MIT; Copyright (c) 2019-2026 Semi-Analytic Galaxy Evolution (SAGE)); see
  * models/sage26/LICENSE-SAGE26.
  */
 
@@ -28,6 +30,7 @@
 #include "types.h"
 #include "shared/metallicity.h"
 #include "shared/sage_bulge_size_physics.h"
+#include "shared/sage_sfr_history.h"
 
 /**
  * @brief The locals of SAGE26's check_disk_instability, reported for tests
@@ -47,11 +50,12 @@ struct MimicSageInstabilityLocals {
 /**
  * @brief SAGE26's check_disk_instability up to its black-hole and burst calls
  *
- * Transfers the unstable disk stars and their metals into BulgeMass, MetalsBulgeMass
- * and InstabilityBulgeMass exactly as SAGE26 does, with no cap on the transferred mass
- * and no clamp of the bulge to the stellar totals, then updates the instability-bulge
- * radius from the disk radius saved before the transfer (a no-op in BulgeSizeOn 0), and
- * returns the unstable cold-gas fraction where SAGE26's gas branch is taken.
+ * Moves the fraction unstable_stars / (StellarMass - BulgeMass) of every per-snapshot disk
+ * history bin into the bulge bins, then transfers the unstable disk stars and their metals into
+ * BulgeMass, MetalsBulgeMass and InstabilityBulgeMass exactly as SAGE26 does, with no cap on the
+ * transferred mass and no clamp of the bulge to the stellar totals, then updates the
+ * instability-bulge radius from the disk radius saved before the transfer (a no-op in
+ * BulgeSizeOn 0), and returns the unstable cold-gas fraction where SAGE26's gas branch is taken.
  *
  * @param halo                     Halo holding the galaxy (its own Vmax is read)
  * @param ctx                      Module context with the gravitational constant G
@@ -118,11 +122,18 @@ static inline double mimic_sage_check_disk_instability_with_sizes(
         locals->metallicity = metallicity;
       }
 
-      /* SAGE parity: no cap on the transfer and no clamp of the bulge to the stellar
-       * totals, so BulgeMass can end one float rounding above StellarMass, as in SAGE26;
-       * the metals update is one fma, as SAGE26 evaluates it */
+      /* SAGE parity: the moved stars take their share of the disk histories, unstable_stars over
+       * the float disk mass before BulgeMass grows */
+      const double disk_stars = gal->StellarMass - gal->BulgeMass;
+      if (disk_stars > 0.0) {
+        mimic_sage_move_disk_histories_to_bulge(gal, unstable_stars / disk_stars);
+      }
+
+      /* SAGE parity: no cap on the transfer and no clamp of the bulge, so BulgeMass can end one
+       * float rounding above StellarMass */
       gal->BulgeMass += unstable_stars;
       gal->InstabilityBulgeMass += unstable_stars;
+      /* SAGE parity: the bulge-metal update is one multiply-add, as SAGE26's build computes it */
       gal->MetalsBulgeMass = (float)fma(metallicity, unstable_stars, (double)gal->MetalsBulgeMass);
 
       /* The instability-bulge radius follows the three stores; with BulgeSizeOn 0 it

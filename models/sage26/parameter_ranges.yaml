@@ -9,8 +9,8 @@
 # searched (true to vary it; false to hold it at the run file's value) and reason.
 #
 # Second-package check: this file exists so the bench's chain can run on a second package with a
-# small design; no range here is claimed as a calibration choice, and no result is quoted. The
-# rules that made it:
+# small design; no range here is claimed as a calibration choice, and no result is quoted. Its
+# entries follow these rules:
 #
 # * Every continuous parameter whose domain in README.md's parameter table is an interval has an
 #   entry. A setting whose domain is a single value (H2RadialRMaxFactor, 5.0; H2RadialNBins, 25)
@@ -35,6 +35,28 @@ parameters:
     reason: >-
       sage16 holds it (a property of the cosmology, not of the galaxy physics); held at
       the run file's value
+
+  # README domain: finite, above -1 and above Reionization_zr (7.0). The lower end, the run file's
+  # Reionization_zr, is the order constraint's bound at that value, which the module refuses at
+  # equality; the open upper end is cut to 80.0, one decade above 8.0. Held, so the bench never
+  # samples it.
+  - name: Reionization_z0
+    description: Redshift at which the reionization filtering mass peaks
+    range: [7.0, 80.0]
+    scale: log
+    searched: false
+    reason: "second-package check: no range is claimed"
+
+  # README domain: finite, above -1 and below Reionization_z0 (8.0). The upper end, the run file's
+  # Reionization_z0, is the order constraint's bound at that value, which the module refuses at
+  # equality; the open lower end is cut to 0.7, one decade below 7.0. Held, so the bench never
+  # samples it.
+  - name: Reionization_zr
+    description: Redshift at which reionization completes
+    range: [0.7, 8.0]
+    scale: log
+    searched: false
+    reason: "second-package check: no range is claimed"
 
   # README domain: positive and finite. Cut to one decade either side of 6.0e11 Msun.
   - name: MShockMsun
@@ -66,6 +88,22 @@ parameters:
     scale: log
     searched: true
     reason: "sage16's range and scale (second-package check: no range is claimed)"
+
+  # README domain: positive and finite. Cut to one decade either side of 1.0e51 erg.
+  - name: EnergySN
+    description: Energy released per supernova, in erg
+    range: [1.0e50, 1.0e52]
+    scale: log
+    searched: false
+    reason: "second-package check: no range is claimed"
+
+  # README domain: positive and finite. Cut to one decade either side of 5.0e-3.
+  - name: EtaSN
+    description: Supernovae per solar mass of stars formed
+    range: [5.0e-4, 5.0e-2]
+    scale: log
+    searched: false
+    reason: "second-package check: no range is claimed"
 
   - name: FeedbackReheatingEpsilon
     description: Supernova reheating efficiency

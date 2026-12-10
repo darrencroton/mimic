@@ -5,16 +5,17 @@
  * Implements SAGE26's do_AGN_heating and its private agn_accretion_compute as cooling_recipe_hot
  * calls them with CGMrecipeOn 0. It reads the post-cap cooling mass and SAGE26's x and rcool
  * locals that sage26_calculate_cooling_budget carries (CoolingGas, CoolingX, Rcool), suppresses
- * the mass by the earlier heating radius, grows the black hole from the hot gas, ratchets Rheat,
+ * the mass by the earlier heating radius, grows the black hole from the hot gas (booking the
+ * accretion in RadioModeBHaccretionMass and RadioModeBHaccretionMassUncapped), ratchets Rheat,
  * accumulates Heating undivided, and writes the suppressed mass back into CoolingGas for
  * sage26_apply_cooling.
  *
  * The arithmetic is shared/sage_cooling_physics.h's mimic_sage_do_agn_heating_hot and
  * mimic_sage_agn_accretion_compute, called with CGMrecipeOn 0. With CGMrecipeOn 1 SAGE26's
- * do_AGN_heating adds the 0.99 * rcool saturation and the cap of Rheat to Rvir, which apply
- * there: sage26_regime_aware_cooling calls those helpers with CGMrecipeOn 1 inside SAGE26's
- * regime-aware cooling, and this module then writes nothing, as sage26_calculate_cooling_budget
- * carries CoolingGas 0 and the gate below returns.
+ * do_AGN_heating adds the 0.99 * rcool saturation, which applies there:
+ * sage26_regime_aware_cooling calls those helpers with CGMrecipeOn 1 inside SAGE26's regime-aware
+ * cooling, and this module then writes nothing, as sage26_calculate_cooling_budget carries
+ * CoolingGas 0 and the gate below returns.
  *
  * AGNrecipe 2 selects SAGE26's Bondi-Hoyle accretion and 0 turns the radio mode off. SAGE26's
  * empirical (1) and cold-cloud (3) rates are not supported; they are refused at initialisation
@@ -22,7 +23,7 @@
  *
  * Reference: Croton et al. (2006, 2016)
  *
- * Ported from SAGE26 (MIT; Copyright (c) 2019-2026 Semi-Analytic Galaxy Evolution (SAGE)); see
+ * Physics from SAGE26 (MIT; Copyright (c) 2019-2026 Semi-Analytic Galaxy Evolution (SAGE)); see
  * models/sage26/LICENSE-SAGE26.
  */
 
@@ -109,9 +110,8 @@ int sage26_radio_mode_heating_process(struct ModuleContext *ctx, struct Halo *ha
 
   struct Halo *halo = &halos[0];
 
-  // SAGE parity: radio-mode heating suppresses a galaxy's own cooling with its
-  // own black hole for every non-merged galaxy, Type 2 orphans included: SAGE26
-  // calls do_AGN_heating from cooling_recipe_hot for every galaxy it cools.
+  // SAGE parity: radio-mode heating suppresses each non-merged galaxy's own cooling with its own
+  // black hole, Type 2 orphans included
   if (halo->galaxy == NULL) {
     return 0;
   }
@@ -122,7 +122,7 @@ int sage26_radio_mode_heating_process(struct ModuleContext *ctx, struct Halo *ha
   // post-cap cooling mass; otherwise every
   // field, the carried mass included, is left as it is. With CGMrecipeOn 1 the budget
   // carries CoolingGas 0, so this module writes nothing (sage26_regime_aware_cooling runs
-  // the hot and CGM AGN calls itself).
+  // the hot recipe's AGN call itself).
   if (!(AGN_RECIPE_ON > 0 && galaxy->CoolingGas > 0.0)) {
     return 0;
   }
@@ -140,9 +140,8 @@ int sage26_radio_mode_heating_process(struct ModuleContext *ctx, struct Halo *ha
   }
 
   // The suppressed mass replaces the post-cap mass for sage26_apply_cooling
-  // (SAGE26's do_AGN_heating with CGMrecipeOn 0: no 0.99 * rcool saturation and no cap of
-  // Rheat to Rvir; with CGMrecipeOn 1 both apply, in sage26_regime_aware_cooling's call of
-  // the same helper)
+  // (SAGE26's do_AGN_heating with CGMrecipeOn 0: no 0.99 * rcool saturation; with CGMrecipeOn 1
+  // it applies, in sage26_regime_aware_cooling's call of the same helper)
   galaxy->CoolingGas = mimic_sage_do_agn_heating_hot(
       halo, ctx->params, AGN_RECIPE_ON, RADIO_MODE_EFFICIENCY, 0, dt_obj, galaxy->CoolingGas,
       galaxy->CoolingX, galaxy->Rcool, NULL);

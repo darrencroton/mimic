@@ -12,7 +12,7 @@
  *
  * Reference: Gnedin (2000), Kravtsov et al. (2004), Croton et al. (2006, 2016)
  *
- * Ported from SAGE26 (MIT; Copyright (c) 2019-2026 Semi-Analytic Galaxy Evolution (SAGE)); see
+ * Physics from SAGE26 (MIT; Copyright (c) 2019-2026 Semi-Analytic Galaxy Evolution (SAGE)); see
  * models/sage26/LICENSE-SAGE26.
  */
 
@@ -58,13 +58,8 @@ int sage26_satellite_stripping_init(void) {
 }
 
 int sage26_satellite_stripping_process(struct ModuleContext *ctx, struct Halo *halos, int ngal) {
-  // SAGE parity: stripping runs process_by_galaxy so it interleaves with
-  // cooling in the galaxy-major loop, exactly as SAGE26 strips a Type 1
-  // satellite just before that satellite cools.
-  // Because the FOF central is normally processed earlier in the galaxy loop,
-  // it has already cooled before satellites strip, so stripped gas reaches the
-  // central's selected reservoir (its hot gas, or its CGM with CGMrecipeOn 1 and
-  // the central's Regime 0) and cools on the next substep (not the current one).
+  // SAGE parity: stripping runs by galaxy, so a Type 1 is stripped just before it cools, as in
+  // SAGE26's galaxy loop
   if (ngal != 1) {
     ERROR_LOG("process_by_galaxy expects ngal=1, got %d", ngal);
     return -1;
@@ -92,10 +87,8 @@ int sage26_satellite_stripping_process(struct ModuleContext *ctx, struct Halo *h
   const double halo_baryon_frac =
       (sat_gal->HaloBaryonFraction == -1.0) ? GLOBAL_BARYON_FRAC : sat_gal->HaloBaryonFraction;
 
-  /* SAGE parity: SAGE26's baryon sum is float arithmetic, its CGM term included,
-   * rounded once to double on assignment. CGMgas is zero
-   * for satellites when the CGM recipe is off; with it on, a satellite keeps its CGM
-   * (sage26_prepare_infall_budget), so the term counts. */
+  /* SAGE parity: the baryon sum is float arithmetic, its CGM term included, rounded once to
+   * double */
   const double satBaryons = sat_gal->StellarMass + sat_gal->ColdGas + sat_gal->HotGas +
                             sat_gal->CGMgas + sat_gal->EjectedGas + sat_gal->BlackHoleMass +
                             sat_gal->ICS;
@@ -103,19 +96,13 @@ int sage26_satellite_stripping_process(struct ModuleContext *ctx, struct Halo *h
   // SAGE parity: Mvir is read as the float SAGE26 holds
   const float sat_Mvir = (float)halo->Mvir;
 
-  /* SAGE parity: divides the recomputed excess by num_substeps every substep,
-   * not a fixed budget partitioned once like sage26_apply_infall. The fraction
-   * stripped over one interval is therefore 1-(1-1/N)^N: 100% at N=1, converging
-   * to ~63% (1-1/e) as N grows. SAGE26's own comment says the per-snapshot
-   * fraction does not depend on N; this recurrence is what its code implements. */
+  /* SAGE parity: the recomputed excess is divided by the substep count every substep, so one
+   * interval strips 1-(1-1/N)^N */
   double strippedGas = -1.0 * (halo_baryon_frac * sat_Mvir - satBaryons) / ctx->num_substeps;
 
   if (strippedGas > 0.0) {
-    /* SAGE parity: the source pair is the one the satellite's
-     * own regime uses and the destination pair the one the FoF central's regime uses, chosen
-     * independently, so a satellite whose regime changed is stripped from the reservoir its
-     * regime names even if its gas is held in the other (classification moves no gas). With
-     * CGMrecipeOn 0 both are the hot pair. */
+    /* SAGE parity: the source pair follows the satellite's regime and the destination pair the
+     * central's, chosen independently */
     const int take_from_cgm =
         (CGM_RECIPE_ON == MIMIC_SAGE_CGM_RECIPE_ON && sat_gal->Regime == MIMIC_SAGE_REGIME_CGM);
     const int give_to_cgm =
@@ -138,11 +125,8 @@ int sage26_satellite_stripping_process(struct ModuleContext *ctx, struct Halo *h
     *sat_gas -= strippedGas;
     *sat_metals -= strippedGasMetals;
 
-    /* SAGE parity: asymmetric metal transfer, on whichever pairs are selected. The satellite
-     * is debited the unclamped-gas metals capped at its own metals, but the central is
-     * credited the clamped gas times the original metallicity. When the gas clamp engages
-     * with metals above gas (Z capped at 1), the two differ and metals are not conserved.
-     * This is SAGE26's quirk, kept. */
+    /* SAGE parity: asymmetric metal transfer: the debit is capped at the satellite's metals, the
+     * credit is the clamped gas times the original metallicity */
     if (give_to_cgm) {
       cen_gal->CGMgas += strippedGas;
       cen_gal->MetalsCGMgas += strippedGas * metallicity;

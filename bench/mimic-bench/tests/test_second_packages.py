@@ -76,10 +76,23 @@ SAGE26_SWITCHES = (
     "FIREmodeOn",
     "AGNrecipe",
     "BulgeSizeOn",
+    "ReionizationOn",
+    "SupernovaRecipeOn",
+    "DiskInstabilityOn",
+    "DarkSAGEMode",
+    "DustySAGEMode",
 )
 """The sage26 flags and choices, and its single-valued settings (``models/sage26/README.md``)."""
 
-SAGE26_NEW = ("MShockMsun", "EnhancedSFEfficiency", "MergerTimeFactor")
+SAGE26_NEW = (
+    "Reionization_z0",
+    "Reionization_zr",
+    "MShockMsun",
+    "EnhancedSFEfficiency",
+    "EnergySN",
+    "EtaSN",
+    "MergerTimeFactor",
+)
 """The continuous sage26 parameters sage16 does not have."""
 
 NO_RANGE_CLAIMED = "second-package check: no range is claimed"
@@ -128,11 +141,11 @@ class TestSage26Ranges(unittest.TestCase):
         cls.sage26 = read_parameter_ranges(REPO_ROOT / "models/sage26", SAGE26_TEMPLATE)
 
     def test_every_continuous_interval_parameter_and_nothing_else(self):
-        """28 template parameters: 17 ranged (each a number), 11 switches or single values."""
+        """37 template parameters: 21 ranged (each a number), 16 switches or single values."""
         parameters = template_parameters(SAGE26_TEMPLATE)
         ranged = [record.name for record in self.sage26]
-        self.assertEqual(len(parameters), 28)
-        self.assertEqual(len(ranged), 17)
+        self.assertEqual(len(parameters), 37)
+        self.assertEqual(len(ranged), 21)
         self.assertEqual(sorted(ranged + list(SAGE26_SWITCHES)), sorted(parameters))
         self.assertEqual(ranged, [name for name in parameters if name in ranged])  # file order
 
@@ -165,7 +178,11 @@ class TestSage26Ranges(unittest.TestCase):
         new = {record.name: record for record in self.sage26 if record.name not in self.sage16}
         self.assertEqual(sorted(new), sorted(SAGE26_NEW))
         expected = {
+            "Reionization_z0": ((7.0, 80.0), "log"),  # above Reionization_zr: lower end its value
+            "Reionization_zr": ((0.7, 8.0), "log"),  # below Reionization_z0: upper end its value
             "MShockMsun": ((6.0e10, 6.0e12), "log"),  # positive and finite: cut one decade
+            "EnergySN": ((1.0e50, 1.0e52), "log"),  # positive and finite: cut one decade
+            "EtaSN": ((5.0e-4, 5.0e-2), "log"),  # positive and finite: cut one decade
             "EnhancedSFEfficiency": ((0.0, 1.0), "linear"),  # [0, 1]
             "MergerTimeFactor": ((0.2, 1000.0), "log"),  # (0, 1000]: lower end cut
         }
@@ -207,7 +224,7 @@ class TestSage26Spec(unittest.TestCase):
         self.assertEqual(spec.extensions, ())
 
     def test_parameters_and_switches(self):
-        """13 searched, the four held by the ranges, every switch at the template's value."""
+        """13 searched, the eight held by the ranges, every switch at the template's value."""
         spec = self.spec
         template = template_parameters(SAGE26_TEMPLATE)
         self.assertEqual(
@@ -216,7 +233,16 @@ class TestSage26Spec(unittest.TestCase):
         )
         self.assertEqual(
             [p.name for p in spec.parameters.held],
-            ["GlobalBaryonFraction", "MShockMsun", "EnhancedSFEfficiency", "MergerTimeFactor"],
+            [
+                "GlobalBaryonFraction",
+                "Reionization_z0",
+                "Reionization_zr",
+                "MShockMsun",
+                "EnhancedSFEfficiency",
+                "EnergySN",
+                "EtaSN",
+                "MergerTimeFactor",
+            ],
         )
         self.assertEqual(tuple(switch.name for switch in spec.switches), SAGE26_SWITCHES)
         for switch in spec.switches:

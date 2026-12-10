@@ -4,8 +4,8 @@
  *
  * SAGE26 writes the same disk yield twice: at the end of starformation_and_feedback(), after the
  * disk instability, with the stars compute_sn_feedback renormalised, and at the end of the
- * feedback-free-burst path starformation_ffb(), with the stars compute_sn_feedback_ffb
- * renormalised:
+ * feedback-free-burst path starformation_ffb(), with the stars it committed (those
+ * compute_sn_feedback_ffb capped at the cold gas):
  *
  *   if ColdGas > 1.0e-8:
  *     FracZleaveDiskVal = FracZleaveDisk * exp(-1.0 * Mvir_central / KD11_METAL_HALO_MASS)
@@ -20,7 +20,7 @@
  * call this one implementation. The burst's yield, which also tests the merger ratio, is in
  * shared/sage_starburst_physics.h.
  *
- * Ported from SAGE26 (MIT; Copyright (c) 2019-2026 Semi-Analytic Galaxy Evolution (SAGE)); see
+ * Physics from SAGE26 (MIT; Copyright (c) 2019-2026 Semi-Analytic Galaxy Evolution (SAGE)); see
  * models/sage26/LICENSE-SAGE26.
  */
 

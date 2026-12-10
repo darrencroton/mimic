@@ -3,7 +3,7 @@ module:
   description: >-
     Calculates SAGE26's supernova reheated and ejected gas masses from NewStellarMass with
     renormalization and ejection against the forming galaxy's own Vvir, fixed-epsilon
-    (FIREmodeOn 0) or with the FIRE scaling from its stored snapshot's redshift, the capped
+    (FIREmodeOn 0) or with the FIRE scaling from the redshift of the snapshot being evolved to, the capped
     loading recorded in MassLoading and the energy-based ejection (FIREmodeOn 1); stores results
     in SupernovaReheatedMass and SupernovaEjectedMass
 
@@ -13,7 +13,8 @@ module:
     properties:
       - FFBRegime       # read: 1 returns at once, writing nothing (SAGE26's FFB dispatch)
       - HaloNr          # read: error log only
-      - SnapNum
+      - SnapNum         # read: the boundary state's check only; the FIRE redshift is the context's snapshot
+      - dT              # read (FIREmodeOn 1): the boundary state's check only
       - Type            # read: debug log only
       - Vvir
       - ColdGas
@@ -22,9 +23,13 @@ module:
       - SupernovaEjectedMass
       - MassLoading
     parameters:
+      - SupernovaRecipeOn  # required: 1 (0 is not supported: bursts keep their feedback without this module)
+      - KarpovModeOn       # optional: absent means 0, the only supported value
+      - EnergySN        # required: finite, > 0
+      - EtaSN           # required: finite, > 0
       - FeedbackReheatingEpsilon
       - FeedbackEjectionEfficiency
-      - FIREmodeOn
+      - FIREmodeOn      # required: 0 or 1
 
   tests:
     unit: _tests/test_unit_sage26_calculate_supernova_feedback.c

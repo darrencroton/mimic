@@ -3,9 +3,11 @@ module:
   description: >-
     SAGE26's per-substep merger and disruption pass (clock, gates, targets with the one-hop
     redirect, event time) with its two transactions: deal_with_galaxy_merger (ratio, pre-transfer
-    morphology, add_galaxies_together, the merger event to the black-hole and burst consumers, the
-    major-merger bulge, with BulgeSizeOn 3 the bulge-radius synchronisation, remnant radius and
-    its major/minor assignment, and the timestamps) and disrupt_satellite_to_ICS
+    morphology, with BulgeSizeOn 3 the remnant radius from the two progenitors, add_galaxies_together
+    with its hydrogen clamp and regime-aware hot-gas routing, the merger event to the black-hole and
+    burst consumers, the major-merger bulge, with BulgeSizeOn 3 the bulge-radius synchronisation
+    and the remnant radius's major/minor assignment, and the timestamps) and
+    disrupt_satellite_to_ICS
 
   supported_processing_modes: [process_full_halo]
 
@@ -35,9 +37,12 @@ module:
       - ICS_sum_mt
       - CGMgas
       - MetalsCGMgas
-      - Regime          # read (CGMrecipeOn 1): the disruption target's selects its pair
+      - H2gas           # the satellite's added to the target's, then clamped (SFprescription 1)
+      - H1gas
+      - Regime          # read (CGMrecipeOn 1): the disruption or merger target's selects its pair
       - MergTime
       - MergerDiskDominated
+      - MergerEventTime # written on the target before each merger event
       - MetalsBulgeMass
       - MetalsColdGas
       - MetalsEjectedGas
@@ -107,11 +112,16 @@ module:
       - SfrBulgeColdGasMetalsBin7
       - SfrBulgeColdGasMetalsBin8
       - SfrBulgeColdGasMetalsBin9
+      - SFHMassDisk     # read: the satellite's, into the target's bulge; a major merger moves it
+      - SFHMassBulge    # written: the satellite's two histories added; a major merger's move
+      - MHMetalsDisk    # read and moved, as SFHMassDisk
+      - MHMetalsBulge   # written, as SFHMassBulge
     parameters:
       - ThresholdMajorMerger
       - ThresholdSatDisruption
-      - BulgeSizeOn
+      - BulgeSizeOn     # required: 0 or 3
       - CGMrecipeOn     # required: 0 or 1
+      - SFprescription  # required: 0 or 1, the merger's hydrogen clamp
 
   events:
     emits:
@@ -119,7 +129,7 @@ module:
         description: >-
           Emitted after add_galaxies_together, for every merger (a ratio of 0 included); payload:
           value0=SAGE26's baryonic mass ratio, value1=the satellite's substep dt; the target carries
-          its pre-transfer morphology in MergerDiskDominated
+          its pre-transfer morphology in MergerDiskDominated and the event time in MergerEventTime
 
   tests:
     unit:

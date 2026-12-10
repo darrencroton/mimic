@@ -7,7 +7,8 @@
 # committed galaxy-physics baseline can catch drift in sage26 output.
 #
 # Used by: models/sage26/modules/_tests/test_scientific_sage26_physics_baseline.py
-# That test asserts that this file's SubSteps and modules block (every phase,
+# That test asserts that this file's timestep keys (SubSteps, TimestepScheme,
+# MinDynamicSubsteps and MaxDynamicSubsteps) and modules block (every phase,
 # module, processing mode, parameter and value, in order) equal the package's
 # vertical run file, models/sage26/input/sage26_mini-millennium.yaml. Only the
 # simulation and output sections and the comments may differ, so a deliberate
@@ -37,6 +38,9 @@ output:
   snapshot_list: [63, 16]             # z=0, and snapshot 16 (z=7.27), the one among five of the package run file's eight output snapshots (16, 18, 20, 23 and 27) holding the most FFBRegime 1 rows on these trees
 
 SubSteps: 10
+TimestepScheme: dynamic  # SAGE26 v1.0.1's adaptive substep rule as Mimic's dynamic scheme: each
+MinDynamicSubsteps: 10   # FoF group runs N = min(Max, max(Min, ceil(SubSteps dT / t_dyn))), so
+MaxDynamicSubsteps: 30   # the package runs SAGE26's rule rather than a fixed SubSteps per interval
 
 modules:
 
@@ -121,10 +125,13 @@ modules:
 
   parameters:
     # Reionisation
+    ReionizationOn: 1                   # Reionization (1 only; to switch it off, remove sage26_reionization with ReionizationOn, Reionization_z0 and Reionization_zr)
     GlobalBaryonFraction: 0.17          # Cosmic baryon fraction (Planck 2018)
+    Reionization_z0: 8.0                # Redshift at which the filtering mass peaks
+    Reionization_zr: 7.0                # Redshift at which reionization completes
 
     # CGM regime
-    CGMrecipeOn: 1                      # CGM regime recipe: 1 = the classifier with the package's keyed draw, regime-aware routing and regime-aware cooling; 0 = off, Regime keeps its creation value -1 and cooling takes the classic hot path; required
+    CGMrecipeOn: 1                      # CGM regime recipe: 1 = the classifier against each galaxy's own RegimeDraw, regime-aware routing and regime-aware cooling; 0 = off, Regime keeps its creation value -1 and cooling takes the classic hot path; required
     MShockMsun: 6.0e11                  # Dekel & Birnboim (2006) shock mass in physical Msun (SAGE26 default); used only with CGMrecipeOn 1, but always required and validated (positive, finite)
 
     # Feedback-free bursts
@@ -132,7 +139,7 @@ modules:
     EnhancedSFEfficiency: 0.2           # FFB star-formation efficiency epsilon_FFB of SAGE26's starformation_ffb (SAGE26 default); read only with EnhancedStarFormationOn 1, but always required and validated (finite, within [0, 1])
 
     # Halo concentration
-    ConcentrationOn: 3                  # NFW halo concentration: 0 = off, Concentration keeps its creation value 0; 3 = the Vmax/Vvir inversion, infall-frozen for a former satellite; 1 and 2 not supported; required
+    ConcentrationOn: 3                  # NFW halo concentration: 0 = off, Concentration keeps its creation value 0; 3 = the Vmax/Vvir inversion, infall-frozen for a former satellite; 1, 2 and 4 not supported; required
 
     # Star Formation
     SfrEfficiency: 0.05                 # Star formation efficiency
@@ -144,6 +151,9 @@ modules:
     StarburstColdGasOn: 1               # Starburst fuel: 1 = the cold gas (SAGE26 default); 0, the H2 fuel, not supported
 
     # Supernova Feedback
+    EnergySN: 1.0e51                    # Energy per supernova [erg]
+    EtaSN: 5.0e-3                       # Supernovae per solar mass of stars formed
+    SupernovaRecipeOn: 1                # Supernova feedback (1 only; 0 is not supported)
     FeedbackReheatingEpsilon: 2.9       # Reheating efficiency
     FeedbackEjectionEfficiency: 0.3     # Ejection efficiency
     FIREmodeOn: 1                       # SN feedback of the disk path and every burst: 1 = FIRE scaling, capped loading and energy-based ejection, the package default; 0 = fixed-epsilon Croton et al. 2016; required
@@ -171,3 +181,8 @@ modules:
 
     # Bulge Sizes
     BulgeSizeOn: 3                      # Bulge-size mode: 3 = Tonini merger and instability bulges (SAGE26 default); 0 = none, the radii zeroed; 1 and 2 not supported
+
+    # Disk instability, radially resolved discs and dust
+    DiskInstabilityOn: 1                # Disk instability (1 only; to switch it off, remove sage26_disk_instability and its key)
+    DarkSAGEMode: 0                     # Radially resolved discs (0 only)
+    DustySAGEMode: 0                    # Dust (0 only)

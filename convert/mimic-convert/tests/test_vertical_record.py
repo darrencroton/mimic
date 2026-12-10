@@ -3,7 +3,8 @@
 Oracles: the compiled ``struct RawHalo`` layouts typed here literally -- the Shin-Uchuu record,
 88 bytes with ``MostBoundID`` at 72, ``SnapNum`` at 80 and four bytes of trailing padding, and
 the mini-Millennium record, 104 bytes with no padding -- and the C alignment rules for every type
-the property generator knows; the generator's own type table for the set of accepted types.
+the property generator knows but its per-snapshot arrays; the generator's own type table for the
+set of accepted types.
 """
 
 import json
@@ -85,10 +86,16 @@ class RecordLayoutTests(RecordTestCase):
         self.assertEqual(offsets(dtype)["MostBoundID"], 80)
         self.assertEqual(offsets(dtype)["SubHalfMass"], 100)
 
-    def test_every_generator_type_takes_its_c_size_and_alignment(self):
+    def test_every_generator_scalar_and_vector_type_takes_its_c_size_and_alignment(self):
         import generate_properties
 
-        self.assertEqual(set(RECORD_TYPES), set(generate_properties.TYPE_MAP))
+        # The per-snapshot array types are excluded: a converter record has no array column.
+        generator_types = {
+            name
+            for name, info in generate_properties.TYPE_MAP.items()
+            if not info.get("per_snapshot")
+        }
+        self.assertEqual(set(RECORD_TYPES), generator_types)
         entries = [
             {"name": "a", "type": "int"},
             {"name": "b", "type": "double"},

@@ -31,7 +31,7 @@
  *       merger transaction's synchronisation and remnant assignment
  *       (sage26_resolve_mergers_and_disruption).
  *
- * Ported from SAGE26 (MIT; Copyright (c) 2019-2026 Semi-Analytic Galaxy Evolution (SAGE)); see
+ * Physics from SAGE26 (MIT; Copyright (c) 2019-2026 Semi-Analytic Galaxy Evolution (SAGE)); see
  * models/sage26/LICENSE-SAGE26.
  */
 
@@ -230,8 +230,7 @@ static inline double mimic_sage_get_bulge_radius(struct GalaxyData *gal,
   }
 
   /* SAGE parity: a positive merger mass with a non-positive radius takes the Shen et al. 2003
-   * eq. 33 fallback, read after the zeroing above; it stays a double local for the average.
-   * The fma reproduces SAGE26's build */
+   * eq. 33 fallback, read after the zeroing */
   double R_merger = gal->MergerBulgeRadius;
   const int merger_fallback = M_merger > 0.0 && R_merger <= 0.0;
   if (merger_fallback) {
@@ -246,9 +245,8 @@ static inline double mimic_sage_get_bulge_radius(struct GalaxyData *gal,
     }
   }
 
-  /* SAGE parity: a positive instability mass with a non-positive radius takes 0.2 times the
-   * DiskScaleRadius when that is positive, else the same Shen fallback with the instability mass;
-   * the result stays a double local for the average */
+  /* SAGE parity: a positive instability mass with a non-positive radius takes 0.2 DiskScaleRadius
+   * when positive, else the Shen fallback */
   double R_instability = gal->InstabilityBulgeRadius;
   int instability_fallback = 0;
   if (M_instability > 0.0 && R_instability <= 0.0) {

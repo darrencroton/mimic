@@ -1,4 +1,4 @@
-# SAGE Shared Physics Utilities Test Registry
+# SAGE26 Shared Physics Utilities Test Registry
 #
 # This file enables automatic test discovery for shared physics utilities.
 # Shared utilities are header-only functions used by multiple physics modules.
@@ -21,8 +21,8 @@
 
 module:
   name: shared
-  display_name: "SAGE Shared Physics Utilities"
-  description: "Collection of SAGE-local physics utilities used by multiple SAGE modules"
+  display_name: "SAGE26 Shared Physics Utilities"
+  description: "Collection of SAGE26-local physics utilities used by multiple SAGE26 modules"
 
   # Mark as utility collection (not a runtime physics module)
   is_utility: true
@@ -33,11 +33,12 @@ module:
       - _tests/test_unit_metallicity.c
       - _tests/test_unit_sage_sfr_history.c
       - _tests/test_unit_sage_merger_clock.c
-      - _tests/test_unit_sage_keyed_draw.c
+      - _tests/test_unit_sage_regime_draws.c
       - _tests/test_unit_sage_cgm_routing.c
       - _tests/test_unit_sage_halo_concentration.c
       - _tests/test_unit_sage_ffb_regime.c
       - _tests/test_unit_sage_ffb_shared_helpers.c
+      - _tests/test_unit_sage_sn_codes.c
       - _tests/test_unit_sage_cooling_physics.c
       - _tests/test_unit_sage_bulge_size_physics.c
       - _tests/test_unit_time_parity.c

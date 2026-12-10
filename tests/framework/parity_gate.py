@@ -40,7 +40,13 @@ Stages, in order (one MIMIC_RESULT marker each):
    at HEAD, built with ``make generate`` then ``make``. The ambient tier build
    is never touched.
 5. One stage per (model, scheme) leg, e.g. ``stage_halos_only_fixed``. Each leg
-   runs both sides from the worktrees' own run files, asserts that both runs
+   runs both sides from the worktrees' own run files (or their range or dataset
+   variants), taken through ``fixed_variant()`` for a fixed leg and
+   ``dynamic_variant()`` for a dynamic leg: a file declaring no ``TimestepScheme``
+   runs as it is in the fixed leg and with one line ``TimestepScheme: dynamic``
+   added after ``SubSteps:`` in the dynamic leg; a file declaring one scheme runs
+   as it is in that scheme's leg and with that one line set to the other scheme in
+   the other leg, every other line unchanged. It asserts that both runs
    recorded ``RunProperties/TimestepScheme`` equal to the leg's scheme and the
    pinned source file range, checks the structural preflight equalities, runs
    the horizontal worktree's copy of ``scripts/compare_cross_format_identity.py``
@@ -168,10 +174,17 @@ FOREST_ID_BLOCK_ROWS = 1 << 20
 COMPARATOR_RELATIVE = Path("scripts") / "compare_cross_format_identity.py"
 COMPARATOR_SCRIPT = REPO_ROOT / COMPARATOR_RELATIVE
 
-#: The run-file key the dynamic legs add. Mimic's parameter reader takes the
-#: first matching key, so a run file already carrying it would make a "dynamic"
-#: leg silently run whatever that first value says.
+#: The run-file key that names a leg's timestep scheme. Mimic's parameter reader
+#: takes the first matching key, so a leg never adds a second one: a run file
+#: declaring no scheme runs as it is in the fixed leg and with this key added
+#: (``dynamic_variant``) in the dynamic leg; a run file declaring one scheme runs
+#: as it is in that scheme's leg and with its one line set to the other scheme
+#: (``fixed_variant``, ``dynamic_variant``) in the other leg.
 TIMESTEP_SCHEME_KEY = "TimestepScheme"
+
+#: The values Mimic's reader accepts for TIMESTEP_SCHEME_KEY, compared
+#: case-insensitively (``strcasecmp`` in ``src/core/read_parameter_file.c``).
+TIMESTEP_SCHEMES = ("fixed", "dynamic")
 
 SNAP_GROUP_RE = re.compile(r"^Snap(\d+)$")
 FILE_GROUP_RE = re.compile(r"^File(\d+)$")
@@ -411,22 +424,148 @@ def range_override_variant(run_file: Path, scratch: Path, file_range: tuple[int,
     return variant
 
 
-def dynamic_variant(run_file: Path, scratch: Path) -> Path:
-    """Write ``run_file`` with ``TimestepScheme: dynamic`` added after SubSteps.
+def declared_timestep_scheme(run_file: Path) -> tuple[str, int] | None:
+    """The scheme ``run_file`` declares and the index of its line, or None if it declares none.
 
-    Verified to be the given file plus exactly that one line, so the two runs of
-    a leg are otherwise byte-identical. The file must carry no TimestepScheme
-    key of its own: the parameter reader takes the first matching key, so an
-    existing one would silently decide the dynamic leg (AssertionError).
+    A run file declares a scheme when one of its lines, stripped, starts with
+    ``TimestepScheme:``; it declares it once when exactly one such line exists
+    and the parsed file's top-level ``TimestepScheme`` value, lower-cased as
+    Mimic's reader compares it, is ``fixed`` or ``dynamic`` (the value returned).
+
+    Refused (AssertionError naming the file and the reason), so that a leg
+    never silently runs another scheme, when the file has more than one such
+    line; when its declared value is neither ``fixed`` nor ``dynamic``; when
+    its parsed top-level key is present but no stripped line starts
+    ``TimestepScheme:`` (a quoted key or a flow mapping); or when one such line
+    exists but the parsed top-level key is absent (an indented or nested key).
     """
     text = run_file.read_text()
-    if TIMESTEP_SCHEME_KEY in _parsed(run_file) or any(
-        line.strip().startswith(f"{TIMESTEP_SCHEME_KEY}:") for line in text.splitlines()
-    ):
+    lines = [
+        index
+        for index, line in enumerate(text.splitlines())
+        if line.strip().startswith(f"{TIMESTEP_SCHEME_KEY}:")
+    ]
+    parsed = yaml.safe_load(text)
+    present = isinstance(parsed, dict) and TIMESTEP_SCHEME_KEY in parsed
+    if len(lines) > 1:
         raise AssertionError(
-            f"{run_file} already declares {TIMESTEP_SCHEME_KEY}; the reader takes the first "
-            f"matching key, so the dynamic leg could silently run another scheme"
+            f"{run_file}: {len(lines)} lines start '{TIMESTEP_SCHEME_KEY}:'; the reader takes "
+            f"the first matching key, so a leg could silently run another scheme"
         )
+    if present and not lines:
+        raise AssertionError(
+            f"{run_file}: parses a top-level {TIMESTEP_SCHEME_KEY} key that no line starts "
+            f"'{TIMESTEP_SCHEME_KEY}:' (a quoted key or a flow mapping)"
+        )
+    if lines and not present:
+        raise AssertionError(
+            f"{run_file}: a line starts '{TIMESTEP_SCHEME_KEY}:' but the file parses no "
+            f"top-level {TIMESTEP_SCHEME_KEY} key (an indented or nested key)"
+        )
+    if not lines:
+        return None
+    value = parsed[TIMESTEP_SCHEME_KEY]
+    scheme = value.lower() if isinstance(value, str) else None
+    if scheme not in TIMESTEP_SCHEMES:
+        raise AssertionError(
+            f"{run_file}: declares {TIMESTEP_SCHEME_KEY} {value!r}, which is neither "
+            f"{' nor '.join(repr(name) for name in TIMESTEP_SCHEMES)}"
+        )
+    return scheme, lines[0]
+
+
+def _scheme_line_variant(run_file: Path, scratch: Path, index: int, scheme: str) -> Path:
+    """Write ``run_file`` with its one TimestepScheme line, line ``index``, set to ``scheme``.
+
+    The variant is ``<stem>_<scheme>.yaml`` in ``scratch``, verified to differ
+    from the given file in that line only and to parse as ``scheme``.
+    """
+    lines = run_file.read_text().splitlines(keepends=True)
+    content = lines[index].splitlines()[0]
+    wanted = f"{TIMESTEP_SCHEME_KEY}: {scheme}"
+    lines[index] = wanted + lines[index][len(content) :]
+    variant = scratch / f"{run_file.stem}_{scheme}.yaml"
+    variant.write_text("".join(lines))
+
+    base = run_file.read_text().splitlines()
+    written = variant.read_text().splitlines()
+    shared = min(len(base), len(written))
+    changed = [number for number in range(shared) if base[number] != written[number]]
+    if len(written) != len(base) or changed != [index] or written[index] != wanted:
+        raise AssertionError(
+            f"{variant} is not {run_file} with only its {TIMESTEP_SCHEME_KEY} line set to "
+            f"'{wanted}'"
+        )
+    if _parsed(variant).get(TIMESTEP_SCHEME_KEY) != scheme:
+        raise AssertionError(f"{variant}: {TIMESTEP_SCHEME_KEY} does not parse as {scheme!r}")
+    return variant
+
+
+def fixed_variant(run_file: Path, scratch: Path) -> Path:
+    """The run file a fixed leg runs: ``run_file`` itself, or its variant set to the fixed scheme.
+
+    A file that declares no scheme (no stripped line starts ``TimestepScheme:``
+    and no top-level key parses) is returned as it is, since the reader's
+    default is fixed; ``dynamic_variant`` adds its dynamic line. A file that
+    declares ``fixed`` once (its one such line and its parsed top-level value,
+    compared case-insensitively as Mimic's reader compares it) is returned as
+    it is. A file that declares ``dynamic`` once is written to ``scratch`` as
+    ``<stem>_fixed.yaml`` with that one line replaced by ``TimestepScheme:
+    fixed``, verified to differ from the file in that line only and to parse as
+    fixed; every other line, ``MinDynamicSubsteps`` and ``MaxDynamicSubsteps``
+    included, is unchanged. ``scratch`` must hold no earlier file of that name.
+
+    Refused (AssertionError naming the file and the reason) when the file has
+    more than one line starting ``TimestepScheme:``; when its declared value
+    is neither fixed nor dynamic; when a top-level key parses but no stripped
+    line starts ``TimestepScheme:`` (a quoted key or a flow mapping); or when
+    such a line exists but no top-level key parses (an indented or nested key).
+
+    ``MinDynamicSubsteps`` and ``MaxDynamicSubsteps`` are not checked by the
+    gates: ``RunProperties`` records ``MaxDynamicSubsteps`` but not
+    ``MinDynamicSubsteps``, so neither is a recorded-scheme check.
+    """
+    declared = declared_timestep_scheme(run_file)
+    if declared is None or declared[0] == "fixed":
+        return run_file
+    return _scheme_line_variant(run_file, scratch, declared[1], "fixed")
+
+
+def dynamic_variant(run_file: Path, scratch: Path) -> Path:
+    """The run file a dynamic leg runs: ``run_file`` itself, or its variant set to dynamic.
+
+    A file that declares no scheme (no stripped line starts ``TimestepScheme:``
+    and no top-level key parses) is written to ``scratch`` as
+    ``<stem>_dynamic.yaml`` with ``TimestepScheme: dynamic`` added after its
+    ``SubSteps:`` line, verified to be the given file plus exactly that one
+    line, so the two runs of a leg are otherwise byte-identical; the fixed leg
+    (``fixed_variant``) runs the file as it is. A file that declares
+    ``dynamic`` once (its one such line and its parsed top-level value,
+    compared case-insensitively as Mimic's reader compares it) is returned as
+    it is. A file that declares ``fixed`` once is written to ``scratch`` as
+    ``<stem>_dynamic.yaml`` with that one line replaced by ``TimestepScheme:
+    dynamic``, verified to differ from the file in that line only and to parse
+    as dynamic; every other line, ``MinDynamicSubsteps`` and
+    ``MaxDynamicSubsteps`` included, is unchanged. ``scratch`` must hold no
+    earlier file of that name.
+
+    Refused (AssertionError naming the file and the reason) when the file has
+    more than one line starting ``TimestepScheme:``, since the parameter reader
+    takes the first matching key; when its declared value is neither fixed nor
+    dynamic; when a top-level key parses but no stripped line starts
+    ``TimestepScheme:`` (a quoted key or a flow mapping); or when such a line
+    exists but no top-level key parses (an indented or nested key).
+
+    ``MinDynamicSubsteps`` and ``MaxDynamicSubsteps`` are not checked by the
+    gates: ``RunProperties`` records ``MaxDynamicSubsteps`` but not
+    ``MinDynamicSubsteps``, so neither is a recorded-scheme check.
+    """
+    declared = declared_timestep_scheme(run_file)
+    if declared is not None:
+        if declared[0] == "dynamic":
+            return run_file
+        return _scheme_line_variant(run_file, scratch, declared[1], "dynamic")
+    text = run_file.read_text()
     out = []
     inserted = False
     for line in text.splitlines(keepends=True):
@@ -1112,7 +1251,7 @@ def assert_build_flags(worktree: Path, flags: dict[str, str]) -> dict[str, str]:
         if not path.is_file():
             raise AssertionError(
                 f"no build mode marker at {path}: the build did not complete, or the commit's "
-                "Makefile predates the markers (15d7e8c4, 2026-06-12)"
+                "Makefile carries no build-mode markers"
             )
         text = path.read_text()
         recorded = dict(line.split("=", 1) for line in text.splitlines() if "=" in line)
@@ -2526,6 +2665,8 @@ class ParityGate:
             run_file = dataset_variant(run_file, scratch, self.worktree_dataset(worktree))
         if scheme == "dynamic":
             run_file = dynamic_variant(run_file, scratch)
+        elif scheme == "fixed":
+            run_file = fixed_variant(run_file, scratch)
         return self.run_in_worktree(key, worktree, run_file, model, simulation)
 
     # ---- leg checks ------------------------------------------------------

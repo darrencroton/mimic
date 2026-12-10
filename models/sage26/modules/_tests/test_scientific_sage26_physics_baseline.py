@@ -5,8 +5,9 @@ sage26 full-physics galaxy-output baseline, and the validity of full-physics out
 Validates: the package's complete default pipeline, run on the committed single-file test trees,
            reproduces the committed galaxy-physics baseline: every property of every row at each
            output snapshot (63, and 16, the snapshot holding the most FFBRegime 1 rows); the
-           input's SubSteps and modules block equal the package's vertical run file's, value for
-           value and in order; the baseline covers the default pipeline's CGM-regime, FFB,
+           input's timestep keys (SubSteps, TimestepScheme, MinDynamicSubsteps and
+           MaxDynamicSubsteps) and modules block equal the package's vertical run file's, value
+           for value and in order; the baseline covers the default pipeline's CGM-regime, FFB,
            concentration, FIRE-feedback and merger-path physics (FFBRegime 1 rows at snapshot 16;
            Regime 1 rows, non-zero Concentration, MassLoading and H2gas, satellites, merger bulges
            and quasar-mode accretion at 63); and the fresh output holds no NaN or Inf and no value
@@ -15,7 +16,9 @@ Tolerance: integers exact; floats at baseline_rtol() (1e-6 relative unless MIMIC
            overrides it) with the absolute floor BASELINE_ATOL_DEFAULT (1e-10). Under a relaxed
            override, float differences beyond 1e-6 are reported as warnings. The baseline
            reproduces bit for bit on the platform it was captured on. Finite values and declared
-           ranges are checked exactly (inclusive bounds, declared sentinels excluded)
+           ranges are checked exactly (inclusive bounds, declared sentinels excluded), except
+           that MetalsColdGas may lie up to METALS_COLD_GAS_RANGE_ATOL below its declared range
+           (see "Range tolerance" below)
 Cross-platform floor: CI applies MIMIC_BASELINE_RTOL=1e-3 across platforms; locally on the
            capture platform the strict 1e-6 applies, and a difference beyond it there is a finding,
            not noise
@@ -35,8 +38,9 @@ still names another model, or the input writes anywhere but CURRENT_DIR.
 
 Test cases:
   - test_input_matches_run_file: the input and the committed baseline name this package (not the
-    package this file was copied from), and the input's SubSteps and modules block equal the run
-    file's, so a deliberate run-file change fails here until the baseline is refreshed with it
+    package this file was copied from), and the input's timestep keys (TIMESTEP_KEYS) and
+    modules block equal the run file's, so a deliberate run-file change fails here until the
+    baseline is refreshed with it
   - test_sage26_physics_baseline: a fresh run of the input matches the committed baseline at
     every output snapshot, and the baseline covers the default pipeline's physics; the output
     field names are the baseline's followed by the test fixtures' output fields (the tier runs a
@@ -50,12 +54,25 @@ Test cases:
     is a finding about the physics or its metadata, to be explained, never absorbed by widening
     a range or exempting a property
 
+Range tolerance: MetalsColdGas alone is range-checked with an absolute slack of
+METALS_COLD_GAS_RANGE_ATOL (1e-15 in its own units, 1e10 Msun/h, so 1e-5 Msun/h), the slack the
+sage16 twin applies to its ranges. On a feedback-free-burst row the reheated mass, clamped to the
+cold gas the star-formation commit left, empties the cold gas, and the metal debit
+fma(-Z, reheated, MetalsColdGas) with Z = MetalsColdGas / ColdGas leaves the double rounding
+residue of Z * ColdGas, narrowed to float, which can be just below zero; the yield then adds no
+metals to the cold gas, since ColdGas is below 1e-8. SAGE26 forms the same residue: its own
+mini-Millennium output holds 353 rows with a negative MetalsColdGas, in snapshots 8 to 22, the
+most negative -7.4e-19, every one with ColdGas == 0 and FFBRegime == 1; on the test trees the
+most negative is -2.7e-20, at snapshot 16. The slack is a few orders above that residue, so a
+value below -1e-15 still fails, and every other property is checked exactly.
+
 Run: make MODEL=sage26 SIMULATION=mini-millennium TEST_BUILD=yes && \\
      MODEL=sage26 SIMULATION=mini-millennium \\
      python3 models/sage26/modules/_tests/test_scientific_sage26_physics_baseline.py
 
 If the baseline case fails after a DELIBERATE, validated change to sage26 output, refresh the
-baseline. If the run file changed, first copy its SubSteps and modules block into the input
+baseline. If the run file changed, first copy its timestep keys (SubSteps, TimestepScheme,
+MinDynamicSubsteps and MaxDynamicSubsteps) and modules block into the input
 (models/sage26/modules/_tests/input/test_physics_binary.yaml). Capture the baseline with an
 ordinary build (make MODEL=sage26 SIMULATION=mini-millennium), not a test build, then rerun the
 input twice into different output directories and require the two outputs byte-identical before
@@ -120,6 +137,10 @@ RUN_FILE = PACKAGE_DIR / "input" / f"{BASELINE_MODEL}_{BASELINE_SIMULATION}.yaml
 BASELINE_DIR = TESTS_DIR / "baseline" / "physics-binary"
 CURRENT_DIR = REPO_ROOT / "output" / f"{BASELINE_MODEL}-physics-binary"
 
+# The run-file keys that set the substep count: the input must carry the run file's, or the
+# baseline would pin a different timestep scheme from the one the package ships
+TIMESTEP_KEYS = ("SubSteps", "TimestepScheme", "MinDynamicSubsteps", "MaxDynamicSubsteps")
+
 # The input's output snapshots and the binary file Mimic writes for each (model_z<z>_0, z from
 # tests/data/input/mini-millennium.a_list). FFB_SNAPSHOT is the snapshot, among five of the package
 # run file's eight output snapshots (16, 18, 20, 23 and 27), whose output on the test trees holds
@@ -142,6 +163,10 @@ REQUIRED_ROWS = [
     (63, "MergerBulgeMass != 0", lambda halos: halos["MergerBulgeMass"] != 0),
     (63, "QuasarModeBHaccretionMass != 0", lambda halos: halos["QuasarModeBHaccretionMass"] != 0),
 ]
+
+# Absolute slack below MetalsColdGas's declared range; see "Range tolerance" in the docstring. The
+# check applies it to both bounds, but at the upper bound, 1e5, it is below a double's resolution
+METALS_COLD_GAS_RANGE_ATOL = 1e-15
 
 # Set once the input has been run in this process, so the cases share one fresh run
 _fresh_run_done = False
@@ -216,7 +241,7 @@ def _load_yaml(path):
 
 
 def test_input_matches_run_file():
-    """The input and baseline name this package; the input's pipeline equals its run file's."""
+    """Input and baseline name this package; its timestep keys and modules equal the run file's."""
     assert INPUT.exists(), f"Full-physics input not found: {INPUT}"
     assert RUN_FILE.exists(), f"Package run file not found: {RUN_FILE}"
     test_input = _load_yaml(INPUT)
@@ -239,15 +264,16 @@ def test_input_matches_run_file():
         f"package's '{BASELINE_MODEL}': capture this package's own baseline{NC}"
     )
 
-    for key in ("SubSteps", "modules"):
+    for key in TIMESTEP_KEYS + ("modules",):
         assert key in run_file, f"run file {RUN_FILE.name} has no '{key}'"
         assert key in test_input, f"input {INPUT.name} has no '{key}'"
         assert _typed(test_input[key]) == _typed(run_file[key]), (
             f"{RED}input '{key}' differs from {RUN_FILE.name}: refresh the input and the baseline "
             f"together (see this file's docstring){NC}"
         )
+    timestep = ", ".join(f"{key}={run_file[key]}" for key in TIMESTEP_KEYS)
     print(
-        f"  SubSteps={run_file['SubSteps']}; modules block equal "
+        f"  timestep keys equal ({timestep}); modules block equal "
         f"({len(run_file['modules']['parameters'])} parameters, "
         f"phases {list(run_file['modules']['phases'])})"
     )
@@ -343,6 +369,23 @@ def test_physics_output_finite_and_in_range():
     for snapshot, current in _fresh_outputs().items():
         halos, meta = load_binary_halos(current)
         findings, skipped = find_validity_violations(halos, properties)
+        if "MetalsColdGas" in properties:
+            # MetalsColdGas's range alone is checked again with its slack (exactly otherwise)
+            findings = [
+                f
+                for f in findings
+                if not (f["field"] == "MetalsColdGas" and f["kind"] == "out of range")
+            ]
+            slack_findings, _ = find_validity_violations(
+                halos,
+                {"MetalsColdGas": properties["MetalsColdGas"]},
+                range_atol=METALS_COLD_GAS_RANGE_ATOL,
+            )
+            findings.extend(
+                f
+                for f in slack_findings
+                if f["field"] == "MetalsColdGas" and f["kind"] == "out of range"
+            )
         skipped_fields.extend(field for field in skipped if field not in skipped_fields)
         print(
             f"  snapshot {snapshot}: {meta['TotHalos']} rows, "

@@ -7,8 +7,7 @@
  * galaxy without duplicating the Type == 0 scan or the CentralHalo traversal.
  *
  * @note SAGE parity: the merger and disruption target follows SAGE26's per-substep merger pass
- *       in evolve_galaxies; Mimic's core sets every row's CentralHalo to its subhalo's Type 0 or
- *       1 row (set_local_centrals), as SAGE26's joining sets CentralGal.
+ *       in evolve_galaxies
  */
 
 #ifndef MIMIC_SHARED_CENTRAL_LINK_H

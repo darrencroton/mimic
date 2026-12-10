@@ -9,17 +9,17 @@
  * Implements the commit stage of SAGE26's starformation_and_feedback, through the shared
  * update_from_star_formation and update_from_feedback (shared/sage_sf_feedback_physics.h).
  *
- * With SFprescription 1 (BR06) each commit caps H2gas and H1gas at the hydrogen of the remaining
- * cold gas. NewStellarMass is left for sage26_apply_metal_enrichment, which applies the disk yield
- * after the disk-instability chain. A row whose FFBRegime is 1 is left to
- * sage26_ffb_star_formation: this step writes nothing on it.
+ * With SFprescription 1 (BR06) each commit fits H2gas and H1gas into the hydrogen of the remaining
+ * cold gas: H2gas capped at it, H1gas at what is left of it. NewStellarMass is left for
+ * sage26_apply_metal_enrichment, which applies the disk yield after the disk-instability chain. A
+ * row whose FFBRegime is 1 is left to sage26_ffb_star_formation: this step writes nothing on it.
  *
  * With no FoF central galaxy the history is sampled but nothing committed; on the
  * initial-snapshot boundary (no positive interval) nothing is sampled.
  *
  * Reference: Croton et al. (2006, 2016)
  *
- * Ported from SAGE26 (MIT; Copyright (c) 2019-2026 Semi-Analytic Galaxy Evolution (SAGE)); see
+ * Physics from SAGE26 (MIT; Copyright (c) 2019-2026 Semi-Analytic Galaxy Evolution (SAGE)); see
  * models/sage26/LICENSE-SAGE26.
  */
 
@@ -174,10 +174,8 @@ int sage26_apply_star_formation_supernova_process(struct ModuleContext *ctx, str
     return 0;
   }
 
-  /* SAGE parity: SAGE26 hands an FFBRegime 1 row to starformation_ffb before its ordinary
-   * history sample and commits, so this module writes nothing on that row;
-   * sage26_ffb_star_formation samples and commits it. FFBRegime is 1 only with
-   * EnhancedStarFormationOn 1. */
+  /* SAGE parity: an FFBRegime 1 row goes to starformation_ffb before the history sample and
+   * commits, so this module writes nothing on it */
   if (halo->galaxy->FFBRegime == 1) {
     return 0;
   }
@@ -212,9 +210,8 @@ int sage26_apply_star_formation_supernova_process(struct ModuleContext *ctx, str
   double reheated_mass = gal->SupernovaReheatedMass;
   const double ejected_mass = gal->SupernovaEjectedMass;
 
-  /* SAGE parity: star formation and feedback are committed on every ordinary (non-FFB) call,
-   * also when no stars formed; a zero event still runs the clamps and caps, which can move a
-   * negative or -0.0 metal reservoir. */
+  /* SAGE parity: the commits run on every ordinary (non-FFB) call, zero stars included, so
+   * their clamps and caps still run */
 
   // ========================================================================
   // STAR FORMATION: Update gas and stars with recycling
@@ -223,6 +220,11 @@ int sage26_apply_star_formation_supernova_process(struct ModuleContext *ctx, str
   double metallicity = mimic_get_metallicity(gal->ColdGas, gal->MetalsColdGas);
   mimic_sage_update_from_star_formation(gal, stars, metallicity, RECYCLE_FRACTION, SF_PRESCRIPTION,
                                         NULL);
+
+  /* SAGE parity: the disk histories take the committed stars, with the pre-commit metallicity,
+   * in the bin of the snapshot being evolved to */
+  (void)mimic_sage_record_history_stars(gal, MIMIC_SAGE_HISTORY_DISK, ctx->snapshot_number, stars,
+                                        metallicity, RECYCLE_FRACTION);
 
   // Accumulate the package's snapshot-averaged StarFormationRate diagnostic (not a
   // SAGE26 output; SAGE26's SFR outputs come from its per-substep histories)

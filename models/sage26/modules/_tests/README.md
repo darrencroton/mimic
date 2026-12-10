@@ -15,12 +15,7 @@ This directory contains **shared tests only**:
 - **Scientific Tests** (`test_scientific_*.py`): Shared scientific validations, if needed
 - **Input Fixtures** (`input/*.yaml`): Module-pipeline-specific run files, such as the full sage26 physics baseline input
 
-Module-specific tests belong in the owning module directory:
-`models/<model>/modules/<module>/_tests/`.
-Broad model-level fixtures belong beside the owning model tests, typically in
-`models/<model>/modules/_tests/input/`. Shared core and simulation fixtures are
-generated under `build/generated/test_inputs/`.
-Retired tests belong in `archive/src-modules/_archive/`.
+Module-specific tests belong in the owning module directory: `models/<model>/modules/<module>/_tests/`. Broad model-level fixtures belong beside the owning model tests, typically in `models/<model>/modules/_tests/input/`. Shared core and simulation fixtures are generated under `build/generated/test_inputs/`. Retired tests belong in `archive/src-modules/_archive/`.
 
 The shared tests of this package, registered in `module_info.yaml`:
 
@@ -29,6 +24,9 @@ The shared tests of this package, registered in `module_info.yaml`:
 - `test_unit_sage26_parameter_refusals.c`: the run-file parameter refusals of every module that reads parameters (missing keys, unsupported values, out-of-range numbers), one table row per change to the complete default configuration, plus the accepted values that must still initialise.
 - `test_unit_sage26_bulge_size_parameter.c` and `test_unit_sage26_sf_prescription_parameters.c`: what `BulgeSizeOn` and the supported `SFprescription` values select (the mode-0 size helpers and the disk-radius module's mode-3 requirement; whether the hydrogen caps track H2); their refusals are in the parameter-refusal table.
 - `test_integration_processing_mode_contracts.py`: startup rejects a module configured in a processing mode it does not support.
+- `test_integration_sage26_switch_refusals.py`: the run-file contents of the single-value switches `ReionizationOn`, `SupernovaRecipeOn` and `DiskInstabilityOn`: a switch removed with its module starts, a switch kept without its module is refused, a switch at 0 is refused naming the module, the key and the value, a run file carrying a parameter that only a refused mode would read is refused naming the key, and a run file carrying SAGE26's `UseM200c`, at 1 or 0, is refused naming the key while the run file without it starts.
+- `test_integration_sage26_run_file_consistency.py`: every sage26 run file (those in `models/sage26/input/` and `simulations/mini-millennium-horizontal/_tests/input/forest_blocks_sage26.yaml`) holds the modules block, the model parameter values and the timestep keys of the reference run file of its driver, `sage26_mini-millennium.yaml` for a vertical simulation and `sage26_mini-millennium-horizontal.yaml` for a horizontal one; it reads files only and runs no Mimic.
+- `test_integration_sage26_history_width.py`: the package's run file for the compiled simulation, run on its first tree file, writes `SFHMassDisk`, `SFHMassBulge`, `MHMetalsDisk` and `MHMetalsBulge` with one column per entry of the simulation's snapshot list (64 on mini-Millennium, 50 on micro-Uchuu), read from the HDF5 output, and another simulation's width is rejected; it runs on those two simulations and is not applicable on the others.
 - `test_scientific_sage26_physics_baseline.py`: the package's full-physics regression baseline under its own package (taken from the test's path, so a fork's copy tests the fork) and `SIMULATION=mini-millennium` (`input/test_physics_binary.yaml` against `baseline/physics-binary/`), the input's agreement with the run file, and that the fresh output holds only finite values inside the declared property ranges.
 - The package's plotting tests under `models/sage26/plots/tests/` are registered here in the scientific tier because the plots directory has no registry of its own.
 
@@ -70,7 +68,7 @@ tests:
 ### 3. Regenerate Test Registry
 
 ```bash
-make MODEL=sage26 SIMULATION=mini-millennium generate
+make MODEL=sage26 SIMULATION=mini-millennium generate-test-registry
 ```
 
 ### 4. Run Tests
@@ -183,7 +181,7 @@ See `tests/framework/python_integration_test_template.py` for the complete frame
 
 ## Test Discovery
 
-Tests are discovered via `make MODEL=sage26 SIMULATION=mini-millennium generate`, which:
+Tests are discovered via `make MODEL=sage26 SIMULATION=mini-millennium generate-test-registry` (which `make tests` and each `tests-*` tier target also run), which:
 
 1. Scans `module_info.yaml` for test declarations
 2. Generates test registries in `build/generated/`

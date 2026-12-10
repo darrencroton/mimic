@@ -44,7 +44,7 @@ PIPELINE = {
     "satellite_mergers": [],
     "post_timestep": [],
 }
-PARAMS = {"BulgeSizeOn": 0}
+PARAMS = {"BulgeSizeOn": 0, "DarkSAGEMode": 0}
 
 # The truncated literal SAGE26 uses in place of sqrt(2); sqrt(2) itself shifts every radius by 3e-4
 SQRT_REPLACEMENT = 1.414

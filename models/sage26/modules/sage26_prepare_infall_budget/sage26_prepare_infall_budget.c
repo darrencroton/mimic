@@ -20,7 +20,7 @@
  *
  * Reference: Croton et al. (2006, 2016)
  *
- * Ported from SAGE26 (MIT; Copyright (c) 2019-2026 Semi-Analytic Galaxy Evolution (SAGE)); see
+ * Physics from SAGE26 (MIT; Copyright (c) 2019-2026 Semi-Analytic Galaxy Evolution (SAGE)); see
  * models/sage26/LICENSE-SAGE26.
  */
 
@@ -94,10 +94,8 @@ static double infall_recipe(struct Halo *halos, int ngal, int central_idx) {
     tot_MetalsCGMgas += gal->MetalsCGMgas;
 
     if (i != central_idx) {
-      // SAGE parity: satellites surrender their ejected gas and ICS to the central, and
-      // their CGM only with CGMrecipeOn 0 (below; with CGMrecipeOn 1 they keep it). Hot gas
-      // is NOT consolidated: Type 2 orphans keep their hot reservoir and cool it themselves
-      // until they merge.
+      // SAGE parity: satellites surrender ejected gas and ICS (and CGM only with CGMrecipeOn 0);
+      // hot gas is not consolidated
       gal->EjectedGas = gal->MetalsEjectedGas = 0.0f;
 
       // A satellite carrying ICS was a former group central: its ICS and its
@@ -113,9 +111,8 @@ static double infall_recipe(struct Halo *halos, int ngal, int central_idx) {
       }
       gal->ICS = gal->MetalsICS = 0.0f;
 
-      // SAGE parity: with CGMrecipeOn 1 a satellite keeps its
-      // CGM across snapshots, after its contribution to the sums above, and loses it only
-      // through stripping's baryon-excess rule; otherwise its CGM is unused and zeroed here
+      // SAGE parity: with CGMrecipeOn 1 a satellite keeps its CGM, neither zeroed nor given to
+      // the central; otherwise it is zeroed here
       if (CGM_RECIPE_ON != MIMIC_SAGE_CGM_RECIPE_ON) {
         gal->CGMgas = gal->MetalsCGMgas = 0.0f;
       }
@@ -146,9 +143,8 @@ static double infall_recipe(struct Halo *halos, int ngal, int central_idx) {
   }
 
   if (CGM_RECIPE_ON == MIMIC_SAGE_CGM_RECIPE_ON) {
-    // SAGE parity: the satellites kept their CGM above, so the FoF CGM totals, which still
-    // include it, are NOT given to the central. Only the central's own gas migrates, by its
-    // regime (sage26_determine_regime), each line a float-plus-float sum into its float field.
+    // SAGE parity: the FoF CGM totals, which include the satellites' kept CGM, are not given to
+    // the central
     if (central->Regime == MIMIC_SAGE_REGIME_CGM) {
       // CGM-regime central: its hot gas folds into its CGM
       central->CGMgas += central->HotGas;
@@ -163,10 +159,8 @@ static double infall_recipe(struct Halo *halos, int ngal, int central_idx) {
       central->MetalsCGMgas = 0.0f;
     }
   } else {
-    // SAGE parity, CGMrecipeOn 0 only: the FoF group's original CGM totals, the central's own
-    // CGM included, are added to the central's hot gas, and the central's CGMgas is NOT
-    // cleared, so a carried central CGM stays in both reservoirs. This is SAGE26's quirk,
-    // kept; it is inert while CGM stays zero, as it does with CGMrecipeOn 0.
+    // SAGE parity: with CGMrecipeOn 0 the group's CGM totals go to the central's hot gas and its
+    // CGMgas is not cleared
     central->HotGas += tot_CGMgas;
     central->MetalsHotGas += tot_MetalsCGMgas;
   }

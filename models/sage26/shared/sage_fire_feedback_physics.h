@@ -8,10 +8,10 @@
  * (starformation_and_feedback, starformation_ffb and the burst's copy in
  * collisional_starburst_recipe), and SAGE26's capped_eta_reheat and sn_energy_coupling:
  *
- * - mimic_sage_fire_stored_redshift(): the redshift ZZ[SnapNum] of the galaxy's stored snapshot,
- *   never the current halo snapshot's or a substep's; a SnapNum outside the redshift table is
- *   refused (SAGE26 has no bounds check there). Also used by the cold streams of
- *   shared/sage_cooling_physics.h, so its log names no single caller.
+ * - mimic_sage_fire_snapshot_redshift(): the redshift ZZ[snapshot] of the snapshot being evolved to
+ *   (the module context's snapshot_number), never a galaxy's stored SnapNum, which names its
+ *   progenitor's snapshot; a snapshot outside the redshift table is refused. Also used by the cold
+ *   streams of shared/sage_cooling_physics.h, so its log names no single caller.
  * - mimic_sage_fire_scaling(): the Muratov et al. (2015) scaling, zero unless the host's velocity
  *   is positive and the redshift not negative; otherwise (1 + z)^1.25 * (max(V, 1) / 60)^beta
  *   with beta = -3.2 below 60 km/s and -1.0 at and above.
@@ -26,9 +26,9 @@
  * @note Used by sage26_calculate_supernova_feedback (the disk path), by the feedback-free-burst
  *       budget (shared/sage_ffb_feedback_physics.h, MassLoading written only with a valid
  *       scaling) and by mimic_apply_collisional_starburst (shared/sage_starburst_physics.h, the
- *       burst host's own Vvir and stored SnapNum, no MassLoading write).
+ *       burst host's own Vvir and the current snapshot's redshift, no MassLoading write).
  *
- * Ported from SAGE26 (MIT; Copyright (c) 2019-2026 Semi-Analytic Galaxy Evolution (SAGE)); see
+ * Physics from SAGE26 (MIT; Copyright (c) 2019-2026 Semi-Analytic Galaxy Evolution (SAGE)); see
  * models/sage26/LICENSE-SAGE26.
  */
 
@@ -78,34 +78,31 @@ static inline int mimic_sage_validate_fire_mode(const char *module_name, const i
 }
 
 /**
- * @brief The redshift of a galaxy's stored snapshot, ZZ[SnapNum], or a refusal
+ * @brief The redshift of the snapshot being evolved to, ZZ[snapshot], or a refusal
  *
- * SAGE26 reads ZZ[galaxies[p].SnapNum] before testing the velocity or the redshift, with no bounds
- * check; an out-of-range SnapNum is an out-of-bounds read there, not a physics rule. A stored
- * SnapNum outside the run's redshift table (0 to Snaplistlen - 1, the entries the core filled from
- * the snapshot list) is refused with an error naming the SnapNum and the table size; no redshift
- * is invented for it.
+ * The FIRE scaling and the hot regime's clustering mass read the redshift of the snapshot the halo
+ * is evolved to, which is the module context's snapshot_number. A snapshot outside the run's
+ * redshift table (0 to Snaplistlen - 1, the entries the core filled from the snapshot list) is
+ * refused with an error naming the snapshot and the table size; no redshift is invented for it.
  *
- * @param params   The run configuration (its ZZ table and Snaplistlen)
- * @param snapnum  The galaxy's stored SnapNum
- * @param z_out    The redshift (unchanged on a refusal)
+ * @param params    The run configuration (its ZZ table and Snaplistlen)
+ * @param snapshot  The snapshot being evolved to (ctx->snapshot_number)
+ * @param z_out     The redshift (unchanged on a refusal)
  * @return 0 on success; -1 on a refusal
  */
-static inline int mimic_sage_fire_stored_redshift(const struct MimicConfig *params,
-                                                  const int snapnum, double *z_out) {
+static inline int mimic_sage_fire_snapshot_redshift(const struct MimicConfig *params,
+                                                    const int snapshot, double *z_out) {
   if (params == NULL || z_out == NULL) {
-    ERROR_LOG("Stored-snapshot redshift: no run configuration");
+    ERROR_LOG("Snapshot redshift: no run configuration");
     return -1;
   }
-  if (snapnum < 0 || snapnum >= params->Snaplistlen) {
-    ERROR_LOG("Stored-snapshot redshift: the galaxy's stored SnapNum = %d is outside the "
-              "redshift table ZZ of %d entries (snapshots 0 to %d); SAGE26 reads ZZ[SnapNum] "
-              "without a bounds check (FIRE feedback, "
-              "cold streams), so no redshift is defined for it",
-              snapnum, params->Snaplistlen, params->Snaplistlen - 1);
+  if (snapshot < 0 || snapshot >= params->Snaplistlen) {
+    ERROR_LOG("Snapshot redshift: the snapshot being evolved to, %d, is outside the redshift "
+              "table ZZ of %d entries (snapshots 0 to %d), so no redshift is defined for it",
+              snapshot, params->Snaplistlen, params->Snaplistlen - 1);
     return -1;
   }
-  *z_out = params->ZZ[snapnum];
+  *z_out = params->ZZ[snapshot];
   return 0;
 }
 
@@ -116,7 +113,7 @@ static inline int mimic_sage_fire_stored_redshift(const struct MimicConfig *para
  * its path does not form it.
  */
 struct MimicSageFireLocals {
-  double redshift;              /**< ZZ[SnapNum], the stored snapshot's redshift */
+  double redshift;              /**< ZZ[snapshot], the current snapshot's redshift */
   int scaling_valid;            /**< vc > 0.0 && z >= 0.0 */
   int vc_floored;               /**< vc < 1.0: the scaling's velocity floored at 1 km/s */
   int high_velocity;            /**< vc_floored >= 60: the slope -1.0 */
@@ -164,7 +161,7 @@ static inline void mimic_sage_fire_locals_init(struct MimicSageFireLocals *l) {
  * SAGE26's float Vvir widened to double: the caller passes Mimic's halo Vvir narrowed to float.
  *
  * @param vvir      The host galaxy's own Vvir, as SAGE26's float
- * @param redshift  Its stored snapshot's redshift (mimic_sage_fire_stored_redshift)
+ * @param redshift  The current snapshot's redshift (mimic_sage_fire_snapshot_redshift)
  * @param l         Optional locals (NULL to skip)
  * @return The scaling (double)
  */
@@ -271,13 +268,15 @@ static inline double mimic_sage_sn_energy_coupling(const double fire_scaling,
  *        velocity
  *
  * E_FB = coupling * 0.5 * stars * (EtaSNcode * EnergySNcode) and E_lift = 0.5 * reheated * vc * vc,
- * from the renormalised stars and reheated mass; the ejected mass is
+ * from the caller's stars and reheated mass (on the disk path both renormalised against the cold
+ * gas; on the feedback-free-burst path the stars capped at the cold gas and the reheated mass
+ * unclamped); the ejected mass is
  * (E_FB - E_lift) / (0.5 * vc * vc) when E_FB > E_lift, else 0.0. The caller tests vc > 0.0
  * first and applies the negative-ejection floor after.
  *
  * @param coupling        mimic_sage_sn_energy_coupling() of the scaling
- * @param stars           The renormalised stars
- * @param reheated_mass   The renormalised reheated mass
+ * @param stars           The stars of the event (renormalised, or capped on the FFB path)
+ * @param reheated_mass   The event's reheated mass (renormalised, or unclamped on the FFB path)
  * @param vc              The host's float Vvir widened to double (positive)
  * @param eta_sn_code     SAGE26's EtaSNcode
  * @param energy_sn_code  SAGE26's EnergySNcode

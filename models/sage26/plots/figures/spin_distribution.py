@@ -37,9 +37,7 @@ def plot(
         params: Dictionary with Mimic parameters
         output_dir: Output directory for the plot
         output_format: File format for the output
-
-    verbose: Whether to print verbose output
-
+        verbose: Whether to print verbose output
 
     Returns:
         Tuple of (plot_path, skip_message):
@@ -96,7 +94,6 @@ def plot(
     # NOW create the figure (only if validation passed)
     fig, ax = setup_figure()
 
-    # Print some debug information
     # Print some debug information if verbose mode is enabled
     if verbose:
         print(f"  Number of galaxies with valid spin: {len(spin_parameter)}")
@@ -138,7 +135,7 @@ def plot(
     ax.set_xlabel(r"Spin Parameter", fontsize=AXIS_LABEL_SIZE)
     ax.set_ylabel(r"Number", fontsize=AXIS_LABEL_SIZE)
 
-    # Set the x and y axis minor ticks with MaxNLocator to avoid excessive ticks
+    # Set the x-axis minor ticks
     ax.xaxis.set_minor_locator(MultipleLocator(0.01))
     # Use MaxNLocator instead to prevent too many ticks
     ax.yaxis.set_minor_locator(MaxNLocator(10))

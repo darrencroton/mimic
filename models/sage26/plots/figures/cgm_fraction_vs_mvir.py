@@ -13,7 +13,10 @@ Fields read (units): CGMgas and Mvir (1e10 Msun/h, converted to Msun as SAGE26 c
 / hubble_h).
 
 Differences from SAGE26: none beyond the display freedoms (figure size, font sizes, colours, marker
-sizes, dpi, bbox) taken through the house helpers.
+sizes, dpi, bbox) taken through the house helpers. SAGE26's quantity is kept although it is
+suspected wrong: a normalisation by the cosmic baryon fraction, 0.17, would divide the fraction
+(log10(CGMgas / Mvir / 0.17)), not scale its logarithm, so the plotted quantity is not a normalised
+log fraction.
 """
 
 import numpy as np
@@ -32,10 +35,8 @@ def cgm_fraction(cgm_gas, mvir):
 
     As in SAGE26: `np.log10(CGMgas / Mvir) * 0.17`, commented "Normalize by cosmic baryon fraction".
     """
-    # SAGE parity: SAGE26 multiplies log10(CGMgas / Mvir) by 0.17,
-    # the cosmic baryon fraction, under the comment "Normalize by cosmic baryon fraction".
-    # Suspected: a normalisation would divide the fraction by 0.17 (log10(CGMgas / Mvir / 0.17)),
-    # not scale its logarithm, so the plotted quantity is not a normalised log fraction.
+    # SAGE parity: SAGE26 multiplies log10(CGMgas / Mvir) by 0.17 under the comment
+    # "Normalize by cosmic baryon fraction".
     return np.log10(cgm_gas / mvir) * 0.17
 
 
