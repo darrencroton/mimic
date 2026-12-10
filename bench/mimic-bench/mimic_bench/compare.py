@@ -162,12 +162,15 @@ def load_correspondence(path: Path) -> dict[str, Any]:
     """
     try:
         data = Path(path).read_bytes()
-        raw = yaml.load(data.decode("utf-8"), Loader=CoreSchemaLoader)  # a SafeLoader subclass
     except OSError as exc:
         raise CompareError(f"{path}: unreadable ({exc.strerror})") from exc
-    except (yaml.YAMLError, ValueError, TypeError) as exc:
-        # ValueError covers the loader's SpecError, UnicodeDecodeError and a tagged scalar that
-        # fails to construct (``!!int abc``); TypeError an unhashable key (``!!set``).
+    try:
+        raw = yaml.load(data.decode("utf-8"), Loader=CoreSchemaLoader)  # a SafeLoader subclass
+    except Exception as exc:
+        # Broad on purpose: the file's whole content is input, and PyYAML's constructors raise
+        # many types for a tag they cannot build (ValueError for ``!!int abc``, KeyError for
+        # ``!!bool maybe``, AttributeError for ``!!timestamp yesterday``, TypeError for an
+        # unhashable key); any of them means the file is not YAML the bench accepts.
         raise CompareError(f"{path}: not readable as YAML ({exc})") from exc
 
     def refuse(key: str, what: str) -> None:
@@ -417,10 +420,15 @@ def compare_regions(a: Inputs, b: Inputs, unaligned: str | None) -> dict[str, An
     the pairing's reason why they are not)."""
     va, vb = a.region["volume"], b.region["volume"]
     fa, fb = va.number("fraction"), vb.number("fraction")
+    coordinates = (
+        "searched parameters"
+        if unaligned in (None, NOT_SAME_PARAMETERS)
+        else "coordinates (alike searched parameters, not paired in order)"
+    )
     same = {
         "n": a.region["settings"]["n"] == b.region["settings"]["n"],
         "seed": a.region["settings"]["seed"] == b.region["settings"]["seed"],
-        "searched parameters": unaligned is None,
+        coordinates: unaligned is None,
     }
     return {
         "scope": VOLUME_INTERVAL_SCOPE,
@@ -826,9 +834,10 @@ def _cell(value: Any) -> str:
 
 
 def _code(text: str) -> str:
-    """``text`` as one code span safe in a table cell: its line breaks as spaces, ``|`` escaped,
-    and fenced by more backticks than any run of them inside it."""
-    text = re.sub(r"\s*\n\s*", " ", text.strip()).replace("|", "\\|")
+    """``text`` as one code span safe in a table cell: each run of line breaks (``\\r``, ``\\n``)
+    with the whitespace around it as one space, ``|`` escaped, and fenced by more backticks than
+    any run of them inside it."""
+    text = re.sub(r"\s*[\r\n]+\s*", " ", text.strip()).replace("|", "\\|")
     fence = "`" * (max(map(len, re.findall("`+", text)), default=0) + 1)
     pad = " " if text.startswith("`") or text.endswith("`") else ""
     return f"{fence}{pad}{text}{pad}{fence}"

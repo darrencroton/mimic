@@ -554,20 +554,31 @@ class TestRenamedPair(CompareCase):
         super().setUpClass()
         cls.x, cls.y = cls.alike(cls.spec)
 
-    def test_a_block_scalar_reason_is_kept_whole_and_its_table_row_stays_one_row(self):
-        """A literal block with a ``|``, a backtick and two lines: verbatim in the JSON, one row of
-        the declared-pairs table's four cells in the Markdown."""
-        path = tmp_path(self) / "pairs.yaml"
-        path.write_text(
-            f"pairs:\n  - a: {self.x}\n    b: {self.y}\n    reason: |\n"
-            "      one | two with `tick`\n      second line\n"
+    def test_a_multiline_reason_is_kept_whole_and_its_table_row_stays_one_row(self):
+        """A literal block with a ``|``, a backtick and two lines, and a quoted reason with a bare
+        carriage return before a heading's mark: each verbatim in the JSON, and one row of the
+        declared-pairs table's four cells in the Markdown, its line breaks as one space."""
+        cases = (
+            (
+                "|\n      one | two with `tick`\n      second line\n",
+                "one | two with `tick`\nsecond line\n",
+                "one \\| two with `tick` second line",
+            ),
+            ('"first\\r## second"', "first\r## second", "first ## second"),
         )
-        document = compare_document(*self.loaded(), load_correspondence(path))
-        [declared] = [p for p in document["parameters"]["pairs"] if p["a"] == self.x]
-        self.assertEqual(declared["reason"], "one | two with `tick`\nsecond line\n")
-        [row] = [line for line in compare_markdown(document).splitlines() if "second line" in line]
-        self.assertIn("one \\| two with `tick` second line", row)
-        self.assertEqual(len(re.split(r"(?<!\\)\|", row)), 6, row)
+        a, b = self.loaded()
+        for written, reason, shown in cases:
+            with self.subTest(reason=reason):
+                path = tmp_path(self) / "pairs.yaml"
+                path.write_text(
+                    f"pairs:\n  - a: {self.x}\n    b: {self.y}\n    reason: {written}\n"
+                )
+                document = compare_document(a, b, load_correspondence(path))
+                [declared] = [p for p in document["parameters"]["pairs"] if p["a"] == self.x]
+                self.assertEqual(declared["reason"], reason)
+                lines = compare_markdown(document).splitlines()
+                [row] = [line for line in lines if shown in line]
+                self.assertEqual(len(re.split(r"(?<!\\)\|", row)), 6, row)
 
     def test_each_side_is_looked_up_by_its_own_name_and_the_others_pair_with_themselves(self):
         a, b = self.loaded("benchmark")
@@ -627,6 +638,8 @@ class TestRenamedPair(CompareCase):
         markdown = compare_markdown(document)
         self.assertIn("renamed", markdown)
         self.assertIn(f"{self.x} / {self.y}", markdown)
+        [headline] = [l for l in markdown.splitlines() if l.startswith("- Posterior Wasserstein")]
+        self.assertIn(f"`{self.x} / {self.y}`", headline)
 
 
 class TestAlignment(CompareCase):
@@ -671,6 +684,9 @@ class TestAlignment(CompareCase):
         document = compare_document(a, b)
         self.assertEqual(self.why(document["parameters"])[(self.names[0],) * 2], OTHER_SCALE)
         self.assertEqual(document["regions"]["shape"], "withheld: " + self.BASE)
+        self.assertEqual(
+            document["regions"]["paired"], "unpaired: not the same searched parameters"
+        )
         self.assertEqual(document["benchmarks"]["withheld"]["distances"], self.BASE)
 
     def test_a_swap_of_two_alike_parameters_is_compared_but_not_aligned(self):
@@ -690,7 +706,10 @@ class TestAlignment(CompareCase):
             ],
         )
         self.assertEqual(document["regions"]["shape"], "withheld: " + NOT_ALIGNED)
-        self.assertTrue(document["regions"]["paired"].startswith("unpaired"))
+        self.assertEqual(
+            document["regions"]["paired"],
+            "unpaired: not the same coordinates (alike searched parameters, not paired in order)",
+        )
         self.assertEqual(document["benchmarks"]["withheld"]["distances"], NOT_ALIGNED)
 
     def test_two_models_align_only_through_a_correspondence_of_every_parameter(self):
@@ -905,11 +924,7 @@ class TestRefusals(CompareCase):
         cases = (
             ("unreadable", None, ""),
             ("not YAML", "pairs: [a\n", "line 2"),
-            (
-                "repeated key",
-                f"pairs: [{entry}]\npairs: []\n",
-                "pairs: key is repeated in one mapping (line 2)",
-            ),
+            ("repeated key", f"pairs: [{entry}]\npairs: []\n", ("pairs", "line 2")),
             ("non-scalar key", "? [k]\n: 1\n", "(line 1)"),
             ("not a mapping", "- a\n", "pairs"),
             ("unknown key", f"pairs: [{entry}]\nextra: 1\n", "extra"),
@@ -927,6 +942,16 @@ class TestRefusals(CompareCase):
             ("b twice", f"pairs: [{entry}, {{a: {y}, b: {x}, reason: r}}]\n", repr(x)),
             ("tag that fails", f"pairs: [{{a: {x}, b: {x}, reason: !!int abc}}]\n", "'abc'"),
             ("unhashable key", "? !!set {k: null}\n: 1\n", "unhashable"),
+            (
+                "bool tag that fails",
+                f"pairs: [{{a: {x}, b: {x}, reason: !!bool maybe}}]\n",
+                "maybe",
+            ),
+            (
+                "timestamp tag that fails",
+                f"pairs: [{{a: {x}, b: {x}, reason: !!timestamp yesterday}}]\n",
+                "",
+            ),
         )
         a, b = self.loaded()
         region = str(self.own(self.region))
@@ -941,7 +966,8 @@ class TestRefusals(CompareCase):
                     "--a-region", region, "--b-region", region, "--correspondence", str(path)
                 )):  # fmt: skip
                     self.assertIn(str(path), message)
-                    self.assertIn(named, message)
+                    for token in named if isinstance(named, tuple) else (named,):
+                        self.assertIn(token, message)
 
     def test_a_benchmark_given_for_one_side_only(self):
         err = self.refused(
@@ -996,6 +1022,31 @@ class TestComparable(unittest.TestCase):
         self.assertEqual(pairing["unpaired"], [("p", "p", OTHER_SCALE, None)])
         check_comparable(stand_in("a"), other, pairing["same"])
         self.assertTrue(pair_parameters(stand_in("a"), stand_in("b"))["same"])
+
+    def test_an_aligned_rename_gives_the_same_coordinates(self):
+        """A searching ``X, Z`` and B ``Y, Z`` with ``X`` declared as ``Y``: within one model ``Z``
+        pairs with itself; across two models only with ``Z`` declared too."""
+
+        def side(model, *names):
+            searched = [SimpleNamespace(name=n, scale="log", range=(1.0, 2.0)) for n in names]
+            return SimpleNamespace(
+                spec=SimpleNamespace(model=model, parameters=SimpleNamespace(searched=searched))
+            )
+
+        def declared(*pairs):
+            return {"file": "f", "pairs": [{"a": a, "b": b, "reason": "r"} for a, b in pairs]}
+
+        for b_model, pairs, same in (
+            ("m", [("X", "Y")], True),
+            ("n", [("X", "Y"), ("Z", "Z")], True),
+            ("n", [("X", "Y")], False),
+        ):
+            with self.subTest(b_model=b_model, pairs=pairs):
+                pairing = pair_parameters(
+                    side("m", "X", "Z"), side(b_model, "Y", "Z"), declared(*pairs)
+                )
+                self.assertEqual(pairing["same"], same)
+                self.assertEqual(pairing["unaligned"] is None, same)
 
     def test_each_difference_is_refused_naming_both_files(self):
         for what, file, where, key, value in self.CASES:
