@@ -142,7 +142,8 @@ Every reader of a stored set rebuilds a spec set and compares it with its CSV, a
 | `held_out` | `keys`, `runs` (key, set, row), `excluded` (with reasons). |
 | `masked_columns` | `declared`, `emulated`, `with_real_data`, `dropped` (with reasons). |
 | `measures` | Per group the coverage with its run-clustered 95% interval, per column the sharpness and pairs, the joint false exclusion with its exact 95% interval, per-bin failures and widths. |
-| `thresholds`, `verdict` | The criterion and the verdict (`status`, `marginal`, each clause with its value, threshold, pass and marginal flags, and pairs); both null without a criterion. |
+| `measures.bins` | Only when the fit declares `substeps_bins`. Per `SubSteps` bin: `bin` (its index from 0), `u_SubSteps` (its interval `[k/K, (k+1)/K]`, half-open but for the last), `substeps_min` and `substeps_max` (the smallest and largest `SubSteps` among its held-out runs, null when it has none), `runs` and `groups` (each group's measures, shaped as under `measures.groups`). The text `not applied: the spec holds SubSteps` when the emulator has no `u_SubSteps` input. |
+| `thresholds`, `verdict` | The criterion and the verdict (`status`, `marginal`, each clause with its value, threshold, pass and marginal flags, and pairs); both null without a criterion. A `bin_group` or `bin_coverage` clause also carries `bin`, its bin's index; no other clause does. |
 
 A command that uses an emulator records the gate's result in its own output under `validation`: `{status, records: [{set, file, sha256, verdict, marginal}], reason}`, with `status` one of `passed`, `not judged` or `overridden`, and `reason` only for an override (`no record`, `a failed record` or `a record of an earlier format`).
 

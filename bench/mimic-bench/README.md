@@ -204,6 +204,8 @@ The verdict is judged only when the fit declares a `validation` criterion. A cla
 
 The verdict covers the masked columns the emulator supports. A masked column it does not support is printed as `dropped` with its reason and judged by no clause; `region` leaves the same column out and says so in its column counts.
 
+**Judging in `SubSteps` bins.** With `SubSteps` an emulator input over a wide range, the emulator can understate its error at one end of the range while the whole set's coverage passes. A fit that declares `validation.substeps_bins: K` also splits the held-out runs into K bins of equal width in `u_SubSteps` (bin k holds `k/K <= u < (k+1)/K`, the last also `u = 1`) and judges each bin, per fitted group, on two clauses: `bin_group`, which needs 200 pairs from at least 30 distinct held-out runs (so one run's many columns cannot carry a bin), and `bin_coverage`, against `coverage_min` with the whole set's marginal rule. Sharpness, false exclusion and the run count are judged on the whole set only. A bin with no held-out run fails. The verdict passes only when every clause passes, the bins' included, and its line names each failed bin. A bin's verdict covers the bin's pooled runs, not one exact step count: to check the step count a claim is made at, run `predict --confirm K` on a region conditioned there. On a spec that holds `SubSteps` the bins are not applied, and the record and the printout say so. Declaring the key makes a new fit identity, so validation and everything downstream of it (regions, posteriors, benchmarks) is redone under it; the stored runs and the emulator are reused.
+
 **Choosing thresholds.** These starting values were set for about 34 masked columns validated on 256 held-out runs: `coverage_min: 0.88`, `false_exclusion_max: 0.05`, `sharpness_max: 1.3`, `min_runs: 200`. Judge them for your own statistics. A column's sharpness over `n` pairs has a relative standard deviation of about `1/sqrt(2n)`, and every column is judged, so the largest sits well above 1 even for an exact emulator: a `sharpness_max` near 1.1 fails an exact emulator more often than not at that size. No starting value for `sharpness_min` has been measured. Fewer held-out runs or more columns need wider margins, and a `min_runs` near the held-out set's size fails a set that lost rows to exclusion.
 
 ### The variance scales
@@ -256,6 +258,7 @@ The tool gives no rule for a design's size; the shipped specs use 1,280 and 256 
 - **Usable columns**: `region` warns when fewer than three masked columns are usable, since a point matching one column can then pass.
 - **Objects per bin**: before fitting, `emulate` lists every column finite in fewer than all training rows or with fewer than 10 objects in some row, with the count's minimum and median. Run a small pilot set and read this list before paying for the design: a bin holding a rare population needs a larger box or a coarser bin.
 - **Confirmation runs**: `predict --confirm` needs at least about 20 runs for a rate's interval to mean anything.
+- **`SubSteps` bins**: each bin needs its own 200 pairs from 30 runs, and the bins do not share the held-out runs equally, because each integer owns a whole cell of the log axis. For 256 held-out runs over `[1, 200]` with K of 4, the smallest bin holds about 56 runs, so a fitted group needs at least four masked columns to reach 200 pairs there, or a larger held-out set.
 
 ## The calibration spec
 
@@ -372,16 +375,17 @@ statistics:
     mask: {centres: [9.25, 9.75, 10.25, 10.75]}
     sense: upper                  # optional: upper or lower makes the target a limit
 implausibility_cut: 3
-validation:                       # optional; every key but sharpness_min required
+validation:                       # optional; every key but the last two required
   coverage_min: 0.88
   false_exclusion_max: 0.05
   sharpness_max: 1.3
   min_runs: 200
   sharpness_min: 0.7              # optional, below sharpness_max
+  substeps_bins: 4                # optional, an integer from 2
 wave_stop_change: 0.1             # optional
 ```
 
-The `validation` values above are starting values for about 34 masked columns and 256 held-out runs (see [The validation verdict](#the-validation-verdict)); judge them for your own statistics. `wave_stop_change` is the relative change of the region's volume below which another wave is not needed. Each enters the fit's identity only when declared. No shipped fit definition declares either: `specs/sage16-fit-core.yaml`, `sage26-fit-core.yaml`, `sham-fit.yaml` and `sage16-fit-smf.yaml` (the `sage16` SMF-only fit, for `rescore`) are provisional starting points, and their headers say so.
+The `validation` values above are starting values for about 34 masked columns and 256 held-out runs (see [The validation verdict](#the-validation-verdict)); judge them for your own statistics. `substeps_bins: K` also judges the validation in K bins of `u_SubSteps` (see [The validation verdict](#the-validation-verdict)). Against a spec with a `SubSteps` range, a K that leaves a bin no integer of the range to run is refused: over `[1, 200]` the integer 2 already lies at `u = 0.13`, so 16 bins leave `[0.0625, 0.125)` empty. Against a spec that holds `SubSteps` the key is accepted and not applied, so one fit definition serves a range spec and the fixed-`SubSteps` specs that cross-check it. `wave_stop_change` is the relative change of the region's volume below which another wave is not needed. Each optional key enters the fit's identity only when declared. No shipped fit definition declares either: `specs/sage16-fit-core.yaml`, `sage26-fit-core.yaml`, `sham-fit.yaml` and `sage16-fit-smf.yaml` (the `sage16` SMF-only fit, for `rescore`) are provisional starting points, and their headers say so.
 
 `mask` names the columns used: by label (a bin's `"[lo, hi)"` of its declared edges, a snapshot's `"snapNNN"`), by declared bin centre, or by snapshot. Each masked column's target value and sigma must be finite. The loader refuses an error model the target cannot serve.
 

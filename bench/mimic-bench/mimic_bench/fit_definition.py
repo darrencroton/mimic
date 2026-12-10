@@ -74,6 +74,12 @@ from mimic_bench.component_contracts import (
     canonical_json,
     target_columns,
 )
+from mimic_bench.design import (
+    SUBSTEPS_UNIT_COLUMN,
+    _substeps_cells,
+    resolve_mapping,
+    substeps_drawn_unit,
+)
 from mimic_bench.extensions import COMPONENT_TYPES, ERROR_MODEL, TARGET_KIND, ExtensionError
 from mimic_bench.yaml_loading import CoreSchemaLoader, SpecError
 
@@ -86,7 +92,7 @@ OPTIONAL_TOP_LEVEL_KEYS = ("validation", "wave_stop_change")
 VALIDATION_KEYS = ("coverage_min", "false_exclusion_max", "sharpness_max", "min_runs")
 """The keys of the ``validation`` block required when it is present."""
 
-OPTIONAL_VALIDATION_KEYS = ("sharpness_min",)
+OPTIONAL_VALIDATION_KEYS = ("sharpness_min", "substeps_bins")
 """The ``validation`` block's optional keys."""
 
 STATISTIC_KEYS = ("name", "weight", "sigma_disc", "error_model", "mask")
@@ -165,6 +171,9 @@ class ValidationBlock:
         min_runs: The fewest distinct held-out runs a validation may rest on, at least 1.
         sharpness_min: The smallest passing sharpness of a masked column, above 0 and below
             ``sharpness_max``, or None when not declared.
+        substeps_bins: The number of bins of equal width in ``u_SubSteps`` the validation is also
+            judged in, at least 2, or None when not declared; applied only when the emulator has
+            a ``u_SubSteps`` input (:mod:`mimic_bench.validation`).
     """
 
     coverage_min: float
@@ -172,16 +181,18 @@ class ValidationBlock:
     sharpness_max: float
     min_runs: int
     sharpness_min: float | None = None
+    substeps_bins: int | None = None
 
     def as_json(self) -> dict[str, float | int]:
-        """The block as JSON-able data, keyed as declared (``sharpness_min`` only when declared,
-        so a block without it keeps its identity)."""
+        """The block as JSON-able data, keyed as declared (``sharpness_min`` and ``substeps_bins``
+        only when declared, so a block without them keeps its identity)."""
         return {
             "coverage_min": self.coverage_min,
             "false_exclusion_max": self.false_exclusion_max,
             "sharpness_max": self.sharpness_max,
             "min_runs": self.min_runs,
             **({} if self.sharpness_min is None else {"sharpness_min": self.sharpness_min}),
+            **({} if self.substeps_bins is None else {"substeps_bins": self.substeps_bins}),
         }
 
 
@@ -817,6 +828,31 @@ def _identity_document(
     }
 
 
+def _empty_substeps_bin(low: int, high: int, bins: int) -> int | None:
+    """The first of ``bins`` bins of equal width in ``u_SubSteps`` over [0, 1] (bin k holds
+    ``k / bins <= u < (k + 1) / bins``, the last also ``u = 1``) that no integer of ``[low, high]``
+    can occupy, its ``u_SubSteps`` as the current design mapping computes it; None when each bin
+    can hold one. ``u_SubSteps`` rises with the integer, so a bin is empty when the smallest
+    integer at or above its lower edge lies beyond it."""
+    mapping = resolve_mapping(None)
+
+    def unit(value: int) -> float:
+        drawn = substeps_drawn_unit(low, high, value, mapping)
+        return dict(_substeps_cells(drawn, low, high, mapping))[SUBSTEPS_UNIT_COLUMN]
+
+    for k in range(1, bins - 1):  # bin 0 holds low (u = 0) and the last bin high (u = 1)
+        first, last = low, high
+        while first < last:  # the smallest integer whose u_SubSteps reaches k / bins
+            middle = (first + last) // 2
+            if unit(middle) >= k / bins:
+                last = middle
+            else:
+                first = middle + 1
+        if unit(first) >= (k + 1) / bins:
+            return k
+    return None
+
+
 def _parse(raw: Any, source: Path, spec: CalibrationSpec) -> FitDefinition:
     """Validate a parsed fit definition against ``spec``."""
     raw = _mapping(raw, "the fit definition")
@@ -862,7 +898,19 @@ def _parse(raw: Any, source: Path, spec: CalibrationSpec) -> FitDefinition:
                 raise _Refusal(f"validation.{key}: must be {wording}, found {value!r}")
             values[key] = value
         min_runs = _integer(block["min_runs"], "validation.min_runs", minimum=1)
-        validation = ValidationBlock(**values, min_runs=min_runs)
+        bins = None
+        if "substeps_bins" in block:
+            bins = _integer(block["substeps_bins"], "validation.substeps_bins", minimum=2)
+            bounds = spec.substeps.range if spec.substeps is not None else None
+            empty = None if bounds is None else _empty_substeps_bin(*bounds, bins)
+            if empty is not None:
+                raise _Refusal(
+                    f"validation.substeps_bins: {bins} bins of u_SubSteps over the spec's SubSteps "
+                    f"range {list(bounds)} leave bin {empty} ([{empty / bins:g}, "
+                    f"{(empty + 1) / bins:g})) no integer to run, so it could never pass; declare "
+                    "fewer bins"
+                )
+        validation = ValidationBlock(**values, min_runs=min_runs, substeps_bins=bins)
     wave_stop_change = None
     if "wave_stop_change" in raw:
         wave_stop_change = number(raw["wave_stop_change"], "wave_stop_change")

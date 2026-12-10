@@ -25,13 +25,17 @@ The measures (:func:`mimic_bench.validation.compute_measures`) are shown on arra
 * the same pair at the emulator's level, through ``fit_emulator``, ``ColumnModel`` and its fitted
   variance scale: a GP fitted to its own generating process passes the verdict on fresh hold-outs
   with its fitted scale, and fails coverage with the scale forced to 1/4 and sharpness with it
-  forced to 4.
+  forced to 4;
+* the ``SubSteps`` bins: the exact emulator passes in every bin, errors understated only near
+  ``u_SubSteps = 1`` fail that bin's coverage while the whole set passes, a bin below its floor of
+  pairs or of runs, or with no run, fails its group clause, and the bin boundaries.
 
 The command is shown on test_training's fixture store (:class:`fixtures.HandStoreCase`): an
 emulator trained on set ``a`` (runs K0 and K1) and validated on set ``b``, whose row b-0000 has only
 a run reduced under another reducer set (excluded and counted) and whose row b-0001 is run K5,
 written here. Both forms, the record under the fit identity, the verdict with and without a
-criterion, the refusals and the usage text are tested.
+criterion, the refusals and the usage text are tested; then a fit declaring ``SubSteps`` bins, on a
+proposed held-out set of three runs and on a store whose spec holds ``SubSteps``.
 """
 
 import contextlib
@@ -54,6 +58,7 @@ import mimic_bench.validation as validation  # noqa: E402
 from common import (  # noqa: E402
     assert_approx,
     write_proposed_design,
+    write_store_design,
     write_store_run,
 )
 from fixtures import (  # noqa: E402
@@ -63,6 +68,7 @@ from fixtures import (  # noqa: E402
     K1,
     K5,
     CommandCase,
+    analytic_spec_raw,
     cli_fit,
     fit_raw,
     fit_statistic,
@@ -72,6 +78,7 @@ from fixtures import (  # noqa: E402
     strict_json,
     write_gate_record,
 )
+from mimic_bench.calibration_spec import load_calibration_spec  # noqa: E402
 from mimic_bench.component_contracts import TargetColumn  # noqa: E402
 from mimic_bench.fit_definition import ValidationBlock  # noqa: E402
 from mimic_bench.fit_definition import load_fit_definition  # noqa: E402
@@ -83,6 +90,7 @@ from mimic_bench.multi_emulator import (  # noqa: E402
     fit_emulator,
     load_emulator,
 )
+from mimic_bench.reduction import reducer_set_identity  # noqa: E402
 from mimic_bench.store_files import LOCK_NAME  # noqa: E402
 from mimic_bench.training import TrainingData, TrainingRun, training_data  # noqa: E402
 from mimic_bench.validation import (  # noqa: E402
@@ -95,6 +103,7 @@ from mimic_bench.validation import (  # noqa: E402
     emulator_gate,
     judge,
     recorded_verdicts,
+    substeps_bins,
 )
 from scipy.stats import qmc  # noqa: E402
 
@@ -710,6 +719,123 @@ SCALE_SCATTER, SCALE_NOISE = 0.3, 0.01
 of sd 0.3 that the declared noise does not describe (the nugget absorbs it), and a declared
 counting noise of sd 0.01, so the emulator's own variance is 99.9% of the predictive variance and
 scaling it shows."""
+
+
+def binned(arrays: dict, units, count: int, columns=None) -> list:
+    """The measures of each of ``count`` ``SubSteps`` bins of ``arrays``, its runs at ``units``."""
+    columns = columns or control_columns()
+    return [
+        compute_measures(
+            columns,
+            **{n: (a[rows] if a.ndim == 2 else a) for n, a in arrays.items()},
+            cut=3.0,
+        )
+        for rows in substeps_bins(units, count)
+    ]
+
+
+def bin_clauses(verdict) -> list:
+    """The verdict's bin clauses as (clause, group, bin, passed)."""
+    return [(c["clause"], c["group"], c["bin"], c["passed"]) for c in verdict.clauses if "bin" in c]
+
+
+class TestSubstepsBins(unittest.TestCase):
+    """The ``SubSteps`` bins on the exact emulator (:func:`control_arrays`, split "good"), its
+    1000 runs spread evenly over ``u_SubSteps`` in [0, 1], so each of 4 bins holds 250 runs:
+    1000 alpha pairs and 500 beta pairs."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.arrays = control_arrays("good")
+        cls.units = np.linspace(0.0, 1.0, RUNS)
+        cls.block = dataclasses.replace(BLOCK, min_runs=RUNS)
+
+    def verdict(self, arrays, count=4, units=None):
+        units = self.units if units is None else units
+        bins = binned(arrays, units, count)
+        return judge(measures(arrays), self.block, ["alpha", "beta"], RUNS, bins)
+
+    def test_known_good_every_bin_passes(self):
+        """Each bin's coverage lies near P(|Z| < 2) within four binomial sds over its 500 beta
+        pairs (0.0373), so every bin clause passes, after the whole set's own clauses, unchanged,
+        and none is marginal."""
+        verdict = self.verdict(self.arrays)
+        self.assertEqual((verdict.status, verdict.marginal), ("pass", False))
+        expected = [
+            (clause, group, k, True)
+            for k in range(4)
+            for group in ("alpha", "beta")
+            for clause in ("bin_group", "bin_coverage")
+        ]
+        self.assertEqual(bin_clauses(verdict), expected)
+        whole = judge(measures(self.arrays), self.block, ["alpha", "beta"], RUNS)
+        self.assertEqual(verdict.clauses[: -len(expected)], whole.clauses)
+
+    def test_known_bad_errors_understated_only_near_u_1(self):
+        """The residuals of bin 3's runs (u at or above 0.75) times 1.6: its coverage is near
+        P(|Z| < 1.25) = 0.789, below 0.88, while the whole set's is near 0.75 x 0.9545 + 0.25 x
+        0.789 = 0.913 and passes; sharpness near 1 / sqrt(0.75 + 0.25 x 1.6^2) = 0.848 passes.
+        Bin 3's coverage clauses fail and the text names the bin; without bins the same arrays
+        pass."""
+        arrays = dict(self.arrays, Y=self.arrays["Y"].copy())
+        last = self.units >= 0.75
+        arrays["Y"][last] = arrays["mean"][last] + 1.6 * (arrays["Y"] - arrays["mean"])[last]
+        verdict = self.verdict(arrays)
+        self.assertEqual(verdict.status, "fail")
+        failures = [c for c in bin_clauses(verdict) if not c[3]]
+        self.assertEqual(
+            failures, [("bin_coverage", "alpha", 3, False), ("bin_coverage", "beta", 3, False)]
+        )
+        self.assertIn("failed: bin_coverage alpha bin 3, bin_coverage beta bin 3", verdict.text())
+        whole = judge(measures(arrays), self.block, ["alpha", "beta"], RUNS)
+        self.assertEqual(whole.status, "pass")
+        self.assertTrue(all(g.coverage.value > 0.88 for g in measures(arrays).groups))
+
+    def test_a_bin_below_its_floor_of_pairs_or_runs_fails_its_group_clause(self):
+        """Bin 1 of 3 holds runs 949 to 998 (50 runs): alpha's 200 pairs from 50 runs pass,
+        beta's 100 pairs fail; bin 2 holds run 999 alone (fewer than 200 pairs). Then one group
+        of 200 columns over one run, and of 7 columns over 29 runs (203 pairs), fail; over 30
+        runs (210 pairs) it passes."""
+        units = np.array([0.0] * 949 + [0.5] * 50 + [1.0])
+        verdict = self.verdict(self.arrays, 3, units)
+        groups = [c for c in bin_clauses(verdict) if c[0] == "bin_group"]
+        self.assertEqual(
+            groups,
+            [
+                ("bin_group", "alpha", 0, True),
+                ("bin_group", "beta", 0, True),
+                ("bin_group", "alpha", 1, True),
+                ("bin_group", "beta", 1, False),
+                ("bin_group", "alpha", 2, False),
+                ("bin_group", "beta", 2, False),
+            ],
+        )
+        for rows, columns, passed in ((1, 200, False), (29, 7, False), (30, 7, True)):
+            with self.subTest(rows=rows, columns=columns):
+                result = column_measures(np.ones((rows, columns)), 1.0)
+                self.assertGreaterEqual(result.groups[0].pairs, MIN_GROUP_PAIRS)
+                verdict = judge(result, BLOCK, ["g"], rows, [result])
+                self.assertEqual(bin_clauses(verdict)[0], ("bin_group", "g", 0, passed))
+
+    def test_a_bin_with_no_run_fails_its_group_clauses(self):
+        """Every run below u = 0.5, so bin 1 of 2 holds none: both its group clauses fail."""
+        verdict = self.verdict(self.arrays, 2, self.units / 2.01)
+        groups = [c for c in bin_clauses(verdict) if c[0] == "bin_group"]
+        self.assertEqual(
+            groups[2:], [("bin_group", "alpha", 1, False), ("bin_group", "beta", 1, False)]
+        )
+        self.assertEqual(verdict.status, "fail")
+
+    def test_bin_boundaries(self):
+        """A run at exactly k / K falls in bin k, one at exactly 1 in bin K - 1."""
+        for count in (3, 7, 49):
+            with self.subTest(bins=count):
+                units = [k / count for k in range(count)] + [1.0]
+                rows = substeps_bins(units, count)
+                expected = [[k] for k in range(count - 1)] + [[count - 1, count]]
+                self.assertEqual([list(r) for r in rows], expected)
+        rows = substeps_bins([0.25, 0.2499999, 0.0, 0.75, 0.9999999], 4)
+        self.assertEqual([list(r) for r in rows], [[1, 2], [0], [], [3, 4]])
 
 
 def scale_process(X: np.ndarray, rng: np.random.Generator) -> np.ndarray:
@@ -1592,6 +1718,163 @@ class TestEmulatorGate(CommandCase):
         [line] = recorded_verdicts(self.store, self.EMULATOR)
         self.assertIn("not judged", line)
         self.assertEqual(recorded_verdicts(self.store, "0" * 64), [])
+
+
+K8, K9, K10 = (f"{n:064x}" for n in (0xA8, 0xA9, 0xAA))
+"""The runs of proposed set ``q``'s three rows."""
+
+
+def binned_fit(**criterion) -> dict:
+    """:func:`cli_fit` with ``frac`` masked at snapshot 4 alone (snapshot 3 has no held-out value,
+    so its sharpness clauses fail), under a criterion every measure of the fixture meets."""
+    lenient = {"coverage_min": 0.01, "false_exclusion_max": 1, "sharpness_max": 1e6, "min_runs": 1}
+    fit = cli_fit()
+    fit["statistics"][1]["mask"] = {"snapshots": [4]}
+    return {**fit, "validation": {**lenient, **criterion}}
+
+
+class TestSubstepsBinsCommand(CommandCase):
+    """``emulate --validate`` with ``substeps_bins`` on the fixture spec (SubSteps over [10, 50]):
+    held-out set ``q``, proposed at drawn coordinates 0.1, 0.3 and 0.9, holds runs at SubSteps 11,
+    16 and 43 (``u_SubSteps`` 0.059, 0.292, 0.906). Three runs cannot reach the floors, so the
+    tests that show the gate passing lower them to 1 (:meth:`floors`)."""
+
+    POINTS = [[0.3, 0.6, 0.1], [0.7, 0.1, 0.3], [0.5, 0.5, 0.9]]
+    """``q``'s unit points: u_Alpha, u_Gamma and the drawn SubSteps coordinate."""
+
+    def setUp(self):
+        super().setUp()
+        design = write_proposed_design(self.spec, "q", self.POINTS, seed=5)
+        self.substeps = [int(row.value("SubSteps")) for row in design.rows]
+        for key, row in zip((K8, K9, K10), design.rows, strict=True):
+            write_store_run(self.store, key, [("q", row.row_id)], stored_k5(), self.identity)
+        self.emulator = self.fitted()
+
+    def validate(self, fit: dict, name: str):
+        """Validate on ``q`` under ``fit``; return the record, the output and the loaded fit."""
+        path = self.write(fit, name)
+        status, out, err = self.main(
+            "--emulator", self.emulator, "--validate", "q", "--fit", str(path)
+        )
+        self.assertEqual(status, 0, err)
+        record = strict_json(self.record_path(self.emulator, "q", fit_path=path))
+        return record, out, load_fit_definition(path, self.spec)
+
+    @contextlib.contextmanager
+    def floors(self):
+        """:data:`MIN_GROUP_PAIRS` and :data:`MIN_COLUMN_PAIRS` lowered to 1."""
+        with mock.patch.object(validation, "MIN_GROUP_PAIRS", 1):
+            with mock.patch.object(validation, "MIN_COLUMN_PAIRS", 1):
+                yield
+
+    def test_known_good_bins_recorded_judged_and_gated(self):
+        """With 2 bins: bin 0 holds 11 and 16, bin 1 holds 43, every clause passes and the gate
+        passes. With 4 bins bin 2 holds no run, its group clauses fail and the gate refuses."""
+        self.assertEqual(self.substeps, [11, 16, 43])
+        with self.floors():
+            record, out, fit = self.validate(binned_fit(substeps_bins=2), "two.yaml")
+            self.assertEqual(record["format_version"], 3)
+            bins = record["measures"]["bins"]
+            self.assertEqual(
+                [
+                    (b["bin"], b["u_SubSteps"], b["substeps_min"], b["substeps_max"], b["runs"])
+                    for b in bins
+                ],
+                [(0, [0.0, 0.5], 11, 16, 2), (1, [0.5, 1.0], 43, 43, 1)],
+            )
+            self.assertEqual(
+                [[g["group"] for g in b["groups"]] for b in bins], [["mf", "frac"]] * 2
+            )
+            self.assertEqual(list(bins[0]["groups"][0]), list(record["measures"]["groups"][0]))
+            self.assertEqual(record["verdict"]["status"], "pass")
+            clauses = [
+                (c["clause"], c["group"], c.get("bin")) for c in record["verdict"]["clauses"]
+            ]
+            self.assertEqual(
+                clauses[-8:],
+                [
+                    (clause, group, k)
+                    for k in range(2)
+                    for group in ("mf", "frac")
+                    for clause in ("bin_group", "bin_coverage")
+                ],
+            )
+            self.assertTrue(all(bin is None for _, _, bin in clauses[:-8]))
+            self.assertIn(
+                "SubSteps bin 0 (u_SubSteps 0 to 0.5): SubSteps 11 to 16, 2 runs, passed", out
+            )
+            self.assertEqual(
+                emulator_gate(self.store, self.emulator, fit, report=list)["status"], "passed"
+            )
+
+            record, out, fit = self.validate(binned_fit(substeps_bins=4), "four.yaml")
+            self.assertEqual(len(record["measures"]["bins"]), 4)
+            self.assertEqual(record["measures"]["bins"][2]["runs"], 0)
+            self.assertIsNone(record["measures"]["bins"][2]["substeps_min"])
+            failed = [
+                (c["clause"], c["group"], c["bin"])
+                for c in record["verdict"]["clauses"]
+                if not c["passed"]
+            ]
+            self.assertEqual(
+                failed,
+                [
+                    ("bin_group", "mf", 2),
+                    ("bin_coverage", "mf", 2),
+                    ("bin_group", "frac", 2),
+                    ("bin_coverage", "frac", 2),
+                ],
+            )
+            self.assertIn("SubSteps bin 2 (u_SubSteps 0.5 to 0.75): no run, 0 runs, failed", out)
+            with self.assertRaises(ValidationError):
+                emulator_gate(self.store, self.emulator, fit, report=list)
+
+    def test_without_the_key_no_bin_is_recorded_or_judged(self):
+        record, out, _ = self.validate(binned_fit(), "plain.yaml")
+        self.assertNotIn("bins", record["measures"])
+        self.assertFalse(any("bin" in c for c in record["verdict"]["clauses"]))
+        self.assertNotIn("SubSteps bin", out)
+
+
+class TestSubstepsBinsHeld(CommandCase):
+    """The :class:`CommandCase` store rebuilt under the fixture spec with ``SubSteps`` held at 20:
+    the emulator has no ``u_SubSteps`` input, so declared bins are not applied."""
+
+    def setUp(self):
+        super().setUp()
+        raw = analytic_spec_raw()
+        raw["substeps"] = {"fixed": 20}
+        self.spec_path = self.write(raw, "spec.yaml")
+        self.spec = load_calibration_spec(self.spec_path, self.root)
+        self.store = self.spec.store
+        self.identity = reducer_set_identity(self.spec)
+        for name in "ab":
+            write_store_design(self.store, self.spec, name)
+        self.write_runs()
+        write_store_run(self.store, K5, [("b", "b-0001")], stored_k5(), self.identity)
+
+    def test_declared_bins_are_not_applied(self):
+        """The record says so in ``measures.bins`` and the printout in one line; the verdict and
+        every other measure are those of the same fit without the key."""
+        emulator = self.fitted()
+        self.assertNotIn("u_SubSteps", load_emulator(self.store, emulator).inputs)
+        documents = []
+        for name, fit in (
+            ("binned.yaml", {**cli_fit(), "validation": {**CRITERION, "substeps_bins": 4}}),
+            ("plain.yaml", {**cli_fit(), "validation": CRITERION}),
+        ):
+            path = self.write(fit, name)
+            status, out, err = self.main(
+                "--emulator", emulator, "--validate", "b", "--fit", str(path)
+            )
+            self.assertEqual(status, 0, err)
+            documents.append((strict_json(self.record_path(emulator, fit_path=path)), out))
+        (binned, out), (plain, plain_out) = documents
+        self.assertEqual(binned["measures"].pop("bins"), validation.BINS_NOT_APPLIED)
+        self.assertEqual(binned["measures"], plain["measures"])
+        self.assertEqual(binned["verdict"], plain["verdict"])
+        self.assertIn("SubSteps bins: not applied: the spec holds SubSteps", out)
+        self.assertNotIn("SubSteps bins", plain_out)
 
 
 class TestUsage(CommandCase):

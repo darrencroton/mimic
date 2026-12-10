@@ -56,8 +56,15 @@ column of it, a ``sharpness`` clause (at or below ``sharpness_max``) and, when t
 declares ``sharpness_min``, a ``sharpness_min`` clause (at or above it), each failed whatever its
 value when the column has fewer than :data:`MIN_COLUMN_PAIRS` pairs; then the joint
 ``false_exclusion`` clause and a ``runs`` clause (distinct held-out run keys at or above
-``min_runs``). The point estimates are judged as declared; a passing clause is *marginal* when its
-interval crosses its threshold, and a passing verdict with a marginal clause is marginal too. With
+``min_runs``). When the criterion declares ``substeps_bins: K`` and the emulator has a
+``u_SubSteps`` input, the held-out runs are also partitioned into K bins of equal width in
+``u_SubSteps`` (:func:`substeps_bins`), each measured alone, and per bin and fitted group a
+``bin_group`` clause (failed below :data:`MIN_GROUP_PAIRS` pairs or with them from fewer than
+:data:`MIN_COLUMN_PAIRS` distinct runs, so one run's many columns cannot carry a bin) and a
+``bin_coverage`` clause are judged; with no ``u_SubSteps`` input the bins are not applied
+(:data:`BINS_NOT_APPLIED`). The point estimates are judged as declared; a passing clause is
+*marginal* when its interval crosses its threshold, and a passing verdict with a marginal clause is
+marginal too. With
 no masked column emulated, or none with real data, the verdict fails on the ``group`` clauses
 alone. A fit with no criterion is not judged (the verdict is None).
 
@@ -81,7 +88,12 @@ from typing import Any, Callable, Sequence
 import numpy as np
 from mimic_bench.calibration_spec import CalibrationSpec, load_calibration_spec
 from mimic_bench.component_contracts import TargetColumn
-from mimic_bench.design import SobolDesignError, sobol_design, spec_set_names
+from mimic_bench.design import (
+    SUBSTEPS_UNIT_COLUMN,
+    SobolDesignError,
+    sobol_design,
+    spec_set_names,
+)
 from mimic_bench.fit_definition import FitDefinition, ValidationBlock, load_fit_definition
 from mimic_bench.multi_emulator import EMULATORS, MultiEmulator, load_emulator
 from mimic_bench.reduction import reducer_set_identity
@@ -128,6 +140,10 @@ NOT_EMULATED = "not emulated (the emulator has no such column)"
 NOT_SUPPORTED = "not supported by the emulator"
 NO_HELD_OUT_VALUE = "no held-out run has a value"
 """The reasons a masked column is dropped (:class:`DroppedColumn`)."""
+BINS_NOT_APPLIED = "not applied: the spec holds SubSteps"
+"""The record's ``measures.bins`` when the fit declares ``substeps_bins`` and the emulator has no
+``u_SubSteps`` input."""
+
 REPEATS_RUN = "repeats the run of an earlier row"
 """The reason a held-out row is left out (:class:`ExcludedRun`) when an earlier row is the same
 run: rows that differ only in the inert coordinate share a run key, and a proposed set holds
@@ -461,7 +477,9 @@ class Verdict:
             ``sharpness_min`` (``column`` its label, and ``pairs`` its pair count, failed below
             :data:`MIN_COLUMN_PAIRS`), ``false_exclusion`` or ``runs`` (value the distinct held-out
             run keys); ``group`` and ``column`` are null where they do not apply, and a non-finite
-            value is.
+            value is. Then, when the validation is judged in ``SubSteps`` bins, per bin and group
+            ``bin_group`` (value the bin's pairs of the group) and ``bin_coverage``, which alone
+            carry ``bin``, the bin's index from 0.
     """
 
     status: str
@@ -477,11 +495,12 @@ class Verdict:
         }
 
     def text(self) -> str:
-        """The status, then each failed and each marginal clause by name."""
+        """The status, then each failed and each marginal clause by name (and bin)."""
 
         def named(clauses) -> str:
             return ", ".join(
                 " ".join(str(c[key]) for key in ("clause", "group", "column") if c[key] is not None)
+                + (f" bin {c['bin']}" if "bin" in c else "")
                 for c in clauses
             )
 
@@ -493,13 +512,23 @@ class Verdict:
         return self.status + (f" ({'; '.join(parts)})" if parts else "")
 
 
-def judge(measures: Measures, block: ValidationBlock, groups: Sequence[str], runs: int) -> Verdict:
+def judge(
+    measures: Measures,
+    block: ValidationBlock,
+    groups: Sequence[str],
+    runs: int,
+    bins: Sequence[Measures] = (),
+) -> Verdict:
     """The verdict of ``measures`` under ``block`` (see the module docstring).
 
     Args:
         groups: The fitted groups, in order; one absent from ``measures`` fails its ``group``
             clause.
         runs: The number of distinct held-out run keys.
+        bins: The measures of each ``SubSteps`` bin in order, one row per distinct run, judged
+            after the whole set: per bin and group a ``bin_group`` clause (a group's distinct runs
+            are the bin's rows with a value in it) and a ``bin_coverage`` clause, whose ``bin`` is
+            the bin's position. Empty when the validation is not judged in bins.
 
     Returns:
         The verdict; with no pair in ``measures``, only the ``group`` clauses.
@@ -509,7 +538,7 @@ def judge(measures: Measures, block: ValidationBlock, groups: Sequence[str], run
     if block.sharpness_min is not None:
         bounds.append(("sharpness_min", block.sharpness_min, operator.ge))
 
-    def add(clause, value, threshold, passed, crosses=False, group=None, column=None, pairs=None):
+    def add(clause, value, threshold, passed, crosses=False, group=None, column=None, **extra):
         clauses.append(
             {
                 "clause": clause,
@@ -519,7 +548,7 @@ def judge(measures: Measures, block: ValidationBlock, groups: Sequence[str], run
                 "threshold": threshold,
                 "passed": bool(passed),
                 "marginal": bool(passed and crosses),
-                **({} if pairs is None else {"pairs": pairs}),
+                **extra,  # a column clause's pairs, a bin clause's bin
             }
         )
 
@@ -554,6 +583,18 @@ def judge(measures: Measures, block: ValidationBlock, groups: Sequence[str], run
         crosses = joint.interval is not None and joint.interval[1] > limit
         add("false_exclusion", joint.value, limit, joint.value <= limit, crosses)
         add("runs", runs, block.min_runs, runs >= block.min_runs)
+    for index, binned in enumerate(bins):
+        reports = {report.group: report for report in binned.groups}
+        for group in groups:
+            report = reports.get(group)
+            pairs = report.pairs if report else 0
+            distinct = report.false_exclusion.denominator if report else 0
+            floor = pairs >= MIN_GROUP_PAIRS and distinct >= MIN_COLUMN_PAIRS
+            add("bin_group", pairs, MIN_GROUP_PAIRS, floor, group=group, bin=index)
+            coverage = report.coverage if report else Measure(math.nan, 0)
+            crosses = coverage.interval is not None and coverage.interval[0] < block.coverage_min
+            met = coverage.value >= block.coverage_min
+            add("bin_coverage", coverage.value, block.coverage_min, met, crosses, group, bin=index)
     status = "pass" if all(clause["passed"] for clause in clauses) else "fail"
     marginal = status == "pass" and any(clause["marginal"] for clause in clauses)
     return Verdict(status, marginal, tuple(clauses))
@@ -574,7 +615,10 @@ class Validation:
     """One validation of a saved emulator on a held-out set (see the module docstring).
 
     ``runs`` are the held-out rows in order and ``excluded`` the design rows left out with their
-    reasons; ``verdict`` is None when the fit declares no criterion.
+    reasons; ``verdict`` is None when the fit declares no criterion. ``bins`` holds, per
+    ``SubSteps`` bin, its record entry without its groups and its measures; it is
+    :data:`BINS_NOT_APPLIED` when the fit declares bins and the emulator has no ``u_SubSteps``
+    input, and None when the fit declares none.
     """
 
     emulator: str
@@ -589,6 +633,7 @@ class Validation:
     dropped: tuple[DroppedColumn, ...]
     measures: Measures
     verdict: Verdict | None
+    bins: tuple[tuple[dict[str, Any], Measures], ...] | str | None = None
 
     @property
     def keys(self) -> tuple[str, ...]:
@@ -598,6 +643,14 @@ class Validation:
     def as_json(self) -> dict[str, Any]:
         """The validation record's content (:func:`validation_path`)."""
         block = self.fit.validation
+        measures = self.measures.as_json()
+        if isinstance(self.bins, str):
+            measures["bins"] = self.bins
+        elif self.bins is not None:
+            measures["bins"] = [
+                {**entry, "groups": [group.as_json() for group in binned.groups]}
+                for entry, binned in self.bins
+            ]
         return {
             "format_version": FORMAT_VERSION,
             "emulator": self.emulator,
@@ -626,7 +679,7 @@ class Validation:
                     for d in self.dropped
                 ],
             },
-            "measures": self.measures.as_json(),
+            "measures": measures,
             "thresholds": None if block is None else block.as_json(),
             "verdict": None if self.verdict is None else self.verdict.as_json(),
         }
@@ -713,6 +766,14 @@ def training_run_changes(recorded: Sequence[tuple[str, str, str]], data: Trainin
     named = "; ".join(lines[:MAX_NAMED_ROWS])
     more = len(lines) - MAX_NAMED_ROWS
     return named + (f"; and {more} more row(s)" if more > 0 else "")
+
+
+def substeps_bins(units: Sequence[float], count: int) -> list[np.ndarray]:
+    """The rows of each of ``count`` bins of equal width in ``u_SubSteps`` over [0, 1]: bin k holds
+    the rows with ``k / count <= u < (k + 1) / count``, the last also ``u = 1``."""
+    edges = np.arange(1, count) / count
+    index = np.searchsorted(edges, np.asarray(units, dtype=np.float64), side="right")
+    return [np.flatnonzero(index == k) for k in range(count)]
 
 
 def _first_row_of_each_run(data: TrainingData) -> TrainingData:
@@ -838,29 +899,54 @@ def validate_emulator(
     names = [name for name, _, _ in masked]
     picks = [index[name] for name in names]
     keys = [run.key for run in data.runs]
-    if masked:
-        prediction = emulator.predict(data.X, columns=names)
-        measures = compute_measures(
+    prediction = emulator.predict(data.X, columns=names) if masked else None
+
+    def measure(rows: np.ndarray) -> Measures:
+        """The measures of the held-out rows ``rows``."""
+        if prediction is None:  # a failed verdict: no column, every measure undefined
+            nothing = Measure(math.nan, 0, 0)
+            return Measures((), nothing, len(rows), (), fit.implausibility_cut)
+        return compute_measures(
             [data.columns[k] for k in picks],
-            data.Y[:, picks],
-            data.V[:, picks],
-            prediction.mean,
-            prediction.var_emu,
+            data.Y[np.ix_(rows, picks)],
+            data.V[np.ix_(rows, picks)],
+            prediction.mean[rows],
+            prediction.var_emu[rows],
             prediction.nugget,
             [sigma for _, sigma, _ in masked],
             [disc for _, _, disc in masked],
             fit.implausibility_cut,
-            runs=keys,
+            runs=[keys[row] for row in rows],
         )
-    else:  # a failed verdict: no column, every measure undefined
-        nothing = Measure(math.nan, 0, 0)
-        measures = Measures((), nothing, len(keys), (), fit.implausibility_cut)
+
+    measures = measure(np.arange(len(keys)))
+    bins: tuple[tuple[dict[str, Any], Measures], ...] | str | None = None
+    count = None if fit.validation is None else fit.validation.substeps_bins
+    if count is not None and SUBSTEPS_UNIT_COLUMN not in data.inputs:
+        bins = BINS_NOT_APPLIED
+    elif count is not None:
+        units = data.X[:, data.inputs.index(SUBSTEPS_UNIT_COLUMN)]
+        low, high = (math.log10(bound) for bound in spec.substeps.range)
+        # u_SubSteps is the log unit coordinate of the integer run, so rounding recovers it.
+        values = np.rint(10.0 ** (low + units * (high - low))).astype(int)
+        entries = []
+        for k, rows in enumerate(substeps_bins(units, count)):
+            entry = {
+                "bin": k,
+                "u_SubSteps": [k / count, (k + 1) / count],
+                "substeps_min": int(values[rows].min()) if rows.size else None,
+                "substeps_max": int(values[rows].max()) if rows.size else None,
+                "runs": int(rows.size),
+            }
+            entries.append((entry, measure(rows)))
+        bins = tuple(entries)
     verdict = None
     if fit.validation is not None:
         groups = dict.fromkeys(
             observed.column.group for statistic in fit.statistics for observed in statistic.observed
         )
-        verdict = judge(measures, fit.validation, list(groups), len(set(keys)))
+        binned = [entry[1] for entry in bins] if isinstance(bins, tuple) else []
+        verdict = judge(measures, fit.validation, list(groups), len(set(keys)), binned)
     return Validation(
         emulator=str(emulator.identity),
         held_out_set=held_out_set,
@@ -874,6 +960,7 @@ def validate_emulator(
         dropped=tuple(dropped),
         measures=measures,
         verdict=verdict,
+        bins=bins,
     )
 
 
@@ -1071,6 +1158,18 @@ def report_validation(result: Validation, path: Path, replaced: bool, report: Ca
             f"{column.missing}, {column.failures}, {width}, {sharpness}"
         )
     verdict = result.verdict
+    if isinstance(result.bins, str):
+        report(f"SubSteps bins: {result.bins}")
+    elif result.bins is not None:
+        for entry, _ in result.bins:
+            k, (low, high) = entry["bin"], entry["u_SubSteps"]
+            steps = entry["substeps_min"], entry["substeps_max"]
+            held = "no run" if steps[0] is None else f"SubSteps {steps[0]} to {steps[1]}"
+            failed = any(not c["passed"] for c in verdict.clauses if c.get("bin") == k)
+            report(
+                f"SubSteps bin {k} (u_SubSteps {low:.4g} to {high:.4g}): {held}, "
+                f"{entry['runs']} runs, {'failed' if failed else 'passed'}"
+            )
     judged = verdict.text() if verdict else "not judged (the fit declares no validation criterion)"
     report(f"validation verdict: {judged}")
     report(f"{'replaced' if replaced else 'wrote'} {path}")
