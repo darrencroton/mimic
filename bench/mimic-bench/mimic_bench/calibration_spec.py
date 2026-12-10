@@ -17,8 +17,8 @@ Nothing is held silently: :attr:`CalibrationSpec.held_fixed` lists every run-fil
 template's value (``SubSteps`` when the spec has no ``substeps``, then each
 ``modules.parameters`` key that is not searched, in template order, then each numerics key the
 template states: ``TimestepScheme``, ``MinDynamicSubsteps`` and ``MaxDynamicSubsteps``, then each
-``modules.rate_integration`` key), with the value and why it is held. A held ``SubSteps`` must pass :func:`is_held_substeps_text`, the rule
-:mod:`mimic_bench.runfile` applies too.
+``modules.rate_integration`` key), with the value and why it is held. A held ``SubSteps`` must
+pass :func:`is_held_substeps_text`, the rule :mod:`mimic_bench.runfile` applies too.
 
 Statistics and targets are components. Each load builds its own registry
 (:class:`mimic_bench.extensions.Registry`): the built-in components
@@ -105,10 +105,10 @@ HELD_BY_RANGES = "held by the parameter ranges"
 HELD_BY_SPEC = "held by the spec's parameters.overrides"
 HELD_NOT_RANGED = "not in the parameter ranges (the spec has no switches)"
 HELD_NUMERICS = "a numerics setting of the template"
+"""Why a :class:`HeldValue` is held."""
 
 NUMERICS_KEYS = ("TimestepScheme", "MinDynamicSubsteps", "MaxDynamicSubsteps")
 """The top-level run-file keys that set the time step's rule, besides ``SubSteps``."""
-"""Why a :class:`HeldValue` is held."""
 
 COMMON_STATISTIC_KEYS = ("name", "kind", "target", "held_back", "select")
 """The keys of a ``statistics`` entry the loader reads itself; a kind's ``parse`` sees the rest.
@@ -819,7 +819,8 @@ def _held_parameters(
 
 def _held_numerics(template_content: dict) -> tuple[HeldValue, ...]:
     """Each numerics setting the template states: :data:`NUMERICS_KEYS`, then each
-    ``modules.rate_integration`` key in template order (a value that is not a mapping, as one entry).
+    ``modules.rate_integration`` key in template order (a value that is not a mapping is one
+    entry).
     """
     found = [
         HeldValue(key, template_content[key], HELD_NUMERICS)
