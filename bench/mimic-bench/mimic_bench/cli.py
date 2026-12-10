@@ -1042,7 +1042,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--region",
         type=Path,
         action="append",
-        default=[],
+        required=True,
         help="a region directory of --spec written by region --posterior, an entry (repeatable)",
     )
     trended.add_argument(

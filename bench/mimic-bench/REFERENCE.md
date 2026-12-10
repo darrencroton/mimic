@@ -84,7 +84,7 @@ No command reads runs it does not plan, except `rescore`, whose answer is every 
 
 ### The lock
 
-`<store>/.lock` is created exclusively and removed when the command ends, interrupted or not. SIGINT, SIGTERM and SIGHUP are handled; SIGKILL cannot be. Commands that only read (`report`, `compare`, `plant score`) take no lock.
+`<store>/.lock` is created exclusively and removed when the command ends, interrupted or not. SIGINT, SIGTERM and SIGHUP are handled; SIGKILL cannot be. Commands that only read (`report`, `compare`, `trend`, `plant score`) take no lock.
 
 ### `lineage.json`
 

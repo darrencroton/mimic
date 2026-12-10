@@ -213,6 +213,12 @@ def trend_document(entries: Sequence[Inputs], reference: int) -> dict[str, Any]:
     )
 
 
+def _at_level(intervals: Sequence[Mapping[str, Any]], level: float) -> Any:
+    """The physical bounds of the interval at ``level``, whatever the intervals' order (every
+    entry has the same levels: :func:`check_entries`)."""
+    return next(interval["physical"] for interval in intervals if interval["level"] == level)
+
+
 def trend_markdown(document: Mapping[str, Any]) -> str:
     """``trend.md``: the two flags and the note, the entries, then a table per parameter, from
     ``document`` alone."""
@@ -243,16 +249,20 @@ def trend_markdown(document: Mapping[str, Any]) -> str:
         "usable columns=columns; spec=spec.file; region",
     )
     for parameter in document["parameters"]:
-        levels = [interval["level"] for interval in parameter["entries"][0]["intervals"]]
+        levels = sorted(interval["level"] for interval in parameter["entries"][0]["intervals"])
+        rows = [
+            {**row, "by_level": [_at_level(row["intervals"], level) for level in levels]}
+            for row in parameter["entries"]
+        ]
         intervals = "; ".join(
-            f"{_cell(level)} interval=intervals.{k}.physical" for k, level in enumerate(levels)
+            f"{_cell(level)} interval=by_level.{k}" for k, level in enumerate(levels)
         )
         lines += [
             f"## {_cell(parameter['name'])} ({parameter['scale']}, "
             f"{_cell(parameter['range'])})",
             "",
             *_table(
-                parameter["entries"],
+                rows,
                 f"SubSteps=substeps; {intervals}; median; non-implausible=non_implausible; "
                 "median shift (reference widths)=median_shift_in_reference_widths; "
                 "Wasserstein-1=wasserstein1; split-half Wasserstein-1=split_half_wasserstein1; "
@@ -275,9 +285,9 @@ def trend_command(
 ) -> int:
     """Run ``trend``: write ``trend.json`` and ``trend.md`` to a new ``out``. Returns 0.
 
-    Each of ``regions`` is a region directory of ``spec_path`` and each of ``entries`` a spec and a
-    region directory of it; every one is read with ``fit_path``, and ``out`` is checked against
-    every entry's store.
+    Each of ``regions`` (at least one, as the command line requires) is a region directory of
+    ``spec_path`` and each of ``entries`` a spec and a region directory of it; every one is read
+    with ``fit_path``, and ``out`` is checked against every entry's store.
 
     Raises:
         TrendError: For fewer than two entries, entries that differ in more than ``SubSteps``, or a

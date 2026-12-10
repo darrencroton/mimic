@@ -22,6 +22,7 @@ from the first in the one field at fault.
 * The refusals, in one table, each exit 1 through ``cli.main`` and write nothing.
 """
 
+import io
 import json
 import os
 import re
@@ -29,6 +30,7 @@ import shutil
 import sys
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import numpy as np
 import yaml
@@ -36,13 +38,15 @@ import yaml
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
+import mimic_bench.cli as cli  # noqa: E402
 from common import module_tmp_path, tmp_path  # noqa: E402
 from fixtures import NUMBER, ReportCase, replant_region  # noqa: E402
 from mimic_bench.calibration_spec import load_calibration_spec  # noqa: E402
+from mimic_bench.design import _from_unit  # noqa: E402
 from mimic_bench.fit_definition import load_fit_definition  # noqa: E402
 from mimic_bench.provenance import sha256_bytes  # noqa: E402
 from mimic_bench.report_inputs import ReportError  # noqa: E402
-from mimic_bench.trend import TrendError, trend_command  # noqa: E402
+from mimic_bench.trend import TrendError, trend_command, trend_markdown  # noqa: E402
 
 _MINE: dict = {}
 """The extra attributes of :class:`TrendCase`, built by its first subclass and shared."""
@@ -272,6 +276,25 @@ class TestThreeSubSteps(TrendCase):
             self.assertIn(text(value), written, value)
 
 
+class TestMarkdownLevels(TrendCase):
+    def test_each_interval_sits_under_its_own_level_whatever_its_row_order(self):
+        """One entry's interval rows reversed: every cell is still under its level's heading."""
+        given = self.regions(*(self.sampled[s] for s in STEPS))
+        document = self.written(tmp_path(self) / "trend", *given)
+        parameter = document["parameters"][0]
+        parameter["entries"][1]["intervals"].reverse()
+        lines = trend_markdown(document).splitlines()
+        start = lines.index(next(line for line in lines if parameter["name"] in line))
+        header = [cell.strip() for cell in lines[start + 2].strip("|").split("|")]
+        for k, row in enumerate(parameter["entries"]):
+            cells = [cell.strip() for cell in lines[start + 4 + k].strip("|").split("|")]
+            self.assertEqual(cells[0], str(row["substeps"]))
+            for interval in row["intervals"]:
+                column = header.index(f"{interval['level']:.6g} interval")
+                low, high = interval["physical"]
+                self.assertEqual(cells[column], f"{low:.6g} to {high:.6g}")
+
+
 class TestFixedSpecs(TrendCase):
     """Two specs held at SubSteps 10 and 20, each with its own store and a region of another
     emulator, through ``--region`` and ``--entry``."""
@@ -335,6 +358,51 @@ class TestMovedPosterior(TrendCase):
                     self.assertGreaterEqual(row["wasserstein1"], 10 * noise)
                 else:
                     self.assertLessEqual(row["wasserstein1"], 3 * noise, (d, row["substeps"]))
+
+    def test_each_row_carries_its_own_entrys_intervals_median_and_range(self):
+        """Entries of other draws and other bounding boxes: each row's intervals are its own
+        posterior's, its median that of its own stored draws in physical units and its
+        non-implausible range its own region's."""
+        parameters = self.spec.parameters.searched
+        given = {}
+        for steps in STEPS:
+            unit = [steps / 100, 1 - steps / 100]
+            box = {
+                p.name: {"unit": unit, "physical": [_from_unit(u, p.range, p.scale) for u in unit]}
+                for p in parameters
+            }
+            given[steps] = self.replant(
+                f"own-{steps}",
+                self.own_spec,
+                steps,
+                chain=draws(self.spec, seed=300 + steps),
+                region={"bounding_box": box},
+            )
+        document = self.written(tmp_path(self) / "trend", *self.regions(*given.values()))
+        for d, (parameter, row_of) in enumerate(
+            zip(parameters, document["parameters"], strict=True)
+        ):
+            medians = set()
+            for row in row_of["entries"]:
+                directory = given[row["substeps"]]
+                recorded = json.loads((directory / "posterior.json").read_text())["summary"]
+                intervals = recorded["parameters"][d]["intervals"]
+                self.assertEqual(
+                    row["intervals"],
+                    [{"level": i["level"], "physical": i["physical"]} for i in intervals],
+                )
+                column = np.load(directory / "posterior-draws.npz")["chain"][:, :, d]
+                median = _from_unit(float(np.median(column)), parameter.range, parameter.scale)
+                self.assertEqual(row["median"], median)
+                medians.add(median)
+                region = json.loads((directory / "region.json").read_text())
+                self.assertEqual(
+                    row["non_implausible"], region["bounding_box"][parameter.name]["physical"]
+                )
+            self.assertEqual(len(medians), len(STEPS), parameter.name)
+            self.assertEqual(
+                len({tuple(r["non_implausible"]) for r in row_of["entries"]}), len(STEPS)
+            )
 
     def test_a_zero_width_reference_gives_every_entry_a_null_shift(self):
         chains = {steps: draws(self.spec, seed=200 + steps) for steps in STEPS}
@@ -514,6 +582,23 @@ class TestRefusals(TrendCase):
                 self.assertEqual(status, 1, err)
                 self.assertIn(message, err)
                 self.assertFalse(out.exists())
+
+    def test_entries_without_a_region_of_the_spec_are_a_usage_mistake(self):
+        """``--spec`` names the ``--region`` entries, so at least one is required: two ``--entry``
+        pairs alone exit 2 through ``cli.main`` and write nothing."""
+        out = tmp_path(self) / "trend"
+        entry = (str(self.other_spec), str(self.other_region))
+        level = tuple(map(str, self.entries["posterior levels"]))
+        argv = [
+            "trend", "--spec", str(self.own_spec), "--fit", str(self.fit_path),
+            "--entry", *entry, "--entry", *level, "--reference", "20", "--out", str(out),
+        ]  # fmt: skip
+        with mock.patch("sys.stderr", io.StringIO()) as stderr:
+            with self.assertRaises(SystemExit) as raised:
+                cli.main(argv)
+        self.assertEqual(raised.exception.code, 2)
+        self.assertIn("--region", stderr.getvalue())
+        self.assertFalse(out.exists())
 
     def test_the_template_entry_differs_only_in_its_timestep_scheme(self):
         spec_path, _ = self.entries["template SHA-256"]
