@@ -792,19 +792,31 @@ class TestSubstepsBins(unittest.TestCase):
         self.assertTrue(all(g.coverage.value > 0.88 for g in measures(arrays).groups))
 
     def test_a_bin_coverage_interval_crossing_its_threshold_is_marginal(self):
-        """At ``coverage_min`` 0.935 the whole set's coverage intervals (over 4000 and 2000 pairs)
-        lie above it, but alpha's in bin 2 and beta's in bin 3 (each near 0.95, over 1000 and 500
-        pairs) cross it: the verdict passes, marginal on those two clauses alone, and the text
-        names their bins."""
-        block = dataclasses.replace(self.block, coverage_min=0.935)
-        bins = binned(self.arrays, self.units, 4)
-        verdict = judge(measures(self.arrays), block, ["alpha", "beta"], RUNS, bins)
+        """Hand-worked, with no random draw: one column of 400 runs, predictive sd 1, residual 1
+        (covered) but for 10 runs of bin 1 of 2 at 2.5 (not covered; ``I`` = 2.5, below the cut 3,
+        so no false exclusion). Bin 1's coverage is 190/200 = 0.95, with clustered variance
+        200/199 x (10 x 0.95^2 + 190 x 0.05^2) / 200^2 = 2.3869e-4, so its interval is 0.95 +/-
+        1.96 x 0.015450 = [0.9197, 0.9803]; the whole set's is 390/400 = 0.975 with variance
+        400/399 x (10 x 0.975^2 + 390 x 0.025^2) / 400^2 = 6.1090e-5, so [0.9597, 0.9903]; bin
+        0's is 1. Against ``coverage_min`` 0.94, bin 1's coverage passes while its interval
+        crosses it, the whole set's clears it by 0.02, and sharpness (1 / sqrt(1.13125) = 0.940)
+        and false exclusion (0) pass: the verdict passes, marginal on ``bin_coverage g bin 1``
+        alone, and the text names the bin."""
+        residual = np.ones((400, 1))
+        residual[200:210] = 2.5
+        units = np.repeat([0.25, 0.75], 200)
+        whole = column_measures(residual, 1.0)
+        bins = [column_measures(residual[rows], 1.0) for rows in substeps_bins(units, 2)]
+        assert_approx(bins[1].groups[0].coverage.interval[0], 0.95 - 1.96 * 0.0154497, rel_tol=1e-5)
+        assert_approx(whole.groups[0].coverage.interval[0], 0.975 - 1.96 * 0.0078160, rel_tol=1e-5)
+        block = dataclasses.replace(BLOCK, coverage_min=0.94)
+        verdict = judge(whole, block, ["g"], 400, bins)
         self.assertEqual((verdict.status, verdict.marginal), ("pass", True))
         marginal = [
             (c["clause"], c["group"], c.get("bin")) for c in verdict.clauses if c["marginal"]
         ]
-        self.assertEqual(marginal, [("bin_coverage", "alpha", 2), ("bin_coverage", "beta", 3)])
-        self.assertIn("marginal: bin_coverage alpha bin 2, bin_coverage beta bin 3", verdict.text())
+        self.assertEqual(marginal, [("bin_coverage", "g", 1)])
+        self.assertEqual(verdict.text(), "pass (marginal: bin_coverage g bin 1)")
 
     def test_a_bin_below_its_floor_of_pairs_or_runs_fails_its_group_clause(self):
         """Bin 1 of 3 holds runs 949 to 998 (50 runs): alpha's 200 pairs from 50 runs pass,
