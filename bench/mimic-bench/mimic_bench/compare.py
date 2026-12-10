@@ -465,7 +465,7 @@ def split_half(chain: np.ndarray) -> float:
     return wasserstein1(chain[:half].ravel(), chain[half:].ravel())
 
 
-def _convergence(inputs: Inputs) -> dict[str, Any]:
+def convergence_summary(inputs: Inputs) -> dict[str, Any]:
     """The posterior's ``stored_thinning`` (``absent`` when it records none), whether it converged
     and the lowest effective sample size of its sampled coordinates."""
     record = inputs.posterior["convergence"]
@@ -516,8 +516,8 @@ def compare_posteriors(
         )
     largest = max(rows, key=lambda row: row["wasserstein1"], default={"name": None})
     return {
-        "a": _convergence(a),
-        "b": _convergence(b),
+        "a": convergence_summary(a),
+        "b": convergence_summary(b),
         "coordinates": rows,
         "largest_wasserstein1_coordinate": largest["name"],
     }

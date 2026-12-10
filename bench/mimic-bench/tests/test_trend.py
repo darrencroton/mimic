@@ -1,0 +1,528 @@
+"""``trend`` (:mod:`mimic_bench.trend`): calibrations along the ``SubSteps`` axis set side by side,
+each entry's posterior against a reference entry's, judging nothing.
+
+The stored outputs are :class:`fixtures.ReportCase`'s, its store copied into one of this module's
+own with a spec of its own naming it, so the regions added here do not change the report's store.
+Three regions are sampled from the fixture's emulator with ``region --posterior`` (seed 1, beside
+the fixture's own region of seed 0), conditioned at ``SubSteps`` 10, 14 and 20 (the range spec's).
+The other regions are copies of the one at 14, rewritten by :func:`fixtures.replant_region` as
+regions of other specs, of other ``SubSteps`` or with other draws: so each refusal's entry differs
+from the first in the one field at fault.
+
+* Known good: the three regions of one emulator, ordered by ``SubSteps``, with each entry's
+  intervals the ones its ``posterior.json`` records, the reference's shift and distance 0 (the
+  fixture's fit leaves the whole box plausible and its posteriors coincide, so the moved posterior
+  below carries the non-zero distances); two
+  specs held at ``SubSteps`` 10 and 20 (``substeps: {fixed: N}``), each with its own store,
+  through ``--region`` and ``--entry``.
+* A moved posterior: seeded draws, normal about 0.5 with standard deviation 0.05 in every
+  coordinate, independent per entry, one coordinate displaced by :data:`PLANTED` at one
+  ``SubSteps``. A zero-width reference coordinate gives a null shift for every entry.
+* An empty region and other usable columns raise their flags.
+* The refusals, in one table, each exit 1 through ``cli.main`` and write nothing.
+"""
+
+import json
+import os
+import re
+import shutil
+import sys
+import unittest
+from pathlib import Path
+
+import numpy as np
+import yaml
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+from common import module_tmp_path, tmp_path  # noqa: E402
+from fixtures import NUMBER, ReportCase, replant_region  # noqa: E402
+from mimic_bench.calibration_spec import load_calibration_spec  # noqa: E402
+from mimic_bench.fit_definition import load_fit_definition  # noqa: E402
+from mimic_bench.provenance import sha256_bytes  # noqa: E402
+from mimic_bench.report_inputs import ReportError  # noqa: E402
+from mimic_bench.trend import TrendError, trend_command  # noqa: E402
+
+_MINE: dict = {}
+"""The extra attributes of :class:`TrendCase`, built by its first subclass and shared."""
+
+STEPS = (10, 14, 20)
+"""The ``SubSteps`` of the fixture's three sampled regions."""
+
+PLANTED = -0.1
+"""The displacement, in unit coordinates, of the moved posterior's coordinate."""
+
+MOVED = 2
+"""The searched coordinate the moved posterior displaces."""
+
+
+def draws(spec, seed: int, steps: int = 200, walkers: int = 16) -> np.ndarray:
+    """A seeded chain: every searched coordinate normal about 0.5 with standard deviation 0.05,
+    the inert one uniform on [0, 1]."""
+    rng = np.random.default_rng(seed)
+    count = len(spec.parameters.searched)
+    searched = rng.normal(0.5, 0.05, size=(steps, walkers, count)).clip(0.0, 1.0)
+    return np.concatenate([searched, rng.uniform(0.0, 1.0, size=(steps, walkers, 1))], axis=2)
+
+
+def tree(directory: Path) -> dict:
+    """Every file under ``directory`` with its modification time."""
+    return {
+        str(path.relative_to(directory)): path.stat().st_mtime_ns
+        for path in sorted(directory.rglob("*"))
+    }
+
+
+class TrendCase(ReportCase):
+    """The report's stored outputs, copied, with the regions of the module docstring."""
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        if not _MINE:
+            before = set(vars(cls))
+            cls.build_extras()
+            _MINE.update({k: v for k, v in vars(cls).items() if k not in before})
+        for name, value in _MINE.items():
+            setattr(cls, name, value)
+
+    @classmethod
+    def build_extras(cls):
+        cls.home = module_tmp_path()
+        cls.mine = cls.home / "store"
+        shutil.copytree(cls.store, cls.mine)
+        cls.raw = yaml.safe_load(cls.spec_path.read_text())
+        cls.own_spec = cls.write_spec("spec.yaml", store=str(cls.mine))
+        cls.sampled = {}
+        for steps in STEPS:
+            before = set(os.listdir(cls.mine / "regions"))
+            cls.command(
+                "region", "--spec", str(cls.own_spec), "--fit", str(cls.fit_path), "--emulator",
+                cls.emulator, "--n", "256", "--posterior", "--ess", "20", "--min-draws", "400",
+                "--max-steps", "60", "--seed", "1", "--substeps", str(steps),
+            )  # fmt: skip
+            [new] = set(os.listdir(cls.mine / "regions")) - before
+            cls.sampled[steps] = cls.mine / "regions" / new
+
+    @classmethod
+    def write_spec(cls, name: str, **changes) -> Path:
+        """A copy of the fixture's spec under this module's directory, with ``changes``."""
+        path = cls.home / name
+        path.write_text(yaml.safe_dump({**cls.raw, **changes}, sort_keys=False))
+        return path
+
+    @classmethod
+    def replant(cls, name: str, spec_path: Path, steps: int, *, store: Path | None = None, **kw):
+        """:func:`replant_region` of the region at 14 as a region of ``spec_path`` at ``steps``
+        under ``store``'s ``regions/`` (this module's directory when None)."""
+        spec = load_calibration_spec(spec_path, cls.root)
+        fit = load_fit_definition(cls.fit_path, spec)
+        region = {"settings": {**cls.settings(), "substeps": steps}, **kw.pop("region", {})}
+        directory = (store / "regions" if store else cls.home / "regions") / name
+        return replant_region(cls.sampled[14], directory, spec, fit, region=region, **kw)
+
+    @classmethod
+    def settings(cls) -> dict:
+        return json.loads((cls.sampled[14] / "region.json").read_text())["settings"]
+
+    @classmethod
+    def trend(cls, out, *arguments, spec=None, reference=14):
+        return cls.main(
+            "trend", "--spec", str(spec or cls.own_spec), "--fit", str(cls.fit_path), *arguments,
+            "--reference", str(reference), "--out", str(out),
+        )  # fmt: skip
+
+    @staticmethod
+    def regions(*directories) -> list:
+        return [a for directory in directories for a in ("--region", str(directory))]
+
+    @staticmethod
+    def document(out) -> dict:
+        return json.loads((Path(out) / "trend.json").read_text())
+
+    def written(self, out, *arguments, **options) -> dict:
+        status, _, err = self.trend(out, *arguments, **options)
+        self.assertEqual(status, 0, err)
+        return self.document(out)
+
+
+class TestThreeSubSteps(TrendCase):
+    """The three regions of one emulator, reference 14."""
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls.out = cls.home / "three"
+        cls.before = tree(cls.mine)
+        given = [cls.sampled[s] for s in (20, 10, 14)]
+        cls.status, _, cls.stderr = cls.trend(cls.out, *cls.regions(*given))
+        cls.after = tree(cls.mine)
+
+    def setUp(self):
+        self.assertEqual(self.status, 0, self.stderr)
+        self.json = self.document(self.out)
+
+    def test_it_writes_both_files_and_touches_no_store(self):
+        self.assertEqual(sorted(os.listdir(self.out)), ["trend.json", "trend.md"])
+        self.assertEqual(self.after, self.before)
+
+    def test_the_entries_are_ordered_by_substeps_and_share_one_emulator(self):
+        entries = self.json["entries"]
+        self.assertEqual([e["substeps"] for e in entries], list(STEPS))
+        self.assertEqual({e["emulator"] for e in entries}, {self.emulator})
+        self.assertTrue(self.json["shared_emulator"])
+        self.assertTrue(self.json["same_columns"])
+        self.assertEqual({e["empty_region"] for e in entries}, {False})
+        self.assertEqual([e["region"] for e in entries], [str(self.sampled[s]) for s in STEPS])
+
+    def test_each_entry_carries_its_regions_and_posteriors_records(self):
+        for entry in self.json["entries"]:
+            directory = self.sampled[entry["substeps"]]
+            region = json.loads((directory / "region.json").read_text())
+            posterior = json.loads((directory / "posterior.json").read_text())
+            spec_bytes = Path(entry["spec"]["file"]).read_bytes()
+            self.assertEqual(entry["spec"]["sha256"], sha256_bytes(spec_bytes))
+            self.assertEqual(entry["volume"]["fraction"], region["volume"]["fraction"])
+            self.assertEqual(entry["volume"]["interval"], region["volume"]["interval"])
+            self.assertEqual(entry["validation_status"], region["validation"]["status"])
+            columns = region["masked_columns"]["columns"]
+            self.assertEqual(
+                entry["usable_columns"], [[c["statistic"], c["label"]] for c in columns]
+            )
+            lowest = min(p["ess"] for p in posterior["convergence"]["parameters"])
+            self.assertEqual(entry["convergence"]["lowest_ess"], lowest)
+            self.assertEqual(
+                entry["convergence"]["converged"], posterior["convergence"]["converged"]
+            )
+
+    def test_each_entrys_intervals_are_those_its_posterior_records(self):
+        names = [p.name for p in self.spec.parameters.searched]
+        self.assertEqual([p["name"] for p in self.json["parameters"]], names)
+        for d, parameter in enumerate(self.json["parameters"]):
+            for row in parameter["entries"]:
+                directory = self.sampled[row["substeps"]]
+                posterior = json.loads((directory / "posterior.json").read_text())
+                recorded = posterior["summary"]["parameters"][d]
+                self.assertEqual(recorded["name"], parameter["name"])
+                self.assertEqual(
+                    row["intervals"],
+                    [
+                        {"level": i["level"], "physical": i["physical"]}
+                        for i in recorded["intervals"]
+                    ],
+                )
+                region = json.loads((directory / "region.json").read_text())
+                box = region["bounding_box"][parameter["name"]]["physical"]
+                self.assertEqual(row["non_implausible"], box)
+
+    def test_the_reference_has_shift_and_distance_0(self):
+        for parameter in self.json["parameters"]:
+            [reference] = [r for r in parameter["entries"] if r["substeps"] == 14]
+            self.assertEqual(reference["wasserstein1"], 0.0)
+            self.assertEqual(reference["median_shift_in_reference_widths"], 0.0)
+            self.assertEqual(
+                reference["split_half_wasserstein1"], reference["split_half_wasserstein1_reference"]
+            )
+
+    def test_every_file_read_is_listed_with_its_sha256(self):
+        files = self.json["files"]
+        tags = {"spec", "template", "ranges", "fit", "region", "region.npz", "posterior", "draws"}
+        self.assertEqual(set(files), {f"ss{s}.{t}" for s in STEPS for t in tags})
+        for recorded in files.values():
+            data = Path(recorded["file"]).read_bytes()
+            self.assertEqual(sha256_bytes(data), recorded["sha256"])
+
+    def test_the_markdown_opens_with_the_flags_and_note_and_holds_no_number_the_json_lacks(self):
+        markdown = (self.out / "trend.md").read_text()
+        head = markdown.split("## Entries")[0]
+        self.assertIn("Shared emulator: yes", head)
+        self.assertIn("Same usable columns: yes", head)
+        self.assertIn(self.json["note"], head)
+
+        def text(value):
+            return str(value) if isinstance(value, int) else f"{value:.6g}"
+
+        held = set()
+
+        def collect(node):
+            if isinstance(node, dict):
+                for key, value in node.items():
+                    if key != "format_version":
+                        collect(value)
+            elif isinstance(node, list):
+                for value in node:
+                    collect(value)
+            elif isinstance(node, (int, float)) and not isinstance(node, bool):
+                held.add(text(node))
+
+        collect(self.json)
+        written = [m.group(0) for m in NUMBER.finditer(re.sub(r"`[^`]*`", " ", markdown))]
+        self.assertTrue(written)
+        self.assertEqual([n for n in written if n not in held], [])
+        row = self.json["parameters"][0]["entries"][0]
+        sample = (
+            row["wasserstein1"],
+            row["median_shift_in_reference_widths"],
+            row["intervals"][0]["physical"][0],
+            self.json["entries"][2]["convergence"]["lowest_ess"],
+            self.json["entries"][0]["volume"]["fraction"],
+        )
+        for value in sample:
+            self.assertIn(text(value), written, value)
+
+
+class TestFixedSpecs(TrendCase):
+    """Two specs held at SubSteps 10 and 20, each with its own store and a region of another
+    emulator, through ``--region`` and ``--entry``."""
+
+    def test_two_held_specs_give_two_entries_of_two_emulators(self):
+        stores, specs, regions = {}, {}, {}
+        for steps, emulator in ((10, "a" * 64), (20, "b" * 64)):
+            stores[steps] = self.home / f"fixed-store-{steps}"
+            (stores[steps] / "regions").mkdir(parents=True, exist_ok=True)
+            specs[steps] = self.write_spec(
+                f"fixed-{steps}.yaml", store=str(stores[steps]), substeps={"fixed": steps}
+            )
+            regions[steps] = self.replant(
+                f"fixed-{steps}",
+                specs[steps],
+                steps,
+                store=stores[steps],
+                region={"emulator": emulator, "conditioned": {}},
+            )
+        before = {s: tree(stores[s]) for s in stores}
+        out = tmp_path(self) / "trend"
+        document = self.written(
+            out,
+            "--region", str(regions[10]), "--entry", str(specs[20]), str(regions[20]),
+            spec=specs[10], reference=10,
+        )  # fmt: skip
+        self.assertEqual([e["substeps"] for e in document["entries"]], [10, 20])
+        self.assertEqual(
+            [e["spec"]["file"] for e in document["entries"]], [str(specs[10]), str(specs[20])]
+        )
+        self.assertFalse(document["shared_emulator"])
+        self.assertEqual({s: tree(stores[s]) for s in stores}, before)
+
+
+class TestMovedPosterior(TrendCase):
+    """Seeded draws, one coordinate displaced by :data:`PLANTED` at SubSteps 20, reference 14."""
+
+    def test_the_planted_shift_is_found_and_stands_out_of_the_noise(self):
+        chains = {steps: draws(self.spec, seed=100 + steps) for steps in STEPS}
+        chains[20][:, :, MOVED] += PLANTED
+        given = [
+            self.replant(f"moved-{steps}", self.own_spec, steps, chain=chains[steps])
+            for steps in STEPS
+        ]
+        document = self.written(tmp_path(self) / "trend", *self.regions(*given))
+        reference_width = None
+        posterior = json.loads((given[1] / "posterior.json").read_text())
+        for interval in posterior["summary"]["parameters"][MOVED]["intervals"]:
+            if interval["level"] == 0.68:
+                reference_width = interval["width_fraction_of_searched_range"]
+        planted = PLANTED / reference_width
+        for d, parameter in enumerate(document["parameters"]):
+            for row in parameter["entries"]:
+                noise = max(
+                    row["split_half_wasserstein1"], row["split_half_wasserstein1_reference"]
+                )
+                if d == MOVED and row["substeps"] == 20:
+                    shift = row["median_shift_in_reference_widths"]
+                    self.assertLess(shift, 0.0)
+                    self.assertLessEqual(abs(shift - planted), 0.1 * abs(planted))
+                    self.assertGreaterEqual(row["wasserstein1"], 10 * noise)
+                else:
+                    self.assertLessEqual(row["wasserstein1"], 3 * noise, (d, row["substeps"]))
+
+    def test_a_zero_width_reference_gives_every_entry_a_null_shift(self):
+        chains = {steps: draws(self.spec, seed=200 + steps) for steps in STEPS}
+        chains[14][:, :, 0] = 0.5
+        given = [
+            self.replant(f"flat-{steps}", self.own_spec, steps, chain=chains[steps])
+            for steps in STEPS
+        ]
+        document = self.written(tmp_path(self) / "trend", *self.regions(*given))
+        first, *others = document["parameters"]
+        self.assertEqual({r["median_shift_in_reference_widths"] for r in first["entries"]}, {None})
+        for parameter in others:
+            [reference] = [r for r in parameter["entries"] if r["substeps"] == 14]
+            self.assertEqual(reference["median_shift_in_reference_widths"], 0.0)
+
+
+class TestFlags(TrendCase):
+    def test_an_empty_region_and_other_usable_columns_raise_their_flags(self):
+        region = json.loads((self.sampled[14] / "region.json").read_text())
+        masked = region["masked_columns"]
+        fewer = {**masked, "columns": masked["columns"][:1], "usable": 1}
+        given = [
+            self.replant(
+                "empty-10",
+                self.own_spec,
+                10,
+                region={"ranges": None, "bounding_box": None},
+                posterior={"region_empty": True},
+            ),
+            self.sampled[14],
+            self.replant("fewer-20", self.own_spec, 20, region={"masked_columns": fewer}),
+        ]
+        document = self.written(tmp_path(self) / "trend", *self.regions(*given))
+        self.assertEqual([e["empty_region"] for e in document["entries"]], [True, False, False])
+        self.assertFalse(document["same_columns"])
+        self.assertTrue(document["shared_emulator"])
+        self.assertEqual(
+            {r["non_implausible"] for p in document["parameters"] for r in p["entries"][:1]},
+            {None},
+        )
+
+
+class TestRefusals(TrendCase):
+    """Each refusal: its class, the field its message starts with, exit 1, nothing written."""
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        root, raw = cls.root, cls.raw
+        template = yaml.safe_load((root / raw["template"]).read_text())
+
+        def package(model: str, simulation: str, name: str) -> str:
+            """A template copy naming ``model`` and ``simulation`` (with each's metadata)."""
+            if model != raw["model"]:
+                ranges = root / "models" / raw["model"] / "parameter_ranges.yaml"
+                (root / "models" / model / "input").mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(ranges, root / "models" / model / "parameter_ranges.yaml")
+            if simulation != raw["simulation"]:
+                info = root / "simulations" / raw["simulation"] / "simulation_info.yaml"
+                (root / "simulations" / simulation).mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(info, root / "simulations" / simulation / "simulation_info.yaml")
+            relative = f"models/{model}/input/{name}"
+            changed = {
+                **template,
+                "model": {**template["model"], "name": model},
+                "simulation": {**template["simulation"], "name": simulation},
+            }
+            (root / relative).write_text(yaml.safe_dump(changed, sort_keys=False))
+            return relative
+
+        dynamic = f"models/{raw['model']}/input/trend-dynamic.yaml"
+        text = (root / raw["template"]).read_text()
+        (root / dynamic).write_text(text + "TimestepScheme: dynamic\n")
+        smf = raw["statistics"][0]
+        other_target = {**smf["target"], "comparison_window": [0.0, 0.3]}  # the observed values
+        overrides = [{"name": cls.spec.parameters.searched[0].name, "range": [0.02, 0.2]}]
+        own = str(cls.mine)
+        variants = {
+            "model": dict(
+                model="trendmodel", template=package("trendmodel", raw["simulation"], "t.yaml")
+            ),
+            "simulation": dict(
+                simulation="trend-simulation",
+                template=package(raw["model"], "trend-simulation", "t-sim.yaml"),
+            ),
+            "box": dict(box={"first_file": 0, "last_file": 2}),
+            "fit identity": dict(
+                statistics=[{**smf, "target": other_target}, raw["statistics"][1]]
+            ),
+            "reducer-set identity": dict(
+                statistics=[*raw["statistics"], {**smf, "name": "smf_z0_twice"}]
+            ),
+            "searched parameters": dict(parameters={**raw["parameters"], "overrides": overrides}),
+            "template SHA-256": dict(template=dynamic),
+        }
+        cls.entries = {}
+        for k, (field, changes) in enumerate(variants.items()):
+            spec_path = cls.write_spec(f"entry-{k}.yaml", store=own, **changes)
+            cls.entries[field] = (spec_path, cls.replant(f"entry-{k}", spec_path, 20))
+        cls.entries["posterior levels"] = (
+            cls.own_spec,
+            cls.replant("levels", cls.own_spec, 20, levels=[0.68, 0.9]),
+        )
+        cls.zero = cls.replant("zero", cls.own_spec, 0)
+        cls.no_posterior = cls.home / "bare-14"
+        shutil.copytree(cls.sampled[14], cls.no_posterior)
+        (cls.no_posterior / "posterior.json").unlink()
+        cls.other_store = cls.home / "other-store"
+        (cls.other_store / "regions").mkdir(parents=True)
+        cls.other_spec = cls.write_spec(
+            "other-store.yaml", store=str(cls.other_store), substeps={"fixed": 20}
+        )
+        cls.other_region = cls.replant("other-20", cls.other_spec, 20, store=cls.other_store)
+        cls.rows = cls.table()
+
+    @classmethod
+    def table(cls) -> list:
+        """``(name, regions, entries, reference, error class, field, out)``; ``out`` None for a
+        fresh directory."""
+        ten, fourteen = cls.sampled[10], cls.sampled[14]
+        rows = [
+            ("one entry", [fourteen], [], 14, TrendError, "entries", None),
+            ("SubSteps 0", [fourteen, cls.zero], [], 14, TrendError, "settings.substeps", None),
+            ("SubSteps twice", [fourteen, fourteen], [], 14, TrendError, "settings.substeps", None),
+            ("no such reference", [ten, fourteen], [], 20, TrendError, "--reference", None),
+            (
+                "missing posterior",
+                [ten, cls.no_posterior],
+                [],
+                10,
+                ReportError,
+                "posterior.json",
+                None,
+            ),
+            (
+                "out in the second entry's store",
+                [fourteen],
+                [(cls.other_spec, cls.other_region)],
+                14,
+                ReportError,
+                str(cls.other_store.resolve()),
+                cls.other_store / "trend",
+            ),
+        ]
+        for field, entry in cls.entries.items():
+            rows.append((field, [fourteen], [entry], 14, TrendError, field, None))
+        return rows
+
+    def test_every_refusal_names_its_cause_exits_1_and_writes_nothing(self):
+        fields = {row[5] for row in self.rows if row[4] is TrendError}
+        self.assertEqual(
+            fields,
+            {
+                "entries", "settings.substeps", "--reference", "model", "simulation", "box",
+                "fit identity", "reducer-set identity", "searched parameters",
+                "posterior levels", "template SHA-256",
+            },
+        )  # fmt: skip
+        for name, regions, entries, reference, error, field, out in self.rows:
+            with self.subTest(name):
+                out = out or tmp_path(self) / "trend"
+                with self.assertRaises(error) as raised:
+                    trend_command(
+                        self.own_spec, self.root, self.fit_path, regions=regions,
+                        entries=entries, reference=reference, out=out, report=lambda _: None,
+                    )  # fmt: skip
+                self.assertIs(type(raised.exception), error)
+                message = str(raised.exception)
+                if error is TrendError:
+                    self.assertEqual(message.split(":")[0], field)
+                else:
+                    self.assertIn(field, message)
+                self.assertFalse(out.exists())
+                arguments = [a for r in regions for a in ("--region", str(r))]
+                arguments += [str(a) for spec, r in entries for a in ("--entry", spec, r)]
+                status, _, err = self.trend(out, *arguments, reference=reference)
+                self.assertEqual(status, 1, err)
+                self.assertIn(message, err)
+                self.assertFalse(out.exists())
+
+    def test_the_template_entry_differs_only_in_its_timestep_scheme(self):
+        spec_path, _ = self.entries["template SHA-256"]
+        spec = load_calibration_spec(spec_path, self.root)
+        mine = load_calibration_spec(self.own_spec, self.root)
+        own = mine.template.read_text().splitlines()
+        other = spec.template.read_text().splitlines()
+        self.assertEqual(other, [*own, "TimestepScheme: dynamic"])
+
+
+if __name__ == "__main__":
+    unittest.main()

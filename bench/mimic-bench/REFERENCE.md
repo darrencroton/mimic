@@ -265,6 +265,20 @@ Under `compare --out`, beside `compare.md`. Format 3. Every difference is B minu
 
 Each section names under `from` the files its numbers were read from, with their SHA-256. A withheld section is replaced by a string giving the reason; a withheld number is null, with its reason under its section's `withheld`. The paired volume interval is a nominal 95% binomial interval on the sampling only.
 
+### `trend.json`
+
+Under `trend --out`, beside `trend.md`. Format 1. Every shift and distance is the entry against the reference entry, the entry minus the reference; nothing is a verdict.
+
+| Field | Meaning |
+|---|---|
+| `note` *(note)*, `reference` | How to read the shifts and the noise references; the reference entry's `SubSteps`. |
+| `shared_emulator`, `same_columns` | Whether every entry's region names one emulator (provenance only), and whether every one used the same usable columns. |
+| `files` | Every file read, keyed `ss<SubSteps>.<tag>` (`spec`, `template`, `ranges`, `fit`, `region`, `region.npz`, `posterior`, `draws`), with its SHA-256. |
+| `entries` | In increasing `SubSteps`: `substeps`, `spec` (file and SHA-256), `region` (the directory), `emulator`, `volume` (`fraction` and `interval`), `empty_region` (the posterior sampled the whole box), `usable_columns` (each `[statistic, label]`), `validation_status` (the emulator validation status the region recorded) and `convergence` (`converged`, `lowest_ess` and `stored_thinning`). |
+| `parameters` | Per searched parameter, its `name`, `scale` and `range`, and per entry, in the same order: `substeps`, `intervals` (each `level` and `physical` pair, from the full-chain summary), `median` (of the stored draws, physical), `non_implausible` (the region's physical range, null for an empty region), `median_shift_in_reference_widths` (in unit coordinates over the reference's 68% width; null for every entry when that width is 0, else 0 for the reference), `wasserstein1` (between the entry's and the reference's stored unit-coordinate draws; 0 for the reference), `split_half_wasserstein1` and `split_half_wasserstein1_reference` (each one's first against second half of its stored steps). |
+
+The split-half distances measure the sampler's noise within each chain only: they exclude the emulator's error, and understate the sampler's noise when a chain has not converged.
+
 ### `predict-<h>.json` and `.md`
 
 In the region directory. `<h>` hashes the statistics as requested, the draws, the seed, K, the region's and posterior's SHA-256 and the emulator id.
@@ -363,6 +377,8 @@ Each list gives what the command refuses with exit 1 (nothing written), and what
 **report.** 1, before anything is written: an `--out` that exists or is or lies inside the store under any spelling; a `--width-threshold` outside (0, 1]; an input file unreadable or not of its command's layout; an input whose spec SHA-256, fit identity, reducer-set identity or searched parameters are not the spec's and fit's; a region directory without its four files or whose archives are not the ones its JSON records; a posterior of another format, inert coordinate or column, or whose chain or summary rows are not the searched parameters then the inert coordinate; inputs that do not belong together (a benchmark of another region, posterior or emulator, a sensitivity analysis of another emulator, a check of another run than the benchmark's best, a confirmation without `--benchmark` or of another benchmark). 2: a usage mistake; a store failure; an internal error, a fault in rendering included.
 
 **compare.** 1, before anything is written: an `--out` that exists or lies inside either store (the refusal says "comparison"); posteriors of other levels; pair grids of another shape for two sides with the same coordinates; a `--correspondence` file that is unreadable or not YAML, or has a repeated or non-scalar key (naming the file and the loader's message, with the key and line), that has an unknown, missing or non-string key or an empty list or string (naming the dotted key, such as `pairs[2].b`), or whose `a` is not searched on side A, whose `b` is not searched on side B, or which names a parameter twice among the `a`s or among the `b`s (naming the parameter); a benchmark, check or confirmation given for one side only, or a check or confirmation without the benchmarks that link it to its run; any input `report` refuses for its side. 2: a usage mistake; a store failure; an internal error.
+
+**trend.** 1, before anything is written: fewer than two entries; entries that differ in model, simulation or box, fit identity or reducer-set identity, searched parameters (name, scale, range and order) or posterior levels, or whose specs' run-file templates differ in SHA-256 as the files are now (naming the field and the two entries); a region whose `settings.substeps` is not a positive integer; two entries of one `SubSteps`; a `--reference` that is no entry's `SubSteps`; any input `report` refuses for an entry (a region without its posterior, an `--out` that exists or lies inside any entry's store, the refusal saying "trend"). 2: a usage mistake; a store failure; an internal error.
 
 **predict.** 1: a `--confirm` above `--draws`; more `--draws` than stored rows; a statistic that is not the spec's; a `--confirm` with no supported column to test; a `--region` that is not a directory of the store's `regions/`; a region or posterior that is not the spec's and fit's; an emulator that is stale or whose free inputs are not the posterior's coordinates; with `--confirm`, an emulator trained under other tree files or scale-factor list; a proposed set `pr-<h>` already stored with other rows; a `predict-<h>.json` or `.md` of other bytes. 2: a usage mistake; with `--confirm`, a missing executable, an input or the executable changed after it was read, a run that failed or was interrupted (the runs made stay stored); an internal error.
 

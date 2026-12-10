@@ -1,6 +1,6 @@
 """The command line: the commands it offers and how a stage's refusal is reported.
 
-``--help`` lists exactly the thirteen commands, an unknown command exits 2 as argparse's usage
+``--help`` lists exactly the fourteen commands, an unknown command exits 2 as argparse's usage
 error, and ``run`` meeting a :class:`~mimic_bench.capture.CaptureError` prints
 ``error: <message>`` and exits 2 rather than raising a traceback.
 """
@@ -44,6 +44,7 @@ COMMANDS = (
     "rescore",
     "report",
     "compare",
+    "trend",
     "predict",
     "plant",
 )
@@ -51,7 +52,7 @@ COMMANDS = (
 
 
 class TestCommands(unittest.TestCase):
-    """The command line offers exactly the thirteen commands."""
+    """The command line offers exactly the fourteen commands."""
 
     def test_help_lists_exactly_the_commands(self):
         result = subprocess.run(

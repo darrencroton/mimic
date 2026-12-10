@@ -34,7 +34,7 @@ The bench answers five questions about one model package, one simulation box and
 | **Consistency**: which parameter values agree with the observations, and how tightly? | The non-implausible region (its volume, each parameter's range in it, where the shipped values sit) and the posterior inside it (intervals, constrained and degenerate parameters) | `region --posterior` |
 | **Consequence**: what do the consistent values imply for statistics that were not fitted? | The band the emulator predicts for any spec statistic over the posterior, optionally tested against real runs at posterior draws | `predict` |
 | **A benchmark**: one justified parameter set, confirmed on the real model | The best run of three searches on the real model, labelled consistent or not, with the searches' agreement, a held-back check and a re-run on another box | `benchmark`, `check`, `confirm` |
-| **Comparison**: how two calibrations differ | Two calibrations' stored outputs side by side, each difference with its noise reference, never a verdict | `compare` |
+| **Comparison**: how two calibrations differ, or how one model's calibration moves with its time step | Two calibrations' stored outputs side by side, or the posteriors of several calibrations along the `SubSteps` axis, each difference with its noise reference, never a verdict | `compare`, `trend` |
 
 Around these, `run` fills the store with verified runs, `emulate` fits and validates the emulator that the first three answers rest on, `rescore` asks the benchmark's question again under a second fit with no new run, `adopt` keeps a store usable after `./mimic` is rebuilt, `plant` checks on a new model that the whole chain recovers a truth it was given, and `report` writes the answers up with every number traced to its file.
 
@@ -168,6 +168,13 @@ bench compare --spec "$SPEC" --fit "$FIT" --b-fit <second fit> \
 
 Read the limits under [compare](#compare) before paying for side B: what is withheld depends on what the two sides share. Two calibrations of different models (a model and a revision of it in another package, say) compare no parameter unless a correspondence file (`--correspondence`) declares which parameters are the same quantity.
 
+To see how one model's calibration moves with its time step, compute a region with its posterior at each `SubSteps` value (with `--substeps N` on a spec whose `SubSteps` is a range, or one spec held at each value), then set them side by side against one of them:
+
+```bash
+bench trend --spec "$SPEC" --fit "$FIT" --region <region at 10> --region <region at 20> \
+    --region <region at 50> --reference 50 --out "$WORK/trend"
+```
+
 **10. After a rebuild of `./mimic`.**
 
 ```bash
@@ -184,7 +191,7 @@ bench report --spec "$SPEC" --fit "$FIT" --sensitivity <file> --region <dir> \
     --out "$WORK/report"
 ```
 
-`report.md` carries every number with the tag of the file it came from, and `Posterior converged: yes` or `no` above the parameter table. It takes no `predict` or `compare` output; those files stand on their own.
+`report.md` carries every number with the tag of the file it came from, and `Posterior converged: yes` or `no` above the parameter table. It takes no `predict`, `compare` or `trend` output; those files stand on their own.
 
 ## Reading the outputs, and what things cost
 
@@ -216,7 +223,7 @@ The verdict covers the masked columns the emulator supports. A masked column it 
 
 A coordinate has converged when its effective sample size reaches `--ess`, its retained chain is at least 50 autocorrelation times (`tau`) long, and its split R-hat is at most 1.1. The progress lines give the largest `tau` (marked `a lower bound` while its window is not found), the shortest retained chain in units of `tau` and the projected need in steps. In the one long trial measured, the projection ran about 25% low until late in the chain.
 
-A posterior that stops short is written and exits 0 with its shortfall recorded; `benchmark`, `predict`, `report` and `compare` print or record that it is not converged and never refuse it. Its intervals and constrained flags are not final. A region directory cannot be extended: compute a new region with another `--seed` and a larger `--max-steps`.
+A posterior that stops short is written and exits 0 with its shortfall recorded; `benchmark`, `predict`, `report`, `compare` and `trend` print or record that it is not converged and never refuse it. Its intervals and constrained flags are not final. A region directory cannot be extended: compute a new region with another `--seed` and a larger `--max-steps`.
 
 ### The benchmark's verdict
 
@@ -437,7 +444,7 @@ The run store holds one verified, reduced Mimic run per physical run key, reused
 
 **The manifest**, `manifest.sha256`, lists every file under `runs/` and `designs/` in the format `shasum -a 256 -c` reads. The analyses' directories are outside it; each analysis file records the SHA-256 of the files it rests on instead. Verify the runs by hand with `cd <store> && shasum -a 256 -c manifest.sha256`. It is not verified when a command starts; after a hand edit or a killed command, remove it and the next command that writes to the store rebuilds it.
 
-**The lock.** A writing command holds `<store>/.lock` and removes it when it ends. A locked store refuses a command (exit 1). `report` and `compare` read without the lock, so they work while another command runs and on a read-only store. A lock left by a crash or SIGKILL is never removed by the bench: check that no command is running, end any `./mimic` the killed command started (each run is in its own process group and outlives the command), then remove the lock by hand.
+**The lock.** A writing command holds `<store>/.lock` and removes it when it ends. A locked store refuses a command (exit 1). `report`, `compare` and `trend` read without the lock, so they work while another command runs and on a read-only store. A lock left by a crash or SIGKILL is never removed by the bench: check that no command is running, end any `./mimic` the killed command started (each run is in its own process group and outlives the command), then remove the lock by hand.
 
 **The lineage.** `<store>/lineage.json` lists the binaries whose runs the store treats as one executable: the origin, and each rebuild `adopt` admitted. Every run key carries the origin's SHA-256, whichever member ran it. A binary the lineage does not list is refused before any run by `run`, `benchmark`, `confirm`, `predict --confirm` and `plant run`, naming `adopt`.
 
@@ -583,7 +590,7 @@ report --spec S --fit F --out DIR [--sensitivity FILE] [--region DIR] [--benchma
 
 Writes up the stored outputs with no emulator fit and no Mimic run: `report.md`, `report.json` and `figures/*.png` under `--out`. It holds the parameter table (with each parameter's description and reason, intervals, non-implausible range, constrained and degenerate flags, and the convergence line above it), a sensitivity summary of one row per parameter (listed with the modules that declare it) and one column per statistic, the region, the benchmark with its agreement and verdict, the check and the confirmation. Every number carries the tag of the file it came from.
 
-**Limits.** It reads no `predict` or `compare` output. Every input must belong to the spec and fit given, and to each other. `--out` must not exist and may not lie inside the store under any spelling. `--width-threshold` decides which parameters the table calls constrained.
+**Limits.** It reads no `predict`, `compare` or `trend` output. Every input must belong to the spec and fit given, and to each other. `--out` must not exist and may not lie inside the store under any spelling. `--width-threshold` decides which parameters the table calls constrained.
 
 ### compare
 
@@ -614,6 +621,28 @@ pairs:
 Each declared pair is shown in `compare.md` with its reason, and the file's path and SHA-256 are recorded in `compare.json`. The file is the only place a pairing of two models is decided: the bench does not infer one from the parameters' descriptions.
 
 A pair of parameters' region shape is judged against its null only when both sides average at least 5 points per occupied cell; "above the null" is given as k of N judged pairs. The split-half distance understates the noise of an unconverged chain, so each side's convergence and lowest effective sample size are printed beside it. It writes `compare.json` and `compare.md` under `--out`, which must not exist or lie inside either store, and it takes no store lock.
+
+### trend
+
+```text
+trend --spec S --fit F --region DIR [--region DIR ...] [--entry SPEC DIR ...] --reference N --out DIR
+```
+
+Sets the posteriors of several calibrations of one model side by side along the `SubSteps` axis, each against a reference entry's, judging nothing, with no emulator fit and no Mimic run. Each entry is a region written by `region --posterior`: a `--region` is one of `--spec`'s (a spec with a `SubSteps` range, its regions conditioned with `--substeps`), and an `--entry SPEC DIR` is a region of another spec, such as one held at a single `SubSteps` (`substeps: {fixed: N}`) in a store of its own. Each entry is read against its own spec, with the one `--fit`, from its spec's store (the top-level `--store` or `MIMIC_BENCH_STORE`, when set, serves every entry). An entry's `SubSteps` is its region's `settings.substeps`, and `--reference` names the entry every shift is measured from.
+
+Per entry it gives the spec file and its SHA-256, the region directory, its emulator and `SubSteps`, the region's volume fraction with its interval, whether the region was empty (its posterior then sampled the whole box), its usable columns and the emulator validation status it recorded, and the posterior's convergence and lowest effective sample size. Per searched parameter and entry it gives the intervals at each level (from the full-chain summary, in physical units), the median of the stored draws, the region's non-implausible range, and, against the reference: the median shift in unit coordinates over the reference's 68% width (null for every entry when that width is 0), the Wasserstein-1 distance between the two entries' stored draws, and each one's split-half distance as its noise reference. Every shift is the entry minus the reference. Two flags open the output: `shared_emulator`, whether every region names one emulator, and `same_columns`, whether every region used the same usable columns; an entry of other columns or an empty region is harder to read beside the others.
+
+**Refused** (exit 1, naming the field and the entries) unless there are at least two entries and, as far as the current files show, they differ only in `SubSteps`: the same model, simulation and box; the same fit identity and reducer-set identity; the same searched parameters (name, scale, range and order) and posterior levels; and run-file templates of the same SHA-256, so the module pipeline, the numerics settings and every held value are the same in the current files. Also refused: an entry whose `SubSteps` is not a positive integer, two entries of one `SubSteps`, a `--reference` that is no entry's `SubSteps`, and each refusal of `report`'s reader (a region without its posterior, an `--out` that exists or lies inside any entry's store).
+
+**Limits.**
+
+- **Posteriors only.** It reads no benchmark, check or confirmation: a difference between two benchmark points is not a measurement of how the calibration moved.
+- **No verdict and no figure.** It states shifts and distances, never whether one matters; a figure is drawn from `trend.json` by the reader's own script.
+- **`SubSteps` is the only axis.** Calibrations that differ in anything else (another model or a fork of it, another template setting) are compared with `compare`.
+- **The noise reference's scope.** The split-half distances measure the sampler's noise within each chain only. They exclude the emulator's error, and understate even the sampler's noise when a chain has not converged; `shared_emulator` is provenance, not a statement about how the entries' emulator errors are related.
+- **The template check reads the templates as they are now.** A region does not record the template it was made under, so a template edited between two regions is not seen: keep the regions made before such an edit apart from those made after it.
+
+It writes `trend.json` and `trend.md` under `--out`, which must not exist or lie inside any entry's store, and it takes no store lock. `trend.md` opens with the two flags and the note on how to read the shifts, and is written from `trend.json`'s values; [REFERENCE.md](REFERENCE.md#trendjson) lists the fields.
 
 ### predict
 
