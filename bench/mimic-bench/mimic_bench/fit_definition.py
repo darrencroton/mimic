@@ -74,12 +74,7 @@ from mimic_bench.component_contracts import (
     canonical_json,
     target_columns,
 )
-from mimic_bench.design import (
-    SUBSTEPS_UNIT_COLUMN,
-    _substeps_cells,
-    resolve_mapping,
-    substeps_drawn_unit,
-)
+from mimic_bench.design import resolve_mapping, substeps_unit
 from mimic_bench.extensions import COMPONENT_TYPES, ERROR_MODEL, TARGET_KIND, ExtensionError
 from mimic_bench.yaml_loading import CoreSchemaLoader, SpecError
 
@@ -835,20 +830,15 @@ def _empty_substeps_bin(low: int, high: int, bins: int) -> int | None:
     can hold one. ``u_SubSteps`` rises with the integer, so a bin is empty when the smallest
     integer at or above its lower edge lies beyond it."""
     mapping = resolve_mapping(None)
-
-    def unit(value: int) -> float:
-        drawn = substeps_drawn_unit(low, high, value, mapping)
-        return dict(_substeps_cells(drawn, low, high, mapping))[SUBSTEPS_UNIT_COLUMN]
-
     for k in range(1, bins - 1):  # bin 0 holds low (u = 0) and the last bin high (u = 1)
         first, last = low, high
         while first < last:  # the smallest integer whose u_SubSteps reaches k / bins
             middle = (first + last) // 2
-            if unit(middle) >= k / bins:
+            if substeps_unit(low, high, middle, mapping) >= k / bins:
                 last = middle
             else:
                 first = middle + 1
-        if unit(first) >= (k + 1) / bins:
+        if substeps_unit(low, high, first, mapping) >= (k + 1) / bins:
             return k
     return None
 

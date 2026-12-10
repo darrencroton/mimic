@@ -12,6 +12,14 @@ run-file templates of the same bytes now. A region records no template digest, s
 edited between two regions is not seen. Each entry's ``SubSteps`` is its region's
 ``settings.substeps``, a positive integer, no two entries alike, and the reference is one of them.
 
+``numerics`` is the numerics settings the shared template states, under which ``SubSteps`` is
+read: the reference's spec's ``held_fixed`` entries of reason
+:data:`~mimic_bench.calibration_spec.HELD_NUMERICS`, in that order. Each entry's ``executable``
+is the origin SHA-256 of its store's lineage (:func:`~mimic_bench.store_inputs.read_lineage`),
+null for a store with none; ``same_executable`` is true when every entry names one origin, false
+when they name several, and null when any names none. It is provenance and refuses nothing: two
+builds of one source differ in their bytes.
+
 Every shift is the entry's minus the reference's. The measures are ``compare``'s
 (:func:`~mimic_bench.compare.wasserstein1`, :func:`~mimic_bench.compare.split_half`,
 :func:`~mimic_bench.compare.convergence_summary`): intervals from each full-chain summary (in
@@ -20,9 +28,9 @@ coordinates over the reference's 68% width, and null for every entry when that w
 split-half distances are the noise reference of the sampler within each chain; they exclude the
 emulator's error.
 
-``trend.json`` (``format_version`` 1) holds plain values and lists every file read with its
-SHA-256; ``trend.md`` is written from its values to six significant digits, so it holds no number
-the JSON lacks.
+``trend.json`` (``format_version`` 1) holds plain values and lists each entry's input files with
+their SHA-256; ``trend.md`` is written from its values to six significant digits, so it holds no
+number the JSON lacks.
 """
 
 from __future__ import annotations
@@ -32,17 +40,19 @@ from pathlib import Path
 from typing import Any, Callable, Mapping, Sequence
 
 import numpy as np
+from mimic_bench.calibration_spec import HELD_NUMERICS
 from mimic_bench.compare import (
-    _cell,
-    _json_bytes,
-    _plain,
-    _table,
+    cell,
     convergence_summary,
+    json_bytes,
+    plain,
     split_half,
+    table,
     wasserstein1,
 )
 from mimic_bench.design import _from_unit
 from mimic_bench.report_inputs import Inputs, load_inputs
+from mimic_bench.store_inputs import read_lineage
 
 FORMAT_VERSION = 1
 TREND_JSON = "trend.json"
@@ -51,8 +61,8 @@ TREND_MD = "trend.md"
 NOTE = (
     "every shift is the entry minus the reference; the split-half distances measure the "
     "sampler's noise within each chain only and exclude the emulator's error; shared_emulator is "
-    "provenance, not a statement about how the entries' emulator errors are related; nothing here "
-    "is a verdict"
+    "provenance, not a statement about how the entries' emulator errors are related; "
+    "same_executable is provenance, not a check; nothing here is a verdict"
 )
 """The note ``trend.json`` and ``trend.md`` carry."""
 
@@ -127,6 +137,12 @@ def check_entries(entries: Sequence[Inputs], reference: int) -> list[tuple[int, 
     return sorted(by_steps.items(), key=lambda item: item[0])
 
 
+def _executable(inputs: Inputs) -> str | None:
+    """The origin SHA-256 of the entry's store's lineage, or None when the store has none."""
+    lineage = read_lineage(inputs.spec.store)
+    return None if lineage is None else lineage.origin
+
+
 def _entry(steps: int, inputs: Inputs) -> dict[str, Any]:
     volume = inputs.region["volume"]
     return {
@@ -134,6 +150,7 @@ def _entry(steps: int, inputs: Inputs) -> dict[str, Any]:
         "spec": {"file": str(inputs.spec.source), "sha256": inputs.spec_sha256},
         "region": str(inputs.files["region"][0].parent),
         "emulator": inputs.region["emulator"],
+        "executable": _executable(inputs),
         "volume": {"fraction": volume.number("fraction"), "interval": list(volume["interval"])},
         "empty_region": inputs.posterior.flag("region_empty"),
         "usable_columns": [
@@ -194,14 +211,21 @@ def trend_document(entries: Sequence[Inputs], reference: int) -> dict[str, Any]:
     by_steps = dict(ordered)
     rows = [_entry(steps, inputs) for steps, inputs in ordered]
     first = rows[0]
+    executables = {row["executable"] for row in rows}
     count = len(by_steps[reference].spec.parameters.searched)
-    return _plain(
+    return plain(
         {
             "format_version": FORMAT_VERSION,
             "note": NOTE,
             "reference": reference,
             "shared_emulator": all(row["emulator"] == first["emulator"] for row in rows),
             "same_columns": all(row["usable_columns"] == first["usable_columns"] for row in rows),
+            "same_executable": None if None in executables else len(executables) == 1,
+            "numerics": [
+                {"key": held.key, "value": held.value}
+                for held in by_steps[reference].spec.held_fixed
+                if held.reason == HELD_NUMERICS
+            ],
             "files": {
                 f"ss{steps}.{tag}": {"file": str(path), "sha256": digest}
                 for steps, inputs in ordered
@@ -223,15 +247,18 @@ def _at_level(intervals: Sequence[Mapping[str, Any]], level: float) -> Any:
 
 
 def trend_markdown(document: Mapping[str, Any]) -> str:
-    """``trend.md``: the two flags and the note, the entries, then a table per parameter, from
-    ``document`` alone."""
+    """``trend.md``: the three flags, the template's numerics settings and the note, the entries,
+    then a table per parameter, from ``document`` alone."""
+    numerics = "; ".join(f"{cell(n['key'])} {cell(n['value'])}" for n in document["numerics"])
     lines = [
         "# Calibrations along the SubSteps axis",
         "",
-        f"- Shared emulator: {_cell(document['shared_emulator'])}",
-        f"- Same usable columns: {_cell(document['same_columns'])}",
+        f"- Shared emulator: {cell(document['shared_emulator'])}",
+        f"- Same usable columns: {cell(document['same_columns'])}",
+        f"- Same executable: {cell(document['same_executable'])}",
+        f"- Numerics settings the template states: {numerics or 'none'}",
         f"- Note: {document['note']}.",
-        f"- Reference: SubSteps {_cell(document['reference'])}.",
+        f"- Reference: SubSteps {cell(document['reference'])}.",
         "",
         "## Entries",
         "",
@@ -240,12 +267,13 @@ def trend_markdown(document: Mapping[str, Any]) -> str:
         {
             **entry,
             "columns": ", ".join(f"{s} {label}" for s, label in entry["usable_columns"]),
+            "executable": None if entry["executable"] is None else entry["executable"][:12],
         }
         for entry in document["entries"]
     ]
-    lines += _table(
+    lines += table(
         entries,
-        "SubSteps=substeps; emulator; volume fraction=volume.fraction; "
+        "SubSteps=substeps; emulator; executable; volume fraction=volume.fraction; "
         "volume interval=volume.interval; empty region=empty_region; "
         "validation=validation_status; converged=convergence.converged; "
         "lowest ESS=convergence.lowest_ess; stored thinning=convergence.stored_thinning; "
@@ -260,13 +288,12 @@ def trend_markdown(document: Mapping[str, Any]) -> str:
             for row in parameter["entries"]
         ]
         intervals = "; ".join(
-            f"{_cell(level)} interval=by_level.{k}" for k, level in enumerate(levels)
+            f"{cell(level)} interval=by_level.{k}" for k, level in enumerate(levels)
         )
         lines += [
-            f"## {_cell(parameter['name'])} ({parameter['scale']}, "
-            f"{_cell(parameter['range'])})",
+            f"## {cell(parameter['name'])} ({parameter['scale']}, {cell(parameter['range'])})",
             "",
-            *_table(
+            *table(
                 rows,
                 f"SubSteps=substeps; {intervals}; median; non-implausible=non_implausible; "
                 "median shift (reference widths)=median_shift_in_reference_widths; "
@@ -308,7 +335,7 @@ def trend_command(
     ]
     document = trend_document(loaded, reference)
     payloads = {
-        TREND_JSON: _json_bytes(document),
+        TREND_JSON: json_bytes(document),
         TREND_MD: trend_markdown(document).encode("utf-8"),
     }
     try:

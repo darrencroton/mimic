@@ -13,8 +13,8 @@ from the first in the one field at fault.
   intervals the ones its ``posterior.json`` records, the reference's shift and distance 0 (the
   fixture's fit leaves the whole box plausible and its posteriors coincide, so the moved posterior
   below carries the non-zero distances); two
-  specs held at ``SubSteps`` 10 and 20 (``substeps: {fixed: N}``), each with its own store,
-  through ``--region`` and ``--entry``.
+  specs held at ``SubSteps`` 10 and 20 (``substeps: {fixed: N}``), each with its own store and
+  lineage, of a template stating numerics settings, through ``--region`` and ``--entry``.
 * A moved posterior: seeded draws, normal about 0.5 with standard deviation 0.05 in every
   coordinate, independent per entry, one coordinate displaced by :data:`PLANTED` at one
   ``SubSteps``. A zero-width reference coordinate gives a null shift for every entry.
@@ -43,7 +43,7 @@ import mimic_bench.cli as cli  # noqa: E402
 from common import module_tmp_path, tmp_path  # noqa: E402
 from fixtures import NUMBER, ReportCase, replant_region  # noqa: E402
 from mimic_bench.calibration_spec import load_calibration_spec  # noqa: E402
-from mimic_bench.compare import split_half  # noqa: E402
+from mimic_bench.compare import split_half, wasserstein1  # noqa: E402
 from mimic_bench.design import _from_unit  # noqa: E402
 from mimic_bench.fit_definition import load_fit_definition  # noqa: E402
 from mimic_bench.provenance import sha256_bytes  # noqa: E402
@@ -179,27 +179,20 @@ class TestThreeSubSteps(TrendCase):
         self.assertEqual({e["emulator"] for e in entries}, {self.emulator})
         self.assertTrue(self.json["shared_emulator"])
         self.assertTrue(self.json["same_columns"])
+        self.assertTrue(self.json["same_executable"])
+        self.assertEqual(self.json["numerics"], [])
         self.assertEqual({e["empty_region"] for e in entries}, {False})
         self.assertEqual([e["region"] for e in entries], [str(self.sampled[s]) for s in STEPS])
 
-    def test_each_entry_carries_its_regions_and_posteriors_records(self):
+    def test_each_entry_carries_its_spec_sha256_and_usable_columns(self):
         for entry in self.json["entries"]:
             directory = self.sampled[entry["substeps"]]
             region = json.loads((directory / "region.json").read_text())
-            posterior = json.loads((directory / "posterior.json").read_text())
             spec_bytes = Path(entry["spec"]["file"]).read_bytes()
             self.assertEqual(entry["spec"]["sha256"], sha256_bytes(spec_bytes))
-            self.assertEqual(entry["volume"]["fraction"], region["volume"]["fraction"])
-            self.assertEqual(entry["volume"]["interval"], region["volume"]["interval"])
-            self.assertEqual(entry["validation_status"], region["validation"]["status"])
             columns = region["masked_columns"]["columns"]
             self.assertEqual(
                 entry["usable_columns"], [[c["statistic"], c["label"]] for c in columns]
-            )
-            lowest = min(p["ess"] for p in posterior["convergence"]["parameters"])
-            self.assertEqual(entry["convergence"]["lowest_ess"], lowest)
-            self.assertEqual(
-                entry["convergence"]["converged"], posterior["convergence"]["converged"]
             )
 
     def test_each_entrys_intervals_are_those_its_posterior_records(self):
@@ -231,9 +224,9 @@ class TestThreeSubSteps(TrendCase):
                 reference["split_half_wasserstein1"], reference["split_half_wasserstein1_reference"]
             )
 
-    def test_every_file_read_is_listed_with_its_sha256(self):
+    def test_each_entrys_input_files_are_listed_with_their_sha256(self):
         files = self.json["files"]
-        tags = {"spec", "template", "ranges", "fit", "region", "region.npz", "posterior", "draws"}
+        tags = "spec template ranges fit region region.npz posterior draws".split()
         self.assertEqual(set(files), {f"ss{s}.{t}" for s in STEPS for t in tags})
         for recorded in files.values():
             data = Path(recorded["file"]).read_bytes()
@@ -244,6 +237,8 @@ class TestThreeSubSteps(TrendCase):
         head = markdown.split("## Entries")[0]
         self.assertIn("Shared emulator: yes", head)
         self.assertIn("Same usable columns: yes", head)
+        self.assertIn("Same executable: yes", head)
+        self.assertIn("Numerics settings the template states: none", head)
         self.assertIn(self.json["note"], head)
 
         def text(value):
@@ -288,6 +283,13 @@ class TestMarkdownLevels(TrendCase):
         lines = trend_markdown(document).splitlines()
         start = lines.index(next(line for line in lines if parameter["name"] in line))
         header = [cell.strip() for cell in lines[start + 2].strip("|").split("|")]
+        numbers = {
+            "median": "median",
+            "median shift (reference widths)": "median_shift_in_reference_widths",
+            "Wasserstein-1": "wasserstein1",
+            "split-half Wasserstein-1": "split_half_wasserstein1",
+            "reference's split-half Wasserstein-1": "split_half_wasserstein1_reference",
+        }
         for k, row in enumerate(parameter["entries"]):
             cells = [cell.strip() for cell in lines[start + 4 + k].strip("|").split("|")]
             self.assertEqual(cells[0], str(row["substeps"]))
@@ -295,6 +297,10 @@ class TestMarkdownLevels(TrendCase):
                 column = header.index(f"{interval['level']:.6g} interval")
                 low, high = interval["physical"]
                 self.assertEqual(cells[column], f"{low:.6g} to {high:.6g}")
+            for heading, key in numbers.items():
+                self.assertEqual(cells[header.index(heading)], f"{row[key]:.6g}", heading)
+            low, high = row["non_implausible"]
+            self.assertEqual(cells[header.index("non-implausible")], f"{low:.6g} to {high:.6g}")
 
     def test_a_level_a_row_lacks_is_n_a_and_one_only_a_later_row_has_is_shown(self):
         """The first row without its 0.9 interval and the second with an extra 0.5 one: the table
@@ -321,15 +327,32 @@ class TestMarkdownLevels(TrendCase):
 
 class TestFixedSpecs(TrendCase):
     """Two specs held at SubSteps 10 and 20, each with its own store and a region of another
-    emulator, through ``--region`` and ``--entry``."""
+    emulator, through ``--region`` and ``--entry``; their template states three numerics settings
+    in another order than the spec lists them."""
 
-    def test_two_held_specs_give_two_entries_of_two_emulators(self):
+    @staticmethod
+    def lineage(store: Path, origin: str) -> None:
+        """Write ``store``'s lineage, its one member the origin ``origin``."""
+        member = {"sha256": origin, "role": "origin", "utc": "2026-01-01T00:00:00Z"}
+        (store / "lineage.json").write_text(json.dumps({"format_version": 1, "members": [member]}))
+
+    def test_two_held_specs_give_two_entries_each_with_its_own_stores_provenance(self):
+        """With a lineage in the first store only, ``same_executable`` is null; with one in each,
+        true when they name one origin and false when they name two; each entry's executable is
+        its own store's origin."""
+        template = f"models/{self.raw['model']}/input/trend-numerics.yaml"
+        text = (self.root / self.raw["template"]).read_text()
+        numerics = "MaxDynamicSubsteps: 40\nTimestepScheme: dynamic\nMinDynamicSubsteps: 2\n"
+        (self.root / template).write_text(text + numerics)
         stores, specs, regions = {}, {}, {}
         for steps, emulator in ((10, "a" * 64), (20, "b" * 64)):
             stores[steps] = self.home / f"fixed-store-{steps}"
             (stores[steps] / "regions").mkdir(parents=True, exist_ok=True)
             specs[steps] = self.write_spec(
-                f"fixed-{steps}.yaml", store=str(stores[steps]), substeps={"fixed": steps}
+                f"fixed-{steps}.yaml",
+                store=str(stores[steps]),
+                substeps={"fixed": steps},
+                template=template,
             )
             regions[steps] = self.replant(
                 f"fixed-{steps}",
@@ -338,19 +361,50 @@ class TestFixedSpecs(TrendCase):
                 store=stores[steps],
                 region={"emulator": emulator, "conditioned": {}},
             )
+        arguments = ["--region", str(regions[10]), "--entry", str(specs[20]), str(regions[20])]
+        self.lineage(stores[10], "c" * 64)
+        document = self.written(tmp_path(self) / "one", *arguments, spec=specs[10], reference=10)
+        self.assertIsNone(document["same_executable"])
+        self.assertEqual([e["executable"] for e in document["entries"]], ["c" * 64, None])
+        self.lineage(stores[20], "c" * 64)
+        document = self.written(tmp_path(self) / "same", *arguments, spec=specs[10], reference=10)
+        self.assertIs(document["same_executable"], True)
+        self.lineage(stores[20], "d" * 64)
         before = {s: tree(stores[s]) for s in stores}
         out = tmp_path(self) / "trend"
-        document = self.written(
-            out,
-            "--region", str(regions[10]), "--entry", str(specs[20]), str(regions[20]),
-            spec=specs[10], reference=10,
-        )  # fmt: skip
+        document = self.written(out, *arguments, spec=specs[10], reference=10)
         self.assertEqual([e["substeps"] for e in document["entries"]], [10, 20])
         self.assertEqual(
             [e["spec"]["file"] for e in document["entries"]], [str(specs[10]), str(specs[20])]
         )
         self.assertFalse(document["shared_emulator"])
+        self.assertFalse(document["same_executable"])
+        self.assertEqual([e["executable"] for e in document["entries"]], ["c" * 64, "d" * 64])
+        self.assertEqual(
+            document["numerics"],
+            [
+                {"key": "TimestepScheme", "value": "dynamic"},
+                {"key": "MinDynamicSubsteps", "value": 2},
+                {"key": "MaxDynamicSubsteps", "value": 40},
+            ],
+        )
         self.assertEqual({s: tree(stores[s]) for s in stores}, before)
+        lines = (out / "trend.md").read_text().splitlines()
+        self.assertIn("- Same executable: no", lines)
+        [numerics] = [line for line in lines if line.startswith("- Numerics")]
+        self.assertTrue(
+            numerics.endswith(
+                ": `TimestepScheme` `dynamic`; `MinDynamicSubsteps` 2; `MaxDynamicSubsteps` 40"
+            ),
+            numerics,
+        )
+        start = lines.index("## Entries")
+        header = [cell.strip() for cell in lines[start + 2].strip("|").split("|")]
+        shown = [
+            lines[start + 4 + k].strip("|").split("|")[header.index("executable")].strip()
+            for k in range(2)
+        ]
+        self.assertEqual(shown, ["`cccccccccccc`", "`dddddddddddd`"])
 
 
 class TestMovedPosterior(TrendCase):
@@ -387,8 +441,9 @@ class TestMovedPosterior(TrendCase):
         """Entries of other draws, bounding boxes, volumes, validation statuses and convergence:
         each entry's volume, validation status and convergence are its own files'; each row's
         intervals are its own posterior's, its median that of its own stored draws in physical
-        units, its non-implausible range its own region's, and its split-half distances those
-        of its own chain and of the reference's."""
+        units, its non-implausible range its own region's, its split-half distances those of its
+        own chain and of the reference's, and its distance that of its own chain from the
+        reference's."""
         parameters = self.spec.parameters.searched
         source = json.loads((self.sampled[14] / "region.json").read_text())
         convergence = json.loads((self.sampled[14] / "posterior.json").read_text())["convergence"]
@@ -452,6 +507,9 @@ class TestMovedPosterior(TrendCase):
                 self.assertEqual(row["split_half_wasserstein1"], split_half(column))
                 self.assertEqual(
                     row["split_half_wasserstein1_reference"], split_half(chains[14][:, :, d])
+                )
+                self.assertEqual(
+                    row["wasserstein1"], wasserstein1(column.ravel(), chains[14][:, :, d].ravel())
                 )
                 medians.add(median)
                 region = json.loads((directory / "region.json").read_text())
@@ -576,7 +634,17 @@ class TestRefusals(TrendCase):
         (root / dynamic).write_text(text + "TimestepScheme: dynamic\n")
         smf = raw["statistics"][0]
         other_target = {**smf["target"], "comparison_window": [0.0, 0.3]}  # the observed values
-        overrides = [{"name": cls.spec.parameters.searched[0].name, "range": [0.02, 0.2]}]
+        searched = cls.spec.parameters.searched
+        overrides = [{"name": searched[0].name, "range": [0.02, 0.2]}]
+        # Two log-scaled parameters, each one's template value inside the other's range, with
+        # their ranges swapped: the same scales and ranges, each under the other's name.
+        first, second = searched[3:5]
+        assert searched[0].scale == first.scale == second.scale == "log"
+        swapped = [
+            {"name": first.name, "range": list(second.range)},
+            {"name": second.name, "range": list(first.range)},
+        ]
+        rescaled = [{"name": searched[0].name, "scale": "linear"}]
         own = str(cls.mine)
         variants = {
             "model": dict(
@@ -594,6 +662,12 @@ class TestRefusals(TrendCase):
                 statistics=[*raw["statistics"], {**smf, "name": "smf_z0_twice"}]
             ),
             "searched parameters": dict(parameters={**raw["parameters"], "overrides": overrides}),
+            "searched parameters (swapped ranges)": dict(
+                parameters={**raw["parameters"], "overrides": swapped}
+            ),
+            "searched parameters (scale)": dict(
+                parameters={**raw["parameters"], "overrides": rescaled}
+            ),
             "template SHA-256": dict(template=dynamic),
         }
         cls.entries = {}
@@ -645,8 +719,13 @@ class TestRefusals(TrendCase):
                 cls.other_store / "trend",
             ),
         ]
-        for field, entry in cls.entries.items():
-            rows.append((field, [fourteen], [entry], 14, TrendError, field, None))
+        for name, entry in cls.entries.items():
+            field = name.split(" (")[0]
+            rows.append((name, [fourteen], [entry], 14, TrendError, field, None))
+        third = cls.entries["model"]
+        rows.append(
+            ("a third entry at fault", [ten, fourteen], [third], 14, TrendError, "model", None)
+        )
         return rows
 
     def test_every_refusal_names_its_cause_exits_1_and_writes_nothing(self):

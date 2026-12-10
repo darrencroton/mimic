@@ -35,7 +35,8 @@ emulator trained on set ``a`` (runs K0 and K1) and validated on set ``b``, whose
 a run reduced under another reducer set (excluded and counted) and whose row b-0001 is run K5,
 written here. Both forms, the record under the fit identity, the verdict with and without a
 criterion, the refusals and the usage text are tested; then a fit declaring ``SubSteps`` bins, on a
-proposed held-out set of three runs and on a store whose spec holds ``SubSteps``.
+proposed held-out set of three runs (passing, failing a bin's floor, with no emulated column, and
+refused when a bin holds no run) and on a store whose spec holds ``SubSteps``.
 """
 
 import contextlib
@@ -969,6 +970,15 @@ class TestRefusedArguments(unittest.TestCase):
             compute_measures(columns, **good, cut=0.0)
 
 
+def unsupported_fit() -> dict:
+    """A fit whose one masked statistic is a column the fixture emulator does not support."""
+    return fit_raw(
+        fit_statistic(
+            "mf", {"kind": "table_linear", "column": "sigma_phi"}, {"centres": [9.15, 9.25]}
+        )
+    )
+
+
 class TestValidateCommand(CommandCase):
     """Both forms, the written file and the printed measures."""
 
@@ -1182,11 +1192,7 @@ class TestValidateCommand(CommandCase):
         fails on a group clause per fitted group (exit 0); the undefined joint false exclusion is
         null. Without a criterion both are refused (``TestValidateRefusals``)."""
         identity = self.fitted()
-        unsupported = fit_raw(
-            fit_statistic(
-                "mf", {"kind": "table_linear", "column": "sigma_phi"}, {"centres": [9.15, 9.25]}
-            )
-        )
+        unsupported = unsupported_fit()
         fit_path = self.write({**unsupported, "validation": CRITERION}, "unsupported.yaml")
         status, out, err = self.main(
             "--emulator", identity, "--validate", "b", "--fit", str(fit_path)
@@ -1285,11 +1291,7 @@ class TestValidateRefusals(CommandCase):
 
     def test_known_bad_no_masked_column_is_emulated(self):
         identity = self.fitted()
-        fit = fit_raw(
-            fit_statistic(
-                "mf", {"kind": "table_linear", "column": "sigma_phi"}, {"centres": [9.15, 9.25]}
-            )
-        )
+        fit = unsupported_fit()
         status, _, err = self.main(
             "--emulator", identity, "--validate", "b", "--fit", str(self.write(fit, "f2.yaml"))
         )
@@ -1763,8 +1765,8 @@ def binned_fit(**criterion) -> dict:
 class TestSubstepsBinsCommand(CommandCase):
     """``emulate --validate`` with ``substeps_bins`` on the fixture spec (SubSteps over [10, 50]):
     held-out set ``q``, proposed at drawn coordinates 0.1, 0.3 and 0.9, holds runs at SubSteps 11,
-    16 and 43 (``u_SubSteps`` 0.059, 0.292, 0.906). Three runs cannot reach the floors, so the
-    tests that show the gate passing lower them to 1 (:meth:`floors`)."""
+    16 and 43 (``u_SubSteps`` 0.059, 0.292, 0.906), one pair per run in each fitted group. Three
+    runs cannot reach the floors, so the tests that judge the bins lower them (:meth:`floors`)."""
 
     POINTS = [[0.3, 0.6, 0.1], [0.7, 0.1, 0.3], [0.5, 0.5, 0.9]]
     """``q``'s unit points: u_Alpha, u_Gamma and the drawn SubSteps coordinate."""
@@ -1788,15 +1790,15 @@ class TestSubstepsBinsCommand(CommandCase):
         return record, out, load_fit_definition(path, self.spec)
 
     @contextlib.contextmanager
-    def floors(self):
-        """:data:`MIN_GROUP_PAIRS` and :data:`MIN_COLUMN_PAIRS` lowered to 1."""
-        with mock.patch.object(validation, "MIN_GROUP_PAIRS", 1):
+    def floors(self, group_pairs: int = 1):
+        """:data:`MIN_GROUP_PAIRS` lowered to ``group_pairs`` and :data:`MIN_COLUMN_PAIRS` to 1."""
+        with mock.patch.object(validation, "MIN_GROUP_PAIRS", group_pairs):
             with mock.patch.object(validation, "MIN_COLUMN_PAIRS", 1):
                 yield
 
     def test_known_good_bins_recorded_judged_and_gated(self):
         """With 2 bins: bin 0 holds 11 and 16, bin 1 holds 43, every clause passes and the gate
-        passes. With 4 bins bin 2 holds no run, its group clauses fail and the gate refuses."""
+        passes."""
         self.assertEqual(self.substeps, [11, 16, 43])
         with self.floors():
             record, out, fit = self.validate(binned_fit(substeps_bins=2), "two.yaml")
@@ -1834,27 +1836,71 @@ class TestSubstepsBinsCommand(CommandCase):
                 emulator_gate(self.store, self.emulator, fit, report=list)["status"], "passed"
             )
 
-            record, out, fit = self.validate(binned_fit(substeps_bins=4), "four.yaml")
-            self.assertEqual(len(record["measures"]["bins"]), 4)
-            self.assertEqual(record["measures"]["bins"][2]["runs"], 0)
-            self.assertIsNone(record["measures"]["bins"][2]["substeps_min"])
-            failed = [
-                (c["clause"], c["group"], c["bin"])
+    def test_known_bad_a_bin_below_its_floor_is_a_failed_record_that_blocks(self):
+        """With 2 bins and a group floor of 2 pairs: the whole set (3 pairs a group) and bin 0 (2)
+        pass, bin 1 (1 pair) fails its group clauses while its coverage clauses pass. The record
+        fails, the printout calls bin 1 failed (one failed clause is enough) and the gate refuses
+        the emulator for a failed record."""
+        with self.floors(group_pairs=2):
+            record, out, fit = self.validate(binned_fit(substeps_bins=2), "two.yaml")
+        self.assertEqual([b["runs"] for b in record["measures"]["bins"]], [2, 1])
+        self.assertEqual(record["verdict"]["status"], "fail")
+        bin_1 = [
+            (c["clause"], c["group"], c["passed"])
+            for c in record["verdict"]["clauses"]
+            if c.get("bin") == 1
+        ]
+        self.assertEqual(
+            bin_1,
+            [
+                ("bin_group", "mf", False),
+                ("bin_coverage", "mf", True),
+                ("bin_group", "frac", False),
+                ("bin_coverage", "frac", True),
+            ],
+        )
+        self.assertEqual(
+            [c for c in record["verdict"]["clauses"] if not c["passed"] and c.get("bin") != 1], []
+        )
+        self.assertRegex(out, r"SubSteps bin 0 .* passed\n")
+        self.assertRegex(out, r"SubSteps bin 1 .* failed\n")
+        with self.assertRaisesRegex(ValidationError, "a failed record"):
+            emulator_gate(self.store, self.emulator, fit, report=list)
+
+    def test_known_bad_a_set_that_leaves_a_bin_empty_is_refused_and_writes_nothing(self):
+        """``q`` under 4 bins leaves bin 2, [0.5, 0.75), with no run: the validation is refused
+        (exit 1) naming the set and the bin, and no record is written."""
+        path = self.write(binned_fit(substeps_bins=4), "four.yaml")
+        status, _, err = self.main(
+            "--emulator", self.emulator, "--validate", "q", "--fit", str(path)
+        )
+        self.assertEqual(status, 1, err)
+        self.assertIn("held-out set 'q'", err)
+        self.assertIn("SubSteps bin 2 of 4", err)
+        self.assertEqual(self.records(self.emulator), [])
+
+    def test_known_bad_no_emulated_masked_column_fails_every_bin_clause(self):
+        """A fit whose one masked statistic the emulator does not support, under 2 bins: the
+        record's verdict fails on the group clause and on each bin's clauses, every ``bin_group``
+        clause with value 0 and every ``bin_coverage`` with none."""
+        unsupported = unsupported_fit()
+        criterion = binned_fit(substeps_bins=2)["validation"]
+        record, _, _ = self.validate({**unsupported, "validation": criterion}, "none.yaml")
+        self.assertEqual(record["masked_columns"]["emulated"], 0)
+        self.assertEqual(record["verdict"]["status"], "fail")
+        self.assertEqual(
+            [
+                (c["clause"], c.get("bin"), c["value"], c["passed"])
                 for c in record["verdict"]["clauses"]
-                if not c["passed"]
-            ]
-            self.assertEqual(
-                failed,
-                [
-                    ("bin_group", "mf", 2),
-                    ("bin_coverage", "mf", 2),
-                    ("bin_group", "frac", 2),
-                    ("bin_coverage", "frac", 2),
-                ],
-            )
-            self.assertIn("SubSteps bin 2 (u_SubSteps 0.5 to 0.75): no run, 0 runs, failed", out)
-            with self.assertRaises(ValidationError):
-                emulator_gate(self.store, self.emulator, fit, report=list)
+            ],
+            [
+                ("group", None, 0, False),
+                ("bin_group", 0, 0, False),
+                ("bin_coverage", 0, None, False),
+                ("bin_group", 1, 0, False),
+                ("bin_coverage", 1, None, False),
+            ],
+        )
 
     def test_without_the_key_no_bin_is_recorded_or_judged(self):
         record, out, _ = self.validate(binned_fit(), "plain.yaml")

@@ -147,7 +147,7 @@ FINGERPRINTS = {
     "statistic_columns.py": "748d2ab6ac9921cace5253be960f4dd8f22d6d8e865f8e852181f3bda13077ef",
     "training.py": "058e5f6ff2436aee839967f3d84ee4568adbb6cc73e7a0c21050550aa22fd851",
     "component_contracts.py": "e07555d5ba38a1e14b5c343cdfbb2086a5a9aa9ad616f4c654dc77ad03ad25af",
-    "fit_definition.py": "fb536622eba46cf4267fa8a75d31724e9b742231f9321ac5fe1bf29f6ea7c09b",
+    "fit_definition.py": "91483dd945c22092899bd1bf2797ebc681b733d2fbd7adeb8e3d88209e90a7c6",
     "target_kinds.py": "d3896379d48d1a501203b21876d8d56a2dfd8b0cedb95f4afac84522f873664c",
     "error_models.py": "dd5164328276eb89644725bc1c6264fc36efaa21cd99f79e210e70ed9d0b6c2b",
 }

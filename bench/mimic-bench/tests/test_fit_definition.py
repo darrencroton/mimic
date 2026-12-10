@@ -419,14 +419,16 @@ class TestSubstepsBins(FitCase):
                 self.refused({**good_fit(), "validation": block}, "validation.substeps_bins")
 
     def test_known_bad_a_bin_no_integer_of_the_range_can_occupy(self):
-        """Over [1, 200], 16 bins leave [0.0625, 0.125) empty (1 is at 0, 2 at 0.1308); 4 bins
-        each hold one, and the key enters the identity."""
+        """Over [1, 200], 16 bins leave bin 1, [0.0625, 0.125), empty (1 is at 0, 2 at 0.1308)
+        and 15 leave bin 2, [0.1333, 0.2) (3 is at 0.2073); 4 bins each hold one, and the key
+        enters the identity."""
         spec_raw = substeps_spec_raw(self.WIDE)
-        block = {**CRITERION, "substeps_bins": 16}
-        message = self.refused(
-            {**good_fit(), "validation": block}, "validation.substeps_bins", spec_raw
-        )
-        self.assertIn("bin 1 ", message)
+        for bins, empty in ((16, "bin 1 "), (15, "bin 2 ")):
+            block = {**CRITERION, "substeps_bins": bins}
+            message = self.refused(
+                {**good_fit(), "validation": block}, "validation.substeps_bins", spec_raw
+            )
+            self.assertIn(empty, message)
         block = {**CRITERION, "substeps_bins": 4}
         fit = self.fit(spec_raw, {**good_fit(), "validation": block})
         self.assertEqual(fit.validation.substeps_bins, 4)
@@ -445,6 +447,14 @@ class TestSubstepsBins(FitCase):
             {**good_fit(), "validation": block}, "validation.substeps_bins", spec_raw
         )
         self.assertIn("bin 1 ", message)
+        block = {**CRITERION, "substeps_bins": 2}
+        self.assertEqual(
+            self.fit(spec_raw, {**good_fit(), "validation": block}).validation.substeps_bins, 2
+        )
+
+    def test_known_good_a_last_bin_holding_only_the_top_integer(self):
+        """Over [1, 2], 2 bins load: bin 1 holds only 2, at ``u = 1``."""
+        spec_raw = substeps_spec_raw({"range": [1, 2], "scale": "log"})
         block = {**CRITERION, "substeps_bins": 2}
         self.assertEqual(
             self.fit(spec_raw, {**good_fit(), "validation": block}).validation.substeps_bins, 2

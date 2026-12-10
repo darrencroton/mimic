@@ -62,11 +62,14 @@ value when the column has fewer than :data:`MIN_COLUMN_PAIRS` pairs; then the jo
 ``bin_group`` clause (failed below :data:`MIN_GROUP_PAIRS` pairs or with them from fewer than
 :data:`MIN_COLUMN_PAIRS` distinct runs, so one run's many columns cannot carry a bin) and a
 ``bin_coverage`` clause are judged; with no ``u_SubSteps`` input the bins are not applied
-(:data:`BINS_NOT_APPLIED`). The point estimates are judged as declared; a passing clause is
-*marginal* when its interval crosses its threshold, and a passing verdict with a marginal clause is
-marginal too. With no masked column emulated, or none with real data, the verdict fails on the
-``group`` clauses alone (and, when it is judged in bins, the ``bin_group`` and ``bin_coverage``
-clauses). A fit with no criterion is not judged (the verdict is None).
+(:data:`BINS_NOT_APPLIED`). A held-out set that leaves a bin with no run is a refused input, and
+no record is written: it could not pass, and a failed record would block the emulator under the
+fit (:func:`emulator_gate`), so a set whose runs all share one ``SubSteps`` is not validated under
+such a fit. The point estimates are judged as declared; a passing clause is *marginal* when its
+interval crosses its threshold, and a passing verdict with a marginal clause is marginal too. With
+no masked column emulated, or none with real data, the verdict fails on the ``group`` clauses alone
+(and, when it is judged in bins, the ``bin_group`` and ``bin_coverage`` clauses). A fit with no
+criterion is not judged (the verdict is None).
 
 The record is ``<store>/emulators/<id>/validation/<fit identity>/<SET>.json`` (the full
 fit-definition identity), replaced atomically by a validation of the same set under the same fit. A
@@ -777,6 +780,53 @@ def substeps_bins(units: Sequence[float], count: int) -> list[np.ndarray]:
     return [np.flatnonzero(index == k) for k in range(count)]
 
 
+def _held_out_bins(
+    data: TrainingData,
+    spec: CalibrationSpec,
+    count: int | None,
+    held_out_set: str,
+    measure: Callable[[np.ndarray], Measures],
+) -> tuple[tuple[dict[str, Any], Measures], ...] | str | None:
+    """The held-out runs (one row each) in ``count`` ``SubSteps`` bins (:func:`substeps_bins`),
+    as :attr:`Validation.bins` holds them: per bin its record entry and ``measure`` of its rows.
+
+    Returns:
+        One ``(entry, measures)`` per bin in order; None when ``count`` is None (the fit declares
+        no bins) and :data:`BINS_NOT_APPLIED` when the held-out inputs have no ``u_SubSteps``.
+
+    Raises:
+        ValidationError: Naming the first bin with no run, if the held-out runs leave one empty.
+    """
+    if count is None:
+        return None
+    if SUBSTEPS_UNIT_COLUMN not in data.inputs:
+        return BINS_NOT_APPLIED
+    units = data.X[:, data.inputs.index(SUBSTEPS_UNIT_COLUMN)]
+    partition = substeps_bins(units, count)
+    for k, rows in enumerate(partition):
+        if not rows.size:
+            close = "]" if k == count - 1 else ")"
+            raise ValidationError(
+                f"held-out set {held_out_set!r}: SubSteps bin {k} of {count} (u_SubSteps "
+                f"[{k / count:g}, {(k + 1) / count:g}{close}) holds none of its runs; a set judged "
+                "in SubSteps bins needs a run in every bin, so the validation is refused"
+            )
+    low, high = (math.log10(bound) for bound in spec.substeps.range)
+    # u_SubSteps is the log unit coordinate of the integer run, so rounding recovers it.
+    values = np.rint(10.0 ** (low + units * (high - low))).astype(int)
+    entries = []
+    for k, rows in enumerate(partition):
+        entry = {
+            "bin": k,
+            "u_SubSteps": [k / count, (k + 1) / count],
+            "substeps_min": int(values[rows].min()),
+            "substeps_max": int(values[rows].max()),
+            "runs": int(rows.size),
+        }
+        entries.append((entry, measure(rows)))
+    return tuple(entries)
+
+
 def _first_row_of_each_run(data: TrainingData) -> TrainingData:
     """``data`` with each run key kept at its first row; a later row of the same run is left out
     of the rows and listed as excluded (:data:`REPEATS_RUN`), so a run counts once in the floors.
@@ -815,7 +865,8 @@ def validate_emulator(
         ValidationError: If the emulator's reducer-set identity differs from the spec's current
             one, the held-out inputs are not the emulator's, a held-out run is a training run, the
             store no longer shows the training runs (:func:`_training_origin`), the held-out
-            runs were made by another executable or from other inputs than the training runs, or,
+            runs were made by another executable or from other inputs than the training runs, the
+            fit's ``SubSteps`` bins apply and the held-out runs leave one of them with no run, or,
             when ``fit`` declares no criterion, no masked column is usable (with one, that is a
             failed verdict).
         TrainingError, SobolDesignError: If the held-out set or its data is refused.
@@ -921,26 +972,8 @@ def validate_emulator(
         )
 
     measures = measure(np.arange(len(keys)))
-    bins: tuple[tuple[dict[str, Any], Measures], ...] | str | None = None
     count = None if fit.validation is None else fit.validation.substeps_bins
-    if count is not None and SUBSTEPS_UNIT_COLUMN not in data.inputs:
-        bins = BINS_NOT_APPLIED
-    elif count is not None:
-        units = data.X[:, data.inputs.index(SUBSTEPS_UNIT_COLUMN)]
-        low, high = (math.log10(bound) for bound in spec.substeps.range)
-        # u_SubSteps is the log unit coordinate of the integer run, so rounding recovers it.
-        values = np.rint(10.0 ** (low + units * (high - low))).astype(int)
-        entries = []
-        for k, rows in enumerate(substeps_bins(units, count)):
-            entry = {
-                "bin": k,
-                "u_SubSteps": [k / count, (k + 1) / count],
-                "substeps_min": int(values[rows].min()) if rows.size else None,
-                "substeps_max": int(values[rows].max()) if rows.size else None,
-                "runs": int(rows.size),
-            }
-            entries.append((entry, measure(rows)))
-        bins = tuple(entries)
+    bins = _held_out_bins(data, spec, count, held_out_set, measure)
     verdict = None
     if fit.validation is not None:
         groups = dict.fromkeys(
@@ -1164,12 +1197,11 @@ def report_validation(result: Validation, path: Path, replaced: bool, report: Ca
     elif result.bins is not None:
         for entry, _ in result.bins:
             k, (low, high) = entry["bin"], entry["u_SubSteps"]
-            steps = entry["substeps_min"], entry["substeps_max"]
-            held = "no run" if steps[0] is None else f"SubSteps {steps[0]} to {steps[1]}"
             failed = any(not c["passed"] for c in verdict.clauses if c.get("bin") == k)
             report(
-                f"SubSteps bin {k} (u_SubSteps {low:.4g} to {high:.4g}): {held}, "
-                f"{entry['runs']} runs, {'failed' if failed else 'passed'}"
+                f"SubSteps bin {k} (u_SubSteps {low:.4g} to {high:.4g}): SubSteps "
+                f"{entry['substeps_min']} to {entry['substeps_max']}, {entry['runs']} runs, "
+                f"{'failed' if failed else 'passed'}"
             )
     judged = verdict.text() if verdict else "not judged (the fit declares no validation criterion)"
     report(f"validation verdict: {judged}")
