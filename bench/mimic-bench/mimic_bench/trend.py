@@ -214,9 +214,12 @@ def trend_document(entries: Sequence[Inputs], reference: int) -> dict[str, Any]:
 
 
 def _at_level(intervals: Sequence[Mapping[str, Any]], level: float) -> Any:
-    """The physical bounds of the interval at ``level``, whatever the intervals' order (every
-    entry has the same levels: :func:`check_entries`)."""
-    return next(interval["physical"] for interval in intervals if interval["level"] == level)
+    """The physical bounds of the interval at ``level``, whatever the intervals' order, or None
+    when there is none. :func:`check_entries` compares the posteriors' ``summary.levels``; that
+    each row's intervals hold exactly those levels is the posterior writer's invariant, not a
+    check, so a level a row lacks is shown as ``n/a`` rather than refused."""
+    found = [interval["physical"] for interval in intervals if interval["level"] == level]
+    return found[0] if found else None
 
 
 def trend_markdown(document: Mapping[str, Any]) -> str:
@@ -249,7 +252,9 @@ def trend_markdown(document: Mapping[str, Any]) -> str:
         "usable columns=columns; spec=spec.file; region",
     )
     for parameter in document["parameters"]:
-        levels = sorted(interval["level"] for interval in parameter["entries"][0]["intervals"])
+        levels = sorted(
+            {interval["level"] for row in parameter["entries"] for interval in row["intervals"]}
+        )
         rows = [
             {**row, "by_level": [_at_level(row["intervals"], level) for level in levels]}
             for row in parameter["entries"]

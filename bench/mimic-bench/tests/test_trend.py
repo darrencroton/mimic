@@ -24,6 +24,7 @@ from the first in the one field at fault.
 
 import io
 import json
+import math
 import os
 import re
 import shutil
@@ -42,6 +43,7 @@ import mimic_bench.cli as cli  # noqa: E402
 from common import module_tmp_path, tmp_path  # noqa: E402
 from fixtures import NUMBER, ReportCase, replant_region  # noqa: E402
 from mimic_bench.calibration_spec import load_calibration_spec  # noqa: E402
+from mimic_bench.compare import split_half  # noqa: E402
 from mimic_bench.design import _from_unit  # noqa: E402
 from mimic_bench.fit_definition import load_fit_definition  # noqa: E402
 from mimic_bench.provenance import sha256_bytes  # noqa: E402
@@ -294,6 +296,28 @@ class TestMarkdownLevels(TrendCase):
                 low, high = interval["physical"]
                 self.assertEqual(cells[column], f"{low:.6g} to {high:.6g}")
 
+    def test_a_level_a_row_lacks_is_n_a_and_one_only_a_later_row_has_is_shown(self):
+        """The first row without its 0.9 interval and the second with an extra 0.5 one: the table
+        has a column for every level any row records, n/a where a row has none, and no error."""
+        given = self.regions(*(self.sampled[s] for s in STEPS))
+        document = self.written(tmp_path(self) / "trend", *given)
+        parameter = document["parameters"][0]
+        first, second, third = parameter["entries"]
+        first["intervals"] = [i for i in first["intervals"] if i["level"] != 0.9]
+        second["intervals"].append({"level": 0.5, "physical": [1.25, 2.5]})
+        lines = trend_markdown(document).splitlines()
+        start = lines.index(next(line for line in lines if parameter["name"] in line))
+        header = [cell.strip() for cell in lines[start + 2].strip("|").split("|")]
+        cells = [
+            [cell.strip() for cell in lines[start + 4 + k].strip("|").split("|")] for k in range(3)
+        ]
+        self.assertEqual(cells[0][header.index("0.9 interval")], "n/a")
+        self.assertEqual(cells[1][header.index("0.5 interval")], "1.25 to 2.5")
+        for row in (cells[0], cells[2]):
+            self.assertEqual(row[header.index("0.5 interval")], "n/a")
+        low, high = [i["physical"] for i in third["intervals"] if i["level"] == 0.9][0]
+        self.assertEqual(cells[2][header.index("0.9 interval")], f"{low:.6g} to {high:.6g}")
+
 
 class TestFixedSpecs(TrendCase):
     """Two specs held at SubSteps 10 and 20, each with its own store and a region of another
@@ -359,11 +383,16 @@ class TestMovedPosterior(TrendCase):
                 else:
                     self.assertLessEqual(row["wasserstein1"], 3 * noise, (d, row["substeps"]))
 
-    def test_each_row_carries_its_own_entrys_intervals_median_and_range(self):
-        """Entries of other draws and other bounding boxes: each row's intervals are its own
-        posterior's, its median that of its own stored draws in physical units and its
-        non-implausible range its own region's."""
+    def test_each_row_carries_its_own_entrys_values(self):
+        """Entries of other draws, bounding boxes, volumes, validation statuses and convergence:
+        each entry's volume, validation status and convergence are its own files'; each row's
+        intervals are its own posterior's, its median that of its own stored draws in physical
+        units, its non-implausible range its own region's, and its split-half distances those
+        of its own chain and of the reference's."""
         parameters = self.spec.parameters.searched
+        source = json.loads((self.sampled[14] / "region.json").read_text())
+        convergence = json.loads((self.sampled[14] / "posterior.json").read_text())["convergence"]
+        statuses = {10: "passed", 14: "not judged", 20: "overridden"}
         given = {}
         for steps in STEPS:
             unit = [steps / 100, 1 - steps / 100]
@@ -371,14 +400,40 @@ class TestMovedPosterior(TrendCase):
                 p.name: {"unit": unit, "physical": [_from_unit(u, p.range, p.scale) for u in unit]}
                 for p in parameters
             }
+            volume = {**source["volume"], "fraction": steps / 100, "interval": [0.0, steps / 50]}
+            ess = [{**entry, "ess": entry["ess"] + steps} for entry in convergence["parameters"]]
             given[steps] = self.replant(
                 f"own-{steps}",
                 self.own_spec,
                 steps,
                 chain=draws(self.spec, seed=300 + steps),
-                region={"bounding_box": box},
+                region={
+                    "bounding_box": box,
+                    "volume": volume,
+                    "validation": {"status": statuses[steps], "records": []},
+                },
+                posterior={
+                    "convergence": {**convergence, "converged": steps != 14, "parameters": ess}
+                },
             )
         document = self.written(tmp_path(self) / "trend", *self.regions(*given.values()))
+        for entry in document["entries"]:
+            directory = given[entry["substeps"]]
+            region = json.loads((directory / "region.json").read_text())
+            recorded = json.loads((directory / "posterior.json").read_text())["convergence"]
+            self.assertEqual(entry["volume"]["fraction"], region["volume"]["fraction"])
+            self.assertEqual(entry["volume"]["interval"], region["volume"]["interval"])
+            self.assertEqual(entry["validation_status"], region["validation"]["status"])
+            self.assertEqual(entry["convergence"]["converged"], recorded["converged"])
+            lowest = min(e["ess"] for e in recorded["parameters"])
+            self.assertEqual(entry["convergence"]["lowest_ess"], lowest)
+        for key in ("volume", "validation_status", "convergence"):
+            values = {json.dumps(e[key], sort_keys=True) for e in document["entries"]}
+            self.assertEqual(len(values), len(STEPS), key)
+        chains = {
+            steps: np.load(directory / "posterior-draws.npz")["chain"]
+            for steps, directory in given.items()
+        }
         for d, (parameter, row_of) in enumerate(
             zip(parameters, document["parameters"], strict=True)
         ):
@@ -391,9 +446,13 @@ class TestMovedPosterior(TrendCase):
                     row["intervals"],
                     [{"level": i["level"], "physical": i["physical"]} for i in intervals],
                 )
-                column = np.load(directory / "posterior-draws.npz")["chain"][:, :, d]
+                column = chains[row["substeps"]][:, :, d]
                 median = _from_unit(float(np.median(column)), parameter.range, parameter.scale)
                 self.assertEqual(row["median"], median)
+                self.assertEqual(row["split_half_wasserstein1"], split_half(column))
+                self.assertEqual(
+                    row["split_half_wasserstein1_reference"], split_half(chains[14][:, :, d])
+                )
                 medians.add(median)
                 region = json.loads((directory / "region.json").read_text())
                 self.assertEqual(
@@ -403,6 +462,45 @@ class TestMovedPosterior(TrendCase):
             self.assertEqual(
                 len({tuple(r["non_implausible"]) for r in row_of["entries"]}), len(STEPS)
             )
+
+    def test_intervals_and_the_shift_width_come_from_the_summary_the_median_from_the_draws(self):
+        """The reference's recorded 68% interval of the moved coordinate is made twice as wide as
+        its stored draws give: the intervals shown and the width the shift is measured in are the
+        recorded ones, the medians those of the draws."""
+        chains = {steps: draws(self.spec, seed=400 + steps) for steps in STEPS}
+        chains[20][:, :, MOVED] += PLANTED
+        given = {
+            steps: self.replant(f"summary-{steps}", self.own_spec, steps, chain=chains[steps])
+            for steps in STEPS
+        }
+        parameter = self.spec.parameters.searched[MOVED]
+        path = given[14] / "posterior.json"
+        posterior = json.loads(path.read_text())
+        [interval] = [
+            i for i in posterior["summary"]["parameters"][MOVED]["intervals"] if i["level"] == 0.68
+        ]
+        low, high = interval["unit"]
+        width = 2 * (high - low)
+        unit = [(low + high) / 2 - width / 2, (low + high) / 2 + width / 2]
+        physical = [_from_unit(u, parameter.range, parameter.scale) for u in unit]
+        interval.update(unit=unit, physical=physical, width_fraction_of_searched_range=width)
+        log = parameter.scale == "log"
+        interval["scale_coordinate"] = [math.log10(v) if log else v for v in physical]
+        path.write_text(json.dumps(posterior, indent=2) + "\n")
+        drawn = np.quantile(chains[14][:, :, MOVED], [0.16, 0.84])
+        self.assertGreater(width, 1.5 * (drawn[1] - drawn[0]))  # the summary is not the draws'
+        document = self.written(tmp_path(self) / "trend", *self.regions(*given.values()))
+        rows = {r["substeps"]: r for r in document["parameters"][MOVED]["entries"]}
+        shown = [i["physical"] for i in rows[14]["intervals"] if i["level"] == 0.68]
+        self.assertEqual(shown, [physical])
+        median = {s: float(np.median(chains[s][:, :, MOVED])) for s in STEPS}
+        self.assertEqual(
+            rows[20]["median"], _from_unit(median[20], parameter.range, parameter.scale)
+        )
+        self.assertEqual(
+            rows[20]["median_shift_in_reference_widths"],
+            (median[20] - median[14]) / (unit[1] - unit[0]),
+        )
 
     def test_a_zero_width_reference_gives_every_entry_a_null_shift(self):
         chains = {steps: draws(self.spec, seed=200 + steps) for steps in STEPS}

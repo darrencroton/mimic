@@ -267,7 +267,7 @@ Each section names under `from` the files its numbers were read from, with their
 
 ### `trend.json`
 
-Under `trend --out`, beside `trend.md`. Format 1. Every shift and distance is the entry against the reference entry, the entry minus the reference; nothing is a verdict.
+Under `trend --out`, beside `trend.md`. Format 1. Each entry is set against the reference entry: the median shift is the entry minus the reference, Wasserstein-1 is an unsigned distance between the entry's and the reference's stored draws, and each split-half distance compares the two halves of one chain; nothing is a verdict.
 
 | Field | Meaning |
 |---|---|
