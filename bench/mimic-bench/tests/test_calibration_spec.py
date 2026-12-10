@@ -42,6 +42,7 @@ from mimic_bench.calibration_spec import (  # noqa: E402
     HELD_BY_SPEC,
     HELD_NO_SUBSTEPS,
     HELD_NOT_RANGED,
+    HELD_NUMERICS,
     HELD_SWITCH,
     STORE_ENV,
     Box,
@@ -685,6 +686,58 @@ class TestOptionalSubstepsAndSwitches(LoaderCase):
             (
                 HeldValue("modules.parameters.GlobalBaryonFraction", 0.17, HELD_BY_RANGES),
                 HeldValue("modules.parameters.AGNrecipe", 2, HELD_SWITCH),
+            ),
+        )
+
+
+class TestHeldNumerics(LoaderCase):
+    """A template's numerics settings are listed after its parameters, only when it states them."""
+
+    def write_template(self, text: str) -> None:
+        template = self.root / "models" / "fixmodel" / "input" / "run.yaml"
+        template.write_text(TEMPLATE + text)
+
+    def numerics(self) -> list[HeldValue]:
+        held = self.load(good_spec()).held_fixed
+        return [h for h in held if h.reason == HELD_NUMERICS]
+
+    def test_a_template_stating_none_lists_none(self):
+        self.assertEqual(self.numerics(), [])
+
+    def test_the_scheme_keys_follow_the_parameters_in_a_fixed_order(self):
+        self.write_template("MaxDynamicSubsteps: 30\nTimestepScheme: dynamic\n")
+        held = self.load(good_spec()).held_fixed
+        self.assertEqual(
+            held[-2:],
+            (
+                HeldValue("TimestepScheme", "dynamic", HELD_NUMERICS),
+                HeldValue("MaxDynamicSubsteps", 30, HELD_NUMERICS),
+            ),
+        )
+        self.assertEqual(held[0].key, "modules.parameters.Beta")
+
+    def test_rate_integration_lists_each_key_in_template_order(self):
+        self.write_template("  rate_integration:\n    Zeta: 1.0e-3\n    Eta: 5\n")
+        self.assertEqual(
+            self.numerics(),
+            [
+                HeldValue("modules.rate_integration.Zeta", 1.0e-3, HELD_NUMERICS),
+                HeldValue("modules.rate_integration.Eta", 5, HELD_NUMERICS),
+            ],
+        )
+
+    def test_a_rate_integration_that_is_not_a_mapping_is_one_entry(self):
+        self.write_template("  rate_integration: 7\n")
+        self.assertEqual(self.numerics(), [HeldValue("modules.rate_integration", 7, HELD_NUMERICS)])
+
+    def test_the_shipped_dynamic_spec_ends_with_its_scheme(self):
+        spec = load_calibration_spec(BENCH_DIR / "specs" / "sage26-calibration.yaml", REPO_ROOT)
+        self.assertEqual(
+            spec.held_fixed[-3:],
+            (
+                HeldValue("TimestepScheme", "dynamic", HELD_NUMERICS),
+                HeldValue("MinDynamicSubsteps", 10, HELD_NUMERICS),
+                HeldValue("MaxDynamicSubsteps", 30, HELD_NUMERICS),
             ),
         )
 
