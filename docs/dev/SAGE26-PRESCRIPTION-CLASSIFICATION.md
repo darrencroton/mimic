@@ -4,6 +4,7 @@
 **Date:** 2026-11-08
 **Scope:** Every prescription in the shipped `sage26` package, classified as **rate**, **jump**, **algebraic** or **forcing** by its state-reset semantics. Analysis only — no code changes, and none are implied. The coupled-rate work remains gated on its own measurement spike.
 **Note (2026-11-12):** the coupled-rate brief was revised and no longer has numbered open questions or a measurement spike ahead of the core work. This classification is an input to the campaign that forks the model onto the rate mode. Since 2026-11-23 "the brief" it quotes is archived (`archive/dev-plans/MIMIC-COUPLED-RATE-FORMULATION-PLAN-2026-11-23-stage-1-brief.md`), and `MIMIC-COUPLED-RATE-FORMULATION-PLAN.md` is the plan for the forks. Its lists of caps and clamps name the load-bearing ones and are not exhaustive.
+**Note (2026-12-10):** written against the first import (SAGE26 `11b1ae8`). The package now follows SAGE26 v1.0.1, which fixes the regime and FFB draws at creation, classifies regimes for centrals only, replaces the SFR histories by four per-snapshot arrays and changes the FFB and merger prescriptions; re-read each class against the package before a `sage26` fork's brief relies on it.
 
 ---
 
